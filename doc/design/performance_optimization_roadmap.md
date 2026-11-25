@@ -1,6 +1,6 @@
 # Performance optimization roadmap
 
-Canonical language: English. Planning inventory, not a second dispatch queue. The [top-level TODO](./todo.md) Sequential Execution Plan remains the ordering authority. PERF-A01 and later implementation work dispatch only after the VC53-E1 chain completes; A01 measures the post-chain sealed revision and its ranking selects the next package. Owner-gated scope remains excluded. Audit base: `5593498e1d43240af96368732b2dfc93392f65a6` (2026-11-23). Findings are static observations, not measured speedups. Rows are work packages, not permission to dispatch unfrozen implementation contracts. Reconcile current local/in-flight work, verify each finding against current code and freeze a paired owner contract before dispatch. Existing owner tasks take precedence over duplicate work.
+Canonical language: English. Planning inventory, not a second dispatch queue. The [top-level TODO](./todo.md) Sequential Execution Plan remains the ordering authority. Owner decision `G-PERF-A01-EARLY-START` (2026-11-25) starts PERF-A01 on the current sealed revision in the dedicated PERF lane (`G-MIZAR-LANE3-PERF`); re-measure key points after the VC53-E1 chain completes. A01 ranking selects the next package. Owner-gated scope remains excluded. Audit base: `5593498e1d43240af96368732b2dfc93392f65a6` (2026-11-23). Findings are static observations, not measured speedups. Rows are work packages, not permission to dispatch unfrozen implementation contracts. Reconcile current local/in-flight work, verify each finding against current code and freeze a paired owner contract before dispatch. Existing owner tasks take precedence over duplicate work.
 
 ## Principles
 
@@ -23,7 +23,7 @@ Canonical language: English. Planning inventory, not a second dispatch queue. Th
 
 | ID | Primary owner | Scope | Dependencies / readiness | Acceptance intent |
 |---|---|---|---|---|
-| PERF-A01 | mizar-test | Baseline development and product performance | VC53-E1 chain complete and sealed | Cargo timings: clean/no-change/test edit/owner edit; separate compile/link/run/Clippy; opt-in phase counters and RSS for supported native routes. |
+| PERF-A01 | mizar-test | Baseline development and product performance | Current sealed revision; re-measure after VC53-E1 chain | Cargo timings: clean/no-change/test edit/owner edit; separate compile/link/run/Clippy; opt-in phase counters and RSS for supported native routes. |
 | PERF-A02 | mizar-test | Split actual test compilation targets | A01 ranking selects A02 | One measured large family into independently buildable targets; preserve private unit checks, assertions and inventory; compare costs; no mere file split. |
 | PERF-A03 | mizar-test | Generic data-driven corpus runner and admission | A01 | Use real owner/Driver stages, explicit capabilities and shared assertions; retire fixture-ID routing only when genuine generic route exists; preserve failure and coverage. |
 | PERF-A04 | mizar-test | Shared test fixtures, plan and mutations | A01; A03 where applicable | Share immutable plans and fixture bases; isolate mutations; index doc headings, separate policy checks when useful; bounded parallel corpus execution and stable reports. |
