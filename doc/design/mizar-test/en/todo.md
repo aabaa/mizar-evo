@@ -1,6 +1,6 @@
 # mizar-test TODO
 
-- [ ] [PERF-A04](../../task_contracts/en/PERF-A04.md).
+- [x] [PERF-A04](../../task_contracts/en/PERF-A04.md).
 
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/en/VELOCITY-LARGE-FILE-SPLIT.md).
 

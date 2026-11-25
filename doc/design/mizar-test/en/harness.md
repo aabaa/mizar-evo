@@ -2445,11 +2445,11 @@ The harness checks that identical inputs produce:
 
 Parallel execution may change runtime, not observable results.
 
-Implemented task-11 coverage renders metadata plans and active runner reports
-to deterministic byte strings and compares repeated builds/runs. Snapshot-level
-determinism and parallel equivalence are covered by the general snapshot record
-helpers; active parallel runner subcommands remain future work until a consumer
-crate exposes parallel execution.
+Parse-only, declaration-symbol, type-elaboration, formula-statement and proof-verification
+cases use at most four scoped workers, capped by available parallelism and case count.
+Results retain plan ordinals/order and sorted diagnostics; admission and failure rules stay unchanged.
+Caller-thread source overrides run serially. Immutable repository test plans and source bases
+are shared; mutations own clones, and mutable filesystem plans and heading indexes stay local.
 
 ## Reporting
 

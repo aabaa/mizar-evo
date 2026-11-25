@@ -1569,7 +1569,7 @@ pub fn run_parse_only_corpus(config: &DiscoveryConfig) -> Result<ParseOnlyRunRep
         &plan,
     ));
 
-    let results = run_admitted_cases(
+    let results = shared::run_admitted_cases(
         active_parse_only_cases(&plan),
         &mut diagnostics,
         |case, ordinal| run_parse_only_case(&workspace_root, &tests_root, case, ordinal),
@@ -1577,6 +1577,7 @@ pub fn run_parse_only_corpus(config: &DiscoveryConfig) -> Result<ParseOnlyRunRep
             (result.status == ParseOnlyCaseStatus::Failed)
                 .then(|| parse_only_failure_diagnostic(case, result))
         },
+        4,
     );
 
     Ok(ParseOnlyRunReport {
@@ -1731,7 +1732,7 @@ pub fn run_declaration_symbol_corpus(
         });
     }
 
-    let results = run_admitted_cases(
+    let results = shared::run_admitted_cases(
         active_declaration_symbol_cases(&plan),
         &mut diagnostics,
         |case, ordinal| run_declaration_symbol_case(&workspace_root, case, ordinal),
@@ -1739,6 +1740,7 @@ pub fn run_declaration_symbol_corpus(
             (result.status == DeclarationSymbolCaseStatus::Failed)
                 .then(|| declaration_symbol_failure_diagnostic(case, result))
         },
+        4,
     );
 
     Ok(DeclarationSymbolRunReport {
@@ -3693,7 +3695,7 @@ pub fn run_type_elaboration_corpus(
         });
     }
 
-    let results = run_admitted_cases(
+    let results = shared::run_admitted_cases(
         active_type_elaboration_cases(&plan),
         &mut diagnostics,
         |case, ordinal| run_type_elaboration_case(&workspace_root, &tests_root, case, ordinal),
@@ -3701,6 +3703,7 @@ pub fn run_type_elaboration_corpus(
             (result.status == TypeElaborationCaseStatus::Failed)
                 .then(|| type_elaboration_failure_diagnostic(case, result))
         },
+        4,
     );
 
     Ok(TypeElaborationRunReport {
@@ -3736,7 +3739,7 @@ pub fn run_formula_statement_corpus(
         });
     }
 
-    let results = run_admitted_cases(
+    let results = shared::run_admitted_cases(
         active_formula_statement_cases(&workspace_root, &plan),
         &mut diagnostics,
         |case, ordinal| run_formula_statement_case(&workspace_root, case, ordinal),
@@ -3744,6 +3747,7 @@ pub fn run_formula_statement_corpus(
             (result.status == FormulaStatementCaseStatus::Failed)
                 .then(|| formula_statement_failure_diagnostic(case, result))
         },
+        4,
     );
 
     Ok(FormulaStatementRunReport {
@@ -3783,7 +3787,7 @@ fn run_proof_verification_plan(
         plan,
     ));
 
-    let results = run_admitted_cases(
+    let results = shared::run_admitted_cases(
         active_proof_verification_cases(plan),
         &mut diagnostics,
         |case, ordinal| run_proof_verification_case(workspace_root, tests_root, case, ordinal),
@@ -3791,6 +3795,7 @@ fn run_proof_verification_plan(
             (result.status == ProofVerificationCaseStatus::Failed)
                 .then(|| proof_verification_failure_diagnostic(case, result))
         },
+        4,
     );
 
     ProofVerificationRunReport {

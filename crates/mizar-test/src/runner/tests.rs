@@ -502,11 +502,28 @@ fn generic_source_transport_matches_active_frontends_and_layout_variants() {
     );
 }
 fn step5c11_source_case(family: &str) -> (crate::harness::TestCase, String) {
-    let plan = step5c11_plan();
-    let id = format!("pass_advanced_semantics_{family}_registration_001");
-    let case = plan.cases.iter().find(|case| case.id.0 == id).cloned().unwrap();
-    let source = std::fs::read_to_string(&case.source_path).unwrap();
-    (case, source)
+    use std::sync::OnceLock;
+
+    static CONDITIONAL: OnceLock<(crate::harness::TestCase, String)> = OnceLock::new();
+    static EXISTENTIAL: OnceLock<(crate::harness::TestCase, String)> = OnceLock::new();
+    static FUNCTORIAL: OnceLock<(crate::harness::TestCase, String)> = OnceLock::new();
+    static REDUCE: OnceLock<(crate::harness::TestCase, String)> = OnceLock::new();
+
+    let load = || {
+        let plan = step5c11_plan();
+        let id = format!("pass_advanced_semantics_{family}_registration_001");
+        let case = plan.cases.iter().find(|case| case.id.0 == id).cloned().unwrap();
+        let source = std::fs::read_to_string(&case.source_path).unwrap();
+        (case, source)
+    };
+    let fixture = match family {
+        "conditional" => &CONDITIONAL,
+        "existential" => &EXISTENTIAL,
+        "functorial" => &FUNCTORIAL,
+        "reduce" => &REDUCE,
+        _ => return load(),
+    };
+    fixture.get_or_init(load).clone()
 }
 
 fn step5c11_check_source(
@@ -1776,9 +1793,9 @@ fn step5c5_narrower_inputs(text: &str) -> Result<(
     mizar_resolve::env::SymbolEnv,
 ), String> {
     let config = step5c11_config();
-    let case = build_test_plan(&config).unwrap().cases.into_iter()
+    let case = step5c11_plan().cases.iter()
         .find(|case| case.id.0 == "pass_type_elaboration_pred_redefine_narrower_loci_001").unwrap();
-    super::source_registration_inputs(&config.workspace_root, &case,
+    super::source_registration_inputs(&config.workspace_root, case,
         super::formula_statement::step5c8_test_frontend(text))
 }
 
@@ -2556,7 +2573,7 @@ mod terminating;
 #[test]
 fn task270_advanced_inline_closure_requests_execute_the_active_consumer() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let id = "pass_advanced_semantics_inline_closure_requests_001";
     let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
     assert_eq!(case.expectation.stage, crate::Stage::AdvancedSemantics);
@@ -2587,8 +2604,7 @@ fn task270_advanced_inline_closure_requests_build_the_native_transaction() {
         names::{SourceVariableScopeInput, SourceVariableScopeResolver},
         resolved_ast::SurfaceResolvedArena,
     };
-    let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -2672,7 +2688,7 @@ fn task270_request_inputs(
 fn task270_advanced_inline_closure_requests_match_original_role_and_identity_oracles() {
     use mizar_syntax::ast::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -2830,7 +2846,7 @@ fn task270_advanced_inline_closure_requests_keep_zero_roots_and_formal_body_iden
 #[test]
 fn task270_advanced_inline_closure_requests_admit_only_the_frozen_case_and_keep_layout() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -2981,7 +2997,7 @@ fn task270_advanced_inline_closure_requests_refuse_legacy_local_capture_and_fore
             Err(SourceProofLocalDeclarationError::DependencyMismatch)
         );
     }
-    let plan = crate::harness::build_test_plan(&step5c11_config()).unwrap();
+    let plan = step5c11_plan();
     let text = std::fs::read_to_string(
         &plan
             .cases
@@ -3041,8 +3057,7 @@ fn task271_native_conversions_build_from_existing_formula_fixture() {
         names::{SourceVariableScopeInput, SourceVariableScopeResolver},
         resolved_ast::SurfaceResolvedArena,
     };
-    let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3066,7 +3081,7 @@ fn task271_native_conversions_build_from_existing_formula_fixture() {
 #[test]
 fn task271_native_conversions_execute_classification_runtime() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let id = "pass_advanced_semantics_reconsider_classification_001";
     let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
     let frontend = super::run_frontend(&config.workspace_root, case, 0).unwrap();
@@ -3092,7 +3107,7 @@ fn task271_conversion_source(
     mizar_resolve::env::SymbolEnv,
 ) {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3130,7 +3145,7 @@ fn task271_native_conversions_match_manual_original_requests_queries_and_statuse
     };
     use mizar_syntax::ast::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3447,7 +3462,7 @@ fn task271_native_conversions_keep_view_lifetimes_and_refuse_pending_alias_laund
 fn task271_native_conversions_consume_whole_inactive_seed_without_activating_it() {
     use mizar_checker::{type_checker::TypeFactQueryStatus, typed_ast::CoercionStatus};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -3517,7 +3532,7 @@ fn task271_native_conversions_consume_whole_inactive_seed_without_activating_it(
 #[test]
 fn task271_native_conversions_guard_admission_and_actual_semantic_consumer_paths() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3638,8 +3653,7 @@ fn task271_native_conversions_guard_admission_and_actual_semantic_consumer_paths
 
 #[test]
 fn task271_native_conversions_preserve_layout_names_and_refuse_rejected_aliases() {
-    let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3811,7 +3825,7 @@ fn task271_native_conversions_refuse_genuine_legacy_bare_and_self_rhs_authority(
         symbols::validate_source_proof_occurrences,
     };
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3846,7 +3860,7 @@ fn task271_native_conversions_refuse_genuine_legacy_bare_and_self_rhs_authority(
 #[test]
 fn task272_native_proof_intents_execute_metadata_runtime() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let id = "pass_advanced_semantics_native_proof_intents_001";
     let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
     let frontend = super::run_frontend(&config.workspace_root, case, 0).unwrap();
@@ -3889,7 +3903,7 @@ fn task272_proof_intent_source(
     mizar_resolve::env::SymbolEnv,
 ) {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -3927,7 +3941,7 @@ fn task272_native_proof_intents_match_manual_original_rows_bindings_and_citation
     use mizar_resolve::resolved_ast::LabelResolution;
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -4357,7 +4371,7 @@ fn task272_native_proof_intents_block_only_actual_citation_path_and_refuse_unsup
 #[test]
 fn task272_native_proof_intents_guard_exact_admission_and_actual_fs_as_consumers() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -4490,7 +4504,7 @@ fn task272_native_proof_intents_consume_real_inactive_narrowing_without_status_l
     use mizar_checker::source_proof_local_declaration::SourceProofIntentStatus as S;
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -4847,7 +4861,7 @@ fn task272_native_proof_intents_preserve_annotated_compact_then_and_now_ownershi
 #[test]
 fn task272b1_native_witness_goals_execute_metadata_runtime() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let id = "pass_advanced_semantics_native_witness_goals_001";
     let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
     let frontend = super::run_frontend(&config.workspace_root, case, 0).unwrap();
@@ -4885,7 +4899,7 @@ fn task272b1_witness_source(
     source: &str,
 ) -> mizar_checker::source_proof_local_declaration::SourceProofLocalBindingHandoff {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -5485,7 +5499,7 @@ fn task272b1_native_witness_goals_keep_owner_local_pending_and_real_fs_consumer(
     assert!(!remaining[0].ends_with("pending=[]"));
     assert!(remaining[1].ends_with("pending=[]"));
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let fs = plan
         .cases
         .iter()
@@ -5550,7 +5564,7 @@ fn task272b1_native_witness_goals_keep_owner_local_pending_and_real_fs_consumer(
 #[test]
 fn task272b1_native_witness_goals_guard_exact_admission_and_actual_as_paths() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -5614,7 +5628,7 @@ fn task272b1_native_witness_goals_guard_exact_admission_and_actual_as_paths() {
 #[test]
 fn task272b2_blocked_goals_execute_whole_inactive_case() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -5648,7 +5662,7 @@ fn task272b2_old_source_handoff(
     source: &str,
 ) -> mizar_checker::source_proof_local_declaration::SourceProofLocalBindingHandoff {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -5682,7 +5696,7 @@ fn task272b2_blocked_goals_match_manual_checkpoint_owner_and_type_oracles() {
     };
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -5855,7 +5869,7 @@ fn task272b2_blocked_goals_match_manual_checkpoint_owner_and_type_oracles() {
 #[test]
 fn task272b2_prepared_case_refuses_metadata_drift_and_error_key_matching() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -5923,7 +5937,7 @@ fn task272b2_prepared_case_consumes_near_misses_registration_and_goal_bypass() {
         type_checker::TypeFactQueryStatus, typed_ast::CoercionStatus,
     };
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -6042,7 +6056,7 @@ fn task272b2_blocked_checkpoints_stay_with_their_actual_theorem_owner() {
     };
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let old = plan
         .cases
         .iter()
@@ -6127,7 +6141,7 @@ fn task272b2_blocked_checkpoints_stay_with_their_actual_theorem_owner() {
 #[test]
 fn task272b3_local_alias_goals_execute_existing_set_take_fs() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -6628,7 +6642,7 @@ fn task272b3_local_alias_goals_preserve_liveness_owner_and_actual_fs_gate() {
         "../../../../tests/miz/pass/theorems/pass_advanced_semantics_native_witness_goals_001.miz"
     );
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let native = plan
         .cases
         .iter()
@@ -6742,7 +6756,7 @@ fn task272b4_implication_goals_execute_existing_then_hence_fs() {
     };
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -7083,7 +7097,7 @@ fn task272b4_implication_goals_preserve_assumption_identity_and_residual_boundar
 #[test]
 fn task272b4_implication_goals_are_required_by_actual_fs_consumer() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -7139,7 +7153,7 @@ fn task272b5_conditioned_let_goals_execute_existing_fs() {
         "../../../../tests/miz/pass/variables/pass_formula_statement_let_such_that_assumption_001.miz"
     );
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -7350,7 +7364,7 @@ fn task272b5_conditions_and_citations_preserve_source_owner_and_frontier() {
 #[test]
 fn task272b5_conditioned_let_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|
         case.id.0 == "pass_formula_statement_let_such_that_assumption_001").unwrap();
     let source = include_str!(
@@ -7385,7 +7399,7 @@ fn task272b6_given_goals_execute_existing_fs() {
         resolved_ast::{LabelKind, LabelResolution}};
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -7642,7 +7656,7 @@ fn task272b6_given_and_membership_enforce_freshness_domains_and_whole_owners() {
     assert!(task272b1_witness_source(&two.replacen("such that A1: y0 in A", "such that A1: y0 = A", 1))
         .check_witness_goals().is_err());
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case| case.id.0 == super::NATIVE_WITNESS_GOAL_ID).unwrap();
     for source in [
         base.replace("given y0 being object such that A1: y0 in A;\n  take y0;",
@@ -7662,7 +7676,7 @@ fn task272b6_given_and_membership_enforce_freshness_domains_and_whole_owners() {
 #[test]
 fn task272b6_given_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|
         case.id.0 == "pass_formula_statement_given_existential_assumption_001").unwrap();
     let source = include_str!(
@@ -7693,7 +7707,7 @@ fn task272b7_hereby_goals_execute_existing_fs() {
     };
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan
         .cases
         .iter()
@@ -7907,7 +7921,7 @@ fn task272b7_hereby_refuses_partial_extra_and_foreign_source_effects() {
     assert!(steps[4..].iter().all(|step| step.owner() == steps[4].owner()));
     assert!(task272b1_witness_source(&two.replacen("thus X = X;", "thus X in X;", 1)).check_witness_goals().is_err());
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case| case.id.0 == super::NATIVE_WITNESS_GOAL_ID).unwrap();
     let source = "theorem Future: for X being set holds X=X proof let X be set; hereby thus Y=Y; end; let Y be set; end;";
     let frontend = metamorphic_guard::with_source(case, source, || super::run_frontend(&config.workspace_root, case, 0)).unwrap();
@@ -7922,7 +7936,7 @@ fn task272b7_hereby_refuses_partial_extra_and_foreign_source_effects() {
 #[test]
 fn task272b7_hereby_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|
         case.id.0 == "pass_formula_statement_hereby_diffuse_conclusion_001").unwrap();
     let source = include_str!(
@@ -7954,7 +7968,7 @@ fn task272b8_now_goals_execute_existing_fs() {
     use mizar_resolve::resolved_ast::{LabelKind, LabelResolution};
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|
         case.id.0 == "pass_formula_statement_now_diffuse_statement_001").unwrap();
     assert_eq!(super::formula_statement::run_formula_statement_case(&config.workspace_root, case, 0).status,
@@ -8202,7 +8216,7 @@ fn task272b8_now_refuses_unsupported_claims_labels_and_whole_owner_effects() {
     let foreign = format!("{}\n{}",base.replace("Diffuse1","First"),base.replace("Diffuse1","Second").replace("A1: now","Other: now"));
     assert!(task272b1_witness_source(&foreign).check_witness_goals().is_err());
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0==super::NATIVE_WITNESS_GOAL_ID).unwrap();
     let source = "theorem Future: for X being set holds X=X proof let X be set; N: now thus Y=Y; end; let Y be set; thus X=X by N; end;";
     let frontend = metamorphic_guard::with_source(case,source,||super::run_frontend(&config.workspace_root,case,0)).unwrap();
@@ -8217,7 +8231,7 @@ fn task272b8_now_refuses_unsupported_claims_labels_and_whole_owner_effects() {
 #[test]
 fn task272b8_now_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_now_diffuse_statement_001").unwrap();
     let source = include_str!(
         "../../../../tests/miz/pass/theorems/pass_formula_statement_now_diffuse_statement_001.miz"
@@ -8245,7 +8259,7 @@ fn task272b9_conjunction_goals_execute_new_source() {
         typed_ast::{TypeEntryActual,TypeStatus,TypedSiteRef}};
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|
         case.id.0 == "pass_advanced_semantics_native_conjunction_goals_001").unwrap();
     let frontend = super::run_frontend(&config.workspace_root,case,0).unwrap();
@@ -8347,7 +8361,7 @@ fn task272b9_conjunction_goals_execute_new_source() {
 #[test]
 fn task272b9_exact_admission_inventory_and_actual_selected_as_reject_crossed_pairs() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_advanced_semantics_native_conjunction_goals_001").unwrap();
     let old = plan.cases.iter().find(|case|case.id.0==super::NATIVE_WITNESS_GOAL_ID).unwrap();
     assert!(super::native_witness_goals_admitted(&config.workspace_root,case));
@@ -8534,7 +8548,7 @@ fn task272b10_compact_consider_goals_execute_existing_fs() {
     use mizar_syntax::SurfaceNodeKind as K;
     let source = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_consider_choice_001.miz");
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_consider_choice_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -8868,7 +8882,7 @@ fn task272b10_compact_consider_refuses_wrong_sources_guards_captures_and_citatio
     assert_ne!(steps[5].owner(),steps[14].owner());
     assert!(task272b1_witness_source(&two.replacen("A2: z = x","A2: x = x",1)).check_witness_goals().is_err());
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0==super::NATIVE_WITNESS_GOAL_ID).unwrap();
     let future = "theorem Future: for x,future being object holds x=x proof let x be object; A1: ex y being object st y=future proof take future; thus future=future; end; let future be object; consider z being object such that A2: z=future by A1; thus x=x; end;";
     let frontend = metamorphic_guard::with_source(case,future,||super::run_frontend(&config.workspace_root,case,0)).unwrap();
@@ -8883,7 +8897,7 @@ fn task272b10_compact_consider_refuses_wrong_sources_guards_captures_and_citatio
 #[test]
 fn task272b10_compact_consider_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_consider_choice_001").unwrap();
     let source = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_consider_choice_001.miz")
         .replace("for x being object holds x = x","for x being object st x = x holds x = x")
@@ -8913,7 +8927,7 @@ fn task272b11_case_goals_execute_existing_fs() {
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceFormulaConnective as C,SurfaceFormulaPrefixOperator as N};
     let source = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_per_cases_suppose_001.miz");
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_per_cases_suppose_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -9254,7 +9268,7 @@ fn task272b11_case_profile_refuses_other_hypotheses_citations_and_source_effects
 #[test]
 fn task272b11_case_native_gate_controls_actual_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_per_cases_suppose_001").unwrap();
     let source = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_per_cases_suppose_001.miz")
         .replacen(" by A1","",1);
@@ -9281,7 +9295,7 @@ fn task272b12_iff_goals_execute_existing_fs() {
     use mizar_resolve::resolved_ast::LabelKind;
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceFormulaConnective as C};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_iff_parenthesized_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -9502,7 +9516,7 @@ fn task272b12_iff_refuses_hidden_implications_bad_member_right_and_effect_cap_ex
 #[test]
 fn task272b12_iff_native_gate_controls_actual_c8_fs_result_on_each_imp_edge() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_iff_parenthesized_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/formulas/pass_formula_statement_iff_parenthesized_001.miz");
     for formula in ["((X = X implies X = X) iff X = X)","(X = X iff (X = X implies X = X))"] {
@@ -9532,7 +9546,7 @@ fn task272b13_singleton_chain_goals_execute_existing_fs() {
     use mizar_resolve::resolved_ast::{LabelKind,LabelResolution};
     use mizar_syntax::SurfaceNodeKind as K;
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_iterative_equality_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -9782,7 +9796,7 @@ fn task272b13_chain_validates_middle_frontier_endpoints_and_own_label() {
     // A header identity is not introduced by lexical presence or occurrence in the middle.
     let unavailable = "theorem UnintroducedMiddle: for a,b being set holds {a}={a} proof let a be set; C: {a}={b} .= {a}; thus thesis by C; end;";
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0==super::NATIVE_WITNESS_GOAL_ID).unwrap();
     let frontend = metamorphic_guard::with_source(case,unavailable,||super::run_frontend(&config.workspace_root,case,0)).unwrap();
     assert!(frontend.diagnostics.is_empty());
@@ -9870,7 +9884,7 @@ fn task272b13_compound_census_scalar_effects_and_old_atomic_caps_stay_bounded() 
 #[test]
 fn task272b13_chain_native_gate_controls_actual_c9_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_iterative_equality_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_iterative_equality_001.miz");
     let source = base.replace(".= {X};",".= {X}\n    .= {X};");
@@ -9899,7 +9913,7 @@ fn task272b14_type_assertion_goals_execute_existing_fs() {
     use mizar_resolve::resolved_ast::{LabelKind,SurfaceResolvedArena};
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceTokenKind as TK};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_is_type_assertion_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -10187,7 +10201,7 @@ fn task272b14_assertion_targets_census_free_ids_and_old_atomic_caps_stay_bounded
 #[test]
 fn task272b14_assertion_native_gate_controls_actual_c8_fs_result() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_is_type_assertion_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/formulas/pass_formula_statement_is_type_assertion_001.miz");
     let source = base.replace("X is set","(X is set implies X is set)");
@@ -10215,7 +10229,7 @@ fn task272b15_existing_c8_compositions_match_source_goals_types_and_labels() {
     use mizar_resolve::resolved_ast::{LabelKind,LabelResolution,SurfaceResolvedArena};
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceFormulaConnective as C,SurfaceFormulaPrefixOperator as N,SurfaceQuantifierKind as Q};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     for (id,nested) in [("pass_formula_statement_connective_precedence_001",false),
         ("pass_formula_statement_nested_quantifier_st_holds_001",true)] {
         let case = plan.cases.iter().find(|case|case.id.0==id).unwrap();
@@ -10519,7 +10533,7 @@ fn task272b16_builtin_assertion_widening_executes_actual_fs() {
     use mizar_resolve::{names::SourceVariableTypeRadix as R,resolved_ast::{LabelKind,SurfaceResolvedArena}};
     use mizar_syntax::{SurfaceQuantifierKind as QuantifierKind,SurfaceNodeKind as K,SurfaceTokenKind as TK};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_reconsider_builtin_widening_001").unwrap();
     let result = super::formula_statement::run_formula_statement_case(&config.workspace_root,case,0);
     assert_eq!(result.status,super::FormulaStatementCaseStatus::Passed);
@@ -10850,7 +10864,7 @@ fn task272b16_actual_fs_goal_gate_and_conversion_alias_boundary() {
         type_checker::{CoercionRequestKind as C,TypeFactQueryEngine,TypeFactQueryStatus as Q,TypeHeadInput as H},
         typed_ast::{CoercionStatus,FactStatus}};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_formula_statement_reconsider_builtin_widening_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/variables/pass_formula_statement_reconsider_builtin_widening_001.miz");
     for source in [base.replacen("thus X is object;","thus Y is object;",1),
@@ -10901,7 +10915,7 @@ fn task272b17_finite_enumeration_goals_execute_actual_membership_case() {
     use mizar_resolve::resolved_ast::{LabelKind,SurfaceResolvedArena};
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceQuantifierKind as Q};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_proof_verification_term_set_enumeration_membership_001").unwrap();
     let result = super::proof_verification::run_proof_verification_case(&config.workspace_root,&config.workspace_root.join("tests"),case,0);
     assert_eq!(result.status,super::ProofVerificationCaseStatus::Passed);
@@ -11215,7 +11229,7 @@ fn task272b17_order_arity_constructor_frontier_and_scalar_caps_stay_bounded() {
     let chain = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_iterative_equality_001.miz").replace("{X}","{X,X}");
     assert!(task272b1_witness_source(&chain).check_witness_goals().is_err());
     let source = "theorem UnintroducedLeaf: for a,b being object holds a in {a,b} proof let a be object; thus a in {a,b}; end;";
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0==super::NATIVE_WITNESS_GOAL_ID).unwrap();
     let frontend = metamorphic_guard::with_source(case,source,||super::run_frontend(&config.workspace_root,case,0)).unwrap();
     assert!(frontend.diagnostics.is_empty()); let ast = frontend.ast.unwrap();
@@ -11227,7 +11241,7 @@ fn task272b17_order_arity_constructor_frontier_and_scalar_caps_stay_bounded() {
 #[test]
 fn task272b17_actual_pv_gate_refuses_outside_theorem_reserved_metadata_after_normalization() {
     use mizar_checker::source_proof_local_declaration::SourceProofIntentStatus as S;
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|case|case.id.0=="pass_proof_verification_term_set_enumeration_membership_001").unwrap();
     let source = format!("reserve z for object;\n{}",include_str!("../../../../tests/miz/pass/terms/pass_proof_verification_term_set_enumeration_membership_001.miz"));
     let first = metamorphic_guard::with_source(case,&source,||super::proof_verification::metamorphic_proof_observation(&config.workspace_root,case,0)).unwrap();
@@ -11257,12 +11271,12 @@ fn task272b18_empty_enumeration_goals_use_actual_inactive_binder_free_source() {
     use mizar_resolve::{names::SourceVariableTypeRadix as R,resolved_ast::{LabelKind,SurfaceResolvedArena}};
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceTokenKind as TK};
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_proof_verification_term_empty_enumeration_goal_001").unwrap();
     assert!(case.expectation.tags.is_empty());
     assert!(!super::is_active_proof_verification(case));
-    assert_eq!(super::active_proof_verification_cases(&plan).count(),23);
-    assert!(!super::active_proof_verification_cases(&plan).any(|c|c.id==case.id));
+    assert_eq!(super::active_proof_verification_cases(plan).count(),23);
+    assert!(!super::active_proof_verification_cases(plan).any(|c|c.id==case.id));
     let frontend = super::run_frontend(&config.workspace_root,case,0).unwrap();
     assert!(frontend.diagnostics.is_empty(),"{:?}",frontend.diagnostics);
     let ast = frontend.ast.expect("actual inactive EmptyGoal source");
@@ -11466,9 +11480,9 @@ fn task272b18_unchanged_empty_equality_keeps_unused_object_binders_and_real_set_
 #[test]
 fn task272b18_empty_values_keep_mixed_constructors_alpha_and_actual_inactive_source_layout() {
     use mizar_checker::source_proof_local_declaration::{SourceProofGoal as G,SourceProofTerm as T};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_proof_verification_term_empty_enumeration_goal_001").unwrap();
-    assert!(super::syntax_smoke_cases(&plan).any(|c|c.id==case.id));
+    assert!(super::syntax_smoke_cases(plan).any(|c|c.id==case.id));
     let base = include_str!("../../../../tests/miz/pass/terms/pass_proof_verification_term_empty_enumeration_goal_001.miz");
     for source in [base.replace("EmptyGoal","RenamedEmpty").replace(';',";\n"),base.replace("{} is set","({} is set)")] {
         let frontend = metamorphic_guard::with_source(case,&source,||super::run_frontend(&config.workspace_root,case,0)).unwrap();
@@ -11542,14 +11556,14 @@ fn task272b19_iff_directions_use_actual_written_implications_and_child_proof_own
         typed_ast::{TypeEntryActual,TypeStatus,TypedSiteRef}};
     use mizar_resolve::{names::SourceVariableTypeRadix as R,resolved_ast::{LabelKind,SurfaceResolvedArena}};
     use mizar_syntax::{SurfaceFormulaConnective as C,SurfaceNodeKind as K,SurfaceQuantifierKind as Q,SurfaceTokenKind as TK};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_formula_statement_iff_direction_goals_001").unwrap();
     assert!(case.expectation.tags.is_empty());
     assert!(!super::is_active_proof_verification(case));
     assert!(!super::formula_statement::is_active_formula_statement(&config.workspace_root,case));
-    assert_eq!(super::active_proof_verification_cases(&plan).count(),23);
-    assert_eq!(super::active_formula_statement_cases(&config.workspace_root,&plan).count(),23);
-    assert!(super::syntax_smoke_cases(&plan).any(|c|c.id==case.id));
+    assert_eq!(super::active_proof_verification_cases(plan).count(),23);
+    assert_eq!(super::active_formula_statement_cases(&config.workspace_root,plan).count(),23);
+    assert!(super::syntax_smoke_cases(plan).any(|c|c.id==case.id));
     let frontend = super::run_frontend(&config.workspace_root,case,0).unwrap();
     assert!(frontend.diagnostics.is_empty(),"{:?}",frontend.diagnostics);
     let ast = frontend.ast.expect("actual inactive IffDirections source");
@@ -11750,7 +11764,7 @@ fn task272b19_direction_variants_keep_own_written_residuals_types_and_unproved_p
     use mizar_checker::{binding_env::BindingContextLayer as L,
         source_proof_local_declaration::{SourceProofGoal as G,SourceProofIntentStatus as S},
         type_checker::TypeHeadRef,typed_ast::TypeEntryActual};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_formula_statement_iff_direction_goals_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_iff_direction_goals_001.miz");
     for source in [base.replace("x","Value").replace("IffDirections","RenamedDirections"),base.replace(';',";\n"),
@@ -11793,7 +11807,7 @@ fn task272b19_direction_variants_keep_own_written_residuals_types_and_unproved_p
 #[test]
 fn task272b19_wrong_direction_associations_refuse_after_genuine_native_a_and_base() {
     use mizar_checker::source_proof_local_declaration::SourceProofIntentStatus as S;
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_formula_statement_iff_direction_goals_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_iff_direction_goals_001.miz");
     let forward = "  thus x = x implies x is object\n  proof\n    assume x = x;\n    thus x is object;\n  end;\n";
@@ -11825,7 +11839,7 @@ fn task272b19_wrong_direction_associations_refuse_after_genuine_native_a_and_bas
 
 #[test]
 fn task272b19_direction_profile_keeps_prior_effect_child_citation_and_residual_caps() {
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_formula_statement_iff_direction_goals_001").unwrap();
     let base = include_str!("../../../../tests/miz/pass/theorems/pass_formula_statement_iff_direction_goals_001.miz");
     for (name,source) in [
@@ -11864,12 +11878,12 @@ fn task279a_intrinsic_redefinition_cases_preserve_real_roots_targets_and_install
         names::{LocalTermScope,resolve_template_formal},resolved_ast::SurfaceResolvedArena,symbols::source_declaration_shells};
     use mizar_session::SourceAnchor;
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceTokenKind as TK};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let mut prepared = Vec::new();
     for (form,id) in [(0,"pass_type_elaboration_redefinition_intrinsic_attribute_001"),
         (1,"pass_type_elaboration_redefinition_intrinsic_predicate_001"),(2,"pass_type_elaboration_redefinition_intrinsic_functor_001")] {
         let case = plan.cases.iter().find(|c|c.id.0==id).unwrap();
-        assert!(super::active_type_elaboration_cases(&plan).any(|c|c.id==case.id));
+        assert!(super::active_type_elaboration_cases(plan).any(|c|c.id==case.id));
         assert_eq!(case.expectation.tags,["active_type_elaboration"]);
         let frontend = super::run_frontend(&config.workspace_root,case,0).unwrap();
         assert!(frontend.diagnostics.is_empty(),"{id}: {:?}",frontend.diagnostics);
@@ -12121,7 +12135,7 @@ fn task279a_intrinsic_source_inputs(
 fn task279a_renamed_formals_notation_and_layout_reach_real_installed_cases() {
     use std::sync::Arc;
     use mizar_checker::source_redefinition::{SourceOrdinaryRootHandoff,SourceRedefinitionHandoff};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     for (id,notation,base_label,refined_label) in [
         ("pass_type_elaboration_redefinition_intrinsic_attribute_001","rmarked","ABase","ARefined"),
         ("pass_type_elaboration_redefinition_intrinsic_predicate_001","eqv","PBase","PRefined"),
@@ -12164,7 +12178,7 @@ fn task279a_all_ordinary_roots_precede_unique_strict_target_or_cross_vector_ambi
     use mizar_resolve::env::SymbolKind;
     use mizar_session::SourceAnchor;
     use mizar_syntax::SurfaceNodeKind as K;
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_type_elaboration_redefinition_intrinsic_predicate_001").unwrap();
     let first = "definition let a be object; let b be set; pred Broad: a eqv b means a=b; end;\n";
     let exact = "definition let a,b be set; pred Exact: a eqv b means a=b; end;\n";
@@ -12214,7 +12228,7 @@ fn task279a_all_ordinary_roots_precede_unique_strict_target_or_cross_vector_ambi
 fn task279a_non_strict_and_unmatched_notation_fail_only_after_real_ordinary_roots() {
     use std::sync::Arc;
     use mizar_checker::source_redefinition::{SourceOrdinaryRootHandoff,SourceRedefinitionHandoff};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     for (id,notation) in [("pass_type_elaboration_redefinition_intrinsic_attribute_001","rmarked"),
         ("pass_type_elaboration_redefinition_intrinsic_predicate_001","eqv"),("pass_type_elaboration_redefinition_intrinsic_functor_001","ident")] {
         let case = plan.cases.iter().find(|c|c.id.0==id).unwrap(); let base = std::fs::read_to_string(&case.source_path).unwrap();
@@ -12236,7 +12250,7 @@ fn task279a_non_strict_and_unmatched_notation_fail_only_after_real_ordinary_root
 fn task279a_unsupported_source_profiles_do_not_publish_partial_targets_or_cases() {
     use std::sync::Arc;
     use mizar_checker::source_redefinition::{SourceOrdinaryRootHandoff,SourceRedefinitionHandoff};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let case = plan.cases.iter().find(|c|c.id.0=="pass_type_elaboration_redefinition_intrinsic_attribute_001").unwrap();
     let base = std::fs::read_to_string(&case.source_path).unwrap(); let (ordinary,refined) = base.split_once("\nend;\ndefinition\n").unwrap();
     let flag = "definition let u be set; attr Flag: u is marked means u=u; end;\n";
@@ -12293,14 +12307,14 @@ fn task279b_explicit_local_targets_preserve_written_roots_and_installed_transact
         names::{LocalTermScope,resolve_template_formal},symbols::source_declaration_shells};
     use mizar_session::SourceAnchor;
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceTokenKind as TK};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     let mut prepared = Vec::new();
     for (form,id,legacy) in [(0,"pass_type_elaboration_redefinition_explicit_attribute_001",false),
         (1,"pass_type_elaboration_redefinition_explicit_predicate_001",false),
         (2,"pass_type_elaboration_redefinition_explicit_functor_001",false),
         (0,"pass_type_elaboration_redefinition_intrinsic_attribute_001",true)] {
         let case = plan.cases.iter().find(|c|c.id.0==id).unwrap();
-        assert!(super::active_type_elaboration_cases(&plan).any(|c|c.id==case.id));
+        assert!(super::active_type_elaboration_cases(plan).any(|c|c.id==case.id));
         assert_eq!(case.expectation.tags,["active_type_elaboration"]);
         let base = std::fs::read_to_string(&case.source_path).unwrap();
         let source = if legacy {base.replace("coherence proof", "coherence with ABase proof")} else {base};
@@ -12570,7 +12584,7 @@ fn task279b_written_labels_survive_choice_order_alpha_layout_and_receiver_replay
         typed_ast::{InitialObligationStatus,TypedSiteRef}};
     use mizar_session::SourceAnchor;
     use mizar_syntax::{SurfaceNodeKind as K,SurfaceTokenKind as TK};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     for (form,id,base_label,refined_label,notation) in [
         (0,"pass_type_elaboration_redefinition_explicit_attribute_001","ABase","ARefined","rmarked"),
         (1,"pass_type_elaboration_redefinition_explicit_predicate_001","PRight","PRefined","eqv"),
@@ -12644,7 +12658,7 @@ fn task279b_written_labels_survive_choice_order_alpha_layout_and_receiver_replay
 fn task279b_invalid_explicit_labels_never_fall_back_to_an_eligible_omitted_root() {
     use std::sync::Arc;
     use mizar_checker::source_redefinition::{SourceOrdinaryRootHandoff,SourceRedefinitionHandoff};
-    let config = step5c11_config(); let plan = crate::harness::build_test_plan(&config).unwrap();
+    let config = step5c11_config(); let plan = step5c11_plan();
     for (form,id,base_label,refined_label,notation) in [
         (0,"pass_type_elaboration_redefinition_intrinsic_attribute_001","ABase","ARefined","rmarked"),
         (1,"pass_type_elaboration_redefinition_intrinsic_predicate_001","PBase","PRefined","eqv"),
@@ -12690,7 +12704,7 @@ fn task279_remainder_frontend_prerequisites() {
     use mizar_syntax::SurfaceNodeKind as K;
 
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     for (id, source_id, alias) in [
         (
             "pass_type_elaboration_redefinition_intrinsic_attribute_001",
@@ -12752,8 +12766,7 @@ fn task279_remainder_positive_source_inputs_transport_only_pending_redefinition(
     use mizar_resolve::env::RelationKind;
     use mizar_syntax::{SurfaceNodeKind as K, SurfaceTokenKind as TK};
 
-    let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let typed_site = |original: &mizar_checker::typed_ast::TypedAst, row: &mizar_checker::typed_ast::SourceNode| {
         TypedSiteRef::Node(original.nodes().iter().find(|(_, node)| node.resolved_node == Some(row.site())).unwrap().0)
     };
@@ -12889,7 +12902,7 @@ fn task279_remainder_positive_source_inputs_transport_only_pending_redefinition(
 #[test]
 fn task279_remainder_real_advanced_semantics_case_is_stable_and_metadata_bound() {
     let config = step5c11_config();
-    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let plan = step5c11_plan();
     let id = "pass_advanced_semantics_redefinition_pending_001";
     let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
     assert!(super::step5c13_overload_admitted(&config.workspace_root, case));

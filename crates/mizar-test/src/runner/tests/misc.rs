@@ -50,7 +50,17 @@ fn readable_constructor_heads_reach_genuine_frontend_patterns_and_later_uses() {
 
 #[test]
 fn repository_cases_match_fresh_discovery_and_keep_owned_mutations_local() {
+    use crate::runner;
     let fresh = build_test_plan(&step5c11_config()).unwrap();
+    assert!(std::ptr::eq(step5c11_plan(), step5c11_plan()));
+    assert_eq!(step5c11_plan(), &fresh);
+    let (mut fixture, mut source) = step5c11_source_case("functorial");
+    let expected = fresh.cases.iter().find(|case| case.id == fixture.id).unwrap();
+    let fresh_source = std::fs::read_to_string(&expected.source_path).unwrap();
+    assert_eq!((&fixture, &source), (expected, &fresh_source));
+    fixture.expectation.tags.push("local-mutation".to_owned());
+    source.push_str("\ninvalid fixture mutation");
+    assert_eq!(step5c11_source_case("functorial"), (expected.clone(), fresh_source));
     let selectors: [fn() -> crate::harness::TestCase; 2] =
         [step5c3_registration_case, step5c13_registration_case];
     for select in selectors {
@@ -60,6 +70,75 @@ fn repository_cases_match_fresh_discovery_and_keep_owned_mutations_local() {
         case.expectation.tags.push("local-mutation".to_owned());
         assert_eq!(&select(), expected);
     }
+
+    let root = step5c11_config().workspace_root;
+    let tests_root = root.join("tests");
+    macro_rules! compare_execution {
+        ($cases:expr, $run:expr, $failure:expr, $status:expr, $result:ty) => {{
+            let mut selected = $cases.take(2).cloned().collect::<Vec<_>>();
+            if let Some(case) = $cases.find(|case| case.expectation.expected_outcome == runner::ExpectedOutcome::Fail) {
+                selected.push(case.clone());
+            }
+            let cases = selected.iter().collect::<Vec<_>>();
+            let run = |case: &crate::harness::TestCase, ordinal| (ordinal, ($run)(case, ordinal));
+            let failure = |case: &crate::harness::TestCase, result: &(usize, $result)|
+                (result.1.status == $status).then(|| ($failure)(case, &result.1));
+            let mut serial_diagnostics = Vec::new();
+            let serial = runner::shared::run_admitted_cases(cases.clone(), &mut serial_diagnostics, run, failure, 1);
+            let mut parallel_diagnostics = Vec::new();
+            let parallel = runner::shared::run_admitted_cases(cases.clone(), &mut parallel_diagnostics, run, failure, 4);
+            assert_eq!(serial, parallel);
+            assert_eq!(serial_diagnostics, parallel_diagnostics);
+            assert_eq!(serial.iter().map(|item| item.0).collect::<Vec<_>>(), (0..cases.len()).collect::<Vec<_>>());
+        }};
+    }
+    compare_execution!(runner::active_parse_only_cases(&fresh), |case, ordinal| runner::run_parse_only_case(&root, &tests_root, case, ordinal), runner::parse_only_failure_diagnostic, runner::ParseOnlyCaseStatus::Failed, runner::ParseOnlyCaseResult);
+    compare_execution!(runner::active_declaration_symbol_cases(&fresh), |case, ordinal| runner::run_declaration_symbol_case(&root, case, ordinal), runner::declaration_symbol_failure_diagnostic, runner::DeclarationSymbolCaseStatus::Failed, runner::DeclarationSymbolCaseResult);
+    compare_execution!(runner::active_type_elaboration_cases(&fresh), |case, ordinal| runner::run_type_elaboration_case(&root, &tests_root, case, ordinal), runner::type_elaboration_failure_diagnostic, runner::TypeElaborationCaseStatus::Failed, runner::TypeElaborationCaseResult);
+    compare_execution!(runner::active_formula_statement_cases(&root, &fresh), |case, ordinal| runner::run_formula_statement_case(&root, case, ordinal), runner::formula_statement_failure_diagnostic, runner::FormulaStatementCaseStatus::Failed, runner::FormulaStatementCaseResult);
+    compare_execution!(runner::active_proof_verification_cases(&fresh), |case, ordinal| runner::run_proof_verification_case(&root, &tests_root, case, ordinal), runner::proof_verification_failure_diagnostic, runner::ProofVerificationCaseStatus::Failed, runner::ProofVerificationCaseResult);
+
+    let mut corrupted = runner::active_parse_only_cases(&fresh).next().unwrap().clone();
+    corrupted.expectation.diagnostic_codes = vec!["missing-diagnostic".to_owned()];
+    let mut diagnostics = Vec::new();
+    let run_failed = |case: &crate::harness::TestCase, ordinal| runner::run_parse_only_case(&root, &tests_root, case, ordinal);
+    let failure = |case: &crate::harness::TestCase, result: &runner::ParseOnlyCaseResult| (result.status == runner::ParseOnlyCaseStatus::Failed).then(|| runner::parse_only_failure_diagnostic(case, result));
+    let failed = runner::shared::run_admitted_cases(vec![&corrupted; 3], &mut diagnostics,
+        run_failed, failure, 4);
+    let mut serial_diagnostics = Vec::new();
+    let serial_failed = runner::shared::run_admitted_cases(vec![&corrupted; 3], &mut serial_diagnostics, run_failed, failure, 1);
+    assert_eq!((failed.clone(), &diagnostics), (serial_failed, &serial_diagnostics));
+    assert_eq!(failed[0].status, runner::ParseOnlyCaseStatus::Failed);
+    assert_eq!(diagnostics, vec![runner::parse_only_failure_diagnostic(&corrupted, &failed[0]); 3]);
+    assert_eq!(runner::shared::run_admitted_cases(vec![&corrupted], &mut Vec::new(), |_, ordinal| ordinal, |_, _| None, 0), vec![0]);
+    let empty: Vec<usize> = runner::shared::run_admitted_cases(Vec::new(), &mut Vec::new(), |_, ordinal| ordinal, |_, _| None, 4);
+    assert!(empty.is_empty());
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(4);
+    let started = AtomicUsize::new(0);
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let ordinals = runner::shared::run_admitted_cases(vec![&corrupted; workers * 2], &mut Vec::new(), |_, ordinal| {
+        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(current, Ordering::SeqCst);
+        started.fetch_add(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while started.load(Ordering::SeqCst) < workers {
+            assert!(std::time::Instant::now() < deadline, "admitted cases did not overlap");
+            std::thread::yield_now();
+        }
+        active.fetch_sub(1, Ordering::SeqCst);
+        ordinal
+    }, |_, _| None, usize::MAX);
+    assert_eq!(ordinals, (0..workers * 2).collect::<Vec<_>>());
+    assert_eq!(peak.load(Ordering::SeqCst), workers);
+    assert!(std::panic::catch_unwind(|| runner::shared::run_admitted_cases(vec![&corrupted; workers], &mut Vec::new(), |_, _| -> usize { panic!("worker panic") }, |_, _| None, 4)).is_err());
+    let override_text = "begin\n";
+    metamorphic_guard::with_source(&corrupted, override_text, || {
+        let outputs = runner::shared::run_admitted_cases(vec![&corrupted; 2], &mut Vec::new(), |case, ordinal| runner::run_frontend(&root, case, ordinal).unwrap().source_text, |_, _| None, 4);
+        assert!(outputs.iter().all(|source| source.as_ref() == override_text));
+    });
 }
 
 #[test]

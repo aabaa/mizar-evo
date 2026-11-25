@@ -32,20 +32,68 @@ thread_local! {
 
 const ALLOW_FRONTEND_RECOVERY_DIAGNOSTICS_TAG: &str = "allow_frontend_recovery_diagnostics";
 
-pub(super) fn run_admitted_cases<'a, R>(
+pub(super) fn run_admitted_cases<'a, R: Send>(
     cases: impl IntoIterator<Item = &'a TestCase>,
     diagnostics: &mut Vec<ValidationDiagnostic>,
-    mut run: impl FnMut(&TestCase, usize) -> R,
+    run: impl Fn(&TestCase, usize) -> R + Sync,
     mut failure: impl FnMut(&TestCase, &R) -> Option<ValidationDiagnostic>,
+    worker_limit: usize,
 ) -> Vec<R> {
-    let mut results = Vec::new();
-    for (ordinal, case) in cases.into_iter().enumerate() {
-        let result = run(case, ordinal);
-        if let Some(diagnostic) = failure(case, &result) {
-            diagnostics.push(diagnostic);
-        }
-        results.push(result);
-    }
+    let cases = cases.into_iter().collect::<Vec<_>>();
+    let workers = worker_limit
+        .clamp(1, 4)
+        .min(std::thread::available_parallelism().map_or(1, usize::from))
+        .min(cases.len());
+    #[cfg(test)]
+    let workers = if METAMORPHIC_SOURCE.with(|slot| slot.borrow().is_some()) {
+        1
+    } else {
+        workers
+    };
+    let mut ordered = if workers <= 1 {
+        cases
+            .iter()
+            .enumerate()
+            .map(|(ordinal, case)| (ordinal, run(case, ordinal)))
+            .collect::<Vec<_>>()
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let handles = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut results = Vec::new();
+                        loop {
+                            let ordinal = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(case) = cases.get(ordinal) else {
+                                break;
+                            };
+                            results.push((ordinal, run(case, ordinal)));
+                        }
+                        results
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .flat_map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    ordered.sort_by_key(|(ordinal, _)| *ordinal);
+    let results = ordered
+        .into_iter()
+        .map(|(ordinal, result)| {
+            if let Some(diagnostic) = failure(cases[ordinal], &result) {
+                diagnostics.push(diagnostic);
+            }
+            result
+        })
+        .collect();
     diagnostics.sort();
     results
 }

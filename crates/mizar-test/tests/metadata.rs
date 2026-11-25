@@ -3044,6 +3044,8 @@ tests = ["tests/miz/pass/parser/stage_mismatch.expect.toml"]
 
 #[test]
 fn plan_order_is_deterministic_by_expectation_path() {
+    let repository = repository_plan();
+    assert_eq!(repository, build_test_plan(&repository_config()).unwrap());
     let corpus = Corpus::new();
     corpus.add_requirement("spec.en.test.basic", &[]);
     corpus.add_case("tests/lexical/pass/z_case", "z_case", "spec.en.test.basic");
@@ -3063,6 +3065,19 @@ fn plan_order_is_deterministic_by_expectation_path() {
             PathBuf::from("tests/lexical/pass/z_case.expect.toml"),
         ]
     );
+    corpus.add_case(
+        "tests/lexical/pass/new_case",
+        "new_case",
+        "spec.en.test.basic",
+    );
+    assert_eq!(corpus.plan().cases.len(), 3);
+    assert_eq!(plan.cases.len(), 2);
+    corpus.write(
+        "tests/lexical/pass/a_case.expect.toml",
+        "schema_version = \"bad\"\n",
+    );
+    assert_has_code(&corpus.plan(), "E-EXPECT-SCHEMA");
+    assert_eq!(repository_plan(), repository);
 }
 
 #[test]
@@ -3215,6 +3230,20 @@ fn active_runner_reports_are_byte_stable_across_repeated_runs() {
     assert!(proof_first.contains(
         "proof-verification-result|pass_proof_verification_contradiction_formula_constant_001"
     ));
+
+    let formula_first = mizar_test::run_formula_statement_corpus(&config).unwrap();
+    let formula_second = mizar_test::run_formula_statement_corpus(&config).unwrap();
+    assert_eq!(formula_first, formula_second);
+    assert_eq!(
+        formula_first
+            .results
+            .iter()
+            .map(|result| &result.id)
+            .collect::<Vec<_>>(),
+        mizar_test::active_formula_statement_cases(&root, &plan)
+            .map(|case| &case.id)
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -12509,7 +12538,9 @@ fn rel_string(root: &Path, path: &Path) -> String {
 }
 
 fn repository_plan() -> TestPlan {
-    build_test_plan(&repository_config()).unwrap()
+    static PLAN: std::sync::OnceLock<TestPlan> = std::sync::OnceLock::new();
+    PLAN.get_or_init(|| build_test_plan(&repository_config()).unwrap())
+        .clone()
 }
 
 fn repository_config() -> DiscoveryConfig {

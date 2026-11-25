@@ -2310,11 +2310,11 @@ harness は identical inputs が次を生成することを check する。
 
 parallel execution は runtime を変えてよいが、observable results を変えてはならない。
 
-task 11 の implemented coverage は、metadata plan と active runner report を
-deterministic byte strings に render し、repeated build/run を比較する。
-snapshot-level determinism と parallel equivalence は general snapshot record helper
-で cover する。active parallel runner subcommands は、consumer crate が parallel
-execution を公開するまで future work のままである。
+parse-only、declaration-symbol、type-elaboration、formula-statement、proof-verification は
+available parallelism とケース数で制限した最大4個の scoped worker で実行する。
+結果は計画の ordinal と順序、整列した診断を保ち、admission と失敗規則は変わらない。
+呼出し元スレッドの source override は逐次実行する。不変の repository test plan と source base は
+共有し、変更は clone を所有する。可変 filesystem plan と heading index は検証ごとに保持する。
 
 ## Reporting
 

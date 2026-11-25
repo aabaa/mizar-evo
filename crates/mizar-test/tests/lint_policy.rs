@@ -331,6 +331,53 @@ fn documentation_volume_stays_within_baseline() {
 
 #[test]
 fn task_contracts_are_recursively_paired_and_supported_links_resolve() {
+    let fixture = std::env::temp_dir().join(format!("mizar-test-headings-{}", std::process::id()));
+    fs::create_dir_all(fixture.join("sub")).unwrap();
+    let source = fixture.join("source.md");
+    let target = fixture.join("target.md");
+    let document = "# Source\n[self](#source)\n[first](target.md#repeat)\n[duplicate](sub/../target.md#repeat-1)\n[hidden](target.md#hidden)\n[missing](missing.md)\n";
+    fs::write(&source, document).unwrap();
+    fs::write(&target, "# Repeat\n# Repeat\n```md\n# Hidden\n```\n").unwrap();
+    let mut headings = BTreeMap::new();
+    let mut violations = Vec::new();
+    validate_local_markdown_links(&source, document, &mut headings, &mut violations);
+    assert_eq!(
+        headings.len(),
+        2,
+        "relative aliases share one heading index"
+    );
+    assert_eq!(
+        violations,
+        vec![
+            format!(
+                "{}: fragment #hidden does not exist in {}",
+                source.display(),
+                target.display()
+            ),
+            format!(
+                "{}: local Markdown target does not exist: missing.md",
+                source.display()
+            ),
+        ]
+    );
+    fs::write(&target, "# Changed\n").unwrap();
+    let mut headings = BTreeMap::new();
+    let mut violations = Vec::new();
+    validate_local_markdown_links(
+        &source,
+        "[changed](target.md#changed)\n[removed](target.md#repeat)\n",
+        &mut headings,
+        &mut violations,
+    );
+    assert_eq!(
+        violations,
+        vec![format!(
+            "{}: fragment #repeat does not exist in {}",
+            source.display(),
+            target.display()
+        )]
+    );
+    fs::remove_dir_all(fixture).unwrap();
     assert_eq!(
         sha256_hex(b""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -372,6 +419,7 @@ fn task_contracts_are_recursively_paired_and_supported_links_resolve() {
 
     let mut ids = BTreeMap::new();
     let mut violations = Vec::new();
+    let mut headings = BTreeMap::new();
     validate_legacy_compaction_manifest(&workspace, &mut violations);
     let plan_backlinks = crate_plan_backlinks(&workspace.join("doc/design"));
     for relative_path in &en_paths {
@@ -457,7 +505,7 @@ fn task_contracts_are_recursively_paired_and_supported_links_resolve() {
                 &links,
                 &mut violations,
             );
-            validate_local_markdown_links(&path, &document, &mut violations);
+            validate_local_markdown_links(&path, &document, &mut headings, &mut violations);
         }
     }
 
@@ -1637,7 +1685,12 @@ fn markdown_target_path(source_path: &Path, destination: &str) -> Option<PathBuf
     source_path.parent().map(|parent| parent.join(target))
 }
 
-fn validate_local_markdown_links(source_path: &Path, document: &str, violations: &mut Vec<String>) {
+fn validate_local_markdown_links(
+    source_path: &Path,
+    document: &str,
+    headings: &mut BTreeMap<PathBuf, BTreeSet<String>>,
+    violations: &mut Vec<String>,
+) {
     for destination in markdown_link_destinations(document) {
         let Some(target_path) = markdown_target_path(source_path, &destination) else {
             continue;
@@ -1656,12 +1709,16 @@ fn validate_local_markdown_links(source_path: &Path, document: &str, violations:
         if fragment.is_empty() {
             continue;
         }
-        let target_document = if target_path == source_path {
-            document.to_owned()
-        } else {
-            read_to_string(&target_path)
-        };
-        if !markdown_heading_slugs(&target_document).contains(fragment) {
+        let canonical = fs::canonicalize(&target_path)
+            .unwrap_or_else(|error| panic!("failed to resolve {}: {error}", target_path.display()));
+        let slugs = headings.entry(canonical).or_insert_with(|| {
+            if target_path == source_path {
+                markdown_heading_slugs(document)
+            } else {
+                markdown_heading_slugs(&read_to_string(&target_path))
+            }
+        });
+        if !slugs.contains(fragment) {
             violations.push(format!(
                 "{}: fragment #{fragment} does not exist in {}",
                 source_path.display(),
