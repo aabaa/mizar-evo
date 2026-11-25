@@ -133,6 +133,289 @@ fn current_caller_capture(
 }
 
 #[test]
+fn driver_current_caller_ensures_stored_captures_are_pure() {
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    for open in [false, true] {
+        let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, open);
+        let output = output.unwrap();
+        assert!(output.diagnostics.is_empty());
+        let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+        assert_eq!(expected, Ok(true));
+        let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
+        let (_, submit) = fixture.submit_request(vec![], vec![]);
+        let submission = driver
+            .submit_captured(
+                session.clone(),
+                &ids,
+                &snapshots,
+                submit,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            submission.status,
+            DriverSubmissionStatus::BlockedByMissingPhaseServices
+        );
+        let before = driver.session(session.id()).unwrap().clone();
+        fixture.write(b"changed after capture; invalid source");
+        for _ in 0..2 {
+            assert_eq!(
+                driver.check_current_source_unary_caller_ensures(
+                    session.id(),
+                    &snapshots,
+                    output.source.source_id,
+                    &policy
+                ),
+                expected
+            );
+        }
+        assert_eq!(driver.session(session.id()), Some(&before));
+        assert_eq!(before.captured(), session.captured());
+    }
+}
+
+#[test]
+fn driver_current_caller_ensures_selects_only_stored_sessions() {
+    let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (mut session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+    let source = output.unwrap().source.source_id;
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
+    let (_, submit) = fixture.submit_request(vec![], vec![]);
+    driver
+        .submit_captured(
+            session.clone(),
+            &ids,
+            &snapshots,
+            submit,
+            Default::default(),
+        )
+        .unwrap();
+    let before = driver.session(session.id()).unwrap().clone();
+    let unknown = ids.next_session_id().unwrap();
+    assert!(driver.session(unknown).is_none());
+    assert_eq!(
+        driver.check_current_source_unary_caller_ensures(unknown, &snapshots, source, &policy),
+        Err("algorithms.driver.unknown_session".into())
+    );
+    let mut foreign = ids
+        .next_source_id(session.captured().snapshot().id)
+        .unwrap();
+    if foreign == source {
+        foreign = ids
+            .next_source_id(session.captured().snapshot().id)
+            .unwrap();
+    }
+    assert_ne!(foreign, source);
+    assert_eq!(
+        driver.check_current_source_unary_caller_ensures(
+            session.id(),
+            &snapshots,
+            foreign,
+            &policy
+        ),
+        Err("algorithms.driver.source_not_captured".into())
+    );
+    let mut cloned = session.clone();
+    assert!(session.cancel());
+    assert!(cloned.finish(BuildSessionOutcome::Superseded));
+    for changed in [session, cloned] {
+        assert_eq!(
+            changed.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            Err("algorithms.driver.current_capture_required".into())
+        );
+        assert_eq!(
+            driver.check_current_source_unary_caller_ensures(
+                changed.id(),
+                &snapshots,
+                source,
+                &policy
+            ),
+            Ok(true)
+        );
+    }
+    assert_eq!(driver.session(before.id()), Some(&before));
+}
+
+#[test]
+fn driver_current_caller_ensures_refuses_older_lane_generations() {
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    for same_snapshot in [false, true] {
+        let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (old, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+        let source = output.unwrap().source.source_id;
+        let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
+        let (_, submit) = fixture.submit_request(vec![], vec![]);
+        driver
+            .submit_captured(old.clone(), &ids, &snapshots, submit, Default::default())
+            .unwrap();
+        let (mut draft, submit) = fixture.submit_request(vec![], vec![]);
+        draft.generation = BuildRequestGeneration::new(1);
+        let newer = if same_snapshot {
+            draft.source_inputs = old.request().source_inputs.clone();
+            driver
+                .submit(draft, &ids, &snapshots, submit, Default::default())
+                .unwrap()
+        } else {
+            draft.source_inputs.versions.clear();
+            draft.verifier_config = VerifierConfigInput::new(hash(3));
+            let (loader, _, input) = &old.captured().native_sources().unwrap()[0];
+            let newer = draft
+                .capture_sources(&ids, &snapshots, vec![(loader.clone(), input.clone())])
+                .unwrap();
+            driver
+                .submit_captured(newer, &ids, &snapshots, submit, Default::default())
+                .unwrap()
+        };
+        assert_eq!(
+            newer.publication_decision,
+            mizar_driver::request::PublicationDecision::Current
+        );
+        let newer = newer.session;
+        assert_eq!(
+            newer.captured().snapshot().id == old.captured().snapshot().id,
+            same_snapshot
+        );
+        assert!(snapshots.is_current_for_request(old.captured().snapshot().id, old.request().id));
+        assert_eq!(
+            driver
+                .session(old.id())
+                .unwrap()
+                .check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            Ok(true)
+        );
+        assert_eq!(
+            driver.check_current_source_unary_caller_ensures(old.id(), &snapshots, source, &policy),
+            Err("algorithms.driver.current_session_required".into())
+        );
+        assert_eq!(
+            driver.check_current_source_unary_caller_ensures(
+                newer.id(),
+                &snapshots,
+                newer.request().source_inputs.versions[0].source_id,
+                &policy
+            ),
+            if same_snapshot {
+                Err("algorithms.driver.native_capture_required".into())
+            } else {
+                Ok(true)
+            }
+        );
+    }
+}
+
+#[test]
+fn driver_current_caller_ensures_preserves_policy_and_registry_precedence() {
+    let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, true);
+    let output = output.unwrap();
+    let source = output.source.source_id;
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
+    let (_, submit) = fixture.submit_request(vec![], vec![]);
+    driver
+        .submit_captured(
+            session.clone(),
+            &ids,
+            &snapshots,
+            submit,
+            Default::default(),
+        )
+        .unwrap();
+    for denied in [
+        policy.clone().with_kernel_evidence_formats([]),
+        policy
+            .clone()
+            .with_checker_schema_version(policy.checker_schema_version() + 1),
+    ] {
+        let expected = current_caller_lower(output.ast.as_ref().unwrap(), &denied);
+        assert_eq!(
+            expected,
+            Err("algorithm.proof.unary_caller_e1_typing_policy_rejected".into())
+        );
+        assert_eq!(
+            driver.check_current_source_unary_caller_ensures(
+                session.id(),
+                &snapshots,
+                source,
+                &denied
+            ),
+            expected
+        );
+        let mut replaced = session.request().snapshot_input();
+        replaced.verifier_config_hash = hash(99);
+        snapshots
+            .create_snapshot(session.request().id, replaced)
+            .unwrap();
+        for requested in [&policy, &denied] {
+            assert_eq!(
+                driver.check_current_source_unary_caller_ensures(
+                    session.id(),
+                    &snapshots,
+                    source,
+                    requested
+                ),
+                Err("algorithms.driver.current_session_required".into())
+            );
+        }
+        snapshots
+            .create_snapshot(session.request().id, session.request().snapshot_input())
+            .unwrap();
+        assert_eq!(
+            driver.check_current_source_unary_caller_ensures(
+                session.id(),
+                &snapshots,
+                source,
+                &policy
+            ),
+            current_caller_lower(output.ast.as_ref().unwrap(), &policy)
+        );
+    }
+}
+
+#[test]
+fn driver_current_caller_ensures_preserves_current_source_error() {
+    let text = CURRENT_CALLER_SOURCE.replace("result = b", "b = result");
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+    let output = output.unwrap();
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+    assert!(expected.is_err());
+    let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
+    let (_, submit) = fixture.submit_request(vec![], vec![]);
+    driver
+        .submit_captured(
+            session.clone(),
+            &ids,
+            &snapshots,
+            submit,
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        driver.check_current_source_unary_caller_ensures(
+            session.id(),
+            &snapshots,
+            output.source.source_id,
+            &policy
+        ),
+        expected
+    );
+}
+
+#[test]
 fn current_caller_ensures_captured_variants_are_pure_and_do_not_reload() {
     let policy = mizar_proof::policy::VerifierPolicy::default();
     for text in [
