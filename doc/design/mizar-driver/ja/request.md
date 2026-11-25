@@ -262,6 +262,11 @@ publisher owner が実 snapshot/work unit を承認してから[準備済み sub
 
 元 tuple の借用自体は live session/editor/publication 権限を持たず、外部 consumer が Driver 保存 session、live guard と現文書検査を使う。可変 access、新 ID、再読込、retain 操作は導入しない。
 
+## Current captured caller ensures check
+
+`BuildSession::check_current_source_unary_caller_ensures(snapshots, source, policy)` は保護された一意の native source を選び、登録済み/保持 snapshot 全体、request input、選択 SourceVersion の関連と registry request currentness を要求する。Cancelled/superseded session は拒否する。保持 byte を再読込せず imports-free local lexical profile で解析し、元の resolved/typed unary pair を認証して Core に lower し、同一呼出しの生成物と指定 policy で変更のない [Proof conjunction](../../mizar-proof/en/status.md#bounded-caller-ensures-conjunction) を呼ぶ。
+pipeline の boolean または error を返す前に関連/currentness guard 全体を再確認し、current な lower error は保持する。receipt、generic status、cache、symbol、promotion、publication authority は追加しない。Driver lane と editor currentness は別境界のままである。
+
 ## Current-Session Publication Boundary
 
 driver が session output を current として公開する前に、必ず次を確認する:

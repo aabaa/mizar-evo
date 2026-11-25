@@ -1,5 +1,425 @@
 use super::*;
 
+const CURRENT_CALLER_SOURCE: &str = "definition let a be object; algorithm child(a) -> object do return a; end; end; definition let b be object; algorithm caller(b) -> object ensures result = b do return child(b); end; end;";
+
+fn current_caller_lower(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    policy: &mizar_proof::policy::VerifierPolicy,
+) -> Result<bool, String> {
+    use mizar_checker::typed_ast::{TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId};
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let (source, env) = mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)
+        .unwrap()
+        .unwrap();
+    let nodes = TypedArena::try_new(
+        Some(TypedNodeId::new(source.arena().root().index())),
+        source
+            .arena()
+            .iter()
+            .map(|(id, node)| {
+                TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
+                    .with_resolved_node(id)
+                    .with_children(
+                        node.children()
+                            .iter()
+                            .map(|child| TypedNodeId::new(child.index()))
+                            .collect(),
+                    )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut typed = TypedAst::try_new(TypedAstParts {
+        source_id: source.source_id(),
+        module_id: source.module().clone(),
+        resolved_root: Some(source.arena().root()),
+        source_context: None,
+        source_type: None,
+        source_attribute: None,
+        nodes,
+        contexts: Default::default(),
+        types: Default::default(),
+        facts: Default::default(),
+        coercions: Default::default(),
+        initial_obligations: Default::default(),
+        diagnostics: Default::default(),
+    })
+    .unwrap();
+    typed.install_source_nodes(&source).unwrap();
+    let checked =
+        mizar_checker::type_checker::check_source_unary_child_call(&source, &env, &typed)?;
+    let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(&checked)?;
+    mizar_proof::status::accept_source_unary_caller_ensures(
+        &source, &typed, &env, &core, &request, policy,
+    )
+}
+
+fn current_caller_capture(
+    fixture: &Fixture,
+    ids: &InMemorySessionIdAllocator,
+    snapshots: &SnapshotRegistry<InMemorySessionIdAllocator>,
+    open: bool,
+) -> (
+    mizar_driver::request::BuildSession,
+    Option<FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>>,
+) {
+    let (mut draft, submit) = fixture.submit_request(vec![], vec![]);
+    draft.source_inputs.versions.clear();
+    let input = SourceInput {
+        package_id: fixture.version.package_id.clone(),
+        module_path: fixture.version.module_path.clone(),
+        normalized_path: fixture.version.normalized_path.clone(),
+        edition: fixture.version.edition.clone(),
+        origin: if open {
+            SourceOriginInput::OpenBuffer {
+                uri: format!(
+                    "file://{}",
+                    fixture.root.join("alpha/src/main.miz").display()
+                ),
+                expected_version: 7,
+                actual_version: 7,
+                text: std::sync::Arc::from(std::str::from_utf8(&fixture.bytes).unwrap()),
+            }
+        } else {
+            SourceOriginInput::Disk {
+                path: "src/main.miz".into(),
+            }
+        },
+    };
+    let session = draft
+        .capture_sources(
+            ids,
+            snapshots,
+            vec![(DiskSourceLoader::new(fixture.root.join("alpha")), input)],
+        )
+        .unwrap();
+    let snapshot = session.captured().snapshot().id;
+    let unit = WorkUnit::Module {
+        module: mizar_build::module_index::ModuleId::new(
+            PackageId::new("alpha"),
+            ModulePath::new("main"),
+        ),
+    };
+    let owner = publisher(snapshot, usize::MAX, &unit);
+    allow_frontend(&owner, &unit);
+    let mut builder = PhaseRegistryBuilder::new();
+    builder.register_source_load();
+    builder.register_frontend(vec![]);
+    let submission = CompilerDriver::new(builder.build().unwrap())
+        .with_output_publisher(owner.clone())
+        .submit_captured(session.clone(), ids, snapshots, submit, Default::default())
+        .unwrap();
+    let Some(handle) = submission
+        .scheduler_run
+        .as_ref()
+        .unwrap()
+        .phase_results
+        .values()
+        .flatten()
+        .flat_map(|result| &result.output_refs)
+        .find(|handle| handle.output_kind() == &OutputKind::new("FrontendOutput"))
+    else {
+        return (session, None);
+    };
+    let typed = owner
+        .storage()
+        .typed_handle::<FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>>(
+            handle,
+            &OutputKind::new("FrontendOutput"),
+        )
+        .unwrap();
+    let output = owner.storage().get(&typed).unwrap();
+    (session, Some((*output).clone()))
+}
+
+#[test]
+fn current_caller_ensures_captured_variants_are_pure_and_do_not_reload() {
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    for text in [
+        CURRENT_CALLER_SOURCE.to_owned(),
+        CURRENT_CALLER_SOURCE.replace("definition let b", ":: capture trivia\ndefinition let b"),
+        CURRENT_CALLER_SOURCE
+            .replace("child", "inner")
+            .replace("caller", "outer")
+            .replace("let a be", "let formal be")
+            .replace("(a)", "(formal)")
+            .replace("return a;", "return formal;")
+            .replace("let b be", "let actual be")
+            .replace("(b)", "(actual)")
+            .replace("= b", "= actual"),
+        CURRENT_CALLER_SOURCE.replace("algorithm", "terminating algorithm"),
+    ] {
+        for open in [false, true] {
+            let fixture = Fixture::new(text.as_bytes());
+            let ids = InMemorySessionIdAllocator::new();
+            let snapshots = SnapshotRegistry::new();
+            let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, open);
+            let output = output.unwrap();
+            assert!(output.diagnostics.is_empty());
+            let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+            assert_eq!(expected, Ok(true));
+            let before = (session.clone(), output.clone());
+            fixture.write(b"changed after capture; invalid source");
+            for _ in 0..2 {
+                assert_eq!(
+                    session.check_current_source_unary_caller_ensures(
+                        &snapshots,
+                        output.source.source_id,
+                        &policy
+                    ),
+                    expected
+                );
+            }
+            assert_eq!((session, output), before);
+        }
+    }
+}
+
+#[test]
+fn current_caller_ensures_requires_original_native_capture_and_recovers() {
+    let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, true);
+    let output = output.unwrap();
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let source = output.source.source_id;
+    let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+    let (draft, _) = fixture.submit_request(vec![], vec![]);
+    let non_native = draft
+        .allocate(&ids)
+        .unwrap()
+        .capture_snapshot(&snapshots)
+        .unwrap();
+    assert_eq!(
+        non_native.check_current_source_unary_caller_ensures(
+            &snapshots,
+            non_native.request().source_inputs.versions[0].source_id,
+            &policy
+        ),
+        Err("algorithms.driver.native_capture_required".into())
+    );
+    snapshots
+        .create_snapshot(session.request().id, session.request().snapshot_input())
+        .unwrap();
+    let mut foreign = ids
+        .next_source_id(session.captured().snapshot().id)
+        .unwrap();
+    if foreign == source {
+        foreign = ids
+            .next_source_id(session.captured().snapshot().id)
+            .unwrap();
+    }
+    assert_eq!(
+        session.check_current_source_unary_caller_ensures(&snapshots, foreign, &policy),
+        Err("algorithms.driver.source_not_captured".into())
+    );
+    let (loader, _, input) = &session.captured().native_sources().unwrap()[0];
+    let mut replacement = input.clone();
+    if let SourceOriginInput::OpenBuffer {
+        expected_version,
+        actual_version,
+        ..
+    } = &mut replacement.origin
+    {
+        *expected_version = 8;
+        *actual_version = 8;
+    }
+    let original = session.request().snapshot_input();
+    let (replaced, _, loaded) = snapshots
+        .load_snapshot(
+            session.request().id,
+            (
+                original.workspace_root.clone(),
+                original.dependency_artifacts.clone(),
+                original.lockfile_hash,
+                original.toolchain.clone(),
+                original.verifier_config_hash,
+            ),
+            vec![(loader.clone(), replacement)],
+        )
+        .unwrap();
+    assert_eq!(replaced.id, session.captured().snapshot().id);
+    assert_ne!(loaded[0].0.source_id, source);
+    assert_ne!(replaced.source_versions, original.source_versions);
+    assert_eq!(
+        session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+        Err("algorithms.driver.current_capture_required".into())
+    );
+    snapshots
+        .create_snapshot(session.request().id, original)
+        .unwrap();
+    assert_eq!(
+        session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+        expected
+    );
+}
+
+#[test]
+fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
+    let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+    let output = output.unwrap();
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let source = output.source.source_id;
+    let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+    let original = session.request().snapshot_input();
+    fs::write(
+        fixture.root.join("alpha/src/other.miz"),
+        CURRENT_CALLER_SOURCE,
+    )
+    .unwrap();
+    for field in 0..13 {
+        let mut changed = original.clone();
+        let version = &mut changed.source_versions[0];
+        match field {
+            0 => {
+                version.source_id = ids
+                    .next_source_id(session.captured().snapshot().id)
+                    .unwrap();
+                if version.source_id == source {
+                    version.source_id = ids
+                        .next_source_id(session.captured().snapshot().id)
+                        .unwrap();
+                }
+            }
+            1 => version.package_id = PackageId::new("other"),
+            2 => version.module_path = ModulePath::new("other"),
+            3 => {
+                version.normalized_path =
+                    normalize_path(&fixture.root.join("alpha"), Path::new("src/other.miz")).unwrap()
+            }
+            4 => version.source_hash = hash(91),
+            5 => version.edition = Edition::new("2026"),
+            6 => version.origin = SourceOrigin::OpenBuffer { version: 9 },
+            7 => {
+                changed.workspace_root =
+                    WorkspaceRoot::new(fixture.root.join("other").to_string_lossy())
+            }
+            8 => changed
+                .dependency_artifacts
+                .push(DependencyArtifactRef::new("other", hash(92))),
+            9 => changed.lockfile_hash = hash(93),
+            10 => changed.toolchain = ToolchainInfo::new("other"),
+            11 => changed.verifier_config_hash = hash(94),
+            _ => changed.source_versions.clear(),
+        }
+        snapshots
+            .create_snapshot(session.request().id, changed)
+            .unwrap();
+        assert_eq!(
+            session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            Err("algorithms.driver.current_capture_required".into()),
+            "field {field}"
+        );
+        snapshots
+            .create_snapshot(session.request().id, original.clone())
+            .unwrap();
+        assert_eq!(
+            session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            expected
+        );
+    }
+    for outcome in [
+        None,
+        Some(BuildSessionOutcome::Cancelled),
+        Some(BuildSessionOutcome::Superseded),
+    ] {
+        let mut stopped = session.clone();
+        assert!(if let Some(outcome) = outcome {
+            stopped.finish(outcome)
+        } else {
+            stopped.cancel()
+        });
+        assert_eq!(
+            stopped.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            Err("algorithms.driver.current_capture_required".into())
+        );
+    }
+    assert_eq!(
+        session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+        expected
+    );
+}
+
+#[test]
+fn current_caller_ensures_preserves_policy_errors_and_stale_precedence() {
+    let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+    let output = output.unwrap();
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let source = output.source.source_id;
+    let ast = output.ast.as_ref().unwrap();
+    for denied in [
+        policy.clone().with_kernel_evidence_formats([]),
+        policy
+            .clone()
+            .with_checker_schema_version(policy.checker_schema_version() + 1),
+    ] {
+        let expected = current_caller_lower(ast, &denied);
+        assert_eq!(
+            expected,
+            Err("algorithm.proof.unary_caller_e1_typing_policy_rejected".into())
+        );
+        assert_eq!(
+            session.check_current_source_unary_caller_ensures(&snapshots, source, &denied),
+            expected
+        );
+        assert_eq!(
+            session.check_current_source_unary_caller_ensures(&snapshots, source, &policy),
+            Ok(true)
+        );
+        let mut stale = session.request().snapshot_input();
+        stale.verifier_config_hash = hash(99);
+        snapshots
+            .create_snapshot(session.request().id, stale)
+            .unwrap();
+        assert_eq!(
+            session.check_current_source_unary_caller_ensures(&snapshots, source, &denied),
+            Err("algorithms.driver.current_capture_required".into())
+        );
+        snapshots
+            .create_snapshot(session.request().id, session.request().snapshot_input())
+            .unwrap();
+    }
+}
+
+#[test]
+fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
+    let policy = mizar_proof::policy::VerifierPolicy::default();
+    for text in [
+        CURRENT_CALLER_SOURCE.replace("result = b", "b = result"),
+        CURRENT_CALLER_SOURCE.replace(" ensures result = b", ""),
+        CURRENT_CALLER_SOURCE.replace("return child(b)", "return b"),
+        "definition algorithm broken( -> object".into(),
+        format!("import alpha.other; {CURRENT_CALLER_SOURCE}"),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
+        let actual = session.check_current_source_unary_caller_ensures(
+            &snapshots,
+            session.request().source_inputs.versions[0].source_id,
+            &policy,
+        );
+        if text.starts_with("import") {
+            assert_eq!(actual, Err("algorithms.driver.imports_unsupported".into()));
+        } else if text.contains("broken") {
+            assert_eq!(actual, Err("algorithms.driver.lexing_diagnostics".into()));
+        } else {
+            let output = output.unwrap();
+            let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
+            assert!(expected.is_err());
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
 #[test]
 fn native_algorithm_core_storage_replays_genuine_outputs() {
     use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
