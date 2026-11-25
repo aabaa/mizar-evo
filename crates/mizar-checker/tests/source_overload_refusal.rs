@@ -43,6 +43,10 @@ fn missing_candidate_payload_and_foreign_source_anchors_refuse_transactionally()
     let (canonical, normalization) = source_input(&fixture);
     assert!(canonical.candidates.len() >= 2);
     assert!(build(&fixture, canonical.clone(), &normalization).is_ok());
+    let empty_normalization = mizar_checker::type_checker::TypeNormalizer::default()
+        .normalize(&fixture.symbols, Vec::new());
+    assert_ne!(normalization, empty_normalization);
+    assert!(build(&fixture, canonical.clone(), &empty_normalization).is_err());
 
     let mut missing_site = canonical.clone();
     missing_site.sites.clear();
@@ -67,6 +71,10 @@ fn missing_candidate_payload_and_foreign_source_anchors_refuse_transactionally()
 
     let foreign = single_ordinary();
     let (foreign_input, _) = source_input(&foreign);
+    assert!(
+        SourceOverloadHandoff::from_source(&fixture.native, &fixture.symbols, &foreign.typed)
+            .is_err()
+    );
 
     let mut foreign_identity = canonical.clone();
     foreign_identity.source_id = foreign_input.source_id;

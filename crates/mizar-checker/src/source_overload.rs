@@ -648,7 +648,7 @@ impl SourceOverloadHandoff {
         typed: &TypedAst,
     ) -> Result<(TypeNormalizationOutput, Self), String> {
         let (input, normalization) = SourceOverloadInput::from_source(source, symbols, typed)?;
-        let handoff = Self::build(input, source, symbols, typed, &normalization)?;
+        let handoff = Self::build_authenticated(input, None, typed, &normalization)?;
         Ok((normalization, handoff))
     }
 
@@ -661,11 +661,23 @@ impl SourceOverloadHandoff {
     ) -> Result<Self, String> {
         let (expected, expected_normalization) =
             SourceOverloadInput::from_source(source, symbols, typed)?;
+        if normalization != &expected_normalization {
+            return Err(invalid());
+        }
+        Self::build_authenticated(input, Some(&expected), typed, normalization)
+    }
+
+    fn build_authenticated(
+        input: SourceOverloadInput,
+        expected: Option<&SourceOverloadInput>,
+        typed: &TypedAst,
+        normalization: &TypeNormalizationOutput,
+    ) -> Result<Self, String> {
+        let expected = expected.unwrap_or(&input);
         if input.source_id != expected.source_id
             || input.module_id != expected.module_id
             || input.sites != expected.sites
             || input.candidates != expected.candidates
-            || normalization != &expected_normalization
             || input.viability.len() != expected.viability.len()
             || input.resolution.len() != expected.resolution.len()
         {

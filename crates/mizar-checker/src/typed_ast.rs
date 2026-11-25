@@ -3123,7 +3123,7 @@ pub enum NodeRecoveryState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedArena {
     root: Option<TypedNodeId>,
-    nodes: Vec<TypedNode>,
+    nodes: Arc<[TypedNode]>,
 }
 
 impl TypedArena {
@@ -3137,7 +3137,10 @@ impl TypedArena {
         {
             return Err(TypedArenaError::InvalidRoot { root });
         }
-        Ok(Self { root, nodes })
+        Ok(Self {
+            root,
+            nodes: nodes.into(),
+        })
     }
 
     pub const fn root(&self) -> Option<TypedNodeId> {
@@ -3155,11 +3158,11 @@ impl TypedArena {
             .map(|(index, node)| (TypedNodeId::new(index), node))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 }
@@ -3279,19 +3282,19 @@ pub struct LocalTypeContextDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocalTypeContextTable {
-    entries: Vec<LocalTypeContext>,
+    entries: Arc<Vec<LocalTypeContext>>,
 }
 
 impl LocalTypeContextTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: LocalTypeContextDraft) -> LocalTypeContextId {
         let id = LocalTypeContextId::new(self.entries.len());
-        self.entries.push(LocalTypeContext {
+        Arc::make_mut(&mut self.entries).push(LocalTypeContext {
             id,
             owner: draft.owner,
             parent: draft.parent,
@@ -3312,11 +3315,11 @@ impl LocalTypeContextTable {
         self.entries.iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -3367,19 +3370,19 @@ pub struct TypeEntryDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TypeTable {
-    entries: Vec<TypeEntry>,
+    entries: Arc<Vec<TypeEntry>>,
 }
 
 impl TypeTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: TypeEntryDraft) -> TypeEntryId {
         let id = TypeEntryId::new(self.entries.len());
-        self.entries.push(TypeEntry {
+        Arc::make_mut(&mut self.entries).push(TypeEntry {
             id,
             owner: draft.owner,
             expected: draft.expected,
@@ -3404,11 +3407,11 @@ impl TypeTable {
         entries.into_iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -3468,15 +3471,15 @@ pub struct TypeFactDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TypeFactTable {
-    entries: Vec<TypeFact>,
-    keys: BTreeMap<FactKey, TypeFactId>,
+    entries: Arc<Vec<TypeFact>>,
+    keys: Arc<BTreeMap<FactKey, TypeFactId>>,
 }
 
 impl TypeFactTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
-            keys: BTreeMap::new(),
+            entries: Arc::new(Vec::new()),
+            keys: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -3486,7 +3489,7 @@ impl TypeFactTable {
             return *id;
         }
         let id = TypeFactId::new(self.entries.len());
-        self.entries.push(TypeFact {
+        Arc::make_mut(&mut self.entries).push(TypeFact {
             id,
             subject: draft.subject,
             predicate: draft.predicate,
@@ -3494,7 +3497,7 @@ impl TypeFactTable {
             provenance: draft.provenance,
             status: draft.status,
         });
-        self.keys.insert(key, id);
+        Arc::make_mut(&mut self.keys).insert(key, id);
         id
     }
 
@@ -3513,11 +3516,11 @@ impl TypeFactTable {
             .map(|id| (id, &self.entries[id.index()]))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -3583,19 +3586,19 @@ pub struct CoercionDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CoercionTable {
-    entries: Vec<CoercionEntry>,
+    entries: Arc<Vec<CoercionEntry>>,
 }
 
 impl CoercionTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: CoercionDraft) -> CoercionId {
         let id = CoercionId::new(self.entries.len());
-        self.entries.push(CoercionEntry {
+        Arc::make_mut(&mut self.entries).push(CoercionEntry {
             id,
             site: draft.site,
             from: draft.from,
@@ -3623,11 +3626,11 @@ impl CoercionTable {
         entries.into_iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -3689,19 +3692,19 @@ pub struct InitialObligationDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InitialObligationTable {
-    entries: Vec<InitialObligation>,
+    entries: Arc<Vec<InitialObligation>>,
 }
 
 impl InitialObligationTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: InitialObligationDraft) -> InitialObligationId {
         let id = InitialObligationId::new(self.entries.len());
-        self.entries.push(InitialObligation {
+        Arc::make_mut(&mut self.entries).push(InitialObligation {
             id,
             kind: draft.kind,
             owner: draft.owner,
@@ -3722,11 +3725,11 @@ impl InitialObligationTable {
         self.entries.iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -3787,19 +3790,19 @@ pub struct TypeDiagnosticDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TypeDiagnosticTable {
-    entries: Vec<TypeDiagnostic>,
+    entries: Arc<Vec<TypeDiagnostic>>,
 }
 
 impl TypeDiagnosticTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: TypeDiagnosticDraft) -> TypeDiagnosticId {
         let id = TypeDiagnosticId::new(self.entries.len());
-        self.entries.push(TypeDiagnostic {
+        Arc::make_mut(&mut self.entries).push(TypeDiagnostic {
             id,
             owner: draft.owner,
             source_range: draft.source_range,
@@ -3825,11 +3828,11 @@ impl TypeDiagnosticTable {
         entries.into_iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -6817,7 +6820,7 @@ pub(crate) mod tests {
                 for owner in [other.site().node(), other.head_site().node()] {
                     let mut changed = parts.clone();
                     let TypedSiteRef::Role { node, .. } =
-                        &mut changed.types.entries[entry.index()].owner
+                        &mut Arc::make_mut(&mut changed.types.entries)[entry.index()].owner
                     else {
                         unreachable!()
                     };
@@ -7861,80 +7864,217 @@ diagnostics:
         }
     }
 
+    #[test]
+    fn perf_b05_geometric_clone_snapshots() {
+        for size in [1, 4, 16, 64] {
+            let baseline = perf_b05_typed_fixture(size);
+            let before = baseline.debug_text();
+            let snapshots = [baseline.clone(), baseline.clone()];
+            for clone in &snapshots {
+                assert!(Arc::ptr_eq(&clone.nodes.nodes, &baseline.nodes.nodes));
+                assert!(Arc::ptr_eq(
+                    &clone.contexts.entries,
+                    &baseline.contexts.entries
+                ));
+                assert!(Arc::ptr_eq(&clone.types.entries, &baseline.types.entries));
+                assert!(Arc::ptr_eq(&clone.facts.entries, &baseline.facts.entries));
+                assert!(Arc::ptr_eq(&clone.facts.keys, &baseline.facts.keys));
+                assert!(Arc::ptr_eq(
+                    &clone.coercions.entries,
+                    &baseline.coercions.entries
+                ));
+                assert!(Arc::ptr_eq(
+                    &clone.initial_obligations.entries,
+                    &baseline.initial_obligations.entries,
+                ));
+                assert!(Arc::ptr_eq(
+                    &clone.diagnostics.entries,
+                    &baseline.diagnostics.entries
+                ));
+                assert_eq!(clone, &baseline);
+                assert_eq!(clone.debug_text(), baseline.debug_text());
+                assert_eq!(
+                    clone.nodes.iter().collect::<Vec<_>>(),
+                    baseline.nodes.iter().collect::<Vec<_>>()
+                );
+            }
+            let mut changed = baseline.clone();
+            let owner = TypedSiteRef::Node(changed.nodes.root().unwrap());
+            let source_range = changed
+                .initial_obligations()
+                .get(InitialObligationId::new(0))
+                .unwrap()
+                .source_range;
+            let fact = changed
+                .facts
+                .insert(fact_draft(owner.clone(), FactStatus::Known));
+            changed.contexts.insert(LocalTypeContextDraft {
+                owner: owner.clone(),
+                parent: None,
+                layer: TypeContextLayer::Module,
+                bindings: Vec::new(),
+                introduced_assumptions: Vec::new(),
+                visible_facts: vec![fact],
+                recovery: ContextRecoveryState::Normal,
+            });
+            insert_type_entry(
+                &mut changed.types,
+                owner.clone(),
+                TypeEntryActual::Known(NormalizedTypeId::new(0)),
+                TypeStatus::Known,
+            );
+            changed.initial_obligations.insert(InitialObligationDraft {
+                kind: InitialObligationKind::Sethood,
+                owner: owner.clone(),
+                source_range,
+                assumptions: vec![fact],
+                goal: InitialObligationGoal::new("clone mutation"),
+                provenance: InitialObligationProvenance::new("sethood"),
+                status: InitialObligationStatus::Pending,
+            });
+            changed.coercions.insert(CoercionDraft {
+                site: owner.clone(),
+                from: Some(NormalizedTypeId::new(0)),
+                to: NormalizedTypeId::new(1),
+                kind: CoercionKind::Widening,
+                status: CoercionStatus::Candidate,
+                supporting_facts: vec![fact],
+                obligation: None,
+                provenance: CoercionProvenance::WideningRule(TypeRuleId::new("widen")),
+            });
+            changed.diagnostics.insert(TypeDiagnosticDraft {
+                owner: Some(owner),
+                source_range,
+                class: TypeDiagnosticClass::Recovery,
+                severity: TypeDiagnosticSeverity::Note,
+                message_key: "clone.mutation".into(),
+                recovery: DiagnosticRecoveryState::Normal,
+            });
+            for clone in &snapshots {
+                assert_eq!(clone, &baseline);
+                assert_eq!(clone.debug_text(), before);
+            }
+            assert_eq!(changed.contexts.len(), size + 1);
+            assert_eq!(changed.types.len(), size + 1);
+            assert_eq!(changed.facts.len(), size + 1);
+            assert_eq!(changed.coercions.len(), size + 1);
+            assert_eq!(changed.initial_obligations.len(), size + 1);
+            assert_eq!(changed.diagnostics.len(), size + 1);
+        }
+        if let Ok(mode) = std::env::var("MIZAR_PERF_B05") {
+            for size in [64, 256, 1024] {
+                let ast = perf_b05_typed_fixture(size);
+                let start = std::time::Instant::now();
+                for _ in 0..1024 {
+                    match mode.as_str() {
+                        "arena-clone" => {
+                            std::hint::black_box(ast.nodes.clone());
+                        }
+                        "tables-clone" => {
+                            std::hint::black_box((
+                                ast.contexts.clone(),
+                                ast.types.clone(),
+                                ast.facts.clone(),
+                                ast.coercions.clone(),
+                                ast.initial_obligations.clone(),
+                                ast.diagnostics.clone(),
+                            ));
+                        }
+                        _ => panic!("unsupported typed measurement mode: {mode}"),
+                    }
+                }
+                eprintln!(
+                    "PERF-B05 mode={mode} rows={size} iterations=1024 elapsed_ns={}",
+                    start.elapsed().as_nanos()
+                );
+            }
+        }
+    }
+
     fn typed_ast_fixture() -> TypedAst {
+        perf_b05_typed_fixture(1)
+    }
+
+    fn perf_b05_typed_fixture(size: usize) -> TypedAst {
         let source = source_id();
         let mut builder = TypedArenaBuilder::new();
-        let term = builder
-            .push(
-                TypedNode::new("TermReference", SourceAnchor::Range(range(source, 0, 1)))
-                    .with_typing(TypingState::Successful),
-            )
-            .unwrap();
+        let mut terms = Vec::new();
+        for _ in 0..size {
+            let term = builder
+                .push(
+                    TypedNode::new("TermReference", SourceAnchor::Range(range(source, 0, 1)))
+                        .with_typing(TypingState::Successful),
+                )
+                .unwrap();
+            terms.push(term);
+        }
         let root = builder
             .push(
                 TypedNode::new("CompilationUnit", SourceAnchor::Range(range(source, 0, 1)))
-                    .with_children(vec![term])
+                    .with_children(terms.clone())
                     .with_typing(TypingState::Successful),
             )
             .unwrap();
         let nodes = builder.finish(Some(root)).unwrap();
-        let owner = TypedSiteRef::Node(term);
-
         let mut facts = TypeFactTable::new();
-        let fact = facts.insert(fact_draft(owner.clone(), FactStatus::Known));
-
         let mut contexts = LocalTypeContextTable::new();
-        contexts.insert(LocalTypeContextDraft {
-            owner: owner.clone(),
-            parent: None,
-            layer: TypeContextLayer::Module,
-            bindings: vec![BindingTypeRef::Symbol(symbol_id())],
-            introduced_assumptions: Vec::new(),
-            visible_facts: vec![fact],
-            recovery: ContextRecoveryState::Normal,
-        });
-
         let mut types = TypeTable::new();
-        types.insert(TypeEntryDraft {
-            owner: owner.clone(),
-            expected: None,
-            actual: TypeEntryActual::Known(NormalizedTypeId::new(0)),
-            status: TypeStatus::Known,
-            provenance: TypeProvenance::Inferred(TypeRuleId::new("term-reference")),
-        });
-
         let mut obligations = InitialObligationTable::new();
-        let obligation = obligations.insert(InitialObligationDraft {
-            kind: InitialObligationKind::Sethood,
-            owner: owner.clone(),
-            source_range: range(source, 0, 1),
-            assumptions: vec![fact],
-            goal: InitialObligationGoal::new("term is set"),
-            provenance: InitialObligationProvenance::new("sethood"),
-            status: InitialObligationStatus::Pending,
-        });
-
         let mut coercions = CoercionTable::new();
-        coercions.insert(CoercionDraft {
-            site: owner.clone(),
-            from: Some(NormalizedTypeId::new(0)),
-            to: NormalizedTypeId::new(1),
-            kind: CoercionKind::Widening,
-            status: CoercionStatus::Candidate,
-            supporting_facts: vec![fact],
-            obligation: None,
-            provenance: CoercionProvenance::WideningRule(TypeRuleId::new("widen")),
-        });
-
         let mut diagnostics = TypeDiagnosticTable::new();
-        diagnostics.insert(TypeDiagnosticDraft {
-            owner: Some(owner),
-            source_range: range(source, 0, 1),
-            class: TypeDiagnosticClass::Recovery,
-            severity: TypeDiagnosticSeverity::Note,
-            message_key: "checker.recovery.note".to_owned(),
-            recovery: DiagnosticRecoveryState::Normal,
-        });
+        for term in terms {
+            let owner = TypedSiteRef::Node(term);
+
+            let fact = facts.insert(fact_draft(owner.clone(), FactStatus::Known));
+
+            contexts.insert(LocalTypeContextDraft {
+                owner: owner.clone(),
+                parent: None,
+                layer: TypeContextLayer::Module,
+                bindings: vec![BindingTypeRef::Symbol(symbol_id())],
+                introduced_assumptions: Vec::new(),
+                visible_facts: vec![fact],
+                recovery: ContextRecoveryState::Normal,
+            });
+
+            types.insert(TypeEntryDraft {
+                owner: owner.clone(),
+                expected: None,
+                actual: TypeEntryActual::Known(NormalizedTypeId::new(0)),
+                status: TypeStatus::Known,
+                provenance: TypeProvenance::Inferred(TypeRuleId::new("term-reference")),
+            });
+
+            obligations.insert(InitialObligationDraft {
+                kind: InitialObligationKind::Sethood,
+                owner: owner.clone(),
+                source_range: range(source, 0, 1),
+                assumptions: vec![fact],
+                goal: InitialObligationGoal::new("term is set"),
+                provenance: InitialObligationProvenance::new("sethood"),
+                status: InitialObligationStatus::Pending,
+            });
+
+            coercions.insert(CoercionDraft {
+                site: owner.clone(),
+                from: Some(NormalizedTypeId::new(0)),
+                to: NormalizedTypeId::new(1),
+                kind: CoercionKind::Widening,
+                status: CoercionStatus::Candidate,
+                supporting_facts: vec![fact],
+                obligation: None,
+                provenance: CoercionProvenance::WideningRule(TypeRuleId::new("widen")),
+            });
+
+            diagnostics.insert(TypeDiagnosticDraft {
+                owner: Some(owner),
+                source_range: range(source, 0, 1),
+                class: TypeDiagnosticClass::Recovery,
+                severity: TypeDiagnosticSeverity::Note,
+                message_key: "checker.recovery.note".to_owned(),
+                recovery: DiagnosticRecoveryState::Normal,
+            });
+        }
 
         TypedAst::try_new(TypedAstParts {
             source_id: source,
@@ -7948,7 +8088,10 @@ diagnostics:
             types,
             facts,
             coercions,
-            initial_obligations: obligations_with_node_link(obligations, obligation),
+            initial_obligations: obligations_with_node_link(
+                obligations,
+                InitialObligationId::new(0),
+            ),
             diagnostics,
         })
         .unwrap()

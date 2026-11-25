@@ -27,6 +27,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt::{self, Write as _},
+    sync::Arc,
 };
 
 macro_rules! dense_id {
@@ -303,7 +304,7 @@ impl SourceBindingContextHandoff {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceItemTable {
-    entries: Vec<SourceItem>,
+    entries: Arc<Vec<SourceItem>>,
 }
 
 impl SourceItemTable {
@@ -315,11 +316,11 @@ impl SourceItemTable {
         self.entries.iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -343,7 +344,7 @@ pub struct SourceItem {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceDeclarationTable {
-    entries: Vec<SourceDeclaration>,
+    entries: Arc<Vec<SourceDeclaration>>,
 }
 
 impl SourceDeclarationTable {
@@ -355,11 +356,11 @@ impl SourceDeclarationTable {
         self.entries.iter().map(|entry| (entry.id, entry))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -383,7 +384,7 @@ pub struct SourceDeclaration {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceContextLinkTable {
-    entries: Vec<SourceContextLink>,
+    entries: Arc<Vec<SourceContextLink>>,
 }
 
 impl SourceContextLinkTable {
@@ -395,11 +396,11 @@ impl SourceContextLinkTable {
         self.entries.iter().enumerate()
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -567,7 +568,7 @@ impl SourceBindingContextProducer {
                 return Err(invalid());
             }
             let id = SourceItemId::new(items.len());
-            items.entries.push(SourceItem {
+            Arc::make_mut(&mut items.entries).push(SourceItem {
                 id,
                 shell: shell.id(),
                 shell_ordinal: shell.ordinal(),
@@ -608,7 +609,7 @@ impl SourceBindingContextProducer {
             if context_links.len() != binding_context.index() {
                 return Err(invalid());
             }
-            context_links.entries.push(SourceContextLink {
+            Arc::make_mut(&mut context_links.entries).push(SourceContextLink {
                 binding_context,
                 local_context,
                 item,
@@ -724,7 +725,7 @@ impl SourceBindingContextProducer {
                 parent = bindings.contexts().get(id).ok_or_else(invalid)?.parent;
             }
             let id = SourceDeclarationId::new(declarations.len());
-            declarations.entries.push(SourceDeclaration {
+            Arc::make_mut(&mut declarations.entries).push(SourceDeclaration {
                 id,
                 item,
                 binding,
@@ -1229,12 +1230,14 @@ fn build_projection(
         module_id: input.module_id,
         binding_env,
         local_contexts,
-        items: SourceItemTable { entries: items },
+        items: SourceItemTable {
+            entries: Arc::new(items),
+        },
         declarations: SourceDeclarationTable {
-            entries: declaration_rows,
+            entries: Arc::new(declaration_rows),
         },
         context_links: SourceContextLinkTable {
-            entries: context_links,
+            entries: Arc::new(context_links),
         },
     };
     Ok(SourceBindingContextBuild::Complete(
@@ -1656,13 +1659,13 @@ pub(crate) mod tests {
                 parts.contexts = contexts;
                 let context = parts.source_context.as_mut().unwrap();
                 context.local_contexts = parts.contexts.clone();
-                for link in &mut context.context_links.entries {
+                for link in Arc::make_mut(&mut context.context_links.entries) {
                     link.local_context = ids[&link.local_context];
                 }
-                for declaration in &mut context.declarations.entries {
+                for declaration in Arc::make_mut(&mut context.declarations.entries) {
                     declaration.local_context = ids[&declaration.local_context];
                 }
-                for item in &mut context.items.entries {
+                for item in Arc::make_mut(&mut context.items.entries) {
                     item.local_context = ids[&item.local_context];
                 }
                 for expression in &mut expressions {
@@ -1871,6 +1874,27 @@ pub(crate) mod tests {
         assert!(typed.facts().is_empty());
         assert!(typed.initial_obligations().is_empty());
         assert!(typed.diagnostics().is_empty());
+
+        let snapshots = [handoff.clone(), handoff.clone()];
+        for snapshot in &snapshots {
+            assert!(Arc::ptr_eq(&snapshot.items.entries, &handoff.items.entries));
+            assert!(Arc::ptr_eq(
+                &snapshot.declarations.entries,
+                &handoff.declarations.entries,
+            ));
+            assert!(Arc::ptr_eq(
+                &snapshot.context_links.entries,
+                &handoff.context_links.entries,
+            ));
+            assert_eq!(snapshot.debug_text(), expected_debug);
+        }
+        let mut changed = handoff.clone();
+        Arc::make_mut(&mut changed.items.entries)[0].shell_ordinal += 1;
+        Arc::make_mut(&mut changed.declarations.entries)[0].source_ordinal += 1;
+        Arc::make_mut(&mut changed.context_links.entries)[1].item = None;
+        assert_ne!(&changed, handoff);
+        assert!(snapshots.iter().all(|snapshot| snapshot == handoff));
+        assert_eq!(typed.source_context(), Some(handoff));
     }
 
     #[test]
@@ -2080,11 +2104,11 @@ pub(crate) mod tests {
             items: SourceItemTable::default(),
             declarations: SourceDeclarationTable::default(),
             context_links: SourceContextLinkTable {
-                entries: vec![SourceContextLink {
+                entries: Arc::new(vec![SourceContextLink {
                     binding_context: BindingContextId::new(0),
                     local_context: LocalTypeContextId::new(0),
                     item: None,
-                }],
+                }]),
             },
         };
         let nodes = TypedArena::try_new(
@@ -2169,21 +2193,14 @@ pub(crate) mod tests {
                     let mut changed = parts.clone();
                     let context = changed.source_context.as_mut().unwrap();
                     assert_eq!(context.declarations.entries.len(), declarations);
+                    let entries = Arc::make_mut(&mut context.declarations.entries);
                     match fault {
-                        0 => {
-                            context.declarations.entries[1].written_type_range =
-                                context.declarations.entries[2].written_type_range
-                        }
-                        1 => {
-                            context.declarations.entries[1].shadowed_binding =
-                                Some(context.declarations.entries[2].binding)
-                        }
-                        2 => context.declarations.entries.swap(0, 1),
-                        3 => context.declarations.entries[1].source_ordinal = 0,
+                        0 => entries[1].written_type_range = entries[2].written_type_range,
+                        1 => entries[1].shadowed_binding = Some(entries[2].binding),
+                        2 => entries.swap(0, 1),
+                        3 => entries[1].source_ordinal = 0,
                         _ => {
-                            let future = context
-                                .declarations
-                                .entries
+                            let future = entries
                                 .iter()
                                 .find(|row| {
                                     row.role == SourceBindingSiteRole::ReserveDefault
@@ -2191,9 +2208,7 @@ pub(crate) mod tests {
                                 })
                                 .unwrap()
                                 .written_type_range;
-                            let earlier = context
-                                .declarations
-                                .entries
+                            let earlier = entries
                                 .iter_mut()
                                 .find(|row| {
                                     row.role == SourceBindingSiteRole::QuantifierBinder

@@ -9,9 +9,10 @@ use mizar_resolve::{
 use mizar_session::{SourceId, SourceRange};
 use std::{
     cmp::Ordering,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt::{self, Write as _},
+    sync::Arc,
 };
 
 macro_rules! dense_id {
@@ -35,24 +36,73 @@ dense_id!(BindingContextId);
 dense_id!(BindingId);
 dense_id!(BindingDiagnosticId);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BindingEnv {
     source_id: SourceId,
     module_id: ModuleId,
     contexts: BindingContextTable,
     bindings: BindingTable,
     diagnostics: BindingDiagnosticTable,
+    lookup: Arc<[BindingLookupDelta]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BindingLookupDelta {
+    parent: Option<BindingContextId>,
+    added: BTreeMap<String, Vec<BindingId>>,
+    removed: BTreeMap<String, Vec<BindingId>>,
+}
+
+impl fmt::Debug for BindingEnv {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BindingEnv")
+            .field("source_id", &self.source_id)
+            .field("module_id", &self.module_id)
+            .field("contexts", &self.contexts)
+            .field("bindings", &self.bindings)
+            .field("diagnostics", &self.diagnostics)
+            .finish()
+    }
 }
 
 impl BindingEnv {
     pub fn try_new(parts: BindingEnvParts) -> Result<Self, BindingEnvError> {
         validate_binding_env(&parts)?;
+        let lookup = parts
+            .contexts
+            .iter()
+            .map(|(_, context)| {
+                let inherited = context
+                    .parent
+                    .and_then(|id| parts.contexts.get(id))
+                    .map_or(&[][..], |parent| parent.visible_bindings.as_slice());
+                let by_name = |included: &[BindingId], excluded: &[BindingId]| {
+                    let mut index: BTreeMap<String, Vec<BindingId>> = BTreeMap::new();
+                    for id in included {
+                        if excluded.binary_search(id).is_err() {
+                            let binding =
+                                parts.bindings.get(*id).expect("validated visible binding");
+                            index.entry(binding.spelling.clone()).or_default().push(*id);
+                        }
+                    }
+                    index
+                };
+                BindingLookupDelta {
+                    parent: context.parent,
+                    added: by_name(&context.visible_bindings, inherited),
+                    removed: by_name(inherited, &context.visible_bindings),
+                }
+            })
+            .collect::<Vec<_>>()
+            .into();
         Ok(Self {
             source_id: parts.source_id,
             module_id: parts.module_id,
             contexts: parts.contexts,
             bindings: parts.bindings,
             diagnostics: parts.diagnostics,
+            lookup,
         })
     }
 
@@ -100,14 +150,31 @@ impl BindingEnv {
                     context: site.context,
                 })?;
         let mut seen = BTreeSet::new();
+        let mut candidates = Vec::new();
+        let mut current = Some(context.id);
+        while let Some(id) = current {
+            let delta = &self.lookup[id.index()];
+            for binding in delta.added.get(&site.spelling).into_iter().flatten() {
+                if seen.insert(*binding) {
+                    candidates.push(*binding);
+                }
+            }
+            seen.extend(
+                delta
+                    .removed
+                    .get(&site.spelling)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            );
+            current = delta.parent;
+        }
+        candidates.sort_unstable();
         let mut local_candidates = Vec::new();
         let mut forward_candidates = Vec::new();
         let mut missing_local_payload = false;
 
-        for binding_id in context.visible_bindings.iter().copied() {
-            if !seen.insert(binding_id) {
-                continue;
-            }
+        for binding_id in candidates {
             let Some(binding) = self.bindings.get(binding_id) else {
                 return Err(BindingEnvError::InvalidVisibleBinding {
                     context: site.context,
@@ -245,13 +312,13 @@ pub struct BindingEnvParts {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BindingContextTable {
-    contexts: Vec<BindingContext>,
+    contexts: Arc<Vec<BindingContext>>,
 }
 
 impl BindingContextTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            contexts: Vec::new(),
+            contexts: Arc::new(Vec::new()),
         }
     }
 
@@ -259,7 +326,7 @@ impl BindingContextTable {
         normalize_ids(&mut draft.bindings);
         normalize_ids(&mut draft.visible_bindings);
         let id = BindingContextId::new(self.contexts.len());
-        self.contexts.push(BindingContext {
+        Arc::make_mut(&mut self.contexts).push(BindingContext {
             id,
             owner: draft.owner,
             parent: draft.parent,
@@ -283,11 +350,11 @@ impl BindingContextTable {
             .map(|(index, context)| (BindingContextId::new(index), context))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.contexts.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.contexts.is_empty()
     }
 }
@@ -347,13 +414,13 @@ pub enum BindingContextRecovery {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BindingTable {
-    bindings: Vec<BindingEntry>,
+    bindings: Arc<Vec<BindingEntry>>,
 }
 
 impl BindingTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            bindings: Vec::new(),
+            bindings: Arc::new(Vec::new()),
         }
     }
 
@@ -361,7 +428,7 @@ impl BindingTable {
         normalize_ids(&mut draft.diagnostics);
         draft.captured = CapturedFreeVariables::new(draft.captured.into_vec());
         let id = BindingId::new(self.bindings.len());
-        self.bindings.push(BindingEntry {
+        Arc::make_mut(&mut self.bindings).push(BindingEntry {
             id,
             spelling: draft.spelling,
             kind: draft.kind,
@@ -384,7 +451,7 @@ impl BindingTable {
 
     #[cfg(test)]
     pub(crate) fn get_mut_for_test(&mut self, id: BindingId) -> Option<&mut BindingEntry> {
-        self.bindings.get_mut(id.index())
+        Arc::make_mut(&mut self.bindings).get_mut(id.index())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (BindingId, &BindingEntry)> {
@@ -405,11 +472,11 @@ impl BindingTable {
             .map(|id| (id, self.get(id).expect("id came from iterator")))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.bindings.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.bindings.is_empty()
     }
 }
@@ -559,19 +626,19 @@ impl CapturedFreeVariables {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BindingDiagnosticTable {
-    diagnostics: Vec<BindingDiagnostic>,
+    diagnostics: Arc<Vec<BindingDiagnostic>>,
 }
 
 impl BindingDiagnosticTable {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            diagnostics: Vec::new(),
+            diagnostics: Arc::new(Vec::new()),
         }
     }
 
     pub fn insert(&mut self, draft: BindingDiagnosticDraft) -> BindingDiagnosticId {
         let id = BindingDiagnosticId::new(self.diagnostics.len());
-        self.diagnostics.push(BindingDiagnostic {
+        Arc::make_mut(&mut self.diagnostics).push(BindingDiagnostic {
             id,
             source_range: draft.source_range,
             class: draft.class,
@@ -606,11 +673,11 @@ impl BindingDiagnosticTable {
             .map(|id| (id, self.get(id).expect("id came from iterator")))
     }
 
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.diagnostics.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.diagnostics.is_empty()
     }
 }
@@ -1806,6 +1873,315 @@ mod tests {
         BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, PackageId, SessionIdAllocator,
     };
 
+    fn scan_lookup(
+        env: &BindingEnv,
+        site: &BindingLookupSite,
+    ) -> Result<BindingLookupResult, BindingEnvError> {
+        let context =
+            env.contexts
+                .get(site.context)
+                .ok_or(BindingEnvError::InvalidLookupContext {
+                    context: site.context,
+                })?;
+        let mut seen = BTreeSet::new();
+        let mut local_candidates = Vec::new();
+        let mut forward_candidates = Vec::new();
+        let mut missing_local_payload = false;
+
+        for binding_id in context.visible_bindings.iter().copied() {
+            if !seen.insert(binding_id) {
+                continue;
+            }
+            let Some(binding) = env.bindings.get(binding_id) else {
+                return Err(BindingEnvError::InvalidVisibleBinding {
+                    context: site.context,
+                    binding: binding_id,
+                });
+            };
+            if binding.spelling != site.spelling {
+                continue;
+            }
+            if site.lexical_scope.is_none()
+                && matches!(binding.identity, BinderIdentity::ResolverLocal { .. })
+            {
+                missing_local_payload = true;
+                continue;
+            }
+            let Some(priority) = lookup_priority(binding, site) else {
+                continue;
+            };
+            if binding.visible_after_ordinal >= site.ordinal {
+                forward_candidates.push(binding_id);
+            } else {
+                local_candidates.push((binding_id, priority));
+            }
+        }
+
+        if missing_local_payload {
+            if let Some(resolution) = &site.resolver_resolution {
+                return Ok(BindingLookupResult::Resolver(resolution.clone()));
+            }
+            return Ok(BindingLookupResult::MissingExternalPayload {
+                diagnostic: lookup_diagnostic(
+                    BindingDiagnosticClass::ExternalDependencyGap,
+                    BindingDiagnosticSeverity::Note,
+                    "checker.binding.external.use_site_scope",
+                ),
+            });
+        }
+        if let Some(result) = select_local_binding(local_candidates) {
+            return Ok(result);
+        }
+        if !forward_candidates.is_empty() {
+            forward_candidates.sort();
+            return Ok(BindingLookupResult::ForwardReference {
+                candidates: forward_candidates,
+                diagnostic: lookup_diagnostic(
+                    BindingDiagnosticClass::ForwardLocalReference,
+                    BindingDiagnosticSeverity::Error,
+                    "checker.binding.forward_reference",
+                ),
+            });
+        }
+        if let Some(resolution) = &site.resolver_resolution {
+            return Ok(BindingLookupResult::Resolver(resolution.clone()));
+        }
+        if context.lexical_scope.is_none() && site.lexical_scope.is_none() {
+            return Ok(BindingLookupResult::MissingExternalPayload {
+                diagnostic: lookup_diagnostic(
+                    BindingDiagnosticClass::ExternalDependencyGap,
+                    BindingDiagnosticSeverity::Note,
+                    "checker.binding.external.use_site_scope",
+                ),
+            });
+        }
+        Ok(BindingLookupResult::Unresolved)
+    }
+
+    fn perf_b05_binding_fixture(size: usize) -> BindingEnvParts {
+        let source = source_id();
+        let parents = [
+            None,
+            Some(BindingContextId::new(3)),
+            Some(BindingContextId::new(0)),
+            Some(BindingContextId::new(0)),
+        ];
+        let scopes = [vec![0], vec![0, 1, 2], vec![0, 2], vec![0, 1]];
+        let mut drafts = parents
+            .into_iter()
+            .enumerate()
+            .map(|(i, parent)| {
+                context_draft(
+                    if i == 0 {
+                        BindingContextOwner::Module
+                    } else {
+                        BindingContextOwner::Generated(format!("block-{i}"))
+                    },
+                    parent,
+                    if i == 0 {
+                        BindingContextLayer::Module
+                    } else {
+                        BindingContextLayer::Block
+                    },
+                    Some(LocalTermScope::new(scopes[i].clone())),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut bindings = BindingTable::new();
+        for (i, draft) in drafts.iter_mut().enumerate() {
+            for j in 0..size {
+                let pair = j / 2;
+                draft.bindings.push(bindings.insert(local_binding(
+                    BindingContextId::new(i),
+                    &format!("n{}", pair % 3),
+                    scopes[i].clone(),
+                    range(source, pair * 2, pair * 2 + 1),
+                    pair + 1,
+                )));
+            }
+        }
+        drafts[0].visible_bindings = drafts[0].bindings.clone();
+        drafts[3].visible_bindings = drafts[0]
+            .bindings
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, id)| (i % 3 != 0).then_some(id))
+            .chain(drafts[3].bindings.iter().copied())
+            .collect();
+        drafts[1].visible_bindings = drafts[0]
+            .bindings
+            .iter()
+            .copied()
+            .chain(
+                drafts[3]
+                    .bindings
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter_map(|(i, id)| (i % 2 == 0).then_some(id)),
+            )
+            .chain(drafts[1].bindings.iter().copied())
+            .collect();
+        let mut contexts = BindingContextTable::new();
+        for draft in drafts {
+            contexts.insert(draft);
+        }
+        parts_with(source, contexts, bindings)
+    }
+
+    #[test]
+    fn perf_b05_indexed_lookup_matches_scan_and_snapshots() {
+        let mut outcomes = BTreeSet::new();
+        for size in [1, 4, 16, 64] {
+            let env = BindingEnv::try_new(perf_b05_binding_fixture(size)).unwrap();
+            let baseline = env.clone();
+            let before = env.debug_text();
+            assert_eq!(
+                format!("{env:?}"),
+                format!(
+                    "BindingEnv {{ source_id: {:?}, module_id: {:?}, contexts: {:?}, bindings: {:?}, diagnostics: {:?} }}",
+                    env.source_id, env.module_id, env.contexts, env.bindings, env.diagnostics,
+                ),
+            );
+            assert!(Arc::ptr_eq(&env.lookup, &baseline.lookup));
+            assert!(Arc::ptr_eq(
+                &env.contexts.contexts,
+                &baseline.contexts.contexts
+            ));
+            assert!(Arc::ptr_eq(
+                &env.bindings.bindings,
+                &baseline.bindings.bindings
+            ));
+            assert!(Arc::ptr_eq(
+                &env.diagnostics.diagnostics,
+                &baseline.diagnostics.diagnostics
+            ));
+            assert!(env.lookup[2].added.is_empty());
+            assert_eq!(
+                env.lookup[2].removed.values().map(Vec::len).sum::<usize>(),
+                size
+            );
+            assert_eq!(
+                env.lookup[3].added.values().map(Vec::len).sum::<usize>(),
+                size
+            );
+            assert_eq!(
+                env.lookup[3].removed.values().map(Vec::len).sum::<usize>(),
+                size.div_ceil(3),
+            );
+            assert_eq!(env.debug_text(), baseline.debug_text());
+            assert_eq!(
+                env.contexts().get(BindingContextId::new(1)).unwrap().parent,
+                Some(BindingContextId::new(3))
+            );
+            for context in 0..4 {
+                for spelling in ["n0", "n1", "n2", "absent"] {
+                    for scope in [None, Some(vec![0, 1, 2]), Some(vec![0, 2])] {
+                        for ordinal in [0, 1, 2, size + 2] {
+                            for resolver in [false, true] {
+                                let mut site = BindingLookupSite::new(
+                                    spelling,
+                                    BindingContextId::new(context),
+                                    scope.clone().map(LocalTermScope::new),
+                                    ordinal,
+                                );
+                                if resolver {
+                                    site = site.with_resolver_resolution(NameResolution::Resolved(
+                                        SymbolRef::new(
+                                            symbol_id(),
+                                            env.bindings()
+                                                .get(BindingId::new(0))
+                                                .unwrap()
+                                                .declaration_range,
+                                        ),
+                                    ));
+                                }
+                                let actual = env.lookup(&site);
+                                assert_eq!(
+                                    actual,
+                                    scan_lookup(&env, &site),
+                                    "size={size} site={site:?}"
+                                );
+                                outcomes.insert(match actual.unwrap() {
+                                    BindingLookupResult::Local(_) => "local",
+                                    BindingLookupResult::Ambiguous { .. } => "ambiguous",
+                                    BindingLookupResult::ForwardReference { .. } => "forward",
+                                    BindingLookupResult::Resolver(_) => "resolver",
+                                    BindingLookupResult::MissingExternalPayload { .. } => "missing",
+                                    BindingLookupResult::Unresolved => "unresolved",
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            let mut changed = env.clone();
+            changed
+                .binding_mut_for_test(BindingId::new(0))
+                .unwrap()
+                .spelling = "changed".into();
+            let mut contexts = env.contexts().clone();
+            contexts.insert(context_draft(
+                BindingContextOwner::Generated("clone-context".into()),
+                Some(BindingContextId::new(0)),
+                BindingContextLayer::Block,
+                None,
+            ));
+            let mut diagnostics = env.diagnostics().clone();
+            diagnostics.insert(lookup_diagnostic(
+                BindingDiagnosticClass::ExternalDependencyGap,
+                BindingDiagnosticSeverity::Note,
+                "clone.diagnostic",
+            ));
+            assert_eq!(contexts.len(), env.contexts().len() + 1);
+            assert_eq!(diagnostics.len(), env.diagnostics().len() + 1);
+            assert_eq!(env, baseline);
+            assert_eq!(env.debug_text(), before);
+            assert_ne!(changed.debug_text(), baseline.debug_text());
+        }
+        assert_eq!(
+            outcomes,
+            BTreeSet::from([
+                "local",
+                "ambiguous",
+                "forward",
+                "resolver",
+                "missing",
+                "unresolved"
+            ])
+        );
+        if let Ok(mode) = std::env::var("MIZAR_PERF_B05") {
+            for size in [64, 256, 1024] {
+                let env = BindingEnv::try_new(perf_b05_binding_fixture(size)).unwrap();
+                let site = BindingLookupSite::new(
+                    "absent",
+                    BindingContextId::new(1),
+                    Some(LocalTermScope::new(vec![0, 1, 2])),
+                    size + 2,
+                );
+                let iterations = if mode == "env-clone" { 1024 } else { 20000 };
+                let start = std::time::Instant::now();
+                for _ in 0..iterations {
+                    match mode.as_str() {
+                        "env-clone" => {
+                            std::hint::black_box(env.clone());
+                        }
+                        "lookup" => {
+                            std::hint::black_box(env.lookup(std::hint::black_box(&site)).unwrap());
+                        }
+                        _ => panic!("unsupported binding measurement mode: {mode}"),
+                    }
+                }
+                eprintln!(
+                    "PERF-B05 mode={mode} rows={} iterations={iterations} elapsed_ns={}",
+                    env.bindings().len(),
+                    start.elapsed().as_nanos()
+                );
+            }
+        }
+    }
+
     #[test]
     fn function_binder_metadata_preserves_identity_visibility_and_source_ranges() {
         let (source, foreign) = distinct_source_ids();
@@ -1837,8 +2213,8 @@ mod tests {
             kind: BindingKind::FunctionBinder,
             ..local_binding(body, "x", vec![0], range(source, 2, 3), 1)
         });
-        contexts.contexts[body.index()].bindings = vec![binding];
-        contexts.contexts[body.index()].visible_bindings = vec![binding];
+        Arc::make_mut(&mut contexts.contexts)[body.index()].bindings = vec![binding];
+        Arc::make_mut(&mut contexts.contexts)[body.index()].visible_bindings = vec![binding];
         let parts = parts_with(source, contexts, bindings);
         let env = BindingEnv::try_new(parts.clone()).unwrap();
         assert!(env.debug_text().contains("source-function-binder(2..12)"));
@@ -1876,7 +2252,7 @@ mod tests {
             range(source, 12, 2),
         ] {
             let mut changed = parts.clone();
-            changed.contexts.contexts[body.index()].owner =
+            Arc::make_mut(&mut changed.contexts.contexts)[body.index()].owner =
                 BindingContextOwner::SourceFunctionBinder { source_range };
             assert_eq!(
                 BindingEnv::try_new(changed),
@@ -1884,7 +2260,8 @@ mod tests {
             );
         }
         let mut changed = parts.clone();
-        changed.contexts.contexts[sibling.index()].visible_bindings = vec![binding];
+        Arc::make_mut(&mut changed.contexts.contexts)[sibling.index()].visible_bindings =
+            vec![binding];
         assert_eq!(
             BindingEnv::try_new(changed),
             Err(BindingEnvError::InvalidVisibleBindingOwner {
@@ -1894,21 +2271,23 @@ mod tests {
             })
         );
         let mut changed = parts.clone();
-        changed.bindings.bindings[binding.index()].identity = BinderIdentity::Generated {
-            context: body,
-            counter: 0,
-        };
+        Arc::make_mut(&mut changed.bindings.bindings)[binding.index()].identity =
+            BinderIdentity::Generated {
+                context: body,
+                counter: 0,
+            };
         assert_eq!(
             BindingEnv::try_new(changed),
             Err(BindingEnvError::InvalidBindingKindIdentity { binding })
         );
         for (ordinal, declaration_range) in [(2, range(source, 2, 3)), (1, range(source, 3, 4))] {
             let mut changed = parts.clone();
-            changed.bindings.bindings[binding.index()].identity = BinderIdentity::ResolverLocal {
-                scope: LocalTermScope::new(vec![0]),
-                ordinal,
-                declaration_range,
-            };
+            Arc::make_mut(&mut changed.bindings.bindings)[binding.index()].identity =
+                BinderIdentity::ResolverLocal {
+                    scope: LocalTermScope::new(vec![0]),
+                    ordinal,
+                    declaration_range,
+                };
             assert_eq!(
                 BindingEnv::try_new(changed),
                 Err(BindingEnvError::InconsistentResolverLocalIdentity { binding })
@@ -2005,7 +2384,8 @@ mod tests {
             BindingContextLayer::Expression,
             Some(LocalTermScope::new(vec![0, 0, 0, 0])),
         ));
-        contexts.contexts[expression.index()].recovery = BindingContextRecovery::Recovered;
+        Arc::make_mut(&mut contexts.contexts)[expression.index()].recovery =
+            BindingContextRecovery::Recovered;
 
         let env = BindingEnv::try_new(parts_with(source, contexts, BindingTable::new()))
             .expect("layered contexts validate");
@@ -2094,10 +2474,10 @@ mod tests {
             range(source, 10, 11),
             3,
         ));
-        contexts.contexts[root.index()].bindings = vec![outer];
-        contexts.contexts[root.index()].visible_bindings = vec![outer];
-        contexts.contexts[child.index()].bindings = vec![inner];
-        contexts.contexts[child.index()].visible_bindings = vec![outer, inner];
+        Arc::make_mut(&mut contexts.contexts)[root.index()].bindings = vec![outer];
+        Arc::make_mut(&mut contexts.contexts)[root.index()].visible_bindings = vec![outer];
+        Arc::make_mut(&mut contexts.contexts)[child.index()].bindings = vec![inner];
+        Arc::make_mut(&mut contexts.contexts)[child.index()].visible_bindings = vec![outer, inner];
         let env = BindingEnv::try_new(parts_with(source, contexts, bindings)).unwrap();
 
         let lookup = env.lookup(&BindingLookupSite::new(
@@ -2147,8 +2527,9 @@ mod tests {
         let mut bindings = BindingTable::new();
         let first = bindings.insert(local_binding(context, "x", vec![0], range(source, 0, 1), 1));
         let second = bindings.insert(local_binding(context, "x", vec![0], range(source, 0, 1), 1));
-        contexts.contexts[context.index()].bindings = vec![first, second];
-        contexts.contexts[context.index()].visible_bindings = vec![first, second];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![first, second];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].visible_bindings =
+            vec![first, second];
         let env = BindingEnv::try_new(parts_with(source, contexts, bindings)).unwrap();
         let ambiguous = env.lookup(&BindingLookupSite::new(
             "x",
@@ -2197,7 +2578,8 @@ mod tests {
             range(source, 0, 1),
             1,
         ));
-        hidden_contexts.contexts[hidden_context.index()].bindings = vec![hidden];
+        Arc::make_mut(&mut hidden_contexts.contexts)[hidden_context.index()].bindings =
+            vec![hidden];
         let hidden_env =
             BindingEnv::try_new(parts_with(source, hidden_contexts, hidden_bindings)).unwrap();
         assert!(matches!(
@@ -2231,8 +2613,10 @@ mod tests {
             range(source, 2, 3),
             1,
         ));
-        shadow_contexts.contexts[shadow_context.index()].bindings = vec![reserved, local];
-        shadow_contexts.contexts[shadow_context.index()].visible_bindings = vec![reserved, local];
+        Arc::make_mut(&mut shadow_contexts.contexts)[shadow_context.index()].bindings =
+            vec![reserved, local];
+        Arc::make_mut(&mut shadow_contexts.contexts)[shadow_context.index()].visible_bindings =
+            vec![reserved, local];
         let shadow_env =
             BindingEnv::try_new(parts_with(source, shadow_contexts, shadow_bindings)).unwrap();
         assert!(matches!(
@@ -2257,8 +2641,9 @@ mod tests {
         let mut omitted_bindings = BindingTable::new();
         let omitted =
             omitted_bindings.insert(local_binding(parent, "x", vec![0], range(source, 0, 1), 1));
-        omitted_contexts.contexts[parent.index()].bindings = vec![omitted];
-        omitted_contexts.contexts[parent.index()].visible_bindings = vec![omitted];
+        Arc::make_mut(&mut omitted_contexts.contexts)[parent.index()].bindings = vec![omitted];
+        Arc::make_mut(&mut omitted_contexts.contexts)[parent.index()].visible_bindings =
+            vec![omitted];
         let omitted_env =
             BindingEnv::try_new(parts_with(source, omitted_contexts, omitted_bindings)).unwrap();
         assert!(matches!(
@@ -2291,8 +2676,9 @@ mod tests {
             range(source, 10, 11),
             1,
         ));
-        contexts.contexts[context.index()].bindings = vec![earlier, later];
-        contexts.contexts[context.index()].visible_bindings = vec![earlier, later];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![earlier, later];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].visible_bindings =
+            vec![earlier, later];
         let env = BindingEnv::try_new(parts_with(source, contexts, bindings)).unwrap();
 
         assert!(matches!(
@@ -2369,10 +2755,11 @@ mod tests {
             range(source, 5, 6),
             2,
         ));
-        contexts.contexts[module.index()].bindings = vec![reserved];
-        contexts.contexts[module.index()].visible_bindings = vec![reserved];
-        contexts.contexts[block.index()].bindings = vec![local];
-        contexts.contexts[block.index()].visible_bindings = vec![reserved, local];
+        Arc::make_mut(&mut contexts.contexts)[module.index()].bindings = vec![reserved];
+        Arc::make_mut(&mut contexts.contexts)[module.index()].visible_bindings = vec![reserved];
+        Arc::make_mut(&mut contexts.contexts)[block.index()].bindings = vec![local];
+        Arc::make_mut(&mut contexts.contexts)[block.index()].visible_bindings =
+            vec![reserved, local];
         let env = BindingEnv::try_new(parts_with(source, contexts, bindings)).unwrap();
 
         assert!(matches!(
@@ -2453,8 +2840,9 @@ mod tests {
             recovery: BindingRecoveryState::Degraded,
             ..binding_draft_defaults(context, range(source, 0, 1))
         });
-        contexts.contexts[context.index()].bindings = vec![abbreviation];
-        contexts.contexts[context.index()].visible_bindings = vec![abbreviation];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![abbreviation];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].visible_bindings =
+            vec![abbreviation];
         let mut parts = parts_with(source, contexts, bindings);
         parts.diagnostics = diagnostics;
         let debug = BindingEnv::try_new(parts).unwrap().debug_text();
@@ -2478,8 +2866,10 @@ mod tests {
             },
             ..binding_draft_defaults(shell_context, range(source, 2, 3))
         });
-        shell_contexts.contexts[shell_context.index()].bindings = vec![shell_binding];
-        shell_contexts.contexts[shell_context.index()].visible_bindings = vec![shell_binding];
+        Arc::make_mut(&mut shell_contexts.contexts)[shell_context.index()].bindings =
+            vec![shell_binding];
+        Arc::make_mut(&mut shell_contexts.contexts)[shell_context.index()].visible_bindings =
+            vec![shell_binding];
         let shell_debug = BindingEnv::try_new(parts_with(source, shell_contexts, shell_bindings))
             .unwrap()
             .debug_text();
@@ -2546,7 +2936,7 @@ mod tests {
             status: BindingStatus::Degraded,
             ..binding_draft_defaults(context, range(source, 0, 1))
         });
-        contexts.contexts[context.index()].bindings = vec![binding];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![binding];
         let mut env_parts = parts_with(source, contexts, bindings);
         env_parts.diagnostics = diagnostics;
         let env = BindingEnv::try_new(env_parts).unwrap();
@@ -2578,9 +2968,10 @@ mod tests {
             recovery: BindingRecoveryState::Degraded,
             ..local_binding(duplicate_context, "x", vec![0], range(source, 0, 1), 1)
         });
-        duplicate_contexts.contexts[duplicate_context.index()].bindings = vec![first, second];
-        duplicate_contexts.contexts[duplicate_context.index()].visible_bindings =
+        Arc::make_mut(&mut duplicate_contexts.contexts)[duplicate_context.index()].bindings =
             vec![first, second];
+        Arc::make_mut(&mut duplicate_contexts.contexts)[duplicate_context.index()]
+            .visible_bindings = vec![first, second];
         let mut duplicate_parts = parts_with(source, duplicate_contexts, duplicate_bindings);
         duplicate_parts.diagnostics = BindingDiagnosticTable {
             diagnostics: env.diagnostics().diagnostics.clone(),
@@ -2639,7 +3030,7 @@ mod tests {
         ));
         let mut bindings = BindingTable::new();
         let binding = bindings.insert(binding_draft_defaults(context, range(other_source, 0, 1)));
-        contexts.contexts[context.index()].bindings = vec![binding];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![binding];
         assert!(matches!(
             BindingEnv::try_new(parts_with(source, contexts.clone(), bindings)),
             Err(BindingEnvError::InvalidBindingRange { binding: failed }) if failed == binding
@@ -2650,7 +3041,7 @@ mod tests {
             diagnostics: vec![BindingDiagnosticId::new(9)],
             ..binding_draft_defaults(context, range(source, 0, 1))
         });
-        contexts.contexts[context.index()].bindings = vec![binding];
+        Arc::make_mut(&mut contexts.contexts)[context.index()].bindings = vec![binding];
         assert!(matches!(
             BindingEnv::try_new(parts_with(source, contexts.clone(), bindings)),
             Err(BindingEnvError::InvalidBindingDiagnostic { binding: failed, diagnostic })
@@ -2678,8 +3069,9 @@ mod tests {
         ));
         let mut visibility_bindings = BindingTable::new();
         let sibling = visibility_bindings.insert(binding_draft_defaults(left, range(source, 0, 1)));
-        visibility_contexts.contexts[left.index()].bindings = vec![sibling];
-        visibility_contexts.contexts[right.index()].visible_bindings = vec![sibling];
+        Arc::make_mut(&mut visibility_contexts.contexts)[left.index()].bindings = vec![sibling];
+        Arc::make_mut(&mut visibility_contexts.contexts)[right.index()].visible_bindings =
+            vec![sibling];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -2708,7 +3100,8 @@ mod tests {
             range(source, 0, 1),
             1,
         ));
-        orphan_contexts.contexts[orphan_context.index()].visible_bindings = vec![orphan];
+        Arc::make_mut(&mut orphan_contexts.contexts)[orphan_context.index()].visible_bindings =
+            vec![orphan];
         assert!(matches!(
             BindingEnv::try_new(parts_with(source, orphan_contexts, orphan_bindings)),
             Err(BindingEnvError::InvalidVisibleBindingOwner {
@@ -2734,7 +3127,7 @@ mod tests {
         let mut reserved_bindings = BindingTable::new();
         let reserved =
             reserved_bindings.insert(reserved_binding(child, "x", range(source, 0, 1), 1));
-        reserved_contexts.contexts[child.index()].bindings = vec![reserved];
+        Arc::make_mut(&mut reserved_contexts.contexts)[child.index()].bindings = vec![reserved];
         assert!(matches!(
             BindingEnv::try_new(parts_with(source, reserved_contexts, reserved_bindings)),
             Err(BindingEnvError::InvalidReservedBindingOwner { binding, owner })
@@ -2826,7 +3219,8 @@ mod tests {
             range(source, 0, 1),
             1,
         ));
-        missing_owner_contexts.contexts[root.index()].visible_bindings = vec![missing_owner];
+        Arc::make_mut(&mut missing_owner_contexts.contexts)[root.index()].visible_bindings =
+            vec![missing_owner];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -2853,7 +3247,8 @@ mod tests {
             },
             ..local_binding(inconsistent_context, "x", vec![0], range(source, 0, 1), 1)
         });
-        inconsistent_contexts.contexts[inconsistent_context.index()].bindings = vec![inconsistent];
+        Arc::make_mut(&mut inconsistent_contexts.contexts)[inconsistent_context.index()].bindings =
+            vec![inconsistent];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -2886,8 +3281,9 @@ mod tests {
                 1,
             )
         });
-        inconsistent_range_contexts.contexts[inconsistent_range_context.index()].bindings =
-            vec![inconsistent_range];
+        Arc::make_mut(&mut inconsistent_range_contexts.contexts)
+            [inconsistent_range_context.index()]
+        .bindings = vec![inconsistent_range];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -2913,8 +3309,9 @@ mod tests {
             },
             ..reserved_binding(inconsistent_reserved_context, "x", range(source, 0, 1), 1)
         });
-        inconsistent_reserved_contexts.contexts[inconsistent_reserved_context.index()].bindings =
-            vec![inconsistent_reserved];
+        Arc::make_mut(&mut inconsistent_reserved_contexts.contexts)
+            [inconsistent_reserved_context.index()]
+        .bindings = vec![inconsistent_reserved];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -2947,7 +3344,7 @@ mod tests {
                     1,
                 )
             });
-        inconsistent_reserved_range_contexts.contexts
+        Arc::make_mut(&mut inconsistent_reserved_range_contexts.contexts)
             [inconsistent_reserved_range_context.index()]
         .bindings = vec![inconsistent_reserved_range];
         assert!(matches!(
@@ -2976,8 +3373,8 @@ mod tests {
             },
             ..reserved_binding(reserved_kind_context, "x", range(source, 0, 1), 1)
         });
-        reserved_kind_contexts.contexts[reserved_kind_context.index()].bindings =
-            vec![reserved_kind];
+        Arc::make_mut(&mut reserved_kind_contexts.contexts)[reserved_kind_context.index()]
+            .bindings = vec![reserved_kind];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -3004,8 +3401,8 @@ mod tests {
             },
             ..binding_draft_defaults(generated_kind_context, range(source, 0, 1))
         });
-        generated_kind_contexts.contexts[generated_kind_context.index()].bindings =
-            vec![generated_kind];
+        Arc::make_mut(&mut generated_kind_contexts.contexts)[generated_kind_context.index()]
+            .bindings = vec![generated_kind];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -3029,8 +3426,9 @@ mod tests {
             kind: BindingKind::Generated,
             ..binding_draft_defaults(generated_kind_identity_context, range(source, 0, 1))
         });
-        generated_kind_identity_contexts.contexts[generated_kind_identity_context.index()]
-            .bindings = vec![generated_kind_identity];
+        Arc::make_mut(&mut generated_kind_identity_contexts.contexts)
+            [generated_kind_identity_context.index()]
+        .bindings = vec![generated_kind_identity];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -3056,8 +3454,9 @@ mod tests {
             }]),
             ..binding_draft_defaults(generated_identity_context, range(source, 0, 1))
         });
-        generated_identity_contexts.contexts[generated_identity_context.index()].bindings =
-            vec![generated_identity];
+        Arc::make_mut(&mut generated_identity_contexts.contexts)
+            [generated_identity_context.index()]
+        .bindings = vec![generated_identity];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -3091,7 +3490,8 @@ mod tests {
             owner_context: child,
             ..binding_draft_defaults(child, range(source, 0, 1))
         });
-        generated_owner_contexts.contexts[child.index()].bindings = vec![generated_owner];
+        Arc::make_mut(&mut generated_owner_contexts.contexts)[child.index()].bindings =
+            vec![generated_owner];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,
@@ -3122,8 +3522,9 @@ mod tests {
             },
             ..binding_draft_defaults(direct_missing_generated_context, range(source, 0, 1))
         });
-        direct_missing_generated_contexts.contexts[direct_missing_generated_context.index()]
-            .bindings = vec![direct_missing_generated];
+        Arc::make_mut(&mut direct_missing_generated_contexts.contexts)
+            [direct_missing_generated_context.index()]
+        .bindings = vec![direct_missing_generated];
         assert!(matches!(
             BindingEnv::try_new(parts_with(
                 source,

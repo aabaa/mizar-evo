@@ -129,6 +129,10 @@ conditional renderingがexisting debug byteを維持する。
 
 ## Node Arena
 
+arena と private side-table の storage は snapshot 間で共有し、mutable table builder は挿入前に共有 storage を複製する。
+共有 table の constructor・size accessor と arena の size accessor は runtime 関数である。
+row shape、内容の等価性、owner 検証は従来どおり維持する。
+
 `TypedNodeArena` は、局所的に安定した `TypedNodeId` を持つ source-shaped な
 `TypedNode` を保存する。
 

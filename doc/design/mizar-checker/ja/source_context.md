@@ -68,6 +68,9 @@ formula/proof verification、Tasks 249+/269+ は所有しない。Steps 6/7 は 
 
 ## Validation、recovery、atomicity
 
+private item・declaration・link table は snapshot storage を共有し、構築時は copy-on-write を用いる。
+size accessor は runtime 関数であり、row shape と以下の全 installation 検証を維持する。
+
 missing/duplicate/reordered row、stale ordinal、source/module/range mismatch、invalid
 parent/context/site link、unsupported visibility、stale local provenance、wrong role、
 duplicate local binder、partial payload は complete handoff 公開前に拒否する。

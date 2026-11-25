@@ -350,6 +350,10 @@ recovery は under-approximate しなければならない。異なる variable 
 
 ## Deterministic Debug Rendering
 
+検証済み snapshot は private table storage を共有し、共有 builder への挿入時にその storage を複製する。
+table の constructor と size accessor は runtime 関数である。
+lookup は親からの追加・除外を spelling ごとに索引化し、公開の累積 visibility snapshot と内容に基づく owner 検証を維持する。
+
 task 5 は versioned header を持つ deterministic binding-env debug rendering を
 提供しなければならない。
 

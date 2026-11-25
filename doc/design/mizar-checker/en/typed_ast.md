@@ -141,6 +141,11 @@ existing debug bytes.
 `TypedNodeArena` stores source-shaped `TypedNode`s with stable local
 `TypedNodeId`s.
 
+The arena and private side-table storage are shared between snapshots; mutable
+table builders copy shared storage before insertion. Shared table constructors
+and size accessors, and arena size accessors, are runtime functions. Row shapes,
+content equality and owner validation are unchanged.
+
 Required node data:
 
 - a source-shaped kind corresponding to the originating resolved node shape;

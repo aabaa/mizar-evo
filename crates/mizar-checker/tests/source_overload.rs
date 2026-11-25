@@ -1012,6 +1012,27 @@ fn template_site_uses_native_direct_template_roles_and_selects_template_root() {
 }
 
 #[test]
+fn authenticated_source_route_matches_explicit_payload_construction() {
+    for fixture in [single_ordinary(), ordinary_overloads(), template_overload()] {
+        let (input, normalization) =
+            SourceOverloadInput::from_source(&fixture.native, &fixture.symbols, &fixture.typed)
+                .expect("authenticated overload fixture");
+        let expected = SourceOverloadHandoff::build(
+            input,
+            &fixture.native,
+            &fixture.symbols,
+            &fixture.typed,
+            &normalization,
+        )
+        .map(|handoff| (normalization, handoff));
+        assert_eq!(
+            SourceOverloadHandoff::from_source(&fixture.native, &fixture.symbols, &fixture.typed),
+            expected,
+        );
+    }
+}
+
+#[test]
 fn one_source_candidate_keeps_its_full_payload_and_root() {
     let fixture = single_ordinary();
     let (input, normalization) =

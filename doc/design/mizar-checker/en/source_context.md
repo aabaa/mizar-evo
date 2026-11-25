@@ -73,6 +73,10 @@ or 269+. Steps 6/7 remain deferred.
 
 ## Validation, Recovery, And Atomicity
 
+Private item, declaration and link tables share snapshot storage with copy-on-write
+construction. Their size accessors are runtime functions; row shapes and all
+installation checks below remain unchanged.
+
 Validation rejects missing/duplicate/reordered rows, stale ordinals, source,
 module or range mismatches, invalid parent/context/site links, unsupported
 visibility, stale local provenance, wrong roles, duplicate local binders, and

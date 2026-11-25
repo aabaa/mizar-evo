@@ -363,6 +363,11 @@ or make a later proof obligation unsound.
 
 ## Deterministic Debug Rendering
 
+Validated snapshots share private table storage; insertion into a shared builder
+copies that storage. Table constructors and size accessors are runtime functions.
+Lookup indexes spelling-specific additions and removals relative to each parent;
+public cumulative visibility snapshots and content-based owner checks are retained.
+
 Task 5 must provide deterministic binding-env debug rendering with a versioned
 header:
 
