@@ -708,6 +708,12 @@ Canonical equality across arenas never authorizes association. This passive iden
 
 `consume_source_unary_caller_ensures_e1_typing` takes the same six inputs and first calls `SourceUnaryCallerE1TypingAssociation::from_source_with_ensures_and_schema` once, preserving upstream errors. It applies the same Builtin/exact actual checker-schema rule and refusal above, returning the whole clause-bearing association/current fingerprint without an identity prerequisite. Legacy consumer, identity and native adoption still refuse caller ensures; no schema storage or later authority follows.
 
+## Checked caller ensures E1 typing evidence
+
+`check_source_unary_caller_ensures_e1_typing(source, typed, symbols, core, request, policy)` consumes the unchanged authenticated ensures typing association under current policy and obtains its original identity and whole raw slice. The existing Kernel caller postcondition check independently validates `returns(a,r) => r=a` from the exact bodies, flow, slots and original `object(a)` guard. One private processed VC retains that context and distinct result binder; its goal is `r=a => object(r)`. The original identity and slice fingerprint bind its canonical target and provenance.
+
+The generic evidence handoff and normal Kernel `ProofObligation` check validate equality/predicate congruence with default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed implication does not replace the original universally quantified returns proposition. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole-E1/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
+
 ## Native caller E1 typing adoption
 
 `obligation_identity_with_ensures` takes adoption's six inputs and first calls unchanged `adopt_original_request_with_ensures` once; errors propagate and false returns None. On true it returns the retained association's unchanged [ensures typing identity](#arena-local-caller-e1-typing-association) and whole raw slice on identical five source inputs. Every matching call checks current policy; canonical equality across arenas grants no adoption or reuse authority. Raw Open/unknown/IncompleteUncacheable/cache-miss and later-authority boundaries remain unchanged.

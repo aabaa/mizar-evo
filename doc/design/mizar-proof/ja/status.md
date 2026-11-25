@@ -676,6 +676,12 @@ arena 間の canonical equality は association を認可しない。この pass
 
 `consume_source_unary_caller_ensures_e1_typing` は同じ六入力で最初に `SourceUnaryCallerE1TypingAssociation::from_source_with_ensures_and_schema` を一度呼び、上流エラーを保持する。上記と同じ Builtin/実際の checker-schema 完全一致規則と拒否を適用し、identity を前提とせず clause-bearing association 全体と現行 fingerprint を返す。従来の consumer、identity、native adoption は引き続き caller ensures を拒否し、schema storage や後段の権限は与えない。
 
+## Checked caller ensures E1 typing evidence
+
+`check_source_unary_caller_ensures_e1_typing(source, typed, symbols, core, request, policy)` は現行 policy 下で未変更の認証済み ensures typing association を消費し、元の identity と raw slice 全体を取得する。既存 Kernel caller postcondition check が、正確な本体・flow・slot と元の `object(a)` guard から `returns(a,r) => r=a` を独立に検査する。一つの非公開 processed VC がその context と別個の result binder を保持し、goal は `r=a => object(r)`。元の identity と slice fingerprint を canonical target と provenance に束縛する。
+
+汎用 evidence handoff と通常の Kernel `ProofObligation` check が、既定 limit で equality/predicate congruence を検査する。拒否を含む実際の check と、`BuiltinDischarge` origin に対する未変更の policy decision を返す。processed implication は元の全称量化された returns 命題を置換しない。入力・raw Open/unknown/incomplete/cache-miss 生成物・legacy refusal を保持し、selection、whole-E1/status、receipt/currentness、complete footprint/cache、promotion/publication の権限を与えない。
+
 ## Native caller E1 typing adoption
 
 `obligation_identity_with_ensures` は adoption と同じ六入力で最初に変更しない `adopt_original_request_with_ensures` を一度呼び、エラーを伝播し、false は None とする。true なら同じ五つの source 入力で保持した association の変更しない [ensures typing identity](#arena-local-caller-e1-typing-association) と whole raw slice を返す。一致する呼出しでは毎回現行 policy を検査し、arena 間 canonical 一致は adoption や再利用の権限を与えない。raw Open/unknown/IncompleteUncacheable/cache-miss と後段の権限境界を保持する。
