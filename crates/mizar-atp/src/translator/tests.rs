@@ -2172,6 +2172,395 @@ fn instance_finder_emits_kernel_accepted_evidence_for_fol_and_both_formats() {
     );
 }
 
+fn geometric_finder_problem(n: u32, shape: &str) -> (AtpProblem, VcKernelEvidenceHandoff) {
+    use mizar_kernel::formula_evidence::Formula;
+    let constant = |i| AtpTerm::Function {
+        function: format!("c{i}").into(),
+        arguments: Vec::new(),
+    };
+    let atom = |name: &str, arguments| AtpFormulaTree::Atom(AtpAtom::new(name, arguments));
+    let equality = |left, right| {
+        Formula::Atom(mizar_kernel::clause::Atom::new(
+            mizar_kernel::clause::SymbolKey::new(mizar_kernel::clause::SymbolKind::Equality, 3),
+            vec![left, right],
+        ))
+    };
+    let mut symbols = vec![
+        finder_symbol(0, 1, 1),
+        finder_symbol(1, 1, 2),
+        finder_symbol(2, 1, 4),
+        finder_symbol(3, 1, 5),
+    ];
+    let mut declarations = vec![
+        declaration_projection(
+            "p",
+            "p",
+            AtpDeclarationKind::Predicate,
+            if matches!(shape, "fallback" | "overlap") {
+                1
+            } else if shape == "nested" {
+                3
+            } else {
+                2
+            },
+        ),
+        declaration_projection(
+            "q",
+            "q",
+            AtpDeclarationKind::Predicate,
+            if matches!(shape, "fallback" | "overlap") {
+                1
+            } else if shape == "nested" {
+                0
+            } else {
+                2
+            },
+        ),
+        declaration_projection("r", "r", AtpDeclarationKind::Predicate, 1),
+        declaration_projection("s", "s", AtpDeclarationKind::Predicate, 2),
+    ];
+    let mut facts = Vec::new();
+    let mut kernel_facts = Vec::new();
+    for i in 0..n {
+        symbols.push(finder_symbol(4 + i, 2, 10 + i));
+        declarations.push(declaration_projection(
+            &format!("c{i}"),
+            &format!("c{i}"),
+            AtpDeclarationKind::Function,
+            0,
+        ));
+        facts.push(atom("r", vec![constant(i)]));
+        kernel_facts.push(kernel_atom(4, vec![kernel_const(10 + i)]));
+    }
+    if shape == "equality" {
+        symbols.push(finder_symbol(4 + n, 3, 3));
+        facts.push(AtpFormulaTree::Equality {
+            left: constant(0),
+            right: constant(n - 1),
+        });
+        kernel_facts.push(equality(kernel_const(10), kernel_const(9 + n)));
+        return finder_problem(
+            (AtpFormulaTree::And(facts), Formula::And(kernel_facts)),
+            None,
+            (
+                AtpFormulaTree::Equality {
+                    left: constant(n - 1),
+                    right: constant(0),
+                },
+                equality(kernel_const(9 + n), kernel_const(10)),
+            ),
+            symbols,
+            Vec::new(),
+            declarations,
+        );
+    }
+    let fallback = matches!(shape, "fallback" | "overlap");
+    let nested = shape == "nested";
+    let function = |argument| AtpTerm::Function {
+        function: "f".into(),
+        arguments: vec![argument],
+    };
+    let kernel_function = |argument| mizar_kernel::clause::Term::Application {
+        symbol: mizar_kernel::clause::SymbolKey::new(
+            mizar_kernel::clause::SymbolKind::FunctorPredicate,
+            6,
+        ),
+        arguments: vec![argument],
+    };
+    if nested {
+        symbols.insert(4, finder_symbol(4, 2, 6));
+        for (index, symbol) in symbols.iter_mut().enumerate() {
+            symbol.entry_id = index as u32;
+        }
+        declarations.push(declaration_projection(
+            "f",
+            "f",
+            AtpDeclarationKind::Function,
+            1,
+        ));
+        facts.push(atom(
+            "p",
+            vec![function(constant(0)), constant(n - 1), constant(n - 1)],
+        ));
+        kernel_facts.push(kernel_atom(
+            1,
+            vec![
+                kernel_function(kernel_const(10)),
+                kernel_const(9 + n),
+                kernel_const(9 + n),
+            ],
+        ));
+    }
+    let x = AtpTerm::Variable("x".into());
+    let y = AtpTerm::Variable("y".into());
+    let left = if nested {
+        vec![function(x.clone()), x.clone(), y.clone()]
+    } else if fallback {
+        vec![x.clone()]
+    } else {
+        vec![x.clone(), y.clone()]
+    };
+    let right = if nested {
+        Vec::new()
+    } else if fallback {
+        vec![y]
+    } else {
+        vec![x, y]
+    };
+    let kernel_left = if nested {
+        vec![kernel_function(kernel_var(1)), kernel_var(1), kernel_var(2)]
+    } else if fallback {
+        vec![kernel_var(1)]
+    } else {
+        vec![kernel_var(1), kernel_var(2)]
+    };
+    let kernel_right = if nested {
+        Vec::new()
+    } else if fallback {
+        vec![kernel_var(2)]
+    } else {
+        kernel_left.clone()
+    };
+    let mut goals = Vec::new();
+    let mut kernel_goals = Vec::new();
+    if shape == "overlap" {
+        facts.push(atom("s", vec![constant(0), constant(0)]));
+        kernel_facts.push(kernel_atom(5, vec![kernel_const(10), kernel_const(10)]));
+    }
+    for i in if shape == "multi" { 0..n } else { n - 1..n } {
+        let args = if nested {
+            vec![function(constant(i)), constant(i), constant(i)]
+        } else if fallback {
+            vec![constant(i)]
+        } else {
+            vec![constant(i), constant(i)]
+        };
+        let kernel_args = if nested {
+            vec![
+                kernel_function(kernel_const(10 + i)),
+                kernel_const(10 + i),
+                kernel_const(10 + i),
+            ]
+        } else if fallback {
+            vec![kernel_const(10 + i)]
+        } else {
+            vec![kernel_const(10 + i), kernel_const(10 + i)]
+        };
+        facts.push(atom("p", args.clone()));
+        kernel_facts.push(kernel_atom(1, kernel_args.clone()));
+        goals.push(atom(
+            if shape == "satisfiable" { "s" } else { "q" },
+            if nested { Vec::new() } else { args },
+        ));
+        kernel_goals.push(kernel_atom(
+            if shape == "satisfiable" { 5 } else { 2 },
+            if nested { Vec::new() } else { kernel_args },
+        ));
+    }
+    declarations.extend([
+        declaration_projection("x", "x", AtpDeclarationKind::GeneratedBinder, 0),
+        declaration_projection("y", "y", AtpDeclarationKind::GeneratedBinder, 0),
+    ]);
+    let implication =
+        AtpFormulaTree::Implies(Box::new(atom("p", left)), Box::new(atom("q", right)));
+    let kernel_implication = kernel_or(vec![
+        Formula::Not(Box::new(kernel_atom(1, kernel_left))),
+        kernel_atom(2, kernel_right),
+    ]);
+    let (body, kernel_body) = if shape == "overlap" {
+        (
+            AtpFormulaTree::And(vec![
+                implication,
+                atom(
+                    "s",
+                    vec![AtpTerm::Variable("x".into()), AtpTerm::Variable("y".into())],
+                ),
+            ]),
+            Formula::And(vec![
+                kernel_implication,
+                kernel_atom(5, vec![kernel_var(1), kernel_var(2)]),
+            ]),
+        )
+    } else {
+        (implication, kernel_implication)
+    };
+    finder_problem(
+        (
+            AtpFormulaTree::Forall {
+                binders: vec![AtpBinder::new("x", None), AtpBinder::new("y", None)],
+                body: Box::new(body),
+            },
+            kernel_body,
+        ),
+        Some((AtpFormulaTree::And(facts), Formula::And(kernel_facts))),
+        (AtpFormulaTree::And(goals), Formula::And(kernel_goals)),
+        symbols,
+        vec![1, 2],
+        declarations,
+    )
+}
+
+#[test]
+#[ignore = "opt-in PERF-D03 geometric finder profile; use --ignored --nocapture"]
+fn instance_finder_geometric_profile() {
+    use crate::{
+        backend::{BackendCandidatePayload, EncodedBackendProblem},
+        instance_finder::find_instance_evidence,
+    };
+    for n in [2, 4, 8] {
+        for shape in ["useful", "fallback", "equality", "satisfiable"] {
+            let (problem, handoff) = geometric_finder_problem(n, shape);
+            let encoded = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)
+                .expect("profile encoding");
+            let n = u64::from(n);
+            let budgets = if shape == "equality" {
+                [[n, 1, 2 * n + 1, 2], [n, 1, 4096, n * n + 2]]
+            } else {
+                [[n, 2, 0, 2], [n, n * n + 1, 0, n * n + 2]]
+            };
+            for (budget, limits) in ["tight", "ample"].into_iter().zip(budgets) {
+                let _ = find_instance_evidence(&problem, &encoded, &handoff, Some(limits), None)
+                    .expect("warm profile search");
+                for repetition in 1..=3 {
+                    let started = std::time::Instant::now();
+                    let candidate =
+                        find_instance_evidence(&problem, &encoded, &handoff, Some(limits), None)
+                            .expect("profile search");
+                    let elapsed = started.elapsed();
+                    let mut accepted = false;
+                    let mut substitutions = None;
+                    let mut equalities = None;
+                    if let Some(candidate) = candidate {
+                        accepted = check_local_candidate(candidate.payload(), &handoff).status()
+                            == mizar_kernel::checker::KernelCheckStatus::Accepted;
+                        assert!(accepted, "finder returned independently rejected evidence");
+                        let BackendCandidatePayload::FormulaSubstitutionBytes(bytes) =
+                            candidate.payload()
+                        else {
+                            panic!("expected formula evidence")
+                        };
+                        let parsed = mizar_kernel::formula_evidence::parse_formula_evidence(
+                            bytes,
+                            &finder_parse_context(&handoff),
+                        )
+                        .expect("profile evidence");
+                        substitutions = Some(parsed.substitutions().len());
+                        equalities = Some(parsed.equality_instances().len());
+                    }
+                    eprintln!(
+                        "PERF-D03 n={n} shape={shape} budget={budget} repetition={repetition} limits={limits:?} finder_elapsed_us={} kernel_accepted={accepted} emitted_substitutions={substitutions:?} emitted_equalities={equalities:?}",
+                        elapsed.as_micros()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn instance_finder_prioritizes_complete_matches_in_both_formats() {
+    use crate::{backend::EncodedBackendProblem, instance_finder::find_instance_evidence};
+    let (problem, handoff) = geometric_finder_problem(8, "useful");
+    let mut previous = None;
+    for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
+        let problem = reprofile_finder_problem(&problem, format);
+        let encoded = EncodedBackendProblem::encode(&problem, format).expect("matching encoding");
+        let candidate =
+            find_instance_evidence(&problem, &encoded, &handoff, Some([8, 2, 0, 2]), None)
+                .expect("bounded matching")
+                .expect("useful last term matched without Cartesian search");
+        assert_kernel_accepts_instance_candidate(&candidate, &handoff);
+        assert_eq!(
+            Some(candidate.clone()),
+            find_instance_evidence(&problem, &encoded, &handoff, Some([8, 2, 0, 2]), None)
+                .expect("repeat matching")
+        );
+        if let Some(previous) = previous {
+            assert_eq!(previous, candidate.payload().clone());
+        }
+        previous = Some(candidate.payload().clone());
+    }
+}
+
+#[test]
+fn instance_finder_consistent_nested_matches_and_partial_fallback_are_unique() {
+    use crate::{
+        backend::{BackendCandidatePayload, EncodedBackendProblem},
+        instance_finder::find_instance_evidence,
+    };
+    for (shape, n, limits) in [
+        ("nested", 2, [4, 2, 0, 2]),
+        ("fallback", 4, [4, 17, 0, 4]),
+        ("overlap", 2, [2, 5, 0, 2]),
+    ] {
+        let (problem, handoff) = geometric_finder_problem(n, shape);
+        let encoded = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)
+            .expect("pattern encoding");
+        let candidate = find_instance_evidence(&problem, &encoded, &handoff, Some(limits), None)
+            .unwrap_or_else(|error| panic!("{shape} pattern search: {error}"))
+            .expect("nested matching or complete fallback proof");
+        assert_kernel_accepts_instance_candidate(&candidate, &handoff);
+        let BackendCandidatePayload::FormulaSubstitutionBytes(bytes) = candidate.payload() else {
+            panic!("formula evidence")
+        };
+        let parsed = mizar_kernel::formula_evidence::parse_formula_evidence(
+            bytes,
+            &finder_parse_context(&handoff),
+        )
+        .expect("pattern evidence");
+        for (index, row) in parsed.substitutions().iter().enumerate() {
+            assert!(
+                !parsed.substitutions()[..index]
+                    .iter()
+                    .any(
+                        |previous| previous.source_formula_id == row.source_formula_id
+                            && previous.payload == row.payload
+                    ),
+                "duplicate substitution"
+            );
+        }
+        if shape == "nested" {
+            assert_eq!(
+                parsed.substitutions().len(),
+                1,
+                "inconsistent earlier atom consumes no candidate"
+            );
+        } else if shape == "fallback" {
+            assert!(
+                find_instance_evidence(&problem, &encoded, &handoff, Some([4, 2, 0, 2]), None)
+                    .expect("partial matches are not complete substitutions")
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn instance_finder_checks_final_partial_batches_at_candidate_exhaustion() {
+    use crate::{backend::EncodedBackendProblem, instance_finder::find_instance_evidence};
+    let (problem, handoff) = geometric_finder_problem(4, "multi");
+    let encoded = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)
+        .expect("multi-instance encoding");
+    let candidate = find_instance_evidence(&problem, &encoded, &handoff, Some([4, 5, 0, 2]), None)
+        .expect("final partial batch")
+        .expect("four required instances prove all goals with two queries");
+    assert_kernel_accepts_instance_candidate(&candidate, &handoff);
+    for limits in [
+        [4, 4, 0, 2],
+        [4, 5, 0, 1],
+        [4, 0, 0, 2],
+        [0, 5, 0, 2],
+        [4, 5, 0, 0],
+    ] {
+        assert!(
+            find_instance_evidence(&problem, &encoded, &handoff, Some(limits), None)
+                .expect("literal insufficient budget")
+                .is_none(),
+            "{limits:?}"
+        );
+    }
+}
+
 #[test]
 fn instance_finder_limits_stale_inputs_and_premise_reports_fail_closed() {
     use crate::{backend::EncodedBackendProblem, instance_finder::find_instance_evidence};
@@ -2390,6 +2779,7 @@ fn instance_finder_limits_stale_inputs_and_premise_reports_fail_closed() {
 fn instance_finder_uses_equality_names_for_symmetry_transitivity_and_congruence() {
     use crate::instance_finder::find_instance_evidence;
     use mizar_kernel::clause::Term;
+    use mizar_kernel::formula_evidence::Formula;
 
     let a = AtpTerm::Function {
         function: "a".into(),
@@ -2411,15 +2801,24 @@ fn instance_finder_uses_equality_names_for_symmetry_transitivity_and_congruence(
         function: "f".into(),
         arguments: vec![b.clone()],
     };
-    let local_tree = AtpFormulaTree::Equality {
-        left: b.clone(),
-        right: a.clone(),
-    };
+    let local_tree = AtpFormulaTree::And(vec![
+        AtpFormulaTree::Equality {
+            left: b.clone(),
+            right: a.clone(),
+        },
+        AtpFormulaTree::Atom(AtpAtom::new("p", vec![fb.clone()])),
+    ]);
     let second_tree = AtpFormulaTree::Equality {
         left: c.clone(),
         right: fa,
     };
-    let goal_tree = AtpFormulaTree::Equality { left: fb, right: c };
+    let goal_tree = AtpFormulaTree::And(vec![
+        AtpFormulaTree::Equality {
+            left: fb,
+            right: c.clone(),
+        },
+        AtpFormulaTree::Atom(AtpAtom::new("p", vec![c])),
+    ]);
     let equality = |left, right| {
         mizar_kernel::formula_evidence::Formula::Atom(mizar_kernel::clause::Atom::new(
             mizar_kernel::clause::SymbolKey::new(mizar_kernel::clause::SymbolKind::Equality, 3),
@@ -2441,18 +2840,32 @@ fn instance_finder_uses_equality_names_for_symmetry_transitivity_and_congruence(
         arguments: Vec::new(),
     };
     let (problem, handoff) = finder_problem(
-        (local_tree, equality(const_(5), const_(4))),
+        (
+            local_tree,
+            Formula::And(vec![
+                equality(const_(5), const_(4)),
+                kernel_atom(1, vec![function(6, const_(5))]),
+            ]),
+        ),
         Some((second_tree, equality(const_(7), function(6, const_(4))))),
-        (goal_tree, equality(function(6, const_(5)), const_(7))),
+        (
+            goal_tree,
+            Formula::And(vec![
+                equality(function(6, const_(5)), const_(7)),
+                kernel_atom(1, vec![const_(7)]),
+            ]),
+        ),
         vec![
-            finder_symbol(0, 2, 4),
-            finder_symbol(1, 2, 5),
-            finder_symbol(2, 2, 6),
-            finder_symbol(3, 2, 7),
-            finder_symbol(4, 3, 3),
+            finder_symbol(0, 1, 1),
+            finder_symbol(1, 2, 4),
+            finder_symbol(2, 2, 5),
+            finder_symbol(3, 2, 6),
+            finder_symbol(4, 2, 7),
+            finder_symbol(5, 3, 3),
         ],
         Vec::new(),
         vec![
+            declaration_projection("p", "p", AtpDeclarationKind::Predicate, 1),
             declaration_projection("a", "a", AtpDeclarationKind::Function, 0),
             declaration_projection("b", "b", AtpDeclarationKind::Function, 0),
             declaration_projection("c", "c", AtpDeclarationKind::Function, 0),
@@ -2488,20 +2901,48 @@ fn instance_finder_uses_equality_names_for_symmetry_transitivity_and_congruence(
     .expect("parse equality evidence");
     let names = u64::try_from(parsed.equality_instances().len()).expect("name count");
     assert!(names > 0);
+    assert!(parsed.equality_instances().iter().any(|(_, formula)| matches!(formula, Formula::Atom(atom) if atom.arguments[0] == atom.arguments[1])), "reflexivity names remain available");
+    let mut predicate_congruence = false;
+    for (index, (_, formula)) in parsed.equality_instances().iter().enumerate() {
+        assert!(
+            !parsed.equality_instances()[..index]
+                .iter()
+                .any(|(_, previous)| previous == formula),
+            "duplicate equality formula, including nullary congruence already covered by reflexivity"
+        );
+        let Formula::Or(children) = formula else {
+            continue;
+        };
+        let [Formula::Not(antecedent), consequent] = children.as_slice() else {
+            panic!("named equality implication")
+        };
+        if let Formula::Atom(conclusion) = consequent {
+            assert_ne!(
+                conclusion.arguments[0], conclusion.arguments[1],
+                "redundant symmetry, transitivity or function congruence"
+            );
+        } else {
+            predicate_congruence = true;
+        }
+        if let Formula::And(pairs) = antecedent.as_ref() {
+            assert!(pairs.iter().all(|pair| matches!(pair, Formula::Atom(atom) if atom.arguments[0] != atom.arguments[1])), "coincident transitivity terms or identical unary congruence arguments");
+        }
+    }
+    assert!(predicate_congruence, "predicate congruence needed for p(c)");
     let exact = find_instance_evidence(
         &problem,
         &encoded,
         &handoff,
-        Some([5, 2, names, names + 1]),
+        Some([5, 2, names, 1_000]),
         None,
     )
-    .expect("exact equality/SAT bounds")
+    .expect("exact equality bound")
     .expect("exact bounds retain the proof");
     assert_eq!(candidate, exact);
-    for limits in [[5, 2, names - 1, names + 1], [5, 2, names, names]] {
+    for limits in [[5, 2, 0, 1_000], [5, 2, names, 1]] {
         assert!(
             find_instance_evidence(&problem, &encoded, &handoff, Some(limits), None)
-                .expect("one fewer equality name or SAT query")
+                .expect("equality or batched-query exhaustion")
                 .is_none()
         );
     }
@@ -3095,15 +3536,25 @@ fn variable_goal_rigid_terms_do_not_extend_premise_substitution_domain() {
             },
             kernel_atom(2, vec![kernel_var(2)]),
         ),
-        None,
+        Some((
+            AtpFormulaTree::Atom(AtpAtom::new(
+                "q",
+                vec![AtpTerm::Function {
+                    function: "a".into(),
+                    arguments: Vec::new(),
+                }],
+            )),
+            kernel_atom(2, vec![kernel_const(4)]),
+        )),
         (
             AtpFormulaTree::Atom(AtpAtom::new("q", vec![AtpTerm::Variable("x".into())])),
             kernel_atom(2, vec![kernel_var(1)]),
         ),
-        vec![finder_symbol(0, 1, 2)],
+        vec![finder_symbol(0, 1, 2), finder_symbol(1, 2, 4)],
         vec![1, 2],
         vec![
             declaration_projection("q", "q", AtpDeclarationKind::Predicate, 1),
+            declaration_projection("a", "a", AtpDeclarationKind::Function, 0),
             declaration_projection("x", "x", AtpDeclarationKind::GeneratedBinder, 0),
             declaration_projection("y", "y", AtpDeclarationKind::GeneratedBinder, 0),
         ],
@@ -3111,8 +3562,15 @@ fn variable_goal_rigid_terms_do_not_extend_premise_substitution_domain() {
     for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
         let problem = reprofile_finder_problem(&problem, format);
         let encoded = EncodedBackendProblem::encode(&problem, format).expect("variable goal");
+        assert_eq!(
+            problem
+                .observed_ground_terms()
+                .expect("observed domain")
+                .len(),
+            1
+        );
         assert!(
-            find_instance_evidence(&problem, &encoded, &handoff, Some([1, 1, 0, 2]), None)
+            find_instance_evidence(&problem, &encoded, &handoff, Some([2, 2, 0, 2]), None)
                 .expect("rigid goal stays outside the substitution domain")
                 .is_none()
         );

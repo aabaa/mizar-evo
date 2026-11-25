@@ -17,10 +17,11 @@
 
 呼出側は [verifier-policy limits](../../mizar-proof/en/policy.md#instance-search-limits) をそのまま渡す。None は証拠を返さず、Some はゼロを含む値をそのまま扱う。4 座標は distinct observed/generated ground terms、premise-instantiation candidates（ground 前提の空置換を含む）、named equality-instance candidates、kernel/SAT checks の上限である。上限到達による探索失敗は証拠を返さない。
 goal 変数は rigid な等式探索項として term 上限に数え、前提置換から除外する。異なる ATP goal 変数は異なる Kernel variable ID に対応しなければならない。
-置換の定義域は既存の観測済み閉部分項に固定する。名前付き等式探索は有限個の置換インスタンスの部分項も使うが、置換の定義域へ追加して無制限の項閉包を生成することはしない。前提置換と reflexivity、symmetry、transitivity、function congruence、predicate congruence の名前を決定的な順序で列挙する。等式の式は渡さず、kernel が名前から構築する。
+置換の定義域は既存の観測済み閉部分項に固定する。名前付き等式探索は有限個の置換インスタンスの部分項も使うが、置換の定義域へ追加しない。前提の原子と観測済み ground 原子の完全な構造照合を優先し、反復変数の一貫性と定義域を検査する。未照合・部分照合の形には遅延した決定的 Cartesian fallback を残す。重複置換と冗長な symmetry、transitivity、congruence 名を省く。同じ引数は恒真または先行する reflexivity で覆われる。rigid goal 項を含む reflexivity は維持する。等式の式は渡さず、kernel が名前から構築する。
+Kernel/SAT は累積候補を8件ずつ決定的に検査し、上限到達前の最後の部分 batch も検査する。同じ wire は再検査しない。4 上限は実際の distinct 項、前提候補、等式名、Kernel query を数える。順序と batch により固定予算内で見つかる証明は変わり得る。信頼境界へ incremental SAT 状態は導入しない。
 元の source/provenance と goal binding を local wire に保持する。返す候補はすべて、元の handoff context に対する通常の kernel evidence checker を通過する。利用側も通常の kernel 受理と policy 検査を維持する。
 backend extraction、portfolio execution、source-language extraction の完全性、proof witness、publication、cache reuse は別作業とし、task-29 joint corpus の拒否を維持する。
 
 ## テスト
 
-translator tests は実際の構造化・encoded 問題と local wire を用い、first-order instantiation、congruence/transitivity の等式鎖、両 encoder による決定的な backend-free 探索、上限と exhaustion、各候補の独立 kernel 検査、stale input と偽 report を検査する。この core の行列は 6 family とし、backend success report で kernel 受理を代用しない。
+translator tests は実際の構造化・encoded 問題と local wire を用い、first-order instantiation、congruence/transitivity の等式鎖、両 encoder による決定的な backend-free 探索、上限と exhaustion、各候補の独立 kernel 検査、stale input と偽 report を検査する。照合、fallback、重複除去、batch 境界の回帰検査と、時間および Kernel 検証済み証明成功を記録する opt-in 幾何 profile を設ける。backend success report で kernel 受理を代用しない。

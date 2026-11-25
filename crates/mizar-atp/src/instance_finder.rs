@@ -449,10 +449,25 @@ pub fn find_instance_evidence(
     }
     let mut ground_atoms = Vec::new();
     collect_atoms(&parsed.final_goal().formula, &mut ground_atoms);
-    let query = |sections: &WireSections| -> Result<Option<Vec<u8>>, String> {
-        if queries.get() == limits[3] {
+    for (entry, variables) in &premises {
+        if variables.is_empty() {
+            collect_atoms(&entry.formula, &mut ground_atoms);
+        }
+    }
+    let observed_atoms = ground_atoms.clone();
+    let checked_additions = Cell::new(None);
+    let query = |sections: &WireSections, force: bool| -> Result<Option<Vec<u8>>, String> {
+        let additions = sections[3].len() + sections[6].len();
+        if queries.get() == limits[3]
+            || checked_additions.get() == Some(additions)
+            || (!force
+                && checked_additions
+                    .get()
+                    .is_some_and(|last| additions - last < 8))
+        {
             return Ok(None);
         }
+        checked_additions.set(Some(additions));
         queries.set(queries.get() + 1);
         let wire = join_wire(&header, sections)?;
         let evidence = parse_formula_evidence(&wire, &parse_context).map_err(|_| invalid())?;
@@ -478,142 +493,88 @@ pub fn find_instance_evidence(
         )
         .map_err(|error| error.to_string())
     };
-    if let Some(wire) = query(&sections)? {
+    if let Some(wire) = query(&sections, true)? {
         return candidate(wire).map(Some);
     }
     if queries.get() == limits[3] {
         return Ok(None);
     }
-    // Each complete substitution is charged before it is materialized. Ground
-    // premises are already in the wire and count as their empty substitution.
-    for (entry, variables) in premises {
-        if variables.is_empty() {
-            collect_atoms(&entry.formula, &mut ground_atoms);
-            continue;
-        }
-        if pool.is_empty() {
-            continue;
-        }
-        let variables = variables.into_iter().collect::<Vec<_>>();
-        let mut indices = vec![0; variables.len()];
-        loop {
-            if instances == limits[1] {
-                return Ok(None);
-            }
-            instances += 1;
-            let replacements = variables
-                .iter()
-                .copied()
-                .zip(indices.iter().map(|i| pool[*i].clone()))
-                .collect::<BTreeMap<_, _>>();
-            let instantiated = instantiate(&entry.formula, &replacements)?;
-            let mut atoms = Vec::new();
-            collect_atoms(&instantiated, &mut atoms);
-            for atom in &atoms {
-                for term in &atom.arguments {
-                    count_terms(term, &mut counted_terms);
+    // Complete observed-atom matches get the first chance across all premises.
+    // The fallback is a lazy Cartesian iterator over the fixed observed domain.
+    let mut seen = vec![BTreeSet::new(); premises.len()];
+    'search: {
+        for prioritize in [true, false] {
+            for (position, (entry, variables)) in premises.iter().enumerate() {
+                if variables.is_empty() || pool.is_empty() {
+                    continue;
                 }
-            }
-            if counted_terms.len() as u64 > limits[0] {
-                return Ok(None);
-            }
-            let id = sections[3].len() + 1;
-            sections[3].push(substitution(entry, &replacements, id)?);
-            ground_atoms.extend(atoms);
-            if let Some(wire) = query(&sections)? {
-                return candidate(wire).map(Some);
-            }
-            if queries.get() == limits[3] {
-                return Ok(None);
-            }
-            let mut position = indices.len();
-            while position > 0 {
-                position -= 1;
-                indices[position] += 1;
-                if indices[position] < pool.len() {
-                    break;
-                }
-                indices[position] = 0;
-            }
-            if position == 0 && indices[0] == 0 {
-                break;
-            }
-        }
-    }
-    // Equality also uses the finitely generated instance subterms. They never
-    // extend the substitution domain, so no unbounded term closure is formed.
-    let pool = counted_terms.into_values().collect::<Vec<_>>();
-    for equality in equalities {
-        for schema in 1..=3u8 {
-            if pool.is_empty() {
-                continue;
-            }
-            let mut indices = vec![0; schema as usize];
-            loop {
-                if sections[6].len() as u64 == limits[2] {
-                    return Ok(None);
-                }
-                let mut name = name_header(sections[6].len() + 1, schema, equality)?;
-                for index in &indices {
-                    put_term(&pool[*index], &mut name)?
-                }
-                sections[6].push(name);
-                if let Some(wire) = query(&sections)? {
-                    return candidate(wire).map(Some);
-                }
-                if queries.get() == limits[3] {
-                    return Ok(None);
-                }
-                let mut position = indices.len();
-                while position > 0 {
-                    position -= 1;
-                    indices[position] += 1;
-                    if indices[position] < pool.len() {
-                        break;
+                let variables = variables.iter().copied().collect::<Vec<_>>();
+                let mut patterns = Vec::new();
+                collect_atoms(&entry.formula, &mut patterns);
+                let matches = patterns
+                    .iter()
+                    .flat_map(|pattern| observed_atoms.iter().map(move |atom| (pattern, atom)))
+                    .filter_map(|(pattern, atom)| {
+                        let mut replacements = BTreeMap::new();
+                        (pattern.symbol == atom.symbol
+                            && pattern.arguments.len() == atom.arguments.len()
+                            && pattern.arguments.iter().zip(&atom.arguments).all(
+                                |(pattern, value)| {
+                                    match_instance_term(pattern, value, &pool, &mut replacements)
+                                },
+                            )
+                            && replacements.len() == variables.len())
+                        .then_some(replacements)
+                    });
+                let mut indices = Some(vec![0; variables.len()]);
+                let fallback = std::iter::from_fn(|| {
+                    let current = indices.as_mut()?;
+                    let replacements = variables
+                        .iter()
+                        .copied()
+                        .zip(current.iter().map(|i| pool[*i].clone()))
+                        .collect::<BTreeMap<_, _>>();
+                    let mut position = current.len();
+                    while position > 0 {
+                        position -= 1;
+                        current[position] += 1;
+                        if current[position] < pool.len() {
+                            break;
+                        }
+                        current[position] = 0;
                     }
-                    indices[position] = 0;
-                }
-                if position == 0 && indices[0] == 0 {
-                    break;
-                }
-            }
-        }
-        let mut applications = pool
-            .iter()
-            .filter_map(|term| match term {
-                Term::Application { symbol, arguments } => {
-                    Some(Atom::new(*symbol, arguments.clone()))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        applications.sort_by_key(Atom::render);
-        ground_atoms.sort_by_key(Atom::render);
-        ground_atoms.dedup();
-        for (schema, atoms) in [(4, &applications), (5, &ground_atoms)] {
-            for left in atoms {
-                for right in atoms {
-                    if left.symbol != right.symbol
-                        || left.arguments.len() != right.arguments.len()
-                        || (schema == 5 && left.symbol.kind == SymbolKind::Equality)
-                    {
+                    if position == 0 && current[0] == 0 {
+                        indices = None;
+                    }
+                    Some(replacements)
+                });
+                for replacements in matches
+                    .take(if prioritize { usize::MAX } else { 0 })
+                    .chain(fallback.take(if prioritize { 0 } else { usize::MAX }))
+                {
+                    let key = replacements.values().map(Term::render).collect::<Vec<_>>();
+                    if !seen[position].insert(key) {
                         continue;
                     }
-                    if sections[6].len() as u64 == limits[2] {
-                        return Ok(None);
+                    if instances == limits[1] {
+                        break 'search;
                     }
-                    let mut name = name_header(sections[6].len() + 1, schema, equality)?;
-                    name.push(kind_tag(left.symbol.kind)?);
-                    put_u32(left.symbol.id.0 as usize, &mut name)?;
-                    put_u32(left.arguments.len(), &mut name)?;
-                    for side in [left, right] {
-                        put_u32(side.arguments.len(), &mut name)?;
-                        for term in &side.arguments {
-                            put_term(term, &mut name)?
+                    instances += 1;
+                    let instantiated = instantiate(&entry.formula, &replacements)?;
+                    let mut atoms = Vec::new();
+                    collect_atoms(&instantiated, &mut atoms);
+                    for atom in &atoms {
+                        for term in &atom.arguments {
+                            count_terms(term, &mut counted_terms);
                         }
                     }
-                    sections[6].push(name);
-                    if let Some(wire) = query(&sections)? {
+                    if counted_terms.len() as u64 > limits[0] {
+                        break 'search;
+                    }
+                    let id = sections[3].len() + 1;
+                    sections[3].push(substitution(entry, &replacements, id)?);
+                    ground_atoms.extend(atoms);
+                    if let Some(wire) = query(&sections, false)? {
                         return candidate(wire).map(Some);
                     }
                     if queries.get() == limits[3] {
@@ -622,6 +583,101 @@ pub fn find_instance_evidence(
                 }
             }
         }
+        // Equality also uses the finitely generated instance subterms. They never
+        // extend the substitution domain, so no unbounded term closure is formed.
+        let pool = counted_terms.into_values().collect::<Vec<_>>();
+        for equality in equalities {
+            for schema in 1..=3u8 {
+                if pool.is_empty() {
+                    continue;
+                }
+                let mut indices = vec![0; schema as usize];
+                loop {
+                    // Reflexivity already covers transitivity's coincident endpoints.
+                    let redundant = (schema == 2 && indices[0] == indices[1])
+                        || (schema == 3
+                            && (indices[0] == indices[1]
+                                || indices[1] == indices[2]
+                                || indices[0] == indices[2]));
+                    if !redundant {
+                        if sections[6].len() as u64 == limits[2] {
+                            break 'search;
+                        }
+                        let mut name = name_header(sections[6].len() + 1, schema, equality)?;
+                        for index in &indices {
+                            put_term(&pool[*index], &mut name)?
+                        }
+                        sections[6].push(name);
+                        if let Some(wire) = query(&sections, false)? {
+                            return candidate(wire).map(Some);
+                        }
+                        if queries.get() == limits[3] {
+                            return Ok(None);
+                        }
+                    }
+                    let mut position = indices.len();
+                    while position > 0 {
+                        position -= 1;
+                        indices[position] += 1;
+                        if indices[position] < pool.len() {
+                            break;
+                        }
+                        indices[position] = 0;
+                    }
+                    if position == 0 && indices[0] == 0 {
+                        break;
+                    }
+                }
+            }
+            let mut applications = pool
+                .iter()
+                .filter_map(|term| match term {
+                    Term::Application { symbol, arguments } => {
+                        Some(Atom::new(*symbol, arguments.clone()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            applications.sort_by_key(Atom::render);
+            ground_atoms.sort_by_key(Atom::render);
+            ground_atoms.dedup();
+            for (schema, atoms) in [(4, &applications), (5, &ground_atoms)] {
+                for left in atoms {
+                    for right in atoms {
+                        if left.symbol != right.symbol
+                            || left.arguments.len() != right.arguments.len()
+                            || left.arguments == right.arguments
+                            || (schema == 5 && left.symbol.kind == SymbolKind::Equality)
+                        {
+                            continue;
+                        }
+                        if sections[6].len() as u64 == limits[2] {
+                            break 'search;
+                        }
+                        let mut name = name_header(sections[6].len() + 1, schema, equality)?;
+                        name.push(kind_tag(left.symbol.kind)?);
+                        put_u32(left.symbol.id.0 as usize, &mut name)?;
+                        put_u32(left.arguments.len(), &mut name)?;
+                        for side in [left, right] {
+                            put_u32(side.arguments.len(), &mut name)?;
+                            for term in &side.arguments {
+                                put_term(term, &mut name)?
+                            }
+                        }
+                        sections[6].push(name);
+                        if let Some(wire) = query(&sections, false)? {
+                            return candidate(wire).map(Some);
+                        }
+                        if queries.get() == limits[3] {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(wire) = query(&sections, true)? {
+        return candidate(wire).map(Some);
     }
     Ok(None)
 }
@@ -803,6 +859,45 @@ fn translate_term(term: &AtpTerm, symbols: &BTreeMap<String, SymbolKey>) -> Resu
             .map(|term| translate_term(term, symbols))
             .collect::<Result<_, _>>()?,
     })
+}
+
+fn match_instance_term(
+    pattern: &Term,
+    value: &Term,
+    domain: &[Term],
+    replacements: &mut BTreeMap<VariableId, Term>,
+) -> bool {
+    match (pattern, value) {
+        (Term::Variable(id), value) => {
+            if !domain.contains(value) {
+                return false;
+            }
+            match replacements.get(id) {
+                Some(previous) => previous == value,
+                None => {
+                    replacements.insert(*id, value.clone());
+                    true
+                }
+            }
+        }
+        (
+            Term::Application {
+                symbol: left,
+                arguments: patterns,
+            },
+            Term::Application {
+                symbol: right,
+                arguments: values,
+            },
+        ) => {
+            left == right
+                && patterns.len() == values.len()
+                && patterns.iter().zip(values).all(|(pattern, value)| {
+                    match_instance_term(pattern, value, domain, replacements)
+                })
+        }
+        _ => false,
+    }
 }
 
 fn instantiate(
