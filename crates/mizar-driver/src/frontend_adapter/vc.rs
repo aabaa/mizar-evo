@@ -273,17 +273,17 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         let Some(semantic_bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
             return Ok(None);
         };
-        let Some(storage_bytes) = native_theorem_discharge_storage_bytes(
-            ast,
-            &resolver_module,
-            &core,
-            mizar_vc::discharge::DischargeInput {
-                vc_set: &vcs,
-                policy,
-            },
-            &discharge,
-            generation_schema,
-        )?
+        let Some(core_bytes) =
+            super::core::native_theorem_core_storage_framing(ast, &resolver_module)
+        else {
+            return Ok(None);
+        };
+        let Some(vc_bytes) =
+            native_theorem_vc_storage_framing(&core_bytes, generation_schema, vcs.schema_version())
+        else {
+            return Ok(None);
+        };
+        let Some(storage_bytes) = native_theorem_discharge_storage_framing(&vc_bytes, policy)
         else {
             return Ok(None);
         };
@@ -297,9 +297,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremDischarge");
-        let source_id = version.source_id;
-        let snapshot = input.snapshot;
-        let decode_policy = policy.clone();
+        let decode = publication::retained_native_decoder(&storage_bytes, &discharge);
         for parent in input.parent_outputs() {
             storage
                 .validate_handle(parent.as_output_ref())
@@ -327,17 +325,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: discharge,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_discharge_from_storage_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                        snapshot,
-                        &decode_policy,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| BlobDecodeError::new("invalid native theorem discharge storage"))
-                }),
+                decode,
                 parents: input
                     .parent_outputs()
                     .iter()
@@ -554,14 +542,13 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         let Some(semantic_bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
             return Ok(None);
         };
-        let Some(storage_bytes) = native_theorem_vc_storage_bytes(
-            ast,
-            &resolver_module,
-            &core,
-            &vcs,
-            input.snapshot,
-            generation_schema,
-        )?
+        let Some(core_bytes) =
+            super::core::native_theorem_core_storage_framing(ast, &resolver_module)
+        else {
+            return Ok(None);
+        };
+        let Some(storage_bytes) =
+            native_theorem_vc_storage_framing(&core_bytes, generation_schema, vcs.schema_version())
         else {
             return Ok(None);
         };
@@ -575,8 +562,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremVC");
-        let source_id = version.source_id;
-        let snapshot = input.snapshot;
+        let decode = publication::retained_native_decoder(&storage_bytes, &vcs);
         for parent in input.parent_outputs() {
             storage
                 .validate_handle(parent.as_output_ref())
@@ -604,16 +590,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: vcs,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_vc_from_storage_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                        snapshot,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| BlobDecodeError::new("invalid native theorem vc storage"))
-                }),
+                decode,
                 parents: input
                     .parent_outputs()
                     .iter()
@@ -825,15 +802,12 @@ pub fn native_theorem_vc_storage_bytes(
     let Some(core_bytes) = native_theorem_core_storage_bytes(ast, module, core)? else {
         return Ok(None);
     };
-    let domain = b"mizar-driver/native-theorem-vc-storage/v1\0";
-    let fields = [
-        generation_schema.as_str().as_bytes(),
-        vcs.schema_version().as_str().as_bytes(),
-        core_bytes.as_slice(),
-    ];
-    let Some(size) = framing::checked_size(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) =
+        native_theorem_vc_storage_framing(&core_bytes, generation_schema, vcs.schema_version())
+    else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let expected = mizar_vc::generator::generate_source_theorem_vcs(
         core,
         snapshot,
@@ -843,10 +817,21 @@ pub fn native_theorem_vc_storage_bytes(
     if expected != *vcs {
         return Ok(None);
     }
-    let Some(bytes) = framing::encode(domain, &fields, size) else {
-        return Ok(None);
-    };
     Ok(Some(bytes))
+}
+
+pub(super) fn native_theorem_vc_storage_framing(
+    core_bytes: &[u8],
+    generation_schema: &mizar_vc::vc_ir::GenerationSchemaVersion,
+    vc_schema: &mizar_vc::vc_ir::VcSchemaVersion,
+) -> Option<Vec<u8>> {
+    let domain = b"mizar-driver/native-theorem-vc-storage/v1\0";
+    let fields = [
+        generation_schema.as_str().as_bytes(),
+        vc_schema.as_str().as_bytes(),
+        core_bytes,
+    ];
+    framing::encode(domain, &fields, 32 * 1024 * 1024)
 }
 
 /// Replays raw VCs in the caller's existing source, module and snapshot context.
@@ -874,9 +859,11 @@ pub fn native_theorem_vc_from_storage_bytes(
     let Some(core) = native_theorem_core_from_storage_bytes(fields[2], source_id, module)? else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     mizar_vc::generator::generate_source_theorem_vcs(&core, snapshot, &generation, &schema)
         .map(Some)
 }
+
 /// Stores genuine raw algorithm VCs through lossless Core storage and regeneration.
 pub fn native_algorithm_vc_storage_bytes(
     ast: &<MizarParserSeam as ParserSeam>::Ast,
@@ -967,24 +954,29 @@ pub fn native_theorem_discharge_storage_bytes(
     else {
         return Ok(None);
     };
-    let domain = b"mizar-driver/native-theorem-discharge-storage/v1\0";
-    let limit = input.policy.computation_limit.max_steps.to_le_bytes();
-    let fields = [
-        original.as_slice(),
-        input.policy.computation_limit.policy.as_str().as_bytes(),
-        limit.as_slice(),
-    ];
-    let Some(size) = framing::checked_size(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) = native_theorem_discharge_storage_framing(&original, input.policy) else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let actual = mizar_vc::discharge::try_discharge(input).map_err(|error| error.to_string())?;
     if actual != *output {
         return Ok(None);
     }
-    let Some(bytes) = framing::encode(domain, &fields, size) else {
-        return Ok(None);
-    };
     Ok(Some(bytes))
+}
+
+pub(super) fn native_theorem_discharge_storage_framing(
+    original: &[u8],
+    policy: &mizar_vc::discharge::DischargePolicy,
+) -> Option<Vec<u8>> {
+    let domain = b"mizar-driver/native-theorem-discharge-storage/v1\0";
+    let limit = policy.computation_limit.max_steps.to_le_bytes();
+    let fields = [
+        original,
+        policy.computation_limit.policy.as_str().as_bytes(),
+        limit.as_slice(),
+    ];
+    framing::encode(domain, &fields, 32 * 1024 * 1024)
 }
 
 /// Replays all discharge rows in an existing source, module, snapshot and policy context.
@@ -1017,6 +1009,7 @@ pub fn native_theorem_discharge_from_storage_bytes(
     {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     mizar_vc::discharge::try_discharge(mizar_vc::discharge::DischargeInput {
         vc_set: &vcs,
         policy,

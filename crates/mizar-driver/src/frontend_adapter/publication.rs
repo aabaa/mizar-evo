@@ -22,3 +22,43 @@ pub(super) fn publish_native_output<T: Send + Sync + 'static>(
     );
     publisher.publish(input(slot, phase, work_unit, output_kind))
 }
+
+// Retention is bound to one authenticated process-local frame, not a portable decoder.
+pub(super) fn retained_native_decoder<T: Clone + Send + Sync + 'static>(
+    bytes: &[u8],
+    payload: &T,
+) -> BlobDecoder<T> {
+    let expected = bytes.to_vec();
+    let retained = payload.clone();
+    BlobDecoder::new(move |bytes| {
+        if bytes != expected {
+            return Err(BlobDecodeError::new("native retained storage bytes differ"));
+        }
+        Ok(retained.clone())
+    })
+}
+
+macro_rules! record_storage_producer_call {
+    () => {
+        #[cfg(test)]
+        super::framing::record_storage_producer_call();
+    };
+}
+pub(super) use record_storage_producer_call;
+
+pub(super) fn native_source_storage_framing(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+    domain: &[u8],
+) -> Option<Vec<u8>> {
+    let syntax = ast.canonical_bytes()?;
+    framing::encode(
+        domain,
+        &[
+            module.package().as_str().as_bytes(),
+            module.path().as_str().as_bytes(),
+            syntax.as_slice(),
+        ],
+        32 * 1024 * 1024,
+    )
+}

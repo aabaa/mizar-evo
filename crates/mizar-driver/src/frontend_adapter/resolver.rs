@@ -391,24 +391,13 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         if (resolved, env) != pair {
             return Err("native theorem publication semantic pair mismatch".to_owned());
         }
-        let Some(storage_bytes) =
-            mizar_resolve::symbols::source_theorem_module_candidates_canonical_bytes(
-                ast,
-                &resolver_module,
-            )?
-        else {
+        let Some(storage_bytes) = publication::native_source_storage_framing(
+            ast,
+            &resolver_module,
+            b"mizar-resolve/source-theorem-module-storage/v1\0",
+        ) else {
             return Ok(None);
         };
-        if mizar_resolve::symbols::source_theorem_module_candidates_from_canonical_bytes(
-            &storage_bytes,
-            version.source_id,
-            &resolver_module,
-        )
-        .as_ref()
-            != Some(&pair)
-        {
-            return Err("native theorem publication storage pair mismatch".to_owned());
-        }
         let storage_hash = Hash::from_bytes(blake3::derive_key(
             "mizar-driver/native-theorem-module-storage-side-table/v1",
             &storage_bytes,
@@ -419,7 +408,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremModuleCandidates");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &pair);
         storage
             .validate_handle(parent)
             .map_err(|error| error.to_string())?;
@@ -441,14 +430,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: pair,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    mizar_resolve::symbols::source_theorem_module_candidates_from_canonical_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                    )
-                    .ok_or_else(|| BlobDecodeError::new("invalid native theorem module storage"))
-                }),
+                decode,
                 parents: vec![parent.clone()],
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),

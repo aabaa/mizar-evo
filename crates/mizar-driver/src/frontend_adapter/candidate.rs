@@ -275,10 +275,13 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             })?
             .anchor
             .generation_schema_version;
-        let Some(storage_bytes) = native_theorem_candidate_storage_bytes(
-            ast,
-            &resolver_module,
-            &core,
+        let Some(core_bytes) =
+            super::core::native_theorem_core_storage_framing(ast, &resolver_module)
+        else {
+            return Ok(None);
+        };
+        let Some(storage_bytes) = native_theorem_candidate_storage_framing(
+            &core_bytes,
             (
                 input.snapshot,
                 generation_schema,
@@ -286,9 +289,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 vc_id,
             ),
             (policy, &logic_profile, concrete_format),
-            &pair,
-        )?
-        else {
+        ) else {
             return Ok(None);
         };
         let Some(remaining) =
@@ -325,8 +326,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremCandidateInputs");
-        let source_id = version.source_id;
-        let snapshot = input.snapshot;
+        let decode = publication::retained_native_decoder(&storage_bytes, &pair);
         for parent in input.parent_outputs() {
             storage
                 .validate_handle(parent.as_output_ref())
@@ -354,16 +354,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: pair,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_candidate_from_storage_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                        snapshot,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| BlobDecodeError::new("invalid native theorem candidate storage"))
-                }),
+                decode,
                 parents: input
                     .parent_outputs()
                     .iter()
@@ -656,15 +647,6 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             "native theorem candidate check publication requires one VC parent".to_owned()
         })?
         .as_output_ref();
-        let atp_parent = unique(input.parent_outputs().iter().filter(|parent| {
-            parent.as_output_ref().phase() == &IrPipelinePhase::from(PipelinePhase::AtpSolve)
-                && parent.as_output_ref().output_kind()
-                    == &OutputKind::new("SourceTheoremCandidateInputs")
-        }))
-        .ok_or_else(|| {
-            "native theorem candidate check publication requires one ATP parent".to_owned()
-        })?
-        .as_output_ref();
         let storage = publisher.storage();
         let typed = storage
             .typed_handle::<mizar_core::core_ir::CoreIr>(
@@ -677,15 +659,6 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             .typed_handle::<mizar_vc::vc_ir::VcSet>(vc_parent, &OutputKind::new("SourceTheoremVC"))
             .map_err(|error| error.to_string())?;
         let vcs = storage.get(&typed_vcs).map_err(|error| error.to_string())?;
-        let typed_pair = storage
-            .typed_handle::<(
-                mizar_atp::backend::EncodedBackendProblem,
-                mizar_atp::backend::BackendCandidateEvidence,
-            )>(atp_parent, &OutputKind::new("SourceTheoremCandidateInputs"))
-            .map_err(|error| error.to_string())?;
-        let pair = storage
-            .get(&typed_pair)
-            .map_err(|error| error.to_string())?;
         let WorkUnit::Module { module } = &input.work_unit else {
             return Err("native theorem candidate check publication requires a module".to_owned());
         };
@@ -741,10 +714,13 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             })?
             .anchor
             .generation_schema_version;
-        let Some(storage_bytes) = native_theorem_candidate_check_storage_bytes(
-            ast,
-            &resolver_module,
-            &core,
+        let Some(core_bytes) =
+            super::core::native_theorem_core_storage_framing(ast, &resolver_module)
+        else {
+            return Ok(None);
+        };
+        let Some(candidate_bytes) = native_theorem_candidate_storage_framing(
+            &core_bytes,
             (
                 input.snapshot,
                 generation_schema,
@@ -752,9 +728,11 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 vc_id,
             ),
             (policy, &logic_profile, concrete_format),
-            verifier,
-            (&pair, &checked),
-        )?
+        ) else {
+            return Ok(None);
+        };
+        let Some(storage_bytes) =
+            native_theorem_candidate_check_storage_framing(&candidate_bytes, verifier)
         else {
             return Ok(None);
         };
@@ -816,12 +794,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremCandidateCheck");
-        let decode_ast = ast.clone();
-        let decode_generation = generation_schema.clone();
-        let decode_schema = vcs.schema_version().clone();
-        let decode_policy = policy.clone();
-        let decode_verifier = verifier.clone();
-        let snapshot = input.snapshot;
+        let decode = publication::retained_native_decoder(&storage_bytes, &checked);
         for parent in input.parent_outputs() {
             storage
                 .validate_handle(parent.as_output_ref())
@@ -849,20 +822,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: checked,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_candidate_check_from_storage_bytes(
-                        bytes,
-                        &decode_ast,
-                        &resolver_module,
-                        (snapshot, &decode_generation, &decode_schema, vc_id),
-                        (&decode_policy, &logic_profile, concrete_format),
-                        &decode_verifier,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| {
-                        BlobDecodeError::new("invalid native theorem candidate check storage")
-                    })
-                }),
+                decode,
                 parents: input
                     .parent_outputs()
                     .iter()
@@ -1872,23 +1832,69 @@ pub fn native_theorem_candidate_storage_bytes(
         mizar_atp::backend::BackendCandidateEvidence,
     ),
 ) -> Result<Option<Vec<u8>>, String> {
+    let Some(core_bytes) = native_theorem_core_storage_bytes(ast, module, core)? else {
+        return Ok(None);
+    };
+    let Some(bytes) =
+        native_theorem_candidate_storage_framing(&core_bytes, vc_context, atp_context)
+    else {
+        return Ok(None);
+    };
+    publication::record_storage_producer_call!();
+    let original = mizar_vc::generator::generate_source_theorem_vcs(
+        core,
+        vc_context.0,
+        vc_context.1,
+        vc_context.2,
+    )?;
+    publication::record_storage_producer_call!();
+    let discharge = mizar_vc::discharge::try_discharge(mizar_vc::discharge::DischargeInput {
+        vc_set: &original,
+        policy: atp_context.0,
+    })
+    .map_err(|error| error.to_string())?;
+    publication::record_storage_producer_call!();
+    let actual = mizar_atp::backend::build_source_theorem_candidate_inputs(
+        core,
+        &original,
+        vc_context.3,
+        &discharge,
+        atp_context.0,
+        atp_context.1.clone(),
+        atp_context.2,
+    )?;
+    if actual != *pair {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
+pub(super) fn native_theorem_candidate_storage_framing(
+    core_bytes: &[u8],
+    vc_context: (
+        mizar_session::BuildSnapshotId,
+        &mizar_vc::vc_ir::GenerationSchemaVersion,
+        &mizar_vc::vc_ir::VcSchemaVersion,
+        mizar_vc::vc_ir::VcId,
+    ),
+    atp_context: (
+        &mizar_vc::discharge::DischargePolicy,
+        &mizar_atp::problem::LogicProfile,
+        mizar_atp::problem::ConcreteFormat,
+    ),
+) -> Option<Vec<u8>> {
     use mizar_atp::problem::{
         ConcreteFormat, EqualitySupport, LogicFragment, NativePropertySupport, QuantifierPolicy,
         SoftTypeStrategy,
     };
-    let Some(core_bytes) = native_theorem_core_storage_bytes(ast, module, core)? else {
-        return Ok(None);
-    };
-    let Ok(selected) = u64::try_from(vc_context.3.index()) else {
-        return Ok(None);
-    };
+    let selected = u64::try_from(vc_context.3.index()).ok()?;
     let profile = atp_context.1;
     let mut formats = 0;
     for format in profile.concrete_formats() {
         formats |= match format {
             ConcreteFormat::Tptp => 1,
             ConcreteFormat::SmtLib => 2,
-            _ => return Ok(None),
+            _ => return None,
         };
     }
     let mut record = [0; 19];
@@ -1899,76 +1905,47 @@ pub fn native_theorem_candidate_storage_bytes(
             LogicFragment::Fof => 0,
             LogicFragment::TffLike => 1,
             LogicFragment::SmtLibUninterpreted => 2,
-            _ => return Ok(None),
+            _ => return None,
         },
         match profile.equality() {
             EqualitySupport::Unsupported => 0,
             EqualitySupport::Supported => 1,
-            _ => return Ok(None),
+            _ => return None,
         },
         match profile.quantifiers() {
             QuantifierPolicy::PropositionalOnly => 0,
             QuantifierPolicy::FirstOrder => 1,
-            _ => return Ok(None),
+            _ => return None,
         },
         match profile.soft_types() {
             SoftTypeStrategy::BackendSorts => 0,
             SoftTypeStrategy::GuardPredicates => 1,
             SoftTypeStrategy::SortsAndGuards => 2,
             SoftTypeStrategy::ScopedGuardPredicates => 3,
-            _ => return Ok(None),
+            _ => return None,
         },
         match profile.native_properties() {
             NativePropertySupport::Unsupported => 0,
             NativePropertySupport::Supported => 1,
-            _ => return Ok(None),
+            _ => return None,
         },
         formats,
         match atp_context.2 {
             ConcreteFormat::Tptp => 0,
             ConcreteFormat::SmtLib => 1,
-            _ => return Ok(None),
+            _ => return None,
         },
     ]);
     let domain = b"mizar-driver/native-theorem-candidate-storage/v1\0";
     let fields = [
-        core_bytes.as_slice(),
+        core_bytes,
         vc_context.1.as_str().as_bytes(),
         vc_context.2.as_str().as_bytes(),
         atp_context.0.computation_limit.policy.as_str().as_bytes(),
         profile.name().as_str().as_bytes(),
         record.as_slice(),
     ];
-    let Some(size) = framing::checked_size(domain, &fields, 32 * 1024 * 1024) else {
-        return Ok(None);
-    };
-    let original = mizar_vc::generator::generate_source_theorem_vcs(
-        core,
-        vc_context.0,
-        vc_context.1,
-        vc_context.2,
-    )?;
-    let discharge = mizar_vc::discharge::try_discharge(mizar_vc::discharge::DischargeInput {
-        vc_set: &original,
-        policy: atp_context.0,
-    })
-    .map_err(|error| error.to_string())?;
-    let actual = mizar_atp::backend::build_source_theorem_candidate_inputs(
-        core,
-        &original,
-        vc_context.3,
-        &discharge,
-        atp_context.0,
-        profile.clone(),
-        atp_context.2,
-    )?;
-    if actual != *pair {
-        return Ok(None);
-    }
-    let Some(bytes) = framing::encode(domain, &fields, size) else {
-        return Ok(None);
-    };
-    Ok(Some(bytes))
+    framing::encode(domain, &fields, 32 * 1024 * 1024)
 }
 
 /// Replays an untrusted candidate pair from recorded configuration in an existing context.
@@ -2070,6 +2047,7 @@ pub fn native_theorem_candidate_from_storage_bytes(
     ) else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let original = mizar_vc::generator::generate_source_theorem_vcs(
         &core,
         snapshot,
@@ -2082,11 +2060,13 @@ pub fn native_theorem_candidate_from_storage_bytes(
             max_steps: u32::from_le_bytes([record[8], record[9], record[10], record[11]]),
         },
     };
+    publication::record_storage_producer_call!();
     let discharge = try_discharge(DischargeInput {
         vc_set: &original,
         policy: &policy,
     })
     .map_err(|error| error.to_string())?;
+    publication::record_storage_producer_call!();
     mizar_atp::backend::build_source_theorem_candidate_inputs(
         &core,
         &original,
@@ -2138,30 +2118,31 @@ pub fn native_theorem_candidate_check_storage_bytes(
     else {
         return Ok(None);
     };
-    let fingerprint = policy.policy_fingerprint();
-    let domain = b"mizar-driver/native-theorem-candidate-check-storage/v1\0";
-    let fields = [
-        candidate_bytes.as_slice(),
-        fingerprint.as_bytes().as_slice(),
-    ];
-    let Some(size) = framing::checked_size(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) = native_theorem_candidate_check_storage_framing(&candidate_bytes, policy)
+    else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     let metadata =
         mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)?;
+    publication::record_storage_producer_call!();
     let (scope, labels, resolved) = mizar_resolve::symbols::source_proof_inputs(&arena, &env)?;
+    publication::record_storage_producer_call!();
     let check =
         mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
             &arena,
@@ -2172,6 +2153,7 @@ pub fn native_theorem_candidate_check_storage_bytes(
             &resolved,
             None,
         )?;
+    publication::record_storage_producer_call!();
     let (actual_core, _, _, encoded, candidate, result, decision) =
         mizar_proof::status::check_source_theorem_candidate(
             &arena,
@@ -2193,10 +2175,17 @@ pub fn native_theorem_candidate_check_storage_bytes(
     {
         return Ok(None);
     }
-    let Some(bytes) = framing::encode(domain, &fields, size) else {
-        return Ok(None);
-    };
     Ok(Some(bytes))
+}
+
+pub(super) fn native_theorem_candidate_check_storage_framing(
+    candidate_bytes: &[u8],
+    policy: &mizar_proof::policy::VerifierPolicy,
+) -> Option<Vec<u8>> {
+    let fingerprint = policy.policy_fingerprint();
+    let domain = b"mizar-driver/native-theorem-candidate-check-storage/v1\0";
+    let fields = [candidate_bytes, fingerprint.as_bytes().as_slice()];
+    framing::encode(domain, &fields, 32 * 1024 * 1024)
 }
 
 /// Freshly recomputes checking data under the explicitly supplied replay context.
@@ -2242,21 +2231,27 @@ pub fn native_theorem_candidate_check_from_storage_bytes(
     if fields[1] != policy.policy_fingerprint().as_bytes() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     let metadata =
         mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)?;
+    publication::record_storage_producer_call!();
     let (scope, labels, resolved) = mizar_resolve::symbols::source_proof_inputs(&arena, &env)?;
+    publication::record_storage_producer_call!();
     let check =
         mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
             &arena,
@@ -2267,6 +2262,7 @@ pub fn native_theorem_candidate_check_from_storage_bytes(
             &resolved,
             None,
         )?;
+    publication::record_storage_producer_call!();
     let (core, _, _, encoded, candidate, result, decision) =
         mizar_proof::status::check_source_theorem_candidate(
             &arena,

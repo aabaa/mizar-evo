@@ -199,8 +199,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         };
         let resolver_module =
             mizar_resolve::resolved_ast::ModuleId::new(module.package.clone(), module.path.clone());
-        let Some(storage_bytes) =
-            native_theorem_typed_ast_storage_bytes(ast, &resolver_module, &typed)?
+        let Some(storage_bytes) = native_theorem_typed_ast_storage_framing(ast, &resolver_module)
         else {
             return Ok(None);
         };
@@ -237,7 +236,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremTypedAst");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &typed);
         let parent = input.parent_outputs()[0].as_output_ref();
         publisher
             .storage()
@@ -261,13 +260,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: typed,
                 canonical_payload: Some(content),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_typed_ast_from_storage_bytes(bytes, source_id, &resolver_module)
-                        .map_err(BlobDecodeError::new)?
-                        .ok_or_else(|| {
-                            BlobDecodeError::new("invalid native theorem TypedAst storage")
-                        })
-                }),
+                decode,
                 parents: vec![parent.clone()],
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),
@@ -508,7 +501,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         let resolver_module =
             mizar_resolve::resolved_ast::ModuleId::new(module.package.clone(), module.path.clone());
         let Some(storage_bytes) =
-            native_theorem_registration_closure_storage_bytes(ast, &resolver_module, &closure)?
+            native_theorem_registration_closure_storage_framing(ast, &resolver_module, &closure)
         else {
             return Ok(None);
         };
@@ -540,7 +533,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremRegistrationClosure");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &closure);
         let parent = input.parent_outputs()[0].as_output_ref();
         publisher
             .storage()
@@ -564,17 +557,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: closure,
                 canonical_payload: Some(content),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_registration_closure_from_storage_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| {
-                        BlobDecodeError::new("invalid native theorem registration closure storage")
-                    })
-                }),
+                decode,
                 parents: vec![parent.clone()],
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),
@@ -808,8 +791,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         };
         let resolver_module =
             mizar_resolve::resolved_ast::ModuleId::new(module.package.clone(), module.path.clone());
-        let Some(storage_bytes) =
-            native_theorem_metadata_storage_bytes(ast, &resolver_module, &metadata)?
+        let Some(storage_bytes) = native_theorem_metadata_storage_framing(ast, &resolver_module)
         else {
             return Ok(None);
         };
@@ -846,7 +828,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremMetadata");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &metadata);
         let parents = input
             .parent_outputs()
             .iter()
@@ -876,13 +858,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: metadata,
                 canonical_payload: Some(content),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_metadata_from_storage_bytes(bytes, source_id, &resolver_module)
-                        .map_err(BlobDecodeError::new)?
-                        .ok_or_else(|| {
-                            BlobDecodeError::new("invalid native theorem metadata storage")
-                        })
-                }),
+                decode,
                 parents,
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),
@@ -1138,16 +1114,7 @@ pub fn native_theorem_typed_ast_storage_bytes(
     module: &mizar_resolve::resolved_ast::ModuleId,
     typed: &mizar_checker::typed_ast::TypedAst,
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(syntax) = ast.canonical_bytes() else {
-        return Ok(None);
-    };
-    let domain = b"mizar-driver/native-theorem-typed-ast-storage/v1\0";
-    let fields = [
-        module.package().as_str().as_bytes(),
-        module.path().as_str().as_bytes(),
-        syntax.as_slice(),
-    ];
-    let Some(bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) = native_theorem_typed_ast_storage_framing(ast, module) else {
         return Ok(None);
     };
     let Some(replayed) =
@@ -1156,6 +1123,17 @@ pub fn native_theorem_typed_ast_storage_bytes(
         return Ok(None);
     };
     Ok((replayed == *typed).then_some(bytes))
+}
+
+pub(super) fn native_theorem_typed_ast_storage_framing(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+) -> Option<Vec<u8>> {
+    publication::native_source_storage_framing(
+        ast,
+        module,
+        b"mizar-driver/native-theorem-typed-ast-storage/v1\0",
+    )
 }
 
 /// Rebinds stored syntax to an existing source id and replays the genuine Checker owners.
@@ -1178,18 +1156,22 @@ pub fn native_theorem_typed_ast_from_storage_bytes(
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(&ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(&ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(&ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     let checked = mizar_checker::type_checker::DeclarationChecker::
         check_source_theorem_equalities_with_typed_declarations(&arena, &env, &scope)?;
     Ok(Some(checked.2))
@@ -1201,9 +1183,24 @@ pub fn native_theorem_registration_closure_storage_bytes(
     module: &mizar_resolve::resolved_ast::ModuleId,
     closure: &mizar_checker::cluster_trace::ClusterClosureOutput,
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(syntax) = ast.canonical_bytes() else {
+    let Some(bytes) = native_theorem_registration_closure_storage_framing(ast, module, closure)
+    else {
         return Ok(None);
     };
+    let Some(replayed) =
+        native_theorem_registration_closure_from_storage_bytes(&bytes, ast.source_id, module)?
+    else {
+        return Ok(None);
+    };
+    Ok((replayed == *closure).then_some(bytes))
+}
+
+pub(super) fn native_theorem_registration_closure_storage_framing(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+    closure: &mizar_checker::cluster_trace::ClusterClosureOutput,
+) -> Option<Vec<u8>> {
+    let syntax = ast.canonical_bytes()?;
     let domain = b"mizar-driver/native-theorem-registration-closure-storage/v1\0";
     let fields = [
         module.package().as_str().as_bytes(),
@@ -1216,15 +1213,7 @@ pub fn native_theorem_registration_closure_storage_bytes(
             .as_str()
             .as_bytes(),
     ];
-    let Some(bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
-        return Ok(None);
-    };
-    let Some(replayed) =
-        native_theorem_registration_closure_from_storage_bytes(&bytes, ast.source_id, module)?
-    else {
-        return Ok(None);
-    };
-    Ok((replayed == *closure).then_some(bytes))
+    framing::encode(domain, &fields, 32 * 1024 * 1024)
 }
 
 /// Rebinds stored syntax to an existing source id and replays the genuine Checker owners.
@@ -1247,20 +1236,25 @@ pub fn native_theorem_registration_closure_from_storage_bytes(
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(&ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(&ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(&ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     let checked = mizar_checker::type_checker::DeclarationChecker::
         check_source_theorem_equalities_with_typed_declarations(&arena, &env, &scope)?;
+    publication::record_storage_producer_call!();
     let closure = mizar_checker::type_checker::check_source_theorem_registration_closure(
         &arena, &env, &scope, &checked.2,
     )?;
@@ -1285,16 +1279,7 @@ pub fn native_theorem_metadata_storage_bytes(
         mizar_checker::resolved_typed_ast::ResolvedTypedAst,
     ),
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(syntax) = ast.canonical_bytes() else {
-        return Ok(None);
-    };
-    let domain = b"mizar-driver/native-theorem-metadata-storage/v1\0";
-    let fields = [
-        module.package().as_str().as_bytes(),
-        module.path().as_str().as_bytes(),
-        syntax.as_slice(),
-    ];
-    let Some(bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) = native_theorem_metadata_storage_framing(ast, module) else {
         return Ok(None);
     };
     let Some(replayed) = native_theorem_metadata_from_storage_bytes(&bytes, ast.source_id, module)?
@@ -1302,6 +1287,17 @@ pub fn native_theorem_metadata_storage_bytes(
         return Ok(None);
     };
     Ok((replayed == *metadata).then_some(bytes))
+}
+
+pub(super) fn native_theorem_metadata_storage_framing(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+) -> Option<Vec<u8>> {
+    publication::native_source_storage_framing(
+        ast,
+        module,
+        b"mizar-driver/native-theorem-metadata-storage/v1\0",
+    )
 }
 
 /// Rebinds stored syntax to an existing source id and replays the genuine Checker owners.
@@ -1332,17 +1328,21 @@ pub fn native_theorem_metadata_from_storage_bytes(
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(&ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(&ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(&ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope).map(Some)
 }

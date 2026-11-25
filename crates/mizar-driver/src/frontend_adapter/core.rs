@@ -208,8 +208,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         else {
             return Ok(None);
         };
-        let Some(storage_bytes) = native_theorem_core_storage_bytes(ast, &resolver_module, &core)?
-        else {
+        let Some(storage_bytes) = native_theorem_core_storage_framing(ast, &resolver_module) else {
             return Ok(None);
         };
         let storage_hash = Hash::from_bytes(blake3::derive_key(
@@ -222,7 +221,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremCore");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &core);
         storage
             .validate_handle(parent)
             .map_err(|error| error.to_string())?;
@@ -244,11 +243,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: core,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_core_from_storage_bytes(bytes, source_id, &resolver_module)
-                        .map_err(BlobDecodeError::new)?
-                        .ok_or_else(|| BlobDecodeError::new("invalid native theorem core storage"))
-                }),
+                decode,
                 parents: vec![parent.clone()],
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),
@@ -471,9 +466,10 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         else {
             return Ok(None);
         };
-        let Some(storage_bytes) =
-            native_theorem_preparation_storage_bytes(ast, &resolver_module, &core, &preparation)?
-        else {
+        let Some(core_bytes) = native_theorem_core_storage_framing(ast, &resolver_module) else {
+            return Ok(None);
+        };
+        let Some(storage_bytes) = native_theorem_preparation_storage_framing(&core_bytes) else {
             return Ok(None);
         };
         let domain = b"mizar-driver/native-theorem-preparation-content/v1\0";
@@ -499,7 +495,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module.path.as_str(),
         ));
         let output_kind = OutputKind::new("SourceTheoremPreparation");
-        let source_id = version.source_id;
+        let decode = publication::retained_native_decoder(&storage_bytes, &preparation);
         storage
             .validate_handle(parent)
             .map_err(|error| error.to_string())?;
@@ -521,17 +517,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 payload: preparation,
                 canonical_payload: Some(semantic_bytes),
                 storage_payload: Some(storage_bytes),
-                decode: BlobDecoder::new(move |bytes| {
-                    native_theorem_preparation_from_storage_bytes(
-                        bytes,
-                        source_id,
-                        &resolver_module,
-                    )
-                    .map_err(BlobDecodeError::new)?
-                    .ok_or_else(|| {
-                        BlobDecodeError::new("invalid native theorem preparation storage")
-                    })
-                }),
+                decode,
                 parents: vec![parent.clone()],
                 named_input_hashes: vec![NamedInputHash {
                     name: "source".to_owned(),
@@ -707,16 +693,7 @@ pub fn native_theorem_core_storage_bytes(
     module: &mizar_resolve::resolved_ast::ModuleId,
     core: &mizar_core::core_ir::CoreIr,
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(syntax) = ast.canonical_bytes() else {
-        return Ok(None);
-    };
-    let domain = b"mizar-driver/native-theorem-core-storage/v1\0";
-    let fields = [
-        module.package().as_str().as_bytes(),
-        module.path().as_str().as_bytes(),
-        syntax.as_slice(),
-    ];
-    let Some(bytes) = framing::encode(domain, &fields, 32 * 1024 * 1024) else {
+    let Some(bytes) = native_theorem_core_storage_framing(ast, module) else {
         return Ok(None);
     };
     let Some(replayed) = native_theorem_core_from_storage_bytes(&bytes, ast.source_id, module)?
@@ -724,6 +701,17 @@ pub fn native_theorem_core_storage_bytes(
         return Ok(None);
     };
     Ok((replayed == *core).then_some(bytes))
+}
+
+pub(super) fn native_theorem_core_storage_framing(
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+) -> Option<Vec<u8>> {
+    publication::native_source_storage_framing(
+        ast,
+        module,
+        b"mizar-driver/native-theorem-core-storage/v1\0",
+    )
 }
 
 /// Rebinds stored syntax to an existing source id and replays the genuine lower owners.
@@ -746,21 +734,27 @@ pub fn native_theorem_core_from_storage_bytes(
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     let Some((arena, env)) =
         mizar_resolve::symbols::source_theorem_module_original_inputs(&ast, module)?
     else {
         return Ok(None);
     };
+    publication::record_storage_producer_call!();
     if mizar_resolve::symbols::source_theorem_module_candidates(&ast, &arena, &env)?.is_none() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
         mizar_resolve::names::SourceVariableScopeInput::new(&ast, module, &env),
     )
     .map_err(|error| format!("{error:?}"))?;
+    publication::record_storage_producer_call!();
     let metadata =
         mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)?;
+    publication::record_storage_producer_call!();
     let (scope, labels, resolved) = mizar_resolve::symbols::source_proof_inputs(&arena, &env)?;
+    publication::record_storage_producer_call!();
     let check =
         mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
             &arena,
@@ -771,6 +765,7 @@ pub fn native_theorem_core_from_storage_bytes(
             &resolved,
             None,
         )?;
+    publication::record_storage_producer_call!();
     Ok(Some(
         mizar_core::elaborator::lower_source_theorem_skeletons(&check, None)?,
     ))
@@ -871,30 +866,25 @@ pub fn native_theorem_preparation_storage_bytes(
     if !core.algorithms().is_empty() {
         return Ok(None);
     }
-    let domain = b"mizar-driver/native-theorem-preparation-storage/v1\0";
-    let Ok(length) = u64::try_from(core_bytes.len()) else {
+    let Some(bytes) = native_theorem_preparation_storage_framing(&core_bytes) else {
         return Ok(None);
     };
-    let Some(size) = domain
-        .len()
-        .checked_add(8)
-        .and_then(|size| size.checked_add(core_bytes.len()))
-    else {
-        return Ok(None);
-    };
-    if size > 32 * 1024 * 1024 {
-        return Ok(None);
-    }
+    publication::record_storage_producer_call!();
     let flow = mizar_core::control_flow::build_control_flow_ir(core);
+    publication::record_storage_producer_call!();
     let handoff = mizar_core::control_flow::build_obligation_seed_handoff(core, &flow);
     if &(flow, handoff) != preparation {
         return Ok(None);
     }
-    let mut bytes = Vec::with_capacity(size);
-    bytes.extend_from_slice(domain);
-    bytes.extend_from_slice(&length.to_le_bytes());
-    bytes.extend_from_slice(&core_bytes);
     Ok(Some(bytes))
+}
+
+pub(super) fn native_theorem_preparation_storage_framing(core_bytes: &[u8]) -> Option<Vec<u8>> {
+    framing::encode(
+        b"mizar-driver/native-theorem-preparation-storage/v1\0",
+        &[core_bytes],
+        32 * 1024 * 1024,
+    )
 }
 
 /// Rebuilds the genuine theorem preparation pair from opaque existing Core bytes.
@@ -934,7 +924,9 @@ pub fn native_theorem_preparation_from_storage_bytes(
     if !core.algorithms().is_empty() {
         return Ok(None);
     }
+    publication::record_storage_producer_call!();
     let flow = mizar_core::control_flow::build_control_flow_ir(&core);
+    publication::record_storage_producer_call!();
     let handoff = mizar_core::control_flow::build_obligation_seed_handoff(&core, &flow);
     Ok(Some((flow, handoff)))
 }
