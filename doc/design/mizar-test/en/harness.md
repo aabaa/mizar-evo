@@ -6516,9 +6516,10 @@ and compares actual declaration bindings, argument/body Known types, checked equ
 
 ## Module declaration corpus bridge
 
-The declaration-symbol runner admits only the four exact non-gap module rows from
-the activation map. It validates source/sidecar identity and metadata before dispatch;
-invalid admission cannot fall through to the generic symbol-collection pass.
+The declaration-symbol runner selects real import and private-theorem visibility producers
+by the `modules.import` and `modules.visibility` domains, including unrelated case identities.
+These capabilities require declaration-symbol/resolve, the sole active tag, and pass/no key or fail/nonempty key; unsupported module domains and assertion surfaces are rejected.
+The four legacy rows retain exact identity/metadata admission and required-row inventories.
 Its private fixture module index includes only readable `parser/type_fixtures.miz`
 and `parser/nested_capture_fixtures.miz` under crate testdata. The former supplies
 public `divides` notation for the branch-import fixture; neither file grants proof

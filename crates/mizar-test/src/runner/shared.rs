@@ -18,6 +18,8 @@ use mizar_session::{
 };
 use mizar_syntax::SurfaceAst;
 
+use crate::diagnostic::ValidationDiagnostic;
+use crate::expectation::ExpectedOutcome;
 use crate::harness::{DiscoveryConfig, HarnessError, TestCase};
 use crate::path_rules::absolute_from;
 
@@ -29,6 +31,36 @@ thread_local! {
 }
 
 const ALLOW_FRONTEND_RECOVERY_DIAGNOSTICS_TAG: &str = "allow_frontend_recovery_diagnostics";
+
+pub(super) fn run_admitted_cases<'a, R>(
+    cases: impl IntoIterator<Item = &'a TestCase>,
+    diagnostics: &mut Vec<ValidationDiagnostic>,
+    mut run: impl FnMut(&TestCase, usize) -> R,
+    mut failure: impl FnMut(&TestCase, &R) -> Option<ValidationDiagnostic>,
+) -> Vec<R> {
+    let mut results = Vec::new();
+    for (ordinal, case) in cases.into_iter().enumerate() {
+        let result = run(case, ordinal);
+        if let Some(diagnostic) = failure(case, &result) {
+            diagnostics.push(diagnostic);
+        }
+        results.push(result);
+    }
+    diagnostics.sort();
+    results
+}
+
+pub(super) fn detail_keys_match(
+    outcome: ExpectedOutcome,
+    actual: &[String],
+    expected: &[String],
+) -> bool {
+    match outcome {
+        ExpectedOutcome::Pass => actual.is_empty(),
+        ExpectedOutcome::Fail => actual == expected,
+        _ => false,
+    }
+}
 
 pub(super) fn frontend_detail_keys(
     case: &TestCase,

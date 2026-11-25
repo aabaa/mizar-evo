@@ -497,14 +497,14 @@ pub(super) fn run_formula_statement_case(
         Err(error) => vec![format!("frontend_error:{error}")],
     };
     let expected_detail_keys = expected_detail_keys(case);
-    let status = match case.expectation.expected_outcome {
-        ExpectedOutcome::Pass if actual_detail_keys.is_empty() => {
-            FormulaStatementCaseStatus::Passed
-        }
-        ExpectedOutcome::Fail if actual_detail_keys == expected_detail_keys => {
-            FormulaStatementCaseStatus::Passed
-        }
-        _ => FormulaStatementCaseStatus::Failed,
+    let status = if super::shared::detail_keys_match(
+        case.expectation.expected_outcome,
+        &actual_detail_keys,
+        &expected_detail_keys,
+    ) {
+        FormulaStatementCaseStatus::Passed
+    } else {
+        FormulaStatementCaseStatus::Failed
     };
     FormulaStatementCaseResult {
         id: case.id.clone(),

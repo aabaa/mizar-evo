@@ -1851,3 +1851,176 @@ fn task269_native_binding_runtime_retains_empty_blocks_and_ordered_named_take_li
     assert!(resolved.checked_proofs().is_empty());
     assert!(resolved.checked_terminal_goals().is_empty());
 }
+
+mod perf_a03 {
+    use super::step5c6_plan;
+    use crate::diagnostic::ValidationDiagnostic;
+    use crate::expectation::{ExpectedOutcome, PipelinePhase, TokenExpectation};
+    use crate::harness::{TestCase, TestPlan};
+    use crate::runner::{self, DeclarationSymbolCaseStatus};
+    use crate::staged_model::Stage;
+    use std::path::PathBuf;
+
+    fn copied_case(plan: &TestPlan, template: &str, name: &str) -> (TestCase, String) {
+        let mut case = plan.cases.iter().find(|case| case.id.0 == template).unwrap().clone();
+        let source = std::fs::read_to_string(&case.source_path).unwrap();
+        let scratch = std::env::temp_dir().join(format!(
+            "mizar-perf-a03-{}-{}-{name}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        std::fs::create_dir(&scratch).unwrap();
+        case.id.0 = name.to_owned();
+        case.expectation.id = case.id.clone();
+        case.source_path = scratch.join(format!("{name}.miz"));
+        case.expectation_path = scratch.join(format!("{name}.expect.toml"));
+        case.expectation.source = PathBuf::from(format!("{name}.miz"));
+        (case, source)
+    }
+
+    #[test]
+    fn renamed_branch_import_reaches_resolver() {
+        let (root, plan) = step5c6_plan();
+        let (case, source) = copied_case(&plan,
+            "pass_declaration_symbol_branch_import_form_001", "unrelated_branch");
+        assert!(source.contains("BranchImportUse1") && source.contains("import parser.{type_fixtures};"));
+        let source = source.replace("BranchImportUse1", "LayoutWitness")
+            .replace("import parser.{type_fixtures};", ":: shifted import\nimport\n parser.{type_fixtures};");
+        std::fs::write(&case.source_path, &source).unwrap();
+        assert!(runner::is_active_declaration_symbol(&case));
+        let mut expanded = plan.clone();
+        expanded.cases.push(case.clone());
+        assert!(runner::validate_active_declaration_symbol_tags(&root, &expanded).is_empty());
+        assert!(runner::active_declaration_symbol_cases(&expanded).any(|active| active.id == case.id));
+        let result = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_301);
+        assert_eq!(result.status, DeclarationSymbolCaseStatus::Passed, "{result:?}");
+        assert!(result.actual_detail_keys.is_empty());
+        std::fs::write(&case.source_path, "import parser.{absent_fixture};\n").unwrap();
+        let missing = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_301);
+        assert_eq!(missing.status, DeclarationSymbolCaseStatus::Failed);
+        assert_eq!(missing.actual_detail_keys, ["modules.import.unknown_module"]);
+        std::fs::remove_dir_all(case.source_path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn renamed_import_refusals_and_private_citations_keep_real_outcomes() {
+        let (root, plan) = step5c6_plan();
+        for (template, name, key) in [
+            ("fail_declaration_symbol_import_duplicate_alias_001", "colliding_aliases", "modules.import.duplicate_alias"),
+            ("fail_declaration_symbol_import_unknown_module_001", "missing_dependency", "modules.import.unknown_module"),
+        ] {
+            let (case, source) = copied_case(&plan, template, name);
+            std::fs::write(&case.source_path, format!(":: layout variant\n\n{source}")).unwrap();
+            assert!(runner::is_active_declaration_symbol(&case));
+            let result = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_302);
+            assert_eq!(result.status, DeclarationSymbolCaseStatus::Passed, "{result:?}");
+            assert_eq!(result.actual_detail_keys, [key]);
+            std::fs::remove_dir_all(case.source_path.parent().unwrap()).unwrap();
+        }
+        let (mut case, source) = copied_case(&plan,
+            "pass_declaration_symbol_private_theorem_visibility_001", "local_witness");
+        assert!(source.contains("PrivT1") && source.contains("UsePriv1"));
+        let source = source.replace("PrivT1", "HiddenWitness").replace("UsePriv1", "LaterWitness");
+        for (text, passed) in [
+            (format!(":: renamed declarations\n{source}"), true),
+            (source.replace(" by HiddenWitness", ""), false),
+            (source.replace("by HiddenWitness", "by ForeignWitness"), false),
+        ] {
+            std::fs::write(&case.source_path, text).unwrap();
+            let result = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_303);
+            assert_eq!(result.status == DeclarationSymbolCaseStatus::Passed, passed, "{result:?}");
+            assert_eq!(result.actual_detail_keys.is_empty(), passed);
+        }
+        std::fs::write(&case.source_path, &source).unwrap();
+        case.expectation.domain = "modules.import".to_owned();
+        let mismatch = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_303);
+        assert_eq!(mismatch.status, DeclarationSymbolCaseStatus::Failed);
+        assert_eq!(mismatch.actual_detail_keys, ["declaration_symbol.module_semantics.input"]);
+        std::fs::remove_dir_all(case.source_path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn module_capability_metadata_drift_fails_admission() {
+        let (root, plan) = step5c6_plan();
+        let (original, _) = copied_case(&plan,
+            "pass_declaration_symbol_branch_import_form_001", "metadata_probe");
+        for mutation in 0..15 {
+            let mut case = original.clone();
+            match mutation {
+                0 => case.expectation.stage = Stage::ParseOnly,
+                1 => case.expectation.expected_phase = Some(PipelinePhase::TypeCheck),
+                2 => case.expectation.tags.clear(),
+                3 => case.expectation.tags.push("extra".to_owned()),
+                4 => case.expectation.domain = "modules.unsupported".to_owned(),
+                5 => case.expectation.diagnostic_codes.push("unsupported".to_owned()),
+                6 => case.expectation.diagnostic_payloads.push("unsupported".to_owned()),
+                7 => case.expectation.declaration_symbol_payloads.push("unsupported".to_owned()),
+                8 => case.expectation.snapshots = Some(PathBuf::from("unsupported.snap")),
+                9 => case.expectation.snapshot_profiles.push("unsupported".to_owned()),
+                10 => case.expectation.ast_profile = Some("unsupported".to_owned()),
+                11 => case.expectation.tokens.push(TokenExpectation {
+                    kind: "identifier".to_owned(), lexeme: "x".to_owned(), span_start: None, span_end: None,
+                    span_start_line: None, span_start_col: None, span_end_line: None, span_end_col: None,
+                }),
+                12 => case.expectation.stable_detail_key = Some("unexpected".to_owned()),
+                13 => case.expectation.expected_outcome = ExpectedOutcome::Fail,
+                14 => {
+                    case.expectation.expected_outcome = ExpectedOutcome::Fail;
+                    case.expectation.stable_detail_key = Some(String::new());
+                }
+                _ => unreachable!(),
+            }
+            assert!(!runner::is_active_declaration_symbol(&case), "mutation {mutation}");
+            let mut invalid = plan.clone();
+            invalid.cases.push(case.clone());
+            assert!(runner::validate_active_declaration_symbol_tags(&root, &invalid)
+                .iter().any(|diagnostic| diagnostic.path == case.expectation_path), "mutation {mutation}");
+            assert!(!runner::active_declaration_symbol_cases(&invalid).any(|active| active.id == case.id));
+        }
+        std::fs::remove_dir_all(original.source_path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn generic_module_producer_boundaries_preserve_lower_diagnostics() {
+        let (root, plan) = step5c6_plan();
+        let (mut case, _) = copied_case(&plan,
+            "pass_declaration_symbol_branch_import_form_001", "producer_probe");
+        std::fs::write(&case.source_path, "import parser.{type_fixtures};\n").unwrap();
+        let missing_index = runner::declaration_symbol::run_declaration_symbol_case(
+            case.source_path.parent().unwrap(), &case, 80_304);
+        assert_eq!(missing_index.status, DeclarationSymbolCaseStatus::Failed);
+        assert_eq!(missing_index.actual_detail_keys, ["declaration_symbol.module_semantics.input"]);
+        case.expectation.domain = "modules.visibility".to_owned();
+        let mismatch = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_304);
+        assert_eq!(mismatch.status, DeclarationSymbolCaseStatus::Failed);
+        assert_eq!(mismatch.actual_detail_keys, ["declaration_symbol.private_theorem.input"]);
+        case.expectation.domain = "modules.import".to_owned();
+        std::fs::write(&case.source_path, "import parser.{type_fixtures;\n").unwrap();
+        let frontend = runner::shared::run_frontend(&root, &case, 80_304).unwrap();
+        assert!(!frontend.diagnostics.is_empty());
+        let malformed = runner::declaration_symbol::run_declaration_symbol_case(&root, &case, 80_304);
+        assert_eq!(malformed.status, DeclarationSymbolCaseStatus::Failed);
+        assert_eq!(malformed.actual_detail_keys, runner::shared::frontend_detail_keys(&case, &frontend.diagnostics));
+        std::fs::remove_dir_all(case.source_path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn shared_execution_retains_order_ordinals_failures_and_exact_vectors() {
+        let (_, plan) = step5c6_plan();
+        let cases = [&plan.cases[1], &plan.cases[0], &plan.cases[2]];
+        let mut diagnostics = vec![ValidationDiagnostic::error("z", "test", "E", "existing", "existing")];
+        let results = runner::shared::run_admitted_cases(cases, &mut diagnostics,
+            |case, ordinal| (case.id.clone(), ordinal),
+            |_, (_, ordinal)| (*ordinal != 1).then(|| ValidationDiagnostic::error(
+                format!("{ordinal}"), "test", "E", format!("failure.{ordinal}"), "failure")));
+        assert_eq!(results, cases.into_iter().enumerate().map(|(ordinal, case)|
+            (case.id.clone(), ordinal)).collect::<Vec<_>>());
+        assert_eq!(diagnostics.iter().map(|diagnostic| diagnostic.detail_key.as_str()).collect::<Vec<_>>(),
+            ["failure.0", "failure.2", "existing"]);
+        let keys = vec!["first".to_owned(), "second".to_owned()];
+        assert!(runner::shared::detail_keys_match(ExpectedOutcome::Fail, &keys, &keys));
+        for expected in [vec!["second".to_owned(), "first".to_owned()], vec!["first".to_owned()], Vec::new()] {
+            assert!(!runner::shared::detail_keys_match(ExpectedOutcome::Fail, &keys, &expected));
+        }
+        assert!(!runner::shared::detail_keys_match(ExpectedOutcome::Pass, &keys, &keys));
+    }
+}

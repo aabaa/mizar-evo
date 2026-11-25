@@ -171,18 +171,17 @@ pub(super) fn run_declaration_symbol_case(
     };
     let expected_detail_keys = expected_declaration_symbol_detail_keys(case);
     let expected_payload_keys = expected_declaration_symbol_payload_keys(case);
-    let status = match case.expectation.expected_outcome {
-        ExpectedOutcome::Pass
-            if actual.detail_keys.is_empty()
-                && (case.expectation.declaration_symbol_payloads.is_empty()
-                    || actual.payload_keys == expected_payload_keys) =>
-        {
-            DeclarationSymbolCaseStatus::Passed
-        }
-        ExpectedOutcome::Fail if actual.detail_keys == expected_detail_keys => {
-            DeclarationSymbolCaseStatus::Passed
-        }
-        _ => DeclarationSymbolCaseStatus::Failed,
+    let status = if super::shared::detail_keys_match(
+        case.expectation.expected_outcome,
+        &actual.detail_keys,
+        &expected_detail_keys,
+    ) && (case.expectation.expected_outcome != ExpectedOutcome::Pass
+        || case.expectation.declaration_symbol_payloads.is_empty()
+        || actual.payload_keys == expected_payload_keys)
+    {
+        DeclarationSymbolCaseStatus::Passed
+    } else {
+        DeclarationSymbolCaseStatus::Failed
     };
 
     DeclarationSymbolCaseResult {
@@ -220,8 +219,16 @@ fn declaration_symbol_observation(
         };
     };
     let resolver = resolver_symbol_collection(workspace_root, case, &ast);
-    if super::is_module_semantics_candidate(case) {
-        return module_semantics_observation(workspace_root, &ast, &resolver);
+    if matches!(
+        case.expectation.domain.as_str(),
+        "modules.import" | "modules.visibility"
+    ) {
+        return module_semantics_observation(
+            workspace_root,
+            &case.expectation.domain,
+            &ast,
+            &resolver,
+        );
     }
     if let Some(detail) = source_proof_label_confinement_detail(
         &output.source_text,
@@ -416,6 +423,7 @@ const PRIVATE_THEOREM_INPUT_DETAIL: &str = "declaration_symbol.private_theorem.i
 
 fn module_semantics_observation(
     workspace_root: &Path,
+    domain: &str,
     ast: &SurfaceAst,
     resolver: &super::shared::ResolverSymbolCollection,
 ) -> DeclarationSymbolObservation {
@@ -425,18 +433,31 @@ fn module_semantics_observation(
             payload_keys: Vec::new(),
         };
     }
+    let input_detail = if domain == "modules.visibility" {
+        PRIVATE_THEOREM_INPUT_DETAIL
+    } else {
+        MODULE_SEMANTICS_INPUT_DETAIL
+    };
     let Some(candidates) = ImportPathCandidate::from_surface_ast(ast) else {
         return DeclarationSymbolObservation {
-            detail_keys: vec![MODULE_SEMANTICS_INPUT_DETAIL.to_owned()],
+            detail_keys: vec![input_detail.to_owned()],
             payload_keys: Vec::new(),
         };
     };
-    if candidates.is_empty() {
-        if private_theorem_is_valid(ast, &resolver.module, &resolver.shells, &resolver.env) {
+    if domain == "modules.visibility" {
+        if candidates.is_empty()
+            && private_theorem_is_valid(ast, &resolver.module, &resolver.shells, &resolver.env)
+        {
             return DeclarationSymbolObservation::default();
         }
         return DeclarationSymbolObservation {
             detail_keys: vec![PRIVATE_THEOREM_INPUT_DETAIL.to_owned()],
+            payload_keys: Vec::new(),
+        };
+    }
+    if candidates.is_empty() {
+        return DeclarationSymbolObservation {
+            detail_keys: vec![MODULE_SEMANTICS_INPUT_DETAIL.to_owned()],
             payload_keys: Vec::new(),
         };
     }

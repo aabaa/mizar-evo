@@ -5927,9 +5927,10 @@ runner は[直接 checker](../../mizar-checker/ja/type_checker.md#source-depende
 
 ## Module declaration corpus bridge
 
-declaration-symbol runner は activation map の non-gap module 4行のみを受理し、
-source/sidecar の同一性と metadata を dispatch 前に検査する。不正な入力を汎用の
-symbol collection に流さない。private fixture module index は crate testdata の
+declaration-symbol runner は `modules.import` / `modules.visibility` domain で実 producer を選び、別名の case も受理する。
+declaration-symbol/resolve・単独 active tag・pass/キーなしまたは fail/非空キーを要求し、未対応 module domain・assertion は拒否する。
+既存4行の厳密な同一性・metadata・必須行検査を維持する。
+private fixture module index は crate testdata の
 読み取り可能な `parser/type_fixtures.miz` と `parser/nested_capture_fixtures.miz`
 だけを含む。前者は branch import 用に public `divides` notation を提供するが、
 両者とも証明・imported type/interface の検証には使わない。lexical summary は構文専用。

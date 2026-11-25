@@ -40,8 +40,8 @@ use proof_verification::{
     run_proof_verification_case, validate_active_proof_verification_tags,
 };
 use shared::{
-    FrontendRun, frontend_detail_keys, normalized_tests_root, normalized_workspace_root,
-    resolver_symbol_collection, run_frontend,
+    FrontendRun, detail_keys_match, frontend_detail_keys, normalized_tests_root,
+    normalized_workspace_root, resolver_symbol_collection, run_admitted_cases, run_frontend,
 };
 use syntax_smoke::{
     parse_syntax_smoke_ledger, read_syntax_smoke_ledger, run_syntax_smoke_case,
@@ -825,6 +825,7 @@ const ACTIVE_DECLARATION_SYMBOL_TAG: &str = "active_declaration_symbol";
 
 struct ModuleSemanticsAdmission {
     id: &'static str,
+    domain: &'static str,
     source_path: &'static str,
     expectation_path: &'static str,
     outcome: ExpectedOutcome,
@@ -834,6 +835,7 @@ struct ModuleSemanticsAdmission {
 const MODULE_SEMANTICS_ADMISSIONS: &[ModuleSemanticsAdmission] = &[
     ModuleSemanticsAdmission {
         id: "fail_declaration_symbol_import_duplicate_alias_001",
+        domain: "modules.import",
         source_path: "tests/miz/fail/resolve/fail_declaration_symbol_import_duplicate_alias_001.miz",
         expectation_path: "tests/miz/fail/resolve/fail_declaration_symbol_import_duplicate_alias_001.expect.toml",
         outcome: ExpectedOutcome::Fail,
@@ -841,6 +843,7 @@ const MODULE_SEMANTICS_ADMISSIONS: &[ModuleSemanticsAdmission] = &[
     },
     ModuleSemanticsAdmission {
         id: "pass_declaration_symbol_branch_import_form_001",
+        domain: "modules.import",
         source_path: "tests/miz/pass/resolve/pass_declaration_symbol_branch_import_form_001.miz",
         expectation_path: "tests/miz/pass/resolve/pass_declaration_symbol_branch_import_form_001.expect.toml",
         outcome: ExpectedOutcome::Pass,
@@ -848,6 +851,7 @@ const MODULE_SEMANTICS_ADMISSIONS: &[ModuleSemanticsAdmission] = &[
     },
     ModuleSemanticsAdmission {
         id: "fail_declaration_symbol_import_unknown_module_001",
+        domain: "modules.import",
         source_path: "tests/miz/fail/resolve/fail_declaration_symbol_import_unknown_module_001.miz",
         expectation_path: "tests/miz/fail/resolve/fail_declaration_symbol_import_unknown_module_001.expect.toml",
         outcome: ExpectedOutcome::Fail,
@@ -855,6 +859,7 @@ const MODULE_SEMANTICS_ADMISSIONS: &[ModuleSemanticsAdmission] = &[
     },
     ModuleSemanticsAdmission {
         id: "pass_declaration_symbol_private_theorem_visibility_001",
+        domain: "modules.visibility",
         source_path: "tests/miz/pass/resolve/pass_declaration_symbol_private_theorem_visibility_001.miz",
         expectation_path: "tests/miz/pass/resolve/pass_declaration_symbol_private_theorem_visibility_001.expect.toml",
         outcome: ExpectedOutcome::Pass,
@@ -1564,15 +1569,15 @@ pub fn run_parse_only_corpus(config: &DiscoveryConfig) -> Result<ParseOnlyRunRep
         &plan,
     ));
 
-    let mut results = Vec::new();
-    for (ordinal, case) in active_parse_only_cases(&plan).enumerate() {
-        let result = run_parse_only_case(&workspace_root, &tests_root, case, ordinal);
-        if result.status == ParseOnlyCaseStatus::Failed {
-            diagnostics.push(parse_only_failure_diagnostic(case, &result));
-        }
-        results.push(result);
-    }
-    diagnostics.sort();
+    let results = run_admitted_cases(
+        active_parse_only_cases(&plan),
+        &mut diagnostics,
+        |case, ordinal| run_parse_only_case(&workspace_root, &tests_root, case, ordinal),
+        |case, result| {
+            (result.status == ParseOnlyCaseStatus::Failed)
+                .then(|| parse_only_failure_diagnostic(case, result))
+        },
+    );
 
     Ok(ParseOnlyRunReport {
         results,
@@ -1726,15 +1731,15 @@ pub fn run_declaration_symbol_corpus(
         });
     }
 
-    let mut results = Vec::new();
-    for (ordinal, case) in active_declaration_symbol_cases(&plan).enumerate() {
-        let result = run_declaration_symbol_case(&workspace_root, case, ordinal);
-        if result.status == DeclarationSymbolCaseStatus::Failed {
-            diagnostics.push(declaration_symbol_failure_diagnostic(case, &result));
-        }
-        results.push(result);
-    }
-    diagnostics.sort();
+    let results = run_admitted_cases(
+        active_declaration_symbol_cases(&plan),
+        &mut diagnostics,
+        |case, ordinal| run_declaration_symbol_case(&workspace_root, case, ordinal),
+        |case, result| {
+            (result.status == DeclarationSymbolCaseStatus::Failed)
+                .then(|| declaration_symbol_failure_diagnostic(case, result))
+        },
+    );
 
     Ok(DeclarationSymbolRunReport {
         results,
@@ -3688,15 +3693,15 @@ pub fn run_type_elaboration_corpus(
         });
     }
 
-    let mut results = Vec::new();
-    for (ordinal, case) in active_type_elaboration_cases(&plan).enumerate() {
-        let result = run_type_elaboration_case(&workspace_root, &tests_root, case, ordinal);
-        if result.status == TypeElaborationCaseStatus::Failed {
-            diagnostics.push(type_elaboration_failure_diagnostic(case, &result));
-        }
-        results.push(result);
-    }
-    diagnostics.sort();
+    let results = run_admitted_cases(
+        active_type_elaboration_cases(&plan),
+        &mut diagnostics,
+        |case, ordinal| run_type_elaboration_case(&workspace_root, &tests_root, case, ordinal),
+        |case, result| {
+            (result.status == TypeElaborationCaseStatus::Failed)
+                .then(|| type_elaboration_failure_diagnostic(case, result))
+        },
+    );
 
     Ok(TypeElaborationRunReport {
         results,
@@ -3731,15 +3736,15 @@ pub fn run_formula_statement_corpus(
         });
     }
 
-    let mut results = Vec::new();
-    for (ordinal, case) in active_formula_statement_cases(&workspace_root, &plan).enumerate() {
-        let result = run_formula_statement_case(&workspace_root, case, ordinal);
-        if result.status == FormulaStatementCaseStatus::Failed {
-            diagnostics.push(formula_statement_failure_diagnostic(case, &result));
-        }
-        results.push(result);
-    }
-    diagnostics.sort();
+    let results = run_admitted_cases(
+        active_formula_statement_cases(&workspace_root, &plan),
+        &mut diagnostics,
+        |case, ordinal| run_formula_statement_case(&workspace_root, case, ordinal),
+        |case, result| {
+            (result.status == FormulaStatementCaseStatus::Failed)
+                .then(|| formula_statement_failure_diagnostic(case, result))
+        },
+    );
 
     Ok(FormulaStatementRunReport {
         results,
@@ -3778,15 +3783,15 @@ fn run_proof_verification_plan(
         plan,
     ));
 
-    let mut results = Vec::new();
-    for (ordinal, case) in active_proof_verification_cases(plan).enumerate() {
-        let result = run_proof_verification_case(workspace_root, tests_root, case, ordinal);
-        if result.status == ProofVerificationCaseStatus::Failed {
-            diagnostics.push(proof_verification_failure_diagnostic(case, &result));
-        }
-        results.push(result);
-    }
-    diagnostics.sort();
+    let results = run_admitted_cases(
+        active_proof_verification_cases(plan),
+        &mut diagnostics,
+        |case, ordinal| run_proof_verification_case(workspace_root, tests_root, case, ordinal),
+        |case, result| {
+            (result.status == ProofVerificationCaseStatus::Failed)
+                .then(|| proof_verification_failure_diagnostic(case, result))
+        },
+    );
 
     ProofVerificationRunReport {
         results,
@@ -3913,6 +3918,9 @@ fn is_active_declaration_symbol(case: &TestCase) -> bool {
     if is_module_semantics_candidate(case) {
         return exact_module_semantics_admission(case, None);
     }
+    if case.expectation.domain.starts_with("modules.") {
+        return module_capability_admitted(case);
+    }
     has_active_declaration_symbol_tag(case)
         && case.expectation.stage == Stage::DeclarationSymbol
         && case.expectation.expected_phase == Some(PipelinePhase::Resolve)
@@ -3968,6 +3976,7 @@ fn exact_module_semantics_admission(case: &TestCase, workspace_root: Option<&Pat
         .is_some_and(|path| path == admission.expectation_path)
         || workspace_root.is_none() && case.expectation_path.ends_with(admission.expectation_path);
     case.id.0 == admission.id
+        && case.expectation.domain == admission.domain
         && source_path_matches
         && expectation_path_matches
         && case.expectation.id == case.id
@@ -3976,15 +3985,38 @@ fn exact_module_semantics_admission(case: &TestCase, workspace_root: Option<&Pat
                 .file_name()
                 .map(PathBuf::from)
                 .unwrap()
-        && case.expectation.stage == Stage::DeclarationSymbol
-        && case.expectation.expected_phase == Some(PipelinePhase::Resolve)
         && case.expectation.expected_outcome == admission.outcome
         && case.expectation.stable_detail_key.as_deref() == admission.detail_key
+        && module_capability_admitted(case)
+}
+
+fn module_capability_admitted(case: &TestCase) -> bool {
+    matches!(
+        case.expectation.domain.as_str(),
+        "modules.import" | "modules.visibility"
+    ) && case.expectation.stage == Stage::DeclarationSymbol
+        && case.expectation.expected_phase == Some(PipelinePhase::Resolve)
+        && case.expectation.tags.as_slice() == [ACTIVE_DECLARATION_SYMBOL_TAG]
+        && case
+            .source_path
+            .extension()
+            .is_some_and(|extension| extension == "miz")
+        && match case.expectation.expected_outcome {
+            ExpectedOutcome::Pass => case.expectation.stable_detail_key.is_none(),
+            ExpectedOutcome::Fail => case
+                .expectation
+                .stable_detail_key
+                .as_ref()
+                .is_some_and(|key| !key.is_empty()),
+            _ => false,
+        }
         && case.expectation.diagnostic_codes.is_empty()
         && case.expectation.diagnostic_payloads.is_empty()
         && case.expectation.declaration_symbol_payloads.is_empty()
-        && case.expectation.tags.len() == 1
-        && case.expectation.tags[0] == ACTIVE_DECLARATION_SYMBOL_TAG
+        && case.expectation.snapshots.is_none()
+        && case.expectation.snapshot_profiles.is_empty()
+        && case.expectation.ast_profile.is_none()
+        && case.expectation.tokens.is_empty()
 }
 
 fn has_active_parse_only_tag(case: &TestCase) -> bool {
@@ -4067,18 +4099,21 @@ fn validate_active_declaration_symbol_tags(
             ));
         }
     }
-    for case in plan
-        .cases
-        .iter()
-        .filter(|case| is_module_semantics_candidate(case))
-    {
-        if !exact_module_semantics_admission(case, Some(workspace_root)) {
+    for case in plan.cases.iter().filter(|case| {
+        is_module_semantics_candidate(case) || case.expectation.domain.starts_with("modules.")
+    }) {
+        let admitted = if is_module_semantics_candidate(case) {
+            exact_module_semantics_admission(case, Some(workspace_root))
+        } else {
+            module_capability_admitted(case)
+        };
+        if !admitted {
             diagnostics.push(ValidationDiagnostic::error(
                 &case.expectation_path,
                 "declaration_symbol",
                 "E-DECLARATION-SYMBOL-MODULE-ADMISSION",
                 format!("declaration_symbol.module_admission.{}", case.id.0),
-                "Step 5C.6 module-semantic cases require their exact mapped id, workspace paths, stage, phase, outcome, key, and sole active_declaration_symbol tag",
+                "module capabilities require a supported modules domain, declaration_symbol/resolve, sole active tag, pass without a key or fail with a key, and no unsupported assertions; reserved rows also require exact mapped identity and metadata",
             ));
         }
     }
@@ -4126,12 +4161,14 @@ fn run_type_elaboration_case(
         Err(error) => vec![format!("frontend_error:{error}")],
     };
     let expected_detail_keys = expected_type_elaboration_detail_keys(case);
-    let detail_status = match case.expectation.expected_outcome {
-        ExpectedOutcome::Pass if actual_detail_keys.is_empty() => TypeElaborationCaseStatus::Passed,
-        ExpectedOutcome::Fail if actual_detail_keys == expected_detail_keys => {
-            TypeElaborationCaseStatus::Passed
-        }
-        _ => TypeElaborationCaseStatus::Failed,
+    let detail_status = if detail_keys_match(
+        case.expectation.expected_outcome,
+        &actual_detail_keys,
+        &expected_detail_keys,
+    ) {
+        TypeElaborationCaseStatus::Passed
+    } else {
+        TypeElaborationCaseStatus::Failed
     };
     let snapshot_failure = if detail_status == TypeElaborationCaseStatus::Passed {
         case.expectation.snapshots.as_ref().and_then(|path| {
