@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fmt::{self, Write as _},
+    sync::Arc,
 };
 
 macro_rules! dense_id {
@@ -1066,7 +1067,7 @@ macro_rules! table {
     ($table:ident, $id:ident, $entry:ty) => {
         #[derive(Debug, Clone, PartialEq, Eq, Default)]
         pub struct $table {
-            entries: Vec<$entry>,
+            entries: Arc<Vec<$entry>>,
         }
 
         impl $table {
@@ -1076,7 +1077,7 @@ macro_rules! table {
 
             pub fn insert(&mut self, entry: $entry) -> $id {
                 let id = $id::new(self.entries.len());
-                self.entries.push(entry);
+                Arc::make_mut(&mut self.entries).push(entry);
                 id
             }
 
@@ -1085,7 +1086,8 @@ macro_rules! table {
             }
 
             pub fn get_mut(&mut self, id: $id) -> Option<&mut $entry> {
-                self.entries.get_mut(id.index())
+                self.entries.get(id.index())?;
+                Arc::make_mut(&mut self.entries).get_mut(id.index())
             }
 
             pub fn iter(&self) -> impl Iterator<Item = ($id, &$entry)> {
@@ -1096,7 +1098,7 @@ macro_rules! table {
             }
 
             pub fn iter_mut(&mut self) -> impl Iterator<Item = ($id, &mut $entry)> {
-                self.entries
+                Arc::make_mut(&mut self.entries)
                     .iter_mut()
                     .enumerate()
                     .map(|(index, entry)| ($id::new(index), entry))
@@ -2713,6 +2715,148 @@ mod tests {
             source_map,
             diagnostics: CoreDiagnosticTable::new(),
         }
+    }
+
+    #[test]
+    fn geometric_term_and_formula_clones_share_storage_and_isolate_mutations() {
+        macro_rules! check {
+            ($table:expr, $id:ident) => {{
+                let original = $table;
+                let mut inserted = original.clone();
+                let mut updated = original.clone();
+                let mut iterated = original.clone();
+                let contents: Vec<_> = original.iter().map(|(id, row)| (id, row.clone())).collect();
+                assert!(std::sync::Arc::ptr_eq(&original.entries, &inserted.entries));
+                assert_eq!(
+                    original.iter().collect::<Vec<_>>(),
+                    inserted.iter().collect::<Vec<_>>()
+                );
+                assert_eq!(format!("{original:?}"), format!("{inserted:?}"));
+                assert!(inserted.get($id::new(usize::MAX)).is_none());
+                assert!(inserted.get_mut($id::new(usize::MAX)).is_none());
+                let row = original.get($id::new(0)).unwrap().clone();
+                assert_eq!(inserted.insert(row.clone()), $id::new(original.len()));
+                updated.get_mut($id::new(0)).unwrap().source = direct(source_id(), 10, 11);
+                for (_, entry) in iterated.iter_mut() {
+                    entry.source = direct(source_id(), 20, 21);
+                }
+                assert_eq!(original.len() + 1, inserted.len());
+                assert_eq!(
+                    original
+                        .iter()
+                        .map(|(id, row)| (id, row.clone()))
+                        .collect::<Vec<_>>(),
+                    contents
+                );
+                assert_ne!(original, updated);
+                assert_ne!(original, iterated);
+                assert_ne!(updated, iterated);
+                assert!(!std::sync::Arc::ptr_eq(&original.entries, &updated.entries));
+                assert!(!std::sync::Arc::ptr_eq(
+                    &original.entries,
+                    &iterated.entries
+                ));
+            }};
+        }
+        for len in [1, 8, 64, 512] {
+            let mut terms = CoreTermTable::new();
+            let mut formulas = CoreFormulaTable::new();
+            for index in 0..len {
+                terms.insert(CoreTerm::new(
+                    CoreTermKind::Var(CoreVarId::new(index)),
+                    direct(source_id(), 0, 1),
+                ));
+                formulas.insert(CoreFormula::new(
+                    CoreFormulaKind::Equals {
+                        left: CoreTermId::new(index),
+                        right: CoreTermId::new(index),
+                    },
+                    direct(source_id(), 0, 1),
+                ));
+            }
+            check!(terms, CoreTermId);
+            check!(formulas, CoreFormulaId);
+        }
+    }
+
+    #[test]
+    fn other_dense_tables_share_storage_and_isolate_mutations() {
+        let mut parts = minimal_parts();
+        let source = direct(parts.source_id, 0, 5);
+        parts.definitions.insert(CoreDefinition {
+            owner: CoreDefinitionOwner::for_item(CoreItemId::new(0)),
+            symbol: symbol("Definition"),
+            params: Vec::new(),
+            body: DefinitionBody::Term(CoreTermId::new(0)),
+            expansion: ExpansionPolicy::Opaque,
+            correctness: Vec::new(),
+            generated_dependencies: Vec::new(),
+            source: source.clone(),
+        });
+        parts.algorithms.insert(CoreAlgorithm {
+            declared_terminating: false,
+            item: CoreItemId::new(0),
+            symbol: symbol("Algorithm"),
+            params: Vec::new(),
+            result: None,
+            contracts: CoreContractSet::default(),
+            statements: Vec::new(),
+            ghost_effects: Vec::new(),
+            source: source.clone(),
+            diagnostics: Vec::new(),
+        });
+        parts.algorithm_statements.insert(CoreAlgorithmStmt {
+            owner: CoreAlgorithmId::new(0),
+            kind: CoreAlgorithmStmtKind::Snapshot {
+                name: "snapshot".into(),
+                captures: Vec::new(),
+            },
+            source: source.clone(),
+            diagnostics: Vec::new(),
+        });
+        parts.generated.insert(GeneratedOrigin {
+            owner: CoreItemId::new(0),
+            kind: GeneratedOriginKind::LocalAbbreviation,
+            key: GeneratedOriginKey::new("abbreviation"),
+            functor: None,
+            params: Vec::new(),
+            evidence: Vec::new(),
+            source: source.clone(),
+        });
+        parts.diagnostics.insert(CoreDiagnostic::error(
+            CoreDiagnosticClass::UnsupportedLowering,
+            "test",
+            source.clone(),
+        ));
+        macro_rules! check {
+            ($table:expr, $id:ident, $source:ident) => {{
+                let original = $table;
+                let mut changed = original.clone();
+                assert!(std::sync::Arc::ptr_eq(&original.entries, &changed.entries));
+                let row = original.get($id::new(0)).unwrap().clone();
+                changed.get_mut($id::new(0)).unwrap().$source = direct(parts.source_id, 10, 11);
+                assert_eq!(original.get($id::new(0)), Some(&row));
+                assert_ne!(original, changed);
+                let mut changed = original.clone();
+                changed.iter_mut().next().unwrap().1.$source = direct(parts.source_id, 20, 21);
+                assert_eq!(original.get($id::new(0)), Some(&row));
+                assert_ne!(original, changed);
+                let mut changed = original.clone();
+                assert_eq!(changed.insert(row), $id::new(1));
+                assert_eq!(original.len(), 1);
+                assert_eq!(changed.len(), 2);
+                assert!(changed.get($id::new(usize::MAX)).is_none());
+                assert!(changed.get_mut($id::new(usize::MAX)).is_none());
+            }};
+        }
+        check!(parts.items, CoreItemId, source);
+        check!(parts.definitions, CoreDefinitionId, source);
+        check!(parts.proofs, CoreProofId, source);
+        check!(parts.proof_nodes, CoreProofNodeId, source);
+        check!(parts.algorithms, CoreAlgorithmId, source);
+        check!(parts.algorithm_statements, CoreAlgorithmStmtId, source);
+        check!(parts.generated, GeneratedOriginId, source);
+        check!(parts.diagnostics, CoreDiagnosticId, primary_source);
     }
 
     #[test]

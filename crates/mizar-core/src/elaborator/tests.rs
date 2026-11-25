@@ -2931,6 +2931,112 @@ fn numeral_seed_spelling_is_preserved_and_invalid_digits_rejected() {
 }
 
 #[test]
+fn seed_reuse_preserves_occurrence_sources_and_rejects_cycles_and_missing_refs() {
+    let (context, owner) = context_with_var(CoreVarId::new(0));
+    let mut input = TermAndFormulaLoweringInput::new(owner);
+    input.terms = vec![
+        term_seed(CoreTermSeedKind::Numeral("1".into()), 60),
+        term_seed(CoreTermSeedKind::Numeral("1".into()), 61),
+        term_seed(
+            CoreTermSeedKind::Tuple(vec![
+                CoreTermSeedId::new(0),
+                CoreTermSeedId::new(0),
+                CoreTermSeedId::new(1),
+            ]),
+            62,
+        ),
+    ];
+    input.formulas = vec![
+        formula_seed(CoreFormulaSeedKind::True, 63),
+        formula_seed(CoreFormulaSeedKind::True, 64),
+        formula_seed(
+            CoreFormulaSeedKind::And(vec![
+                CoreFormulaSeedId::new(0),
+                CoreFormulaSeedId::new(0),
+                CoreFormulaSeedId::new(1),
+            ]),
+            65,
+        ),
+    ];
+    let output = lower_term_and_formula_inputs(&context, input.clone()).expect("seed DAG");
+    assert_eq!(output.terms.len(), 3);
+    assert_eq!(output.formulas.len(), 3);
+    let first_term = output.term_map[&CoreTermSeedId::new(0)];
+    let second_term = output.term_map[&CoreTermSeedId::new(1)];
+    let first_formula = output.formula_map[&CoreFormulaSeedId::new(0)];
+    let second_formula = output.formula_map[&CoreFormulaSeedId::new(1)];
+    assert_ne!(first_term, second_term);
+    assert_ne!(first_formula, second_formula);
+    assert_eq!(
+        output
+            .terms
+            .get(output.term_map[&CoreTermSeedId::new(2)])
+            .unwrap()
+            .kind,
+        CoreTermKind::Tuple(vec![first_term, first_term, second_term])
+    );
+    assert_eq!(
+        output
+            .formulas
+            .get(output.formula_map[&CoreFormulaSeedId::new(2)])
+            .unwrap()
+            .kind,
+        CoreFormulaKind::And(vec![first_formula, first_formula, second_formula])
+    );
+    for index in 0..2 {
+        let term = output.term_map[&CoreTermSeedId::new(index)];
+        let formula = output.formula_map[&CoreFormulaSeedId::new(index)];
+        assert_eq!(
+            output.source_map.term_sources[&term],
+            input.terms[index]
+                .source
+                .clone()
+                .with_provenance(input.terms[index].provenance.as_slice().to_vec())
+        );
+        assert_eq!(
+            output.source_map.formula_sources[&formula],
+            input.formulas[index]
+                .source
+                .clone()
+                .with_provenance(input.formulas[index].provenance.as_slice().to_vec())
+        );
+    }
+    assert_step3_delta_valid(&context, &output);
+    for target in [0, 99] {
+        let mut bad_term = TermAndFormulaLoweringInput::new(owner);
+        bad_term.terms = vec![term_seed(
+            CoreTermSeedKind::Tuple(vec![CoreTermSeedId::new(target)]),
+            66,
+        )];
+        let error = lower_term_and_formula_inputs(&context, bad_term).unwrap_err();
+        if target == 0 {
+            assert!(
+                matches!(error, TermAndFormulaLoweringError::CyclicTermSeed { seed } if seed == CoreTermSeedId::new(0))
+            );
+        } else {
+            assert!(
+                matches!(error, TermAndFormulaLoweringError::MissingTermSeed { seed } if seed == CoreTermSeedId::new(99))
+            );
+        }
+        let mut bad_formula = TermAndFormulaLoweringInput::new(owner);
+        bad_formula.formulas = vec![formula_seed(
+            CoreFormulaSeedKind::Not(CoreFormulaSeedId::new(target)),
+            67,
+        )];
+        let error = lower_term_and_formula_inputs(&context, bad_formula).unwrap_err();
+        if target == 0 {
+            assert!(
+                matches!(error, TermAndFormulaLoweringError::CyclicFormulaSeed { seed } if seed == CoreFormulaSeedId::new(0))
+            );
+        } else {
+            assert!(
+                matches!(error, TermAndFormulaLoweringError::MissingFormulaSeed { seed } if seed == CoreFormulaSeedId::new(99))
+            );
+        }
+    }
+}
+
+#[test]
 fn term_lowering_covers_core_term_shapes() {
     let x = CoreVarId::new(0);
     let (context, owner) = context_with_var(x);

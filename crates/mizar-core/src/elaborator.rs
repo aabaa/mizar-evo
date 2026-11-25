@@ -10929,13 +10929,13 @@ pub struct AlreadyCarriedGeneratedObligation {
 }
 
 #[derive(Debug, Clone)]
-struct TermAndFormulaLoweringState {
+struct TermAndFormulaLoweringState<'a> {
     owner: CoreItemId,
     terms: CoreTermTable,
     formulas: CoreFormulaTable,
     generated: GeneratedOriginTable,
     generated_delta: GeneratedOriginTable,
-    initial_generated_keys: BTreeSet<(CoreItemId, GeneratedOriginKind, GeneratedOriginKey)>,
+    initial_generated: &'a GeneratedOriginRegistry,
     generated_by_key:
         BTreeMap<(CoreItemId, GeneratedOriginKind, GeneratedOriginKey), GeneratedOriginId>,
     obligation_seeds: ObligationSeedTable,
@@ -10943,6 +10943,7 @@ struct TermAndFormulaLoweringState {
     diagnostics: CoreDiagnosticTable,
     term_map: BTreeMap<CoreTermSeedId, CoreTermId>,
     formula_map: BTreeMap<CoreFormulaSeedId, CoreFormulaId>,
+    template_sethood_evidence: BTreeMap<CoreTermSeedId, Option<Vec<CoreProvenance>>>,
     term_stack: BTreeSet<CoreTermSeedId>,
     formula_stack: BTreeSet<CoreFormulaSeedId>,
     new_generated_origins: Vec<GeneratedOriginId>,
@@ -10953,17 +10954,9 @@ struct TermAndFormulaLoweringState {
     failed_sites: Vec<CoreDiagnosticId>,
 }
 
-impl TermAndFormulaLoweringState {
-    fn new(context: &CoreContext, owner: CoreItemId) -> Self {
+impl<'a> TermAndFormulaLoweringState<'a> {
+    fn new(context: &'a CoreContext, owner: CoreItemId) -> Self {
         let generated = context.generated_origins().table().clone();
-        let mut generated_by_key = BTreeMap::new();
-        let mut initial_generated_keys = BTreeSet::new();
-        for (id, origin) in generated.iter() {
-            let key = (origin.owner, origin.kind, origin.key.clone());
-            initial_generated_keys.insert(key.clone());
-            generated_by_key.insert(key, id);
-        }
-
         let mut source_map = CoreSourceMap::new();
         source_map.item_sources = context.source_map().item_sources.clone();
         source_map.generated_sources = context.source_map().generated_sources.clone();
@@ -10974,13 +10967,14 @@ impl TermAndFormulaLoweringState {
             formulas: CoreFormulaTable::new(),
             generated,
             generated_delta: GeneratedOriginTable::new(),
-            initial_generated_keys,
-            generated_by_key,
+            initial_generated: context.generated_origins(),
+            generated_by_key: BTreeMap::new(),
             obligation_seeds: ObligationSeedTable::new(),
             source_map,
             diagnostics: CoreDiagnosticTable::new(),
             term_map: BTreeMap::new(),
             formula_map: BTreeMap::new(),
+            template_sethood_evidence: BTreeMap::new(),
             term_stack: BTreeSet::new(),
             formula_stack: BTreeSet::new(),
             new_generated_origins: Vec::new(),
@@ -11038,11 +11032,21 @@ impl TermAndFormulaLoweringState {
         } = request;
         let map_key = (self.owner, kind, key.clone());
         let source = source_with_provenance(source, &provenance);
-        if let Some(origin) = self.generated_by_key.get(&map_key).copied() {
+        let existing_origin = self
+            .initial_generated
+            .get_by_key(self.owner, kind, &key)
+            .map(|origin| (origin, GeneratedOriginReuseSource::ExistingRegistry))
+            .or_else(|| {
+                self.generated_by_key
+                    .get(&map_key)
+                    .copied()
+                    .map(|origin| (origin, GeneratedOriginReuseSource::CurrentDelta))
+            });
+        if let Some((origin, reuse_source)) = existing_origin {
             let existing = self
                 .generated
                 .get(origin)
-                .expect("generated_by_key points into generated table");
+                .expect("generated origin index points into generated table");
             if existing.params != params {
                 return Err(
                     TermAndFormulaLoweringError::GeneratedOriginParameterMismatch { origin, key },
@@ -11064,11 +11068,6 @@ impl TermAndFormulaLoweringState {
                     });
                 }
             }
-            let reuse_source = if self.initial_generated_keys.contains(&map_key) {
-                GeneratedOriginReuseSource::ExistingRegistry
-            } else {
-                GeneratedOriginReuseSource::CurrentDelta
-            };
             return Ok(GeneratedOriginDraft {
                 origin,
                 kind,
@@ -11289,9 +11288,11 @@ impl TermAndFormulaLoweringState {
                 missing_sethood_obligation,
             } => {
                 validate_generated_functor(&key, &origin_functor, &functor)?;
-                if let Some(evidence) = template_type_parameter_sethood {
-                    if let Some(record_evidence) =
-                        resolve_template_fraenkel_sethood_evidence(input, &evidence)?
+                if template_type_parameter_sethood.is_some() {
+                    if let Some(record_evidence) = self
+                        .template_sethood_evidence
+                        .remove(&seed_id)
+                        .expect("template evidence resolved during input validation")
                     {
                         sethood_evidence.extend(record_evidence);
                     } else {
@@ -11538,9 +11539,10 @@ pub fn lower_term_and_formula_inputs(
     if context.item_registry().items().get(input.owner).is_none() {
         return Err(TermAndFormulaLoweringError::MissingOwnerItem { owner: input.owner });
     }
-    validate_term_and_formula_input(context, &input)?;
+    let template_sethood_evidence = validate_term_and_formula_input(context, &input)?;
 
     let mut state = TermAndFormulaLoweringState::new(context, input.owner);
+    state.template_sethood_evidence = template_sethood_evidence;
     for site in input.failed_sites.iter().cloned() {
         let diagnostic_id = state.insert_failed_site(site);
         state.failed_sites.push(diagnostic_id);
@@ -11683,13 +11685,6 @@ fn resolve_template_fraenkel_sethood_evidence(
     }
 }
 
-fn validate_template_fraenkel_sethood_evidence(
-    input: &TermAndFormulaLoweringInput,
-    evidence: &TemplateFraenkelSethoodEvidenceSeed,
-) -> TermAndFormulaResult<()> {
-    resolve_template_fraenkel_sethood_evidence(input, evidence).map(|_| ())
-}
-
 fn find_template_type_parameter_sethood_record<'a>(
     input: &'a TermAndFormulaLoweringInput,
     evidence: &TemplateFraenkelSethoodEvidenceSeed,
@@ -11712,7 +11707,7 @@ fn find_template_type_parameter_sethood_record<'a>(
 fn validate_term_and_formula_input(
     context: &CoreContext,
     input: &TermAndFormulaLoweringInput,
-) -> TermAndFormulaResult<()> {
+) -> TermAndFormulaResult<BTreeMap<CoreTermSeedId, Option<Vec<CoreProvenance>>>> {
     let mut template_sethood_records = BTreeSet::new();
     for record in &input.template_type_parameter_sethoods {
         let key = (record.parameter.clone(), record.evidence_key.clone());
@@ -11727,9 +11722,19 @@ fn validate_term_and_formula_input(
         }
         validate_template_type_parameter_sethood_record(record)?;
     }
-    for seed in &input.terms {
+    let mut template_sethood_evidence = BTreeMap::new();
+    for (index, seed) in input.terms.iter().enumerate() {
         validate_checker_owned_provenance("term seed", seed.provenance.as_slice())?;
-        validate_term_seed_kind(context, input, &seed.kind)?;
+        let evidence = validate_term_seed_kind(context, input, &seed.kind)?;
+        if matches!(
+            &seed.kind,
+            CoreTermSeedKind::Fraenkel {
+                template_type_parameter_sethood: Some(_),
+                ..
+            }
+        ) {
+            template_sethood_evidence.insert(CoreTermSeedId::new(index), evidence);
+        }
     }
     for seed in &input.formulas {
         validate_checker_owned_provenance("formula seed", seed.provenance.as_slice())?;
@@ -11738,21 +11743,24 @@ fn validate_term_and_formula_input(
     for site in &input.failed_sites {
         validate_checker_owned_provenance("failed semantic site", site.provenance.as_slice())?;
     }
-    Ok(())
+    Ok(template_sethood_evidence)
 }
 
 fn validate_term_seed_kind(
     context: &CoreContext,
     input: &TermAndFormulaLoweringInput,
     kind: &CoreTermSeedKind,
-) -> TermAndFormulaResult<()> {
+) -> TermAndFormulaResult<Option<Vec<CoreProvenance>>> {
     match kind {
-        CoreTermSeedKind::Var(var) => ensure_declared_term_variable(context, *var),
+        CoreTermSeedKind::Var(var) => {
+            ensure_declared_term_variable(context, *var)?;
+            Ok(None)
+        }
         CoreTermSeedKind::Numeral(digits) => {
             if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
                 Err(TermAndFormulaLoweringError::InvalidNumeral)
             } else {
-                Ok(())
+                Ok(None)
             }
         }
         CoreTermSeedKind::StableChoice {
@@ -11762,7 +11770,7 @@ fn validate_term_seed_kind(
             if !evidence.is_empty() {
                 validate_checker_owned_provenance("stable choice evidence", evidence)?;
             }
-            Ok(())
+            Ok(None)
         }
         CoreTermSeedKind::Fraenkel {
             params,
@@ -11791,9 +11799,9 @@ fn validate_term_seed_kind(
                 validate_fraenkel_missing_sethood_obligation(obligation)?;
             }
             if let Some(evidence) = template_type_parameter_sethood {
-                validate_template_fraenkel_sethood_evidence(input, evidence)?;
+                return resolve_template_fraenkel_sethood_evidence(input, evidence);
             }
-            Ok(())
+            Ok(None)
         }
         CoreTermSeedKind::Qua { explanation, .. } => {
             validate_checker_owned_provenance(
@@ -11803,17 +11811,17 @@ fn validate_term_seed_kind(
             if let Some(reduct) = &explanation.reduct {
                 validate_term_reduct_view_seed(reduct)?;
             }
-            Ok(())
+            Ok(None)
         }
         CoreTermSeedKind::Error(site) => {
             validate_checker_owned_provenance("term error seed", site.provenance.as_slice())?;
-            Ok(())
+            Ok(None)
         }
         CoreTermSeedKind::Const(_)
         | CoreTermSeedKind::Apply { .. }
         | CoreTermSeedKind::Select { .. }
         | CoreTermSeedKind::Tuple(_)
-        | CoreTermSeedKind::SetEnum(_) => Ok(()),
+        | CoreTermSeedKind::SetEnum(_) => Ok(None),
     }
 }
 
@@ -17931,6 +17939,48 @@ pub fn lower_source_theorem_skeletons(
     };
     let primary = typed.source_term().ok_or_else(invalid)?;
     let atomic = typed.source_atomic_formula().ok_or_else(invalid)?;
+    let mut primary_references_by_term = BTreeMap::new();
+    for (_, reference) in primary.references().iter() {
+        primary_references_by_term
+            .entry(reference.term())
+            .or_insert(reference);
+    }
+    let mut primary_by_node = BTreeMap::new();
+    let mut referenced_primary_nodes = BTreeSet::new();
+    for (id, term) in primary.terms().iter() {
+        primary_by_node.entry(term.site().node()).or_insert(term);
+        if primary_references_by_term.contains_key(&id) {
+            referenced_primary_nodes.insert(term.site().node());
+        }
+    }
+    let mut atomic_by_node = BTreeMap::new();
+    let mut equality_nodes = BTreeSet::new();
+    for (id, formula) in atomic.formulas().iter() {
+        atomic_by_node
+            .entry(formula.site().node())
+            .or_insert((id, formula));
+        if formula.kind() == mizar_checker::source_atomic_formula::SourceAtomicFormulaKind::Equality
+        {
+            equality_nodes.insert(formula.site().node());
+        }
+    }
+    let mut atomic_edges_by_formula = BTreeMap::new();
+    for (_, edge) in atomic.edges().iter() {
+        atomic_edges_by_formula
+            .entry(edge.formula())
+            .or_insert_with(Vec::new)
+            .push(edge);
+    }
+    for edges in atomic_edges_by_formula.values_mut() {
+        edges.sort_by_key(|edge| edge.ordinal());
+    }
+    let mut scope_references_by_node = BTreeMap::new();
+    for reference in scope.references() {
+        scope_references_by_node
+            .entry(reference.node().index())
+            .or_insert_with(Vec::new)
+            .push(reference);
+    }
     let claims = typed
         .nodes()
         .iter()
@@ -17946,22 +17996,14 @@ pub fn lower_source_theorem_skeletons(
                 typed.nodes().node(id).is_none_or(|node| {
                     let owned_kind = match (source.kind.as_str(), node.kind.as_str()) {
                         ("TermReference", "source.term.variable-reference") => {
-                            primary.terms().iter().any(|(term_id, term)| {
-                                term.site().node() == id
-                                    && primary.references().iter().any(|(_, reference)| {
-                                        reference.term() == term_id
-                                    })
-                            })
+                            referenced_primary_nodes.contains(&id)
                         }
                         ("BuiltinPredicateApplication", "source.formula.atomic.equality") => {
                             let operator = match source.children.as_slice() {
                                 [_, operator, _] => algorithm.typed().node(*operator),
                                 _ => None,
                             };
-                            atomic.formulas().iter().any(|(_, formula)| {
-                                formula.site().node() == id
-                                    && formula.kind() == mizar_checker::source_atomic_formula::SourceAtomicFormulaKind::Equality
-                            }) && operator.is_some_and(|token| {
+                            equality_nodes.contains(&id) && operator.is_some_and(|token| {
                                 token.kind.as_str()
                                     == r#"Token(SurfaceToken { kind: ReservedSymbol, text: "=" })"#
                             })
@@ -17969,9 +18011,9 @@ pub fn lower_source_theorem_skeletons(
                         _ => node.kind == source.kind,
                     };
                     !owned_kind
-                        || node.resolved_node.is_some_and(|resolved| {
-                            Some(resolved) != source.resolved_node
-                        })
+                        || node
+                            .resolved_node
+                            .is_some_and(|resolved| Some(resolved) != source.resolved_node)
                         || node.anchor != source.anchor
                         || node.children != source.children
                         || node.recovery != source.recovery
@@ -18247,29 +18289,25 @@ pub fn lower_source_theorem_skeletons(
             };
             if means.is_some() || equals.is_some() {
                 let row = primary.terms().get(term)?;
-                return scope
-                    .references()
+                return scope_references_by_node
+                    .get(&row.site().node().index())?
                     .iter()
-                    .find(|reference| {
-                        reference.node().index() == row.site().node().index()
-                            && reference.range() == row.source_range()
-                    })
+                    .find(|reference| reference.range() == row.source_range())
                     .map(|reference| CoreVarId::new(reference.binding().index()));
             }
             if let Some((_, _, _, formals)) = &phrase {
                 let row = primary.terms().get(term)?;
-                if let Some(reference) = scope.references().iter().find(|reference| {
-                    reference.node().index() == row.site().node().index()
-                        && reference.range() == row.source_range()
-                }) {
+                if let Some(reference) = scope_references_by_node
+                    .get(&row.site().node().index())
+                    .and_then(|references| {
+                        references
+                            .iter()
+                            .find(|reference| reference.range() == row.source_range())
+                    })
+                {
                     return Some(CoreVarId::new(reference.binding().index()));
                 }
-                let binding = primary
-                    .references()
-                    .iter()
-                    .find(|(_, reference)| reference.term() == term)?
-                    .1
-                    .binding();
+                let binding = primary_references_by_term.get(&term)?.binding();
                 let declaration = *definition_bindings.get(&binding)?;
                 if nested_binder == Some(declaration) {
                     return Some(CoreVarId::new(scope.bindings().len() + formals.len()));
@@ -18279,12 +18317,9 @@ pub fn lower_source_theorem_skeletons(
                     .position(|formal| *formal == declaration)
                     .map(|index| CoreVarId::new(scope.bindings().len() + index));
             }
-            primary
-                .references()
-                .iter()
-                .find_map(|(_, reference)| {
-                    (reference.term() == term).then_some(reference.binding())
-                })
+            primary_references_by_term
+                .get(&term)
+                .map(|reference| reference.binding())
                 .and_then(|binding| {
                     scope
                         .bindings()
@@ -18315,23 +18350,16 @@ pub fn lower_source_theorem_skeletons(
                 checker_key(owner, suffix)
             })
         };
-        let formula = atomic
-            .formulas()
-            .iter()
-            .find(|(_, row)| row.site().node().index() == formula_node.index())
-            .ok_or_else(invalid)?;
-        let mut edges = atomic
-            .edges()
-            .iter()
-            .filter(|(_, edge)| edge.formula() == formula.0)
-            .map(|(_, edge)| edge)
-            .collect::<Vec<_>>();
-        edges.sort_by_key(|edge| edge.ordinal());
+        let formula = atomic_by_node.get(&formula_node).ok_or_else(invalid)?;
+        let edges = atomic_edges_by_formula
+            .get(&formula.0)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         if edges.len() != 2 {
             return Err(invalid());
         }
         let mut terms = Vec::new();
-        for edge in &edges {
+        for edge in edges {
             if let mizar_checker::source_atomic_formula::SourceAtomicTermTarget::Application(id) =
                 edge.target()
             {
@@ -18591,12 +18619,7 @@ pub fn lower_source_theorem_skeletons(
                 .with_source_name(declaration_spelling(*declaration).ok_or_else(invalid)?),
             );
         }
-        let rhs_row = primary
-            .terms()
-            .iter()
-            .find(|(_, row)| row.site().node() == *rhs)
-            .ok_or_else(invalid)?
-            .1;
+        let rhs_row = primary_by_node.get(rhs).ok_or_else(invalid)?;
         let rhs_index = formals
             .iter()
             .position(|declaration| declaration_spelling(*declaration) == Some(rhs_row.spelling()))
@@ -18665,18 +18688,11 @@ pub fn lower_source_theorem_skeletons(
             provenance("formal"),
         )
         .with_guard(formal_guard, vec![formal_var]);
-        let body_row = atomic
-            .formulas()
-            .iter()
-            .find(|(_, row)| row.site().node() == *body)
-            .ok_or_else(invalid)?;
-        let mut edges = atomic
-            .edges()
-            .iter()
-            .filter(|(_, edge)| edge.formula() == body_row.0)
-            .map(|(_, edge)| edge)
-            .collect::<Vec<_>>();
-        edges.sort_by_key(|edge| edge.ordinal());
+        let body_row = atomic_by_node.get(body).ok_or_else(invalid)?;
+        let edges = atomic_edges_by_formula
+            .get(&body_row.0)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let mut relations = Vec::new();
         let mut result_binders = Vec::new();
         let mut result_terms = Vec::new();
@@ -18692,7 +18708,7 @@ pub fn lower_source_theorem_skeletons(
                 ]);
             let var = CoreVarId::new(scope.bindings().len() + index);
             let mut operands = Vec::new();
-            for edge in &edges {
+            for edge in edges {
                 let mizar_checker::source_atomic_formula::SourceAtomicTermTarget::Primary(id) =
                     edge.target()
                 else {
