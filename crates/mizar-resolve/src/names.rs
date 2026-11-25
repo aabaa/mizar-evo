@@ -6090,6 +6090,8 @@ struct VariableResolveState<'a> {
     parents: BTreeMap<SurfaceNodeId, SurfaceNodeId>,
     declarations: Vec<VariableDeclSite>,
     bindings: Vec<SourceVariableBinding>,
+    binding_index: BTreeMap<String, BTreeMap<Vec<u32>, Vec<SourceVariableBindingId>>>,
+    omitted_witnesses: BTreeMap<String, BTreeMap<Vec<u32>, Vec<SurfaceNodeId>>>,
     function_binders: Vec<SourceFunctionBinderCandidate>,
     binding_by_binder: BTreeMap<SurfaceNodeId, SourceVariableBindingId>,
     binding_by_owner: BTreeMap<SurfaceNodeId, SourceVariableBindingId>,
@@ -6114,6 +6116,49 @@ impl<'a> VariableResolveState<'a> {
         comprehension_scopes: bool,
         proof_organization: bool,
     ) -> Self {
+        let mut omitted_witnesses =
+            BTreeMap::<String, BTreeMap<Vec<u32>, Vec<SurfaceNodeId>>>::new();
+        for candidate in ast.node_views() {
+            let Some(token) = candidate
+                .as_token()
+                .filter(|token| token.kind == SurfaceTokenKind::Identifier)
+            else {
+                continue;
+            };
+            let Some(parent) = scopes
+                .1
+                .get(&candidate.id())
+                .and_then(|id| ast.node_view(*id))
+            else {
+                continue;
+            };
+            let omitted_witness =
+                (matches!(parent.kind(), SurfaceNodeKind::QualifiedVariableSegment)
+                    && scopes
+                        .1
+                        .get(&parent.id())
+                        .and_then(|id| ast.node(*id))
+                        .is_some_and(|owner| {
+                            matches!(
+                                owner.kind,
+                                SurfaceNodeKind::GivenStatement
+                                    | SurfaceNodeKind::ConsiderStatement
+                            )
+                        }))
+                    || (matches!(parent.kind(), SurfaceNodeKind::Witness)
+                        && has_direct_equals(ast, parent.id())
+                        && first_direct_identifier(ast, parent.id())
+                            .is_some_and(|name| name.id() == candidate.id()));
+            if omitted_witness {
+                let scope = scopes.0.get(&candidate.id()).cloned().unwrap_or_default();
+                omitted_witnesses
+                    .entry(token.text.to_string())
+                    .or_default()
+                    .entry(scope.path)
+                    .or_default()
+                    .push(candidate.id());
+            }
+        }
         Self {
             ast,
             module,
@@ -6121,6 +6166,8 @@ impl<'a> VariableResolveState<'a> {
             parents: scopes.1,
             declarations: Vec::new(),
             bindings: Vec::new(),
+            binding_index: BTreeMap::new(),
+            omitted_witnesses,
             function_binders: Vec::new(),
             binding_by_binder: BTreeMap::new(),
             binding_by_owner: BTreeMap::new(),
@@ -6624,17 +6671,19 @@ impl<'a> VariableResolveState<'a> {
                 .range();
             (range.start, range.end, candidate.node.index())
         });
+        let mut reserve_counts = BTreeMap::<&str, usize>::new();
+        for decl in &self.declarations {
+            if decl.kind == SourceVariableBindingKind::Reserve {
+                *reserve_counts.entry(&decl.spelling).or_default() += 1;
+            }
+        }
         for (ordinal, decl) in self.declarations.iter().enumerate() {
             let mut function_binder_source = None;
             let declared_type = if decl.kind == SourceVariableBindingKind::FunctionBinder {
-                if self
-                    .declarations
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.kind == SourceVariableBindingKind::Reserve
-                            && candidate.spelling == decl.spelling
-                    })
-                    .count()
+                if reserve_counts
+                    .get(decl.spelling.as_str())
+                    .copied()
+                    .unwrap_or(0)
                     > 1
                 {
                     return Err(SourceVariableScopeError::InvalidShape);
@@ -6701,6 +6750,12 @@ impl<'a> VariableResolveState<'a> {
                 captures: Vec::new(),
                 function_binder_source,
             });
+            self.binding_index
+                .entry(decl.spelling.clone())
+                .or_default()
+                .entry(decl.scope.path.clone())
+                .or_default()
+                .push(id);
             self.binding_by_binder.insert(decl.binder, id);
             self.binding_by_owner.entry(decl.owner).or_insert(id);
             self.binding_ids_by_owner
@@ -7175,6 +7230,19 @@ impl<'a> VariableResolveState<'a> {
         Ok(())
     }
 
+    fn binding_candidates<'b>(
+        &'b self,
+        reference: &'b VariableReferenceSite,
+    ) -> impl Iterator<Item = &'b SourceVariableBinding> {
+        let by_scope = self.binding_index.get(&reference.spelling);
+        (0..=reference.scope.path().len())
+            .filter_map(move |depth| {
+                by_scope.and_then(|scopes| scopes.get(&reference.scope.path()[..depth]))
+            })
+            .flatten()
+            .map(move |id| &self.bindings[id.index()])
+    }
+
     fn visible_binding(
         &self,
         reference: &VariableReferenceSite,
@@ -7192,8 +7260,7 @@ impl<'a> VariableResolveState<'a> {
                         .is_some_and(|node| matches!(node.kind, SurfaceNodeKind::BinderExpression))
                 });
         let binding = self
-            .bindings
-            .iter()
+            .binding_candidates(reference)
             .filter(|binding| {
                 binding.spelling == reference.spelling
                     && binding.scope.contains(&reference.scope)
@@ -7229,43 +7296,20 @@ impl<'a> VariableResolveState<'a> {
                     binding.id.index(),
                 )
             })?;
-        if binder_occurrence {
+        if binder_occurrence && let Some(by_scope) = self.omitted_witnesses.get(&reference.spelling)
+        {
             // Witness declarations omitted by a profile still shadow older
             // bindings inside a Binder; never substitute the older winner.
-            for candidate in self.ast.node_views() {
-                if !candidate.as_token().is_some_and(|token| {
-                    token.kind == SurfaceTokenKind::Identifier
-                        && token.text.as_ref() == reference.spelling
-                }) {
-                    continue;
-                }
-                let Some(parent) = self
+            for id in (0..=reference.scope.path().len())
+                .filter_map(|depth| by_scope.get(&reference.scope.path()[..depth]))
+                .flatten()
+            {
+                let candidate = self.ast.node_view(*id).expect("indexed witness identifier");
+                let parent = self
                     .parents
                     .get(&candidate.id())
                     .and_then(|id| self.ast.node_view(*id))
-                else {
-                    continue;
-                };
-                let omitted_witness =
-                    (matches!(parent.kind(), SurfaceNodeKind::QualifiedVariableSegment)
-                        && self
-                            .parents
-                            .get(&parent.id())
-                            .and_then(|id| self.ast.node(*id))
-                            .is_some_and(|owner| {
-                                matches!(
-                                    owner.kind,
-                                    SurfaceNodeKind::GivenStatement
-                                        | SurfaceNodeKind::ConsiderStatement
-                                )
-                            }))
-                        || (matches!(parent.kind(), SurfaceNodeKind::Witness)
-                            && has_direct_equals(self.ast, parent.id())
-                            && first_direct_identifier(self.ast, parent.id())
-                                .is_some_and(|name| name.id() == candidate.id()));
-                if !omitted_witness {
-                    continue;
-                }
+                    .expect("indexed witness parent");
                 let rhs = direct_term_child(self.ast, parent.id()).map(|term| term.id());
                 let mut current = Some(reference.node);
                 while current.is_some() && current != rhs {
@@ -7288,7 +7332,7 @@ impl<'a> VariableResolveState<'a> {
     }
 
     fn has_later_binding(&self, reference: &VariableReferenceSite) -> bool {
-        self.bindings.iter().any(|binding| {
+        self.binding_candidates(reference).any(|binding| {
             binding.spelling == reference.spelling
                 && binding.scope.contains(&reference.scope)
                 && binding.range.start > reference.range.start
@@ -7339,11 +7383,16 @@ impl<'a> VariableResolveState<'a> {
         spelling: &str,
         position: usize,
     ) -> Option<&SourceVariableBinding> {
-        self.bindings.iter().find(|binding| {
-            binding.kind == SourceVariableBindingKind::Reserve
-                && binding.spelling == spelling
-                && binding.range.start <= position
-        })
+        self.binding_index
+            .get(spelling)?
+            .values()
+            .flatten()
+            .map(|id| &self.bindings[id.index()])
+            .filter(|binding| {
+                binding.kind == SourceVariableBindingKind::Reserve
+                    && binding.range.start <= position
+            })
+            .min_by_key(|binding| binding.id.index())
     }
 
     fn build_output(self) -> Result<ResolvedVariableScope, SourceVariableScopeError> {

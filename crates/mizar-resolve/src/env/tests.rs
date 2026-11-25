@@ -1232,3 +1232,578 @@ fn symbol_id(module: ModuleId, local: &str, fqn: &str) -> SymbolId {
         FullyQualifiedName::new(fqn),
     )
 }
+
+#[test]
+fn canonical_index_equality_and_debug_ignore_insertion_layout() {
+    let source = source_id(12);
+    let module = module_id("pkg", "main");
+    let mut rows: Vec<_> = ["z", "a"]
+        .into_iter()
+        .map(|name| {
+            SymbolEntry::new(
+                symbol_id(module.clone(), name, name),
+                SymbolKind::Predicate,
+                NamespacePath::new("main"),
+                name,
+                origin(source, module.clone()),
+                SourceContributionId::new(0),
+            )
+        })
+        .collect();
+    let mut forward = SymbolIndex::new();
+    let mut reverse = SymbolIndex::new();
+    for row in &rows {
+        forward.insert(row.clone());
+    }
+    for row in rows.iter().rev() {
+        reverse.insert(row.clone());
+    }
+    rows.sort();
+    assert_eq!(forward, reverse);
+    assert_eq!(
+        format!("{forward:?}"),
+        format!("SymbolIndex {{ entries: {rows:?} }}")
+    );
+    assert_eq!(format!("{reverse:?}"), format!("{forward:?}"));
+    let mut changed = SymbolIndex::new();
+    for row in rows {
+        changed.insert(row.with_visibility(Visibility::Public));
+    }
+    assert_ne!(forward, changed);
+}
+
+#[test]
+fn contribution_source_and_summary_indexes_preserve_repeated_keys() {
+    let (source, absent_source) = source_id_pair(13);
+    let module = module_id("pkg", "main");
+    let anchor = origin(source, module.clone()).anchor().clone();
+    let summary = ModuleSummaryIdentity::new("shared");
+    let mut index = SourceContributionIndex::new();
+    for kind in [
+        ContributionKind::LocalSource { source_id: source },
+        ContributionKind::Summary {
+            identity: summary.clone(),
+        },
+        ContributionKind::LocalSource { source_id: source },
+        ContributionKind::Summary {
+            identity: summary.clone(),
+        },
+    ] {
+        index.insert(module.clone(), kind, anchor.clone());
+    }
+    assert_eq!(
+        index
+            .by_source(source)
+            .iter()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [0, 2]
+    );
+    assert_eq!(
+        index
+            .by_summary(&summary)
+            .iter()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert!(index.by_source(absent_source).is_empty());
+    assert!(
+        index
+            .by_summary(&ModuleSummaryIdentity::new("absent"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn registration_entry_replacement_preserves_queries_and_stable_resorting() {
+    let source = source_id(15);
+    let module = module_id("pkg", "main");
+    let mut index = RegistrationIndex::new();
+    for (name, contribution) in [("z", 0), ("a", 1), ("m", 0)] {
+        index.insert(
+            Some(symbol_id(module.clone(), name, name)),
+            RegistrationKind::Cluster,
+            SignatureShell::Pending,
+            origin(source, module.clone()),
+            SourceContributionId::new(contribution),
+        );
+    }
+    let replacement = index.get(RegistrationId::new(0)).unwrap().clone();
+    *index.get_mut(RegistrationId::new(1)).unwrap() = replacement;
+    assert!(index.get(RegistrationId::new(1)).is_none());
+    assert_eq!(
+        index.get(RegistrationId::new(0)).unwrap().id(),
+        RegistrationId::new(0)
+    );
+    assert!(
+        index
+            .by_contribution(SourceContributionId::new(1))
+            .is_empty()
+    );
+    assert_eq!(index.by_contribution(SourceContributionId::new(0)).len(), 3);
+    assert_eq!(
+        index.iter().map(|row| row.id().index()).collect::<Vec<_>>(),
+        [0, 2, 0]
+    );
+    index
+        .get_mut(RegistrationId::new(0))
+        .unwrap()
+        .set_visibility(Visibility::Public);
+    assert_eq!(
+        index.iter().map(|row| row.visibility()).collect::<Vec<_>>(),
+        [Visibility::Public, Visibility::Private, Visibility::Private]
+    );
+    index.insert(
+        None,
+        RegistrationKind::Cluster,
+        SignatureShell::Pending,
+        origin(source, module),
+        SourceContributionId::new(1),
+    );
+    assert_eq!(
+        index.iter().map(|row| row.id().index()).collect::<Vec<_>>(),
+        [3, 2, 0, 0]
+    );
+    assert_eq!(
+        index.iter().map(|row| row.visibility()).collect::<Vec<_>>(),
+        [
+            Visibility::Private,
+            Visibility::Private,
+            Visibility::Public,
+            Visibility::Private
+        ]
+    );
+    assert!(index.get(RegistrationId::new(1)).is_none());
+    assert_eq!(
+        index.get(RegistrationId::new(0)).unwrap().visibility(),
+        Visibility::Public
+    );
+    assert_eq!(
+        index
+            .by_contribution(SourceContributionId::new(1))
+            .iter()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [3]
+    );
+}
+
+#[test]
+fn symbol_and_label_duplicate_queries_match_stable_sorted_vectors() {
+    let source = source_id(9);
+    let module = module_id("pkg", "main");
+    let origin = origin(source, module.clone());
+    let namespace = NamespacePath::new("main");
+    let contribution = SourceContributionId::new(0);
+    let other = SourceContributionId::new(1);
+    let mut symbols = SymbolIndex::new();
+    let mut labels = LabelIndex::new();
+    let mut symbol_rows = Vec::new();
+    let mut label_rows = Vec::new();
+    for (local, spelling) in [("z", "same"), ("a", "first"), ("a", "same"), ("m", "same")] {
+        let symbol = SymbolEntry::new(
+            symbol_id(module.clone(), local, "pkg::main::shared"),
+            SymbolKind::Predicate,
+            if local == "m" {
+                NamespacePath::new("other")
+            } else {
+                namespace.clone()
+            },
+            spelling,
+            origin.clone(),
+            if local == "m" { other } else { contribution },
+        )
+        .with_export_status(if local == "z" {
+            ExportStatus::LocalOnly
+        } else {
+            ExportStatus::Exported
+        });
+        symbols.insert(symbol.clone());
+        symbol_rows.push(symbol);
+        let label = LabelEntry::new(
+            LabelOriginPath::new(local),
+            LabelKind::Theorem,
+            if local == "m" {
+                NamespacePath::new("other")
+            } else {
+                namespace.clone()
+            },
+            spelling,
+            origin.clone(),
+            if local == "m" { other } else { contribution },
+        );
+        labels.insert(label.clone());
+        label_rows.push(label);
+    }
+    symbol_rows.sort();
+    label_rows.sort();
+    assert_eq!(
+        symbols.iter().collect::<Vec<_>>(),
+        symbol_rows.iter().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        labels.iter().collect::<Vec<_>>(),
+        label_rows.iter().collect::<Vec<_>>()
+    );
+    for symbol in &symbol_rows {
+        assert_eq!(
+            symbols.get(symbol.symbol()),
+            symbol_rows
+                .iter()
+                .find(|row| row.symbol() == symbol.symbol())
+        );
+        assert_eq!(
+            symbols.by_fqn(symbol.symbol().fqn()),
+            symbol_rows
+                .iter()
+                .find(|row| row.symbol().fqn() == symbol.symbol().fqn())
+        );
+    }
+    for label in &label_rows {
+        assert_eq!(
+            labels.get(label.origin_path()),
+            label_rows
+                .iter()
+                .find(|row| row.origin_path() == label.origin_path())
+        );
+    }
+    for spelling in ["same", "first", "absent"] {
+        assert_eq!(
+            symbols.visible_candidates(&namespace, spelling),
+            symbol_rows
+                .iter()
+                .filter(|row| row.namespace() == &namespace && row.primary_spelling() == spelling)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            labels.visible_candidates(&namespace, spelling),
+            label_rows
+                .iter()
+                .filter(|row| row.namespace() == &namespace && row.primary_spelling() == spelling)
+                .collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(
+        symbols.exported_by_module(&module),
+        symbol_rows
+            .iter()
+            .filter(|row| row.export_status() != ExportStatus::LocalOnly)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        symbols.by_contribution(contribution),
+        symbol_rows
+            .iter()
+            .filter(|row| row.contribution() == contribution)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        labels.by_contribution(contribution),
+        label_rows
+            .iter()
+            .filter(|row| row.contribution() == contribution)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        symbols
+            .get(&symbol_id(module.clone(), "absent", "absent"))
+            .is_none()
+    );
+    assert!(symbols.by_fqn(&FullyQualifiedName::new("absent")).is_none());
+    assert!(labels.get(&LabelOriginPath::new("absent")).is_none());
+    assert!(
+        symbols
+            .visible_candidates(&NamespacePath::new("absent"), "same")
+            .is_empty()
+    );
+    assert!(
+        labels
+            .visible_candidates(&NamespacePath::new("absent"), "same")
+            .is_empty()
+    );
+    assert!(
+        symbols
+            .exported_by_module(&module_id("pkg", "absent"))
+            .is_empty()
+    );
+    assert!(
+        symbols
+            .by_contribution(SourceContributionId::new(100))
+            .is_empty()
+    );
+    assert!(
+        labels
+            .by_contribution(SourceContributionId::new(100))
+            .is_empty()
+    );
+}
+
+#[test]
+fn id_indexes_preserve_repeated_keys_and_direct_retrieval_after_reordering() {
+    let source = source_id(10);
+    let module = module_id("pkg", "main");
+    let origin = origin(source, module.clone());
+    let namespace = NamespacePath::new("main");
+    let contribution = SourceContributionId::new(0);
+    let mut definitions = DefinitionIndex::new();
+    let mut overloads = OverloadIndex::new();
+    let mut registrations = RegistrationIndex::new();
+    let mut lexical = ModuleLexicalSummaryIndex::new();
+    let mut dependencies = DeclarationDependencyIndex::new();
+    let mut summaries = ModuleSummaryIndex::new();
+    for spelling in ["z", "a", "a"] {
+        let symbol = symbol_id(module.clone(), spelling, spelling);
+        definitions.insert(DefinitionShell::new(
+            symbol.clone(),
+            DefinitionKind::Predicate,
+            origin.clone(),
+            contribution,
+        ));
+        overloads.insert(
+            OverloadKey::new(namespace.clone(), spelling, SymbolKind::Predicate, None),
+            vec![symbol.clone()],
+            contribution,
+        );
+        registrations.insert(
+            Some(symbol.clone()),
+            RegistrationKind::Cluster,
+            SignatureShell::Pending,
+            origin.clone(),
+            contribution,
+        );
+        lexical.insert(
+            symbol.clone(),
+            namespace.clone(),
+            spelling,
+            LexicalSummaryKind::Notation,
+            None,
+            contribution,
+        );
+        dependencies.insert(
+            DependencyEndpoint::Symbol(symbol.clone()),
+            DependencyEndpoint::Symbol(symbol),
+            DeclarationDependencyKind::SignatureMention,
+            origin.anchor().clone(),
+            contribution,
+        );
+        summaries.insert(
+            module_id("pkg", spelling),
+            ModuleSummaryIdentity::new(spelling),
+            contribution,
+        );
+    }
+    macro_rules! check_ids {
+        ($index:expr, $id:ident) => {{
+            assert_eq!(
+                $index
+                    .iter()
+                    .map(|row| row.id().index())
+                    .collect::<Vec<_>>(),
+                [1, 2, 0]
+            );
+            assert_eq!(
+                $index
+                    .by_contribution(contribution)
+                    .iter()
+                    .map(|row| row.id().index())
+                    .collect::<Vec<_>>(),
+                [1, 2, 0]
+            );
+            for index in 0..3 {
+                assert_eq!($index.get($id::new(index)).unwrap().id(), $id::new(index));
+            }
+            assert!($index.get($id::new(99)).is_none());
+            assert!(
+                $index
+                    .by_contribution(SourceContributionId::new(99))
+                    .is_empty()
+            );
+        }};
+    }
+    check_ids!(definitions, DefinitionId);
+    check_ids!(overloads, OverloadGroupId);
+    check_ids!(registrations, RegistrationId);
+    check_ids!(lexical, LexicalSummaryId);
+    check_ids!(dependencies, DeclarationDependencyId);
+    check_ids!(summaries, ModuleSummaryId);
+    let mut graph = NamespaceGraph::new();
+    let nodes: Vec<_> = ["z", "a", "a"]
+        .into_iter()
+        .map(|name| graph.insert_node(NamespaceNodeKind::Segment, None, name, contribution))
+        .collect();
+    let edges: Vec<_> = [nodes[2], nodes[0], nodes[0]]
+        .into_iter()
+        .map(|from| {
+            graph.insert_edge(NamespaceEdgeSpec::new(
+                (from, nodes[1]),
+                NamespaceEdgeKind::Segment,
+                origin.anchor().clone(),
+                contribution,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        graph
+            .nodes()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [1, 2, 0]
+    );
+    assert_eq!(
+        graph
+            .edges()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [1, 2, 0]
+    );
+    assert_eq!(
+        graph.edges_by_contribution(contribution),
+        graph.edges().collect::<Vec<_>>()
+    );
+    for id in nodes {
+        assert_eq!(graph.node(id).unwrap().id(), id);
+    }
+    for id in edges {
+        assert_eq!(graph.edge(id).unwrap().id(), id);
+    }
+    assert!(graph.node(NamespaceNodeId::new(99)).is_none());
+    assert!(graph.edge(NamespaceEdgeId::new(99)).is_none());
+    assert!(
+        graph
+            .edges_by_contribution(SourceContributionId::new(99))
+            .is_empty()
+    );
+    let absent = symbol_id(module.clone(), "absent", "absent");
+    assert!(definitions.by_symbol(&absent).is_none());
+    assert!(
+        overloads
+            .by_key(&OverloadKey::new(
+                namespace.clone(),
+                "absent",
+                SymbolKind::Predicate,
+                None
+            ))
+            .is_none()
+    );
+    assert!(lexical.visible_candidates(&namespace, "absent").is_empty());
+    assert!(summaries.by_module(&module_id("pkg", "absent")).is_none());
+    let a = symbol_id(module, "a", "a");
+    assert_eq!(
+        definitions.by_symbol(&a).unwrap().id(),
+        DefinitionId::new(1)
+    );
+    assert_eq!(
+        overloads
+            .by_key(&OverloadKey::new(
+                namespace.clone(),
+                "a",
+                SymbolKind::Predicate,
+                None
+            ))
+            .unwrap()
+            .id(),
+        OverloadGroupId::new(1)
+    );
+    assert_eq!(
+        lexical
+            .visible_candidates(&namespace, "a")
+            .iter()
+            .map(|row| row.id().index())
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        summaries.by_module(&module_id("pkg", "a")).unwrap().id(),
+        ModuleSummaryId::new(1)
+    );
+    registrations
+        .get_mut(RegistrationId::new(2))
+        .unwrap()
+        .set_visibility(Visibility::Public)
+        .set_export_status(ExportStatus::Exported)
+        .set_dependencies(vec![
+            DeclarationDependencyId::new(2),
+            DeclarationDependencyId::new(1),
+            DeclarationDependencyId::new(2),
+        ]);
+    let mutated = registrations.get(RegistrationId::new(2)).unwrap();
+    assert_eq!(mutated.visibility(), Visibility::Public);
+    assert_eq!(mutated.export_status(), ExportStatus::Exported);
+    assert_eq!(
+        mutated.dependencies(),
+        [
+            DeclarationDependencyId::new(1),
+            DeclarationDependencyId::new(2)
+        ]
+    );
+    assert_eq!(registrations.iter().nth(1), Some(mutated));
+    assert_eq!(registrations.by_contribution(contribution)[1], mutated);
+}
+
+#[test]
+fn import_export_projections_retain_equal_key_payloads_in_insertion_order() {
+    let source = source_id(11);
+    let module = module_id("pkg", "main");
+    let ((first_import, first_export), (later_import, later_export)) =
+        import_export_id_pair(source, module);
+    let contribution = SourceContributionId::new(0);
+    let mut imports = ResolvedImportIndex::new();
+    let mut exports = ResolvedExportIndex::new();
+    assert!(imports.get(first_import).is_none());
+    assert!(exports.get(first_export).is_none());
+    for (import, export, alias) in [
+        (later_import, later_export, "later"),
+        (first_import, first_export, "first"),
+        (first_import, first_export, "duplicate"),
+    ] {
+        imports.insert(ImportIndexEntry::new(
+            import,
+            None,
+            Some(alias.to_owned()),
+            contribution,
+        ));
+        exports.insert(ExportIndexEntry::new(
+            export,
+            Some(DependencyEndpoint::Label(LabelOriginPath::new(alias))),
+            contribution,
+        ));
+    }
+    assert_eq!(
+        imports
+            .iter()
+            .map(ImportIndexEntry::alias)
+            .collect::<Vec<_>>(),
+        [Some("first"), Some("duplicate"), Some("later")]
+    );
+    assert_eq!(imports.get(first_import).unwrap().alias(), Some("first"));
+    assert_eq!(
+        exports
+            .iter()
+            .map(ExportIndexEntry::export)
+            .collect::<Vec<_>>(),
+        [first_export, first_export, later_export]
+    );
+    assert_eq!(
+        exports.get(first_export).unwrap().target(),
+        Some(&DependencyEndpoint::Label(LabelOriginPath::new("first")))
+    );
+    assert_eq!(
+        imports.by_contribution(contribution),
+        imports.iter().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        exports.by_contribution(contribution),
+        exports.iter().collect::<Vec<_>>()
+    );
+    assert!(
+        imports
+            .by_contribution(SourceContributionId::new(99))
+            .is_empty()
+    );
+    assert!(
+        exports
+            .by_contribution(SourceContributionId::new(99))
+            .is_empty()
+    );
+}

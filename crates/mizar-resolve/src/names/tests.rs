@@ -7854,3 +7854,47 @@ fn fresh_function_binder_replay_rejects_changed_receipts_and_coherent_sources() 
     );
     validate_source_proof_occurrences(&arena, &symbols, &actual).unwrap();
 }
+
+#[test]
+fn omitted_witness_candidates_ignore_later_and_different_name_declarations() {
+    let source = source_id();
+    let module = module_id("pkg", "witness_controls");
+    let symbols = SymbolEnv::new(module.clone(), SymbolEnvIndexes::default());
+    for declaration in [
+        "given NAME be set such that NAME = NAME;",
+        "consider NAME be set such that NAME = NAME by B;",
+        "take NAME = 0;",
+    ] {
+        for later in [false, true] {
+            let declaration = declaration.replace("NAME", if later { "y" } else { "z" });
+            let binder = "thus x |-> y = 0;";
+            let body = if later {
+                format!("{binder} {declaration}")
+            } else {
+                format!("{declaration} {binder}")
+            };
+            let text = format!("reserve x,y,z for set; theorem B: 0 = 0 proof {body} end;");
+            let ast = proof_binding_source_ast(source, &text);
+            let reference_start = text.find("|-> y").unwrap() + 4;
+            for resolve in [
+                SourceVariableScopeResolver::resolve_occurrences,
+                SourceVariableScopeResolver::resolve_proof_occurrences,
+                SourceVariableScopeResolver::resolve_proof_bindings,
+            ] {
+                let actual =
+                    resolve(SourceVariableScopeInput::new(&ast, &module, &symbols)).unwrap();
+                let reference = actual
+                    .references()
+                    .iter()
+                    .find(|row| row.range().start == reference_start)
+                    .unwrap();
+                assert_eq!(reference.binding().index(), 1, "{text}");
+                assert_eq!(
+                    actual.bindings()[1].kind(),
+                    SourceVariableBindingKind::Reserve
+                );
+                assert_eq!(actual.bindings()[1].spelling(), "y");
+            }
+        }
+    }
+}

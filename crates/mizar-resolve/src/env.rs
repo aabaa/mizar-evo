@@ -8,6 +8,135 @@ use crate::resolved_ast::{
 };
 use mizar_session::{GeneratedSpanAnchor, SourceAnchor, SourceId, SourceRange};
 use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::hash::{BuildHasherDefault, DefaultHasher};
+
+// Payloads remain in insertion order; all observable iteration follows the old
+// stable sort order. Offsets break ties without copying payloads into indexes.
+// Heap-owned headers keep aggregate environments small; the inline count keeps
+// empty construction and length queries const.
+#[derive(Clone)]
+struct OrderedEntries<T, K> {
+    storage: Option<Box<EntryStorage<T, K>>>,
+    len: usize,
+}
+
+#[derive(Clone)]
+struct EntryStorage<T, K> {
+    values: Vec<T>,
+    order: BTreeSet<(K, usize)>,
+    lookups: HashMap<LookupKey, BTreeSet<(K, usize)>, BuildHasherDefault<DefaultHasher>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum LookupKey {
+    Symbol(SymbolId),
+    Fqn(FullyQualifiedName),
+    Visible(NamespacePath, String),
+    Exported(ModuleId),
+    Contribution(SourceContributionId),
+    Label(LabelOriginPath),
+    Overload(OverloadKey),
+    Module(ModuleId),
+    Source(SourceId),
+    Summary(ModuleSummaryIdentity),
+    Import(ResolvedImportId),
+    Export(ResolvedExportId),
+    Registration(RegistrationId),
+}
+
+impl<T, K> OrderedEntries<T, K> {
+    const fn new() -> Self {
+        Self {
+            storage: None,
+            len: 0,
+        }
+    }
+
+    fn get(&self, offset: usize) -> Option<&T> {
+        self.storage.as_ref()?.values.get(offset)
+    }
+
+    fn get_mut(&mut self, offset: usize) -> Option<&mut T> {
+        self.storage.as_mut()?.values.get_mut(offset)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.storage.iter().flat_map(|storage| {
+            storage
+                .order
+                .iter()
+                .map(|(_, offset)| &storage.values[*offset])
+        })
+    }
+
+    fn lookup(&self, key: LookupKey) -> impl Iterator<Item = &T> {
+        self.storage.iter().flat_map(move |storage| {
+            storage
+                .lookups
+                .get(&key)
+                .into_iter()
+                .flat_map(|bucket| bucket.iter())
+                .map(|(_, offset)| &storage.values[*offset])
+        })
+    }
+
+    fn first(&self, key: LookupKey) -> Option<&T> {
+        self.lookup(key).next()
+    }
+
+    const fn len(&self) -> usize {
+        self.len
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl<T, K: Clone + Ord> OrderedEntries<T, K> {
+    fn insert(&mut self, entry: T, key: K, lookups: impl IntoIterator<Item = LookupKey>) {
+        let storage = self.storage.get_or_insert_with(|| {
+            Box::new(EntryStorage {
+                values: Vec::new(),
+                order: BTreeSet::new(),
+                lookups: HashMap::with_hasher(BuildHasherDefault::new()),
+            })
+        });
+        let offset = self.len;
+        for lookup in lookups {
+            storage
+                .lookups
+                .entry(lookup)
+                .or_default()
+                .insert((key.clone(), offset));
+        }
+        storage.order.insert((key, offset));
+        storage.values.push(entry);
+        self.len += 1;
+    }
+}
+
+impl<T, K> Default for OrderedEntries<T, K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: fmt::Debug, K> fmt::Debug for OrderedEntries<T, K> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<T: PartialEq, K> PartialEq for OrderedEntries<T, K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl<T: Eq, K> Eq for OrderedEntries<T, K> {}
 
 /// Stable id for a definition entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -467,33 +596,43 @@ impl PartialOrd for SymbolEntry {
 /// Index of all environment-visible symbols.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolIndex {
-    entries: Vec<SymbolEntry>,
+    entries: OrderedEntries<SymbolEntry, SymbolId>,
 }
 
 impl SymbolIndex {
     /// Creates an empty symbol index.
     pub const fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
     /// Inserts an entry and keeps deterministic order.
     pub fn insert(&mut self, entry: SymbolEntry) {
-        self.entries.push(entry);
-        self.entries.sort();
+        let mut lookups = vec![
+            LookupKey::Symbol(entry.symbol().clone()),
+            LookupKey::Fqn(entry.symbol().fqn().clone()),
+            LookupKey::Visible(
+                entry.namespace().clone(),
+                entry.primary_spelling().to_owned(),
+            ),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        if entry.export_status() != ExportStatus::LocalOnly {
+            lookups.push(LookupKey::Exported(entry.symbol().module().clone()));
+        }
+        let key = entry.symbol().clone();
+        self.entries.insert(entry, key, lookups);
     }
 
     /// Returns a symbol entry by id.
     pub fn get(&self, symbol: &SymbolId) -> Option<&SymbolEntry> {
-        self.entries.iter().find(|entry| entry.symbol() == symbol)
+        self.entries.first(LookupKey::Symbol(symbol.clone()))
     }
 
     /// Returns an entry by fully qualified name.
     pub fn by_fqn(&self, fqn: &FullyQualifiedName) -> Option<&SymbolEntry> {
-        self.entries
-            .iter()
-            .find(|entry| entry.symbol().fqn() == fqn)
+        self.entries.first(LookupKey::Fqn(fqn.clone()))
     }
 
     /// Returns visible candidates by namespace and spelling.
@@ -503,27 +642,21 @@ impl SymbolIndex {
         spelling: &str,
     ) -> Vec<&SymbolEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.namespace() == namespace && entry.primary_spelling() == spelling)
+            .lookup(LookupKey::Visible(namespace.clone(), spelling.to_owned()))
             .collect()
     }
 
     /// Returns exported entries defined by a module.
     pub fn exported_by_module(&self, module: &ModuleId) -> Vec<&SymbolEntry> {
         self.entries
-            .iter()
-            .filter(|entry| {
-                entry.symbol().module() == module
-                    && !matches!(entry.export_status(), ExportStatus::LocalOnly)
-            })
+            .lookup(LookupKey::Exported(module.clone()))
             .collect()
     }
 
     /// Returns entries produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&SymbolEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -660,28 +793,34 @@ impl PartialOrd for LabelEntry {
 /// Index of visible labels.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LabelIndex {
-    entries: Vec<LabelEntry>,
+    entries: OrderedEntries<LabelEntry, (LabelOriginPath, LabelKind)>,
 }
 
 impl LabelIndex {
     /// Creates an empty label index.
     pub const fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
     /// Inserts an entry and keeps deterministic order.
     pub fn insert(&mut self, entry: LabelEntry) {
-        self.entries.push(entry);
-        self.entries.sort();
+        let key = (entry.origin_path().clone(), entry.kind());
+        let lookups = [
+            LookupKey::Label(entry.origin_path().clone()),
+            LookupKey::Visible(
+                entry.namespace().clone(),
+                entry.primary_spelling().to_owned(),
+            ),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
     }
 
     /// Returns a label by origin path.
     pub fn get(&self, origin_path: &LabelOriginPath) -> Option<&LabelEntry> {
-        self.entries
-            .iter()
-            .find(|entry| entry.origin_path() == origin_path)
+        self.entries.first(LookupKey::Label(origin_path.clone()))
     }
 
     /// Returns visible label candidates by namespace and spelling.
@@ -691,16 +830,14 @@ impl LabelIndex {
         spelling: &str,
     ) -> Vec<&LabelEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.namespace() == namespace && entry.primary_spelling() == spelling)
+            .lookup(LookupKey::Visible(namespace.clone(), spelling.to_owned()))
             .collect()
     }
 
     /// Returns labels produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&LabelEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -970,7 +1107,7 @@ impl PartialOrd for DefinitionEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DefinitionIndex {
     next_id: usize,
-    entries: Vec<DefinitionEntry>,
+    entries: OrderedEntries<DefinitionEntry, SymbolId>,
 }
 
 impl DefinitionIndex {
@@ -978,7 +1115,7 @@ impl DefinitionIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
@@ -986,26 +1123,30 @@ impl DefinitionIndex {
     pub fn insert(&mut self, shell: DefinitionShell) -> DefinitionId {
         let id = DefinitionId::new(self.next_id);
         self.next_id += 1;
-        self.entries.push(DefinitionEntry { id, shell });
-        self.entries.sort();
+        let entry = DefinitionEntry { id, shell };
+        let key = entry.symbol().clone();
+        let lookups = [
+            LookupKey::Symbol(entry.symbol().clone()),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
         id
     }
 
     /// Returns a definition by id.
     pub fn get(&self, id: DefinitionId) -> Option<&DefinitionEntry> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        self.entries.get(id.index())
     }
 
     /// Returns a definition by symbol id.
     pub fn by_symbol(&self, symbol: &SymbolId) -> Option<&DefinitionEntry> {
-        self.entries.iter().find(|entry| entry.symbol() == symbol)
+        self.entries.first(LookupKey::Symbol(symbol.clone()))
     }
 
     /// Returns definitions produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&DefinitionEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -1126,7 +1267,7 @@ impl PartialOrd for OverloadGroup {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OverloadIndex {
     next_id: usize,
-    groups: Vec<OverloadGroup>,
+    groups: OrderedEntries<OverloadGroup, OverloadKey>,
 }
 
 impl OverloadIndex {
@@ -1134,7 +1275,7 @@ impl OverloadIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            groups: Vec::new(),
+            groups: OrderedEntries::new(),
         }
     }
 
@@ -1148,20 +1289,25 @@ impl OverloadIndex {
         let id = OverloadGroupId::new(self.next_id);
         self.next_id += 1;
         candidates.sort();
-        self.groups.push(OverloadGroup {
+        let entry = OverloadGroup {
             id,
             key,
             candidates,
             diagnostics: Vec::new(),
             contribution,
-        });
-        self.groups.sort();
+        };
+        let key = entry.key().clone();
+        let lookups = [
+            LookupKey::Overload(entry.key().clone()),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.groups.insert(entry, key, lookups);
         id
     }
 
     /// Records an illegal grouping diagnostic for an overload group.
     pub fn add_diagnostic(&mut self, id: OverloadGroupId, diagnostic: DiagnosticAnchorId) -> bool {
-        let Some(group) = self.groups.iter_mut().find(|group| group.id() == id) else {
+        let Some(group) = self.groups.get_mut(id.index()) else {
             return false;
         };
         insert_sorted_unique(&mut group.diagnostics, diagnostic);
@@ -1170,19 +1316,18 @@ impl OverloadIndex {
 
     /// Returns a group by id.
     pub fn get(&self, id: OverloadGroupId) -> Option<&OverloadGroup> {
-        self.groups.iter().find(|group| group.id() == id)
+        self.groups.get(id.index())
     }
 
     /// Returns a group by key.
     pub fn by_key(&self, key: &OverloadKey) -> Option<&OverloadGroup> {
-        self.groups.iter().find(|group| group.key() == key)
+        self.groups.first(LookupKey::Overload(key.clone()))
     }
 
     /// Returns groups produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&OverloadGroup> {
         self.groups
-            .iter()
-            .filter(|group| group.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -1323,18 +1468,50 @@ impl PartialOrd for RegistrationEntry {
 }
 
 /// Index of registration declarations before checker activation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct RegistrationIndex {
     next_id: usize,
-    entries: Vec<RegistrationEntry>,
+    entries:
+        OrderedEntries<RegistrationEntry, (Option<SymbolId>, RegistrationKind, RegistrationId)>,
+    // A returned mutable reference may replace the entire entry. Ordinary
+    // builder setters keep these keys intact and retain indexed queries.
+    exposed: Option<(
+        usize,
+        RegistrationId,
+        RegistrationKind,
+        SourceContributionId,
+    )>,
+    exposed_symbol: Option<Box<SymbolId>>,
+    replaced: bool,
 }
+
+impl fmt::Debug for RegistrationIndex {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RegistrationIndex")
+            .field("next_id", &self.next_id)
+            .field("entries", &self.entries)
+            .finish()
+    }
+}
+
+impl PartialEq for RegistrationIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.next_id == other.next_id && self.entries == other.entries
+    }
+}
+
+impl Eq for RegistrationIndex {}
 
 impl RegistrationIndex {
     /// Creates an empty registration index.
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
+            exposed: None,
+            exposed_symbol: None,
+            replaced: false,
         }
     }
 
@@ -1354,7 +1531,7 @@ impl RegistrationIndex {
         } else {
             RecoveryState::Normal
         };
-        self.entries.push(RegistrationEntry {
+        let entry = RegistrationEntry {
             id,
             symbol,
             kind,
@@ -1365,27 +1542,99 @@ impl RegistrationIndex {
             contribution,
             dependencies: Vec::new(),
             recovery,
-        });
-        self.entries.sort();
+        };
+        // Replacement preserves the old vector slots until insertion, when
+        // the former stable sort used current keys and retained equal ties.
+        let mut old_values: Vec<Option<RegistrationEntry>> = Vec::new();
+        let old_order = if self.keys_replaced() {
+            let previous = std::mem::take(&mut self.entries);
+            if let Some(storage) = previous.storage {
+                old_values = storage.values.into_iter().map(Some).collect();
+                storage.order
+            } else {
+                BTreeSet::new()
+            }
+        } else {
+            BTreeSet::new()
+        };
+        for entry in old_order
+            .into_iter()
+            .filter_map(|(_, offset)| old_values[offset].take())
+            .chain(std::iter::once(entry))
+        {
+            let key = (entry.symbol.clone(), entry.kind, entry.id);
+            let lookups = [
+                LookupKey::Registration(entry.id),
+                LookupKey::Contribution(entry.contribution()),
+            ];
+            self.entries.insert(entry, key, lookups);
+        }
+        self.exposed = None;
+        self.exposed_symbol = None;
+        self.replaced = false;
         id
     }
 
     /// Returns a mutable registration entry for builder-style setup.
     pub fn get_mut(&mut self, id: RegistrationId) -> Option<&mut RegistrationEntry> {
-        self.entries.iter_mut().find(|entry| entry.id() == id)
+        self.replaced = self.keys_replaced();
+        let storage = self.entries.storage.as_ref()?;
+        let offset = if self.replaced {
+            storage
+                .order
+                .iter()
+                .map(|(_, offset)| *offset)
+                .find(|offset| storage.values[*offset].id == id)
+        } else {
+            storage
+                .lookups
+                .get(&LookupKey::Registration(id))
+                .and_then(|bucket| bucket.first())
+                .map(|(_, offset)| *offset)
+        }?;
+        let entry = self.entries.get_mut(offset)?;
+        self.exposed = Some((offset, entry.id, entry.kind, entry.contribution));
+        self.exposed_symbol = entry.symbol.as_ref().map(|symbol| Box::new(symbol.clone()));
+        Some(entry)
     }
 
     /// Returns a registration by id.
     pub fn get(&self, id: RegistrationId) -> Option<&RegistrationEntry> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        if self.keys_replaced() {
+            self.entries.iter().find(|entry| entry.id == id)
+        } else {
+            self.entries.first(LookupKey::Registration(id))
+        }
     }
 
     /// Returns registrations produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&RegistrationEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
-            .collect()
+        if self.keys_replaced() {
+            self.entries
+                .iter()
+                .filter(|entry| entry.contribution == contribution)
+                .collect()
+        } else {
+            self.entries
+                .lookup(LookupKey::Contribution(contribution))
+                .collect()
+        }
+    }
+
+    fn keys_replaced(&self) -> bool {
+        self.replaced
+            || self
+                .exposed
+                .as_ref()
+                .is_some_and(|(offset, id, kind, contribution)| {
+                    let Some(entry) = self.entries.get(*offset) else {
+                        return false;
+                    };
+                    entry.id != *id
+                        || entry.symbol.as_ref() != self.exposed_symbol.as_deref()
+                        || entry.kind != *kind
+                        || entry.contribution != *contribution
+                })
     }
 
     /// Iterates registrations in deterministic order.
@@ -1487,7 +1736,16 @@ impl PartialOrd for LexicalSummaryEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModuleLexicalSummaryIndex {
     next_id: usize,
-    entries: Vec<LexicalSummaryEntry>,
+    entries: OrderedEntries<
+        LexicalSummaryEntry,
+        (
+            NamespacePath,
+            String,
+            LexicalSummaryKind,
+            Option<u32>,
+            SymbolId,
+        ),
+    >,
 }
 
 impl ModuleLexicalSummaryIndex {
@@ -1495,7 +1753,7 @@ impl ModuleLexicalSummaryIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
@@ -1511,7 +1769,7 @@ impl ModuleLexicalSummaryIndex {
     ) -> LexicalSummaryId {
         let id = LexicalSummaryId::new(self.next_id);
         self.next_id += 1;
-        self.entries.push(LexicalSummaryEntry {
+        let entry = LexicalSummaryEntry {
             id,
             symbol,
             namespace,
@@ -1519,14 +1777,25 @@ impl ModuleLexicalSummaryIndex {
             kind,
             arity,
             contribution,
-        });
-        self.entries.sort();
+        };
+        let key = (
+            entry.namespace.clone(),
+            entry.spelling.clone(),
+            entry.kind,
+            entry.arity,
+            entry.symbol.clone(),
+        );
+        let lookups = [
+            LookupKey::Visible(entry.namespace.clone(), entry.spelling.clone()),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
         id
     }
 
     /// Returns a lexical summary entry by id.
     pub fn get(&self, id: LexicalSummaryId) -> Option<&LexicalSummaryEntry> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        self.entries.get(id.index())
     }
 
     /// Returns entries visible under a namespace and spelling.
@@ -1536,16 +1805,14 @@ impl ModuleLexicalSummaryIndex {
         spelling: &str,
     ) -> Vec<&LexicalSummaryEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.namespace() == namespace && entry.spelling() == spelling)
+            .lookup(LookupKey::Visible(namespace.clone(), spelling.to_owned()))
             .collect()
     }
 
     /// Returns summaries produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&LexicalSummaryEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -1808,8 +2075,8 @@ impl PartialOrd for NamespaceEdge {
 pub struct NamespaceGraph {
     next_node_id: usize,
     next_edge_id: usize,
-    nodes: Vec<NamespaceNode>,
-    edges: Vec<NamespaceEdge>,
+    nodes: OrderedEntries<NamespaceNode, (NamespaceNodeKind, Option<ModuleId>, String)>,
+    edges: OrderedEntries<NamespaceEdge, (NamespaceNodeId, NamespaceNodeId, NamespaceEdgeKind)>,
 }
 
 impl NamespaceGraph {
@@ -1818,8 +2085,8 @@ impl NamespaceGraph {
         Self {
             next_node_id: 0,
             next_edge_id: 0,
-            nodes: Vec::new(),
-            edges: Vec::new(),
+            nodes: OrderedEntries::new(),
+            edges: OrderedEntries::new(),
         }
     }
 
@@ -1833,14 +2100,24 @@ impl NamespaceGraph {
     ) -> NamespaceNodeId {
         let id = NamespaceNodeId::new(self.next_node_id);
         self.next_node_id += 1;
-        self.nodes.push(NamespaceNode {
+        let entry = NamespaceNode {
             id,
             kind,
             module,
             spelling: spelling.into(),
             contribution,
-        });
-        self.nodes.sort();
+        };
+        let key = (
+            entry.kind,
+            entry.module.clone(),
+            if entry.kind == NamespaceNodeKind::Alias && entry.module.is_some() {
+                String::new()
+            } else {
+                entry.spelling.clone()
+            },
+        );
+        let lookups = [];
+        self.nodes.insert(entry, key, lookups);
         id
     }
 
@@ -1848,7 +2125,7 @@ impl NamespaceGraph {
     pub fn insert_edge(&mut self, spec: NamespaceEdgeSpec) -> NamespaceEdgeId {
         let id = NamespaceEdgeId::new(self.next_edge_id);
         self.next_edge_id += 1;
-        self.edges.push(NamespaceEdge {
+        let entry = NamespaceEdge {
             id,
             from: spec.endpoints.0,
             to: spec.endpoints.1,
@@ -1858,26 +2135,27 @@ impl NamespaceGraph {
             visibility: spec.visibility,
             target: spec.target,
             local_spelling: spec.local_spelling,
-        });
-        self.edges.sort();
+        };
+        let key = (entry.from, entry.to, entry.kind);
+        let lookups = [LookupKey::Contribution(entry.contribution())];
+        self.edges.insert(entry, key, lookups);
         id
     }
 
     /// Returns a node by id.
     pub fn node(&self, id: NamespaceNodeId) -> Option<&NamespaceNode> {
-        self.nodes.iter().find(|node| node.id() == id)
+        self.nodes.get(id.index())
     }
 
     /// Returns an edge by id.
     pub fn edge(&self, id: NamespaceEdgeId) -> Option<&NamespaceEdge> {
-        self.edges.iter().find(|edge| edge.id() == id)
+        self.edges.get(id.index())
     }
 
     /// Returns edges produced by a contribution.
     pub fn edges_by_contribution(&self, contribution: SourceContributionId) -> Vec<&NamespaceEdge> {
         self.edges
-            .iter()
-            .filter(|edge| edge.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -2016,7 +2294,14 @@ impl PartialOrd for DeclarationDependency {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeclarationDependencyIndex {
     next_id: usize,
-    entries: Vec<DeclarationDependency>,
+    entries: OrderedEntries<
+        DeclarationDependency,
+        (
+            DependencyEndpoint,
+            DependencyEndpoint,
+            DeclarationDependencyKind,
+        ),
+    >,
 }
 
 impl DeclarationDependencyIndex {
@@ -2024,7 +2309,7 @@ impl DeclarationDependencyIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
@@ -2039,21 +2324,23 @@ impl DeclarationDependencyIndex {
     ) -> DeclarationDependencyId {
         let id = DeclarationDependencyId::new(self.next_id);
         self.next_id += 1;
-        self.entries.push(DeclarationDependency {
+        let entry = DeclarationDependency {
             id,
             source,
             target,
             kind,
             anchor,
             contribution,
-        });
-        self.entries.sort();
+        };
+        let key = (entry.source.clone(), entry.target.clone(), entry.kind);
+        let lookups = [LookupKey::Contribution(entry.contribution())];
+        self.entries.insert(entry, key, lookups);
         id
     }
 
     /// Returns a dependency by id.
     pub fn get(&self, id: DeclarationDependencyId) -> Option<&DeclarationDependency> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        self.entries.get(id.index())
     }
 
     /// Returns dependencies produced by a contribution.
@@ -2062,8 +2349,7 @@ impl DeclarationDependencyIndex {
         contribution: SourceContributionId,
     ) -> Vec<&DeclarationDependency> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -2144,33 +2430,36 @@ impl PartialOrd for ImportIndexEntry {
 /// Import projection index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedImportIndex {
-    entries: Vec<ImportIndexEntry>,
+    entries: OrderedEntries<ImportIndexEntry, ResolvedImportId>,
 }
 
 impl ResolvedImportIndex {
     /// Creates an empty import projection index.
     pub const fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
     /// Inserts an import projection.
     pub fn insert(&mut self, entry: ImportIndexEntry) {
-        self.entries.push(entry);
-        self.entries.sort();
+        let key = entry.import();
+        let lookups = [
+            LookupKey::Import(key),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
     }
 
     /// Returns an import projection by id.
     pub fn get(&self, import: ResolvedImportId) -> Option<&ImportIndexEntry> {
-        self.entries.iter().find(|entry| entry.import() == import)
+        self.entries.first(LookupKey::Import(import))
     }
 
     /// Returns imports produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&ImportIndexEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -2243,33 +2532,36 @@ impl PartialOrd for ExportIndexEntry {
 /// Export projection index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedExportIndex {
-    entries: Vec<ExportIndexEntry>,
+    entries: OrderedEntries<ExportIndexEntry, ResolvedExportId>,
 }
 
 impl ResolvedExportIndex {
     /// Creates an empty export projection index.
     pub const fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
     /// Inserts an export projection.
     pub fn insert(&mut self, entry: ExportIndexEntry) {
-        self.entries.push(entry);
-        self.entries.sort();
+        let key = entry.export();
+        let lookups = [
+            LookupKey::Export(key),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
     }
 
     /// Returns an export projection by id.
     pub fn get(&self, export: ResolvedExportId) -> Option<&ExportIndexEntry> {
-        self.entries.iter().find(|entry| entry.export() == export)
+        self.entries.first(LookupKey::Export(export))
     }
 
     /// Returns exports produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&ExportIndexEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -2449,7 +2741,7 @@ impl SourceContribution {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceContributionIndex {
     next_id: usize,
-    records: Vec<SourceContribution>,
+    records: OrderedEntries<SourceContribution, usize>,
 }
 
 impl SourceContributionIndex {
@@ -2457,7 +2749,7 @@ impl SourceContributionIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            records: Vec::new(),
+            records: OrderedEntries::new(),
         }
     }
 
@@ -2470,13 +2762,24 @@ impl SourceContributionIndex {
     ) -> SourceContributionId {
         let id = SourceContributionId::new(self.next_id);
         self.next_id += 1;
-        self.records.push(SourceContribution {
-            id,
-            module,
-            kind,
-            anchor,
-            effects: ContributionEffects::default(),
-        });
+        let mut lookups = Vec::new();
+        if let Some(source) = kind.source_id() {
+            lookups.push(LookupKey::Source(source));
+        }
+        if let Some(identity) = kind.summary_identity() {
+            lookups.push(LookupKey::Summary(identity.clone()));
+        }
+        self.records.insert(
+            SourceContribution {
+                id,
+                module,
+                kind,
+                anchor,
+                effects: ContributionEffects::default(),
+            },
+            id.index(),
+            lookups,
+        );
         id
     }
 
@@ -2563,11 +2866,11 @@ impl SourceContributionIndex {
 
     /// Returns a contribution by id.
     pub fn get(&self, id: SourceContributionId) -> Option<&SourceContribution> {
-        self.records.iter().find(|record| record.id() == id)
+        self.records.get(id.index())
     }
 
     fn get_mut(&mut self, id: SourceContributionId) -> Option<&mut SourceContribution> {
-        self.records.iter_mut().find(|record| record.id() == id)
+        self.records.get_mut(id.index())
     }
 
     /// Returns contribution effects by id.
@@ -2577,17 +2880,13 @@ impl SourceContributionIndex {
 
     /// Returns contributions backed by a source id.
     pub fn by_source(&self, source_id: SourceId) -> Vec<&SourceContribution> {
-        self.records
-            .iter()
-            .filter(|record| record.kind().source_id() == Some(source_id))
-            .collect()
+        self.records.lookup(LookupKey::Source(source_id)).collect()
     }
 
     /// Returns contributions backed by a dependency summary identity.
     pub fn by_summary(&self, identity: &ModuleSummaryIdentity) -> Vec<&SourceContribution> {
         self.records
-            .iter()
-            .filter(|record| record.kind().summary_identity() == Some(identity))
+            .lookup(LookupKey::Summary(identity.clone()))
             .collect()
     }
 
@@ -2657,7 +2956,7 @@ impl PartialOrd for ModuleSummaryEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModuleSummaryIndex {
     next_id: usize,
-    entries: Vec<ModuleSummaryEntry>,
+    entries: OrderedEntries<ModuleSummaryEntry, (ModuleId, ModuleSummaryIdentity)>,
 }
 
 impl ModuleSummaryIndex {
@@ -2665,7 +2964,7 @@ impl ModuleSummaryIndex {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            entries: Vec::new(),
+            entries: OrderedEntries::new(),
         }
     }
 
@@ -2678,31 +2977,35 @@ impl ModuleSummaryIndex {
     ) -> ModuleSummaryId {
         let id = ModuleSummaryId::new(self.next_id);
         self.next_id += 1;
-        self.entries.push(ModuleSummaryEntry {
+        let entry = ModuleSummaryEntry {
             id,
             module,
             identity,
             contribution,
-        });
-        self.entries.sort();
+        };
+        let key = (entry.module.clone(), entry.identity.clone());
+        let lookups = [
+            LookupKey::Module(entry.module.clone()),
+            LookupKey::Contribution(entry.contribution()),
+        ];
+        self.entries.insert(entry, key, lookups);
         id
     }
 
     /// Returns a summary by id.
     pub fn get(&self, id: ModuleSummaryId) -> Option<&ModuleSummaryEntry> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        self.entries.get(id.index())
     }
 
     /// Returns a summary by module id.
     pub fn by_module(&self, module: &ModuleId) -> Option<&ModuleSummaryEntry> {
-        self.entries.iter().find(|entry| entry.module() == module)
+        self.entries.first(LookupKey::Module(module.clone()))
     }
 
     /// Returns summaries produced by a contribution.
     pub fn by_contribution(&self, contribution: SourceContributionId) -> Vec<&ModuleSummaryEntry> {
         self.entries
-            .iter()
-            .filter(|entry| entry.contribution() == contribution)
+            .lookup(LookupKey::Contribution(contribution))
             .collect()
     }
 
@@ -2839,9 +3142,8 @@ fn insert_sorted_unique<T>(values: &mut Vec<T>, value: T)
 where
     T: Ord,
 {
-    if values.binary_search(&value).is_err() {
-        values.push(value);
-        values.sort();
+    if let Err(position) = values.binary_search(&value) {
+        values.insert(position, value);
     }
 }
 
