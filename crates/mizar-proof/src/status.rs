@@ -2574,12 +2574,16 @@ pub fn check_source_unary_caller_ensures_e1_typing(
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
-        core_ir::{LocalProofOrProgramPath, NormalizedSemanticOrigin, ObligationSeedStatus},
+        core_ir::{
+            CoreNodeRef, CoreSourceRef, GeneratedFrom, GeneratedOriginKind,
+            LocalProofOrProgramPath, NormalizedSemanticOrigin, ObligationSeedStatus,
+        },
     };
     use mizar_kernel::{
         certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
         formula_evidence::{FormulaEvidenceParseContext, parse_formula_evidence},
     };
+    use mizar_session::SessionIdAllocator;
     use mizar_vc::{
         kernel_evidence_handoff::{
             KernelClauseTautologyPolicy, KernelEvidenceFingerprint, KernelEvidenceHandoffInput,
@@ -2662,7 +2666,7 @@ pub fn check_source_unary_caller_ensures_e1_typing(
     let goal = VcFormulaRef::Generated(generated_formulas[2].id);
     let vc = VcId::new(0);
     let handoff_id = ObligationHandoffId::new(0);
-    // This deterministic processing identifier claims no registry membership or currentness.
+    // These private processing identifiers claim no registry membership or currentness.
     let snapshot = mizar_session::BuildSnapshotId::from_published_schema_str(&format!(
         "mizar-session-build-snapshot-v1:{}",
         source_discharge_hex(identity.obligation_fingerprint().as_bytes()),
@@ -2671,7 +2675,9 @@ pub fn check_source_unary_caller_ensures_e1_typing(
     let processed = VcSet::try_new(VcSetParts {
         schema_version: VcSchemaVersion::new("vc-v1"),
         snapshot,
-        source: core.source_id(),
+        source: mizar_session::InMemorySessionIdAllocator::new()
+            .next_source_id(snapshot)
+            .map_err(|_| invalid())?,
         module: VcModuleRef::new(format!(
             "package={}:{};module={}:{}",
             core.module_id().package().as_str().len(),
@@ -2684,12 +2690,13 @@ pub fn check_source_unary_caller_ensures_e1_typing(
             id: vc,
             kind: VcKind::AlgorithmE1Typing,
             source: VcSourceRef {
-                primary: core
-                    .source_map()
-                    .algorithm_sources
-                    .get(&statement)
-                    .ok_or_else(invalid)?
-                    .clone(),
+                // Bind this private derivation to canonical identity, independent of trivia.
+                primary: CoreSourceRef::generated(GeneratedFrom {
+                    owner: CoreNodeRef::Algorithm(algorithm),
+                    kind: GeneratedOriginKind::TypePredicate,
+                    key: identity.obligation_anchor().as_str().into(),
+                    reason: "checked-unary-caller-return-typing".into(),
+                }),
                 related: Vec::new(),
             },
             seed: SeedVcRef {
