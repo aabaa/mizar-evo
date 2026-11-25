@@ -9698,82 +9698,99 @@ impl Parser {
             _ => operand_context,
         };
         if operand_context != FormulaOperandContext::Ordinary {
-            let mut depth = 1_usize;
-            let mut probe = inner_position;
-            while probe < self.request.tokens.len() {
-                if self.is_semicolon_at(probe)
-                    || self.is_algorithm_statement_list_boundary_at(probe)
-                    || self.is_algorithm_nested_control_boundary_at(probe)
-                    || (self.is_reserved_word_at(probe, "do")
-                        && self.predicate_negation_end_at(probe).is_none())
-                {
-                    break;
-                }
-                if self.is_reserved_symbol_at(probe, "(") {
-                    depth += 1;
-                } else if self.is_reserved_symbol_at(probe, ")") {
-                    depth -= 1;
-                    if depth == 0 {
-                        let after = probe + 1;
-                        let mut declaration_tail = false;
-                        if operand_context == FormulaOperandContext::AlgorithmRhs
-                            && self.is_reserved_symbol_at(after, ",")
-                        {
-                            let mut tail = after;
-                            loop {
-                                tail += 1;
-                                if !self.is_identifier_at(tail) {
-                                    break;
-                                }
-                                tail += 1;
-                                if self.is_reserved_symbol_at(tail, ":=")
-                                    || self.is_reserved_word_at(tail, "as")
-                                    || self.is_semicolon_at(tail)
-                                {
-                                    declaration_tail = true;
-                                    break;
-                                }
-                                if !self.is_reserved_symbol_at(tail, ",") {
-                                    break;
-                                }
-                            }
-                        }
-                        let bounded = declaration_tail
-                            || (operand_context == FormulaOperandContext::ComputationInput
-                                && self.is_reserved_symbol_at(after, ","))
-                            || (!self.is_reserved_symbol_at(after, ",")
-                                && (self.is_formula_expression_boundary_at(after)
-                                    || self.is_algorithm_statement_list_boundary_at(after)
-                                    || self.is_algorithm_nested_control_boundary_at(after)
-                                    || (self.is_reserved_word_at(after, "do")
-                                        && self.predicate_negation_end_at(after).is_none())
-                                    || (operand_context == FormulaOperandContext::AlgorithmRhs
-                                        && self.is_reserved_word_at(after, "as"))));
-                        if !bounded {
-                            inner_operand_context = FormulaOperandContext::Ordinary;
-                        }
-                        break;
+            if self.formula_closing_parens.is_none() {
+                let mut closes = vec![None; self.request.tokens.len()];
+                let mut openers = Vec::new();
+                for probe in 0..self.request.tokens.len() {
+                    if self.is_semicolon_at(probe)
+                        || self.is_algorithm_statement_list_boundary_at(probe)
+                        || self.is_algorithm_nested_control_boundary_at(probe)
+                        || (self.is_reserved_word_at(probe, "do")
+                            && self.predicate_negation_end_at(probe).is_none())
+                    {
+                        // The old lookahead stops at these barriers at every depth.
+                        openers.clear();
+                    } else if self.is_reserved_symbol_at(probe, "(") {
+                        openers.push(probe);
+                    } else if self.is_reserved_symbol_at(probe, ")")
+                        && let Some(opener) = openers.pop()
+                    {
+                        closes[opener] = Some(probe);
                     }
                 }
-                probe += 1;
+                self.formula_closing_parens = Some(closes);
+            }
+            if let Some(probe) = self.formula_closing_parens.as_ref().unwrap()[position] {
+                let after = probe + 1;
+                let mut declaration_tail = false;
+                if operand_context == FormulaOperandContext::AlgorithmRhs
+                    && self.is_reserved_symbol_at(after, ",")
+                {
+                    let mut tail = after;
+                    loop {
+                        tail += 1;
+                        if !self.is_identifier_at(tail) {
+                            break;
+                        }
+                        tail += 1;
+                        if self.is_reserved_symbol_at(tail, ":=")
+                            || self.is_reserved_word_at(tail, "as")
+                            || self.is_semicolon_at(tail)
+                        {
+                            declaration_tail = true;
+                            break;
+                        }
+                        if !self.is_reserved_symbol_at(tail, ",") {
+                            break;
+                        }
+                    }
+                }
+                let bounded = declaration_tail
+                    || (operand_context == FormulaOperandContext::ComputationInput
+                        && self.is_reserved_symbol_at(after, ","))
+                    || (!self.is_reserved_symbol_at(after, ",")
+                        && (self.is_formula_expression_boundary_at(after)
+                            || self.is_algorithm_statement_list_boundary_at(after)
+                            || self.is_algorithm_nested_control_boundary_at(after)
+                            || (self.is_reserved_word_at(after, "do")
+                                && self.predicate_negation_end_at(after).is_none())
+                            || (operand_context == FormulaOperandContext::AlgorithmRhs
+                                && self.is_reserved_word_at(after, "as"))));
+                if !bounded {
+                    inner_operand_context = FormulaOperandContext::Ordinary;
+                }
             }
         }
         let last_node = self.events.builder.last_node_id();
-        let claimed_children = self.events.claimed_non_root_children.clone();
-        let trivia = self.trivia.clone();
+        let outermost_checkpoint = self.events.claimed_children_journal.is_none();
+        let claimed_count = self
+            .events
+            .claimed_children_journal
+            .get_or_insert_default()
+            .len();
         let diagnostic_count = self.diagnostics.len();
         let recovery_count = self.events.recovery_node_ids().len();
-        let Some(inner) = self.parse_formula_expression_at(inner_position, inner_operand_context)
-        else {
-            if self.diagnostics.len() == diagnostic_count
-                && self.events.recovery_node_ids().len() == recovery_count
+        let inner = self.parse_formula_expression_at(inner_position, inner_operand_context);
+        if inner.is_none()
+            && self.diagnostics.len() == diagnostic_count
+            && self.events.recovery_node_ids().len() == recovery_count
+        {
+            self.events.builder.truncate_after(last_node);
+            for child in self
+                .events
+                .claimed_children_journal
+                .as_mut()
+                .unwrap()
+                .drain(claimed_count..)
             {
-                self.events.builder.truncate_after(last_node);
-                self.events.claimed_non_root_children = claimed_children;
-                self.trivia = trivia;
+                self.events.claimed_non_root_children.remove(&child);
             }
-            return None;
-        };
+            // Every trivia write emits a recovery node, so trivia is unchanged here.
+        }
+        if outermost_checkpoint {
+            self.events.claimed_children_journal = None;
+        }
+        let inner = inner?;
         let mut children = vec![self.token_node_ids[position], inner.id];
         let mut recovery_nodes = inner.recovery_nodes;
         let mut cursor = inner.next_position;

@@ -17,6 +17,7 @@ pub(crate) struct Parser {
     pub(super) fixity: BTreeMap<Arc<str>, Vec<OperatorFixityEntry>>,
     pub(super) trivia: SurfaceTriviaBuilder,
     pub(super) template_definition_depth: usize,
+    pub(super) formula_closing_parens: Option<Vec<Option<usize>>>,
 }
 
 impl Parser {
@@ -40,6 +41,7 @@ impl Parser {
             fixity,
             trivia: SurfaceTriviaBuilder::new(source_id),
             template_definition_depth: 0,
+            formula_closing_parens: None,
         }
     }
 

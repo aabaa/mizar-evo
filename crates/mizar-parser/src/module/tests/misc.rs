@@ -2461,3 +2461,238 @@ fn complete_attribute_ref_probe_tracks_delimiters_and_stops_at_barriers() {
         assert!(parser.events.finish(None, None).nodes().is_empty());
     }
 }
+
+use super::super::{AlgorithmStatementListBoundary, FormulaOperandContext};
+
+fn perf_e02_parser(text: &str) -> crate::grammar::Parser {
+    let source_id = source_id(254);
+    let entries = text
+        .split_whitespace()
+        .map(|text| {
+            let kind = match text {
+                "(" | ")" | "[" | "]" | "{" | "}" | ";" | "," | ":=" | "?" => {
+                    ParserTokenKind::ReservedSymbol
+                }
+                "prior" | "x" | "y" | "p" => ParserTokenKind::Identifier,
+                _ => ParserTokenKind::ReservedWord,
+            };
+            (text, kind)
+        })
+        .collect::<Vec<_>>();
+    let mut parser = crate::grammar::Parser::new(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        token_sequence(source_id, &entries),
+        Vec::new(),
+    ));
+    parser.add_token_nodes();
+    parser
+}
+
+#[test]
+fn perf_e02_nested_formula_success_keeps_order_and_claims() {
+    let mut parser = perf_e02_parser("( ( thesis ) )");
+    let parsed = parser
+        .parse_parenthesized_formula_at(0, FormulaOperandContext::Ordinary)
+        .unwrap();
+    assert_eq!(parsed.next_position, 5);
+    assert!(parsed.recovery_nodes.is_empty());
+    assert!(parser.diagnostics.is_empty());
+    assert!(
+        parser
+            .events
+            .unclaimed_non_root_children(&parser.token_node_ids)
+            .is_empty()
+    );
+    let ast = parser.events.finish(None, None);
+    let groups = ast
+        .node_views()
+        .filter(|view| matches!(view.kind(), SurfaceNodeKind::ParenthesizedFormula))
+        .collect::<Vec<_>>();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        assert_eq!(
+            direct_child_signature(group),
+            ["(", "FormulaExpression", ")"]
+        );
+    }
+}
+
+#[test]
+fn perf_e02_silent_nested_fallback_restores_only_speculative_state() {
+    let mut parser = perf_e02_parser("prior ; ( ( x ) )");
+    parser.parse_identifier_reference_term_at(0);
+    parser.parse_identifier_reference_term_at(4);
+    parser.emit_malformed_tail_recovery(1, 2).unwrap();
+    let checkpoint = parser.events.builder.last_node_id();
+    let claims = parser.events.claimed_non_root_children.clone();
+    let trivia = parser.trivia.clone();
+    let recovery = parser.events.recovery_node_ids().to_vec();
+    for _ in 0..2 {
+        assert!(
+            parser
+                .parse_parenthesized_formula_at(2, FormulaOperandContext::Ordinary)
+                .is_none()
+        );
+        assert_eq!(parser.events.builder.last_node_id(), checkpoint);
+        assert_eq!(parser.events.claimed_non_root_children, claims);
+        assert_eq!(parser.events.recovery_node_ids(), recovery);
+        assert_eq!(parser.trivia, trivia);
+        assert!(parser.diagnostics.is_empty());
+    }
+    let term = parser.parse_parenthesized_term_at(2);
+    assert_eq!(term.next_position, 7);
+    assert!(term.recovery_nodes.is_empty());
+    assert!(claims.is_subset(&parser.events.claimed_non_root_children));
+    assert!(
+        parser.token_node_ids[2..]
+            .iter()
+            .all(|id| parser.events.is_non_root_child_claimed(*id))
+    );
+    assert_eq!(parser.trivia, trivia);
+    assert!(parser.diagnostics.is_empty());
+}
+
+#[test]
+fn perf_e02_diagnostic_failure_keeps_recovery_trivia_and_following_statement() {
+    let mut parser = perf_e02_parser("( ( [ x ? ] ) ) ; return ;");
+    let checkpoint = parser.events.builder.last_node_id();
+    assert!(
+        parser
+            .parse_parenthesized_formula_at(0, FormulaOperandContext::Ordinary)
+            .is_none()
+    );
+    assert_ne!(parser.events.builder.last_node_id(), checkpoint);
+    assert_eq!(parser.diagnostics.len(), 1);
+    assert_eq!(
+        parser.diagnostics[0].code,
+        SyntaxDiagnosticCode::MalformedTermExpression
+    );
+    assert_eq!(parser.diagnostics[0].primary, parser.request.tokens[4].span);
+    assert_eq!(parser.events.recovery_node_ids().len(), 1);
+    assert!(
+        parser
+            .events
+            .is_non_root_child_claimed(parser.token_node_ids[4])
+    );
+    let trivia = parser.trivia.clone();
+    let following = parser.parse_return_statement_at(9, AlgorithmStatementListBoundary::Body);
+    assert_eq!(following.next_position, 11);
+    assert!(following.recovery_nodes.is_empty());
+    assert_eq!(parser.trivia, trivia);
+    assert!(matches!(
+        parser.events.node_kind(following.id),
+        Some(SurfaceNodeKind::ReturnStatement)
+    ));
+    assert!(matches!(
+        parser
+            .events
+            .node_kind(parser.events.recovery_node_ids()[0]),
+        Some(SurfaceNodeKind::ErrorRecovery(
+            SyntaxRecoveryKind::SkippedToken
+        ))
+    ));
+    assert_eq!(parser.trivia.finish().skipped_token_ranges().len(), 1);
+}
+
+#[test]
+fn perf_e02_contextual_parenthesis_index_matches_old_scan() {
+    fn old_scan(parser: &crate::grammar::Parser, position: usize) -> Option<usize> {
+        if !parser.is_reserved_symbol_at(position, "(") {
+            return None;
+        }
+        let mut depth = 1;
+        for probe in position + 1..parser.request.tokens.len() {
+            if parser.is_semicolon_at(probe)
+                || parser.is_algorithm_statement_list_boundary_at(probe)
+                || parser.is_algorithm_nested_control_boundary_at(probe)
+                || (parser.is_reserved_word_at(probe, "do")
+                    && parser.predicate_negation_end_at(probe).is_none())
+            {
+                break;
+            }
+            if parser.is_reserved_symbol_at(probe, "(") {
+                depth += 1;
+            } else if parser.is_reserved_symbol_at(probe, ")") {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(probe);
+                }
+            }
+        }
+        None
+    }
+    let mut cases = vec![
+        "( ( x ) ) ) ( x".to_owned(),
+        "( [ ( { ) ] } )".to_owned(),
+        "( x do not y )".to_owned(),
+        "( ( x do not y ) )".to_owned(),
+    ];
+    for barrier in "; end else case otherwise do import export definition reserve registration claim theorem lemma open assumed conditional private public infix_operator prefix_operator postfix_operator synonym antonym".split_whitespace() {
+        cases.push(format!("( ( x {barrier} ) ) ( x )"));
+    }
+    for text in cases {
+        for control in 0..=text.split_whitespace().count() {
+            let mut parser = perf_e02_parser(&text);
+            if control > 0 {
+                parser.request.tokens[control - 1].kind = ParserTokenKind::Identifier;
+            }
+            if !parser.is_reserved_symbol_at(0, "(") {
+                continue;
+            }
+            let expected = (0..parser.request.tokens.len())
+                .map(|position| old_scan(&parser, position))
+                .collect::<Vec<_>>();
+            assert!(parser.formula_closing_parens.is_none());
+            let _ = parser.parse_parenthesized_formula_at(0, FormulaOperandContext::AlgorithmRhs);
+            assert_eq!(
+                parser.formula_closing_parens.as_ref().unwrap(),
+                &expected,
+                "{text:?}, {control:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn perf_e02_contextual_groups_preserve_bounded_tail_classification() {
+    use FormulaOperandContext::*;
+    for (context, tail, bounded) in [
+        (AlgorithmRhs, ", x :=", true),
+        (AlgorithmRhs, ", x as", true),
+        (AlgorithmRhs, ", x ;", true),
+        (AlgorithmRhs, ", x , y :=", true),
+        (AlgorithmRhs, "as", true),
+        (AlgorithmRhs, ", x )", false),
+        (MatchPattern, "do", true),
+        (MatchPattern, "x", false),
+        (ComputationInput, ",", true),
+        (ComputationGroup, ",", false),
+        (ComputationInput, ";", true),
+    ] {
+        let mut parser = perf_e02_parser(&format!("( ( p ) ) {tail}"));
+        let parsed = parser.parse_parenthesized_formula_at(0, context);
+        assert_eq!(parsed.is_some(), bounded, "{context:?} {tail:?}");
+        assert!(
+            parser.diagnostics.is_empty(),
+            "{context:?} {tail:?}: {:?}",
+            parser.diagnostics
+        );
+        if let Some(parsed) = parsed {
+            assert_eq!(parsed.next_position, 5);
+            assert!(parsed.recovery_nodes.is_empty());
+            let ast = parser.events.finish(None, None);
+            assert_eq!(
+                count_nodes(&ast, |kind| matches!(
+                    kind,
+                    SurfaceNodeKind::ParenthesizedFormula
+                )),
+                2
+            );
+            assert_eq!(
+                count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::TermExpression)),
+                1
+            );
+        }
+    }
+}
