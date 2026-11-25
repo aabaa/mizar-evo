@@ -2916,6 +2916,32 @@ impl<'core> NativeUnaryCallerE1Inhabitation<'core> {
         Ok(true)
     }
 
+    /// Associates the unchanged caller ensures inhabitation identity only after adoption under current policy.
+    /// The whole raw slice grants no currentness, status or cache reuse authority.
+    pub fn obligation_identity_with_ensures(
+        &self,
+        source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        typed: &mizar_checker::typed_ast::TypedAst,
+        symbols: &mizar_resolve::env::SymbolEnv,
+        core: &mizar_core::core_ir::CoreIr,
+        request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+        policy: &VerifierPolicy,
+    ) -> Result<
+        Option<(
+            ProofObligationIdentity,
+            mizar_vc::dependency_slice::DependencySlice,
+        )>,
+        String,
+    > {
+        if !self
+            .adopt_original_request_with_ensures(source, typed, symbols, core, request, policy)?
+        {
+            return Ok(None);
+        }
+        self.association
+            .obligation_identity_with_ensures(source, typed, symbols, core, request)
+    }
+
     /// Authenticates and checks the whole request before consuming current policy.
     pub fn from_source(
         source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
