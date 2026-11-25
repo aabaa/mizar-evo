@@ -884,3 +884,136 @@ fn canonical_bytes_parse_preserves_positioned_read_errors() {
         StoreIoError::InvalidUtf8 { path, .. } if path == "../diagnostic-only"
     ));
 }
+
+#[test]
+fn hash_frames_match_independent_canonical_variant_and_byte_length_oracles() {
+    let controls: String = (0_u8..32).map(char::from).collect();
+    let variants = CanonicalJson::array([
+        CanonicalJson::null(),
+        CanonicalJson::bool(false),
+        CanonicalJson::bool(true),
+        CanonicalJson::integer(i64::MIN),
+        CanonicalJson::integer(i64::MAX),
+        CanonicalJson::string(format!("{controls}\"\\/雪é🦀")),
+        CanonicalJson::array([]),
+        CanonicalJson::object([] as [(&str, CanonicalJson); 0]).unwrap(),
+        CanonicalJson::array([CanonicalJson::integer(0)]),
+        CanonicalJson::object([
+            ("雪", CanonicalJson::integer(2)),
+            ("a", CanonicalJson::integer(1)),
+        ])
+        .unwrap(),
+    ]);
+    let mut cases = vec![(variants, concat!(
+        "[null,false,true,-9223372036854775808,9223372036854775807,\"",
+        "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f",
+        "\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f",
+        "\\\"\\\\/雪é🦀\",[],{},[0],{\"a\":1,\"雪\":2}]\n",
+    ).to_owned())];
+    for byte_length in [9, 10, 99, 100, 999, 1000] {
+        let text = "x".repeat(byte_length - 3);
+        cases.push((CanonicalJson::string(&text), format!("\"{text}\"\n")));
+    }
+    let domain =
+        CanonicalHashDomain::new(HashClass::Artifact, "store-test", SchemaVersion::new(1, 0));
+    let absent = [FieldPath::new(["a"]).unwrap()];
+    for (value, json) in cases {
+        let expected = format!(
+            concat!(
+                "frame:28:mizar-artifact/hash-frame/v1\n",
+                "construction:43:mizar-artifact/artifact-framed-hash-text/v1\n",
+                "class:8:artifact\nschema-family:10:store-test\nschema-version:3:1.0\n",
+                "canonical-json:{}:{}\n",
+            ),
+            json.len(),
+            json
+        );
+        assert_eq!(canonical_json_string(&value), json);
+        for excluded in [&[][..], &absent[..]] {
+            assert_eq!(domain.hash_input(&value, excluded), expected);
+            assert_eq!(
+                domain.hash(&value, excluded),
+                mizar_session::hash_text(&expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn hash_frames_match_independent_exclusion_oracles_without_mutating_input() {
+    let value = CanonicalJson::object([
+        (
+            "array",
+            CanonicalJson::array([
+                CanonicalJson::object([("drop", CanonicalJson::integer(1))]).unwrap()
+            ]),
+        ),
+        (
+            "local",
+            CanonicalJson::object([
+                ("drop", CanonicalJson::string("雪")),
+                ("keep", CanonicalJson::integer(2)),
+            ])
+            .unwrap(),
+        ),
+        ("scalar", CanonicalJson::integer(3)),
+    ])
+    .unwrap();
+    let original = value.clone();
+    let cases: &[(&[&[&str]], &str)] = &[
+        (
+            &[
+                &["array", "drop"],
+                &["scalar", "child"],
+                &["missing", "child"],
+            ],
+            "{\"array\":[{\"drop\":1}],\"local\":{\"drop\":\"雪\",\"keep\":2},\"scalar\":3}\n",
+        ),
+        (
+            &[&["local", "drop"]],
+            "{\"array\":[{\"drop\":1}],\"local\":{\"keep\":2},\"scalar\":3}\n",
+        ),
+        (
+            &[
+                &["local", "drop"],
+                &["local", "drop"],
+                &["local", "absent"],
+                &["missing"],
+            ],
+            "{\"array\":[{\"drop\":1}],\"local\":{\"keep\":2},\"scalar\":3}\n",
+        ),
+        (
+            &[&["local", "drop"], &["local"], &["local", "keep"]],
+            "{\"array\":[{\"drop\":1}],\"scalar\":3}\n",
+        ),
+        (
+            &[&["local", "drop"], &["local", "keep"]],
+            "{\"array\":[{\"drop\":1}],\"local\":{},\"scalar\":3}\n",
+        ),
+        (&[&["array"], &["local"], &["scalar"]], "{}\n"),
+    ];
+    let domain =
+        CanonicalHashDomain::new(HashClass::Artifact, "store-test", SchemaVersion::new(1, 0));
+    for (paths, json) in cases {
+        let excluded: Vec<_> = paths
+            .iter()
+            .map(|path| FieldPath::new(path.iter().copied()).unwrap())
+            .collect();
+        let expected = format!(
+            concat!(
+                "frame:28:mizar-artifact/hash-frame/v1\n",
+                "construction:43:mizar-artifact/artifact-framed-hash-text/v1\n",
+                "class:8:artifact\nschema-family:10:store-test\nschema-version:3:1.0\n",
+                "canonical-json:{}:{}\n",
+            ),
+            json.len(),
+            json
+        );
+        assert_eq!(domain.hash_input(&value, &excluded), expected);
+        assert_eq!(
+            domain.hash(&value, &excluded),
+            mizar_session::hash_text(&expected)
+        );
+        assert_eq!(value, original);
+    }
+}

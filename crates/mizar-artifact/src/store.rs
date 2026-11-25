@@ -831,8 +831,6 @@ impl CanonicalHashDomain {
 
     /// Returns the artifact-framed hash input text before it is hashed.
     pub fn hash_input(&self, value: &CanonicalJson, excluded_paths: &[FieldPath]) -> String {
-        let filtered = without_field_paths(value, excluded_paths);
-        let canonical_json = canonical_json_string(&filtered);
         let mut input = String::new();
         push_frame_part(&mut input, "frame", HASH_FRAME_VERSION);
         push_frame_part(&mut input, "construction", ARTIFACT_HASH_CONSTRUCTION);
@@ -843,7 +841,17 @@ impl CanonicalHashDomain {
             "schema-version",
             &self.schema_version.to_string(),
         );
-        push_frame_part(&mut input, "canonical-json", &canonical_json);
+        let paths = excluded_paths
+            .iter()
+            .map(FieldPath::segments)
+            .collect::<Vec<_>>();
+        input.push_str("canonical-json:");
+        let start = input.len();
+        write_canonical_json(value, &mut input, &paths);
+        input.push('\n');
+        let length = input.len() - start;
+        input.insert_str(start, &format!("{length}:"));
+        input.push('\n');
         input
     }
 
@@ -962,7 +970,7 @@ pub fn canonical_json_bytes(value: &CanonicalJson) -> Vec<u8> {
 /// Serializes a canonical JSON value as a UTF-8 string ending in one newline.
 pub fn canonical_json_string(value: &CanonicalJson) -> String {
     let mut output = String::new();
-    write_canonical_json(value, &mut output);
+    write_canonical_json(value, &mut output, &[]);
     output.push('\n');
     output
 }
@@ -1526,7 +1534,7 @@ fn location_for_text(text: &str, byte_offset: usize) -> ArtifactTextLocation {
     }
 }
 
-fn write_canonical_json(value: &CanonicalJson, output: &mut String) {
+fn write_canonical_json(value: &CanonicalJson, output: &mut String, excluded_paths: &[&[String]]) {
     match value {
         CanonicalJson::Null => output.push_str("null"),
         CanonicalJson::Bool(value) => output.push_str(if *value { "true" } else { "false" }),
@@ -1538,19 +1546,29 @@ fn write_canonical_json(value: &CanonicalJson, output: &mut String) {
                 if index > 0 {
                     output.push(',');
                 }
-                write_canonical_json(value, output);
+                write_canonical_json(value, output, &[]);
             }
             output.push(']');
         }
         CanonicalJson::Object(fields) => {
             output.push('{');
-            for (index, (key, value)) in fields.iter().enumerate() {
-                if index > 0 {
+            let mut first = true;
+            for (key, value) in fields {
+                let matching_paths = excluded_paths
+                    .iter()
+                    .filter_map(|path| path.split_first().filter(|(head, _)| *head == key))
+                    .map(|(_, tail)| tail)
+                    .collect::<Vec<_>>();
+                if matching_paths.iter().any(|path| path.is_empty()) {
+                    continue;
+                }
+                if !first {
                     output.push(',');
                 }
+                first = false;
                 write_json_string(key, output);
                 output.push(':');
-                write_canonical_json(value, output);
+                write_canonical_json(value, output, &matching_paths);
             }
             output.push('}');
         }
@@ -1581,43 +1599,6 @@ fn push_control_escape(character: char, output: &mut String) {
     output.push_str("\\u00");
     output.push(HEX[(code >> 4) & 0xf] as char);
     output.push(HEX[code & 0xf] as char);
-}
-
-fn without_field_paths(value: &CanonicalJson, excluded_paths: &[FieldPath]) -> CanonicalJson {
-    let path_slices = excluded_paths
-        .iter()
-        .map(FieldPath::segments)
-        .collect::<Vec<_>>();
-    without_field_path_slices(value, &path_slices)
-}
-
-fn without_field_path_slices(value: &CanonicalJson, excluded_paths: &[&[String]]) -> CanonicalJson {
-    let CanonicalJson::Object(fields) = value else {
-        return value.clone();
-    };
-
-    let mut filtered = BTreeMap::new();
-    for (key, value) in fields {
-        let matching_paths = excluded_paths
-            .iter()
-            .filter_map(|path| path.split_first().filter(|(head, _)| *head == key))
-            .map(|(_, tail)| tail)
-            .collect::<Vec<_>>();
-
-        if matching_paths.iter().any(|path| path.is_empty()) {
-            continue;
-        }
-
-        if matching_paths.is_empty() {
-            filtered.insert(key.clone(), value.clone());
-        } else {
-            filtered.insert(
-                key.clone(),
-                without_field_path_slices(value, &matching_paths),
-            );
-        }
-    }
-    CanonicalJson::Object(filtered)
 }
 
 fn push_frame_part(output: &mut String, label: &str, value: &str) {
