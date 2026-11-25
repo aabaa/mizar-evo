@@ -71,6 +71,23 @@ fn frontend_pipeline(c: &mut Criterion) {
     );
 
     group.finish();
+
+    // Every sample runs the complete frontend; edit cases above are full reruns too.
+    let mut geometric = c.benchmark_group("frontend_pipeline_geometric");
+    for items in [8, 32, 128] {
+        let source = large_miz_like_source(items, "alpha, beta");
+        let relative = format!("src/geometric_{items}.miz");
+        fixture.write(&relative, &source);
+        geometric.throughput(Throughput::Bytes(source.len() as u64));
+        geometric.bench_with_input(
+            BenchmarkId::new("full_pipeline", items),
+            &fixture.request(&relative),
+            |b, request| {
+                b.iter(|| run_frontend(black_box(&fixture), black_box(request.clone())).cache_keys);
+            },
+        );
+    }
+    geometric.finish();
 }
 
 fn run_frontend(

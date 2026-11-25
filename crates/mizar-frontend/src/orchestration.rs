@@ -36,6 +36,7 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const FRONTEND_OUTPUT_DISK_PREFIX: &[u8] = b"mizar-frontend-output-disk-v1";
 const FRONTEND_OUTPUT_OPEN_BUFFER_PREFIX: &[u8] = b"mizar-frontend-output-open-buffer-v1";
@@ -429,24 +430,44 @@ where
     }
 
     /// Runs the frontend pipeline for one source request.
+    /// `MIZAR_FRONTEND_PHASE_TIMINGS` enables per-call counts and elapsed nanoseconds on stderr.
+    /// These cover load, preprocess, environment, tokenize and parse calls only;
+    /// cache keys, parser-input construction and finalization are outside the intervals.
     pub fn run(
         &self,
         request: SourceUnitRequest,
         ids: &dyn SessionIdAllocator,
     ) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
-        let source_load_input = request.input.clone();
-        let source = self
-            .loader
-            .load_source_unit(request, ids)
-            .map_err(|source| FrontendError::SourceLoad {
-                diagnostic: Box::new(source_load_diagnostic(&source_load_input, &source)),
-                source: Box::new(source),
-            })?;
+        let mut report = |phase, elapsed: Duration| {
+            eprintln!(
+                "mizar_frontend_phase phase={phase} calls=1 elapsed_ns={}",
+                elapsed.as_nanos()
+            );
+        };
+        let observe = std::env::var_os("MIZAR_FRONTEND_PHASE_TIMINGS").is_some();
+        self.run_observed(request, ids, observe.then_some(&mut report))
+    }
 
-        self.run_loaded(source)
+    fn run_observed(
+        &self,
+        request: SourceUnitRequest,
+        ids: &dyn SessionIdAllocator,
+        mut observer: Option<&mut dyn FnMut(&'static str, Duration)>,
+    ) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
+        let source_load_input = request.input.clone();
+        let source = measure_phase(&mut observer, "source_load", || {
+            self.loader.load_source_unit(request, ids)
+        })
+        .map_err(|source| FrontendError::SourceLoad {
+            diagnostic: Box::new(source_load_diagnostic(&source_load_input, &source)),
+            source: Box::new(source),
+        })?;
+
+        self.run_loaded_observed(source, observer)
     }
 
     /// Runs the existing frontend pipeline on an already loaded source.
+    /// Supports the same optional phase observations as [`Self::run`], without source loading.
     /// Preserves its identity and maps without loading or allocating source ids.
     /// The caller is responsible for validating the source's snapshot binding.
     ///
@@ -454,19 +475,38 @@ where
     /// Recoverable diagnostics remain in the output even when no AST is produced.
     /// Source-loading failures are exclusive to [`Self::run`].
     pub fn run_loaded(&self, source: SourceUnit) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
+        let mut report = |phase, elapsed: Duration| {
+            eprintln!(
+                "mizar_frontend_phase phase={phase} calls=1 elapsed_ns={}",
+                elapsed.as_nanos()
+            );
+        };
+        let observe = std::env::var_os("MIZAR_FRONTEND_PHASE_TIMINGS").is_some();
+        self.run_loaded_observed(source, observe.then_some(&mut report))
+    }
+
+    fn run_loaded_observed(
+        &self,
+        source: SourceUnit,
+        mut observer: Option<&mut dyn FnMut(&'static str, Duration)>,
+    ) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
         let mut bridge = SpanBridge::new();
         register_source_unit(&mut bridge, &source)
             .map_err(|source| FrontendError::SpanBridge { source })?;
-        let preprocessed = crate::preprocess::preprocess(&source, &mut bridge)
-            .map_err(|source| FrontendError::SpanBridge { source })?;
-        let lexical_environment = build_active_lexical_environment(
-            &LexicalEnvironmentRequest {
-                source_id: source.source_id,
-                import_stubs: &preprocessed.import_stubs,
-                edition: source.edition.clone(),
-            },
-            &self.provider,
-        )
+        let preprocessed = measure_phase(&mut observer, "preprocess", || {
+            crate::preprocess::preprocess(&source, &mut bridge)
+        })
+        .map_err(|source| FrontendError::SpanBridge { source })?;
+        let lexical_environment = measure_phase(&mut observer, "lexical_environment", || {
+            build_active_lexical_environment(
+                &LexicalEnvironmentRequest {
+                    source_id: source.source_id,
+                    import_stubs: &preprocessed.import_stubs,
+                    edition: source.edition.clone(),
+                },
+                &self.provider,
+            )
+        })
         .map_err(|source| FrontendError::LexicalEnvironment { source })?;
 
         let parser_input_policy = ParserInputs::from_active_environment(
@@ -476,15 +516,17 @@ where
         let parser_lexing_plan = parser_input_policy
             .string_required_positions
             .parser_lexing_plan(preprocessed.lexical_text.as_str());
-        let tokens = tokenize(
-            TokenizeRequest::with_plan(
-                &preprocessed,
-                &lexical_environment.environment,
-                parser_lexing_plan,
+        let tokens = measure_phase(&mut observer, "tokenize", || {
+            tokenize(
+                TokenizeRequest::with_plan(
+                    &preprocessed,
+                    &lexical_environment.environment,
+                    parser_lexing_plan,
+                )
+                .with_current_module(ModuleId::new(source.module_path.as_str())),
+                &bridge,
             )
-            .with_current_module(ModuleId::new(source.module_path.as_str())),
-            &bridge,
-        )
+        })
         .map_err(|source| FrontendError::SpanBridge { source })?;
         let token_cache_key = TokenStreamCacheKey::new(
             &preprocessed,
@@ -502,7 +544,9 @@ where
         .map_err(|source| FrontendError::SpanBridge { source })?;
         let parser_cache_key_version = self.parser.cache_key_version();
         let parser_inputs_for_cache = parser_inputs.clone();
-        let parser_output = self.parser.parse(ParseRequest::new(&tokens, parser_inputs));
+        let parser_output = measure_phase(&mut observer, "parse", || {
+            self.parser.parse(ParseRequest::new(&tokens, parser_inputs))
+        });
         let ast_cache_key = parser_output.ast.as_ref().map(|_| {
             SurfaceAstCacheKey::new(
                 token_stream_hash,
@@ -536,6 +580,20 @@ where
             cache_keys,
         })
     }
+}
+
+fn measure_phase<T>(
+    observer: &mut Option<&mut dyn FnMut(&'static str, Duration)>,
+    phase: &'static str,
+    run: impl FnOnce() -> T,
+) -> T {
+    let Some(observer) = observer.as_deref_mut() else {
+        return run();
+    };
+    let started = Instant::now();
+    let output = run();
+    observer(phase, started.elapsed());
+    output
 }
 
 /// Immutable, portable evidence from one fresh real-parser invocation.
@@ -2350,6 +2408,49 @@ mod tests {
             "stub parser seam should not emit parser diagnostics"
         );
         assert!(output.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn phase_observation_preserves_canonical_bytes_and_counts_actual_calls() {
+        let fixture = PackageFixture::new();
+        fixture.write("src/phase_counts.miz", "definition\nend;\n");
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let request = fixture.request("src/phase_counts.miz");
+        let baseline = frontend
+            .run_observed(request.clone(), &InMemorySessionIdAllocator::new(), None)
+            .unwrap();
+        let baseline_bytes = baseline.canonical_disk_bytes().unwrap();
+        let mut phases = Vec::new();
+        let measured = frontend
+            .run_observed(
+                request,
+                &InMemorySessionIdAllocator::new(),
+                Some(&mut |phase, _| phases.push(phase)),
+            )
+            .unwrap();
+        assert_eq!(measured.canonical_disk_bytes().unwrap(), baseline_bytes);
+        assert_eq!(
+            phases,
+            [
+                "source_load",
+                "preprocess",
+                "lexical_environment",
+                "tokenize",
+                "parse"
+            ]
+        );
+        phases.clear();
+        let measured_loaded = frontend
+            .run_loaded_observed(baseline.source, Some(&mut |phase, _| phases.push(phase)))
+            .unwrap();
+        assert_eq!(
+            measured_loaded.canonical_disk_bytes().unwrap(),
+            baseline_bytes
+        );
+        assert_eq!(
+            phases,
+            ["preprocess", "lexical_environment", "tokenize", "parse"]
+        );
     }
 
     #[test]
