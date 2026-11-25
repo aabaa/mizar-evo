@@ -57,9 +57,19 @@ pub fn disambiguate_with_local_declarations(
     parser_context: &ParserLexContext,
     scope_view: &dyn ScopeLexView,
 ) -> TokenStream;
+
+pub fn disambiguate_with_contexts(
+    raw: &RawTokenStream,
+    lexical_env: &ActiveLexicalEnvironment,
+    local_declarations: &LocalLexicalDeclarations,
+    context_at: impl Fn(SourcePos) -> ParserLexContext,
+    scope_view: &dyn ScopeLexView,
+) -> TokenStream;
 ```
 
 ## Candidate Selection
+
+batch の文脈 callback は layout を含む各 raw token の絶対開始位置で一度呼ばれます。各 raw token の直前 token 履歴は独立し、単一 token 呼出しの連結と一致します。uniform API は既存の stream 履歴を保ちます。
 
 現在の `disambiguate` は生トークンを順に処理し、最終トークンと回復可能(recoverable)な診断(diagnostic)を持つ `TokenStream` を返します。`disambiguate_with_local_declarations` は同じアルゴリズムを、ソース位置対応の現在モジュール宣言レイヤーとともに使います。`disambiguate` は、ローカル宣言イベントを持たない import-seeded environment 向けの互換 entry point です。
 

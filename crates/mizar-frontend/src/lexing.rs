@@ -19,8 +19,8 @@ use mizar_lexer::{
     RawToken, RawTokenStream, RecoverableRawTokenStream,
     RejectedTokenCandidate as LexerRejectedTokenCandidate, ScopeSkeleton, ScopeSkeletonDiagnostic,
     SourceSpan as LexerSourceSpan, Token as LexerToken, TokenStream as LexerTokenStream,
-    build_scope_skeleton, collect_local_lexical_declarations, disambiguate_with_local_declarations,
-    scan_raw_recoverable,
+    build_scope_skeleton, collect_local_lexical_declarations, disambiguate_with_contexts,
+    disambiguate_with_local_declarations, scan_raw_recoverable,
 };
 use mizar_session::{MappedSourceRange, SourceAnchor, SourceId, SourceRange};
 use serde_json::{Value, json};
@@ -1112,23 +1112,13 @@ fn disambiguate_with_plan(
         );
     }
 
-    let mut tokens = Vec::new();
-    let mut diagnostics = Vec::new();
-    for raw_token in raw.tokens() {
-        let context = parser_lexing_plan.context_at(raw_token.span.start);
-        let stream = disambiguate_with_local_declarations(
-            &RawTokenStream::new(vec![raw_token.clone()]),
-            environment,
-            local_declarations,
-            &context,
-            scope_view,
-        );
-        let (mut stream_tokens, mut stream_diagnostics) = stream.into_parts();
-        tokens.append(&mut stream_tokens);
-        diagnostics.append(&mut stream_diagnostics);
-    }
-
-    LexerTokenStream::new(tokens, diagnostics)
+    disambiguate_with_contexts(
+        raw,
+        environment,
+        local_declarations,
+        |position| parser_lexing_plan.context_at(position),
+        scope_view,
+    )
 }
 
 fn fallback_current_module(source_id: SourceId) -> ModuleId {

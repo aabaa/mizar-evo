@@ -1,9 +1,10 @@
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use mizar_lexer::{
     ExportRank, ExportedSymbolShape, LexicalSummaryFingerprint, ModuleId, ModuleLexicalSummary,
-    ParserLexContext, ResolvedImport, SourceLineIndex, SymbolId, UserSymbolArity, UserSymbolKind,
-    build_lexical_environment, build_scope_skeleton, disambiguate, preprocess_source_for_lexing,
-    scan_raw,
+    ParserLexContext, ResolvedImport, SourceLineIndex, SymbolId, TokenKind, UserSymbolArity,
+    UserSymbolKind, build_lexical_environment, build_scope_skeleton,
+    collect_local_lexical_declarations, disambiguate, disambiguate_with_local_declarations,
+    preprocess_source_for_lexing, scan_raw,
 };
 use std::hint::black_box;
 
@@ -66,6 +67,61 @@ fn active_user_symbol_lexicon(c: &mut Criterion) {
         },
     );
 
+    group.finish();
+}
+
+fn local_declaration_scaling(c: &mut Criterion) {
+    let environment = build_lexical_environment(&[], &[]).expect("empty environment should build");
+    let context = ParserLexContext::general();
+    let mut group = c.benchmark_group("perf_e01_local_lexer");
+    for size in [8, 32, 128] {
+        let mut source = String::new();
+        for index in 0..size {
+            source.push_str(&format!(
+                "func F{index}: local{index}(X) -> set equals X;\n"
+            ));
+        }
+        for index in 0..size {
+            source.push_str(&format!("local{index}(X);\n"));
+        }
+        let raw = scan_raw(&source).expect("local benchmark should raw-scan");
+        let locals = collect_local_lexical_declarations(&raw, ModuleId::new("bench.locals"));
+        assert_eq!(locals.user_symbols.len(), size);
+        let scopes = build_scope_skeleton(&raw);
+        assert!(scopes.diagnostics.is_empty());
+        let stream =
+            disambiguate_with_local_declarations(&raw, &environment, &locals, &context, &scopes);
+        assert!(
+            stream.diagnostics().is_empty(),
+            "{:?}",
+            stream.diagnostics()
+        );
+        assert_eq!(
+            stream
+                .tokens()
+                .iter()
+                .filter(|token| token.kind == TokenKind::UserSymbol)
+                .count(),
+            size
+        );
+        group.throughput(Throughput::Bytes(source.len() as u64));
+        group.bench_function(BenchmarkId::new("collect", size), |b| {
+            b.iter(|| {
+                collect_local_lexical_declarations(black_box(&raw), ModuleId::new("bench.locals"))
+            });
+        });
+        group.bench_function(BenchmarkId::new("disambiguate", size), |b| {
+            b.iter(|| {
+                disambiguate_with_local_declarations(
+                    black_box(&raw),
+                    black_box(&environment),
+                    black_box(&locals),
+                    black_box(&context),
+                    black_box(&scopes),
+                )
+            });
+        });
+    }
     group.finish();
 }
 
@@ -196,6 +252,7 @@ criterion_group!(
     benches,
     lexer_pipeline,
     active_user_symbol_lexicon,
-    perf_a06_components
+    perf_a06_components,
+    local_declaration_scaling
 );
 criterion_main!(benches);

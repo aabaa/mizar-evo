@@ -1044,3 +1044,171 @@ fn disambiguator_unsupported_raw_token_payload_identifies_raw_token() {
         }
     );
 }
+
+#[test]
+fn batch_disambiguation_matches_single_raw_token_calls_with_context_changes() {
+    let env = build_lexical_environment(
+        &[resolved_import("std.ops")],
+        &[summary(
+            "std.ops",
+            101,
+            &[
+                exported("+", "std.ops#plus", "std.ops", 0),
+                exported("+*+", "std.ops#plus_star_plus", "std.ops", 1),
+                exported_with_metadata(
+                    "R-module",
+                    "std.ops#module",
+                    "std.ops",
+                    2,
+                    UserSymbolKind::Mode,
+                    UserSymbolArity::exact(0),
+                ),
+            ],
+        )],
+    )
+    .expect("environment should build");
+    for source in [
+        " \tx+*+y A.B \"λ🙂\" : @latex \r",
+        concat!(
+            "R-module; definition let n,X be set; ",
+            "mode Label: R-module is set; ",
+            "attr Attr: X is n-C-star-algebra means X = X; end; ",
+            "R-module; C-star-algebra; R-module;"
+        ),
+    ] {
+        let recovered = scan_raw_recoverable(source);
+        let mut raw = crate::RawTokenStream::new(recovered.tokens);
+        // Frontend string protection supplies one raw token even for Unicode text.
+        if let Some(start) = source.find('"') {
+            let literal = "\"λ🙂\"";
+            let end = start + literal.len();
+            let index = raw.tokens.partition_point(|token| token.span.start < start);
+            raw.tokens
+                .retain(|token| token.span.end <= start || token.span.start >= end);
+            raw.tokens.insert(
+                index,
+                RawToken::new(
+                    RawTokenKind::LexemeRun,
+                    literal,
+                    SourceSpan::new(start, end),
+                ),
+            );
+        }
+        let locals = collect_local_lexical_declarations(&raw, module_id("current"));
+        let skeleton = build_scope_skeleton(&raw);
+        let rejected_mode = source.rfind("R-module");
+        let context_at = |position| {
+            let suffix = &source[position..];
+            if suffix.starts_with("A.B") {
+                ParserLexContext::namespace_path()
+            } else if suffix.starts_with('"') {
+                ParserLexContext::string_required()
+            } else if suffix.starts_with(':') {
+                ParserLexContext::identifier_required()
+            } else if suffix.starts_with("@latex") {
+                ParserLexContext::recovery()
+            } else if Some(position) == rejected_mode {
+                ParserLexContext::general()
+                    .with_user_symbol_kinds(UserSymbolKindSet::only(UserSymbolKind::Predicate))
+            } else {
+                ParserLexContext::general()
+            }
+        };
+        let starts = std::cell::RefCell::new(Vec::new());
+        let batch = crate::disambiguate_with_contexts(
+            &raw,
+            &env,
+            &locals,
+            |position| {
+                starts.borrow_mut().push(position);
+                context_at(position)
+            },
+            &skeleton,
+        );
+        let mut expected = crate::TokenStream::new(Vec::new(), Vec::new());
+        for raw_token in raw.tokens() {
+            let one = crate::RawTokenStream::new(vec![raw_token.clone()]);
+            let stream = disambiguate_with_local_declarations(
+                &one,
+                &env,
+                &locals,
+                &context_at(raw_token.span.start),
+                &skeleton,
+            );
+            expected.tokens.extend(stream.tokens);
+            expected.diagnostics.extend(stream.diagnostics);
+        }
+        assert_eq!(batch, expected, "{source:?}");
+        assert_eq!(
+            starts.into_inner(),
+            raw.tokens()
+                .iter()
+                .map(|token| token.span.start)
+                .collect::<Vec<_>>()
+        );
+        assert_final_token_spans_point_to_lexemes(source, batch.tokens());
+        assert!(!batch.diagnostics.is_empty());
+        if locals.user_symbols.is_empty() {
+            assert!(!recovered.diagnostics.is_empty());
+            assert!(batch.tokens.iter().any(|token| token.lexeme == "+*+"));
+            assert!(
+                batch
+                    .tokens
+                    .iter()
+                    .any(|token| token.kind == TokenKind::StringLiteral)
+            );
+            assert!(
+                batch.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == LexDiagnosticCode::UnsupportedRawToken
+                })
+            );
+        } else {
+            assert_eq!(locals.user_symbols.len(), 2);
+            for name in ["R-module", "C-star-algebra"] {
+                assert!(
+                    batch.tokens.iter().any(|token| {
+                        token.kind == TokenKind::UserSymbol && token.lexeme == name
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn batch_disambiguation_resets_attribute_prefix_history_between_raw_tokens() {
+    let source = "definition let X be set; attr Attr: X is X-C-star-algebra means X = X; end;";
+    let original = scan_raw(source).expect("source should raw scan");
+    let locals = collect_local_lexical_declarations(&original, module_id("current"));
+    assert_eq!(locals.user_symbols.len(), 1);
+    assert_eq!(locals.user_symbols[0].spelling, "C-star-algebra");
+    let skeleton = build_scope_skeleton(&original);
+    let start = source.find("X-C-star-algebra").unwrap();
+    let raw = crate::RawTokenStream::new(vec![
+        RawToken::new(
+            RawTokenKind::LexemeRun,
+            "X",
+            SourceSpan::new(start, start + 1),
+        ),
+        RawToken::new(
+            RawTokenKind::LexemeRun,
+            "-C-star-algebra",
+            SourceSpan::new(start + 1, start + "X-C-star-algebra".len()),
+        ),
+    ]);
+    let env = build_lexical_environment(&[], &[]).expect("environment should build");
+    let context = ParserLexContext::general();
+    let batch = crate::disambiguate_with_contexts(&raw, &env, &locals, |_| context, &skeleton);
+    let mut expected = crate::TokenStream::new(Vec::new(), Vec::new());
+    for raw_token in raw.tokens() {
+        let one = crate::RawTokenStream::new(vec![raw_token.clone()]);
+        let stream = disambiguate_with_local_declarations(&one, &env, &locals, &context, &skeleton);
+        expected.tokens.extend(stream.tokens);
+        expected.diagnostics.extend(stream.diagnostics);
+    }
+    assert_eq!(batch, expected);
+    assert!(!batch.diagnostics.is_empty());
+    let uniform = disambiguate_with_local_declarations(&raw, &env, &locals, &context, &skeleton);
+    assert_ne!(batch, uniform);
+    assert!(uniform.diagnostics.is_empty());
+}

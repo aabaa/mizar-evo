@@ -1,13 +1,13 @@
 use crate::lexical_environment::{
-    ActiveLexicalEnvironment, LocalLexicalDeclarations, UserSymbolCandidate, UserSymbolKind,
-    UserSymbolKindSet,
+    ActiveLexicalEnvironment, LocalLexicalDeclarations, LocalSpellingIndex, UserSymbolCandidate,
+    UserSymbolKind, UserSymbolKindSet,
 };
 use crate::raw_lexer::{
     LexError, RawToken, RawTokenKind, RawTokenStream, is_constructor_name_spelling, is_identifier,
     is_identifier_continue, is_identifier_start, scan_raw,
 };
 use crate::scope_skeleton::ScopeLexView;
-use crate::source::{SourceRange, SourceSpan};
+use crate::source::{SourcePos, SourceRange, SourceSpan};
 use crate::tables::{is_reserved_symbol, is_reserved_word, longest_reserved_symbol_prefix};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,6 +265,25 @@ pub fn disambiguate_with_local_declarations(
     )
     .run()
 }
+/// Disambiguates each raw token with its own context and independent token history.
+/// The callback is called once at every raw token start, including layout.
+pub fn disambiguate_with_contexts(
+    raw: &RawTokenStream,
+    lexical_env: &ActiveLexicalEnvironment,
+    local_declarations: &LocalLexicalDeclarations,
+    context_at: impl Fn(SourcePos) -> ParserLexContext,
+    scope_view: &dyn ScopeLexView,
+) -> TokenStream {
+    Disambiguator::new(
+        raw,
+        lexical_env,
+        local_declarations,
+        ParserLexContext::general(),
+        scope_view,
+    )
+    .run_with_contexts(Some(context_at))
+}
+
 impl ParserLexContext {
     pub fn general() -> Self {
         Self {
@@ -398,10 +417,11 @@ fn classify_lexeme_run_shell(raw_token: &RawToken) -> Token {
 struct Disambiguator<'a> {
     raw: &'a RawTokenStream,
     lexical_env: &'a ActiveLexicalEnvironment,
-    local_declarations: &'a LocalLexicalDeclarations,
+    local_index: LocalSpellingIndex<'a>,
     parser_context: ParserLexContext,
     scope_view: &'a dyn ScopeLexView,
     tokens: Vec<Token>,
+    history_start: usize,
     diagnostics: Vec<LexDiagnostic>,
 }
 
@@ -423,16 +443,28 @@ impl<'a> Disambiguator<'a> {
         Self {
             raw,
             lexical_env,
-            local_declarations,
+            local_index: LocalSpellingIndex::new(local_declarations),
             parser_context,
             scope_view,
             tokens: Vec::new(),
+            history_start: 0,
             diagnostics: Vec::new(),
         }
     }
 
-    fn run(mut self) -> TokenStream {
+    fn run(self) -> TokenStream {
+        self.run_with_contexts(None::<fn(SourcePos) -> ParserLexContext>)
+    }
+
+    fn run_with_contexts(
+        mut self,
+        context_at: Option<impl Fn(SourcePos) -> ParserLexContext>,
+    ) -> TokenStream {
         for raw_token in &self.raw.tokens {
+            if let Some(context_at) = &context_at {
+                self.parser_context = context_at(raw_token.span.start);
+                self.history_start = self.tokens.len();
+            }
             match raw_token.kind {
                 RawTokenKind::Layout => {}
                 RawTokenKind::NumeralLike => self.disambiguate_numeral_like(raw_token),
@@ -860,15 +892,12 @@ impl<'a> Disambiguator<'a> {
         cursor: usize,
     ) -> Vec<UserSymbolCandidate> {
         let position = raw_token.span.start + cursor;
-        let active = self.lexical_env.longest_user_symbol_at_position(
-            &raw_token.lexeme,
-            cursor,
-            position,
-            self.local_declarations,
-        );
+        let active =
+            self.local_index
+                .longest_at(self.lexical_env, &raw_token.lexeme, cursor, position);
         let declaration_site = self
-            .local_declarations
-            .declared_user_symbols_starting_at(&raw_token.lexeme, cursor, position)
+            .local_index
+            .declared_at(&raw_token.lexeme, cursor, position)
             .into_iter()
             .filter(|candidate| {
                 let admitted_kind = match candidate.kind {
@@ -892,8 +921,8 @@ impl<'a> Disambiguator<'a> {
         cursor: usize,
     ) -> Vec<UserSymbolCandidate> {
         let position = raw_token.span.start + cursor;
-        self.local_declarations
-            .declared_user_symbols_starting_at(&raw_token.lexeme, cursor, position)
+        self.local_index
+            .declared_at(&raw_token.lexeme, cursor, position)
             .into_iter()
             .filter(|candidate| candidate.kind == UserSymbolKind::Attribute)
             .collect()
@@ -922,7 +951,7 @@ impl<'a> Disambiguator<'a> {
             return None;
         }
         let position = raw_token.span.start + cursor;
-        let previous = self.tokens.last()?;
+        let previous = self.tokens[self.history_start..].last()?;
         let previous_is_parameter = previous.span.end == position
             && (matches!(previous.kind, TokenKind::Identifier | TokenKind::Numeral)
                 || (previous.kind == TokenKind::ReservedSymbol && previous.lexeme == ")"));
@@ -969,11 +998,13 @@ impl<'a> Disambiguator<'a> {
     }
 
     fn previous_token_is_parameter_prefix_hyphen(&self, position: usize) -> bool {
-        self.tokens.last().is_some_and(|token| {
-            token.span.end == position
-                && token.kind == TokenKind::ReservedSymbol
-                && token.lexeme == "-"
-        })
+        self.tokens[self.history_start..]
+            .last()
+            .is_some_and(|token| {
+                token.span.end == position
+                    && token.kind == TokenKind::ReservedSymbol
+                    && token.lexeme == "-"
+            })
     }
 
     fn push_token(&mut self, kind: TokenKind, lexeme: &str, span: SourceRange) {

@@ -57,9 +57,19 @@ pub fn disambiguate_with_local_declarations(
     parser_context: &ParserLexContext,
     scope_view: &dyn ScopeLexView,
 ) -> TokenStream;
+
+pub fn disambiguate_with_contexts(
+    raw: &RawTokenStream,
+    lexical_env: &ActiveLexicalEnvironment,
+    local_declarations: &LocalLexicalDeclarations,
+    context_at: impl Fn(SourcePos) -> ParserLexContext,
+    scope_view: &dyn ScopeLexView,
+) -> TokenStream;
 ```
 
 ## Candidate Selection
+
+The batch context callback runs once at each raw token’s absolute start, including layout. Each raw token retains an independent prior-token history, matching concatenated single-token calls; uniform APIs preserve their existing stream history.
 
 The implemented `disambiguate` algorithm processes raw tokens in order and emits a `TokenStream` containing final tokens plus recoverable diagnostics. `disambiguate_with_local_declarations` uses the same algorithm with a source-position-aware current-module declaration layer; `disambiguate` is the compatibility entry point for import-seeded environments without local declaration events.
 

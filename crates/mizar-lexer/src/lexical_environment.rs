@@ -720,6 +720,113 @@ impl ActiveLexicalEnvironment {
         }
     }
 }
+pub(crate) struct LocalSpellingIndex<'a> {
+    nodes: Vec<LocalSpellingNode<'a>>,
+}
+
+#[derive(Default)]
+struct LocalSpellingNode<'a> {
+    children: BTreeMap<u8, usize>,
+    declarations: Vec<&'a LocalUserSymbolDeclaration>,
+}
+
+impl<'a> LocalSpellingIndex<'a> {
+    pub(crate) fn new(local: &'a LocalLexicalDeclarations) -> Self {
+        let mut nodes = Vec::new();
+        if local.user_symbols.is_empty() {
+            return Self { nodes };
+        }
+        nodes.push(LocalSpellingNode::default());
+        for declaration in &local.user_symbols {
+            let mut node = 0;
+            for byte in declaration.spelling.bytes() {
+                node = if let Some(&child) = nodes[node].children.get(&byte) {
+                    child
+                } else {
+                    let child = nodes.len();
+                    nodes.push(LocalSpellingNode::default());
+                    nodes[node].children.insert(byte, child);
+                    child
+                };
+            }
+            nodes[node].declarations.push(declaration);
+        }
+        Self { nodes }
+    }
+
+    fn matching_candidates(
+        &self,
+        input: &str,
+        start: usize,
+        visible: impl Fn(&LocalUserSymbolDeclaration) -> bool,
+    ) -> Vec<UserSymbolCandidate> {
+        let Some(mut node) = self.nodes.first() else {
+            return Vec::new();
+        };
+        let Some(rest) = input.get(start..) else {
+            return Vec::new();
+        };
+        let mut longest = &node.declarations;
+        for byte in rest.bytes() {
+            let Some(child) = node.children.get(&byte) else {
+                break;
+            };
+            node = &self.nodes[*child];
+            if node
+                .declarations
+                .iter()
+                .any(|declaration| visible(declaration))
+            {
+                longest = &node.declarations;
+            }
+        }
+        let mut candidates = longest
+            .iter()
+            .filter(|declaration| visible(declaration))
+            .map(|declaration| declaration.candidate())
+            .collect::<Vec<_>>();
+        sort_user_symbol_candidates(&mut candidates);
+        candidates
+    }
+
+    pub(crate) fn longest_at(
+        &self,
+        environment: &ActiveLexicalEnvironment,
+        input: &str,
+        start: usize,
+        position: SourcePos,
+    ) -> Vec<UserSymbolCandidate> {
+        let mut imported = environment.longest_user_symbol_at(input, start);
+        let local = self.matching_candidates(input, start, |declaration| {
+            declaration.activation_start <= position
+        });
+        match (imported.first(), local.first()) {
+            (_, None) => imported,
+            (None, _) => local,
+            (Some(left), Some(right)) => match left.spelling.len().cmp(&right.spelling.len()) {
+                std::cmp::Ordering::Greater => imported,
+                std::cmp::Ordering::Less => local,
+                std::cmp::Ordering::Equal => {
+                    imported.extend(local);
+                    sort_user_symbol_candidates(&mut imported);
+                    imported
+                }
+            },
+        }
+    }
+
+    pub(crate) fn declared_at(
+        &self,
+        input: &str,
+        start: usize,
+        position: SourcePos,
+    ) -> Vec<UserSymbolCandidate> {
+        self.matching_candidates(input, start, |declaration| {
+            declaration.declared_at.start == position
+        })
+    }
+}
+
 impl LocalLexicalDeclarations {
     pub fn empty() -> Self {
         Self::default()
@@ -779,6 +886,7 @@ impl LocalLexicalDeclarations {
         candidates
     }
 
+    #[cfg(test)]
     pub(crate) fn declared_user_symbols_starting_at(
         &self,
         input: &str,
@@ -1244,8 +1352,8 @@ fn is_local_lexical_entry_spelling(kind: UserSymbolKind, spelling: &str) -> bool
     }
 }
 
-struct LocalDeclarationCollector {
-    pieces: Vec<DeclarationPiece>,
+struct LocalDeclarationCollector<'a> {
+    pieces: Vec<DeclarationPiece<'a>>,
     alias_definition_ranges: Option<Vec<SourceSpan>>,
     current_module: ModuleId,
     next_rank: u32,
@@ -1254,8 +1362,8 @@ struct LocalDeclarationCollector {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct DeclarationPiece {
-    text: String,
+struct DeclarationPiece<'a> {
+    text: &'a str,
     span: SourceSpan,
     kind: DeclarationPieceKind,
 }
@@ -1268,12 +1376,12 @@ enum DeclarationPieceKind {
     Symbol,
 }
 
-impl LocalDeclarationCollector {
-    fn new(raw: &RawTokenStream, current_module: ModuleId) -> Self {
+impl<'a> LocalDeclarationCollector<'a> {
+    fn new(raw: &'a RawTokenStream, current_module: ModuleId) -> Self {
         let pieces = declaration_pieces(raw);
         let alias_definition_ranges = pieces
             .iter()
-            .any(|piece| matches!(piece.text.as_str(), "synonym" | "antonym"))
+            .any(|piece| matches!(piece.text, "synonym" | "antonym"))
             .then(|| {
                 build_scope_skeleton(raw)
                     .blocks
@@ -1297,7 +1405,7 @@ impl LocalDeclarationCollector {
             if self.is_redefinition(index) {
                 continue;
             }
-            match self.pieces[index].text.as_str() {
+            match self.pieces[index].text {
                 "pred" => self.collect_pattern_declaration(
                     index,
                     UserSymbolKind::Predicate,
@@ -1578,7 +1686,7 @@ impl LocalDeclarationCollector {
 
     fn matching_alias_kinds(
         &self,
-        original: &[DeclarationPiece],
+        original: &[DeclarationPiece<'_>],
         parameter_names: &BTreeSet<String>,
         keyword_index: usize,
     ) -> BTreeSet<UserSymbolKind> {
@@ -1613,9 +1721,7 @@ impl LocalDeclarationCollector {
         let operator_spelling = self.pieces[keyword_index + 1..completion.piece_index]
             .iter()
             .find(|piece| piece.kind == DeclarationPieceKind::StringLiteral)
-            .and_then(|piece| {
-                unquote_string_literal(&piece.text).map(|spelling| (piece, spelling))
-            });
+            .and_then(|piece| unquote_string_literal(piece.text).map(|spelling| (piece, spelling)));
         let Some((piece, spelling)) = operator_spelling else {
             return;
         };
@@ -1634,7 +1740,7 @@ impl LocalDeclarationCollector {
         keyword_index: usize,
         item_end: usize,
     ) -> Option<ExportedOperatorMetadata> {
-        let keyword = self.pieces[keyword_index].text.as_str();
+        let keyword = self.pieces[keyword_index].text;
         let precedence = self.pieces[keyword_index + 1..item_end]
             .iter()
             .rev()
@@ -1645,7 +1751,7 @@ impl LocalDeclarationCollector {
             "postfix_operator" => ExportedOperatorFixity::Postfix,
             "infix_operator" => {
                 let associativity = self.pieces[keyword_index + 1..item_end].iter().find_map(
-                    |piece| match piece.text.as_str() {
+                    |piece| match piece.text {
                         "left" => Some(ExportedOperatorAssociativity::Left),
                         "right" => Some(ExportedOperatorAssociativity::Right),
                         "none" => Some(ExportedOperatorAssociativity::NonAssociative),
@@ -1669,7 +1775,7 @@ impl LocalDeclarationCollector {
     ) {
         let piece = &self.pieces[piece_index];
         self.push_user_symbol_shape_with_operator(
-            piece.text.clone(),
+            piece.text.to_owned(),
             piece.span,
             kind,
             arity,
@@ -1811,7 +1917,7 @@ impl LocalDeclarationCollector {
         while self
             .pieces
             .get(completion.piece_index + 1)
-            .is_some_and(|piece| is_declaration_trailing_keyword(&piece.text))
+            .is_some_and(|piece| is_declaration_trailing_keyword(piece.text))
         {
             let trail_start = completion.piece_index + 1;
             let next_semicolon = if self
@@ -1884,7 +1990,7 @@ impl LocalDeclarationCollector {
             if piece.kind != DeclarationPieceKind::Word {
                 continue;
             }
-            if is_trailing_proof_block_opener(&piece.text) {
+            if is_trailing_proof_block_opener(piece.text) {
                 depth += 1;
                 continue;
             }
@@ -1935,7 +2041,7 @@ struct MultiPieceSelection {
 }
 
 fn select_notation_spelling_with_parameters(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<SpellingSelection> {
     if let Some(selection) = select_parenthesized_notation_spelling(pieces, parameter_names) {
@@ -1945,18 +2051,18 @@ fn select_notation_spelling_with_parameters(
     pieces
         .iter()
         .position(|piece| {
-            piece.kind == DeclarationPieceKind::Symbol && !is_declaration_delimiter(&piece.text)
+            piece.kind == DeclarationPieceKind::Symbol && !is_declaration_delimiter(piece.text)
         })
         .or_else(|| select_word_notation_spelling(pieces, parameter_names))
         .map(|relative_index| SpellingSelection { relative_index })
 }
 
 fn select_parenthesized_notation_spelling(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<SpellingSelection> {
     (pieces.first().is_some_and(|piece| {
-        piece.kind == DeclarationPieceKind::Word && !parameter_names.contains(piece.text.as_str())
+        piece.kind == DeclarationPieceKind::Word && !parameter_names.contains(piece.text)
     }) && pieces
         .get(1)
         .is_some_and(|piece| piece.kind == DeclarationPieceKind::Symbol && piece.text == "("))
@@ -1964,7 +2070,7 @@ fn select_parenthesized_notation_spelling(
 }
 
 fn select_word_notation_spelling(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<usize> {
     let word_indexes = pieces
@@ -1972,8 +2078,8 @@ fn select_word_notation_spelling(
         .enumerate()
         .filter(|(_, piece)| {
             piece.kind == DeclarationPieceKind::Word
-                && !is_reserved_word(&piece.text)
-                && !parameter_names.contains(piece.text.as_str())
+                && !is_reserved_word(piece.text)
+                && !parameter_names.contains(piece.text)
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
@@ -1996,7 +2102,7 @@ fn select_word_notation_spelling(
 }
 
 fn select_alias_notation_spelling(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Vec<MultiPieceSelection> {
     if let Some(selection) =
@@ -2017,7 +2123,7 @@ fn select_alias_notation_spelling(
                 MultiPieceSelection {
                     relative_start: selection.relative_index,
                     relative_end: selection.relative_index + 1,
-                    spelling: piece.text.clone(),
+                    spelling: piece.text.to_owned(),
                     span: piece.span,
                 }
             })
@@ -2035,7 +2141,7 @@ fn select_alias_notation_spelling(
     Some(MultiPieceSelection {
         relative_start: selection.relative_index,
         relative_end: selection.relative_index + 1,
-        spelling: piece.text.clone(),
+        spelling: piece.text.to_owned(),
         span: piece.span,
     })
     .into_iter()
@@ -2044,7 +2150,7 @@ fn select_alias_notation_spelling(
 
 fn default_functor_operator_metadata(
     kind: UserSymbolKind,
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     spelling_start: usize,
     spelling_end: usize,
     parameter_names: &BTreeSet<String>,
@@ -2057,7 +2163,7 @@ fn default_functor_operator_metadata(
     let mut left_operands = 0usize;
     let mut right_operands = 0usize;
     for (index, piece) in pieces.iter().enumerate() {
-        match piece.text.as_str() {
+        match piece.text {
             "(" | "[" | "{" => {
                 depth += 1;
                 continue;
@@ -2070,8 +2176,7 @@ fn default_functor_operator_metadata(
         }
         if depth != 0
             || piece.kind != DeclarationPieceKind::Word
-            || (!parameter_names.contains(piece.text.as_str())
-                && !is_likely_locus_word(&piece.text))
+            || (!parameter_names.contains(piece.text) && !is_likely_locus_word(piece.text))
         {
             continue;
         }
@@ -2094,23 +2199,25 @@ fn default_functor_operator_metadata(
     })
 }
 
-fn select_symbol_spelling_pieces(pieces: &[DeclarationPiece]) -> Vec<SpellingSelection> {
+fn select_symbol_spelling_pieces(pieces: &[DeclarationPiece<'_>]) -> Vec<SpellingSelection> {
     pieces
         .iter()
         .enumerate()
         .filter(|(_, piece)| {
-            piece.kind == DeclarationPieceKind::Symbol && !is_declaration_delimiter(&piece.text)
+            piece.kind == DeclarationPieceKind::Symbol && !is_declaration_delimiter(piece.text)
         })
         .map(|(relative_index, _)| SpellingSelection { relative_index })
         .collect()
 }
 
-fn select_hyphenated_notation_spelling(pieces: &[DeclarationPiece]) -> Option<MultiPieceSelection> {
+fn select_hyphenated_notation_spelling(
+    pieces: &[DeclarationPiece<'_>],
+) -> Option<MultiPieceSelection> {
     select_hyphenated_notation_spelling_with_parameters(pieces, &BTreeSet::new())
 }
 
 fn select_hyphenated_notation_spelling_with_parameters(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<MultiPieceSelection> {
     for index in 1..pieces.len().saturating_sub(1) {
@@ -2125,8 +2232,8 @@ fn select_hyphenated_notation_spelling_with_parameters(
         {
             continue;
         }
-        if is_likely_locus_word(&pieces[index - 1].text)
-            && is_likely_locus_word(&pieces[index + 1].text)
+        if is_likely_locus_word(pieces[index - 1].text)
+            && is_likely_locus_word(pieces[index + 1].text)
         {
             continue;
         }
@@ -2154,8 +2261,7 @@ fn select_hyphenated_notation_spelling_with_parameters(
         }
 
         if pieces[start..end].iter().any(|piece| {
-            piece.kind == DeclarationPieceKind::Word
-                && parameter_names.contains(piece.text.as_str())
+            piece.kind == DeclarationPieceKind::Word && parameter_names.contains(piece.text)
         }) {
             continue;
         }
@@ -2163,7 +2269,7 @@ fn select_hyphenated_notation_spelling_with_parameters(
         let span = SourceSpan::new(pieces[start].span.start, pieces[end - 1].span.end);
         let mut spelling = String::new();
         for piece in &pieces[start..end] {
-            spelling.push_str(&piece.text);
+            spelling.push_str(piece.text);
         }
         if is_user_symbol_spelling(&spelling) {
             return Some(MultiPieceSelection {
@@ -2177,17 +2283,17 @@ fn select_hyphenated_notation_spelling_with_parameters(
     None
 }
 
-fn pattern_has_operator_like_notation(pieces: &[DeclarationPiece]) -> bool {
+fn pattern_has_operator_like_notation(pieces: &[DeclarationPiece<'_>]) -> bool {
     pieces.iter().enumerate().any(|(index, piece)| {
         matches!(
             piece.kind,
             DeclarationPieceKind::Symbol | DeclarationPieceKind::StringLiteral
-        ) && !is_declaration_delimiter(&piece.text)
+        ) && !is_declaration_delimiter(piece.text)
             && !is_constructor_hyphen_at(pieces, index)
     })
 }
 
-fn is_constructor_hyphen_at(pieces: &[DeclarationPiece], index: usize) -> bool {
+fn is_constructor_hyphen_at(pieces: &[DeclarationPiece<'_>], index: usize) -> bool {
     let Some(piece) = pieces.get(index) else {
         return false;
     };
@@ -2212,12 +2318,12 @@ fn is_likely_locus_word(value: &str) -> bool {
 }
 
 fn second_word_is_likely_infix_notation(
-    first: &DeclarationPiece,
-    second: &DeclarationPiece,
+    first: &DeclarationPiece<'_>,
+    second: &DeclarationPiece<'_>,
     has_right_locus: bool,
 ) -> bool {
-    let first_text = first.text.as_str();
-    let second_text = second.text.as_str();
+    let first_text = first.text;
+    let second_text = second.text;
     first_text.len() == 1
         && first_text
             .chars()
@@ -2233,20 +2339,20 @@ fn second_word_is_likely_infix_notation(
                 .is_some_and(|ch| ch.is_ascii_uppercase()))
 }
 
-fn select_constructor_spelling(pieces: &[DeclarationPiece]) -> Option<ConstructorSelection> {
+fn select_constructor_spelling(pieces: &[DeclarationPiece<'_>]) -> Option<ConstructorSelection> {
     let mut index = 0;
     while index < pieces.len() {
         let piece = &pieces[index];
-        if is_constructor_boundary_word(&piece.text) || piece.kind == DeclarationPieceKind::Symbol {
+        if is_constructor_boundary_word(piece.text) || piece.kind == DeclarationPieceKind::Symbol {
             index += 1;
             continue;
         }
         if let Some(selection) = readable_constructor_spelling_at(pieces, index) {
             return Some(selection);
         }
-        if piece.kind == DeclarationPieceKind::Word && is_constructor_name_spelling(&piece.text) {
+        if piece.kind == DeclarationPieceKind::Word && is_constructor_name_spelling(piece.text) {
             return Some(ConstructorSelection {
-                spelling: piece.text.clone(),
+                spelling: piece.text.to_owned(),
                 span: piece.span,
             });
         }
@@ -2256,13 +2362,13 @@ fn select_constructor_spelling(pieces: &[DeclarationPiece]) -> Option<Constructo
 }
 
 fn select_constructor_spelling_with_parameters(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<ConstructorSelection> {
     let mut index = 0;
     while index < pieces.len() {
         let piece = &pieces[index];
-        if is_constructor_boundary_word(&piece.text) || piece.kind == DeclarationPieceKind::Symbol {
+        if is_constructor_boundary_word(piece.text) || piece.kind == DeclarationPieceKind::Symbol {
             index += 1;
             continue;
         }
@@ -2271,18 +2377,18 @@ fn select_constructor_spelling_with_parameters(
                 candidate.span.start >= selection.span.start
                     && candidate.span.end <= selection.span.end
                     && candidate.kind == DeclarationPieceKind::Word
-                    && parameter_names.contains(candidate.text.as_str())
+                    && parameter_names.contains(candidate.text)
             });
             if !contains_parameter {
                 return Some(selection);
             }
         }
         if piece.kind == DeclarationPieceKind::Word
-            && !parameter_names.contains(piece.text.as_str())
-            && is_constructor_name_spelling(&piece.text)
+            && !parameter_names.contains(piece.text)
+            && is_constructor_name_spelling(piece.text)
         {
             return Some(ConstructorSelection {
-                spelling: piece.text.clone(),
+                spelling: piece.text.to_owned(),
                 span: piece.span,
             });
         }
@@ -2292,7 +2398,7 @@ fn select_constructor_spelling_with_parameters(
 }
 
 fn select_attribute_constructor_spelling(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<ConstructorSelection> {
     select_attribute_name_after_param_prefix(pieces, parameter_names)
@@ -2300,7 +2406,7 @@ fn select_attribute_constructor_spelling(
 }
 
 fn select_attribute_name_after_param_prefix(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> Option<ConstructorSelection> {
     match pieces.first()? {
@@ -2342,7 +2448,7 @@ struct RelativeConstructorSelection {
 }
 
 fn select_constructor_spelling_at(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     index: usize,
 ) -> Option<RelativeConstructorSelection> {
     let piece = pieces.get(index)?;
@@ -2352,11 +2458,11 @@ fn select_constructor_spelling_at(
             selection,
         });
     }
-    if piece.kind == DeclarationPieceKind::Word && is_constructor_name_spelling(&piece.text) {
+    if piece.kind == DeclarationPieceKind::Word && is_constructor_name_spelling(piece.text) {
         return Some(RelativeConstructorSelection {
             relative_start: index,
             selection: ConstructorSelection {
-                spelling: piece.text.clone(),
+                spelling: piece.text.to_owned(),
                 span: piece.span,
             },
         });
@@ -2365,7 +2471,7 @@ fn select_constructor_spelling_at(
 }
 
 fn readable_constructor_spelling_at(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     start: usize,
 ) -> Option<ConstructorSelection> {
     let first = pieces.get(start)?;
@@ -2374,7 +2480,7 @@ fn readable_constructor_spelling_at(
     }
 
     let mut cursor = start;
-    let mut spelling = first.text.clone();
+    let mut spelling = first.text.to_owned();
     let mut span = first.span;
     let mut saw_hyphen = false;
     while let (Some(hyphen), Some(next)) = (pieces.get(cursor + 1), pieces.get(cursor + 2)) {
@@ -2387,7 +2493,7 @@ fn readable_constructor_spelling_at(
             break;
         }
         spelling.push('-');
-        spelling.push_str(&next.text);
+        spelling.push_str(next.text);
         span = SourceSpan::new(span.start, next.span.end);
         cursor += 2;
         saw_hyphen = true;
@@ -2397,7 +2503,7 @@ fn readable_constructor_spelling_at(
         .then_some(ConstructorSelection { spelling, span })
 }
 
-fn is_constructor_segment_piece(piece: &DeclarationPiece) -> bool {
+fn is_constructor_segment_piece(piece: &DeclarationPiece<'_>) -> bool {
     matches!(
         piece.kind,
         DeclarationPieceKind::Word | DeclarationPieceKind::Numeral
@@ -2411,16 +2517,19 @@ fn is_constructor_boundary_word(value: &str) -> bool {
     matches!(value, "of" | "over" | "where" | "is" | "means")
 }
 
-fn is_attribute_param_piece(piece: &DeclarationPiece, parameter_names: &BTreeSet<String>) -> bool {
+fn is_attribute_param_piece(
+    piece: &DeclarationPiece<'_>,
+    parameter_names: &BTreeSet<String>,
+) -> bool {
     match piece.kind {
         DeclarationPieceKind::Numeral => true,
-        DeclarationPieceKind::Word => parameter_names.contains(&piece.text),
+        DeclarationPieceKind::Word => parameter_names.contains(piece.text),
         DeclarationPieceKind::StringLiteral | DeclarationPieceKind::Symbol => false,
     }
 }
 
 fn is_attribute_param_list(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     parameter_names: &BTreeSet<String>,
 ) -> bool {
     if pieces.is_empty() {
@@ -2443,13 +2552,13 @@ fn is_attribute_param_list(
     !expect_param
 }
 
-fn collect_let_parameter_names(pieces: &[DeclarationPiece], names: &mut BTreeSet<String>) {
+fn collect_let_parameter_names(pieces: &[DeclarationPiece<'_>], names: &mut BTreeSet<String>) {
     let mut pending_names = Vec::new();
     let mut scanning_type = false;
     let mut type_has_parameter_separator = false;
     let mut depth = 0usize;
     for (index, piece) in pieces.iter().enumerate() {
-        match piece.text.as_str() {
+        match piece.text {
             "(" | "[" | "{" => {
                 if scanning_type {
                     depth += 1;
@@ -2464,16 +2573,16 @@ fn collect_let_parameter_names(pieces: &[DeclarationPiece], names: &mut BTreeSet
             }
             _ => {}
         }
-        if depth == 0 && matches!(piece.text.as_str(), "such" | "by") {
+        if depth == 0 && matches!(piece.text, "such" | "by") {
             break;
         }
-        if depth == 0 && matches!(piece.text.as_str(), "be" | "being") {
+        if depth == 0 && matches!(piece.text, "be" | "being") {
             names.extend(pending_names.drain(..));
             scanning_type = true;
             type_has_parameter_separator = false;
             continue;
         }
-        if depth == 0 && scanning_type && matches!(piece.text.as_str(), "of" | "over") {
+        if depth == 0 && scanning_type && matches!(piece.text, "of" | "over") {
             type_has_parameter_separator = true;
             continue;
         }
@@ -2488,16 +2597,15 @@ fn collect_let_parameter_names(pieces: &[DeclarationPiece], names: &mut BTreeSet
             }
             continue;
         }
-        if !scanning_type && piece.kind == DeclarationPieceKind::Word && is_identifier(&piece.text)
-        {
-            pending_names.push(piece.text.clone());
+        if !scanning_type && piece.kind == DeclarationPieceKind::Word && is_identifier(piece.text) {
+            pending_names.push(piece.text.to_owned());
         }
     }
     names.extend(pending_names);
 }
 
 fn likely_explicit_let_segment_starts_at(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     allow_comma_separated_names: bool,
 ) -> bool {
     let mut expect_name = true;
@@ -2505,7 +2613,7 @@ fn likely_explicit_let_segment_starts_at(
     let mut first_name_is_lowerish = false;
     let mut all_names_are_likely_values = true;
     for piece in pieces {
-        if matches!(piece.text.as_str(), "be" | "being") {
+        if matches!(piece.text, "be" | "being") {
             return all_names_are_likely_values
                 && match name_count {
                     0 => false,
@@ -2514,12 +2622,12 @@ fn likely_explicit_let_segment_starts_at(
                 };
         }
         if expect_name {
-            if piece.kind == DeclarationPieceKind::Word && is_identifier(&piece.text) {
+            if piece.kind == DeclarationPieceKind::Word && is_identifier(piece.text) {
                 if name_count == 0 {
-                    first_name_is_lowerish = is_lowerish_value_binding_name(&piece.text);
+                    first_name_is_lowerish = is_lowerish_value_binding_name(piece.text);
                 }
                 name_count += 1;
-                all_names_are_likely_values &= is_likely_value_binding_name(&piece.text);
+                all_names_are_likely_values &= is_likely_value_binding_name(piece.text);
                 expect_name = false;
                 continue;
             }
@@ -2554,14 +2662,14 @@ fn is_lowerish_value_binding_name(value: &str) -> bool {
         .is_some_and(|ch| ch.is_ascii_lowercase() || ch == '_')
 }
 
-fn pattern_arity(pieces: &[DeclarationPiece], spelling_index: usize) -> UserSymbolArity {
+fn pattern_arity(pieces: &[DeclarationPiece<'_>], spelling_index: usize) -> UserSymbolArity {
     let arity = pieces
         .iter()
         .enumerate()
         .filter(|(index, piece)| {
             *index != spelling_index
                 && piece.kind == DeclarationPieceKind::Word
-                && !is_reserved_word(&piece.text)
+                && !is_reserved_word(piece.text)
                 && !is_inside_template_loci(pieces, *index)
         })
         .count();
@@ -2569,7 +2677,7 @@ fn pattern_arity(pieces: &[DeclarationPiece], spelling_index: usize) -> UserSymb
 }
 
 fn pattern_arity_excluding_range(
-    pieces: &[DeclarationPiece],
+    pieces: &[DeclarationPiece<'_>],
     spelling_start: usize,
     spelling_end: usize,
 ) -> UserSymbolArity {
@@ -2579,30 +2687,30 @@ fn pattern_arity_excluding_range(
         .filter(|(index, piece)| {
             (*index < spelling_start || *index >= spelling_end)
                 && piece.kind == DeclarationPieceKind::Word
-                && !is_reserved_word(&piece.text)
+                && !is_reserved_word(piece.text)
                 && !is_inside_template_loci(pieces, *index)
         })
         .count();
     UserSymbolArity::exact(arity.min(u16::MAX as usize) as u16)
 }
 
-fn pattern_arity_without_symbol_pieces(pieces: &[DeclarationPiece]) -> UserSymbolArity {
+fn pattern_arity_without_symbol_pieces(pieces: &[DeclarationPiece<'_>]) -> UserSymbolArity {
     let arity = pieces
         .iter()
         .enumerate()
         .filter(|(index, piece)| {
             piece.kind == DeclarationPieceKind::Word
-                && !is_reserved_word(&piece.text)
+                && !is_reserved_word(piece.text)
                 && !is_inside_template_loci(pieces, *index)
         })
         .count();
     UserSymbolArity::exact(arity.min(u16::MAX as usize) as u16)
 }
 
-fn is_inside_template_loci(pieces: &[DeclarationPiece], index: usize) -> bool {
+fn is_inside_template_loci(pieces: &[DeclarationPiece<'_>], index: usize) -> bool {
     let mut depth = 0usize;
     for piece in &pieces[..index] {
-        match piece.text.as_str() {
+        match piece.text {
             "[" => depth += 1,
             "]" => depth = depth.saturating_sub(1),
             _ => {}
@@ -2611,13 +2719,13 @@ fn is_inside_template_loci(pieces: &[DeclarationPiece], index: usize) -> bool {
     depth > 0
 }
 
-fn declaration_pieces(raw: &RawTokenStream) -> Vec<DeclarationPiece> {
+fn declaration_pieces(raw: &RawTokenStream) -> Vec<DeclarationPiece<'_>> {
     let mut pieces = Vec::new();
     for token in &raw.tokens {
         match token.kind {
             RawTokenKind::Layout | RawTokenKind::Error => {}
             RawTokenKind::AnnotationMarker => pieces.push(DeclarationPiece {
-                text: token.lexeme.clone(),
+                text: &token.lexeme,
                 span: token.span,
                 kind: DeclarationPieceKind::Symbol,
             }),
@@ -2629,13 +2737,17 @@ fn declaration_pieces(raw: &RawTokenStream) -> Vec<DeclarationPiece> {
     pieces
 }
 
-fn split_declaration_run(run: &str, base: SourcePos, pieces: &mut Vec<DeclarationPiece>) {
+fn split_declaration_run<'a>(
+    run: &'a str,
+    base: SourcePos,
+    pieces: &mut Vec<DeclarationPiece<'a>>,
+) {
     let mut cursor = 0;
     while cursor < run.len() {
         let rest = &run[cursor..];
-        if let Some((symbol, len)) = structural_symbol_prefix(rest) {
+        if let Some((_, len)) = structural_symbol_prefix(rest) {
             pieces.push(DeclarationPiece {
-                text: symbol.to_owned(),
+                text: &rest[..len],
                 span: SourceSpan::new(base + cursor, base + cursor + len),
                 kind: DeclarationPieceKind::Symbol,
             });
@@ -2644,7 +2756,7 @@ fn split_declaration_run(run: &str, base: SourcePos, pieces: &mut Vec<Declaratio
         }
         if let Some(len) = string_literal_piece_len(rest) {
             pieces.push(DeclarationPiece {
-                text: rest[..len].to_owned(),
+                text: &rest[..len],
                 span: SourceSpan::new(base + cursor, base + cursor + len),
                 kind: DeclarationPieceKind::StringLiteral,
             });
@@ -2653,7 +2765,7 @@ fn split_declaration_run(run: &str, base: SourcePos, pieces: &mut Vec<Declaratio
         }
         if let Some(len) = declaration_identifier_prefix_len(rest) {
             pieces.push(DeclarationPiece {
-                text: rest[..len].to_owned(),
+                text: &rest[..len],
                 span: SourceSpan::new(base + cursor, base + cursor + len),
                 kind: DeclarationPieceKind::Word,
             });
@@ -2662,7 +2774,7 @@ fn split_declaration_run(run: &str, base: SourcePos, pieces: &mut Vec<Declaratio
         }
         if let Some(len) = declaration_numeral_prefix_len(rest) {
             pieces.push(DeclarationPiece {
-                text: rest[..len].to_owned(),
+                text: &rest[..len],
                 span: SourceSpan::new(base + cursor, base + cursor + len),
                 kind: DeclarationPieceKind::Numeral,
             });
@@ -2672,7 +2784,7 @@ fn split_declaration_run(run: &str, base: SourcePos, pieces: &mut Vec<Declaratio
 
         let len = declaration_symbol_prefix_len(rest);
         pieces.push(DeclarationPiece {
-            text: rest[..len].to_owned(),
+            text: &rest[..len],
             span: SourceSpan::new(base + cursor, base + cursor + len),
             kind: DeclarationPieceKind::Symbol,
         });
@@ -2861,5 +2973,127 @@ impl StableFingerprint {
 
     fn finish(self) -> u64 {
         self.value
+    }
+}
+
+#[cfg(test)]
+mod optimization_tests {
+    use super::*;
+    use crate::raw_lexer::scan_raw;
+
+    #[test]
+    fn indexed_local_candidates_match_scan_oracle() {
+        let mut local = LocalLexicalDeclarations::empty();
+        for (rank, spelling, activation, head) in [
+            (7, "++", 40, 20),
+            (2, "+", 0, 9),
+            (5, "++", 10, 20),
+            (1, "+++", 30, 21),
+            (4, "", 0, 20),
+            (3, "é+", 10, 20),
+        ] {
+            local.user_symbols.push(LocalUserSymbolDeclaration {
+                spelling: spelling.to_owned(),
+                symbol_id: SymbolId::new(format!("local#{rank}")),
+                source_module: ModuleId::new("local"),
+                export_rank: ExportRank(rank),
+                kind: UserSymbolKind::Functor,
+                arity: UserSymbolArity::exact(2),
+                operator: None,
+                declared_at: SourceSpan::new(head, head + spelling.len()),
+                activation_start: activation,
+            });
+        }
+        local.user_symbols.push(local.user_symbols[2].clone());
+        let mut environment = build_lexical_environment(&[], &[]).unwrap();
+        for spelling in ["+", "++", "++++"] {
+            let mut candidate = local.user_symbols[0].candidate();
+            candidate.spelling = spelling.to_owned();
+            candidate.import_ordinal = 0;
+            environment.user_symbols.insert(candidate).unwrap();
+        }
+        for local in [&local, &LocalLexicalDeclarations::empty()] {
+            let index = LocalSpellingIndex::new(local);
+            for input in ["++tail", "+++", "++++", "é+", "", "z"] {
+                for start in 0..=input.len() + 1 {
+                    for position in [0, 9, 10, 19, 20, 21, 22, 29, 30, 39, 40, 41] {
+                        assert_eq!(
+                            index.matching_candidates(input, start, |declaration| {
+                                declaration.activation_start <= position
+                            }),
+                            local.longest_user_symbol_at(input, start, position),
+                        );
+                        assert_eq!(
+                            index.longest_at(&environment, input, start, position),
+                            environment
+                                .longest_user_symbol_at_position(input, start, position, local),
+                        );
+                        assert_eq!(
+                            index.declared_at(input, start, position),
+                            local.declared_user_symbols_starting_at(input, start, position),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_local_spelling_index_has_bounded_drop_depth() {
+        let raw = scan_raw("func F: local(X) -> set equals X;").unwrap();
+        let mut local = collect_local_lexical_declarations(&raw, ModuleId::new("local"));
+        assert_eq!(local.user_symbols.len(), 1);
+        let declaration = &mut local.user_symbols[0];
+        declaration.spelling = "a".repeat(100_000);
+        declaration.activation_start = 0;
+        let environment = build_lexical_environment(&[], &[]).unwrap();
+        let index = LocalSpellingIndex::new(&local);
+        assert_eq!(
+            index.longest_at(&environment, &local.user_symbols[0].spelling, 0, 0),
+            local.longest_user_symbol_at(&local.user_symbols[0].spelling, 0, 0),
+        );
+        drop(index);
+        let empty = RawTokenStream::new(Vec::new());
+        assert!(
+            crate::disambiguate_with_local_declarations(
+                &empty,
+                &environment,
+                &local,
+                &crate::ParserLexContext::general(),
+                &build_scope_skeleton(&empty),
+            )
+            .tokens()
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn declaration_pieces_borrow_raw_source_ranges() {
+        let source = "@[note] func x ++ y -> set equals x;\nprefix_operator(\"++\", 80);";
+        let raw = scan_raw(source).unwrap();
+        let pieces = declaration_pieces(&raw);
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| piece.kind == DeclarationPieceKind::StringLiteral)
+        );
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| piece.kind == DeclarationPieceKind::Numeral)
+        );
+        for piece in pieces {
+            let token = raw
+                .tokens
+                .iter()
+                .find(|token| {
+                    token.span.start <= piece.span.start && piece.span.end <= token.span.end
+                })
+                .unwrap();
+            let start = piece.span.start - token.span.start;
+            let end = piece.span.end - token.span.start;
+            assert_eq!(piece.text, &source[piece.span.start..piece.span.end]);
+            assert_eq!(piece.text.as_ptr(), token.lexeme[start..end].as_ptr());
+        }
     }
 }

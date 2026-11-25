@@ -6,9 +6,14 @@ use mizar_frontend::lexical_env::{
     ResolvedImport, ResolvedImportEntry, ResolvedImports, SymbolId, UserSymbolArity,
     UserSymbolKind,
 };
+use mizar_frontend::lexing::{ParserLexingPlan, TokenKind, TokenizeRequest, tokenize};
 use mizar_frontend::orchestration::{Frontend, FrontendOutput};
 use mizar_frontend::parsing::{MizarParserSeam, ParseRequest, ParserInputs, ParserSeam};
-use mizar_frontend::source::{FrontendSourceLoader, SourceUnitRequest};
+use mizar_frontend::preprocess::preprocess;
+use mizar_frontend::source::{
+    FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest, register_source_unit,
+};
+use mizar_frontend::span_bridge::SpanBridge;
 use mizar_session::{
     BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
     SourceInput, SourceOriginInput, normalize_path,
@@ -88,6 +93,67 @@ fn frontend_pipeline(c: &mut Criterion) {
         );
     }
     geometric.finish();
+}
+
+fn contextual_local_scaling(c: &mut Criterion) {
+    let fixture = PackageFixture::new();
+    let environment =
+        mizar_lexer::build_lexical_environment(&[], &[]).expect("empty environment should build");
+    let mut group = c.benchmark_group("perf_e01_contextual_frontend");
+    for size in [8, 32, 128] {
+        let mut text = String::new();
+        for index in 0..size {
+            text.push_str(&format!(
+                "func F{index}: local{index}(X) -> set equals X;\n"
+            ));
+        }
+        for index in 0..size {
+            text.push_str(&format!("local{index}(X);\n"));
+        }
+        text.push_str("@[label(\"benchmark\")]\n");
+        fixture.write("src/contextual.miz", &text);
+        let source = FrontendSourceLoader::new(DiskSourceLoader::new(fixture.root()))
+            .load_source_unit(
+                fixture.request("src/contextual.miz"),
+                &InMemorySessionIdAllocator::new(),
+            )
+            .expect("contextual benchmark source should load");
+        let mut bridge = SpanBridge::new();
+        register_source_unit(&mut bridge, &source).expect("source maps should register");
+        let preprocessed = preprocess(&source, &mut bridge).expect("source should preprocess");
+        assert!(preprocessed.diagnostics.is_empty());
+        let plan = ParserLexingPlan::for_lexical_text(preprocessed.lexical_text.as_str());
+        assert_eq!(plan.contexts.len(), 1);
+        let request = TokenizeRequest::with_plan(&preprocessed, &environment, plan)
+            .with_current_module(ModuleId::new("bench.locals"));
+        let stream = tokenize(request.clone(), &bridge).expect("source should tokenize");
+        assert!(stream.diagnostics.is_empty(), "{:?}", stream.diagnostics);
+        assert_eq!(stream.local_declarations.user_symbols.len(), size);
+        assert_eq!(
+            stream
+                .tokens
+                .iter()
+                .filter(|token| token.kind == TokenKind::UserSymbol)
+                .count(),
+            size
+        );
+        assert_eq!(
+            stream
+                .tokens
+                .iter()
+                .filter(|token| token.kind == TokenKind::StringLiteral)
+                .count(),
+            1
+        );
+        group.throughput(Throughput::Bytes(text.len() as u64));
+        group.bench_function(BenchmarkId::new("tokenize", size), |b| {
+            b.iter(|| {
+                tokenize(black_box(request.clone()), black_box(&bridge))
+                    .expect("source should tokenize")
+            });
+        });
+    }
+    group.finish();
 }
 
 fn run_frontend(
@@ -356,5 +422,5 @@ fn perf_a06_components(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, frontend_pipeline, perf_a06_components);
+criterion_group!(benches, frontend_pipeline, perf_a06_components, contextual_local_scaling);
 criterion_main!(benches);

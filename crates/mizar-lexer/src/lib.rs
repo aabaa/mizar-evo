@@ -100,7 +100,7 @@ mod tables;
 pub use disambiguator::{
     LexDiagnostic, LexDiagnosticCode, LexDiagnosticPayload, LexRecoveryHint,
     MalformedStringLiteralReason, ParserLexContext, ParserLexMode, RejectedTokenCandidate, Token,
-    TokenKind, TokenStream, disambiguate, disambiguate_reserved_shell,
+    TokenKind, TokenStream, disambiguate, disambiguate_reserved_shell, disambiguate_with_contexts,
     disambiguate_with_local_declarations, lex,
 };
 pub use import_prescan::{
