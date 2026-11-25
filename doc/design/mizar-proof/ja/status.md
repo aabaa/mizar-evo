@@ -696,6 +696,10 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `from_source_with_ensures` は同じ六入力で既存の clause-bearing association を一度構築し、保持する実際の result を同じ object-policy evaluator に渡し、既存 association のみを保持する。`adopt_original_request_with_ensures` は最初に `matches_source_with_ensures` を呼び、認証エラーを保持し、request/tuple 全体または Core ポインタが不一致なら false を返す。一致時のみ毎回現行 policy を評価し、既存 E1 拒否を保持する。Kernel 再検査や schema storage は追加しない。従来の採用、passive/native identity、独立した policy consumption は変更せず、この holder の identity を含め caller ensures を拒否する。後続権限は付与しない。
 
+## Bounded caller ensures conjunction
+
+`accept_source_unary_caller_ensures(source, typed, symbols, core, request, policy)` は同一入力で E1 論理積を呼び、新たに E2、次に ensures E4 を構築して直ちに採用する。エラーが返るまで全てを評価し、下位エラーを保持して三つの真偽値の論理積を返す。currentness は呼出側の責任であり、holder、storage、identity 比較、記号、generic status、cache、promotion、publication の権限は付与しない。
+
 ## Caller ensures E1 conjunction
 
 `accept_source_unary_caller_ensures_e1(source, typed, symbols, core, request, policy)` は同一入力で native typing、single-valuedness、inhabitation をこの順に毎回構築して直ちに採用し、下位エラーを保持して三つの真偽値の論理積を返す。holder、storage、identity 比較は追加しない。currentness は呼出側の責任であり、記号導入、E2/E4、caller 全体の acceptance/status、promotion、publication、cache の権限は付与しない。
