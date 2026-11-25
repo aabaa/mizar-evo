@@ -1,8 +1,366 @@
-use super::*;
+use crate::doc_fixtures::{builtin_enclosing_fixture, snapshot_id};
+use mizar_session::SessionIdAllocator;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+
+// These are caller-owned structural publication envelopes. Only the witness
+// references/payloads come from existing genuine source projectors; envelope
+// coordinates and metadata make no producer, currentness, or acceptance claim.
+fn doc_published_fixture() -> (
+    PathBuf,
+    mizar_artifact::manifest::ArtifactManifest,
+    Vec<mizar_artifact::verified_artifact::VerifiedArtifact>,
+) {
+    use mizar_artifact::{
+        manifest::*,
+        module_summary::SourceRangeSummary,
+        proof_witness::ProofStatus,
+        registration_summary::{ArtifactHashClass, ArtifactHashRef},
+        store::{
+            PublishedArtifactPath, SchemaVersion, artifact_hash_domain, write_published_artifact,
+        },
+        verified_artifact::*,
+    };
+    let temp = std::process::Command::new("mktemp")
+        .arg("-d")
+        .output()
+        .unwrap();
+    assert!(temp.status.success());
+    let root = PathBuf::from(String::from_utf8(temp.stdout).unwrap().trim());
+    let (explicit, payloads) = builtin_enclosing_fixture(true);
+    for (reference, bytes) in explicit.proof_witnesses.iter().zip(payloads) {
+        let path = root.join(&reference.witness_path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let mut normal = explicit.clone();
+    normal.schema_version = SchemaVersion::new(1, 0);
+    normal
+        .proof_witnesses
+        .retain(|w| w.proof_status == ProofStatus::KernelVerified);
+    normal.obligations.retain(|o| {
+        normal
+            .proof_witnesses
+            .iter()
+            .any(|w| w.obligation_id == o.obligation_id)
+    });
+    let mut artifacts = vec![normal, explicit];
+    let mut entries = Vec::new();
+    for (index, artifact) in artifacts.iter_mut().enumerate() {
+        artifact.module.module_path = format!("module_{index}");
+        artifact.verified_at = Some("2026-10-16T01:02:03Z".into());
+        artifact.provenance.cache_key = Some("structural-local-metadata".into());
+        let range = SourceRangeSummary {
+            start_byte: 0,
+            end_byte: 1,
+        };
+        let diagnostic = ArtifactHashRef::new(
+            ArtifactHashClass::Diagnostic,
+            "fixture/diagnostic",
+            SchemaVersion::new(1, 0),
+            mizar_session::hash_text("diagnostic"),
+        );
+        artifact.exports = vec![VerifiedExport {
+            origin_id: "structural-export".into(),
+            fully_qualified_name: "fixture::export".into(),
+            namespace_path: vec!["fixture".into()],
+            visibility: ExportVisibility::Public,
+            export_kind: "structural".into(),
+            source_range: range,
+            rendered_signature: "metadata".into(),
+            interface_fingerprint: ArtifactHashRef::new(
+                ArtifactHashClass::Interface,
+                "fixture/export",
+                SchemaVersion::new(1, 0),
+                mizar_session::hash_text("export"),
+            ),
+            proof_status: Some(ExportProofStatus::NotRequired),
+            documentation_ref: Some(diagnostic.clone()),
+        }];
+        artifact.expressions = vec![ExpressionMetadata {
+            expression_id: "structural-expression".into(),
+            source_range: range,
+            expression_kind: "structural".into(),
+            rendered_surface: "metadata".into(),
+            inferred_type: Some("metadata-type".into()),
+            resolved_symbol: Some("fixture::symbol".into()),
+            inserted_coercions: vec!["metadata-coercion".into()],
+            active_thesis: Some("metadata-thesis".into()),
+            overload_resolution: Some(OverloadMetadata {
+                root_symbol: "root".into(),
+                selected_candidate: "candidate".into(),
+                active_refinements: vec!["refinement".into()],
+                coercion_summary: Some("coercion".into()),
+            }),
+        }];
+        artifact.diagnostics = vec![ArtifactDiagnostic {
+            diagnostic_id: "structural-diagnostic".into(),
+            code: "fixture".into(),
+            severity: DiagnosticSeverity::Info,
+            primary_range: Some(range),
+            message_key: "fixture-message".into(),
+            rendered_message: "metadata".into(),
+            related: vec![DiagnosticRelated {
+                source_range: range,
+                message_key: "related".into(),
+                rendered_message: "related metadata".into(),
+            }],
+            explanation_ref: Some(diagnostic),
+        }];
+        artifact.provenance.dependency_artifact_hashes = vec![DependencyArtifactHash {
+            module: artifact.module.clone(),
+            interface_hash: artifact.exports[0].interface_fingerprint.clone(),
+            implementation_hash: Some(ArtifactHashRef::new(
+                ArtifactHashClass::Implementation,
+                "fixture/dependency",
+                SchemaVersion::new(1, 0),
+                mizar_session::hash_text("dependency implementation"),
+            )),
+            artifact_hash: Some(artifact.provenance.lockfile_hash.clone()),
+        }];
+        artifact
+            .obligations
+            .sort_by(|a, b| a.obligation_id.cmp(&b.obligation_id));
+        artifact
+            .proof_witnesses
+            .sort_by(|a, b| a.obligation_id.cmp(&b.obligation_id));
+        artifact.refresh_hashes().unwrap();
+        let json = if index == 0 {
+            verified_artifact_json(artifact)
+        } else {
+            builtin_verified_artifact_json(artifact)
+        }
+        .unwrap();
+        let path = PublishedArtifactPath::new(format!("modules/module_{index}.json")).unwrap();
+        let write = write_published_artifact(
+            &root,
+            &path,
+            &json,
+            &artifact_hash_domain(VERIFIED_ARTIFACT_SCHEMA_FAMILY, artifact.schema_version),
+            &artifact_hash_excluded_paths(),
+        )
+        .unwrap();
+        entries.push(ModuleArtifactEntry {
+            module: artifact.module.clone(),
+            source_file: artifact.source_file.clone(),
+            source_hash: artifact.source_hash,
+            artifact_file: path.as_str().into(),
+            artifact_hash: ArtifactHashRef::new(
+                ArtifactHashClass::Artifact,
+                VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                artifact.schema_version,
+                write.artifact_hash,
+            ),
+            interface_hash: ArtifactHashRef::new(
+                ArtifactHashClass::Interface,
+                VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                artifact.schema_version,
+                artifact.interface_hash,
+            ),
+            implementation_hash: ArtifactHashRef::new(
+                ArtifactHashClass::Implementation,
+                VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                artifact.schema_version,
+                artifact.implementation_hash,
+            ),
+            module_summary_file: None,
+            module_summary_hash: None,
+            module_summary_interface_hash: None,
+            registration_summary_file: None,
+            registration_summary_hash: None,
+            registration_interface_hash: None,
+            proof_witnesses: artifact
+                .proof_witnesses
+                .iter()
+                .map(|w| ManifestProofWitnessEntry {
+                    obligation_id: w.obligation_id.clone(),
+                    obligation_fingerprint: w.obligation_fingerprint.clone(),
+                    witness_path: w.witness_path.clone(),
+                    witness_artifact_hash: w.witness_artifact_hash.clone(),
+                })
+                .collect(),
+            diagnostics_hash: None,
+        });
+    }
+    let manifest = ArtifactManifest {
+        schema_version: SchemaVersion::new(1, 0),
+        package: PackageIdentity {
+            package_id: artifacts[0].module.package_id.clone(),
+            package_version: None,
+            lockfile_identity: None,
+        },
+        artifact_root: "artifacts".into(),
+        lockfile_hash: artifacts[0].provenance.lockfile_hash.clone(),
+        toolchain: artifacts[0].provenance.toolchain.clone(),
+        language_edition: "2026".into(),
+        verifier_config_hash: artifacts[0].provenance.verifier_config_hash.clone(),
+        modules: entries,
+        // Deliberately absent development file must not be loaded by this facade.
+        development_artifacts: vec![DevelopmentArtifactEntry {
+            kind: "structural".into(),
+            path: "development/absent.json".into(),
+            artifact_hash: Some(artifacts[0].provenance.lockfile_hash.clone()),
+            diagnostic_hash: None,
+            related_module: None,
+        }],
+        provenance: ManifestProvenance {
+            generated_by: "caller-structural-fixture".into(),
+            manifest_policy: "test".into(),
+            transaction_format: "test".into(),
+        },
+    };
+    write_manifest_file(&root, &manifest).unwrap();
+    (root, manifest, artifacts)
+}
+
+fn doc_export_index_publish(
+    root: &std::path::Path,
+    manifest: &mut mizar_artifact::manifest::ArtifactManifest,
+    artifacts: &mut [mizar_artifact::verified_artifact::VerifiedArtifact],
+) -> mizar_session::Hash {
+    use mizar_artifact::{manifest::write_manifest_file, store::*, verified_artifact::*};
+    manifest.modules = artifacts
+        .iter_mut()
+        .enumerate()
+        .map(|(index, artifact)| {
+            artifact.refresh_hashes().unwrap();
+            let json = if artifact.schema_version == SchemaVersion::new(2, 0) {
+                builtin_verified_artifact_json(artifact)
+            } else {
+                verified_artifact_json(artifact)
+            }
+            .unwrap();
+            let path = PublishedArtifactPath::new(format!("modules/index_{index}.json")).unwrap();
+            let write = write_published_artifact(
+                root,
+                &path,
+                &json,
+                &artifact_hash_domain(VERIFIED_ARTIFACT_SCHEMA_FAMILY, artifact.schema_version),
+                &artifact_hash_excluded_paths(),
+            )
+            .unwrap();
+            let mut entry = manifest
+                .modules
+                .iter()
+                .find(|entry| entry.artifact_hash.schema_version == artifact.schema_version)
+                .unwrap()
+                .clone();
+            entry.module = artifact.module.clone();
+            entry.artifact_file = path.as_str().into();
+            entry.artifact_hash.digest = write.artifact_hash;
+            entry.interface_hash.digest = artifact.interface_hash;
+            entry.implementation_hash.digest = artifact.implementation_hash;
+            entry
+        })
+        .collect();
+    write_manifest_file(root, manifest).unwrap().artifact_hash
+}
+
+fn doc_module_summaries_fixture() -> (
+    PathBuf,
+    mizar_artifact::manifest::ArtifactManifest,
+    Vec<mizar_artifact::module_summary::ModuleSummary>,
+) {
+    use mizar_artifact::{
+        manifest::write_manifest_file,
+        module_summary::*,
+        registration_summary::{ArtifactHashClass, ArtifactHashRef},
+        store::*,
+    };
+    let (root, mut manifest, artifacts) = doc_published_fixture();
+    let mut summaries = Vec::new();
+    for (index, (entry, artifact)) in manifest.modules.iter_mut().zip(artifacts).enumerate() {
+        // Sidecar records are caller-owned structural metadata, not producer evidence.
+        let mut summary = ModuleSummary {
+            schema_version: current_schema_version(),
+            module: artifact.module,
+            source_hash: artifact.source_hash,
+            interface_hash: mizar_session::hash_text("unrefreshed"),
+            exported_symbols: Vec::new(),
+            exported_labels: Vec::new(),
+            lexical_summary: ModuleLexicalSummary {
+                schema_version: "caller-lexical-v1".into(),
+                fingerprint: (index == 0).then(|| mizar_session::hash_text("lexical")),
+                contributions: Vec::new(),
+            },
+            reexports: Vec::new(),
+            dependency_interfaces: Vec::new(),
+        };
+        for (ordinal, name) in ["Alpha", "Zulu"].into_iter().enumerate() {
+            let range = SourceRangeSummary {
+                start_byte: ordinal as u64,
+                end_byte: ordinal as u64 + 1,
+            };
+            let mut dependency = summary.module.clone();
+            dependency.module_path = format!("dependency_{ordinal}");
+            summary.exported_symbols.push(ExportedSymbolSummary {
+                origin_id: format!("origin-{}", 1 - ordinal),
+                fully_qualified_name: format!("caller::{name}"),
+                namespace_path: vec!["caller".into(), name.into()],
+                visibility: "public".into(),
+                declaration_kind: "structural".into(),
+                source_range: range,
+                rendered_signature: format!("uninterpreted {name}"),
+                interface_fingerprint: mizar_session::hash_text(name),
+                proof_status: (ordinal == 0).then_some(ProofStatusSummary::NotRequired),
+            });
+            summary.exported_labels.push(ExportedLabelSummary {
+                origin_id: format!("label-{ordinal}"),
+                label: "same-label".into(),
+                owner_fully_qualified_name: "caller::unjoined-owner".into(),
+                visibility: "public".into(),
+                source_range: range,
+                target_kind: format!("caller-{name}"),
+            });
+            summary
+                .lexical_summary
+                .contributions
+                .push(LexicalContributionSummary {
+                    kind: "notation".into(),
+                    key: name.into(),
+                    payload: format!("caller payload {name}"),
+                });
+            summary.reexports.push(ModuleReexportSummary {
+                target_module: dependency.clone(),
+                target_item_origin_id: (ordinal == 0).then(|| "caller-target".into()),
+                exported_name: (ordinal == 0).then(|| "caller-name".into()),
+                provenance_origin_id: (ordinal == 0).then(|| "caller-provenance".into()),
+            });
+            summary.dependency_interfaces.push(DependencyInterfaceRef {
+                module: dependency,
+                interface_hash: mizar_session::hash_text(name),
+            });
+        }
+        summary.refresh_interface_hash().unwrap();
+        let path = PublishedArtifactPath::new(format!("summaries/module_{index}.json")).unwrap();
+        let write = write_published_artifact(
+            &root,
+            &path,
+            &module_summary_json(&summary).unwrap(),
+            &artifact_hash_domain(MODULE_SUMMARY_SCHEMA_FAMILY, summary.schema_version),
+            &[],
+        )
+        .unwrap();
+        entry.module_summary_file = Some(path.as_str().into());
+        entry.module_summary_hash = Some(ArtifactHashRef::new(
+            ArtifactHashClass::Artifact,
+            MODULE_SUMMARY_SCHEMA_FAMILY,
+            summary.schema_version,
+            write.artifact_hash,
+        ));
+        entry.module_summary_interface_hash = Some(ArtifactHashRef::new(
+            ArtifactHashClass::Interface,
+            MODULE_SUMMARY_SCHEMA_FAMILY,
+            summary.schema_version,
+            summary.interface_hash,
+        ));
+        summaries.push(summary);
+    }
+    write_manifest_file(&root, &manifest).unwrap();
+    (root, manifest, summaries)
+}
 
 #[test]
 fn doc_published_profiles_order_and_typed_preservation() {
@@ -470,7 +828,7 @@ fn doc_export_index_empty_inputs_delegated_errors_and_file_preservation() {
 fn doc_native_source_genuine_artifact_hash_and_preserved_bytes() {
     use mizar_doc::artifact_reader::read_native_disk_source;
     let (root, manifest, artifacts) = doc_published_fixture();
-    let original = std::fs::read(step5c13_registration_case().source_path).unwrap();
+    let original = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/miz/fail/overload/fail_advanced_semantics_overload_ambiguous_candidates_001.miz")).unwrap();
     let expected_text = std::str::from_utf8(&original).unwrap().to_owned();
     let path = root.join("src/source.miz");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -621,7 +979,7 @@ fn doc_native_source_absence_typed_errors_and_edit_restore() {
     use mizar_session::source::SourcePathError;
     use std::io::ErrorKind;
     let (root, _, artifacts) = doc_published_fixture();
-    let original_path = step5c13_registration_case().source_path;
+    let original_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/miz/fail/overload/fail_advanced_semantics_overload_ambiguous_candidates_001.miz");
     let original = std::fs::read(&original_path).unwrap();
     let expected_hash = artifacts[1].source_hash;
     let path = root.join("src/source.miz");
@@ -3246,7 +3604,7 @@ fn doc7_fixture(
     let loader = DiskSourceLoader::new(&root);
     let source = loader
         .load(
-            super::super::shared::snapshot_id(40_007),
+            snapshot_id(40_007),
             mizar_session::SourceInput {
                 package_id: mizar_session::PackageId::new(package),
                 module_path: mizar_session::ModulePath::new("module_0"),
@@ -10167,7 +10525,7 @@ mod doc10_authenticated {
                         );
                     }
                     let stale = BuildDiagnosticIndex::from_batches(
-                        crate::runner::shared::snapshot_id(255_255),
+                        snapshot_id(255_255),
                         vec![batch(drafts.clone())],
                     )
                     .unwrap();

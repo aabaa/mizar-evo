@@ -37,3 +37,7 @@ workspace = true
 [[bin]]
 name = "mizar-test"
 path = "src/main.rs"
+
+[[test]]
+name = "doc_profiles"
+path = "src/runner/tests/doc_profiles.rs"
