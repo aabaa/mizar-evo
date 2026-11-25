@@ -2849,6 +2849,26 @@ pub fn accept_source_unary_caller_ensures_e1(
     Ok(typing && single && inhabitation)
 }
 
+/// Conjoins bounded caller ensures E1, E2 and E4 results under current policy.
+/// Currentness remains caller-owned; this grants no symbol, status or later authority.
+pub fn accept_source_unary_caller_ensures(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<bool, String> {
+    let e1 = accept_source_unary_caller_ensures_e1(source, typed, symbols, core, request, policy)?;
+    let e2 = NativeUnaryCallerE2::from_source(source, typed, symbols, core, request, policy)?
+        .adopt_original_request(source, typed, symbols, core, request, policy)?;
+    let e4 = NativeUnaryCallerE4Existential::from_source_with_ensures(
+        source, typed, symbols, core, request, policy,
+    )?
+    .adopt_original_request_with_ensures(source, typed, symbols, core, request, policy)?;
+    Ok(e1 && e2 && e4)
+}
+
 /// Arena-local association of a complete authenticated caller E4 request and result.
 /// Canonical identity grants no currentness, policy, adoption or status authority.
 pub struct SourceUnaryCallerE4Association<'core> {

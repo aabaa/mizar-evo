@@ -728,6 +728,10 @@ This grants only the original caller object-inhabitation obligation, without typ
 
 `from_source_with_ensures` takes the same six inputs, constructs the unchanged clause-bearing association once, consumes its actual retained result through the same object-policy evaluator and retains only the existing association. `adopt_original_request_with_ensures` first uses `matches_source_with_ensures`: authentication errors precede whole request/tuple or exact Core mismatch returning false, then matched adoption reevaluates current policy with the existing E1 refusal. No repeated Kernel check or schema storage is added. Legacy adoption, passive/native identity and separate policy consumption remain unchanged and refuse caller ensures, including identity on this holder; no later authority follows.
 
+## Bounded caller ensures conjunction
+
+`accept_source_unary_caller_ensures(source, typed, symbols, core, request, policy)` calls the E1 conjunction, freshly constructs/adopts E2, then freshly constructs/adopts ensures E4 on identical inputs. It evaluates all unless an error returns, preserves lower errors and returns their boolean conjunction. Currentness remains caller-owned; no holder, storage, identity comparison, symbol, generic status, cache, promotion or publication authority follows.
+
 ## Caller ensures E1 conjunction
 
 `accept_source_unary_caller_ensures_e1(source, typed, symbols, core, request, policy)` freshly constructs and immediately adopts native typing, single-valuedness and inhabitation in that order on identical inputs, preserving lower errors and returning their boolean conjunction. It adds no holder, storage or identity comparison. Currentness remains caller-owned; no symbol introduction, E2/E4 or whole caller acceptance/status, promotion, publication or cache authority follows.
