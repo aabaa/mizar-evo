@@ -55,6 +55,10 @@ acceptance, artifact serialization, or LSP protocol conversion.
 - `mizar-lsp` JSON-RPC payloads, document-version handling, range conversion,
   code actions, or editor commands.
 
+## Lane-current caller ensures check
+
+`CompilerDriver::check_current_source_unary_caller_ensures(session, snapshots, source, policy)` selects only its stored session by ID. Unknown sessions refuse; the existing combined lane/registry publication decision must be Current before and after one unchanged [BuildSession check](request.md#current-captured-caller-ensures-check), including lower errors. Current boolean/error results pass through unchanged. This point check adds no later editor/currentness, receipt, status or publication authority and requires no output publisher.
+
 ## Public Enum Compatibility
 
 All public enums in this module are downstream-facing driver/session boundary

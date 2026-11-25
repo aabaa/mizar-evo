@@ -434,6 +434,30 @@ impl CompilerDriver {
         self.sessions.get(&session).map(|record| &record.session)
     }
 
+    /// Checks the stored native caller capture while its lane and registry remain current.
+    /// The result carries no authority for a later publication or editor state.
+    pub fn check_current_source_unary_caller_ensures<A: SessionIdAllocator>(
+        &self,
+        session: BuildSessionId,
+        snapshots: &SnapshotRegistry<A>,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+    ) -> Result<bool, String> {
+        let session = &self
+            .sessions
+            .get(&session)
+            .ok_or("algorithms.driver.unknown_session")?
+            .session;
+        if self.lanes.publication_decision(snapshots, session) != PublicationDecision::Current {
+            return Err("algorithms.driver.current_session_required".into());
+        }
+        let result = session.check_current_source_unary_caller_ensures(snapshots, source, policy);
+        if self.lanes.publication_decision(snapshots, session) != PublicationDecision::Current {
+            return Err("algorithms.driver.current_session_required".into());
+        }
+        result
+    }
+
     pub fn cancellation_policy(&self, session: BuildSessionId) -> Option<&CancellationPolicy> {
         self.sessions
             .get(&session)
