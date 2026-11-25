@@ -67,12 +67,14 @@ fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
     // Independent oracle: the source body gives r=a; object(a) is the only guard.
     // Build the processed proposition literally, using Formula's canonical encoder.
     {
-        use mizar_core::{control_flow::ObligationHandoffId, core_ir::{CoreTermKind, CoreVarId,
+        use mizar_core::{control_flow::ObligationHandoffId, core_ir::{CoreNodeRef, CoreSourceRef,
+            CoreTermKind, CoreVarId, GeneratedFrom, GeneratedOriginKind,
             LocalProofOrProgramPath, NormalizedSemanticOrigin, ObligationSeedStatus}};
         use mizar_kernel::{certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
             checker::*, clause::{Atom, SymbolKey, SymbolKind, Term, VariableId},
             formula_evidence::{Formula, FormulaEvidenceParseContext, parse_formula_evidence},
             rejection::TargetVcFingerprint};
+        use mizar_session::SessionIdAllocator;
         use mizar_vc::{kernel_evidence_handoff::*, vc_ir::*};
         let (original, slice) = identity.clone().unwrap();
         let caller = core.algorithms().get(request.caller).unwrap();
@@ -108,14 +110,19 @@ fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
         let snapshot = mizar_session::BuildSnapshotId::from_published_schema_str(&format!(
             "mizar-session-build-snapshot-v1:{}", mizar_session::lower_hex(original.obligation_fingerprint().as_bytes()))).unwrap();
         let parts = VcSetParts {
-            schema_version: VcSchemaVersion::new("vc-v1"), snapshot, source: core.source_id(),
+            schema_version: VcSchemaVersion::new("vc-v1"), snapshot,
+            source: mizar_session::InMemorySessionIdAllocator::new().next_source_id(snapshot).unwrap(),
             module: VcModuleRef::new(format!("package={}:{};module={}:{}",
                 core.module_id().package().as_str().len(), core.module_id().package().as_str(),
                 core.module_id().path().as_str().len(), core.module_id().path().as_str())),
             generated_formulas,
             vcs: vec![VcIr {
                 id: vc, kind: VcKind::AlgorithmE1Typing,
-                source: VcSourceRef { primary: core.source_map().algorithm_sources[&request.statement].clone(), related: vec![] },
+                source: VcSourceRef { primary: CoreSourceRef::generated(GeneratedFrom {
+                    owner: CoreNodeRef::Algorithm(request.caller), kind: GeneratedOriginKind::TypePredicate,
+                    key: original.obligation_anchor().as_str().into(),
+                    reason: "checked-unary-caller-return-typing".into(),
+                }), related: vec![] },
                 seed: SeedVcRef { handoff: handoff_id },
                 anchor: ObligationAnchor {
                     owner: AnchorOwner::Algorithm(request.caller), kind: VcKind::AlgorithmE1Typing,
@@ -643,25 +650,27 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
 
     let mut baseline = None;
     let mut evidence_target = None;
-    for (package, module, formal, actual, child, caller_name, flags, trivia, equivalent) in [
-        ("unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", true),
-        ("unary-child", "caller_ensures", "formal", "actual", "child", "caller", [false, false], "\n:: clause trivia\n", true),
-        ("unary-child", "caller_ensures", "same", "same", "child", "caller", [false, false], " ", true),
-        ("other-package", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", false),
-        ("unary-child", "other_module", "a", "b", "child", "caller", [false, false], " ", false),
-        ("unary-child", "caller_ensures", "a", "b", "renamed", "caller", [false, false], " ", false),
-        ("unary-child", "caller_ensures", "a", "b", "child", "renamed", [false, false], " ", false),
-        ("unary-child", "caller_ensures", "a", "b", "child", "caller", [true, false], " ", false),
-        ("unary-child", "caller_ensures", "a", "b", "child", "caller", [false, true], " ", false),
-        ("unary-child", "caller_ensures", "input", "arg", "renamed", "outer", [true, false], "\n:: clause trivia\n", false),
-        ("unary-child", "caller_ensures", "same", "same", "inner", "outer", [false, true], " ", false),
-        ("unary-child", "caller_ensures", "a", "b", "child", "caller", [true, true], " ", false),
+    for (source_skip, package, module, formal, actual, child, caller_name, flags, trivia, equivalent) in [
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", true),
+        (1, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", true),
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], "\n:: clause trivia\n", true),
+        (0, "unary-child", "caller_ensures", "formal", "actual", "child", "caller", [false, false], "\n:: clause trivia\n", true),
+        (0, "unary-child", "caller_ensures", "same", "same", "child", "caller", [false, false], " ", true),
+        (0, "other-package", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", false),
+        (0, "unary-child", "other_module", "a", "b", "child", "caller", [false, false], " ", false),
+        (0, "unary-child", "caller_ensures", "a", "b", "renamed", "caller", [false, false], " ", false),
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "renamed", [false, false], " ", false),
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [true, false], " ", false),
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, true], " ", false),
+        (0, "unary-child", "caller_ensures", "input", "arg", "renamed", "outer", [true, false], "\n:: clause trivia\n", false),
+        (0, "unary-child", "caller_ensures", "same", "same", "inner", "outer", [false, true], " ", false),
+        (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [true, true], " ", false),
     ] {
         let flag = |yes| if yes { "terminating " } else { "" };
         let clause = format!("result = {actual}");
         let text = format!("definition let {formal} be object; {}algorithm {child}({formal}) -> object do return {formal}; end; end;{trivia}definition let {actual} be object; {}algorithm {caller_name}({actual}) -> object ensures {clause} do return {child}({actual}); end; end;", flag(flags[0]), flag(flags[1]));
         let (source, nodes, collected, _) =
-            source_registration_formula_inputs(&text, package, module, 0);
+            source_registration_formula_inputs(&text, package, module, source_skip);
         let typed = super::super::source_registration_receiver(&source, nodes).unwrap();
         let before = (source.clone(), typed.clone(), collected.env().clone());
         let checked = check_source_unary_child_call(&source, collected.env(), &typed).unwrap();
@@ -1087,9 +1096,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         assert_eq!(checked_typing.1.class, mizar_proof::policy::CandidatePolicyClass::DischargedBuiltin);
         assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), checked_typing);
         let base_target = evidence_target.get_or_insert_with(|| checked_typing.0.target_vc_fingerprint().clone());
-        if !equivalent {
-            assert_ne!(checked_typing.0.target_vc_fingerprint(), base_target);
-        }
+        assert_eq!(checked_typing.0.target_vc_fingerprint() == base_target, equivalent);
 
         let native = NativeE2::from_source(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         assert!(native.adopt_original_request(&source, &typed, collected.env(), &core, &request, &policy).unwrap());
