@@ -41,9 +41,11 @@ use mizar_syntax::ast::{
     SurfaceNodeKind as K, SurfaceOperatorAssociativity, SurfaceQuantifierKind, SurfaceTokenKind,
 };
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt::{self, Write as _},
+    rc::Rc,
 };
 
 /// Carries syntax identity without admitting any node's semantic role.
@@ -19262,15 +19264,35 @@ fn status_rank(status: NormalizedTypeStatus) -> u8 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct StructuralTypeKey {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StructuralTypeKey(Rc<StructuralTypeNode>);
+
+impl PartialOrd for StructuralTypeKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for StructuralTypeKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Interned equal children share identity. Never use addresses for order.
+        if Rc::ptr_eq(&self.0, &other.0) {
+            Ordering::Equal
+        } else {
+            self.0.cmp(&other.0)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct StructuralTypeNode {
     head: TypeHeadRef,
     args: Vec<StructuralTypeKey>,
     positive: Vec<StructuralAttributeKey>,
     negative: Vec<StructuralAttributeKey>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct StructuralAttributeKey {
     symbol: SymbolId,
     args: Vec<StructuralTypeKey>,
@@ -19279,10 +19301,16 @@ struct StructuralAttributeKey {
 impl NormalizedTypeTable {
     fn into_canonical(self) -> (Self, BTreeMap<NormalizedTypeId, NormalizedTypeId>) {
         let mut memo = BTreeMap::new();
+        let mut interner = BTreeSet::new();
         let mut by_key = BTreeMap::<StructuralTypeKey, Vec<NormalizedTypeId>>::new();
         for (old_id, _) in self.iter() {
             by_key
-                .entry(structural_type_key(old_id, &self.entries, &mut memo))
+                .entry(structural_type_key(
+                    old_id,
+                    &self.entries,
+                    &mut memo,
+                    &mut interner,
+                ))
                 .or_default()
                 .push(old_id);
         }
@@ -19394,31 +19422,36 @@ fn structural_type_key(
     id: NormalizedTypeId,
     entries: &[NormalizedType],
     memo: &mut BTreeMap<NormalizedTypeId, StructuralTypeKey>,
+    interner: &mut BTreeSet<StructuralTypeKey>,
 ) -> StructuralTypeKey {
     if let Some(key) = memo.get(&id) {
         return key.clone();
     }
     let entry = &entries[id.index()];
-    let key = StructuralTypeKey {
+    let key = StructuralTypeKey(Rc::new(StructuralTypeNode {
         head: entry.head.clone(),
         args: entry
             .args
             .iter()
-            .map(|arg| structural_type_key(*arg, entries, memo))
+            .map(|arg| structural_type_key(*arg, entries, memo, interner))
             .collect(),
         positive: entry
             .attributes
             .positive
             .iter()
-            .map(|attribute| structural_attribute_key(attribute, entries, memo))
+            .map(|attribute| structural_attribute_key(attribute, entries, memo, interner))
             .collect(),
         negative: entry
             .attributes
             .negative
             .iter()
-            .map(|attribute| structural_attribute_key(attribute, entries, memo))
+            .map(|attribute| structural_attribute_key(attribute, entries, memo, interner))
             .collect(),
-    };
+    }));
+    let key = interner.get(&key).cloned().unwrap_or_else(|| {
+        interner.insert(key.clone());
+        key
+    });
     memo.insert(id, key.clone());
     key
 }
@@ -19427,13 +19460,14 @@ fn structural_attribute_key(
     attribute: &AttributeInstance,
     entries: &[NormalizedType],
     memo: &mut BTreeMap<NormalizedTypeId, StructuralTypeKey>,
+    interner: &mut BTreeSet<StructuralTypeKey>,
 ) -> StructuralAttributeKey {
     StructuralAttributeKey {
         symbol: attribute.symbol.clone(),
         args: attribute
             .args
             .iter()
-            .map(|arg| structural_type_key(*arg, entries, memo))
+            .map(|arg| structural_type_key(*arg, entries, memo, interner))
             .collect(),
     }
 }

@@ -25,6 +25,452 @@ use mizar_session::{
 use mizar_syntax as syntax;
 include!("../../tests/support/source_variable_semantics_unit.rs");
 
+fn perf_b04_shared_table(depth: usize, attributes: bool) -> NormalizedTypeTable {
+    let source = source_id();
+    let mut table = NormalizedTypeTable::new();
+    for level in 0..=depth {
+        let mut args = Vec::new();
+        let mut attribute_set = AttributeSet::empty();
+        if level > 0 {
+            let child = NormalizedTypeId::new(level - 1);
+            if attributes {
+                let attribute = AttributeInstance {
+                    symbol: symbol_id("a", "Dag.a"),
+                    args: vec![child],
+                    source_range: range(source, level, level + 1).into(),
+                    spelling: "a".into(),
+                };
+                attribute_set.positive.push(attribute.clone());
+                attribute_set.negative.push(attribute);
+            } else {
+                args = vec![child, child];
+            }
+        }
+        table.intern(NormalizedTypeDraft {
+            head: if level == 0 {
+                TypeHeadRef::BuiltinObject
+            } else {
+                TypeHeadRef::Mode(symbol_id("m", "Dag.m"))
+            },
+            args,
+            attributes: attribute_set,
+            source: TypeSource::new("dag", range(source, level, level + 1)),
+            status: NormalizedTypeStatus::Known,
+        });
+    }
+    table
+}
+
+fn perf_b04_table(mut entries: Vec<NormalizedType>) -> NormalizedTypeTable {
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.id = NormalizedTypeId::new(index);
+    }
+    NormalizedTypeTable {
+        ids_by_key: entries
+            .iter()
+            .map(|e| (NormalizedTypeKey::from(e), e.id))
+            .collect(),
+        entries,
+    }
+}
+
+fn perf_b04_permuted(table: &NormalizedTypeTable, order: &[usize]) -> NormalizedTypeTable {
+    let id = |old: NormalizedTypeId| {
+        NormalizedTypeId::new(order.iter().position(|i| *i == old.index()).unwrap())
+    };
+    perf_b04_table(
+        order
+            .iter()
+            .map(|index| {
+                let mut entry = table.entries[*index].clone();
+                entry.args.iter_mut().for_each(|arg| *arg = id(*arg));
+                for attr in entry
+                    .attributes
+                    .positive
+                    .iter_mut()
+                    .chain(&mut entry.attributes.negative)
+                {
+                    attr.args.iter_mut().for_each(|arg| *arg = id(*arg));
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
+fn perf_b04_reference(
+    table: &NormalizedTypeTable,
+) -> (
+    NormalizedTypeTable,
+    BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+) {
+    // This deliberately expands children, independently of the production key/interner.
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    struct Tree(
+        TypeHeadRef,
+        Vec<Tree>,
+        Vec<(SymbolId, Vec<Tree>)>,
+        Vec<(SymbolId, Vec<Tree>)>,
+    );
+    fn tree(table: &NormalizedTypeTable, id: NormalizedTypeId) -> Tree {
+        let e = &table.entries[id.index()];
+        let attrs = |list: &[AttributeInstance]| {
+            list.iter()
+                .map(|a| {
+                    (
+                        a.symbol.clone(),
+                        a.args.iter().map(|id| tree(table, *id)).collect(),
+                    )
+                })
+                .collect()
+        };
+        Tree(
+            e.head.clone(),
+            e.args.iter().map(|id| tree(table, *id)).collect(),
+            attrs(&e.attributes.positive),
+            attrs(&e.attributes.negative),
+        )
+    }
+    let keys: Vec<_> = table.iter().map(|(id, _)| tree(table, id)).collect();
+    let mut ordered = keys.clone();
+    ordered.sort();
+    ordered.dedup();
+    let remap: BTreeMap<_, _> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, key)| {
+            (
+                NormalizedTypeId::new(i),
+                NormalizedTypeId::new(ordered.binary_search(key).unwrap()),
+            )
+        })
+        .collect();
+    let mut expected = Vec::new();
+    for key in ordered {
+        let group: Vec<_> = table
+            .entries
+            .iter()
+            .filter(|e| keys[e.id.index()] == key)
+            .collect();
+        let mut entry = group
+            .iter()
+            .copied()
+            .min_by_key(|e| {
+                (
+                    format!("{:?}", e.source.range.source_id),
+                    SourceRangeKey::from(e.source.range),
+                    e.source.spelling.clone(),
+                )
+            })
+            .unwrap()
+            .clone();
+        entry.args.iter_mut().for_each(|id| *id = remap[id]);
+        let statuses = [
+            NormalizedTypeStatus::Known,
+            NormalizedTypeStatus::Degraded,
+            NormalizedTypeStatus::Error,
+        ];
+        entry.status = *statuses
+            .iter()
+            .rev()
+            .find(|status| group.iter().any(|e| e.status == **status))
+            .unwrap();
+        for positive in [true, false] {
+            let mut attributes: Vec<_> = group
+                .iter()
+                .flat_map(|e| {
+                    if positive {
+                        &e.attributes.positive
+                    } else {
+                        &e.attributes.negative
+                    }
+                })
+                .cloned()
+                .collect();
+            for a in &mut attributes {
+                a.args.iter_mut().for_each(|id| *id = remap[id]);
+            }
+            attributes.sort();
+            attributes.dedup_by(|a, b| a.symbol == b.symbol && a.args == b.args);
+            if positive {
+                entry.attributes.positive = attributes;
+            } else {
+                entry.attributes.negative = attributes;
+            }
+        }
+        expected.push(entry);
+    }
+    (perf_b04_table(expected), remap)
+}
+
+#[test]
+fn perf_b04_small_dags_match_expanded_reference() {
+    for table in [
+        NormalizedTypeTable::new(),
+        perf_b04_shared_table(3, false),
+        perf_b04_shared_table(3, true),
+    ] {
+        assert_eq!(table.clone().into_canonical(), perf_b04_reference(&table));
+        let forward = perf_b04_permuted(&table, &(0..table.len()).rev().collect::<Vec<_>>());
+        assert_eq!(
+            forward.clone().into_canonical(),
+            perf_b04_reference(&forward)
+        );
+    }
+}
+
+#[test]
+fn perf_b04_permutations_duplicates_and_idempotence() {
+    let original = perf_b04_shared_table(3, true);
+    let mut entries = original.entries.clone();
+    for mut entry in original.entries.clone() {
+        for a in entry
+            .attributes
+            .positive
+            .iter_mut()
+            .chain(&mut entry.attributes.negative)
+        {
+            a.args
+                .iter_mut()
+                .for_each(|id| *id = NormalizedTypeId::new(id.index() + original.len()));
+        }
+        entries.push(entry);
+    }
+    let table = perf_b04_table(entries);
+    let order = [7, 2, 5, 0, 3, 6, 1, 4];
+    let permuted = perf_b04_permuted(&table, &order);
+    let (canonical, remap) = table.clone().into_canonical();
+    let (other, other_remap) = permuted.clone().into_canonical();
+    assert_eq!(
+        (canonical.clone(), remap.clone()),
+        perf_b04_reference(&table)
+    );
+    assert_eq!(
+        (other.clone(), other_remap.clone()),
+        perf_b04_reference(&permuted)
+    );
+    assert_eq!(canonical, other);
+    for (new, old) in order.into_iter().enumerate() {
+        assert_eq!(
+            other_remap[&NormalizedTypeId::new(new)],
+            remap[&NormalizedTypeId::new(old)]
+        );
+    }
+    let (again, identity) = canonical.clone().into_canonical();
+    assert_eq!(canonical, again);
+    assert!(identity.iter().all(|(old, new)| old == new));
+}
+
+#[test]
+fn perf_b04_exact_identity_and_independent_equal_keys() {
+    let mut entries = perf_b04_shared_table(0, false).entries;
+    let base = entries[0].clone();
+    let id = NormalizedTypeId::new;
+    for head in [
+        TypeHeadRef::BuiltinSet,
+        TypeHeadRef::Mode(symbol_id("m", "Dag.m")),
+        TypeHeadRef::Mode(symbol_id("n", "Dag.n")),
+        TypeHeadRef::Structure(symbol_id("m", "Dag.m")),
+    ] {
+        entries.push(NormalizedType {
+            head,
+            ..base.clone()
+        });
+    }
+    for kind in [
+        TypeHeadErrorKind::Unknown,
+        TypeHeadErrorKind::WrongKind,
+        TypeHeadErrorKind::Ambiguous,
+        TypeHeadErrorKind::Unsupported,
+        TypeHeadErrorKind::Recovery,
+    ] {
+        entries.push(NormalizedType {
+            head: TypeHeadRef::Error(kind),
+            ..base.clone()
+        });
+    }
+    for args in [
+        vec![id(0)],
+        vec![id(0), id(0)],
+        vec![id(0), id(1)],
+        vec![id(1), id(0)],
+    ] {
+        entries.push(NormalizedType {
+            args,
+            ..base.clone()
+        });
+    }
+    for (symbol, args, positive) in [
+        ("a", vec![], true),
+        ("b", vec![], true),
+        ("a", vec![id(0)], true),
+        ("a", vec![id(0), id(1)], true),
+        ("a", vec![id(1), id(0)], true),
+        ("a", vec![], false),
+    ] {
+        let mut entry = base.clone();
+        let a = AttributeInstance {
+            symbol: symbol_id(symbol, symbol),
+            args,
+            source_range: base.source.range.into(),
+            spelling: symbol.into(),
+        };
+        if positive {
+            entry.attributes.positive.push(a);
+        } else {
+            entry.attributes.negative.push(a);
+        }
+        entries.push(entry);
+    }
+    entries.push(entries.last().unwrap().clone());
+    let table = perf_b04_table(entries);
+    let (canonical, remap) = table.clone().into_canonical();
+    assert_eq!(canonical.len(), table.len() - 1);
+    assert_eq!((canonical, remap.clone()), perf_b04_reference(&table));
+    assert_eq!(remap[&id(table.len() - 1)], remap[&id(table.len() - 2)]);
+    let key = || {
+        structural_type_key(
+            id(table.len() - 1),
+            &table.entries,
+            &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
+        )
+    };
+    let (left, right) = (key(), key());
+    assert!(!Rc::ptr_eq(&left.0, &right.0));
+    assert_eq!(left.cmp(&right), Ordering::Equal);
+    assert_eq!(left, right);
+}
+
+#[test]
+fn perf_b04_provenance_and_worst_status_survive_merging() {
+    let mut entries = perf_b04_shared_table(1, true).entries;
+    let (first, second) = source_ids_pair();
+    for (index, status) in [
+        NormalizedTypeStatus::Known,
+        NormalizedTypeStatus::Degraded,
+        NormalizedTypeStatus::Error,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut entry = entries[1].clone();
+        entry.source = TypeSource::new(
+            format!("source-{index}"),
+            range(if index == 0 { second } else { first }, index, index + 1),
+        );
+        entry.status = status;
+        for a in entry
+            .attributes
+            .positive
+            .iter_mut()
+            .chain(&mut entry.attributes.negative)
+        {
+            a.source_range = range(first, 10 - index, 11 - index).into();
+            a.spelling = format!("attribute-{index}");
+        }
+        entries.push(entry);
+    }
+    entries.remove(1);
+    let mut degraded = entries[1].clone();
+    degraded.head = TypeHeadRef::Structure(symbol_id("s", "Dag.s"));
+    degraded.status = NormalizedTypeStatus::Degraded;
+    entries.push(degraded.clone());
+    degraded.status = NormalizedTypeStatus::Known;
+    entries.push(degraded);
+    let table = perf_b04_table(entries);
+    let expected = perf_b04_reference(&table);
+    let (canonical, remap) = table.into_canonical();
+    assert_eq!((canonical.clone(), remap), expected);
+    assert_eq!(
+        canonical
+            .entries
+            .iter()
+            .map(|e| e.status)
+            .collect::<Vec<_>>(),
+        [
+            NormalizedTypeStatus::Known,
+            NormalizedTypeStatus::Error,
+            NormalizedTypeStatus::Degraded
+        ]
+    );
+    for a in canonical.entries[1]
+        .attributes
+        .positive
+        .iter()
+        .chain(&canonical.entries[1].attributes.negative)
+    {
+        assert_eq!(a.spelling, "attribute-2");
+    }
+}
+
+fn perf_b04_assert_shared_dag(attributes: bool) {
+    for depth in [2, 8, 16, 32, 64] {
+        let table = perf_b04_shared_table(depth, attributes);
+        let mut memo = BTreeMap::new();
+        let mut interner = BTreeSet::new();
+        structural_type_key(
+            NormalizedTypeId::new(depth),
+            &table.entries,
+            &mut memo,
+            &mut interner,
+        );
+        assert_eq!(memo.len(), depth + 1);
+        assert_eq!(interner.len(), depth + 1);
+        let edges: usize = interner
+            .iter()
+            .map(|k| {
+                k.0.args.len()
+                    + k.0
+                        .positive
+                        .iter()
+                        .chain(&k.0.negative)
+                        .map(|a| a.args.len())
+                        .sum::<usize>()
+            })
+            .sum();
+        assert_eq!(edges, 2 * depth);
+        let (canonical, remap) = table.into_canonical();
+        assert_eq!(canonical.len(), depth + 1);
+        for level in 0..=depth {
+            let id = NormalizedTypeId::new(level);
+            assert_eq!(remap[&id], id);
+            if level == 0 {
+                continue;
+            }
+            let previous = NormalizedTypeId::new(level - 1);
+            let key = &memo[&id].0;
+            let children = if attributes {
+                vec![&key.positive[0].args[0], &key.negative[0].args[0]]
+            } else {
+                key.args.iter().collect()
+            };
+            assert_eq!(children.len(), 2);
+            for child in children {
+                assert!(Rc::ptr_eq(&child.0, &memo[&previous].0));
+            }
+            let e = canonical.get(id).unwrap();
+            if attributes {
+                assert!(e.args.is_empty());
+                assert_eq!(e.attributes.positive[0].args, [previous]);
+                assert_eq!(e.attributes.negative[0].args, [previous]);
+            } else {
+                assert_eq!(e.args, [previous, previous]);
+            }
+        }
+    }
+}
+
+#[test]
+fn perf_b04_shared_type_arguments_preserve_dag() {
+    perf_b04_assert_shared_dag(false);
+}
+
+#[test]
+fn perf_b04_shared_attribute_arguments_preserve_dag() {
+    perf_b04_assert_shared_dag(true);
+}
+
 fn source_nodes_typed(
     source: &SurfaceResolvedArena,
     edit: impl FnOnce(&mut Vec<crate::typed_ast::TypedNode>),
