@@ -664,7 +664,7 @@ arena 間の canonical equality は association を認可しない。この pass
 
 `from_source_with_ensures_and_schema` は同じ五入力で変更しない [clause-bearing typing schema checker](../../mizar-vc/ja/generator.md#clause-bearing-unary-caller-e1-typing-request) を一度呼び、実際の同一呼出しの schema と `(Self, u16)` を返し、request 全体の複製、正確な tuple、同一呼出しの借用 Core を既存 field に保持する。`from_source_with_ensures` は委譲して scalar のみ捨てる。`matches_source_with_ensures` は最初に変更しない clause-bearing producer を呼び、request/tuple 全体と Core ポインタの一致より先にエラーを保持する。同内容の別 arena は古い association に一致せず、新規構築は成功する。Kernel 再検査や schema storage は追加しない。従来の constructor/recheck、identity、従来の policy consumption、native adoption は変更せず、この association の identity を含め caller ensures を拒否する。後段の権限は与えない。
 
-`obligation_identity_with_ensures` は同じ五入力で最初に未変更の `matches_source_with_ensures` を呼び、エラーを伝播し、不一致なら None を返す。一致時は同一引数で [ensures typing canonical inputs](../../mizar-vc/ja/dependency_slice.md#source-unary-caller-e1-typing-canonical-inputs) を取得する。完全な小文字 VC hash を `source-unary-caller-ensures-e1-typing-candidate-anchor-v1:` に続け、通常の五文字列 obligation object を Interface `mizar-proof/source-unary-caller-ensures-e1-typing/obligation` v1.0 で hash する。field・policy 入力・Kernel 再検査なしに Some(既存 ProofObligationIdentity, raw slice 全体) を返す。canonical equality は arena 間 association や後段権限を与えず、従来/native identity は引き続き ensures を拒否する。
+`obligation_identity_with_ensures` は同じ五入力で最初に未変更の `matches_source_with_ensures` を呼び、エラーを伝播し、不一致なら None を返す。一致時は同一引数で [ensures typing canonical inputs](../../mizar-vc/ja/dependency_slice.md#source-unary-caller-e1-typing-canonical-inputs) を取得する。完全な小文字 VC hash を `source-unary-caller-ensures-e1-typing-candidate-anchor-v1:` に続け、通常の五文字列 obligation object を Interface `mizar-proof/source-unary-caller-ensures-e1-typing/obligation` v1.0 で hash する。field・policy 入力・Kernel 再検査なしに Some(既存 ProofObligationIdentity, raw slice 全体) を返す。canonical equality は arena 間 association や後段権限を与えず、従来の identity は引き続き ensures を拒否する。
 
 ## Caller E1 typing current-policy consumption
 
@@ -673,6 +673,8 @@ arena 間の canonical equality は association を認可しない。この pass
 `consume_source_unary_caller_ensures_e1_typing` は同じ六入力で最初に `SourceUnaryCallerE1TypingAssociation::from_source_with_ensures_and_schema` を一度呼び、上流エラーを保持する。上記と同じ Builtin/実際の checker-schema 完全一致規則と拒否を適用し、identity を前提とせず clause-bearing association 全体と現行 fingerprint を返す。従来の consumer、identity、native adoption は引き続き caller ensures を拒否し、schema storage や後段の権限は与えない。
 
 ## Native caller E1 typing adoption
+
+`obligation_identity_with_ensures` は adoption と同じ六入力で最初に変更しない `adopt_original_request_with_ensures` を一度呼び、エラーを伝播し、false は None とする。true なら同じ五つの source 入力で保持した association の変更しない [ensures typing identity](#arena-local-caller-e1-typing-association) と whole raw slice を返す。一致する呼出しでは毎回現行 policy を検査し、arena 間 canonical 一致は adoption や再利用の権限を与えない。raw Open/unknown/IncompleteUncacheable/cache-miss と後段の権限境界を保持する。
 
 `from_source_with_ensures` は同じ六入力で変更しない [ensures typing consumer](#caller-e1-typing-current-policy-consumption) を一度呼び、fingerprint だけを破棄して association 全体を既存 field に保持する。`adopt_original_request_with_ensures` は最初に変更しない `matches_source_with_ensures` を呼び、認証エラーを保持し、whole request/tuple/Core ポインタ不一致なら拒否 policy でも false を返す。一致時は渡された現行 policy で同じ ensures consumer を新たに一度呼び、エラーを保持して元の typing sub-obligation だけを採用する。schema storage や identity 前提は追加せず、currentness は呼出側が担う。従来の構築・adoption・identity はこの holder の identity を含め caller ensures を拒否し、後段の権限は与えない。
 
