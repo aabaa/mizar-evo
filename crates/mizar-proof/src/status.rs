@@ -2824,6 +2824,31 @@ impl<'core> NativeUnaryCallerE1Inhabitation<'core> {
     }
 }
 
+/// Conjoins the three original caller ensures E1 prerequisites under current policy.
+/// Currentness remains caller-owned; this introduces no symbol or later authority.
+pub fn accept_source_unary_caller_ensures_e1(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<bool, String> {
+    let typing = NativeUnaryCallerE1Typing::from_source_with_ensures(
+        source, typed, symbols, core, request, policy,
+    )?
+    .adopt_original_request_with_ensures(source, typed, symbols, core, request, policy)?;
+    let single = NativeUnaryCallerE1SingleValuedness::from_source_with_ensures(
+        source, typed, symbols, core, request, policy,
+    )?
+    .adopt_original_request_with_ensures(source, typed, symbols, core, request, policy)?;
+    let inhabitation = NativeUnaryCallerE1Inhabitation::from_source_with_ensures(
+        source, typed, symbols, core, request, policy,
+    )?
+    .adopt_original_request_with_ensures(source, typed, symbols, core, request, policy)?;
+    Ok(typing && single && inhabitation)
+}
+
 /// Arena-local association of a complete authenticated caller E4 request and result.
 /// Canonical identity grants no currentness, policy, adoption or status authority.
 pub struct SourceUnaryCallerE4Association<'core> {
