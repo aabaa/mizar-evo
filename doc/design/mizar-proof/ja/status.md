@@ -690,6 +690,8 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `from_source_with_ensures` は同じ五入力で変更しない [clause-bearing E1 checker](../../mizar-vc/ja/generator.md#clause-bearing-unary-caller-e1-inhabitation-request) を一度呼び、request 全体の clone、正確な tuple、同一呼出しの result を既存 field に保持する。`matches_source_with_ensures` は変更しない clause-bearing request producer を先に呼び、エラーを保持してから request/tuple 全体の等価性と Core ポインタ同一性を比較する。同内容の別 arena は旧 association と一致せず、新規構築は成功する。既存 getter が生成物を返し、Kernel 再検査や schema 保存は追加しない。旧 recheck/identity、policy consumption、native adoption は変更せず、この association の identity を含め caller ensures を拒否する。後続権限は付与しない。
 
+`obligation_identity_with_ensures` は同じ五入力で最初に未変更の `matches_source_with_ensures` を呼び、認証エラーを伝播し、不一致は None とする。一致時は同じ引数で [ensures inhabitation canonical inputs](../../mizar-vc/ja/dependency_slice.md#source-unary-caller-e1-inhabitation-canonical-inputs) を得る。完全な小文字 VC hash を `source-unary-caller-ensures-e1-inhabitation-candidate-anchor-v1:` に続け、通常の五文字列 obligation object に Interface `mizar-proof/source-unary-caller-ensures-e1-inhabitation/obligation` v1.0 を使う。Some(既存 ProofObligationIdentity, whole raw slice) を返し、field・policy 入力・追加 Kernel check はない。arena 間の canonical 一致は association を認可せず、native identity と後続権限は保留する。
+
 ## Native caller E1 inhabitation adoption
 
 `NativeUnaryCallerE1Inhabitation::from_source(source, typed, symbols, core, request, policy)` は変更しない [association 全体](#arena-local-caller-e1-inhabitation-association) を一度構築し、保持する実際の Kernel result を既存の [object policy evaluator](./policy.md#bounded-native-positive-result-policy) に渡す。保持するのは association のみで fingerprint は破棄する。認証・checker エラーは既存の `algorithm.proof.native_e1_policy_rejected` より先に返す。
