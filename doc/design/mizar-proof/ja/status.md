@@ -696,6 +696,10 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `from_source_with_ensures` は同じ六入力で既存の clause-bearing association を一度構築し、保持する実際の result を同じ object-policy evaluator に渡し、既存 association のみを保持する。`adopt_original_request_with_ensures` は最初に `matches_source_with_ensures` を呼び、認証エラーを保持し、request/tuple 全体または Core ポインタが不一致なら false を返す。一致時のみ毎回現行 policy を評価し、既存 E1 拒否を保持する。Kernel 再検査や schema storage は追加しない。従来の採用、passive/native identity、独立した policy consumption は変更せず、この holder の identity を含め caller ensures を拒否する。後続権限は付与しない。
 
+## Caller ensures E1 conjunction
+
+`accept_source_unary_caller_ensures_e1(source, typed, symbols, core, request, policy)` は同一入力で native typing、single-valuedness、inhabitation をこの順に毎回構築して直ちに採用し、下位エラーを保持して三つの真偽値の論理積を返す。holder、storage、identity 比較は追加しない。currentness は呼出側の責任であり、記号導入、E2/E4、caller 全体の acceptance/status、promotion、publication、cache の権限は付与しない。
+
 ## Arena-local caller E4 association
 
 `SourceUnaryCallerE4Association` の `from_source_with_ensures` は同じ五つの source 入力で既存 VC clause-bearing E4 checker を一度だけ呼び、request 全体の複製、正確な descriptor、同じ呼出しの checked result を既存 field に atomic に保持する。`matches_source_with_ensures` は最初に clause-bearing descriptor を再認証し、Kernel 再検査なしで request/descriptor 全体と Core ポインタの一致を要求する。同内容の別 arena は古い association に一致せず、新規構築は成功する。この二つは局所 association/recheck のみを与え、既存 getter が保持値を返し、currentness は呼出側が担う。従来の構築/recheck、identity、policy consumption、native adoption は変更せず、この association の identity を含め caller ensures を拒否する。schema storage や後段の権限は追加しない。
