@@ -39,3 +39,7 @@ mizar-doc = { path = "../mizar-doc" }
 [[bench]]
 name = "source_pipeline"
 harness = false
+
+[[bench]]
+name = "verification_scaling"
+harness = false
