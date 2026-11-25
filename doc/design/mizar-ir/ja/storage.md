@@ -91,13 +91,24 @@ handle に記録された同じ generation に属し、期待される runtime k
 storage は別の IR kind として downcast したり deserialize したりしてはならない。
 
 blob-backed payload の typed read path は、まず handle generation、runtime kind tag、
-schema version、blob content hash を検証する。その後、その output kind と `T` に正確に
+schema version を検証する。schema-bound blob content hash は sealing 時に storage が
+不変 bytes の所有権を取得した時点で確定し、read は再 hash せずその identity を使う。
+external/cache bytes には既存の認証を引き続き行う。cold read は、その output kind と `T` に正確に
 登録された schema binding だけを通じて decode する。schema mismatch、kind mismatch、
 corrupt bytes、codec data の欠落は storage error として fail closed する。read path は
 別 kind を推測したり、byte を再解釈したり、cache validation を合成したりしてはならない。
 producer-provided decoder は storage mutex の外で実行する。decoder error または panic は
 `CorruptBlob` として fail closed し、storage を poison したり cache record を authority に
 変えたりしてはならない。
+
+成功した decode 値は同じ seal 済み physical slot 内で `Arc` を共有し、bytes が等しくても
+type、schema、snapshot/context、decoder を分離する。private LRU working set は
+service ごとに最大16個の decode slot を保持する。
+eviction は storage の Arc を解放し、caller の値や producer capture は解放しない。
+error と panic は cache しない。並行 cold read は待機せず独立して decode でき、decode 後に
+まだ常駐している成功値を共有する。不要になった decode 値の破棄は storage mutex の外で行う。
+collection は cache 値を削除し、進行中の decode が
+collect 済み slot を再登録することを防ぐ。cache、publication、proof authority は付与しない。
 
 handle は proof evidence ではない。後続 adapter が cache から rehydrate した handle を
 含め、handle を持つことは proof status や trusted status を昇格しない。

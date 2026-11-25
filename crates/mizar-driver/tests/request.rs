@@ -2129,7 +2129,17 @@ mod q1_comments {
                     );
                     f.publisher.validate_current_snapshot(snapshot).unwrap();
                 }
-                "unreadable" => f.readable.store(false, Ordering::Relaxed),
+                "unreadable" => {
+                    for index in 0..16 {
+                        let pressure = f.publish((), &format!("pressure-{index}"), false, vec![]);
+                        f.publisher.storage().get(&pressure).unwrap();
+                    }
+                    f.readable.store(false, Ordering::Relaxed);
+                    assert!(matches!(
+                        f.publisher.storage().get(&frontend),
+                        Err(mizar_ir::storage::StorageError::CorruptBlob { .. })
+                    ));
+                }
                 "collected" => {
                     assert_eq!(
                         f.publisher

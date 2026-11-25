@@ -5,7 +5,7 @@
 
 use std::{
     any::{Any, TypeId, type_name},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     error::Error,
     fmt,
     marker::PhantomData,
@@ -20,6 +20,8 @@ use crate::identity::{
 
 /// Default canonical payload size above which outputs spill to blobs.
 pub const DEFAULT_BLOB_SPILL_THRESHOLD: usize = 64 * 1024;
+
+const MAX_ACTIVE_DECODED_SLOTS: usize = 16;
 
 /// Storage schema version for a phase-output payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, std::hash::Hash)]
@@ -237,6 +239,7 @@ struct StorageState {
     outputs: HashMap<PhaseOutputId, Vec<OutputSlotId>>,
     output_generations: HashMap<PhaseOutputId, u64>,
     blobs: HashMap<ContentBlobId, Arc<Vec<u8>>>,
+    decoded: VecDeque<(OutputSlotId, Arc<dyn Any + Send + Sync>)>,
     collected_outputs: HashSet<PhaseOutputId>,
 }
 
@@ -296,8 +299,6 @@ enum PayloadRead {
     Resident(Arc<dyn Any + Send + Sync>),
     Blob {
         output: PhaseOutputId,
-        schema_version: SchemaVersion,
-        blob: ContentBlobId,
         bytes: Arc<Vec<u8>>,
         decoder: ErasedBlobDecoder,
     },
@@ -704,7 +705,7 @@ impl IrStorageService {
         T: Send + Sync + 'static,
     {
         let read = {
-            let state = self.state.lock().expect("IR storage mutex poisoned");
+            let mut state = self.state.lock().expect("IR storage mutex poisoned");
             let record = sealed_record_for_handle(&state, handle.any())?;
             reject_rust_type::<T>(record)?;
             let SlotState::Sealed(sealed) = &record.state else {
@@ -712,14 +713,56 @@ impl IrStorageService {
                     slot: slot_for_handle(&state, handle.any())?,
                 });
             };
-            payload_read_request(
-                &state,
-                handle.output(),
-                record.schema_version,
-                &sealed.payload,
-            )?
+            let read = payload_read_request(&state, handle.output(), &sealed.payload)?;
+            if let Some(index) = state
+                .decoded
+                .iter()
+                .position(|(slot, _)| *slot == handle.any().slot)
+            {
+                let entry = state.decoded.remove(index).expect("cached slot exists");
+                let value = entry.1.clone();
+                state.decoded.push_back(entry);
+                PayloadRead::Resident(value)
+            } else {
+                read
+            }
         };
-        let payload = read.resolve()?;
+        let decoded = matches!(read, PayloadRead::Blob { .. });
+        let mut payload = read.resolve()?;
+        if decoded && payload.is::<T>() {
+            let (winner, evicted) = {
+                let mut state = self.state.lock().expect("IR storage mutex poisoned");
+                // Decoding may reenter storage or race collection. Never repopulate
+                // a removed slot, and share a concurrent winner while it is resident.
+                if sealed_record_for_handle(&state, handle.any()).is_err() {
+                    (None, None)
+                } else if let Some(index) = state
+                    .decoded
+                    .iter()
+                    .position(|(slot, _)| *slot == handle.any().slot)
+                {
+                    let entry = state.decoded.remove(index).expect("cached slot exists");
+                    let winner = entry.1.clone();
+                    state.decoded.push_back(entry);
+                    (Some(winner), None)
+                } else {
+                    state
+                        .decoded
+                        .push_back((handle.any().slot, payload.clone()));
+                    let evicted = if state.decoded.len() > MAX_ACTIVE_DECODED_SLOTS {
+                        state.decoded.pop_front()
+                    } else {
+                        None
+                    };
+                    (None, evicted)
+                }
+            };
+            // Arbitrary payload destructors may also reenter storage.
+            if let Some(winner) = winner {
+                payload = winner;
+            }
+            drop(evicted);
+        }
 
         payload
             .downcast::<T>()
@@ -836,6 +879,7 @@ impl IrStorageService {
         let protected = input.protected_outputs.into_iter().collect::<HashSet<_>>();
         let mut summary = CollectionSummary::default();
         let mut drop_slots = Vec::new();
+        let mut decoded_drops = Vec::new();
 
         for (slot, record) in &state.slots {
             if record.snapshot != input.snapshot {
@@ -858,6 +902,13 @@ impl IrStorageService {
         }
 
         for slot in drop_slots {
+            if let Some(index) = state
+                .decoded
+                .iter()
+                .position(|(cached_slot, _)| *cached_slot == slot)
+            {
+                decoded_drops.push(state.decoded.remove(index));
+            }
             let Some(record) = state.slots.remove(&slot) else {
                 continue;
             };
@@ -892,6 +943,8 @@ impl IrStorageService {
             }
         }
 
+        drop(state);
+        drop(decoded_drops);
         summary
     }
 
@@ -1471,7 +1524,6 @@ fn build_payload_storage(
 fn payload_read_request(
     state: &StorageState,
     output: PhaseOutputId,
-    schema_version: SchemaVersion,
     payload: &PayloadStorage,
 ) -> Result<PayloadRead, StorageError> {
     match payload {
@@ -1483,8 +1535,6 @@ fn payload_read_request(
                 .ok_or(StorageError::CorruptBlob { output })?;
             Ok(PayloadRead::Blob {
                 output,
-                schema_version,
-                blob: *blob,
                 bytes: bytes.clone(),
                 decoder: decoder.clone(),
             })
@@ -1498,14 +1548,10 @@ impl PayloadRead {
             Self::Resident(value) => Ok(value),
             Self::Blob {
                 output,
-                schema_version,
-                blob,
                 bytes,
                 decoder,
             } => {
-                if content_blob_id(schema_version, bytes.as_slice()) != blob {
-                    return Err(StorageError::CorruptBlob { output });
-                }
+                // These immutable process-owned bytes were content-addressed at seal.
                 run_decoder(&decoder, bytes.as_slice())
                     .map_err(|_| StorageError::CorruptBlob { output })
             }
@@ -1521,7 +1567,14 @@ fn run_decoder(
         .map_err(|_| BlobDecodeError::new("blob decoder panicked"))?
 }
 
+#[cfg(test)]
+thread_local! {
+    static CONTENT_BLOB_HASH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn content_blob_id(schema_version: SchemaVersion, bytes: &[u8]) -> ContentBlobId {
+    #[cfg(test)]
+    CONTENT_BLOB_HASH_CALLS.with(|calls| calls.set(calls.get() + 1));
     let mut hasher = mizar_session::domain_hasher("mizar-ir/content-blob/v1");
     hasher.update(&schema_version.get().to_le_bytes());
     hasher.update(&(bytes.len() as u64).to_le_bytes());
@@ -1543,6 +1596,8 @@ fn blob_is_referenced(state: &StorageState, blob: ContentBlobId) -> bool {
 mod tests {
     use super::*;
     use crate::identity::{NamedInputHash, OutputIdentityInput, SnapshotHandleRegistry};
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn hash(seed: u8) -> Hash {
         Hash::from_bytes([seed; Hash::BYTE_LEN])
@@ -1674,6 +1729,8 @@ mod tests {
             *storage.get(&handle).expect("payload round-trips"),
             vec![1, 2, 3]
         );
+        let first = storage.get(&handle).expect("resident payload remains");
+        assert!(Arc::ptr_eq(&first, &storage.get(&handle).unwrap()));
         assert_eq!(handle.output(), lineage.output);
         assert_eq!(handle.snapshot(), snapshot);
         assert_eq!(handle.lineage(), &lineage);
@@ -1882,13 +1939,18 @@ mod tests {
         let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(3));
         let snapshot = snapshot(11);
         let payload = vec![1, 2, 3, 4];
+        let calls = Arc::new(AtomicUsize::new(0));
+        let decoder_calls = calls.clone();
         let handle = storage
             .seal_blob(SealBlobOutputInput {
                 slot: storage.allocate::<Vec<u8>>(allocation(snapshot, "blob")),
                 lineage: lineage(snapshot, "blob", 21),
                 side_tables: IrSideTables::default(),
                 canonical_bytes: payload.clone(),
-                decode: BlobDecoder::new(|bytes| Ok(bytes.to_vec())),
+                decode: BlobDecoder::new(move |bytes| {
+                    decoder_calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(bytes.to_vec())
+                }),
             })
             .expect("blob-backed seal succeeds");
 
@@ -1898,10 +1960,14 @@ mod tests {
 
         assert_eq!(*len, payload.len());
         assert_eq!(*blob, content_blob_id(SchemaVersion::new(1), &payload));
-        assert_eq!(
-            *storage.get(&handle).expect("blob payload decodes"),
-            payload
-        );
+        let first = storage.get(&handle).expect("blob payload decodes");
+        assert_eq!(*first, payload);
+        let hashes = CONTENT_BLOB_HASH_CALLS.with(|calls| calls.get());
+        for _ in 0..8 {
+            assert!(Arc::ptr_eq(&first, &storage.get(&handle).unwrap()));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(CONTENT_BLOB_HASH_CALLS.with(|calls| calls.get()), hashes);
     }
 
     #[test]
@@ -1922,40 +1988,56 @@ mod tests {
 
         let blob_backed =
             IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let decoder_calls = calls.clone();
         let handle = blob_backed
             .seal_blob(SealBlobOutputInput::<String> {
                 slot: blob_backed.allocate::<String>(allocation(snapshot, "above")),
                 lineage: lineage(snapshot, "above", 28),
                 side_tables: IrSideTables::default(),
                 canonical_bytes: b"stored-but-not-decodable".to_vec(),
-                decode: BlobDecoder::new(|_| Err(BlobDecodeError::new("decode failed"))),
+                decode: BlobDecoder::new(move |_| {
+                    decoder_calls.fetch_add(1, Ordering::SeqCst);
+                    Err(BlobDecodeError::new("decode failed"))
+                }),
             })
             .expect("above-threshold seal stores the blob before decode");
 
-        assert!(matches!(
-            blob_backed.get(&handle),
-            Err(StorageError::CorruptBlob { output }) if output == handle.output()
-        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                blob_backed.get(&handle),
+                Err(StorageError::CorruptBlob { output }) if output == handle.output()
+            ));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
     fn blob_decoder_panic_is_fail_closed_without_poisoning_storage() {
         let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
         let snapshot = snapshot(20);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let decoder_calls = calls.clone();
         let handle = storage
             .seal_blob(SealBlobOutputInput::<String> {
                 slot: storage.allocate::<String>(allocation(snapshot, "panic")),
                 lineage: lineage(snapshot, "panic", 36),
                 side_tables: IrSideTables::default(),
                 canonical_bytes: b"panic".to_vec(),
-                decode: BlobDecoder::new(|_| panic!("decoder panic")),
+                decode: BlobDecoder::new(move |_| {
+                    decoder_calls.fetch_add(1, Ordering::SeqCst);
+                    panic!("decoder panic")
+                }),
             })
             .expect("blob-backed seal does not run the decoder");
 
-        assert!(matches!(
-            storage.get(&handle),
-            Err(StorageError::CorruptBlob { output }) if output == handle.output()
-        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                storage.get(&handle),
+                Err(StorageError::CorruptBlob { output }) if output == handle.output()
+            ));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
 
         let after = storage
             .seal(SealOutputInput {
@@ -1982,6 +2064,9 @@ mod tests {
                 payload: "anchor".to_owned(),
             })
             .expect("anchor output seals");
+        let barrier = Arc::new(Barrier::new(2));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let decoder_calls = calls.clone();
         let reentrant_storage = storage.clone();
         let reentrant_anchor = anchor.clone();
         let blob = storage
@@ -1991,6 +2076,8 @@ mod tests {
                 side_tables: IrSideTables::default(),
                 canonical_bytes: vec![7, 7, 7, 7],
                 decode: BlobDecoder::new(move |bytes| {
+                    decoder_calls.fetch_add(1, Ordering::SeqCst);
+                    barrier.wait();
                     let anchor = reentrant_storage
                         .get(&reentrant_anchor)
                         .map_err(|error| BlobDecodeError::new(error.to_string()))?;
@@ -2000,10 +2087,209 @@ mod tests {
             })
             .expect("blob output seals");
 
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| storage.get(&blob).unwrap());
+            let second = scope.spawn(|| storage.get(&blob).unwrap());
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        assert_eq!(*first, vec![7, 7, 7, 7]);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &storage.get(&blob).unwrap()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn equal_blob_bytes_keep_schema_type_and_snapshot_decoders_isolated() {
+        let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
+        let mut strings = Vec::new();
+        for (seed, schema, context) in [(70, 1, "first"), (70, 2, "schema"), (71, 1, "snapshot")] {
+            let snapshot = snapshot(seed);
+            let mut input = allocation(snapshot, context);
+            input.schema_version = SchemaVersion::new(schema);
+            let handle = storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate::<String>(input),
+                    lineage: lineage(snapshot, context, seed),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: b"equal".to_vec(),
+                    decode: BlobDecoder::new(move |_| Ok(context.to_owned())),
+                })
+                .unwrap();
+            let value = storage.get(&handle).unwrap();
+            assert_eq!(&*value, context);
+            strings.push((handle, value));
+        }
+        let bytes = storage
+            .seal_blob(SealBlobOutputInput {
+                slot: storage.allocate::<Vec<u8>>(allocation(snapshot(70), "bytes")),
+                lineage: lineage(snapshot(70), "bytes", 72),
+                side_tables: IrSideTables::default(),
+                canonical_bytes: b"equal".to_vec(),
+                decode: BlobDecoder::new(|bytes| Ok(bytes.to_vec())),
+            })
+            .unwrap();
+        assert_eq!(&*storage.get(&bytes).unwrap(), b"equal");
+        let wrong_type = PhaseOutputRef::<String> {
+            inner: bytes.inner.clone(),
+            marker: PhantomData,
+        };
+        assert!(matches!(
+            storage.get(&wrong_type),
+            Err(StorageError::TypeMismatch { .. })
+        ));
+        for (handle, value) in strings {
+            assert!(Arc::ptr_eq(&value, &storage.get(&handle).unwrap()));
+            let mut wrong_schema = handle.clone();
+            wrong_schema.inner.schema_version = SchemaVersion::new(99);
+            assert!(matches!(
+                storage.get(&wrong_schema),
+                Err(StorageError::StaleHandle { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn decoded_blob_lru_refreshes_and_releases_only_storage_ownership() {
+        let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
+        let snapshot = snapshot(73);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        let mut callers = Vec::new();
+        for index in 0..17 {
+            let name = format!("lru-{index}");
+            let decoder_calls = calls.clone();
+            let handle = storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate::<Vec<u8>>(allocation(snapshot, &name)),
+                    lineage: lineage(snapshot, &name, index),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: vec![index],
+                    decode: BlobDecoder::new(move |bytes| {
+                        decoder_calls.fetch_add(1, Ordering::SeqCst);
+                        Ok(bytes.to_vec())
+                    }),
+                })
+                .unwrap();
+            if index == 16 {
+                assert!(Arc::ptr_eq(&callers[0], &storage.get(&handles[0]).unwrap()));
+            }
+            callers.push(storage.get(&handle).unwrap());
+            handles.push(handle);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 17);
+        assert_eq!(Arc::strong_count(&callers[0]), 2);
+        assert_eq!(Arc::strong_count(&callers[1]), 1);
+        assert_eq!(*callers[1], vec![1]);
+        let second_oldest = Arc::downgrade(&callers[2]);
+        drop(callers.remove(2));
+        let reread = storage.get(&handles[1]).unwrap();
+        assert_eq!(*reread, vec![1]);
+        assert!(!Arc::ptr_eq(&reread, &callers[1]));
+        assert_eq!(calls.load(Ordering::SeqCst), 18);
+        assert!(second_oldest.upgrade().is_none());
+    }
+
+    #[test]
+    fn collection_during_blob_decode_does_not_publish_removed_slot() {
+        let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
+        let snapshot = snapshot(74);
+        let barrier = Arc::new(Barrier::new(2));
+        let decoder_barrier = barrier.clone();
+        let alive = Arc::new(());
+        let decoder_alive = alive.clone();
+        let handle = storage
+            .seal_blob(SealBlobOutputInput {
+                slot: storage.allocate::<Arc<()>>(allocation(snapshot, "race")),
+                lineage: lineage(snapshot, "race", 74),
+                side_tables: IrSideTables::default(),
+                canonical_bytes: b"race".to_vec(),
+                decode: BlobDecoder::new(move |_| {
+                    decoder_barrier.wait();
+                    decoder_barrier.wait();
+                    Ok(decoder_alive.clone())
+                }),
+            })
+            .unwrap();
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| storage.get(&handle));
+            barrier.wait();
+            let summary = storage.collect(CollectInput {
+                snapshot,
+                protected_outputs: Vec::new(),
+            });
+            assert_eq!(summary.outputs_dropped, 1);
+            barrier.wait();
+            let captured = read
+                .join()
+                .unwrap()
+                .expect("in-flight read keeps captured bytes");
+            assert!(Arc::ptr_eq(captured.as_ref(), &alive));
+            assert!(storage.state.lock().unwrap().decoded.is_empty());
+        });
+        assert_eq!(Arc::strong_count(&alive), 1);
+        assert!(matches!(
+            storage.get(&handle),
+            Err(StorageError::CollectedOutput { .. })
+        ));
+    }
+
+    #[test]
+    fn decoded_payload_destructors_run_outside_storage_lock() {
+        struct Payload(std::sync::Weak<IrStorageService>, Arc<AtomicUsize>);
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                let storage = self.0.upgrade().unwrap();
+                assert!(storage.state.try_lock().is_ok());
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let storage = Arc::new(IrStorageService::with_policy(
+            StoragePolicy::with_blob_spill_threshold(0),
+        ));
+        let snapshot = snapshot(75);
+        let drops = Arc::new(AtomicUsize::new(0));
+        for index in 0..17 {
+            let name = format!("drop-{index}");
+            let weak_storage = Arc::downgrade(&storage);
+            let observed = drops.clone();
+            let barrier = Arc::new(Barrier::new(2));
+            let handle = storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate::<Payload>(allocation(snapshot, &name)),
+                    lineage: lineage(snapshot, &name, index),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: vec![index],
+                    decode: BlobDecoder::new(move |_| {
+                        if index == 0 {
+                            barrier.wait();
+                        }
+                        Ok(Payload(weak_storage.clone(), observed.clone()))
+                    }),
+                })
+                .unwrap();
+            if index == 0 {
+                std::thread::scope(|scope| {
+                    let first = scope.spawn(|| storage.get(&handle).unwrap());
+                    let second = scope.spawn(|| storage.get(&handle).unwrap());
+                    assert!(Arc::ptr_eq(&first.join().unwrap(), &second.join().unwrap()));
+                });
+                assert_eq!(drops.load(Ordering::SeqCst), 1);
+            } else {
+                drop(storage.get(&handle).unwrap());
+            }
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
         assert_eq!(
-            *storage.get(&blob).expect("reentrant decoder succeeds"),
-            vec![7, 7, 7, 7]
+            storage
+                .collect(CollectInput {
+                    snapshot,
+                    protected_outputs: Vec::new(),
+                })
+                .outputs_dropped,
+            17
         );
+        assert_eq!(drops.load(Ordering::SeqCst), 18);
     }
 
     #[test]
@@ -2265,33 +2551,39 @@ mod tests {
 
     #[test]
     fn collected_handle_does_not_resurrect_after_same_output_is_resealed() {
-        let storage = IrStorageService::new();
+        let storage = IrStorageService::with_policy(StoragePolicy::with_blob_spill_threshold(0));
         let snapshot = snapshot(22);
         let same_lineage = lineage(snapshot, "same-output", 40);
         let old = storage
-            .seal(SealOutputInput {
+            .seal_blob(SealBlobOutputInput {
                 slot: storage.allocate::<String>(allocation(snapshot, "same-output")),
                 lineage: same_lineage.clone(),
                 side_tables: IrSideTables::default(),
-                payload: "old".to_owned(),
+                canonical_bytes: b"same".to_vec(),
+                decode: BlobDecoder::new(|_| Ok("old".to_owned())),
             })
             .expect("old output seals");
+        let caller = storage.get(&old).expect("old decoded value is warm");
+        assert_eq!(Arc::strong_count(&caller), 2);
         let summary = storage.collect(CollectInput {
             snapshot,
             protected_outputs: Vec::new(),
         });
         assert_eq!(summary.outputs_dropped, 1);
+        assert_eq!(Arc::strong_count(&caller), 1);
+        assert_eq!(&*caller, "old");
         assert!(matches!(
             storage.get(&old),
             Err(StorageError::CollectedOutput { output }) if output == old.output()
         ));
 
         let new = storage
-            .seal(SealOutputInput {
+            .seal_blob(SealBlobOutputInput {
                 slot: storage.allocate::<String>(allocation(snapshot, "same-output")),
                 lineage: same_lineage,
                 side_tables: IrSideTables::default(),
-                payload: "new".to_owned(),
+                canonical_bytes: b"same".to_vec(),
+                decode: BlobDecoder::new(|_| Ok("new".to_owned())),
             })
             .expect("same output id may be explicitly resealed as a new generation");
 
@@ -2491,14 +2783,10 @@ mod tests {
 
         assert_eq!(first.output(), second.output());
         assert_ne!(first.any().slot, second.any().slot);
-        assert_eq!(
-            &*storage.get(&first).expect("first reader stays bound"),
-            &(101, "equal canonical payload".to_owned())
-        );
-        assert_eq!(
-            &*storage.get(&second).expect("second reader stays bound"),
-            &(202, "equal canonical payload".to_owned())
-        );
+        let first_value = storage.get(&first).expect("first reader stays bound");
+        let second_value = storage.get(&second).expect("second reader stays bound");
+        assert_eq!(&*first_value, &(101, "equal canonical payload".to_owned()));
+        assert_eq!(&*second_value, &(202, "equal canonical payload".to_owned()));
 
         let retained = storage.collect(CollectInput {
             snapshot,
@@ -2518,6 +2806,8 @@ mod tests {
         });
         assert_eq!(protected.outputs_dropped, 0);
         assert_eq!(protected.protected_outputs, 2);
+        assert!(Arc::ptr_eq(&first_value, &storage.get(&first).unwrap()));
+        assert!(Arc::ptr_eq(&second_value, &storage.get(&second).unwrap()));
 
         storage
             .retain(second.output(), owner.clone())
@@ -2538,6 +2828,7 @@ mod tests {
         assert_eq!(sibling_collection.outputs_dropped, 1);
         assert_eq!(sibling_collection.retained_outputs, 1);
         assert_eq!(sibling_collection.blobs_dropped, 0);
+        assert_eq!(Arc::strong_count(&first_value), 1);
         assert!(matches!(
             storage.get(&first),
             Err(StorageError::CollectedOutput { .. })

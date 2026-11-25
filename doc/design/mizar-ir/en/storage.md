@@ -96,14 +96,28 @@ must fail closed; storage must not downcast or deserialize into an unrelated IR
 kind.
 
 For blob-backed payloads, the typed read path first validates the handle
-generation, runtime kind tag, schema version, and blob content hash. It then
-decodes only through the schema binding registered for that exact output kind
-and `T`. Schema mismatch, kind mismatch, corrupt bytes, or missing codec data
+generation, runtime kind tag and schema version. The schema-bound blob content
+hash is established when storage takes ownership of immutable bytes at sealing;
+reads reuse that identity without rehashing. External/cache bytes still undergo
+their existing authentication. A cold read decodes only through the schema
+binding registered for that exact output kind and `T`. Schema mismatch, kind
+mismatch, corrupt bytes, or missing codec data
 fail closed as storage errors; the read path must not infer another kind,
 reinterpret bytes, or synthesize cache validation.
 Producer-provided decoders run outside the storage mutex. Decoder errors or
 panics fail closed as `CorruptBlob` and must not poison storage or turn a cache
 record into authority.
+
+Successful decoded values share an `Arc` within the exact sealed physical slot,
+isolating its type, schema, snapshot/context and decoder even for equal bytes.
+A private LRU working set holds at most sixteen decoded slots per service;
+eviction releases storage's Arc,
+not caller-held values or producer captures. Errors and panics are not cached.
+Concurrent cold reads may decode independently without waiting; a still-resident
+winner is shared after decoding. Discarded decoded values are destroyed outside
+the storage mutex. Collection removes cached values and prevents
+an in-flight decode from repopulating a collected slot. These mechanisms grant
+no cache, publication or proof authority.
 
 The handle is not proof evidence. Possessing a handle, including a handle
 rehydrated from cache by a later adapter, never upgrades proof status or trusted
