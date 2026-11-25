@@ -5240,7 +5240,7 @@ pub fn check_source_distinct_loci_overloads(
         }
         gates = Some(output);
     }
-    let can_widen = |actual, target| -> Result<bool, String> {
+    let compute_can_widen = |actual, target| -> Result<bool, String> {
         let actual = normalization
             .normalized_types()
             .get(actual)
@@ -5270,6 +5270,15 @@ pub fn check_source_distinct_loci_overloads(
             .positive()
             .iter()
             .all(|attribute| actual.contains(&(&attribute.symbol, &attribute.args))))
+    };
+    let widening = std::cell::RefCell::new(BTreeMap::new());
+    let can_widen = |actual, target| -> Result<bool, String> {
+        if let Some(result) = widening.borrow().get(&(actual, target)) {
+            return Ok(*result);
+        }
+        let result = compute_can_widen(actual, target)?;
+        widening.borrow_mut().insert((actual, target), result);
+        Ok(result)
     };
     let input_facts = TypeFactTable::new();
     let mut coercions = CoercionCheckingState {
@@ -5464,35 +5473,35 @@ pub fn check_source_distinct_loci_overloads(
     let viability = CandidateViabilityOutput::filter(&expansion, evidence);
     let mut comparisons = Vec::new();
     if registrations.is_some() {
-        let viable = viability
-            .decisions()
-            .iter()
-            .filter_map(|(_, decision)| decision.output_candidate)
-            .collect::<Vec<_>>();
-        for (index, left) in viable.iter().enumerate() {
-            for right in &viable[index + 1..] {
-                let lhs = viability.candidates().get(*left).ok_or_else(invalid)?;
-                let rhs = viability.candidates().get(*right).ok_or_else(invalid)?;
-                if lhs.site != rhs.site {
-                    continue;
+        let mut sites = BTreeMap::<_, Vec<_>>::new();
+        for (_, decision) in viability.decisions().iter() {
+            if let Some(candidate) = decision.output_candidate {
+                sites.entry(decision.site).or_default().push(candidate);
+            }
+        }
+        for viable in sites.values() {
+            for (index, left) in viable.iter().enumerate() {
+                for right in &viable[index + 1..] {
+                    let lhs = viability.candidates().get(*left).ok_or_else(invalid)?;
+                    let rhs = viability.candidates().get(*right).ok_or_else(invalid)?;
+                    let status = match (
+                        can_widen(lhs.parameters[0], rhs.parameters[0])?,
+                        can_widen(rhs.parameters[0], lhs.parameters[0])?,
+                    ) {
+                        (true, true) => SpecificityComparisonStatus::Equivalent,
+                        (true, false) => SpecificityComparisonStatus::LeftAtLeastRight,
+                        (false, true) => SpecificityComparisonStatus::RightAtLeastLeft,
+                        (false, false) => SpecificityComparisonStatus::Incomparable,
+                    };
+                    comparisons.push(SpecificityComparisonInput {
+                        left: *left,
+                        right: *right,
+                        status,
+                        reasons: vec![SpecificityReasonKey::new(
+                            "source.builtin-set.attribute-inclusion",
+                        )],
+                    });
                 }
-                let status = match (
-                    can_widen(lhs.parameters[0], rhs.parameters[0])?,
-                    can_widen(rhs.parameters[0], lhs.parameters[0])?,
-                ) {
-                    (true, true) => SpecificityComparisonStatus::Equivalent,
-                    (true, false) => SpecificityComparisonStatus::LeftAtLeastRight,
-                    (false, true) => SpecificityComparisonStatus::RightAtLeastLeft,
-                    (false, false) => SpecificityComparisonStatus::Incomparable,
-                };
-                comparisons.push(SpecificityComparisonInput {
-                    left: *left,
-                    right: *right,
-                    status,
-                    reasons: vec![SpecificityReasonKey::new(
-                        "source.builtin-set.attribute-inclusion",
-                    )],
-                });
             }
         }
     }
@@ -14562,7 +14571,7 @@ impl<'a> TypeFactQueryEngine<'a> {
         let mut opposite = Vec::new();
         let mut active_same_predicate = Vec::new();
         let mut diagnostics = TypeDiagnosticTable::new();
-        for (id, fact) in self.facts.canonical_iter() {
+        for (id, fact) in self.facts.matching_facts(&query.subject, &query.predicate) {
             if fact.subject != query.subject || fact.predicate != query.predicate {
                 continue;
             }

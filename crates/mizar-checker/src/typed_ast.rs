@@ -3516,6 +3516,25 @@ impl TypeFactTable {
             .map(|id| (id, &self.entries[id.index()]))
     }
 
+    pub(crate) fn matching_facts(
+        &self,
+        subject: &TypedSubjectRef,
+        predicate: &TypePredicateRef,
+    ) -> impl Iterator<Item = (TypeFactId, &TypeFact)> {
+        let subject = site_order_key(subject);
+        let predicate = predicate.clone();
+        let first = (
+            subject.clone(),
+            predicate.clone(),
+            Polarity::Positive,
+            FactProvenance::Declared(SourceRangeKey { start: 0, end: 0 }),
+        );
+        self.keys
+            .range(first..)
+            .take_while(move |(key, _)| key.0 == subject && key.1 == predicate)
+            .map(|(_, id)| (*id, &self.entries[id.index()]))
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

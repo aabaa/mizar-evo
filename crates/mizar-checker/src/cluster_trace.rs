@@ -202,152 +202,157 @@ impl ClusterTraceBuilder {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let mut failed_candidates = BTreeSet::new();
+        let mut waiting = BTreeMap::<ClusterFactFingerprint, Vec<usize>>::new();
+        let mut missing = vec![0; rules.len()];
+        let mut ready = BTreeSet::new();
+        for (index, rule) in rules.iter().enumerate() {
+            let absent = rule
+                .input
+                .antecedents
+                .iter()
+                .filter(|fact| !present.contains(*fact))
+                .collect::<BTreeSet<_>>();
+            missing[index] = absent.len();
+            for fact in absent {
+                waiting.entry(fact.clone()).or_default().push(index);
+            }
+            if missing[index] == 0 {
+                ready.insert((0, index));
+            }
+        }
         let mut bounded_saturation_reached = false;
         let mut fatal_failure_seen = false;
-        let mut changed = true;
 
-        'closure: while changed {
-            changed = false;
-            for rule in &rules {
-                if !rule
-                    .input
-                    .antecedents
-                    .iter()
-                    .all(|antecedent| present.contains(antecedent))
-                {
-                    continue;
-                }
-
-                let candidate_key = cluster_candidate_key(rule);
-                if failed_candidates.contains(&candidate_key) {
-                    continue;
-                }
-                if let Some(loop_fact) = active_loop_fact(&closure_state, rule) {
-                    diagnostics.insert(ClusterDiagnosticDraft {
-                        registration: Some(rule.input.registration),
-                        class: ClusterDiagnosticClass::ClusterLoop,
-                        severity: ClusterDiagnosticSeverity::Error,
-                        message_key: "checker.cluster_trace.cluster_loop".to_owned(),
-                        detail: Some(loop_fact.as_str().to_owned()),
-                        source_range: rule.input.source_range,
-                        recovery: ClusterDiagnosticRecovery::Fatal,
-                    });
-                    failed_candidates.insert(candidate_key);
-                    fatal_failure_seen = true;
-                    break 'closure;
-                }
-                if present.contains(&rule.input.generated_fact) {
-                    continue;
-                }
-                if let Some(conflict) = rule
-                    .input
-                    .conflicts
-                    .iter()
-                    .find(|conflict| present.contains(*conflict))
-                {
-                    diagnostics.insert(ClusterDiagnosticDraft {
-                        registration: Some(rule.input.registration),
-                        class: ClusterDiagnosticClass::ClusterContradiction,
-                        severity: ClusterDiagnosticSeverity::Error,
-                        message_key: "checker.cluster_trace.cluster_contradiction".to_owned(),
-                        detail: Some(conflict.as_str().to_owned()),
-                        source_range: rule.input.source_range,
-                        recovery: ClusterDiagnosticRecovery::Fatal,
-                    });
-                    failed_candidates.insert(candidate_key);
-                    fatal_failure_seen = true;
-                    break 'closure;
-                }
-                let candidate_depth = candidate_depth(&closure_state, &rule.input.antecedents);
-                if candidate_depth > self.config.max_cluster_depth {
-                    diagnostics.insert(ClusterDiagnosticDraft {
-                        registration: Some(rule.input.registration),
-                        class: ClusterDiagnosticClass::ClusterBoundExceeded,
-                        severity: ClusterDiagnosticSeverity::Error,
-                        message_key: "checker.cluster_trace.cluster_bound_exceeded".to_owned(),
-                        detail: Some(format!(
-                            "depth:{candidate_depth}>max:{}",
-                            self.config.max_cluster_depth
-                        )),
-                        source_range: rule.input.source_range,
-                        recovery: ClusterDiagnosticRecovery::Fatal,
-                    });
-                    failed_candidates.insert(candidate_key);
-                    bounded_saturation_reached = true;
-                    fatal_failure_seen = true;
-                    break 'closure;
-                }
-                if derived_facts.len() >= self.config.max_generated_facts {
-                    diagnostics.insert(ClusterDiagnosticDraft {
-                        registration: Some(rule.input.registration),
-                        class: ClusterDiagnosticClass::ClusterBoundExceeded,
-                        severity: ClusterDiagnosticSeverity::Error,
-                        message_key: "checker.cluster_trace.cluster_bound_exceeded".to_owned(),
-                        detail: Some(format!(
-                            "generated:{}>=max:{}",
-                            derived_facts.len(),
-                            self.config.max_generated_facts
-                        )),
-                        source_range: rule.input.source_range,
-                        recovery: ClusterDiagnosticRecovery::Fatal,
-                    });
-                    failed_candidates.insert(candidate_key);
-                    bounded_saturation_reached = true;
-                    fatal_failure_seen = true;
-                    break 'closure;
-                }
-
-                let step_id = ClusterStepId::new(steps.len());
-                let antecedent_sources = rule
-                    .input
-                    .antecedents
-                    .iter()
-                    .filter_map(|fingerprint| {
-                        facts
-                            .get_by_fingerprint(fingerprint)
-                            .map(|fact| ClusterAntecedentRef {
-                                fingerprint: fingerprint.clone(),
-                                source_range: fact.source_range(),
-                            })
-                    })
-                    .collect();
-                let fact = ClusterFactDraft {
-                    fingerprint: rule.input.generated_fact.clone(),
-                    source_type: rule.input.source_type.clone(),
-                    attribute: rule.input.generated_attribute.clone(),
-                    generated_type: rule.input.generated_type.clone(),
-                    provenance: ClusterFactProvenance::TraceStep(step_id),
+        while let Some((epoch, index)) = ready.pop_first() {
+            let rule = &rules[index];
+            if let Some(loop_fact) = active_loop_fact(&closure_state, rule) {
+                diagnostics.insert(ClusterDiagnosticDraft {
+                    registration: Some(rule.input.registration),
+                    class: ClusterDiagnosticClass::ClusterLoop,
+                    severity: ClusterDiagnosticSeverity::Error,
+                    message_key: "checker.cluster_trace.cluster_loop".to_owned(),
+                    detail: Some(loop_fact.as_str().to_owned()),
                     source_range: rule.input.source_range,
-                };
-                facts.insert(fact.clone());
-                derived_facts.insert(fact);
-                present.insert(rule.input.generated_fact.clone());
-                closure_state.insert(
+                    recovery: ClusterDiagnosticRecovery::Fatal,
+                });
+                fatal_failure_seen = true;
+                break;
+            }
+            if present.contains(&rule.input.generated_fact) {
+                continue;
+            }
+            if let Some(conflict) = rule
+                .input
+                .conflicts
+                .iter()
+                .find(|conflict| present.contains(*conflict))
+            {
+                diagnostics.insert(ClusterDiagnosticDraft {
+                    registration: Some(rule.input.registration),
+                    class: ClusterDiagnosticClass::ClusterContradiction,
+                    severity: ClusterDiagnosticSeverity::Error,
+                    message_key: "checker.cluster_trace.cluster_contradiction".to_owned(),
+                    detail: Some(conflict.as_str().to_owned()),
+                    source_range: rule.input.source_range,
+                    recovery: ClusterDiagnosticRecovery::Fatal,
+                });
+                fatal_failure_seen = true;
+                break;
+            }
+            let candidate_depth = candidate_depth(&closure_state, &rule.input.antecedents);
+            if candidate_depth > self.config.max_cluster_depth {
+                diagnostics.insert(ClusterDiagnosticDraft {
+                    registration: Some(rule.input.registration),
+                    class: ClusterDiagnosticClass::ClusterBoundExceeded,
+                    severity: ClusterDiagnosticSeverity::Error,
+                    message_key: "checker.cluster_trace.cluster_bound_exceeded".to_owned(),
+                    detail: Some(format!(
+                        "depth:{candidate_depth}>max:{}",
+                        self.config.max_cluster_depth
+                    )),
+                    source_range: rule.input.source_range,
+                    recovery: ClusterDiagnosticRecovery::Fatal,
+                });
+                bounded_saturation_reached = true;
+                fatal_failure_seen = true;
+                break;
+            }
+            if derived_facts.len() >= self.config.max_generated_facts {
+                diagnostics.insert(ClusterDiagnosticDraft {
+                    registration: Some(rule.input.registration),
+                    class: ClusterDiagnosticClass::ClusterBoundExceeded,
+                    severity: ClusterDiagnosticSeverity::Error,
+                    message_key: "checker.cluster_trace.cluster_bound_exceeded".to_owned(),
+                    detail: Some(format!(
+                        "generated:{}>=max:{}",
+                        derived_facts.len(),
+                        self.config.max_generated_facts
+                    )),
+                    source_range: rule.input.source_range,
+                    recovery: ClusterDiagnosticRecovery::Fatal,
+                });
+                bounded_saturation_reached = true;
+                fatal_failure_seen = true;
+                break;
+            }
+
+            let step_id = ClusterStepId::new(steps.len());
+            let antecedent_sources = rule
+                .input
+                .antecedents
+                .iter()
+                .filter_map(|fingerprint| {
+                    facts
+                        .get_by_fingerprint(fingerprint)
+                        .map(|fact| ClusterAntecedentRef {
+                            fingerprint: fingerprint.clone(),
+                            source_range: fact.source_range(),
+                        })
+                })
+                .collect();
+            let fact = ClusterFactDraft {
+                fingerprint: rule.input.generated_fact.clone(),
+                source_type: rule.input.source_type.clone(),
+                attribute: rule.input.generated_attribute.clone(),
+                generated_type: rule.input.generated_type.clone(),
+                provenance: ClusterFactProvenance::TraceStep(step_id),
+                source_range: rule.input.source_range,
+            };
+            facts.insert(fact.clone());
+            derived_facts.insert(fact);
+            present.insert(rule.input.generated_fact.clone());
+            closure_state.insert(
+                rule.input.generated_fact.clone(),
+                candidate_closure_state(
+                    &closure_state,
+                    &rule.input.antecedents,
                     rule.input.generated_fact.clone(),
-                    candidate_closure_state(
-                        &closure_state,
-                        &rule.input.antecedents,
-                        rule.input.generated_fact.clone(),
-                        candidate_depth,
-                    ),
-                );
-                steps.push(ResolutionTraceStep::Cluster(ClusterStep {
-                    id: step_id,
-                    source_type: rule.input.source_type.clone(),
-                    applied_cluster: rule.input.registration,
-                    resolver_registration: rule.active.resolver_registration(),
-                    rule_kind: rule.input.kind,
-                    rule_fingerprint: rule.rule_fingerprint.clone(),
-                    generated_attribute: rule.input.generated_attribute.clone(),
-                    generated_type: rule.input.generated_type.clone(),
-                    generated_fact: rule.input.generated_fact.clone(),
-                    antecedents: rule.input.antecedents.clone(),
-                    antecedent_sources,
-                    audit_key: rule.audit_key.clone(),
-                    rule_source_range: rule.input.source_range,
-                }));
-                changed = true;
+                    candidate_depth,
+                ),
+            );
+            steps.push(ResolutionTraceStep::Cluster(ClusterStep {
+                id: step_id,
+                source_type: rule.input.source_type.clone(),
+                applied_cluster: rule.input.registration,
+                resolver_registration: rule.active.resolver_registration(),
+                rule_kind: rule.input.kind,
+                rule_fingerprint: rule.rule_fingerprint.clone(),
+                generated_attribute: rule.input.generated_attribute.clone(),
+                generated_type: rule.input.generated_type.clone(),
+                generated_fact: rule.input.generated_fact.clone(),
+                antecedents: rule.input.antecedents.clone(),
+                antecedent_sources,
+                audit_key: rule.audit_key.clone(),
+                rule_source_range: rule.input.source_range,
+            }));
+            if let Some(dependents) = waiting.remove(&rule.input.generated_fact) {
+                for dependent in dependents {
+                    missing[dependent] -= 1;
+                    if missing[dependent] == 0 {
+                        // Match a canonical scan: earlier positions wait for the next pass.
+                        ready.insert((epoch + usize::from(dependent <= index), dependent));
+                    }
+                }
             }
         }
 
@@ -1518,13 +1523,6 @@ impl ClusterFactClosureState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ClusterCandidateKey {
-    registration: CheckerRegistrationId,
-    rule_fingerprint: ClusterRuleFingerprint,
-    generated_fact: ClusterFactFingerprint,
-}
-
 fn validate_reduction(
     database: &RegistrationDatabase,
     input: ReductionInput,
@@ -1787,14 +1785,6 @@ fn candidate_closure_state(
     }
     ancestry.insert(generated_fact);
     ClusterFactClosureState { depth, ancestry }
-}
-
-fn cluster_candidate_key(rule: &ValidClusterRule) -> ClusterCandidateKey {
-    ClusterCandidateKey {
-        registration: rule.input.registration,
-        rule_fingerprint: rule.rule_fingerprint.clone(),
-        generated_fact: rule.input.generated_fact.clone(),
-    }
 }
 
 fn invalid_substitution_detail(substitution: &[ReductionBinding]) -> Option<String> {
@@ -2474,6 +2464,185 @@ mod tests {
         assert_eq!(generated, vec!["fact:B", "fact:C"]);
         assert_eq!(generated, reversed_generated);
         assert_eq!(output.debug_text(), reversed_output.debug_text());
+    }
+
+    #[test]
+    fn perf_d01_closure_matches_scan_order_and_provenance() {
+        let fixture = env_fixture();
+        for size in [32, 128, 512] {
+            for shape in ["chain", "reverse", "branch"] {
+                let mut rules = (0..size)
+                    .map(|index| {
+                        let generated = if shape == "reverse" {
+                            size - index
+                        } else {
+                            index + 1
+                        };
+                        let antecedent = if shape == "branch" {
+                            (generated - 1) / 2
+                        } else {
+                            generated - 1
+                        };
+                        let mut input = rule(
+                            fixture.cluster_a,
+                            "trigger:A",
+                            &format!("fact:{antecedent:04}"),
+                            &format!("fact:{generated:04}"),
+                            100 + index,
+                        );
+                        input.generated_attribute =
+                            ClusterAttributeFingerprint::new(format!("attr:{index:04}"));
+                        if shape == "branch" && generated > 2 && index % 4 == 0 {
+                            input.antecedents.push(ClusterFactFingerprint::new(format!(
+                                "fact:{:04}",
+                                generated - 2
+                            )));
+                        }
+                        if index % 3 == 0 {
+                            input.antecedents.push(input.antecedents[0].clone());
+                        }
+                        input
+                    })
+                    .collect::<Vec<_>>();
+                let mut zero = rule(
+                    fixture.cluster_a,
+                    "trigger:A",
+                    "unused",
+                    "fact:zero",
+                    100 + size,
+                );
+                zero.antecedents.clear();
+                zero.generated_attribute = ClusterAttributeFingerprint::new("attr:z0");
+                rules.push(zero);
+                let mut unreachable = rule(
+                    fixture.cluster_a,
+                    "trigger:A",
+                    "fact:missing",
+                    "fact:unreachable",
+                    101 + size,
+                );
+                unreachable.generated_attribute = ClusterAttributeFingerprint::new("attr:z1");
+                rules.push(unreachable);
+
+                // Rules above are already in the specified canonical attribute order.
+                // This oracle only scans availability; it uses no production scheduler.
+                let mut present = BTreeSet::from([ClusterFactFingerprint::new("fact:0000")]);
+                let mut expected = Vec::new();
+                loop {
+                    let before = present.len();
+                    for (index, input) in rules.iter().enumerate() {
+                        if input.antecedents.iter().all(|fact| present.contains(fact))
+                            && present.insert(input.generated_fact.clone())
+                        {
+                            expected.push(index);
+                        }
+                    }
+                    if before == present.len() {
+                        break;
+                    }
+                }
+                let builder = ClusterTraceBuilder::new(ClusterTraversalConfig {
+                    max_cluster_depth: size + 1,
+                    max_generated_facts: size + 2,
+                });
+                let initial = [fact("fact:0000", "type:T", "attr:initial", 10)];
+                let started = std::time::Instant::now();
+                let output = builder.close(
+                    &fixture.database,
+                    fixture.source_id,
+                    fixture.module.clone(),
+                    initial.clone(),
+                    rules.clone(),
+                );
+                eprintln!(
+                    "PERF-D01 closure shape={shape} size={size} elapsed={:?}",
+                    started.elapsed()
+                );
+                assert_eq!(output.status(), ClusterClosureStatus::Complete);
+                assert!(output.diagnostics().is_empty());
+                let mut sources = BTreeMap::from([(
+                    ClusterFactFingerprint::new("fact:0000"),
+                    initial[0].source_range,
+                )]);
+                assert_eq!(output.trace().steps().len(), expected.len());
+                for (step_id, (&index, step)) in
+                    expected.iter().zip(output.trace().steps()).enumerate()
+                {
+                    let ResolutionTraceStep::Cluster(step) = step else {
+                        panic!("expected cluster step")
+                    };
+                    let input = &rules[index];
+                    assert_eq!(step.generated_fact(), &input.generated_fact);
+                    assert_eq!(step.antecedents(), input.antecedents);
+                    assert_eq!(step.rule_source_range(), input.source_range);
+                    for antecedent in step.antecedent_sources() {
+                        assert_eq!(antecedent.source_range(), sources[antecedent.fingerprint()]);
+                    }
+                    assert_eq!(
+                        output
+                            .trace()
+                            .derived_facts()
+                            .get_by_fingerprint(&input.generated_fact)
+                            .unwrap()
+                            .provenance(),
+                        &ClusterFactProvenance::TraceStep(ClusterStepId::new(step_id)),
+                    );
+                    sources.insert(input.generated_fact.clone(), input.source_range);
+                }
+                rules.reverse();
+                assert_eq!(
+                    output,
+                    builder.close(
+                        &fixture.database,
+                        fixture.source_id,
+                        fixture.module.clone(),
+                        initial.clone(),
+                        rules,
+                    )
+                );
+                assert_eq!(
+                    output.trace().replay(&fixture.database, initial).status(),
+                    ClusterReplayStatus::Valid
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closure_preserves_first_fatal_candidate_after_reverse_dependency() {
+        let fixture = env_fixture();
+        let mut early = rule(fixture.cluster_a, "trigger:A", "fact:B", "fact:C", 80);
+        early.conflicts.push(ClusterFactFingerprint::new("fact:A"));
+        let late = rule(fixture.cluster_b, "trigger:B", "fact:A", "fact:B", 81);
+        let mut later = rule(fixture.cluster_b, "trigger:B", "fact:B", "fact:D", 82);
+        later.conflicts.push(ClusterFactFingerprint::new("fact:A"));
+        let output = ClusterTraceBuilder::default().close(
+            &fixture.database,
+            fixture.source_id,
+            fixture.module.clone(),
+            [fact("fact:A", "type:T", "attr:A", 10)],
+            [later.clone(), early.clone(), late.clone()],
+        );
+        assert_eq!(output.status(), ClusterClosureStatus::Incomplete);
+        assert_eq!(generated_facts(output.trace()), vec!["fact:B"]);
+        assert_messages(
+            output.diagnostics(),
+            &["checker.cluster_trace.cluster_contradiction"],
+        );
+        assert_eq!(
+            output.diagnostics().iter().next().unwrap().1.source_range(),
+            later.source_range
+        );
+        assert_eq!(
+            output,
+            ClusterTraceBuilder::default().close(
+                &fixture.database,
+                fixture.source_id,
+                fixture.module.clone(),
+                [fact("fact:A", "type:T", "attr:A", 10)],
+                [late, early, later],
+            )
+        );
     }
 
     #[test]

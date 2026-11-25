@@ -2272,6 +2272,12 @@ impl RegistrationDatabaseBuilder {
                 entries: self.pending,
             },
             activated: ActivatedRegistrationIndex {
+                by_id: self
+                    .activated
+                    .iter()
+                    .enumerate()
+                    .map(|(position, entry)| (entry.id(), position))
+                    .collect(),
                 entries: self.activated,
             },
             rejected: RejectedRegistrationTable {
@@ -2438,6 +2444,7 @@ impl ActivatedRegistration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivatedRegistrationIndex {
     entries: Vec<ActivatedRegistration>,
+    by_id: BTreeMap<CheckerRegistrationId, usize>,
 }
 
 impl ActivatedRegistrationIndex {
@@ -2446,14 +2453,17 @@ impl ActivatedRegistrationIndex {
     }
 
     pub fn by_trigger(&self, trigger: &RegistrationTriggerKey) -> Vec<&ActivatedRegistration> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.trigger() == trigger)
-            .collect()
+        let start = self
+            .entries
+            .partition_point(|entry| entry.trigger() < trigger);
+        let end = self
+            .entries
+            .partition_point(|entry| entry.trigger() <= trigger);
+        self.entries[start..end].iter().collect()
     }
 
     pub fn get(&self, id: CheckerRegistrationId) -> Option<&ActivatedRegistration> {
-        self.entries.iter().find(|entry| entry.id() == id)
+        self.by_id.get(&id).map(|position| &self.entries[*position])
     }
 
     pub const fn len(&self) -> usize {
@@ -5751,6 +5761,74 @@ mod tests {
                 "active#1 resolver=registration#1 trigger=\"trigger:shared\" label=\"pkg::main::BReg\"",
             ],
         );
+    }
+
+    #[test]
+    fn perf_d01_registration_lookups_match_linear_reference() {
+        let fixture = env_fixture();
+        let base = RegistrationDatabase::from_symbol_env(
+            &fixture.env,
+            [ActivationInput::accepted(
+                fixture.cluster_b,
+                ResolverRegistrationKind::Cluster,
+                "trigger:seed",
+                "pattern:seed",
+                "correctness:seed",
+                "evidence:seed",
+            )],
+        );
+        assert_eq!(base.pending().len(), 1);
+        assert_eq!(base.rejected().len(), 1);
+        assert!(
+            base.activated()
+                .get(CheckerRegistrationId::new(0))
+                .is_none()
+        );
+        assert!(
+            base.activated()
+                .get(CheckerRegistrationId::new(2))
+                .is_none()
+        );
+        let template = base.activated().iter().next().unwrap();
+        for size in [64, 256, 1024] {
+            let mut builder = RegistrationDatabaseBuilder::new(module_id());
+            builder.activated = (0..size)
+                .rev()
+                .map(|index| {
+                    let mut entry = template.clone();
+                    entry.id = CheckerRegistrationId::new(index * 3 + 1);
+                    entry.trigger =
+                        RegistrationTriggerKey::new(format!("trigger:{:02}", index % 16));
+                    entry
+                })
+                .collect();
+            let database = builder.finish();
+            let index = database.activated();
+            for id in 0..size * 3 + 2 {
+                let id = CheckerRegistrationId::new(id);
+                assert_eq!(index.get(id), index.iter().find(|entry| entry.id() == id));
+            }
+            for key in 0..=16 {
+                let trigger = RegistrationTriggerKey::new(format!("trigger:{key:02}"));
+                assert_eq!(
+                    index.by_trigger(&trigger),
+                    index
+                        .iter()
+                        .filter(|entry| entry.trigger() == &trigger)
+                        .collect::<Vec<_>>()
+                );
+            }
+            let trigger = RegistrationTriggerKey::new("trigger:15");
+            let started = std::time::Instant::now();
+            for query in 0..4096 {
+                std::hint::black_box(index.get(CheckerRegistrationId::new((query % size) * 3 + 1)));
+                std::hint::black_box(index.by_trigger(&trigger));
+            }
+            eprintln!(
+                "PERF-D01 registration size={size} queries=4096 elapsed={:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[test]

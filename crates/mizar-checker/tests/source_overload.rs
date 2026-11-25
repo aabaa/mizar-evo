@@ -969,6 +969,196 @@ fn ordinary_multicandidate_site_uses_explicit_evidence_through_all_stages() {
 }
 
 #[test]
+fn source_overload_multisite_preserves_comparisons_and_refusals() {
+    use mizar_checker::typed_ast::{
+        FactProvenance, FactStatus, Polarity, TypeFactDraft, TypeFactTable, TypePredicateRef,
+        TypedAst, TypedAstParts,
+    };
+    for size in [1, 4, 16, 64] {
+        let mut text = String::from(
+            "definition let x be set; func OvRootSet: ovroot(x) -> set equals x; coherence; end;\n definition let x be object; func OvRootObject: ovroot(x) -> object equals x; coherence; end;\n reserve x for set;\n",
+        );
+        for index in 0..size {
+            text.push_str(&format!("theorem OvUse{index}: ovroot(x) = x;\n"));
+        }
+        let fixture = SourceFixture::parse(&text, "perf_d01_multisite");
+        let (initial, normalization) =
+            SourceOverloadInput::from_source(&fixture.native, &fixture.symbols, &fixture.typed)
+                .unwrap();
+        assert_eq!(initial.sites.len(), size);
+        let rejected = SourceOverloadHandoff::build(
+            initial.clone(),
+            &fixture.native,
+            &fixture.symbols,
+            &fixture.typed,
+            &normalization,
+        )
+        .unwrap();
+        assert_eq!(rejected.viability().decisions().len(), size * 2);
+        assert!(
+            rejected
+                .specificity()
+                .graphs()
+                .iter()
+                .all(|(_, graph)| graph.nodes.len() == 1 && graph.comparisons.is_empty())
+        );
+
+        let mut facts = TypeFactTable::new();
+        let evidence = initial
+            .sites
+            .iter()
+            .map(|site| {
+                facts.insert(TypeFactDraft {
+                    subject: site.arguments[0].clone(),
+                    predicate: TypePredicateRef::new("object"),
+                    polarity: Polarity::Positive,
+                    provenance: FactProvenance::Declared(
+                        match fixture
+                            .typed
+                            .nodes()
+                            .node(site.arguments[0].node())
+                            .unwrap()
+                            .anchor
+                        {
+                            mizar_session::SourceAnchor::Range(range) => range.into(),
+                            _ => panic!("source argument range"),
+                        },
+                    ),
+                    status: FactStatus::Known,
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut typed = TypedAst::try_new(TypedAstParts {
+            source_id: fixture.typed.source_id(),
+            module_id: fixture.typed.module_id().clone(),
+            resolved_root: fixture.typed.resolved_root(),
+            source_context: None,
+            source_type: None,
+            source_attribute: None,
+            nodes: fixture.typed.nodes().clone(),
+            contexts: fixture.typed.contexts().clone(),
+            types: fixture.typed.types().clone(),
+            facts,
+            coercions: fixture.typed.coercions().clone(),
+            initial_obligations: fixture.typed.initial_obligations().clone(),
+            diagnostics: fixture.typed.diagnostics().clone(),
+        })
+        .unwrap();
+        typed.install_source_nodes(&fixture.native).unwrap();
+        let (mut input, normalization) =
+            SourceOverloadInput::from_source(&fixture.native, &fixture.symbols, &typed).unwrap();
+        for (site, fact) in evidence.iter().enumerate() {
+            let candidates = input
+                .candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| candidate.site == input.sites[site].key)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            assert_eq!(candidates.len(), 2);
+            let [left, right] = candidates[..] else {
+                unreachable!()
+            };
+            let ArgumentViabilityEvidence::Exact { actual } = input.viability[right].arguments[0]
+            else {
+                panic!("source actual type")
+            };
+            input.viability[right].arguments[0] = ArgumentViabilityEvidence::FactWidening {
+                actual,
+                target: input.candidates[right].parameters[0],
+                facts: vec![*fact],
+                status: ViabilityFactStatus::Consumable,
+            };
+            contest(
+                &mut input,
+                left,
+                right,
+                "source-specificity-set-over-object",
+            );
+        }
+        let build = |input| {
+            SourceOverloadHandoff::build(
+                input,
+                &fixture.native,
+                &fixture.symbols,
+                &typed,
+                &normalization,
+            )
+        };
+        let started = std::time::Instant::now();
+        let handoff = build(input.clone()).unwrap();
+        eprintln!(
+            "PERF-D01 overload_sites size={size} elapsed_ns={}",
+            started.elapsed().as_nanos()
+        );
+        assert_eq!(handoff.specificity().graphs().len(), size);
+        assert!(
+            handoff
+                .specificity()
+                .graphs()
+                .iter()
+                .all(|(_, graph)| graph.nodes.len() == 2
+                    && graph.comparisons.len() == 1
+                    && graph.edges.len() == 1)
+        );
+        assert!(
+            handoff
+                .selection()
+                .results()
+                .iter()
+                .all(|(_, row)| matches!(row.status, OverloadResultStatus::Resolved { .. }))
+        );
+        let mut reversed = input.clone();
+        reversed.comparisons.reverse();
+        assert_eq!(build(reversed).unwrap(), handoff);
+        for malformed in 0..6 {
+            let mut changed = input.clone();
+            match malformed {
+                0 => {
+                    changed.comparisons.pop();
+                }
+                1 => changed.comparisons.push(changed.comparisons[0].clone()),
+                2 => changed.comparisons[0].reasons.clear(),
+                3 => changed.comparisons[0].right = changed.comparisons[0].left,
+                4 => changed.comparisons[0].right = OverloadCandidateId::new(usize::MAX),
+                _ if size > 1 => changed.comparisons[0].right = changed.comparisons[1].left,
+                _ => continue,
+            }
+            assert!(build(changed).is_err());
+        }
+        for status in [
+            SpecificityComparisonStatus::Equivalent,
+            SpecificityComparisonStatus::Incomparable,
+        ] {
+            let mut ambiguous = input.clone();
+            for comparison in &mut ambiguous.comparisons {
+                comparison.status = status.clone();
+            }
+            let ambiguous = build(ambiguous).unwrap();
+            assert!(
+                ambiguous
+                    .selection()
+                    .results()
+                    .iter()
+                    .all(|(_, row)| matches!(row.status, OverloadResultStatus::Ambiguous { .. }))
+            );
+        }
+        // Rechecking without evidence must still reject the object candidates.
+        assert_eq!(
+            SourceOverloadHandoff::build(
+                initial,
+                &fixture.native,
+                &fixture.symbols,
+                &fixture.typed,
+                &normalization
+            )
+            .unwrap(),
+            rejected
+        );
+    }
+}
+
+#[test]
 fn template_site_uses_native_direct_template_roles_and_selects_template_root() {
     let fixture = template_overload();
     let (input, normalization) =

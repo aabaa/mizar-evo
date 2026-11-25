@@ -847,16 +847,16 @@ impl SourceOverloadHandoff {
                 }
             }
         }
-        for (_, graph_site) in collection.sites().iter() {
-            let viable: Vec<_> = viability
-                .decisions()
-                .iter()
-                .filter(|(_, row)| {
-                    row.site == graph_site.id
-                        && matches!(row.status, CandidateViabilityStatus::Viable { .. })
-                })
-                .map(|(_, row)| row.output_candidate.expect("viable output"))
-                .collect();
+        let mut sites = BTreeMap::<_, Vec<_>>::new();
+        for (_, row) in viability.decisions().iter() {
+            if matches!(row.status, CandidateViabilityStatus::Viable { .. }) {
+                sites
+                    .entry(row.site)
+                    .or_default()
+                    .push(row.output_candidate.expect("viable output"));
+            }
+        }
+        for viable in sites.values() {
             for (index, left) in viable.iter().enumerate() {
                 for right in &viable[index + 1..] {
                     if !pairs.contains(&((*left).min(*right), (*left).max(*right))) {

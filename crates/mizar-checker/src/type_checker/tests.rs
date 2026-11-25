@@ -5960,6 +5960,186 @@ fn type_fact_queries_report_contradictions_without_mutating_facts() {
 }
 
 #[test]
+fn type_fact_point_queries_match_linear_oracle_after_clone_and_insert() {
+    let mut facts = TypeFactTable::new();
+    for subject in (0..3).rev() {
+        for predicate in (0..3).rev() {
+            for polarity in [Polarity::Negative, Polarity::Positive] {
+                for (index, status) in [
+                    FactStatus::Known,
+                    FactStatus::Assumed,
+                    FactStatus::PendingObligation,
+                    FactStatus::Degraded,
+                    FactStatus::Rejected,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if (subject == 1
+                        && polarity == Polarity::Negative
+                        && status == FactStatus::Known)
+                        || (subject == 2
+                            && matches!(status, FactStatus::Known | FactStatus::Assumed))
+                    {
+                        continue;
+                    }
+                    for provenance in [
+                        FactProvenance::Declared(range(source_id(), index, index + 1).into()),
+                        FactProvenance::Assumed(TypeAssumptionId::new(format!("a{index}"))),
+                        FactProvenance::Inferred(TypeRuleId::new(format!("r{index}"))),
+                        FactProvenance::Obligation(InitialObligationId::new(index)),
+                        FactProvenance::Builtin(BuiltinRuleId::new(format!("b{index}"))),
+                        FactProvenance::Registration(crate::typed_ast::ResolutionStepId::new(
+                            format!("s{index}"),
+                        )),
+                    ] {
+                        let draft = TypeFactDraft {
+                            subject: site(subject),
+                            predicate: TypePredicateRef::new(format!("p{predicate}")),
+                            polarity,
+                            provenance,
+                            status,
+                        };
+                        let id = facts.insert(draft.clone());
+                        assert_eq!(facts.insert(draft), id);
+                    }
+                }
+            }
+        }
+    }
+    let original = facts.clone();
+    facts.insert(TypeFactDraft {
+        subject: site(3),
+        predicate: TypePredicateRef::new("p3"),
+        polarity: Polarity::Positive,
+        provenance: FactProvenance::Declared(range(source_id(), 0, 0).into()),
+        status: FactStatus::Known,
+    });
+    for facts in [&original, &facts] {
+        let assumed = facts
+            .iter()
+            .filter(|(_, fact)| fact.status == FactStatus::Assumed)
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        let mut contexts = LocalTypeContextTable::new();
+        for index in 0..3 {
+            contexts.insert(LocalTypeContextDraft {
+                owner: site(100 + index),
+                parent: (index != 0).then_some(LocalTypeContextId::new(0)),
+                layer: TypeContextLayer::Block,
+                bindings: Vec::new(),
+                introduced_assumptions: if index == 0 {
+                    assumed.clone()
+                } else {
+                    Vec::new()
+                },
+                visible_facts: if index < 2 {
+                    assumed.clone()
+                } else {
+                    Vec::new()
+                },
+                recovery: ContextRecoveryState::Normal,
+            });
+        }
+        for with_contexts in [false, true] {
+            let engine = if with_contexts {
+                TypeFactQueryEngine::with_contexts(facts, &contexts)
+            } else {
+                TypeFactQueryEngine::new(facts)
+            };
+            for context in [None, Some(0), Some(1), Some(2), Some(99)] {
+                for subject in 0..4 {
+                    for predicate in 0..4 {
+                        for polarity in [Polarity::Positive, Polarity::Negative] {
+                            let mut query = TypeFactQuery::new(
+                                site(subject),
+                                TypePredicateRef::new(format!("p{predicate}")),
+                                polarity,
+                                range(source_id(), 10, 11),
+                            );
+                            query.context = context.map(LocalTypeContextId::new);
+                            let mut visible = facts
+                                .iter()
+                                .filter(|(_, fact)| {
+                                    fact.subject == query.subject
+                                        && fact.predicate == query.predicate
+                                        && (fact.status == FactStatus::Known
+                                            || (fact.status == FactStatus::Assumed
+                                                && with_contexts
+                                                && matches!(context, Some(0 | 1))))
+                                })
+                                .collect::<Vec<_>>();
+                            visible.sort_by(|(_, a), (_, b)| {
+                                (a.polarity, &a.provenance).cmp(&(b.polarity, &b.provenance))
+                            });
+                            let same = visible
+                                .iter()
+                                .filter(|(_, fact)| fact.polarity == polarity)
+                                .count();
+                            let status = match (same, visible.len() - same) {
+                                (0, 0) => TypeFactQueryStatus::Missing,
+                                (_, 0) => TypeFactQueryStatus::Satisfied,
+                                _ => TypeFactQueryStatus::Contradicted,
+                            };
+                            let expected =
+                                visible.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                            let output = engine.query(query);
+                            assert_eq!(output.status(), status);
+                            assert_eq!(output.matched_facts(), expected);
+                            assert_eq!(
+                                diagnostic_ranges(&output, "checker.fact.contradiction"),
+                                if status == TypeFactQueryStatus::Contradicted {
+                                    vec![(10, 11)]
+                                } else {
+                                    Vec::new()
+                                }
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "fixed geometric PERF-D01 measurement; no timing threshold"]
+fn perf_d01_fact_point_queries() {
+    for size in [128, 512, 2048] {
+        let mut facts = TypeFactTable::new();
+        for index in (0..size).rev() {
+            facts.insert(TypeFactDraft {
+                subject: site(index),
+                predicate: TypePredicateRef::new("measured"),
+                polarity: Polarity::Positive,
+                provenance: FactProvenance::Builtin(BuiltinRuleId::new("measured")),
+                status: FactStatus::Known,
+            });
+        }
+        let engine = TypeFactQueryEngine::new(&facts);
+        let started = std::time::Instant::now();
+        for _ in 0..8 {
+            for index in 0..size {
+                let output = engine.query(TypeFactQuery::new(
+                    site(index),
+                    TypePredicateRef::new("measured"),
+                    Polarity::Positive,
+                    range(source_id(), 0, 1),
+                ));
+                assert_eq!(
+                    std::hint::black_box(output).status(),
+                    TypeFactQueryStatus::Satisfied
+                );
+            }
+        }
+        eprintln!(
+            "PERF-D01 fact_point size={size} rounds=8 elapsed_ns={}",
+            started.elapsed().as_nanos()
+        );
+    }
+}
+
+#[test]
 fn attributes_are_sorted_deduplicated_and_contradictions_are_diagnosed() {
     let source = source_id();
     let attr_a = symbol_id("AttrA/1", "pkg::main::AttrA/1");
