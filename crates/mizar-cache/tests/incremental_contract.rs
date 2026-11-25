@@ -39,6 +39,9 @@ fn trusted_incremental_contract_requires_complete_cross_module_validation() {
     let footprint = reusable_footprint(DependencyFootprintCompleteness::Complete);
     let slice = footprint.slices[0].as_cache_key_slice();
     let key = cacheable_key(&world, |request| {
+        request.dependency_hashes = footprint
+            .as_cache_key_dependencies(false)
+            .expect("complete footprint projects dependencies");
         request.dependency_slices = vec![slice.clone()];
         request.validation_inputs.dependency_slice_fingerprints = vec![slice];
         request.validation_inputs.footprint_completeness = FootprintCompleteness::Complete;
@@ -54,6 +57,34 @@ fn trusted_incremental_contract_requires_complete_cross_module_validation() {
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Hit(Box::new(record.clone()))
+    );
+
+    let mut permuted = footprint.clone();
+    permuted.fingerprints.reverse();
+    let warm_key = cacheable_key(&world, |request| {
+        request.dependency_hashes = permuted.as_cache_key_dependencies(false).unwrap();
+        request.dependency_slices = key.dependency_slices.clone();
+        request.validation_inputs.dependency_slice_fingerprints = key.dependency_slices.clone();
+    });
+    assert_eq!(
+        store.lookup(&warm_key),
+        CacheLookupOutcome::Hit(Box::new(record.clone()))
+    );
+    let changed = match DependencyFootprintBuilder::new(base_footprint_request(|request| {
+        request.fingerprints[0].value_hash = hash(99);
+        request.requested_completeness = DependencyFootprintCompleteness::Complete;
+    }))
+    .build()
+    {
+        DependencyFootprintBuildOutcome::Reusable(value) => value,
+        other => panic!("changed complete footprint should remain reusable: {other:?}"),
+    };
+    let changed_key = cacheable_key(&world, |request| {
+        request.dependency_hashes = changed.as_cache_key_dependencies(false).unwrap();
+    });
+    assert_eq!(
+        store.lookup(&changed_key),
+        CacheLookupOutcome::Miss(CacheMiss::NotFound)
     );
 
     let proof = proof_request_with_environment(
@@ -256,7 +287,11 @@ fn dependency_footprint_projects_missing_and_external_proof_metadata_to_miss() {
 fn cache_deletion_and_diagnostic_order_are_non_semantic() {
     let world = TestWorld::new("deletion-nonsemantic");
     let store = CacheStoreRoot::new(world.cache_root.clone());
-    let key = cacheable_key(&world, |_| {});
+    let key = cacheable_key(&world, |request| {
+        request.dependency_hashes = reusable_footprint(DependencyFootprintCompleteness::Complete)
+            .as_cache_key_dependencies(false)
+            .unwrap();
+    });
     let record = CacheRecord::new_inline(
         key.clone(),
         key.validation_inputs.toolchain_compatibility.clone(),
@@ -308,6 +343,9 @@ fn externally_attested_evidence_never_becomes_trusted_reuse() {
 
     let world = TestWorld::new("external-evidence");
     let key = uncacheable_key(&world, |request| {
+        request.dependency_hashes = reusable_footprint(DependencyFootprintCompleteness::Complete)
+            .as_cache_key_dependencies(false)
+            .unwrap();
         request.validation_inputs.proof_reuse_evidence_identities[0].evidence_kind =
             "policy_permitted_external".to_owned();
     });

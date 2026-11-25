@@ -158,6 +158,8 @@ The cache-side target taxonomy is:
 | `module_interface` | module summary identity and `interface_hash` from `mizar-artifact` |
 | `module_implementation` | implementation/artifact hash for local body refreshes, never importer-visible proof authority |
 | `registration_interface` | registration summary identity and `registration_interface_hash` |
+| `name_lookup_universe` | complete searched namespace/interface and membership identity, including absent names |
+| `registration_lookup_universe` | complete accepted-registration search view and membership identity, including absent candidates |
 | `cluster_trace` | accepted registration/cluster/reduction trace replay hash and visible origin identity |
 | `definition` | definition identity, statement/signature fingerprint, transparency/opacity policy, unfolding boundary |
 | `theorem_statement` | theorem origin id, exported statement fingerprint, accepted-status visibility boundary |
@@ -302,6 +304,25 @@ work, read or write cluster-db indexes, or integrate with cache records.
 | incomplete footprint, unknown schema, unknown toolchain, uncacheable marker, or missing proof-reuse validation input | `UncacheableMiss` |
 
 Coarse slices may over-trigger. They must not under-trigger.
+
+`RebuildTriggerEvaluator::evaluate_footprints` and
+`DependencyFootprint::as_cache_key_dependencies` authenticate public footprint
+fields by rebuilding their canonical form and checking the supplied hash. Both
+refuse unsupported schemas, malformed identities, unknown/incomplete data and
+conflicting duplicates. Key projection binds the same canonical dependency,
+slice, compatibility and proof-validation data used by comparison. Additions,
+removals and identity/domain/schema/value changes participate. Importer mode
+excludes only `module_implementation` and `proof_body`; source and local policy
+remain dependencies of their owning phase. These pure decisions grant no proof
+acceptance, publication, currentness or scheduler completion.
+
+Lookup-universe constructors conservatively cover one searched module interface
+or accepted-registration view. Producers must include all searched modules/views
+and namespace membership identity, including module additions; an absent lookup
+row never establishes an empty complete universe. Missing coverage stays
+uncacheable. C04 supplies the Cache comparison/key seam before C03 integrates
+producers and consumers; it introduces no semantic lookup traces or native
+semantic coverage.
 
 ## API Compatibility Diff
 

@@ -490,6 +490,11 @@ Quantified generated formulas are also fail-closed in Task 20 unless stable
 binder-entry payloads are available; binder counts or `ContextEntryId`s alone
 are not enough to form a canonical VC fingerprint.
 
+Each immutable `VcSet` lazily memoizes the existing canonical VC/context
+fingerprint pair per VC, sharing formula-map construction across repeated
+accessors. Unavailable results stay unavailable; constructor validation,
+semantic equality, rendering and proof-reuse requirements are unchanged.
+
 Task 20 also wires generated `ObligationAnchor` values with source-shape,
 canonical-goal, and canonical-context hash markers. The source-shape hash is
 available when source-shaped provenance is available and is derived from stable

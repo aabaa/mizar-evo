@@ -56,7 +56,7 @@ impl DependencySliceSet {
     }
 
     pub fn slice_for(&self, vc: VcId) -> Option<&DependencySlice> {
-        self.slices.iter().find(|slice| slice.vc == vc)
+        self.slices.get(vc.index()).filter(|slice| slice.vc == vc)
     }
 
     pub fn proof_reuse_key_for(
@@ -4135,6 +4135,29 @@ mod tests {
 
         assert_eq!(first_slices.slices(), second_slices.slices());
         assert_eq!(first_slices.debug_text(), second_slices.debug_text());
+        let set = two_vc_same_goal_fixture();
+        let indexed = try_compute_dependency_slices(DependencySliceInput {
+            vc_set: &set,
+            discharge_output: None,
+        })
+        .unwrap();
+        let before = indexed.debug_text();
+        for id in [0, 1, 2, usize::MAX] {
+            let vc = VcId::new(id);
+            assert_eq!(
+                indexed.slice_for(vc),
+                indexed.slices().iter().find(|slice| slice.vc() == vc)
+            );
+        }
+        assert_eq!(
+            indexed
+                .slices()
+                .iter()
+                .map(DependencySlice::vc)
+                .collect::<Vec<_>>(),
+            vec![VcId::new(0), VcId::new(1)]
+        );
+        assert_eq!(indexed.debug_text(), before);
     }
 
     #[test]

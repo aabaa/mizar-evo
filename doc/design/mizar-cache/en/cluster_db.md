@@ -288,6 +288,12 @@ unsupported policy/schema/toolchain/traversal compatibility, missing visible
 origins, or visible origins whose verifier-policy or producer compatibility
 metadata do not match the request all produce `ClusterDbViewMiss`.
 
+Materializations are memoized by the complete canonical request, including the
+actual visible origin keys. Current request/origin validation precedes lookup;
+reverse origin edges evict every dependent view on replacement or removal,
+while unchanged and unrelated origins retain it. Returns remain owned; checker
+consumption belongs to D01. Memo state does not affect equality or rendering.
+
 Different import closures may see different views over the same aggregate
 indexes. The cache must not physically duplicate origins per import closure,
 and it must not infer additional cluster or reduction steps absent from a

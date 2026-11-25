@@ -118,6 +118,9 @@ raw slice は定義 bytes・context・goal を Definition/LocalContext/Generated
 slice は batch output 内の VC order を保持しなければならない。VC を削除したり、goal を書き換えたり、
 status を変更したり、hidden fact を推論したり、missing upstream payload を dependency がない証拠として扱ったりしてはならない。
 
+immutable slice lookup は検証済みの dense `VcId` の位置と identity check を使う。
+既存 vector、順序、fingerprint、拒否条件は維持する。
+
 `VcId`、`ContextEntryId`、`VcGeneratedFormulaId`、`CoreFormulaId`、`CoreDefinitionId`、
 seed handoff id、candidate sort key、source id/range、dense owner id は 1 つの build snapshot
 内の ownership/order metadata であり、reuse 可能な cross-edit dependency-slice fingerprint

@@ -450,6 +450,10 @@ closed しなければならない。
 Task 20 では quantified generated formula も、stable な binder-entry payload が利用可能でない限り
 fail closed である。binder count や `ContextEntryId` だけでは canonical VC fingerprint を構成しない。
 
+immutable `VcSet` は VC ごとに既存 canonical VC/context fingerprint の組を遅延して
+memoize し、繰り返す accessor 間で formula map 構築を共有する。利用不能な結果、
+constructor 検証、意味上の等価性、rendering、proof-reuse 条件は変えない。
+
 Task 20 は generated `ObligationAnchor` に source-shape、canonical-goal、canonical-context
 hash marker も接続する。source-shape hash は source-shaped provenance が利用可能な場合に
 available になり、owner class、`VcKind`、local proof/program path、label、semantic origin、

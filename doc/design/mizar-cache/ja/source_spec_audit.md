@@ -132,17 +132,21 @@ Top-level public item:
 Public inherent method:
 
 - `RebuildTriggerEvaluator::evaluate`,
-  `RebuildTriggerEvaluator::evaluate_all`
+  `RebuildTriggerEvaluator::evaluate_all`,
+  `RebuildTriggerEvaluator::evaluate_footprints`
 - `FootprintOwner::from_module_identity`
 - `FingerprintTargetKind::as_str`
 - `FingerprintIdentity::from_module`
 - `DependencyFingerprint::from_module_summary`,
+  `DependencyFingerprint::name_lookup_universe`,
+  `DependencyFingerprint::registration_lookup_universe`,
   `DependencyFingerprint::from_registration_summary`,
   `DependencyFingerprint::module_implementation`
 - `DependencySliceFingerprint::from_vc_slice`,
   `DependencySliceFingerprint::as_cache_key_slice`
 - `DependencyFootprintBuilder::new`,
   `DependencyFootprintBuilder::build`
+- `DependencyFootprint::as_cache_key_dependencies`
 
 | Spec promise | Source evidence | Test evidence | Status |
 |---|---|---|---|

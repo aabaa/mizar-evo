@@ -3121,6 +3121,25 @@ fn native_disk_frontend_record_transports_resident_blob_and_fresh_capture_replay
                 .prepare_native_disk_cache_request(&source_input, &policy)
                 .unwrap();
             expected.phase = mizar_cache::cache_key::PipelinePhase::new("Frontend");
+            expected
+                .input_hashes
+                .retain(|entry| entry.name != "captured-lockfile");
+            expected.config_hash = Hash::from_bytes(blake3::derive_key(
+                "mizar-driver/native-frontend-lexical-config/v1",
+                b"lexical-parse",
+            ));
+            expected.policy_fingerprint = mizar_cache::cache_key::PolicyFingerprint::new(
+                Hash::from_bytes(blake3::derive_key(
+                    "mizar-driver/native-frontend-lexical-policy/v1",
+                    b"lexical-parse",
+                )),
+            );
+            expected.validation_inputs.policy_compatibility =
+                vec![mizar_cache::cache_key::CompatibilityField {
+                    family: "mizar-driver/native-frontend".to_owned(),
+                    field_name: "lexical-policy".to_owned(),
+                    value: "v1".to_owned(),
+                }];
             let schema = expected
                 .schema_versions
                 .iter_mut()
@@ -3265,11 +3284,22 @@ fn native_disk_frontend_records_separate_semantic_raw_and_policy_context() {
         else {
             panic!("actual changed-input record");
         };
-        assert!(matches!(
-            store.lookup(&record.header.key),
-            CacheLookupOutcome::Miss(_)
-        ));
-        assert_eq!(store.insert(&record).unwrap(), CacheInsertOutcome::Inserted);
+        if case == "policy" {
+            assert!(matches!(
+                store.lookup(&record.header.key),
+                CacheLookupOutcome::Hit(_)
+            ));
+            assert_eq!(
+                store.insert(&record).unwrap(),
+                CacheInsertOutcome::AlreadyPresent
+            );
+        } else {
+            assert!(matches!(
+                store.lookup(&record.header.key),
+                CacheLookupOutcome::Miss(_)
+            ));
+            assert_eq!(store.insert(&record).unwrap(), CacheInsertOutcome::Inserted);
+        }
         let CacheLookupOutcome::Hit(readback) = store.lookup(&record.header.key) else {
             panic!("actual record transport");
         };
@@ -3285,8 +3315,9 @@ fn native_disk_frontend_records_separate_semantic_raw_and_policy_context() {
     assert_ne!(sources[0].0, sources[2].0);
     assert_eq!(sources[0].1, sources[3].1);
     assert_eq!(sources[0].0, sources[3].0);
-    for (index, record) in records.iter().enumerate() {
-        for other in &records[index + 1..] {
+    assert_eq!(records[0].header.key, records[3].header.key);
+    for (index, record) in records[..3].iter().enumerate() {
+        for other in &records[index + 1..3] {
             assert_ne!(record.header.key, other.header.key);
         }
     }
@@ -4098,16 +4129,25 @@ fn native_disk_frontend_lookup_misses_changed_source_raw_policy_and_context() {
         "policy",
         "config-binding",
         "context",
+        "toolchain",
+        "edition",
     ] {
         fixture.write(match case {
             "raw" => "\u{feff}definition\r\nend;\r\n".as_bytes(),
             "semantic" => b"theorem T: a = a;\n",
             _ => b"definition\nend;\n",
         });
-        let (_driver, submission, oracle, handle, oracle_input) = if case == "context" {
+        let changed_capture = matches!(case, "context" | "toolchain" | "edition");
+        let (_driver, submission, oracle, handle, oracle_input) = if changed_capture {
             use mizar_build::planner::{lockfile_content_hash, workspace_config_content_hash};
             let (mut draft, mut input) = fixture.submit_request(vec![], vec![]);
-            input.workspace_packages[0].manifest.verifier.max_axioms += 1;
+            if case == "context" {
+                input.workspace_packages[0].manifest.verifier.max_axioms += 1;
+            }
+            if case == "toolchain" {
+                draft.dependency_inputs.toolchain = ToolchainInfo::new("different-toolchain");
+                input.plan_request.toolchain = draft.dependency_inputs.toolchain.clone();
+            }
             let plan = produce_build_plan(
                 input.plan_request.clone(),
                 input.workspace_packages.clone(),
@@ -4130,7 +4170,11 @@ fn native_disk_frontend_lookup_misses_changed_source_raw_policy_and_context() {
                             package_id: fixture.version.package_id.clone(),
                             module_path: fixture.version.module_path.clone(),
                             normalized_path: fixture.version.normalized_path.clone(),
-                            edition: fixture.version.edition.clone(),
+                            edition: if case == "edition" {
+                                Edition::new("2026")
+                            } else {
+                                fixture.version.edition.clone()
+                            },
                             origin: SourceOriginInput::Disk {
                                 path: "src/main.miz".into(),
                             },
@@ -4151,9 +4195,32 @@ fn native_disk_frontend_lookup_misses_changed_source_raw_policy_and_context() {
             builder.register_frontend(vec![]);
             let mut driver =
                 CompilerDriver::new(builder.build().unwrap()).with_output_publisher(owner.clone());
-            let submission = driver
-                .submit_captured(session, &ids, &snapshots, input, Default::default())
-                .unwrap();
+            let submitted =
+                driver.submit_captured(session, &ids, &snapshots, input, Default::default());
+            if case == "edition" {
+                let submission = submitted.unwrap();
+                let graph = submission.task_graph.as_ref().unwrap();
+                let run = submission.scheduler_run.as_ref().unwrap();
+                for kind in [TaskKind::SourceLoad, TaskKind::Frontend] {
+                    let task = graph.tasks().iter().find(|task| task.kind == kind).unwrap();
+                    assert_eq!(
+                        run.task_states
+                            .iter()
+                            .find(|state| state.task_id == task.id)
+                            .unwrap()
+                            .state,
+                        TaskState::Blocked
+                    );
+                }
+                assert!(
+                    run.phase_results
+                        .values()
+                        .flatten()
+                        .all(|result| result.output_refs.is_empty())
+                );
+                continue;
+            }
+            let submission = submitted.unwrap();
             let (_, source_input) = native_disk_lookup_context(&submission, &ids);
             let refs = submission
                 .scheduler_run
@@ -4246,6 +4313,21 @@ fn native_disk_frontend_lookup_misses_changed_source_raw_policy_and_context() {
         if case == "base" {
             assert_eq!(store.insert(&record).unwrap(), CacheInsertOutcome::Inserted);
             baseline = Some(record.header.key.clone());
+        } else if matches!(case, "policy" | "context") {
+            assert_eq!(&record.header.key, baseline.as_ref().unwrap());
+            assert!(matches!(
+                inputs
+                    .rehydrate_native_disk_frontend_cache(
+                        &input,
+                        &policy,
+                        &store,
+                        (&oracle_input, &oracle, &handle),
+                        &target,
+                    )
+                    .unwrap(),
+                CacheRehydrateOutcome::Rehydrated(_)
+            ));
+            assert_eq!(target.successful_rehydrations(), 1);
         } else {
             assert_ne!(&record.header.key, baseline.as_ref().unwrap());
             assert!(matches!(
@@ -5004,8 +5086,18 @@ fn imported_native_disk_frontend_prefix_writes_and_skips_ready_importer() {
     let assert_viable_clean = |actual: &mizar_driver::driver::BuildSubmission,
                                actual_owner: &PhaseOutputPublisher,
                                clean: &mizar_driver::driver::BuildSubmission,
-                               clean_owner: &PhaseOutputPublisher| {
-        let task_id = assert_importer_started(actual);
+                               clean_owner: &PhaseOutputPublisher,
+                               cache_hit: bool| {
+        let task_id = actual
+            .task_graph
+            .as_ref()
+            .unwrap()
+            .tasks()
+            .iter()
+            .find(|task| task.kind == TaskKind::Frontend && task.unit == main_unit)
+            .unwrap()
+            .id
+            .clone();
         let actual_run = actual.scheduler_run.as_ref().unwrap();
         assert_eq!(
             actual_run
@@ -5014,7 +5106,18 @@ fn imported_native_disk_frontend_prefix_writes_and_skips_ready_importer() {
                 .find(|state| state.task_id == task_id)
                 .unwrap()
                 .state,
-            TaskState::Completed
+            if cache_hit {
+                TaskState::CacheHit
+            } else {
+                TaskState::Completed
+            }
+        );
+        assert_eq!(
+            actual_run.events.iter().any(|event| {
+                event.task_id.as_ref() == Some(&task_id)
+                    && event.kind == SchedulerEventKind::TaskStarted
+            }),
+            !cache_hit
         );
         let (actual_bytes, actual_status, actual_diagnostics) =
             frontend_projection(actual, actual_owner);
@@ -5056,10 +5159,11 @@ fn imported_native_disk_frontend_prefix_writes_and_skips_ready_importer() {
         &changed_owner,
         &changed_clean,
         &changed_clean_owner,
+        false,
     );
 
-    // Imported source bytes, import alias, configuration, lockfile identity,
-    // and policy all independently invalidate the viable imported record.
+    // Imported source bytes and alias invalidate the record; verifier-only
+    // configuration, lockfile identity, and policy preserve Frontend reuse.
     for (generation, raw, config_change, lock_change, use_development_policy) in [
         (
             3,
@@ -5119,7 +5223,7 @@ fn imported_native_disk_frontend_prefix_writes_and_skips_ready_importer() {
             None,
             &store,
         );
-        assert_viable_clean(&submission, &owner, &clean, &clean_owner);
+        assert_viable_clean(&submission, &owner, &clean, &clean_owner, generation >= 5);
     }
 
     // Disabled caching and Store I/O failure retain ordinary importer execution.
@@ -5211,7 +5315,13 @@ fn imported_native_disk_frontend_prefix_writes_and_skips_ready_importer() {
         None,
         &store,
     );
-    assert_viable_clean(&target, &target_owner, &target_clean, &target_clean_owner);
+    assert_viable_clean(
+        &target,
+        &target_owner,
+        &target_clean,
+        &target_clean_owner,
+        false,
+    );
     fixture.write(b"import alpha.leaf;\nimport alpha.leaf;\ndefinition\nend;\n");
 
     let seed_main_task = seed
@@ -5899,6 +6009,7 @@ fn imported_native_disk_edits_match_independent_clean_runs_across_profiles() {
                     || (cache_stage == 11 && module == "leaf")
                     || (cache_stage == 15 && module == "base")
                     || ((16..=18).contains(&cache_stage) && module != "main")
+                    || matches!(cache_stage, 21 | 23)
                     || context_warm);
             // This run supplies app's configured Store; core's ancestor executes normally.
             let source_hit = if cross_package && cache_stage == 4 && leaf_count > 1 {
@@ -7271,8 +7382,8 @@ fn imported_native_disk_edits_match_independent_clean_runs_across_profiles() {
         }
     }
 
-    // Target-owned core version, verifier config, and shared lock
-    // changes all miss the cross-package Frontend prefix and match clean runs.
+    // Core version changes miss; verifier config and unused lock entries
+    // preserve the cross-package Frontend prefix. All match clean runs.
     for stage in [20, 21, 23] {
         let (actual, actual_outputs) = run_cross(
             &cross_fixture,
@@ -7369,10 +7480,11 @@ fn imported_native_disk_edits_match_independent_clean_runs_across_profiles() {
             }
         }
         let current_records = store_records(&cross_store);
-        assert_ne!(
-            cross_records.get(&("Frontend".to_owned(), "\"app\":\"main\"".to_owned())),
-            current_records.get(&("Frontend".to_owned(), "\"app\":\"main\"".to_owned())),
-            "cross-package importer record did not reflect changed core context at stage {stage}"
+        assert_eq!(
+            cross_records.get(&("Frontend".to_owned(), "\"app\":\"main\"".to_owned()))
+                == current_records.get(&("Frontend".to_owned(), "\"app\":\"main\"".to_owned())),
+            stage != 20,
+            "cross-package importer record reuse at stage {stage}"
         );
         cross_records = current_records;
     }

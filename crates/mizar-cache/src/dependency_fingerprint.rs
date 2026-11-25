@@ -18,8 +18,8 @@ use mizar_vc::dependency_slice::{
 };
 
 use crate::cache_key::{
-    CompatibilityField, DependencySliceHash, NamedHash, NamedSchemaVersion, PipelinePhase,
-    SchemaVersion,
+    CompatibilityField, DependencyHash, DependencySliceHash, NamedHash, NamedSchemaVersion,
+    PipelinePhase, SchemaVersion,
 };
 
 /// Current dependency-footprint schema version.
@@ -73,6 +73,10 @@ pub enum FingerprintTargetKind {
     PolicyToolchain,
     /// Lockfile or manifest dependency.
     LockfileManifest,
+    /// Complete searched namespace, including unsuccessful name lookups.
+    NameLookupUniverse,
+    /// Complete accepted-registration search view, including unsuccessful searches.
+    RegistrationLookupUniverse,
 }
 
 /// Identity used to pair the same dependency target across builds.
@@ -395,6 +399,75 @@ pub struct RebuildTriggerSummary {
 pub struct RebuildTriggerEvaluator;
 
 impl RebuildTriggerEvaluator {
+    /// Compares authenticated canonical footprints using the cache-key projection.
+    /// Importer comparison excludes only local implementation and proof-body rows.
+    pub fn evaluate_footprints(
+        previous: &DependencyFootprint,
+        current: &DependencyFootprint,
+        importer_visible_only: bool,
+    ) -> RebuildTriggerSummary {
+        let (Some(mut previous), Some(mut current)) = (
+            previous.canonical_request(importer_visible_only),
+            current.canonical_request(importer_visible_only),
+        ) else {
+            return RebuildTriggerSummary {
+                trigger: RebuildTrigger::UncacheableMiss,
+                conservative: false,
+                row_count: 1,
+            };
+        };
+        let before: BTreeMap<_, _> = previous
+            .fingerprints
+            .iter()
+            .map(|row| (row.duplicate_identity_key(), row))
+            .collect();
+        let after: BTreeMap<_, _> = current
+            .fingerprints
+            .iter()
+            .map(|row| (row.duplicate_identity_key(), row))
+            .collect();
+        let changed: BTreeMap<_, _> = before
+            .iter()
+            .chain(after.iter())
+            .filter(|(key, _)| before.get(*key) != after.get(*key))
+            .map(|(key, row)| (key, row.target))
+            .collect();
+        let mut trigger = RebuildTrigger::ReuseAllowed;
+        for target in changed.values() {
+            let next = match target {
+                FingerprintTargetKind::Source
+                | FingerprintTargetKind::LexicalParse
+                | FingerprintTargetKind::ModuleImplementation
+                | FingerprintTargetKind::ProofBody
+                | FingerprintTargetKind::ProofReuseIdentity
+                | FingerprintTargetKind::PolicyToolchain
+                | FingerprintTargetKind::LockfileManifest => RebuildTrigger::RebuildPhase,
+                _ => RebuildTrigger::RebuildDependents,
+            };
+            if trigger_precedence(next) > trigger_precedence(trigger) {
+                trigger = next;
+            }
+        }
+        let conservative = previous.requested_completeness
+            == DependencyFootprintCompleteness::ConservativeComplete
+            || current.requested_completeness
+                == DependencyFootprintCompleteness::ConservativeComplete;
+        let mut row_count = changed.len();
+        previous.fingerprints.clear();
+        current.fingerprints.clear();
+        if previous != current {
+            row_count += 1;
+            if trigger == RebuildTrigger::ReuseAllowed {
+                trigger = RebuildTrigger::RebuildPhase;
+            }
+        }
+        RebuildTriggerSummary {
+            trigger,
+            conservative: conservative && trigger == RebuildTrigger::RebuildDependents,
+            row_count,
+        }
+    }
+
     /// Evaluates the trigger for one fingerprint change and dependent phase.
     pub fn evaluate(input: RebuildTriggerInput) -> RebuildTriggerDecision {
         let trigger = trigger_for_change(&input.change_kind);
@@ -467,6 +540,8 @@ impl FingerprintTargetKind {
             Self::ProofReuseIdentity => "proof_reuse_identity",
             Self::PolicyToolchain => "policy_toolchain",
             Self::LockfileManifest => "lockfile_manifest",
+            Self::NameLookupUniverse => "name_lookup_universe",
+            Self::RegistrationLookupUniverse => "registration_lookup_universe",
         }
     }
 }
@@ -526,6 +601,28 @@ impl DependencyFingerprint {
         }
     }
 
+    /// Covers one complete searched module interface, including absent names.
+    ///
+    /// The producer must include every searched module and namespace membership
+    /// identity. Missing or unknown search coverage must remain uncacheable.
+    pub fn name_lookup_universe(summary: &ModuleSummary) -> Self {
+        let mut value = Self::from_module_summary(summary);
+        value.target = FingerprintTargetKind::NameLookupUniverse;
+        value.identity.target_name = "name-lookup-universe".to_owned();
+        value
+    }
+
+    /// Covers one complete accepted-registration view, including absent candidates.
+    ///
+    /// The producer must cover every searched view and its membership identity;
+    /// a summary alone does not establish completeness of a wider search.
+    pub fn registration_lookup_universe(summary: &RegistrationSummary) -> Self {
+        let mut value = Self::from_registration_summary(summary);
+        value.target = FingerprintTargetKind::RegistrationLookupUniverse;
+        value.identity.target_name = "registration-lookup-universe".to_owned();
+        value
+    }
+
     /// Builds a local implementation fingerprint. This is not importer-visible.
     pub fn module_implementation(
         identity: FingerprintIdentity,
@@ -580,6 +677,75 @@ impl DependencySliceFingerprint {
             domain: self.domain.clone(),
             digest: self.digest,
         }
+    }
+}
+
+impl DependencyFootprint {
+    /// Projects a validated footprint into one canonical cache-key dependency.
+    /// This is reuse input only; it grants no proof acceptance or currentness.
+    pub fn as_cache_key_dependencies(
+        &self,
+        importer_visible_only: bool,
+    ) -> Option<Vec<DependencyHash>> {
+        let request = self.canonical_request(importer_visible_only)?;
+        Some(vec![DependencyHash {
+            dependency_kind: "dependency_footprint".to_owned(),
+            package_id: request.owner.package_id.clone(),
+            module_path: request.owner.module_path.clone(),
+            name: request.phase.as_str().to_owned(),
+            domain: DEPENDENCY_FINGERPRINT_HASH_DOMAIN.to_owned(),
+            digest: final_hash_for_request(&request, request.requested_completeness, false),
+        }])
+    }
+
+    fn canonical_request(&self, importer_visible_only: bool) -> Option<DependencyFootprintRequest> {
+        let mut request = DependencyFootprintRequest {
+            schema_version: self.schema_version.clone(),
+            owner: self.owner.clone(),
+            phase: self.phase.clone(),
+            fingerprints: self.fingerprints.clone(),
+            slices: self.slices.clone(),
+            compatibility_fields: self.compatibility_fields.clone(),
+            proof_reuse_validation: self.proof_reuse_validation.clone(),
+            unknown_markers: self.unknown_markers.clone(),
+            requested_completeness: self.completeness,
+            uncacheable: self.uncacheable,
+        };
+        let DependencyFootprintBuildOutcome::Reusable(canonical) =
+            DependencyFootprintBuilder::new(request.clone()).build()
+        else {
+            return None;
+        };
+        if canonical.final_hash != self.final_hash
+            || canonical
+                .slices
+                .iter()
+                .any(|row| compatibility_value_is_unknown(&row.domain))
+            || canonical.proof_reuse_validation.iter().any(|row| {
+                row.metadata_schema_versions.iter().any(|version| {
+                    compatibility_value_is_unknown(version.version.as_str())
+                        || compatibility_value_is_unknown(&version.schema_family)
+                }) || [&row.validation_hash, &row.witness_or_discharge_hash]
+                    .into_iter()
+                    .flatten()
+                    .any(|hash| compatibility_value_is_unknown(&hash.domain))
+            })
+        {
+            return None;
+        }
+        request.fingerprints = canonical.fingerprints;
+        request.slices = canonical.slices;
+        request.compatibility_fields = canonical.compatibility_fields;
+        request.proof_reuse_validation = canonical.proof_reuse_validation;
+        if importer_visible_only {
+            request.fingerprints.retain(|row| {
+                !matches!(
+                    row.target,
+                    FingerprintTargetKind::ModuleImplementation | FingerprintTargetKind::ProofBody
+                )
+            });
+        }
+        Some(request)
     }
 }
 
@@ -747,6 +913,16 @@ fn validate_request(
     reject_empty("owner.package_id", &request.owner.package_id)?;
     reject_empty("owner.module_path", &request.owner.module_path)?;
     reject_empty("phase", request.phase.as_str())?;
+    for value in [
+        &request.owner.origin_id,
+        &request.owner.language_edition,
+        &request.owner.lockfile_identity,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        reject_empty("owner.optional_identity", value)?;
+    }
 
     if request.fingerprints.is_empty()
         && request.slices.is_empty()
@@ -757,6 +933,16 @@ fn validate_request(
     }
 
     for value in &request.fingerprints {
+        for identity in [
+            &value.identity.origin_id,
+            &value.identity.language_edition,
+            &value.identity.lockfile_identity,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            reject_empty("fingerprints.optional_identity", identity)?;
+        }
         reject_empty(
             "fingerprints.identity.package_id",
             &value.identity.package_id,
@@ -835,6 +1021,22 @@ fn append_fail_closed_markers_for_missing_families(request: &mut DependencyFootp
             owner: owner_marker(&request.owner),
             reason: "missing toolchain or schema compatibility field".to_owned(),
         });
+    }
+    for row in &request.fingerprints {
+        if [
+            &row.identity.schema_family,
+            &row.value_domain,
+            row.schema_version.as_str(),
+        ]
+        .into_iter()
+        .any(|value| compatibility_value_is_unknown(value))
+        {
+            request.unknown_markers.push(UnknownDependencyMarker {
+                family: "fingerprint".to_owned(),
+                owner: owner_marker(&request.owner),
+                reason: "unknown dependency domain or schema".to_owned(),
+            });
+        }
     }
     for field in &request.compatibility_fields {
         if compatibility_value_is_unknown(&field.value) {

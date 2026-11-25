@@ -59,6 +59,22 @@ fn footprint_is_deterministic_and_canonicalizes_vectors() {
     assert_eq!(first.slices, second.slices);
     assert_eq!(first.compatibility_fields, second.compatibility_fields);
     assert_eq!(first.proof_reuse_validation, second.proof_reuse_validation);
+    let mut raw_permutation = first.clone();
+    raw_permutation.fingerprints.reverse();
+    raw_permutation
+        .fingerprints
+        .push(first.fingerprints[0].clone());
+    for importer in [false, true] {
+        assert_eq!(
+            raw_permutation.as_cache_key_dependencies(importer),
+            second.as_cache_key_dependencies(importer)
+        );
+        assert_eq!(
+            RebuildTriggerEvaluator::evaluate_footprints(&raw_permutation, &second, importer)
+                .trigger,
+            RebuildTrigger::ReuseAllowed
+        );
+    }
 }
 
 #[test]
@@ -174,7 +190,8 @@ fn conflicting_duplicate_diagnostic_hash_is_order_independent() {
 
 #[test]
 fn semantic_fingerprint_fields_change_final_hash() {
-    let base = reusable(request()).final_hash;
+    let original = reusable(request());
+    let base = original.final_hash;
     let cases = vec![
         mutate(|request| request.owner.package_id = "other".to_owned()),
         mutate(|request| request.phase = PipelinePhase::new("proof")),
@@ -182,6 +199,11 @@ fn semantic_fingerprint_fields_change_final_hash() {
         mutate(|request| request.fingerprints[0].identity.target_name = "other".to_owned()),
         mutate(|request| request.fingerprints[0].value_domain = "other-domain".to_owned()),
         mutate(|request| request.fingerprints[0].value_hash = hash(42)),
+        mutate(|request| request.fingerprints[0].schema_version = SchemaVersion::new("2")),
+        mutate(|request| {
+            request.fingerprints[0].identity.origin_id = Some("other-origin".to_owned())
+        }),
+        mutate(|request| request.fingerprints[0].importer_visible = false),
         mutate(|request| request.slices[0].name = "other-vc".to_owned()),
         mutate(|request| request.slices[0].digest = hash(43)),
         mutate(|request| request.compatibility_fields[0].value = "other".to_owned()),
@@ -195,7 +217,18 @@ fn semantic_fingerprint_fields_change_final_hash() {
     ];
 
     for case in cases {
-        assert_ne!(base, reusable(case).final_hash);
+        let changed = reusable(case);
+        assert_ne!(base, changed.final_hash);
+        for importer in [false, true] {
+            assert_ne!(
+                original.as_cache_key_dependencies(importer),
+                changed.as_cache_key_dependencies(importer)
+            );
+            assert_ne!(
+                RebuildTriggerEvaluator::evaluate_footprints(&original, &changed, importer).trigger,
+                RebuildTrigger::ReuseAllowed
+            );
+        }
     }
 }
 
@@ -236,6 +269,37 @@ fn interface_change_invalidates_importer_visible_fingerprint() {
     changed.fingerprints[0].value_hash = hash(50);
 
     assert_ne!(reusable(request()).final_hash, reusable(changed).final_hash);
+    // A formerly absent candidate changes its complete searched universe, even
+    // though no selected-candidate dependency existed in the previous footprint.
+    for row in [
+        DependencyFingerprint::from_module_summary(&module_summary(hash(11))),
+        DependencyFingerprint::from_registration_summary(&registration_summary(hash(12))),
+        DependencyFingerprint::name_lookup_universe(&module_summary(hash(13))),
+        DependencyFingerprint::registration_lookup_universe(&registration_summary(hash(14))),
+    ] {
+        let mut before = request();
+        before.fingerprints.push(row.clone());
+        // Interface rows already present must retain distinct identities.
+        before.fingerprints.last_mut().unwrap().identity.target_name =
+            "searched-universe".to_owned();
+        let mut changed = before.clone();
+        changed.fingerprints.last_mut().unwrap().value_hash = hash(99);
+        let mut removed = before.clone();
+        removed.fingerprints.pop();
+        let before = reusable(before);
+        for current in [reusable(changed), reusable(removed)] {
+            for (previous, current) in [(&before, &current), (&current, &before)] {
+                assert_ne!(
+                    previous.as_cache_key_dependencies(true),
+                    current.as_cache_key_dependencies(true)
+                );
+                assert_eq!(
+                    RebuildTriggerEvaluator::evaluate_footprints(previous, current, true).trigger,
+                    RebuildTrigger::RebuildDependents
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -251,6 +315,56 @@ fn implementation_only_change_does_not_change_importer_visible_subset() {
     let changed_importer = importer_visible_fingerprint_hashes(&reusable(changed));
 
     assert_eq!(base_importer, changed_importer);
+    for target in [
+        FingerprintTargetKind::ModuleImplementation,
+        FingerprintTargetKind::ProofBody,
+    ] {
+        let mut before = request();
+        let mut row = implementation_fingerprint(hash(70));
+        row.target = target;
+        row.importer_visible = true; // Target semantics govern local-only exclusion.
+        before.fingerprints.push(row);
+        let mut changed = before.clone();
+        changed.fingerprints.last_mut().unwrap().value_hash = hash(71);
+        let before = reusable(before);
+        for current in [reusable(changed), reusable(request())] {
+            assert_eq!(
+                before.as_cache_key_dependencies(true),
+                current.as_cache_key_dependencies(true)
+            );
+            assert_ne!(
+                before.as_cache_key_dependencies(false),
+                current.as_cache_key_dependencies(false)
+            );
+            assert_eq!(
+                RebuildTriggerEvaluator::evaluate_footprints(&before, &current, true).trigger,
+                RebuildTrigger::ReuseAllowed
+            );
+            assert_eq!(
+                RebuildTriggerEvaluator::evaluate_footprints(&before, &current, false).trigger,
+                RebuildTrigger::RebuildPhase
+            );
+        }
+    }
+    for target in [
+        FingerprintTargetKind::Source,
+        FingerprintTargetKind::PolicyToolchain,
+    ] {
+        let mut local = request();
+        let mut row = implementation_fingerprint(hash(70));
+        row.target = target;
+        local.fingerprints.push(row);
+        let local = reusable(local);
+        let original = reusable(request());
+        assert_ne!(
+            local.as_cache_key_dependencies(true),
+            original.as_cache_key_dependencies(true)
+        );
+        assert_eq!(
+            RebuildTriggerEvaluator::evaluate_footprints(&original, &local, true).trigger,
+            RebuildTrigger::RebuildPhase
+        );
+    }
 }
 
 #[test]
@@ -411,7 +525,44 @@ fn missing_unknown_and_uncacheable_inputs_force_miss() {
             DependencyFootprintCompleteness::IncompleteUncacheable
         );
         assert!(footprint.uncacheable);
+        assert!(footprint.as_cache_key_dependencies(false).is_none());
+        assert_eq!(
+            RebuildTriggerEvaluator::evaluate_footprints(&footprint, &footprint, true).trigger,
+            RebuildTrigger::UncacheableMiss
+        );
     }
+
+    let valid = reusable(request());
+    let mut forged = valid.clone();
+    forged.fingerprints[0].value_hash = hash(99);
+    let mut conflict = valid.clone();
+    conflict.fingerprints.push(forged.fingerprints[0].clone());
+    let mut bad_hash = valid.clone();
+    bad_hash.final_hash = hash(255);
+    let mut unsupported = valid.clone();
+    unsupported.schema_version = SchemaVersion::new("future");
+    let mut malformed = valid.clone();
+    malformed.owner.language_edition = Some(String::new());
+    let mut empty = valid.clone();
+    empty.fingerprints.clear();
+    empty.slices.clear();
+    empty.proof_reuse_validation.clear();
+    for invalid in [forged, conflict, bad_hash, unsupported, malformed, empty] {
+        for importer in [false, true] {
+            assert!(invalid.as_cache_key_dependencies(importer).is_none());
+            assert_eq!(
+                RebuildTriggerEvaluator::evaluate_footprints(&valid, &invalid, importer).trigger,
+                RebuildTrigger::UncacheableMiss
+            );
+        }
+    }
+    let mut unknown = request();
+    unknown.fingerprints[0].schema_version = SchemaVersion::new("unknown");
+    assert!(
+        uncacheable(unknown)
+            .as_cache_key_dependencies(true)
+            .is_none()
+    );
 
     let mut missing_required_families = request();
     missing_required_families.requested_completeness = DependencyFootprintCompleteness::Complete;
@@ -714,6 +865,18 @@ fn summary_constructors_project_producer_hashes() {
         registration_summary.registration_interface_hash
     );
     assert!(registration_fingerprint.importer_visible);
+    let names = DependencyFingerprint::name_lookup_universe(&module_summary);
+    assert_eq!(names.target, FingerprintTargetKind::NameLookupUniverse);
+    assert_eq!(names.value_hash, module_summary.interface_hash);
+    let registrations = DependencyFingerprint::registration_lookup_universe(&registration_summary);
+    assert_eq!(
+        registrations.target,
+        FingerprintTargetKind::RegistrationLookupUniverse
+    );
+    assert_eq!(
+        registrations.value_hash,
+        registration_summary.registration_interface_hash
+    );
 }
 
 fn request() -> DependencyFootprintRequest {

@@ -5,9 +5,10 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     error::Error,
     fmt,
+    sync::Mutex,
 };
 
 use mizar_session::Hash;
@@ -257,7 +258,7 @@ pub struct ClusterIndexSnapshot {
 }
 
 /// Request for materializing an import-scoped view.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImportScopedViewRequest {
     /// Importing package id.
     pub importing_package_id: String,
@@ -348,7 +349,7 @@ pub enum ClusterDbViewMiss {
 }
 
 /// In-memory cluster-db index data layer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct ClusterDbIndex {
     origins: BTreeMap<String, ClusterContributionRecord>,
     graph_rows: BTreeSet<ClusterAggregateRow>,
@@ -356,6 +357,49 @@ pub struct ClusterDbIndex {
     attr_index_rows: BTreeSet<ClusterAggregateRow>,
     type_index_rows: BTreeSet<ClusterAggregateRow>,
     reduction_index_rows: BTreeSet<ClusterAggregateRow>,
+    views: Mutex<HashMap<ImportScopedViewRequest, ImportScopedView>>,
+    view_origins: Mutex<BTreeMap<String, HashSet<ImportScopedViewRequest>>>,
+}
+
+impl Clone for ClusterDbIndex {
+    fn clone(&self) -> Self {
+        Self {
+            origins: self.origins.clone(),
+            graph_rows: self.graph_rows.clone(),
+            subsumption_dag_rows: self.subsumption_dag_rows.clone(),
+            attr_index_rows: self.attr_index_rows.clone(),
+            type_index_rows: self.type_index_rows.clone(),
+            reduction_index_rows: self.reduction_index_rows.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+impl PartialEq for ClusterDbIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.origins == other.origins
+            && self.graph_rows == other.graph_rows
+            && self.subsumption_dag_rows == other.subsumption_dag_rows
+            && self.attr_index_rows == other.attr_index_rows
+            && self.type_index_rows == other.type_index_rows
+            && self.reduction_index_rows == other.reduction_index_rows
+    }
+}
+
+impl Eq for ClusterDbIndex {}
+
+impl fmt::Debug for ClusterDbIndex {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClusterDbIndex")
+            .field("origins", &self.origins)
+            .field("graph_rows", &self.graph_rows)
+            .field("subsumption_dag_rows", &self.subsumption_dag_rows)
+            .field("attr_index_rows", &self.attr_index_rows)
+            .field("type_index_rows", &self.type_index_rows)
+            .field("reduction_index_rows", &self.reduction_index_rows)
+            .finish()
+    }
 }
 
 /// Result of applying a module-origin update.
@@ -505,6 +549,7 @@ impl ClusterDbIndex {
 
         for key in stale_keys {
             if let Some(old) = self.origins.remove(&key) {
+                self.invalidate_views_for(&key);
                 self.remove_rows_for(&old);
                 report.removed_origins.push(key);
             }
@@ -522,6 +567,7 @@ impl ClusterDbIndex {
                 }
                 Some(existing) => {
                     let old = existing.clone();
+                    self.invalidate_views_for(&key);
                     self.remove_rows_for(&old);
                     self.insert_rows_for(&record);
                     self.origins.insert(key.clone(), record);
@@ -537,6 +583,7 @@ impl ClusterDbIndex {
     /// Removes one origin and its aggregate rows.
     pub fn remove_origin(&mut self, origin_key: &str) -> Option<ClusterContributionRecord> {
         let removed = self.origins.remove(origin_key)?;
+        self.invalidate_views_for(origin_key);
         self.remove_rows_for(&removed);
         Some(removed)
     }
@@ -576,6 +623,11 @@ impl ClusterDbIndex {
             validate_view_origin(record, &request)?;
         }
 
+        let mut views = self.views.lock().expect("view cache lock");
+        if let Some(view) = views.get(&request) {
+            return Ok(view.clone());
+        }
+        let cache_request = request.clone();
         let visible_origins: BTreeSet<&str> = request
             .visible_origin_keys
             .iter()
@@ -595,7 +647,7 @@ impl ClusterDbIndex {
             traversal_profile: request.traversal_profile,
         };
 
-        Ok(ImportScopedView {
+        let view = ImportScopedView {
             visible_origin_keys: request.visible_origin_keys.clone(),
             indexes: ClusterAggregateIndexes {
                 graph_rows: filtered_sorted_rows(
@@ -625,7 +677,36 @@ impl ClusterDbIndex {
                 ),
             },
             key,
-        })
+        };
+        let mut view_origins = self.view_origins.lock().expect("view origins lock");
+        for origin in &view.visible_origin_keys {
+            view_origins
+                .entry(origin.clone())
+                .or_default()
+                .insert(cache_request.clone());
+        }
+        views.insert(cache_request, view.clone());
+        Ok(view)
+    }
+
+    fn invalidate_views_for(&mut self, origin_key: &str) {
+        let reverse = self.view_origins.get_mut().expect("view origins lock");
+        let Some(requests) = reverse.remove(origin_key) else {
+            return;
+        };
+        let views = self.views.get_mut().expect("view cache lock");
+        for request in requests {
+            if let Some(view) = views.remove(&request) {
+                for origin in view.visible_origin_keys {
+                    if let Some(dependents) = reverse.get_mut(&origin) {
+                        dependents.remove(&request);
+                        if dependents.is_empty() {
+                            reverse.remove(&origin);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn insert_rows_for(&mut self, record: &ClusterContributionRecord) {

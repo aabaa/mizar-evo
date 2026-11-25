@@ -60,12 +60,44 @@ pub struct CaptureSnapshotError {
     pub error: SnapshotError,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct CapturedSnapshot {
     pub(crate) snapshot: BuildSnapshot,
     pub(crate) active_snapshot_lease: SnapshotLease,
     native_sources: Option<std::sync::Arc<[(DiskSourceLoader, LoadedSource, SourceInput)]>>,
     source_load_failures: Vec<(SourceInput, SourceLoadError)>,
+    verified_dependency_summaries: Arc<
+        std::sync::Mutex<
+            HashMap<
+                (std::path::PathBuf, String, String, String, Hash),
+                mizar_artifact::store::CanonicalJson,
+            >,
+        >,
+    >,
+}
+
+// Memoized immutable reads are operational state, not captured identity.
+impl PartialEq for CapturedSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.snapshot == other.snapshot
+            && self.active_snapshot_lease == other.active_snapshot_lease
+            && self.native_sources == other.native_sources
+            && self.source_load_failures == other.source_load_failures
+    }
+}
+
+impl Eq for CapturedSnapshot {}
+
+impl fmt::Debug for CapturedSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CapturedSnapshot")
+            .field("snapshot", &self.snapshot)
+            .field("active_snapshot_lease", &self.active_snapshot_lease)
+            .field("native_sources", &self.native_sources)
+            .field("source_load_failures", &self.source_load_failures)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +331,7 @@ impl BuildRequestDraft {
             captured: CapturedSnapshot {
                 snapshot,
                 active_snapshot_lease,
+                verified_dependency_summaries: Default::default(),
                 source_load_failures: Vec::new(),
                 native_sources: Some(
                     loaders
@@ -372,6 +405,7 @@ impl PendingBuildRequest {
             captured: CapturedSnapshot {
                 snapshot,
                 active_snapshot_lease,
+                verified_dependency_summaries: Default::default(),
                 native_sources: None,
                 source_load_failures: Vec::new(),
             },
@@ -382,6 +416,27 @@ impl PendingBuildRequest {
 }
 
 impl CapturedSnapshot {
+    pub(crate) fn dependency_summary(
+        &self,
+        root: &std::path::Path,
+        reference: &mizar_build::module_index::DependencyModuleSummaryRef,
+    ) -> Option<mizar_artifact::store::CanonicalJson> {
+        let key = (
+            root.to_owned(),
+            reference.module.package.as_str().to_owned(),
+            reference.module.path.as_str().to_owned(),
+            reference.artifact.clone(),
+            reference.content_hash,
+        );
+        let mut summaries = self.verified_dependency_summaries.lock().ok()?;
+        if let Some(value) = summaries.get(&key) {
+            return Some(value.clone());
+        }
+        let value = reference.read_current_summary(root)?;
+        summaries.insert(key, value.clone());
+        Some(value)
+    }
+
     pub(crate) fn source_load_failures(&self) -> &[(SourceInput, SourceLoadError)] {
         &self.source_load_failures
     }

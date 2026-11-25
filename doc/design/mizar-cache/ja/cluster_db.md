@@ -283,6 +283,11 @@ origin の verifier-policy または producer compatibility metadata と request
 origin を import closure ごとに物理複製してはならず、`ResolutionTrace` に存在しない
 cluster step や reduction step を推論してはならない。
 
+materialization は実際の visible origin key を含む完全な canonical request ごとに
+memoize する。現在の request/origin 検証後に lookup し、origin の置換・削除時には
+reverse edge で依存 view を除去する。変更のない origin と無関係な変更は view を保持する。
+owned return は維持し、checker での消費は D01 が所有する。memo は等価性と rendering に影響しない。
+
 ## invalidation
 
 次のいずれかが変わると、その origin を見ることができる全 aggregate index row と

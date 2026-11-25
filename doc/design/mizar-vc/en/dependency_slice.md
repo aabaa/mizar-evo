@@ -128,6 +128,9 @@ The slice must preserve VC order in any batch output. It must not remove VCs,
 rewrite goals, mutate statuses, infer hidden facts, or treat a missing upstream
 payload as proof that no dependency exists.
 
+Immutable slice lookup uses the validated dense `VcId` position with an identity
+check; it preserves the existing vector, ordering, fingerprints and refusal rules.
+
 `VcId`, `ContextEntryId`, `VcGeneratedFormulaId`, `CoreFormulaId`,
 `CoreDefinitionId`, seed handoff ids, candidate sort keys, source ids/ranges,
 and dense owner ids are ownership and ordering metadata for one build snapshot;

@@ -157,6 +157,8 @@ cache 側 target taxonomy は以下とする:
 | `module_interface` | module summary identity と `mizar-artifact` の `interface_hash` |
 | `module_implementation` | local body refresh 用の implementation/artifact hash。importer-visible proof authority ではない |
 | `registration_interface` | registration summary identity と `registration_interface_hash` |
+| `name_lookup_universe` | 検索対象 namespace/interface 全体と membership identity。不在の名前を含む |
+| `registration_lookup_universe` | accepted-registration 検索 view 全体と membership identity。不在候補を含む |
 | `cluster_trace` | accepted registration/cluster/reduction trace replay hash と visible origin identity |
 | `definition` | definition identity、statement/signature fingerprint、transparency/opacity policy、unfolding boundary |
 | `theorem_statement` | theorem origin id、exported statement fingerprint、accepted-status visibility boundary |
@@ -300,6 +302,22 @@ integration は行わない。
 | incomplete footprint、unknown schema、unknown toolchain、uncacheable marker、missing proof-reuse validation input | `UncacheableMiss` |
 
 coarse slice は over-trigger してよい。under-trigger してはならない。
+
+C04 の `evaluate_footprints` と `as_cache_key_dependencies` は public footprint
+を canonical に再構築して hash を照合し、schema 不明、identity 不正、coverage
+不足、duplicate conflict を miss にする。比較と key は同じ dependency、slice、
+compatibility、proof-validation を束縛し、追加・削除・identity/domain/schema/value
+変更を検出する。importer mode が除外するのは `module_implementation` と
+`proof_body` のみで、source と local policy は所有 phase の依存として残る。
+proof acceptance、publication、currentness、scheduler completion は認可しない。
+
+`name_lookup_universe` と `registration_lookup_universe` は、不成功の検索を含む
+検索対象 module interface / accepted-registration view 全体を保守的に表す。
+producer は全検索対象と namespace membership identity（module 追加も含む）を
+渡す。lookup row の不在は complete な空集合を意味せず、coverage 不足は
+uncacheable のままとする。C04 は C03 の producer/consumer 接続より先に Cache
+の比較・key seam を供給するが、semantic lookup trace や native semantic coverage
+は追加しない。
 
 ## API Compatibility Diff
 

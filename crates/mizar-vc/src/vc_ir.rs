@@ -20,6 +20,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt::{self, Write as _},
+    sync::OnceLock,
 };
 
 macro_rules! dense_id {
@@ -101,7 +102,7 @@ impl LocalContextFingerprint {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct VcSet {
     schema_version: VcSchemaVersion,
     snapshot: BuildSnapshotId,
@@ -110,12 +111,48 @@ pub struct VcSet {
     generated_formulas: Vec<VcGeneratedFormula>,
     vcs: Vec<VcIr>,
     seed_accounting: Vec<SeedAccounting>,
+    canonical_fingerprints: Vec<
+        OnceLock<(
+            Option<CanonicalVcFingerprint>,
+            Option<LocalContextFingerprint>,
+        )>,
+    >,
+}
+
+impl PartialEq for VcSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema_version == other.schema_version
+            && self.snapshot == other.snapshot
+            && self.source == other.source
+            && self.module == other.module
+            && self.generated_formulas == other.generated_formulas
+            && self.vcs == other.vcs
+            && self.seed_accounting == other.seed_accounting
+    }
+}
+
+impl Eq for VcSet {}
+
+impl fmt::Debug for VcSet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("VcSet")
+            .field("schema_version", &self.schema_version)
+            .field("snapshot", &self.snapshot)
+            .field("source", &self.source)
+            .field("module", &self.module)
+            .field("generated_formulas", &self.generated_formulas)
+            .field("vcs", &self.vcs)
+            .field("seed_accounting", &self.seed_accounting)
+            .finish()
+    }
 }
 
 impl VcSet {
     pub fn try_new(parts: VcSetParts) -> Result<Self, VcIrError> {
         validate_vc_set_parts(&parts)?;
         Ok(Self {
+            canonical_fingerprints: (0..parts.vcs.len()).map(|_| OnceLock::new()).collect(),
             schema_version: parts.schema_version,
             snapshot: parts.snapshot,
             source: parts.source,
@@ -1030,15 +1067,31 @@ impl VcSet {
         ))
     }
     pub fn canonical_vc_fingerprint(&self, vc: VcId) -> Option<CanonicalVcFingerprint> {
-        let vc = self.vc(vc)?;
-        canonical_vc_fingerprint(vc, &generated_formula_map(&self.generated_formulas))
+        self.canonical_fingerprints_for(vc)?.0
     }
 
     pub fn local_context_fingerprint(&self, vc: VcId) -> Option<LocalContextFingerprint> {
-        let vc = self.vc(vc)?;
-        local_context_fingerprint(
-            &vc.local_context,
-            &generated_formula_map(&self.generated_formulas),
+        self.canonical_fingerprints_for(vc)?.1
+    }
+
+    fn canonical_fingerprints_for(
+        &self,
+        vc: VcId,
+    ) -> Option<&(
+        Option<CanonicalVcFingerprint>,
+        Option<LocalContextFingerprint>,
+    )> {
+        let row = self.vc(vc)?;
+        Some(
+            self.canonical_fingerprints
+                .get(vc.index())?
+                .get_or_init(|| {
+                    let formulas = generated_formula_map(&self.generated_formulas);
+                    (
+                        canonical_vc_fingerprint(row, &formulas),
+                        local_context_fingerprint(&row.local_context, &formulas),
+                    )
+                }),
         )
     }
 }
@@ -3576,6 +3629,67 @@ mod tests {
             set.seed_accounting()[0].mapping,
             SeedVcMapping::One { vc: VcId::new(0) }
         );
+        let mut base = fixture_parts(VcStatus::NeedsAtp);
+        base.generated_formulas[0].shape = VcGeneratedFormulaShape::True;
+        base.vcs[0].local_context.entries[0].formula = Some(base.vcs[0].goal);
+        base.vcs[0].premises = vec![PremiseRef::LocalContext(ContextEntryId::new(0))];
+        base.vcs[0].proof_hint = None;
+        let mut observed = Vec::new();
+        for change in 0..5 {
+            let mut parts = base.clone();
+            match change {
+                1 => {
+                    let mut goal = parts.generated_formulas[0].clone();
+                    goal.id = VcGeneratedFormulaId::new(1);
+                    goal.shape = VcGeneratedFormulaShape::False;
+                    parts.generated_formulas.push(goal);
+                    parts.vcs[0].goal = VcFormulaRef::Generated(VcGeneratedFormulaId::new(1));
+                }
+                2 => parts.vcs[0].local_context.policy_inputs[0].value = PolicyValue::new("false"),
+                3 => {
+                    parts.generated_formulas[0].shape =
+                        VcGeneratedFormulaShape::Ref(VcFormulaRef::Core(CoreFormulaId::new(0)))
+                }
+                4 => {
+                    parts.generated_formulas[0].shape = VcGeneratedFormulaShape::Equals {
+                        left: CoreTermId::new(0),
+                        right: CoreTermId::new(0),
+                    }
+                }
+                _ => {}
+            }
+            let set = VcSet::try_new(parts).unwrap();
+            let cold = set.clone();
+            let debug = format!("{set:?}");
+            assert!(set.canonical_fingerprints[0].get().is_none());
+            let formulas = generated_formula_map(set.generated_formulas());
+            let row = &set.vcs()[0];
+            let expected = (
+                canonical_vc_fingerprint(row, &formulas),
+                local_context_fingerprint(&row.local_context, &formulas),
+            );
+            assert_eq!(set.canonical_vc_fingerprint(row.id), expected.0);
+            assert_eq!(set.local_context_fingerprint(row.id), expected.1);
+            let cached = set.canonical_fingerprints[0].get().unwrap() as *const _;
+            assert_eq!(set.canonical_vc_fingerprint(row.id), expected.0);
+            assert_eq!(set.local_context_fingerprint(row.id), expected.1);
+            assert_eq!(
+                set.canonical_fingerprints[0].get().unwrap() as *const _,
+                cached
+            );
+            assert_eq!(set.canonical_vc_fingerprint(VcId::new(usize::MAX)), None);
+            assert_eq!(set.local_context_fingerprint(VcId::new(usize::MAX)), None);
+            assert_eq!(set, cold);
+            assert_eq!(format!("{set:?}"), debug);
+            assert!(cold.canonical_fingerprints[0].get().is_none());
+            observed.push(expected);
+        }
+        assert!(observed[0].0.is_some() && observed[0].1.is_some());
+        assert_ne!(observed[0].0, observed[1].0);
+        assert_eq!(observed[0].1, observed[1].1);
+        assert_ne!(observed[0].1, observed[2].1);
+        assert_eq!(observed[3], (None, None));
+        assert_eq!(observed[4], (None, None));
     }
 
     #[test]

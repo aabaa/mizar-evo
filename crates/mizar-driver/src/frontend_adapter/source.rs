@@ -883,6 +883,26 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         }
         .phase();
         request.phase = CachePhase::new(descriptor.service_name);
+        // Full current config/lock binding was checked above. Only lexical and
+        // parse dependencies belong to the supported Frontend phase key.
+        request
+            .input_hashes
+            .retain(|entry| entry.name != "captured-lockfile");
+        request.config_hash = Hash::from_bytes(blake3::derive_key(
+            "mizar-driver/native-frontend-lexical-config/v1",
+            b"lexical-parse",
+        ));
+        request.policy_fingerprint =
+            mizar_cache::cache_key::PolicyFingerprint::new(Hash::from_bytes(blake3::derive_key(
+                "mizar-driver/native-frontend-lexical-policy/v1",
+                b"lexical-parse",
+            )));
+        request.validation_inputs.policy_compatibility =
+            vec![mizar_cache::cache_key::CompatibilityField {
+                family: "mizar-driver/native-frontend".to_owned(),
+                field_name: "lexical-policy".to_owned(),
+                value: "v1".to_owned(),
+            }];
         let schema = request
             .schema_versions
             .iter_mut()
@@ -1847,7 +1867,13 @@ impl mizar_frontend::lexical_env::LexicalSummaryProvider for DependencyLexicalPr
                     .filter(|(package, _)| package == &module.package),
             )
             .ok_or_else(unavailable)?;
-            let module_id = if let Some(value) = reference.read_current_summary(root) {
+            let value = match self.inputs.captured {
+                Some(captured) if captured.snapshot() == self.inputs.snapshot => {
+                    captured.dependency_summary(root, reference)
+                }
+                _ => reference.read_current_summary(root),
+            };
+            let module_id = if let Some(value) = value {
                 let summary = ModuleSummaryReuse::new(index)
                     .read_lexical_summary(
                         ModuleSummaryReuseRequest::new(

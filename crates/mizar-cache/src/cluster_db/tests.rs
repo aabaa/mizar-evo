@@ -649,6 +649,10 @@ fn import_scoped_view_reuses_across_unrelated_origin_changes() {
         .import_scoped_view(view_request(&["origin-a"]))
         .expect("origin a view before unrelated change");
 
+    let before_rows = db.views.lock().unwrap()[&view_request(&["origin-a"])]
+        .indexes
+        .attr_index_rows
+        .as_ptr();
     db.apply_module_update(
         "pkg",
         "beta",
@@ -662,10 +666,37 @@ fn import_scoped_view_reuses_across_unrelated_origin_changes() {
     )
     .expect("unrelated origin b changed");
 
-    let after = db
-        .import_scoped_view(view_request(&["origin-a"]))
-        .expect("origin a view after unrelated change");
+    let cached_rows = db.views.lock().unwrap()[&view_request(&["origin-a"])]
+        .indexes
+        .attr_index_rows
+        .as_ptr();
+    assert_eq!(cached_rows, before_rows);
+    let unchanged = db.origin("origin-a").unwrap().clone();
+    let report = db
+        .apply_module_update("pkg", "alpha", vec![unchanged.clone()])
+        .unwrap();
+    assert_eq!(report.unchanged_origins, ["origin-a"]);
+    let mut rejected = unchanged;
+    rejected.origin.accepted_status = ClusterContributionStatus::Rejected;
+    assert!(
+        db.apply_module_update("pkg", "alpha", vec![rejected])
+            .is_err()
+    );
+    let cold_clone = db.clone();
+    let debug = format!("{db:?}");
+    let after = db.import_scoped_view(view_request(&["origin-a"])).unwrap();
     assert_eq!(after, before);
+    assert_eq!(db.views.lock().unwrap().len(), 1);
+    assert_eq!(
+        db.views.lock().unwrap()[&view_request(&["origin-a"])]
+            .indexes
+            .attr_index_rows
+            .as_ptr(),
+        cached_rows
+    );
+    assert_eq!(db, cold_clone);
+    assert_eq!(format!("{db:?}"), debug);
+    assert!(cold_clone.views.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -714,6 +745,14 @@ fn visible_origin_change_invalidates_exactly_affected_views() {
         )],
     )
     .expect("origin a changed");
+    assert_eq!(db.views.lock().unwrap().len(), 1);
+    assert!(
+        db.views
+            .lock()
+            .unwrap()
+            .contains_key(&view_request(&["origin-b"]))
+    );
+    assert_eq!(db.view_origins.lock().unwrap().len(), 1);
 
     let after_a = db
         .import_scoped_view(view_request(&["origin-a"]))
@@ -733,6 +772,32 @@ fn visible_origin_change_invalidates_exactly_affected_views() {
         before_a.key.visible_origin_set_hash,
         before_both.key.visible_origin_set_hash
     );
+    db.remove_origin("origin-a").unwrap();
+    assert_eq!(db.views.lock().unwrap().len(), 1);
+    assert_eq!(db.view_origins.lock().unwrap()["origin-b"].len(), 1);
+    assert!(matches!(
+        db.import_scoped_view(view_request(&["origin-a"])),
+        Err(ClusterDbViewMiss::MissingVisibleOrigin { .. })
+    ));
+    db.apply_module_update(
+        "pkg",
+        "alpha",
+        vec![record(
+            "origin-a",
+            0,
+            vec![entry(ClusterIndexEntryKind::Graph, "type", "restored")],
+        )],
+    )
+    .unwrap();
+    db.import_scoped_view(view_request(&["origin-a", "origin-b"]))
+        .unwrap();
+    db.apply_module_update("pkg", "alpha", vec![]).unwrap();
+    assert_eq!(db.views.lock().unwrap().len(), 1);
+    assert_eq!(db.view_origins.lock().unwrap()["origin-b"].len(), 1);
+    assert!(matches!(
+        db.import_scoped_view(view_request(&["origin-a", "origin-b"])),
+        Err(ClusterDbViewMiss::MissingVisibleOrigin { .. })
+    ));
 }
 
 #[test]
@@ -945,6 +1010,68 @@ fn import_scoped_view_order_independent_of_visible_origin_order_and_write_order(
         .expect("right view");
 
     assert_eq!(left_view, right_view);
+    let canonical = view_request(&["origin-a", "origin-b"]);
+    let cached_rows = left.views.lock().unwrap()[&canonical]
+        .indexes
+        .graph_rows
+        .as_ptr();
+    let mut equivalent = view_request(&["origin-b", "origin-a", "origin-b"]);
+    equivalent
+        .policy_compatibility
+        .push(equivalent.policy_compatibility[0].clone());
+    equivalent
+        .schema_compatibility
+        .push(equivalent.schema_compatibility[0].clone());
+    equivalent
+        .toolchain_compatibility
+        .push(equivalent.toolchain_compatibility[0].clone());
+    equivalent
+        .producer_schema_versions
+        .push(equivalent.producer_schema_versions[0].clone());
+    assert_eq!(
+        left.import_scoped_view(equivalent.clone()).unwrap(),
+        left_view
+    );
+    assert_eq!(left.views.lock().unwrap().len(), 1);
+    assert_eq!(
+        left.views.lock().unwrap()[&canonical]
+            .indexes
+            .graph_rows
+            .as_ptr(),
+        cached_rows
+    );
+    for change in 0..9 {
+        let mut distinct = canonical.clone();
+        match change {
+            0 => distinct.importing_package_id.push_str("-other"),
+            1 => distinct.importing_module_path.push_str("-other"),
+            2 => distinct.import_closure_identity.push_str("-other"),
+            3 => distinct.visible_origin_keys.truncate(1),
+            4 => distinct.producer_schema_versions.push(schema("extra")),
+            5 => distinct
+                .policy_compatibility
+                .push(compat("extra-policy", "known")),
+            6 => distinct
+                .schema_compatibility
+                .push(compat("extra-schema", "known")),
+            7 => distinct
+                .toolchain_compatibility
+                .push(compat("extra-toolchain", "known")),
+            _ => distinct.traversal_profile[0].value = "alternate".to_owned(),
+        }
+        assert_ne!(
+            left.import_scoped_view(distinct).unwrap().key,
+            left_view.key
+        );
+        assert_eq!(left.views.lock().unwrap().len(), change + 2);
+    }
+    let mut policy = view_request(&[]);
+    let first_policy = left.import_scoped_view(policy.clone()).unwrap();
+    policy.verifier_policy_fingerprint = PolicyFingerprint::new(hash(7));
+    assert_ne!(
+        left.import_scoped_view(policy).unwrap().key,
+        first_policy.key
+    );
     assert_eq!(left_view.visible_origin_keys, ["origin-a", "origin-b"]);
     assert_eq!(
         origin_keys(&left_view.indexes.graph_rows),

@@ -299,6 +299,153 @@ fn dependency_lexical_provider_reads_real_source_and_summary_boundaries() {
     );
     assert_eq!(rebound.canonical_disk_bytes().unwrap(), bytes);
 
+    let captured = submission.session.captured().clone();
+    let captured_before = captured.clone();
+    let debug_before = format!("{captured:?}");
+    let captured_inputs = SourceLoadInputs {
+        captured: Some(&captured),
+        ..inputs
+    };
+    assert_eq!(
+        captured_inputs
+            .dependency_lexical_provider(&roots)
+            .resolve_imports(&request)
+            .unwrap(),
+        resolved
+    );
+    assert_eq!(captured, captured_before);
+    assert_eq!(format!("{captured:?}"), debug_before);
+    // Successful bytes belong to this capture, including duplicate import provenance.
+    // Fresh captures must read again; failed reads must not be memoized.
+    for corrupt in [false, true] {
+        if corrupt {
+            fs::write(artifact_root.join(artifact), b"not canonical json").unwrap();
+        } else {
+            fs::remove_file(artifact_root.join(artifact)).unwrap();
+        }
+        assert_eq!(
+            captured_inputs
+                .dependency_lexical_provider(&roots)
+                .resolve_imports(&request)
+                .unwrap(),
+            resolved
+        );
+        let fresh = fixture.submit(&ids, &snapshots);
+        assert_eq!(fresh.session.captured().snapshot().id, inputs.snapshot.id);
+        let fresh_inputs = SourceLoadInputs {
+            captured: Some(fresh.session.captured()),
+            snapshot: fresh.session.captured().snapshot(),
+            ..inputs
+        };
+        assert!(
+            fresh_inputs
+                .dependency_lexical_provider(&roots)
+                .resolve_imports(&request)
+                .unwrap()
+                .summaries
+                .is_empty()
+        );
+        let (mut changed_request, _) = fixture.submit_request(vec![], vec![]);
+        changed_request.verifier_config = VerifierConfigInput::new(hash(3));
+        let changed = changed_request
+            .allocate(&ids)
+            .unwrap()
+            .capture_snapshot(&snapshots)
+            .unwrap();
+        assert_ne!(changed.captured().snapshot().id, inputs.snapshot.id);
+        assert!(
+            SourceLoadInputs {
+                captured: Some(&captured),
+                snapshot: changed.captured().snapshot(),
+                ..fresh_inputs
+            }
+            .dependency_lexical_provider(&roots)
+            .resolve_imports(&request)
+            .unwrap()
+            .summaries
+            .is_empty()
+        );
+        publish(&summary);
+        assert_eq!(
+            fresh_inputs
+                .dependency_lexical_provider(&roots)
+                .resolve_imports(&request)
+                .unwrap(),
+            resolved
+        );
+    }
+    let different_roots = vec![(PackageId::new("dep"), fixture.root.join("other-artifacts"))];
+    assert!(
+        captured_inputs
+            .dependency_lexical_provider(&different_roots)
+            .resolve_imports(&request)
+            .unwrap()
+            .summaries
+            .is_empty()
+    );
+    for changed_path in [false, true] {
+        let mut changed_index = module_index.clone();
+        for reference in &mut changed_index.dependency_summaries {
+            if changed_path {
+                reference.artifact = "dep/other.summary.json".to_owned();
+            } else {
+                reference.content_hash = hash(77);
+            }
+        }
+        for entry in &mut changed_index.modules {
+            if let ModuleIndexLocation::DependencySummary {
+                artifact,
+                content_hash,
+            } = &mut entry.location
+            {
+                if changed_path {
+                    *artifact = "dep/other.summary.json".to_owned();
+                } else {
+                    *content_hash = hash(77);
+                }
+            }
+        }
+        assert!(
+            SourceLoadInputs {
+                module_index: &changed_index,
+                ..captured_inputs
+            }
+            .dependency_lexical_provider(&roots)
+            .resolve_imports(&request)
+            .unwrap()
+            .summaries
+            .is_empty()
+        );
+    }
+    let mut other_module_index = module_index.clone();
+    for reference in &mut other_module_index.dependency_summaries {
+        reference.module.path = ModulePath::new("other");
+    }
+    for entry in &mut other_module_index.modules {
+        if matches!(
+            entry.location,
+            ModuleIndexLocation::DependencySummary { .. }
+        ) {
+            entry.module.path = ModulePath::new("other");
+            entry.module_path = ModulePath::new("other");
+        }
+    }
+    let mut other_stubs = preprocessed.import_stubs[..1].to_vec();
+    other_stubs[0].path.spelling = Arc::from("dep.other");
+    other_stubs[0].path.components = vec![Arc::from("dep"), Arc::from("other")];
+    let other_resolved = SourceLoadInputs {
+        module_index: &other_module_index,
+        ..captured_inputs
+    }
+    .dependency_lexical_provider(&roots)
+    .resolve_imports(&LexicalEnvironmentRequest {
+        import_stubs: &other_stubs,
+        ..request.clone()
+    })
+    .unwrap();
+    assert_eq!(other_resolved.imports.len(), 1);
+    assert!(other_resolved.summaries.is_empty());
+
     for corrupt in [false, true] {
         if corrupt {
             fs::write(artifact_root.join(artifact), b"not canonical json").unwrap();
