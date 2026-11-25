@@ -269,6 +269,11 @@ The publisher owner authorizes actual snapshot/work units before [prepared submi
 
 The borrowed original tuples carry no live session/editor/publication authority; external consumers use the stored Driver session, live guard and their own current-document checks. No mutable access, new IDs, reload or retention operation is introduced.
 
+## Current captured caller ensures check
+
+`BuildSession::check_current_source_unary_caller_ensures(snapshots, source, policy)` selects a unique protected native source and requires complete registered/retained snapshot, request-input and selected SourceVersion association plus registry request currentness. Cancelled/superseded sessions refuse. It parses retained bytes without reload using an imports-free local lexical profile, authenticates the original resolved/typed unary pair, lowers through Core, and calls the unchanged [Proof conjunction](../../mizar-proof/en/status.md#bounded-caller-ensures-conjunction) on the same-call products and supplied policy.
+The complete guard repeats before returning the pipeline's boolean or error; current lower errors remain unchanged. This adds no stored receipt, generic status, cache, symbol, promotion or publication authority. Driver lane and editor currentness remain separate.
+
 ## Current-Session Publication Boundary
 
 Before the driver publishes any session output as current, it must check:

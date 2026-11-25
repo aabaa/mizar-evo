@@ -398,6 +398,182 @@ impl CapturedSnapshot {
 }
 
 impl BuildSession {
+    /// Checks the bounded unary caller conjunction using only the current native capture.
+    pub fn check_current_source_unary_caller_ensures<A: SessionIdAllocator>(
+        &self,
+        snapshots: &SnapshotRegistry<A>,
+        source: SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+    ) -> Result<bool, String> {
+        use mizar_checker::typed_ast::{
+            TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId,
+        };
+        use mizar_frontend::{
+            lexing::{TokenizeRequest, tokenize},
+            parsing::{ParseRequest, ParserInputs},
+            source::register_source_unit,
+            span_bridge::{LexerByteSpan, SpanBridge},
+        };
+
+        let validate = || {
+            let snapshot = &self.captured.snapshot;
+            if matches!(
+                self.state,
+                BuildSessionState::Cancelling
+                    | BuildSessionState::Finished(
+                        BuildSessionOutcome::Cancelled | BuildSessionOutcome::Superseded
+                    )
+            ) || snapshots.get(snapshot.id).as_ref() != Some(snapshot)
+                || !snapshots.is_current_for_request(snapshot.id, self.request.id)
+                || snapshot.workspace_root != self.request.workspace_root
+                || snapshot.source_versions != self.request.source_inputs.versions
+                || snapshot.dependency_artifacts != self.request.dependency_inputs.artifacts
+                || snapshot.lockfile_hash != self.request.dependency_inputs.lockfile_hash
+                || snapshot.toolchain != self.request.dependency_inputs.toolchain
+                || snapshot.verifier_config_hash != self.request.verifier_config.hash
+            {
+                return Err("algorithms.driver.current_capture_required".to_owned());
+            }
+            let sources = self
+                .captured
+                .native_sources()
+                .ok_or("algorithms.driver.native_capture_required")?;
+            let mut selected = sources
+                .iter()
+                .filter(|(_, loaded, _)| loaded.source_id == source);
+            let (_, loaded, input) = selected
+                .next()
+                .ok_or("algorithms.driver.source_not_captured")?;
+            let mut versions = snapshot
+                .source_versions
+                .iter()
+                .filter(|version| version.source_id == source);
+            let expected = SourceVersion {
+                source_id: loaded.source_id,
+                package_id: loaded.package_id.clone(),
+                module_path: loaded.module_path.clone(),
+                normalized_path: loaded.normalized_path.clone(),
+                source_hash: loaded.source_hash,
+                edition: loaded.edition.clone(),
+                origin: loaded.origin.clone(),
+            };
+            if selected.next().is_some()
+                || versions.next() != Some(&expected)
+                || versions.next().is_some()
+            {
+                return Err("algorithms.driver.source_capture_mismatch".to_owned());
+            }
+            Ok((loaded, input))
+        };
+        let (loaded, input) = validate()?;
+        let result = (|| {
+            let unit = source_unit_from_loaded(loaded.clone(), diagnostic_file_path(input));
+            let mut bridge = SpanBridge::new();
+            register_source_unit(&mut bridge, &unit).map_err(|error| error.to_string())?;
+            let preprocessed = mizar_frontend::preprocess::preprocess(&unit, &mut bridge)
+                .map_err(|error| error.to_string())?;
+            if !preprocessed.import_stubs.is_empty() {
+                return Err("algorithms.driver.imports_unsupported".to_owned());
+            }
+            if !preprocessed.diagnostics.is_empty() {
+                return Err("algorithms.driver.preprocess_diagnostics".to_owned());
+            }
+            let environment = mizar_lexer::build_lexical_environment(&[], &[])
+                .map_err(|error| error.to_string())?;
+            let plan = ParserInputs::from_active_environment(unit.edition.clone(), &environment)
+                .string_required_positions
+                .parser_lexing_plan(preprocessed.lexical_text.as_str());
+            let tokens = tokenize(
+                TokenizeRequest::with_plan(&preprocessed, &environment, plan).with_current_module(
+                    mizar_frontend::lexical_env::ModuleId::new(unit.module_path.as_str()),
+                ),
+                &bridge,
+            )
+            .map_err(|error| error.to_string())?;
+            if !tokens.diagnostics.is_empty() {
+                return Err("algorithms.driver.lexing_diagnostics".to_owned());
+            }
+            let parser_inputs = ParserInputs::try_from_active_environment_and_local_declarations(
+                unit.edition.clone(),
+                &environment,
+                tokens.local_declarations(),
+                |position| {
+                    if position == 0 {
+                        return Ok(0);
+                    }
+                    bridge
+                        .lexical_span(
+                            source,
+                            LexerByteSpan {
+                                start: position,
+                                end: position,
+                            },
+                        )
+                        .map(|mapped| mapped.primary.start)
+                },
+            )
+            .map_err(|error| error.to_string())?;
+            let parsed = MizarParserSeam.parse(ParseRequest::new(&tokens, parser_inputs));
+            if !parsed.diagnostics.is_empty() {
+                return Err("algorithms.driver.parser_diagnostics".to_owned());
+            }
+            let ast = parsed.ast.ok_or("algorithms.driver.missing_ast")?;
+            let module = mizar_resolve::resolved_ast::ModuleId::new(
+                unit.package_id.clone(),
+                unit.module_path.clone(),
+            );
+            let (resolved, symbols) =
+                mizar_resolve::symbols::source_theorem_module_original_inputs(&ast, &module)?
+                    .ok_or("algorithms.driver.resolver_diagnostics")?;
+            let nodes = TypedArena::try_new(
+                Some(TypedNodeId::new(resolved.arena().root().index())),
+                resolved
+                    .arena()
+                    .iter()
+                    .map(|(id, node)| {
+                        TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
+                            .with_resolved_node(id)
+                            .with_children(
+                                node.children()
+                                    .iter()
+                                    .map(|child| TypedNodeId::new(child.index()))
+                                    .collect(),
+                            )
+                    })
+                    .collect(),
+            )
+            .map_err(|error| error.to_string())?;
+            let mut typed = TypedAst::try_new(TypedAstParts {
+                source_id: resolved.source_id(),
+                module_id: resolved.module().clone(),
+                resolved_root: Some(resolved.arena().root()),
+                source_context: None,
+                source_type: None,
+                source_attribute: None,
+                nodes,
+                contexts: Default::default(),
+                types: Default::default(),
+                facts: Default::default(),
+                coercions: Default::default(),
+                initial_obligations: Default::default(),
+                diagnostics: Default::default(),
+            })
+            .map_err(|error| error.to_string())?;
+            typed
+                .install_source_nodes(&resolved)
+                .map_err(|error| error.to_string())?;
+            let check = mizar_checker::type_checker::check_source_unary_child_call(
+                &resolved, &symbols, &typed,
+            )?;
+            let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(&check)?;
+            mizar_proof::status::accept_source_unary_caller_ensures(
+                &resolved, &typed, &symbols, &core, &request, policy,
+            )
+        })();
+        validate()?;
+        result
+    }
+
     /// Acquires and captures the bounded workspace-only native LSP context.
     /// The caller composes `StageConfig::frontend(vec![])`; this does not run stages.
     pub fn capture_native_lsp<A: SessionIdAllocator>(
