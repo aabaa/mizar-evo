@@ -18,6 +18,7 @@ use mizar_vc::dependency_slice::{
     source_unary_child_call_canonical_inputs as canonical_unary_child,
     source_unary_caller_e4_canonical_inputs as canonical_caller_e4,
     source_unary_caller_ensures_e4_canonical_inputs as canonical_ensures_e4,
+    source_unary_caller_ensures_e1_single_valuedness_canonical_inputs as canonical_ensures_single,
     source_unary_caller_ensures_e1_typing_canonical_inputs as canonical_ensures_typing,
     source_unary_caller_ensures_e1_inhabitation_canonical_inputs as canonical_ensures_inhabitation,
     source_unary_caller_e1_inhabitation_canonical_inputs as canonical_caller_e1,
@@ -733,7 +734,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         }).collect::<Vec<_>>();
         let association = E2Association::from_source(
             &source, &typed, collected.env(), &core, &request).unwrap();
-        let products = ["source-unary-caller-e2", "source-unary-caller-ensures-e4", "source-unary-caller-ensures-e1-typing", "source-unary-caller-ensures-e1-inhabitation"].map(|profile| {
+        let products = ["source-unary-caller-e2", "source-unary-caller-ensures-e4", "source-unary-caller-ensures-e1-typing", "source-unary-caller-ensures-e1-inhabitation", "source-unary-caller-ensures-e1-single-valuedness"].map(|profile| {
+            let single_profile = profile == "source-unary-caller-ensures-e1-single-valuedness";
             let ensures_profile = profile == "source-unary-caller-ensures-e4";
             let typing_profile = profile == "source-unary-caller-ensures-e1-typing";
             let inhabitation_profile = profile == "source-unary-caller-ensures-e1-inhabitation";
@@ -748,7 +750,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             let mut fields = owners.iter().flatten().map(|field| field.as_bytes()).collect::<Vec<_>>();
             fields.push(b"callee.parameter=p0;callee.result=r0;callee.return=p0;caller.parameter=p1;caller.result=r1;caller.return=Apply(callee,p1);caller.ensures=equals(caller.result,caller.parameter)");
             let definition = frame("definition", &fields);
-            let goal = if inhabitation_profile {
+            let goal = if single_profile {
+                frame("goal", &[&definition, b"forall caller-result-1,caller-result-2.((returns(caller,caller-parameter,caller-result-1)&returns(caller,caller-parameter,caller-result-2))->caller-result-1=caller-result-2)", b"caller-parameter"])
+            } else if inhabitation_profile {
                 frame("goal", &[&definition, b"exists caller-result.object(caller-result)", b"caller-parameter"])
             } else if typing_profile {
                 frame("goal", &[&definition, b"forall caller-result.(returns(caller,caller-parameter,caller-result)->object(caller-result))", b"caller-parameter"])
@@ -757,10 +761,12 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             } else {
                 frame("goal", &[&definition, b"forall caller-result.(returns(caller,caller-parameter,caller-result)->equals(caller-result,caller-parameter))"])
             };
-            let context = frame("context", &[b"object(caller-parameter)", b"caller-result:result"]);
+            let context = if single_profile {
+                frame("context", &[b"object(caller-parameter)", b"caller-result-1:result", b"caller-result-2:result"])
+            } else { frame("context", &[b"object(caller-parameter)", b"caller-result:result"]) };
             let expected_goal = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/goal/v1"), &goal);
             let expected_context = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/context/v1"), &context);
-            let vc = frame("vc", &[if inhabitation_profile { b"unary-caller-ensures-e1-object-inhabitation" } else if typing_profile { b"unary-caller-ensures-e1-result-typing" } else if ensures_profile { b"unary-caller-ensures-e4-existential" } else { b"unary-caller-e2-postcondition" }, expected_goal.as_bytes(), expected_context.as_bytes()]);
+            let vc = frame("vc", &[if single_profile { b"unary-caller-ensures-e1-single-valuedness" } else if inhabitation_profile { b"unary-caller-ensures-e1-object-inhabitation" } else if typing_profile { b"unary-caller-ensures-e1-result-typing" } else if ensures_profile { b"unary-caller-ensures-e4-existential" } else { b"unary-caller-e2-postcondition" }, expected_goal.as_bytes(), expected_context.as_bytes()]);
             let expected_vc = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/vc/v1"), &vc);
             let entries = [
                 (E::LocalContext, format!("{profile}:context"), lower_hex(&context)),
@@ -768,10 +774,10 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 (E::Definition, format!("{profile}:definition"), lower_hex(&definition)),
             ];
             let unknowns = [
-                (U::DischargeEvidence, format!("{profile}:evidence"), if inhabitation_profile { "raw source unary caller ensures E1 inhabitation identity omits policy-approved evidence" } else if typing_profile { "raw source unary caller ensures E1 typing identity omits policy-approved evidence" } else if ensures_profile { "raw source unary caller ensures E4 identity omits policy-approved evidence" } else { "raw source unary caller E2 identity omits policy-approved evidence" }),
-                (U::UpstreamPayload, format!("{profile}:footprint"), if inhabitation_profile { "source unary caller ensures E1 inhabitation dependency footprint is not collected" } else if typing_profile { "source unary caller ensures E1 typing dependency footprint is not collected" } else if ensures_profile { "source unary caller ensures E4 dependency footprint is not collected" } else { "source unary caller E2 dependency footprint is not collected" }),
+                (U::DischargeEvidence, format!("{profile}:evidence"), if single_profile { "raw source unary caller ensures E1 single-valuedness identity omits policy-approved evidence" } else if inhabitation_profile { "raw source unary caller ensures E1 inhabitation identity omits policy-approved evidence" } else if typing_profile { "raw source unary caller ensures E1 typing identity omits policy-approved evidence" } else if ensures_profile { "raw source unary caller ensures E4 identity omits policy-approved evidence" } else { "raw source unary caller E2 identity omits policy-approved evidence" }),
+                (U::UpstreamPayload, format!("{profile}:footprint"), if single_profile { "source unary caller ensures E1 single-valuedness dependency footprint is not collected" } else if inhabitation_profile { "source unary caller ensures E1 inhabitation dependency footprint is not collected" } else if typing_profile { "source unary caller ensures E1 typing dependency footprint is not collected" } else if ensures_profile { "source unary caller ensures E4 dependency footprint is not collected" } else { "source unary caller E2 dependency footprint is not collected" }),
             ];
-            let kind = if inhabitation_profile { mizar_vc::vc_ir::VcKind::AlgorithmE1ResultInhabitation } else if typing_profile { mizar_vc::vc_ir::VcKind::AlgorithmE1Typing } else if ensures_profile { mizar_vc::vc_ir::VcKind::AlgorithmE4NormalReturn } else { mizar_vc::vc_ir::VcKind::AlgorithmPostcondition };
+            let kind = if single_profile { mizar_vc::vc_ir::VcKind::AlgorithmE1SingleValuedness } else if inhabitation_profile { mizar_vc::vc_ir::VcKind::AlgorithmE1ResultInhabitation } else if typing_profile { mizar_vc::vc_ir::VcKind::AlgorithmE1Typing } else if ensures_profile { mizar_vc::vc_ir::VcKind::AlgorithmE4NormalReturn } else { mizar_vc::vc_ir::VcKind::AlgorithmPostcondition };
             let mut payload = format!("dependency-slice-fingerprint-v1\nschema-version: mizar-vc-dependency-slice-v1\nkind: {kind:?}\nstatus: Open\ncompleteness: IncompleteUncacheable\n[entries]\n");
             for (class, _, value) in &entries { payload.push_str(&format!("{class:?}\t{value}\n")); }
             payload.push_str("[unknowns]\n");
@@ -801,7 +807,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             ]).unwrap();
             let expected_obligation = CanonicalHashDomain::new(HashClass::Interface,
                 format!("mizar-proof/{profile}/obligation"), SchemaVersion::new(1, 0)).hash(&obligation, &[]);
-            let raw = if inhabitation_profile {
+            let raw = if single_profile {
+                canonical_ensures_single(&source, &typed, collected.env(), &core, &request)
+            } else if inhabitation_profile {
                 canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request)
             } else if typing_profile {
                 canonical_ensures_typing(&source, &typed, collected.env(), &core, &request)
@@ -809,7 +817,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 canonical_ensures_e4(&source, &typed, collected.env(), &core, &request)
             } else { canonical_caller_e2(&source, &typed, collected.env(), &core, &request) }.unwrap();
             assert_eq!((raw.0, raw.1, raw.2), (expected_vc, expected_goal, expected_context));
-            let identity = if inhabitation_profile {
+            let identity = if single_profile {
+                single_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request)
+            } else if inhabitation_profile {
                 e1_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request)
             } else if typing_profile {
                 typing_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request)
@@ -844,7 +854,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert_eq!(product.0 == original.0, equivalent);
             assert_eq!(product.1 == original.1, equivalent);
         }
-        let [(raw, identity), (ensures_raw, ensures_identity), (typing_raw, typing_identity), (inhabitation_raw, inhabitation_identity)] = products;
+        let [(raw, identity), (ensures_raw, ensures_identity), (typing_raw, typing_identity), (inhabitation_raw, inhabitation_identity), (single_raw, single_identity)] = products;
+        assert_ne!(single_raw.0, ensures_raw.0);
+        assert_ne!(single_identity.0, ensures_identity.0);
         assert_ne!(inhabitation_raw.0, ensures_raw.0);
         assert_ne!(inhabitation_identity.0, ensures_identity.0);
         assert_ne!(inhabitation_raw.0, typing_raw.0);
@@ -852,9 +864,12 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         assert_ne!(typing_raw.0, ensures_raw.0);
         assert_ne!(typing_identity.0, ensures_identity.0);
         assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap(), typing_raw);
+        assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap(), single_raw);
         assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap(), inhabitation_raw);
         assert_eq!(typing_association.obligation_identity_with_ensures(
             &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), typing_identity);
+        assert_eq!(single_association.obligation_identity_with_ensures(
+            &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), single_identity);
         assert_eq!(e1_association.obligation_identity_with_ensures(
             &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), inhabitation_identity);
         assert_eq!(typing_association.descriptor(), &typing);
@@ -902,11 +917,17 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 (single.clone(), single_schema));
             assert_eq!(fresh_single.request(), &request);
             assert_eq!(fresh_single.descriptor(), &single);
+            assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), current, &request).unwrap(), single_raw);
+            assert_eq!(fresh_single.obligation_identity_with_ensures(
+                &source, &typed, collected.env(), current, &request).unwrap().unwrap(), single_identity);
             assert!(fresh_single.matches_source_with_ensures(
                 &source, &typed, collected.env(), current, &request).unwrap());
             for retained in [&single_association, &schema_single, &consumed_single] {
                 assert_eq!(retained.matches_source_with_ensures(
                     &source, &typed, collected.env(), current, &request).unwrap(), std::ptr::eq(current, &core));
+                assert_eq!(retained.obligation_identity_with_ensures(
+                    &source, &typed, collected.env(), current, &request).unwrap(),
+                    std::ptr::eq(current, &core).then(|| single_identity.clone()));
             }
             assert_eq!(generate_e1(&source, &typed, collected.env(), current, &request).unwrap(), e1);
             assert_eq!(generate_typing(&source, &typed, collected.env(), current, &request).unwrap(), typing);
@@ -1158,6 +1179,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 "algorithm.proof.native_e1_policy_rejected");
             assert_eq!(typing_association.obligation_identity_with_ensures(
                 &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), typing_identity);
+            assert_eq!(single_association.obligation_identity_with_ensures(
+                &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), single_identity);
             assert_eq!(e1_association.obligation_identity_with_ensures(
                 &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), inhabitation_identity);
             assert_eq!(native_ensures_single.adopt_original_request_with_ensures(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
@@ -1348,9 +1371,12 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert_eq!(native.obligation_identity(&source, &typed, collected.env(), &core, &request, &policy).unwrap().unwrap(), identity);
             assert_eq!(canonical_caller_e2(&source, &typed, collected.env(), &core, &request).unwrap(), raw);
             assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap(), typing_raw);
+            assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap(), single_raw);
             assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap(), inhabitation_raw);
             assert_eq!(typing_association.obligation_identity_with_ensures(
                 &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), typing_identity);
+            assert_eq!(single_association.obligation_identity_with_ensures(
+                &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), single_identity);
             assert_eq!(e1_association.obligation_identity_with_ensures(
                 &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), inhabitation_identity);
             assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap(), ensures_raw);
@@ -1506,8 +1532,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     let genuine_raw = canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap();
     let genuine_ensures_raw = canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap();
     let genuine_typing_raw = canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap();
+    let genuine_single_raw = canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap();
     let genuine_inhabitation_raw = canonical_ensures_inhabitation(&source, &typed, symbols, &core, &request).unwrap();
     let genuine_typing_identity = typing_association.obligation_identity_with_ensures(
+        &source, &typed, symbols, &core, &request).unwrap().unwrap();
+    let genuine_single_identity = single_association.obligation_identity_with_ensures(
         &source, &typed, symbols, &core, &request).unwrap().unwrap();
     let genuine_inhabitation_identity = e1_association.obligation_identity_with_ensures(
         &source, &typed, symbols, &core, &request).unwrap().unwrap();
@@ -1567,9 +1596,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(canonical_ensures_typing(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
+        assert_eq!(canonical_ensures_single(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(canonical_ensures_inhabitation(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
+        assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
@@ -1785,9 +1816,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     assert_eq!(e4_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(canonical_ensures_e4(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(canonical_ensures_typing(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
+    assert_eq!(canonical_ensures_single(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(canonical_ensures_inhabitation(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(e4_association.obligation_identity_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(typing_association.obligation_identity_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
+    assert_eq!(single_association.obligation_identity_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(e1_association.obligation_identity_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(e1_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(typing_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
@@ -1845,9 +1878,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(canonical_ensures_typing(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
+        assert_eq!(canonical_ensures_single(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(canonical_ensures_inhabitation(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
+        assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
@@ -1879,9 +1914,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(e4_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(canonical_ensures_e4(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(canonical_ensures_typing(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
+        assert_eq!(canonical_ensures_single(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(canonical_ensures_inhabitation(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(e4_association.obligation_identity_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(typing_association.obligation_identity_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
+        assert_eq!(single_association.obligation_identity_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(e1_association.obligation_identity_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
@@ -2112,6 +2149,14 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap());
             assert!(!e4_association.matches_source_with_ensures(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap());
+            let own_single_raw = canonical_ensures_single(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap();
+            let own_single_identity = fresh_single.obligation_identity_with_ensures(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap().unwrap();
+            assert_eq!(own_single_identity.0.vc_fingerprint(), own_single_raw.0);
+            assert_eq!(own_single_identity.1, own_single_raw.3);
+            assert_eq!(fresh_single.obligation_identity_with_ensures(
+                &source, &typed, symbols, &core, &request).unwrap(), None);
             let own_typing_raw = canonical_ensures_typing(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap();
             let own_typing_identity = fresh_typing.obligation_identity_with_ensures(
@@ -2125,6 +2170,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(other_native_e1.obligation_identity_with_ensures(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request, &policy).unwrap().unwrap(), own_inhabitation_identity);
             assert_eq!(typing_association.obligation_identity_with_ensures(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap(), None);
+            assert_eq!(single_association.obligation_identity_with_ensures(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap(), None);
             assert_eq!(e1_association.obligation_identity_with_ensures(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap(), None);
@@ -2187,9 +2234,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(canonical_ensures_typing(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
+            assert_eq!(canonical_ensures_single(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(canonical_ensures_inhabitation(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
+            assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
@@ -2275,9 +2324,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(e4_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_e4(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_typing(s, t, e, &core, &request).unwrap_err(), expected);
+            assert_eq!(canonical_ensures_single(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_inhabitation(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(e4_association.obligation_identity_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(typing_association.obligation_identity_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
+            assert_eq!(single_association.obligation_identity_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(e1_association.obligation_identity_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(e1_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(typing_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
@@ -2309,9 +2360,11 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(e4_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_e4(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_typing(s, t, e, &core, &wrong_request).unwrap_err(), expected);
+            assert_eq!(canonical_ensures_single(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(canonical_ensures_inhabitation(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(e4_association.obligation_identity_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(typing_association.obligation_identity_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
+            assert_eq!(single_association.obligation_identity_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(e1_association.obligation_identity_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(e1_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(typing_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
@@ -2453,9 +2506,14 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(retained.descriptor(), &genuine);
         }
     }
+    for retained in [&old_single_association, &single_association, &consumed_single] {
+        assert_eq!(retained.obligation_identity_with_ensures(
+            &source, &typed, symbols, &core, &request).unwrap().unwrap(), genuine_single_identity);
+    }
     assert_eq!(canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap(), genuine_raw);
     assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap(), genuine_ensures_raw);
     assert_eq!(canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap(), genuine_typing_raw);
+    assert_eq!(canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap(), genuine_single_raw);
     assert_eq!(canonical_ensures_inhabitation(&source, &typed, symbols, &core, &request).unwrap(), genuine_inhabitation_raw);
     assert_eq!(typing_association.obligation_identity_with_ensures(
         &source, &typed, symbols, &core, &request).unwrap().unwrap(), genuine_typing_identity);
@@ -2512,8 +2570,11 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         check_typing_schema(&source, &typed, collected.env(), &core, &request).unwrap());
     let genuine_identity = association.obligation_identity(&source, &typed, collected.env(), &core, &request).unwrap().unwrap();
     let genuine_typing_raw = canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap();
+    let genuine_single_raw = canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap();
     let genuine_inhabitation_raw = canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap();
     let genuine_typing_identity = typing_association.obligation_identity_with_ensures(
+        &source, &typed, collected.env(), &core, &request).unwrap().unwrap();
+    let genuine_single_identity = single_association.obligation_identity_with_ensures(
         &source, &typed, collected.env(), &core, &request).unwrap().unwrap();
     let genuine_inhabitation_identity = e1_association.obligation_identity_with_ensures(
         &source, &typed, collected.env(), &core, &request).unwrap().unwrap();
@@ -2591,9 +2652,11 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -2622,9 +2685,11 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -2692,9 +2757,11 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
+        assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(typing_association.obligation_identity_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
+        assert_eq!(single_association.obligation_identity_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(e1_association.obligation_identity_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
@@ -2797,6 +2864,9 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             &source, &typed, collected.env(), &core, &request).unwrap());
     }
     assert_eq!(canonical_ensures_typing(&source, &typed, collected.env(), &core, &request).unwrap(), genuine_typing_raw);
+    assert_eq!(canonical_ensures_single(&source, &typed, collected.env(), &core, &request).unwrap(), genuine_single_raw);
+    assert_eq!(single_association.obligation_identity_with_ensures(
+        &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), genuine_single_identity);
     assert_eq!(canonical_ensures_inhabitation(&source, &typed, collected.env(), &core, &request).unwrap(), genuine_inhabitation_raw);
     assert_eq!(e1_association.obligation_identity_with_ensures(
         &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), genuine_inhabitation_identity);
@@ -3890,6 +3960,11 @@ fn unary_child_descriptor_refuses_request_core_and_authentication_drift_atomical
     assert_eq!((typing_association.descriptor().clone(), association_schema), check_typing_schema(&source, &typed, symbols, &core, &request).unwrap());
     let genuine_typing_raw = canonical_caller_typing(&source, &typed, symbols, &core, &request).unwrap();
     assert_eq!(canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap_err(),
+        "algorithms.unary_child.invalid_caller_e2_request");
+    assert_eq!(canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap_err(),
+        "algorithms.unary_child.invalid_caller_e2_request");
+    assert_eq!(single_association.obligation_identity_with_ensures(
+        &source, &typed, symbols, &core, &request).unwrap_err(),
         "algorithms.unary_child.invalid_caller_e2_request");
     assert_eq!(typing_association.obligation_identity_with_ensures(
         &source, &typed, symbols, &core, &request).unwrap_err(),
