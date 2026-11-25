@@ -1,4 +1,4 @@
-# VC53-PROOF-CALLER-ENSURES-E4-NATIVE-IDENTITY
+# Task VC53-PROOF-CALLER-ENSURES-E4-NATIVE-IDENTITY: native clause-bearing caller identity
 
-Canonical English contract: [task](../en/VC53-PROOF-CALLER-ENSURES-E4-NATIVE-IDENTITY.md).
-Owner plans: [Proof EN](../../mizar-proof/en/00.crate_plan.md), [Proof JA](../../mizar-proof/ja/00.crate_plan.md).
+canonical English: [English contract](../en/VC53-PROOF-CALLER-ENSURES-E4-NATIVE-IDENTITY.md)。
+所有計画: [Proof](../../mizar-proof/ja/00.crate_plan.md)。
