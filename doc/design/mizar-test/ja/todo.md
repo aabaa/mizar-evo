@@ -1,5 +1,7 @@
 # mizar-test TODO
 
+- [ ] [PERF-A04](../../task_contracts/ja/PERF-A04.md)。
+
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/ja/VELOCITY-LARGE-FILE-SPLIT.md)。
 
 - [x] [TEST-FUNCTOR-RAW-PREFIX-BRIDGE](../../task_contracts/ja/TEST-FUNCTOR-RAW-PREFIX-BRIDGE.md).
