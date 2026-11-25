@@ -17,6 +17,7 @@ use mizar_proof::status::accept_source_unary_caller_ensures as accept_ensures;
 use mizar_vc::dependency_slice::{
     source_unary_child_call_canonical_inputs as canonical_unary_child,
     source_unary_caller_e4_canonical_inputs as canonical_caller_e4,
+    source_unary_caller_ensures_e4_canonical_inputs as canonical_ensures_e4,
     source_unary_caller_e1_inhabitation_canonical_inputs as canonical_caller_e1,
     source_unary_caller_e1_typing_canonical_inputs as canonical_caller_typing,
     source_unary_caller_e1_single_valuedness_canonical_inputs as canonical_caller_single,
@@ -728,91 +729,108 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             let entry = collected.env().symbols().iter().find(|entry| entry.primary_spelling() == spelling).unwrap();
             [package, module, entry.namespace().as_str(), spelling, "algorithm", "public", if terminating { "true" } else { "false" }]
         }).collect::<Vec<_>>();
-        let frame = |component: &str, fields: &[&[u8]]| {
-            let mut bytes = format!("mizar-vc/source-unary-caller-e2/{component}/v1\0").into_bytes();
-            for field in fields {
-                bytes.extend_from_slice(&u32::try_from(field.len()).unwrap().to_be_bytes());
-                bytes.extend_from_slice(field);
-            }
-            bytes
-        };
-        let mut fields = owners.iter().flatten().map(|field| field.as_bytes()).collect::<Vec<_>>();
-        fields.push(b"callee.parameter=p0;callee.result=r0;callee.return=p0;caller.parameter=p1;caller.result=r1;caller.return=Apply(callee,p1);caller.ensures=equals(caller.result,caller.parameter)");
-        let definition = frame("definition", &fields);
-        let goal = frame("goal", &[&definition, b"forall caller-result.(returns(caller,caller-parameter,caller-result)->equals(caller-result,caller-parameter))"]);
-        let context = frame("context", &[b"object(caller-parameter)", b"caller-result:result"]);
-        let expected_goal = bridge_fingerprint_hash("mizar-vc/source-unary-caller-e2/goal/v1", &goal);
-        let expected_context = bridge_fingerprint_hash("mizar-vc/source-unary-caller-e2/context/v1", &context);
-        let vc = frame("vc", &[b"unary-caller-e2-postcondition", expected_goal.as_bytes(), expected_context.as_bytes()]);
-        let expected_vc = bridge_fingerprint_hash("mizar-vc/source-unary-caller-e2/vc/v1", &vc);
-        let entries = [
-            (E::LocalContext, "source-unary-caller-e2:context", lower_hex(&context)),
-            (E::GeneratedFormula, "source-unary-caller-e2:goal", lower_hex(&goal)),
-            (E::Definition, "source-unary-caller-e2:definition", lower_hex(&definition)),
-        ];
-        let unknowns = [
-            (U::DischargeEvidence, "source-unary-caller-e2:evidence", "raw source unary caller E2 identity omits policy-approved evidence"),
-            (U::UpstreamPayload, "source-unary-caller-e2:footprint", "source unary caller E2 dependency footprint is not collected"),
-        ];
-        let mut payload = "dependency-slice-fingerprint-v1\nschema-version: mizar-vc-dependency-slice-v1\nkind: AlgorithmPostcondition\nstatus: Open\ncompleteness: IncompleteUncacheable\n[entries]\n".to_owned();
-        for (class, _, value) in &entries { payload.push_str(&format!("{class:?}\t{value}\n")); }
-        payload.push_str("[unknowns]\n");
-        for (family, _, reason) in &unknowns { payload.push_str(&format!("{family:?}\t{reason}\n")); }
-        let mut lanes = [0x6d_69_7a_61_72_2d_76_63_u64, 0x64_65_70_2d_73_6c_69_63,
-            0x65_2d_66_69_6e_67_65_72, 0x70_72_69_6e_74_2d_76_31];
-        for (index, byte) in payload.bytes().enumerate() {
-            let lane = index % 4;
-            lanes[lane] ^= u64::from(byte).wrapping_add(0x9e37_79b9_7f4a_7c15)
-                .wrapping_add((index as u64).rotate_left(lane as u32 + 1));
-            lanes[lane] = lanes[lane].rotate_left(11 + lane as u32).wrapping_mul(0x1000_0000_01b3);
-        }
-        lanes[0] ^= payload.len() as u64;
-        lanes[1] ^= (payload.len() as u64).rotate_left(17);
-        lanes[2] ^= lanes[0].rotate_left(7);
-        lanes[3] ^= lanes[1].rotate_left(13);
-        let mut bytes = [0; Hash::BYTE_LEN];
-        for (chunk, lane) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(lanes) { chunk.copy_from_slice(&lane.to_be_bytes()); }
-        let expected_slice = Hash::from_bytes(bytes);
-        let anchor = format!("source-unary-caller-e2-candidate-anchor-v1:{}", lower_hex(expected_vc.as_bytes()));
-        let obligation = J::object([
-            ("obligation_anchor", J::string(&anchor)),
-            ("vc_fingerprint", J::string(lower_hex(expected_vc.as_bytes()))),
-            ("canonical_goal_hash", J::string(lower_hex(expected_goal.as_bytes()))),
-            ("local_context_fingerprint", J::string(lower_hex(expected_context.as_bytes()))),
-            ("vc_local_dependency_slice_fingerprint", J::string(lower_hex(expected_slice.as_bytes()))),
-        ]).unwrap();
-        let expected_obligation = CanonicalHashDomain::new(HashClass::Interface,
-            "mizar-proof/source-unary-caller-e2/obligation", SchemaVersion::new(1, 0)).hash(&obligation, &[]);
-        let raw = canonical_caller_e2(&source, &typed, collected.env(), &core, &request).unwrap();
-        assert_eq!((raw.0, raw.1, raw.2), (expected_vc, expected_goal, expected_context));
         let association = E2Association::from_source(
             &source, &typed, collected.env(), &core, &request).unwrap();
-        let identity = association.obligation_identity(&source, &typed, collected.env(), &core, &request).unwrap().unwrap();
-        assert_eq!(identity.0.obligation_id(), anchor);
-        assert_eq!(identity.0.obligation_anchor().as_str(), anchor);
-        assert_eq!(identity.0.obligation_fingerprint(), expected_obligation);
-        assert_eq!(identity.0.vc_fingerprint(), expected_vc);
-        assert_eq!(identity.0.local_context_fingerprint(), expected_context);
-        assert_eq!(identity.0.dependency_slice_fingerprint(), expected_slice);
-        assert_eq!(identity.1, raw.3);
-        assert_eq!(raw.3.fingerprint().hash(), expected_slice);
-        assert_eq!(raw.3.vc(), mizar_vc::vc_ir::VcId::new(0));
-        assert_eq!(raw.3.kind(), &mizar_vc::vc_ir::VcKind::AlgorithmPostcondition);
-        assert_eq!(raw.3.status(), &mizar_vc::vc_ir::VcStatus::Open);
-        assert_eq!(raw.3.completeness(), C::IncompleteUncacheable);
-        assert!(!raw.3.is_complete());
-        assert!(raw.3.requires_cache_miss());
-        assert_eq!(raw.3.entries().iter().map(|entry| (entry.class(), entry.local_key(), entry.payload())).collect::<Vec<_>>(), entries.iter().map(|(class, key, value)| (*class, *key, value.as_str())).collect::<Vec<_>>());
-        assert_eq!(raw.3.unknowns().iter().map(|unknown| (unknown.family(), unknown.local_key(), unknown.reason())).collect::<Vec<_>>(), unknowns.to_vec());
-        for role in ["source-unary-child", "source-unary-caller-e4", "source-unary-caller-e1-inhabitation", "source-unary-caller-e1-typing", "source-unary-caller-e1-single-valuedness"] {
-            assert_ne!(expected_vc, bridge_fingerprint_hash(&format!("mizar-vc/{role}/vc/v1"), &vc));
-            assert_ne!(expected_obligation, CanonicalHashDomain::new(HashClass::Interface,
-                format!("mizar-proof/{role}/obligation"), SchemaVersion::new(1, 0)).hash(&obligation, &[]));
+        let products = ["source-unary-caller-e2", "source-unary-caller-ensures-e4"].map(|profile| {
+            let ensures_profile = profile == "source-unary-caller-ensures-e4";
+            let frame = |component: &str, fields: &[&[u8]]| {
+                let mut bytes = format!("mizar-vc/{profile}/{component}/v1\0").into_bytes();
+                for field in fields {
+                    bytes.extend_from_slice(&u32::try_from(field.len()).unwrap().to_be_bytes());
+                    bytes.extend_from_slice(field);
+                }
+                bytes
+            };
+            let mut fields = owners.iter().flatten().map(|field| field.as_bytes()).collect::<Vec<_>>();
+            fields.push(b"callee.parameter=p0;callee.result=r0;callee.return=p0;caller.parameter=p1;caller.result=r1;caller.return=Apply(callee,p1);caller.ensures=equals(caller.result,caller.parameter)");
+            let definition = frame("definition", &fields);
+            let goal = if ensures_profile {
+                frame("goal", &[&definition, b"exists caller-result.returns(caller,caller-parameter,caller-result)", b"caller-parameter"])
+            } else {
+                frame("goal", &[&definition, b"forall caller-result.(returns(caller,caller-parameter,caller-result)->equals(caller-result,caller-parameter))"])
+            };
+            let context = frame("context", &[b"object(caller-parameter)", b"caller-result:result"]);
+            let expected_goal = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/goal/v1"), &goal);
+            let expected_context = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/context/v1"), &context);
+            let vc = frame("vc", &[if ensures_profile { b"unary-caller-ensures-e4-existential" } else { b"unary-caller-e2-postcondition" }, expected_goal.as_bytes(), expected_context.as_bytes()]);
+            let expected_vc = bridge_fingerprint_hash(&format!("mizar-vc/{profile}/vc/v1"), &vc);
+            let entries = [
+                (E::LocalContext, format!("{profile}:context"), lower_hex(&context)),
+                (E::GeneratedFormula, format!("{profile}:goal"), lower_hex(&goal)),
+                (E::Definition, format!("{profile}:definition"), lower_hex(&definition)),
+            ];
+            let unknowns = [
+                (U::DischargeEvidence, format!("{profile}:evidence"), if ensures_profile { "raw source unary caller ensures E4 identity omits policy-approved evidence" } else { "raw source unary caller E2 identity omits policy-approved evidence" }),
+                (U::UpstreamPayload, format!("{profile}:footprint"), if ensures_profile { "source unary caller ensures E4 dependency footprint is not collected" } else { "source unary caller E2 dependency footprint is not collected" }),
+            ];
+            let kind = if ensures_profile { mizar_vc::vc_ir::VcKind::AlgorithmE4NormalReturn } else { mizar_vc::vc_ir::VcKind::AlgorithmPostcondition };
+            let mut payload = format!("dependency-slice-fingerprint-v1\nschema-version: mizar-vc-dependency-slice-v1\nkind: {kind:?}\nstatus: Open\ncompleteness: IncompleteUncacheable\n[entries]\n");
+            for (class, _, value) in &entries { payload.push_str(&format!("{class:?}\t{value}\n")); }
+            payload.push_str("[unknowns]\n");
+            for (family, _, reason) in &unknowns { payload.push_str(&format!("{family:?}\t{reason}\n")); }
+            let mut lanes = [0x6d_69_7a_61_72_2d_76_63_u64, 0x64_65_70_2d_73_6c_69_63,
+                0x65_2d_66_69_6e_67_65_72, 0x70_72_69_6e_74_2d_76_31];
+            for (index, byte) in payload.bytes().enumerate() {
+                let lane = index % 4;
+                lanes[lane] ^= u64::from(byte).wrapping_add(0x9e37_79b9_7f4a_7c15)
+                    .wrapping_add((index as u64).rotate_left(lane as u32 + 1));
+                lanes[lane] = lanes[lane].rotate_left(11 + lane as u32).wrapping_mul(0x1000_0000_01b3);
+            }
+            lanes[0] ^= payload.len() as u64;
+            lanes[1] ^= (payload.len() as u64).rotate_left(17);
+            lanes[2] ^= lanes[0].rotate_left(7);
+            lanes[3] ^= lanes[1].rotate_left(13);
+            let mut bytes = [0; Hash::BYTE_LEN];
+            for (chunk, lane) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(lanes) { chunk.copy_from_slice(&lane.to_be_bytes()); }
+            let expected_slice = Hash::from_bytes(bytes);
+            let anchor = format!("{profile}-candidate-anchor-v1:{}", lower_hex(expected_vc.as_bytes()));
+            let obligation = J::object([
+                ("obligation_anchor", J::string(&anchor)),
+                ("vc_fingerprint", J::string(lower_hex(expected_vc.as_bytes()))),
+                ("canonical_goal_hash", J::string(lower_hex(expected_goal.as_bytes()))),
+                ("local_context_fingerprint", J::string(lower_hex(expected_context.as_bytes()))),
+                ("vc_local_dependency_slice_fingerprint", J::string(lower_hex(expected_slice.as_bytes()))),
+            ]).unwrap();
+            let expected_obligation = CanonicalHashDomain::new(HashClass::Interface,
+                format!("mizar-proof/{profile}/obligation"), SchemaVersion::new(1, 0)).hash(&obligation, &[]);
+            let raw = if ensures_profile {
+                canonical_ensures_e4(&source, &typed, collected.env(), &core, &request)
+            } else { canonical_caller_e2(&source, &typed, collected.env(), &core, &request) }.unwrap();
+            assert_eq!((raw.0, raw.1, raw.2), (expected_vc, expected_goal, expected_context));
+            let identity = if ensures_profile {
+                e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request)
+            } else { association.obligation_identity(&source, &typed, collected.env(), &core, &request) }.unwrap().unwrap();
+            assert_eq!(identity.0.obligation_id(), anchor);
+            assert_eq!(identity.0.obligation_anchor().as_str(), anchor);
+            assert_eq!(identity.0.obligation_fingerprint(), expected_obligation);
+            assert_eq!(identity.0.vc_fingerprint(), expected_vc);
+            assert_eq!(identity.0.local_context_fingerprint(), expected_context);
+            assert_eq!(identity.0.dependency_slice_fingerprint(), expected_slice);
+            assert_eq!(identity.1, raw.3);
+            assert_eq!(raw.3.fingerprint().hash(), expected_slice);
+            assert_eq!(raw.3.vc(), mizar_vc::vc_ir::VcId::new(0));
+            assert_eq!(raw.3.kind(), &kind);
+            assert_eq!(raw.3.status(), &mizar_vc::vc_ir::VcStatus::Open);
+            assert_eq!(raw.3.completeness(), C::IncompleteUncacheable);
+            assert!(!raw.3.is_complete());
+            assert!(raw.3.requires_cache_miss());
+            assert_eq!(raw.3.entries().iter().map(|entry| (entry.class(), entry.local_key(), entry.payload())).collect::<Vec<_>>(), entries.iter().map(|(class, key, value)| (*class, key.as_str(), value.as_str())).collect::<Vec<_>>());
+            assert_eq!(raw.3.unknowns().iter().map(|unknown| (unknown.family(), unknown.local_key(), unknown.reason())).collect::<Vec<_>>(), unknowns.iter().map(|(family, key, reason)| (*family, key.as_str(), *reason)).collect::<Vec<_>>());
+            for role in ["source-unary-child", "source-unary-caller-e4", "source-unary-caller-e1-inhabitation", "source-unary-caller-e1-typing", "source-unary-caller-e1-single-valuedness"] {
+                assert_ne!(expected_vc, bridge_fingerprint_hash(&format!("mizar-vc/{role}/vc/v1"), &vc));
+                assert_ne!(expected_obligation, CanonicalHashDomain::new(HashClass::Interface,
+                    format!("mizar-proof/{role}/obligation"), SchemaVersion::new(1, 0)).hash(&obligation, &[]));
+            }
+            (raw, identity)
+        });
+        let base = baseline.get_or_insert_with(|| products.clone());
+        for (product, original) in products.iter().zip(base) {
+            assert_eq!(product.0 == original.0, equivalent);
+            assert_eq!(product.1 == original.1, equivalent);
         }
-        if let Some((base_raw, base_identity)) = &baseline {
-            assert_eq!(&raw == base_raw, equivalent);
-            assert_eq!(&identity == base_identity, equivalent);
-        } else { baseline = Some((raw.clone(), identity.clone())); }
+        let [(raw, identity), (ensures_raw, ensures_identity)] = products;
+        assert_ne!(ensures_raw.0, raw.0);
+        assert_ne!(ensures_identity.0, identity.0);
         let (schema_association, association_schema) = E2Association::from_source_with_schema(
             &source, &typed, collected.env(), &core, &request).unwrap();
         let policy = Policy::default();
@@ -914,6 +932,14 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert_eq!(fresh_association.result().context(), &[guard]);
             assert_eq!(fresh_association.result().checker_schema_version(), 1);
             assert_eq!(canonical_caller_e2(&source, &typed, collected.env(), current, &request).unwrap(), raw);
+            assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), current, &request).unwrap(), ensures_raw);
+            assert_eq!(fresh_association.obligation_identity_with_ensures(
+                &source, &typed, collected.env(), current, &request).unwrap().unwrap(), ensures_identity);
+            for retained in [&e4_association, &consumed_e4] {
+                assert_eq!(retained.obligation_identity_with_ensures(
+                    &source, &typed, collected.env(), current, &request).unwrap(),
+                    std::ptr::eq(current, &core).then(|| ensures_identity.clone()));
+            }
             let fresh = E2Association::from_source(&source, &typed, collected.env(), current, &request).unwrap();
             let (fresh_schema_association, fresh_schema) = E2Association::from_source_with_schema(
                 &source, &typed, collected.env(), current, &request).unwrap();
@@ -1228,6 +1254,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert!(native.adopt_original_request(&source, &typed, collected.env(), &core, &request, &policy).unwrap());
             assert_eq!(native.obligation_identity(&source, &typed, collected.env(), &core, &request, &policy).unwrap().unwrap(), identity);
             assert_eq!(canonical_caller_e2(&source, &typed, collected.env(), &core, &request).unwrap(), raw);
+            assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap(), ensures_raw);
+            assert_eq!(e4_association.obligation_identity_with_ensures(
+                &source, &typed, collected.env(), &core, &request).unwrap().unwrap(), ensures_identity);
             assert_eq!(association.obligation_identity(&source, &typed, collected.env(), &core, &request).unwrap().unwrap(), identity);
             assert_eq!(lower_source_unary_child_call(&check_source_unary_child_call(&source, collected.env(), &typed).unwrap()).unwrap(), (core.clone(), request.clone()));
         }
@@ -1376,6 +1405,9 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     let (schema_association, schema) = E2Association::from_source_with_schema(&source, &typed, symbols, &core, &request).unwrap();
     assert_eq!((schema_association.descriptor().clone(), schema), check_e2_schema(&source, &typed, symbols, &core, &request).unwrap());
     let genuine_raw = canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap();
+    let genuine_ensures_raw = canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap();
+    let genuine_ensures_identity = e4_association.obligation_identity_with_ensures(
+        &source, &typed, symbols, &core, &request).unwrap().unwrap();
     let genuine_identity = association.obligation_identity(&source, &typed, symbols, &core, &request).unwrap().unwrap();
     let callee = core.algorithms().get(request.callee).unwrap();
     let caller = core.algorithms().get(request.caller).unwrap();
@@ -1428,6 +1460,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &core, &changed).err().unwrap(), invalid, "request {mutation}");
         assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &core, &changed).err().unwrap(), invalid, "request {mutation}");
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
+        assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
+        assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
         assert_eq!(single_association.matches_source_with_ensures(&source, &typed, symbols, &core, &changed).unwrap_err(), invalid, "request {mutation}");
@@ -1637,6 +1671,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &forged, symbols, &core, &request).err().unwrap(), forged_error);
     assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &forged, symbols, &core, &request).err().unwrap(), forged_error);
     assert_eq!(e4_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
+    assert_eq!(canonical_ensures_e4(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
+    assert_eq!(e4_association.obligation_identity_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(e1_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(typing_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
     assert_eq!(single_association.matches_source_with_ensures(&source, &forged, symbols, &core, &request).unwrap_err(), forged_error);
@@ -1688,6 +1724,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &changed, &request).err().unwrap(), invalid, "Core {index}");
         assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &changed, &request).err().unwrap(), invalid, "Core {index}");
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
+        assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
+        assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
         assert_eq!(single_association.matches_source_with_ensures(&source, &typed, symbols, &changed, &request).unwrap_err(), invalid, "Core {index}");
@@ -1716,6 +1754,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &forged, symbols, &changed, &wrong_request).err().unwrap(), forged_error, "combined {index}");
         assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &forged, symbols, &changed, &wrong_request).err().unwrap(), forged_error, "combined {index}");
         assert_eq!(e4_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
+        assert_eq!(canonical_ensures_e4(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
+        assert_eq!(e4_association.obligation_identity_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(e1_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(typing_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
         assert_eq!(single_association.matches_source_with_ensures(&source, &forged, symbols, &changed, &wrong_request).unwrap_err(), forged_error, "combined {index}");
@@ -1919,6 +1959,16 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap());
             assert!(!e4_association.matches_source_with_ensures(
                 &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap());
+            let own_ensures_raw = canonical_ensures_e4(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap();
+            let own_ensures_identity = fresh_e4.obligation_identity_with_ensures(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap().unwrap();
+            assert_eq!(own_ensures_identity.0.vc_fingerprint(), own_ensures_raw.0);
+            assert_eq!(own_ensures_identity.1, own_ensures_raw.3);
+            assert_eq!(e4_association.obligation_identity_with_ensures(
+                &other_source, &other_typed, other_collected.env(), &other_core, &other_request).unwrap(), None);
+            assert_eq!(fresh_e4.obligation_identity_with_ensures(
+                &source, &typed, symbols, &core, &request).unwrap(), None);
             assert!(std::ptr::eq(fresh_e4.result().core(), &other_core));
             assert_eq!(fresh_e4.result().target(), other_return.target());
             assert_eq!(fresh_e4.result().witness(), other_return.witness());
@@ -1962,6 +2012,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &other_core, &other_request).err().unwrap(), invalid);
             assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &other_core, &other_request).err().unwrap(), invalid);
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
+            assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
+            assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
             assert_eq!(single_association.matches_source_with_ensures(&source, &typed, symbols, &other_core, &other_request).unwrap_err(), invalid);
@@ -2041,6 +2093,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(s, t, e, &core, &request).err().unwrap(), expected);
             assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(s, t, e, &core, &request).err().unwrap(), expected);
             assert_eq!(e4_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
+            assert_eq!(canonical_ensures_e4(s, t, e, &core, &request).unwrap_err(), expected);
+            assert_eq!(e4_association.obligation_identity_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(e1_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(typing_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
             assert_eq!(single_association.matches_source_with_ensures(s, t, e, &core, &request).unwrap_err(), expected);
@@ -2069,6 +2123,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(s, t, e, &core, &wrong_request).err().unwrap(), expected);
             assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(s, t, e, &core, &wrong_request).err().unwrap(), expected);
             assert_eq!(e4_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
+            assert_eq!(canonical_ensures_e4(s, t, e, &core, &wrong_request).unwrap_err(), expected);
+            assert_eq!(e4_association.obligation_identity_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(e1_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(typing_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
             assert_eq!(single_association.matches_source_with_ensures(s, t, e, &core, &wrong_request).unwrap_err(), expected);
@@ -2202,6 +2258,9 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         }
     }
     assert_eq!(canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap(), genuine_raw);
+    assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap(), genuine_ensures_raw);
+    assert_eq!(e4_association.obligation_identity_with_ensures(
+        &source, &typed, symbols, &core, &request).unwrap().unwrap(), genuine_ensures_identity);
     assert_eq!(association.obligation_identity(&source, &typed, symbols, &core, &request).unwrap().unwrap(), genuine_identity);
     assert_eq!(forged, forged_before);
     assert_eq!(fingerprint, policy.policy_fingerprint());
@@ -2317,6 +2376,8 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(native_ensures_single.adopt_original_request_with_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
             }
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(single_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -2342,6 +2403,8 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &typed, collected.env(), &core, &request).err().unwrap(), error, "{label}");
             assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, collected.env(), &core, &request).err().unwrap(), error, "{label}");
             assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
+            assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(single_association.matches_source_with_ensures(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -2403,6 +2466,8 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         assert_eq!(SingleAssociation::from_source_with_ensures_and_schema(&source, &typed, collected.env(), current_core, current_request).err().unwrap(), error);
         assert_eq!(TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, collected.env(), current_core, current_request).err().unwrap(), error);
         assert_eq!(e4_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
+        assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
+        assert_eq!(e4_association.obligation_identity_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(e1_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(typing_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
         assert_eq!(single_association.matches_source_with_ensures(&source, &typed, collected.env(), current_core, current_request).unwrap_err(), error);
@@ -4960,6 +5025,11 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
         &source, &typed, collected.env(), &core, &request,
     ).unwrap();
     assert!(caller_association.matches_source(&source, &typed, collected.env(), &core, &request).unwrap());
+    assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(),
+        "algorithms.unary_child.invalid_caller_e2_request");
+    assert_eq!(caller_association.obligation_identity_with_ensures(
+        &source, &typed, collected.env(), &core, &request).unwrap_err(),
+        "algorithms.unary_child.invalid_caller_e2_request");
     assert_ne!(caller_association.result().target(), retained.target());
     let policy = mizar_proof::policy::VerifierPolicy::default();
     let native = mizar_proof::status::NativeUnaryChildCallExistential::from_source(
@@ -5023,6 +5093,9 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
     let checked = check_source_algorithm_types(&source, typed.nodes(), collected.env()).unwrap();
     let core = lower_source_algorithms(&checked).unwrap();
     let upstream = check_source_unary_child_call(&source, collected.env(), &typed).unwrap_err();
+    assert_eq!(canonical_ensures_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), upstream);
+    assert_eq!(caller_association.obligation_identity_with_ensures(
+        &source, &typed, collected.env(), &core, &request).unwrap_err(), upstream);
     assert_eq!(check_e1(&source, &typed, collected.env(), &core, &request).err().unwrap(), upstream);
     assert_eq!(generate_typing(&source, &typed, collected.env(), &core, &request).unwrap_err(), upstream);
     assert_eq!(generate_single(&source, &typed, collected.env(), &core, &request).unwrap_err(), upstream);
