@@ -145,5 +145,57 @@ fn many_symbol_source(items: usize) -> String {
     source
 }
 
-criterion_group!(benches, lexer_pipeline, active_user_symbol_lexicon);
+fn perf_a06_components(c: &mut Criterion) {
+    let mut group = c.benchmark_group("perf_a06_lexer");
+    for items in [8, 32, 128] {
+        let source = large_miz_like_source(items);
+        let preprocessed = preprocess_source_for_lexing(&source);
+        let raw = scan_raw(&preprocessed.lexical_text).expect("geometric source should scan");
+        assert!(!raw.tokens.is_empty());
+        group.throughput(Throughput::Bytes(source.len() as u64));
+        group.bench_function(BenchmarkId::new("preprocess", items), |b| {
+            b.iter(|| preprocess_source_for_lexing(black_box(&source)));
+        });
+        group.bench_function(BenchmarkId::new("scan_raw", items), |b| {
+            b.iter(|| scan_raw(black_box(&preprocessed.lexical_text)).unwrap());
+        });
+        group.bench_function(BenchmarkId::new("line_index", items), |b| {
+            b.iter(|| SourceLineIndex::new(black_box(&source)));
+        });
+        let env = many_symbol_environment(items);
+        let queries = (0..items)
+            .map(|index| format!("sym{index:04}+*+x "))
+            .collect::<String>();
+        let raw = scan_raw(&queries).expect("symbol queries should scan");
+        let scopes = build_scope_skeleton(&raw);
+        let context = ParserLexContext::general();
+        let tokens = disambiguate(&raw, &env, &context, &scopes);
+        assert!(tokens.diagnostics().is_empty());
+        assert!(
+            tokens
+                .tokens()
+                .iter()
+                .any(|token| { token.kind() == mizar_lexer::TokenKind::UserSymbol })
+        );
+        group.throughput(Throughput::Bytes(queries.len() as u64));
+        group.bench_function(BenchmarkId::new("symbols_and_queries", items), |b| {
+            b.iter(|| {
+                disambiguate(
+                    black_box(&raw),
+                    black_box(&env),
+                    black_box(&context),
+                    black_box(&scopes),
+                )
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    lexer_pipeline,
+    active_user_symbol_lexicon,
+    perf_a06_components
+);
 criterion_main!(benches);

@@ -7,7 +7,7 @@ use mizar_frontend::lexical_env::{
     UserSymbolKind,
 };
 use mizar_frontend::orchestration::{Frontend, FrontendOutput};
-use mizar_frontend::parsing::MizarParserSeam;
+use mizar_frontend::parsing::{MizarParserSeam, ParseRequest, ParserInputs, ParserSeam};
 use mizar_frontend::source::{FrontendSourceLoader, SourceUnitRequest};
 use mizar_session::{
     BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
@@ -272,5 +272,89 @@ fn module_path_from_relative(relative: &str) -> String {
         .replace('/', ".")
 }
 
-criterion_group!(benches, frontend_pipeline);
+fn perf_a06_components(c: &mut Criterion) {
+    let fixture = PackageFixture::new();
+    let mut group = c.benchmark_group("perf_a06_frontend");
+    for items in [8, 32, 128] {
+        for rejected in [false, true] {
+            let mut source = (0..items)
+                .map(|index| {
+                    format!(
+                        "theorem T{index}: for X being set holds X = X proof let X be set; thus X = X; end;\n"
+                    )
+                })
+                .collect::<String>();
+            if rejected {
+                source.push_str("bad\n");
+            }
+            let relative = format!("src/perf_a06_{items}_{rejected}.miz");
+            fixture.write(&relative, &source);
+            let request = fixture.request(&relative);
+            let output = run_frontend(&fixture, request.clone());
+            let ast = output
+                .ast
+                .as_ref()
+                .expect("workload retains its theorem AST");
+            assert_eq!(
+                ast.nodes()
+                    .iter()
+                    .filter(|node| {
+                        node.kind == mizar_syntax::SurfaceNodeKind::TheoremItem
+                            && node.children.iter().any(|child| {
+                                ast.node(*child).is_some_and(|child| {
+                                    child.kind == mizar_syntax::SurfaceNodeKind::ProofBlock
+                                })
+                            })
+                    })
+                    .count(),
+                items,
+                "every generated theorem retains its proof"
+            );
+            assert_eq!(
+                ast.nodes().iter().any(|node| matches!(
+                    node.kind,
+                    mizar_syntax::SurfaceNodeKind::ErrorRecovery(_)
+                )),
+                rejected
+            );
+            assert_eq!(output.diagnostics.is_empty(), !rejected);
+            let environment = mizar_frontend::lexical_env::build_active_lexical_environment(
+                &LexicalEnvironmentRequest {
+                    source_id: output.source.source_id,
+                    import_stubs: &output.preprocessed.import_stubs,
+                    edition: output.source.edition.clone(),
+                },
+                &BenchmarkSummaryProvider,
+            )
+            .unwrap();
+            let inputs = ParserInputs::from_active_environment_and_local_declarations(
+                output.source.edition.clone(),
+                &environment.environment,
+                output.tokens.local_declarations(),
+            );
+            let parsed = MizarParserSeam.parse(ParseRequest::new(&output.tokens, inputs.clone()));
+            assert_eq!(parsed.ast, output.ast);
+            assert_eq!(parsed.diagnostics.is_empty(), !rejected);
+            let shape = if rejected { "recovered" } else { "accepted" };
+            group.throughput(Throughput::Bytes(source.len() as u64));
+            group.bench_function(BenchmarkId::new(format!("parser_{shape}"), items), |b| {
+                b.iter(|| {
+                    MizarParserSeam.parse(ParseRequest::new(
+                        black_box(&output.tokens),
+                        black_box(inputs.clone()),
+                    ))
+                });
+            });
+            group.bench_function(
+                BenchmarkId::new(format!("fresh_pipeline_{shape}"), items),
+                |b| {
+                    b.iter(|| run_frontend(black_box(&fixture), black_box(request.clone())));
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, frontend_pipeline, perf_a06_components);
 criterion_main!(benches);
