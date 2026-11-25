@@ -37,3 +37,8 @@ warnings = "deny"
 all = "deny"
 # Keep pedantic out of the shared baseline for now: enabling it on mizar-session
 # raises broad API-doc/style churn that is outside durable clippy::all enforcement.
+
+# Opt-in local feedback; keep development assertions and overflow checks.
+[profile.feedback]
+inherits = "dev"
+debug = "line-tables-only"
