@@ -4683,6 +4683,32 @@ pub fn produce_source_unary_caller_ensures_e4_checked_wire(
     Ok((result, decision, bytes))
 }
 
+/// Produces opaque caller ensures E4 metadata and the exact same-call checked wire.
+/// This grants no replay, currentness or publication authority.
+pub fn produce_source_unary_caller_ensures_e4_trusted_metadata_with_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(crate::witness_store::TrustedKernelWitnessMetadata, Vec<u8>), String> {
+    let origin = KernelEvidenceOrigin::BuiltinDischarge;
+    let (result, decision, wire, metadata) = produce_source_unary_caller_ensures_e4_metadata(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let metadata = match (decision.class, metadata) {
+        (crate::policy::CandidatePolicyClass::DischargedBuiltin, Some(metadata)) => metadata,
+        _ => return Err("algorithm.proof.invalid_caller_ensures_e4_trusted_metadata".to_owned()),
+    };
+    let trusted = crate::witness_store::TrustedKernelWitnessMetadata::from_kernel_policy_input(
+        &KernelPolicyInput::from_kernel_result(&result, origin),
+        metadata,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok((trusted, wire))
+}
+
 /// Produces caller ensures E4 evidence and optional same-call acceptance metadata.
 /// Plain metadata and checked bytes grant no currentness or later authority.
 pub fn produce_source_unary_caller_ensures_e4_metadata(
