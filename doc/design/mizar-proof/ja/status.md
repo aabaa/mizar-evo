@@ -765,6 +765,11 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `select_source_unary_caller_ensures_e4` は checker と同じ六入力を受け、最初に一度呼んでエラーを保持する。実際の処理済み target を evidence-set identity と安定 candidate id に用い、`DischargedBuiltin` には既存の trusted Kernel candidate と `BuiltinDischarge` origin を必須とし、他の実際の decision は untrusted のまま渡す。変更しない selector に一候補、encoded problem hash なし、現在の supplied policy を渡し、既存 `ProofSelection` データだけを返す。raw existential、元の identity/slice、入力とすべての後続権限境界は変わらない。
 
+## Caller ensures E4 status projection
+
+`project_source_unary_caller_ensures_e4_status` は selection と同じ六入力から既存 projection 全体と raw slice 全体の組を返す。最初に真正な ensures association と元 identity/slice を取得し、E4 selection を一度呼ぶ。この順序で上流エラーを保持し、identity 不在または merge が一件でない場合は内部 `algorithm.proof.invalid_caller_ensures_e4_status`。既存 merger に空 portfolio と `slice.vc()` の Builtin 一件を渡し、既存 projector に実際の merged selection・現行 policy の clone・元 identity を optional setter なしで渡し、Display エラーを保持する。
+処理済み証拠と元 obligation の identity は区別する。内部 Accepted/Builtin は `ExternalDependencyGap(DischargedBuiltinWitnessUnsupported)` と optional metadata 不在を保持し、元の Open/unknown/incomplete/cache-miss slice を変更せず返す。この facade は E4 projection データだけを追加し、algorithm 全体の acceptance、currentness、完全 footprint/cache、promotion/publication、後続権限は対象外。
+
 ## Native caller E4 adoption
 
 `NativeUnaryCallerE4Existential` の `from_source_with_ensures` は変更しない ensures consumer を一度呼び、既存 field に association 全体を保持し fingerprint を破棄する。`adopt_original_request_with_ensures` は最初に変更しない `matches_source_with_ensures` を呼び、上流エラーを保持する。request/descriptor 全体または Core pointer の不一致は、現行 Builtin 有効性と保持する実際の checker-schema の完全一致検査より先に false を返す。policy 拒否は変更しない。各 adoption は identity 前提・schema 保存・Kernel 再検査なしで渡された現行 policy を確認する。legacy adoption/identity は引き続き caller ensures を拒否し、後段の権限は与えない。

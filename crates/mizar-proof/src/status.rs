@@ -4985,6 +4985,44 @@ pub fn select_source_unary_caller_ensures_e4(
     ))
 }
 
+/// Projects freshly selected caller ensures E4 with its full original raw slice.
+pub fn project_source_unary_caller_ensures_e4_status(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        ProofStatusProjection,
+        mizar_vc::dependency_slice::DependencySlice,
+    ),
+    String,
+> {
+    use crate::selection::{VcProofSelection, merge_artifact_proof_selections};
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e4_status".to_owned();
+    let association = SourceUnaryCallerE4Association::from_source_with_ensures(
+        source, typed, symbols, core, request,
+    )?;
+    let (identity, slice) = association
+        .obligation_identity_with_ensures(source, typed, symbols, core, request)?
+        .ok_or_else(invalid)?;
+    let selection =
+        select_source_unary_caller_ensures_e4(source, typed, symbols, core, request, policy)?;
+    let merged =
+        merge_artifact_proof_selections([], [VcProofSelection::new(slice.vc(), selection)])
+            .map_err(|error| error.to_string())?;
+    let [selection] = <[_; 1]>::try_from(merged).map_err(|_| invalid())?;
+    let projection = project_status(ProofStatusProjectionInput::new(
+        selection,
+        policy.clone(),
+        identity,
+    ))
+    .map_err(|error| error.to_string())?;
+    Ok((projection, slice))
+}
+
 /// Native positive evidence for only the complete original caller E4 existential.
 /// It grants no generic evidence, status or reuse authority.
 pub struct NativeUnaryCallerE4Existential<'core> {
