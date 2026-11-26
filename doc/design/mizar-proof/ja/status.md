@@ -761,6 +761,7 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `check_source_unary_caller_ensures_e4(source, typed, symbols, core, request, policy)` は最初に変更しない native positive E4 と元の identity・raw slice 全体を現在の policy で認証する。保持した existential・target・actual-input witness・object context の完全一致だけが、identity と slice に結ぶ private `a=a` instance を認可し、向き付き ensures equality の認証は上流で保持する。既存 generic handoff と既定 limits の通常 Kernel `ProofObligation` check を使い、実際の result と変更しない policy decision を `BuiltinDischarge` origin で返す。raw existential、入力 product、legacy refusal、後続 authority の境界を保持し、E1/E2、whole acceptance/status、currentness、完全 footprint/cache、promotion/publication の権限は与えない。
 `produce_source_unary_caller_ensures_e4_checked_wire` は同じ六入力で、実際の result・変更しない decision・同じ呼出しで parse/Kernel check した bytes 全体を返す。既存 checker は一度だけ委譲して bytes を破棄し、error と policy 動作を保持する。replay・receipt・payload profile・後続 authority は追加しない。
+`produce_source_unary_caller_ensures_e4_metadata` は同じ六入力から `(result, decision, checked_wire, optional_metadata)` を返す。同じ呼出しの真正な handoff・parse 済み evidence・実際の result に既存の [Builtin metadata guard と field map](../../mizar-proof/en/status.md#source-theorem-reflexivity-metadata-and-checked-wire) を適用し、parsed schema と処理済み handoff target を使う。元 identity と後続 authority の gap を保持し、三要素 producer は一度だけ委譲して metadata のみ破棄する。
 
 ## Caller ensures E1 and E2 selection
 

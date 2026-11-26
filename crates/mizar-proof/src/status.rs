@@ -4677,7 +4677,35 @@ pub fn produce_source_unary_caller_ensures_e4_checked_wire(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
+    let (result, decision, bytes, _) = produce_source_unary_caller_ensures_e4_metadata(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((result, decision, bytes))
+}
+
+/// Produces caller ensures E4 evidence and optional same-call acceptance metadata.
+/// Plain metadata and checked bytes grant no currentness or later authority.
+pub fn produce_source_unary_caller_ensures_e4_metadata(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
+    use mizar_artifact::{
+        proof_witness::KernelAcceptanceMetadata,
+        registration_summary::{ArtifactHashClass, ArtifactHashRef},
+    };
     use mizar_core::{
         control_flow::ObligationHandoffId,
         core_ir::{
@@ -4962,9 +4990,69 @@ pub fn produce_source_unary_caller_ensures_e4_checked_wire(
     }
     let input =
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
+    let accepted = input.accepted_evidence_hash();
+    let polarity = input.accepted_goal_polarity();
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision, bytes))
+    let metadata = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin
+        && result.status() == KernelCheckStatus::Accepted
+        && !result.policy_taint()
+        && result.evidence_check_kind()
+            == Some(mizar_kernel::checker::KernelEvidenceCheckKind::ProofObligation)
+        && polarity == Some(AcceptedGoalPolarity::AssertFalseForRefutation)
+    {
+        accepted
+            .zip(handoff.local_evidence_component_hashes().ok())
+            .map(|(accepted, components)| {
+                let [
+                    kernel_profile_fingerprint,
+                    formula_evidence_hash,
+                    substitution_evidence_hash,
+                    provenance_hash,
+                ] = [
+                    ("profile", components[0]),
+                    ("formula", components[1]),
+                    ("substitutions", components[2]),
+                    ("provenance", components[3]),
+                ]
+                .map(|(kind, digest)| ArtifactHashRef {
+                    class: ArtifactHashClass::Interface,
+                    schema_family: format!("mizar-vc/local-evidence-component/{kind}"),
+                    schema_version: SchemaVersion::new(1, 0),
+                    digest,
+                });
+                KernelAcceptanceMetadata {
+                    kernel_profile_fingerprint,
+                    verifier_policy_fingerprint: ArtifactHashRef {
+                        class: ArtifactHashClass::Interface,
+                        schema_family: "mizar-proof/verifier-policy".into(),
+                        schema_version: SchemaVersion::new(policy.schema_version(), 0),
+                        digest: policy.policy_fingerprint().hash(),
+                    },
+                    checker_schema_version: SchemaVersion::new(policy.checker_schema_version(), 0),
+                    evidence_schema_version: SchemaVersion::new(parsed.schema_version(), 0),
+                    target_binding_hash: ArtifactHashRef {
+                        class: ArtifactHashClass::Interface,
+                        schema_family: "mizar-vc/kernel-evidence-handoff-canonical".into(),
+                        schema_version: SchemaVersion::new(1, 0),
+                        digest: handoff.canonical_hash(),
+                    },
+                    formula_evidence_hash,
+                    substitution_evidence_hash,
+                    provenance_hash,
+                    formula_context_hash: None,
+                    accepted_result_hash: ArtifactHashRef {
+                        class: ArtifactHashClass::Interface,
+                        schema_family: "mizar-proof/kernel-accepted-evidence".into(),
+                        schema_version: SchemaVersion::new(1, 0),
+                        digest: accepted,
+                    },
+                }
+            })
+    } else {
+        None
+    };
+    Ok((result, decision, bytes, metadata))
 }
 
 /// Selects freshly checked caller ensures E1 typing evidence under the current policy.

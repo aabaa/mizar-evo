@@ -14,7 +14,8 @@ use mizar_proof::status::consume_source_unary_caller_e2 as consume_e2;
 use mizar_proof::status::check_source_unary_caller_ensures_e2 as check_ensures_e2;
 use mizar_proof::status::consume_source_unary_caller_ensures_e4_existential as consume_ensures_e4;
 use mizar_proof::status::check_source_unary_caller_ensures_e4 as check_ensures_e4;
-use mizar_proof::status::produce_source_unary_caller_ensures_e4_checked_wire as produce_ensures_e4;
+use mizar_proof::status::produce_source_unary_caller_ensures_e4_checked_wire as produce_ensures_e4_checked_wire;
+use mizar_proof::status::produce_source_unary_caller_ensures_e4_metadata as produce_ensures_e4;
 use mizar_proof::status::select_source_unary_caller_ensures_e4 as select_ensures_e4;
 use mizar_proof::status::select_source_unary_caller_ensures_e1_typing as select_ensures_typing;
 use mizar_proof::status::select_source_unary_caller_ensures_e1_single_valuedness as select_ensures_single;
@@ -181,9 +182,11 @@ fn unary_caller_ensures_e4_evidence_checks_genuine_source() {
         assert!(projected.1.requires_cache_miss());
     }
     let evidence = check_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap();
-    let produced = produce_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap();
+    let produced = produce_ensures_e4_checked_wire(&source, &typed, symbols, &core, &request, &policy).unwrap();
+    let with_metadata = produce_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap();
+    assert_eq!((&with_metadata.0, &with_metadata.1, &with_metadata.2), (&produced.0, &produced.1, &produced.2));
     assert_eq!((&produced.0, &produced.1), (&evidence.0, &evidence.1));
-    assert_eq!(produce_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap(), produced);
+    assert_eq!(produce_ensures_e4_checked_wire(&source, &typed, symbols, &core, &request, &policy).unwrap(), produced);
     assert_eq!(evidence.0.status(), KernelCheckStatus::Accepted);
     assert_eq!(evidence.0.evidence_check_kind(), Some(KernelEvidenceCheckKind::ProofObligation));
     assert!(!evidence.0.policy_taint());
@@ -439,8 +442,33 @@ fn unary_caller_ensures_e4_evidence_checks_genuine_source() {
                 limits: KernelEvidenceCheckLimits::default(),
             });
             if profile == "genuine" {
+                use mizar_artifact::{proof_witness::KernelAcceptanceMetadata,
+                    registration_summary::{ArtifactHashClass, ArtifactHashRef}, store::SchemaVersion};
                 assert_eq!(produced.2, wire);
                 assert_eq!(checked, evidence.0);
+                assert_eq!(parsed.schema_version(), 2);
+                assert_ne!(parsed.schema_version(), handoff.canonical_evidence().schema_version());
+                assert_eq!(checked.target_vc_fingerprint(), &TargetVcFingerprint::new(fp.algorithm_id, fp.digest.clone()));
+                assert_ne!(checked.target_vc_fingerprint().digest.as_slice(), original.vc_fingerprint().as_bytes());
+                let hash = |family: &str, major, digest| ArtifactHashRef {
+                    class: ArtifactHashClass::Interface, schema_family: family.into(),
+                    schema_version: SchemaVersion::new(major, 0), digest,
+                };
+                let components = handoff.local_evidence_component_hashes().unwrap();
+                let accepted = mizar_proof::policy::KernelPolicyInput::from_kernel_result(&checked,
+                    mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge).accepted_evidence_hash().unwrap();
+                assert_eq!(with_metadata.3, Some(KernelAcceptanceMetadata {
+                    kernel_profile_fingerprint: hash("mizar-vc/local-evidence-component/profile", 1, components[0]),
+                    verifier_policy_fingerprint: hash("mizar-proof/verifier-policy", policy.schema_version(), policy.policy_fingerprint().hash()),
+                    checker_schema_version: SchemaVersion::new(policy.checker_schema_version(), 0),
+                    evidence_schema_version: SchemaVersion::new(parsed.schema_version(), 0),
+                    target_binding_hash: hash("mizar-vc/kernel-evidence-handoff-canonical", 1, handoff.canonical_hash()),
+                    formula_evidence_hash: hash("mizar-vc/local-evidence-component/formula", 1, components[1]),
+                    substitution_evidence_hash: hash("mizar-vc/local-evidence-component/substitutions", 1, components[2]),
+                    provenance_hash: hash("mizar-vc/local-evidence-component/provenance", 1, components[3]),
+                    formula_context_hash: None,
+                    accepted_result_hash: hash("mizar-proof/kernel-accepted-evidence", 1, accepted),
+                }));
                 let decision = mizar_proof::policy::ProofPolicyEvaluator::new(policy.clone())
                     .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
                         mizar_proof::policy::KernelPolicyInput::from_kernel_result(&checked,
@@ -452,6 +480,7 @@ fn unary_caller_ensures_e4_evidence_checks_genuine_source() {
         }
     }
     assert_eq!(canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap(), raw);
+    assert_eq!(produce_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap(), with_metadata);
     assert_eq!(association.descriptor(), &descriptor);
     assert_eq!(association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &request).unwrap().unwrap(), identity);
     assert_eq!(native.obligation_identity_with_ensures(&source, &typed, symbols, &core, &request, &policy).unwrap().unwrap(), identity);
@@ -2147,6 +2176,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         let checked_e4 = check_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         let produced_e4 = produce_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         assert_eq!((&produced_e4.0, &produced_e4.1), (&checked_e4.0, &checked_e4.1));
+        let legacy_e4 = produce_ensures_e4_checked_wire(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+        assert_eq!((&produced_e4.0, &produced_e4.1, &produced_e4.2), (&legacy_e4.0, &legacy_e4.1, &legacy_e4.2));
+        assert_eq!(produced_e4.3.as_ref().unwrap().evidence_schema_version, mizar_artifact::store::SchemaVersion::new(2, 0));
         assert_eq!(produce_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), produced_e4);
         let e4_selection = select_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         assert_eq!(select_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), e4_selection);
@@ -2360,6 +2392,17 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 let produced = produce_ensures_e4(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
                 assert_eq!((&produced.0, &produced.1), (&evidence.0, &evidence.1));
                 assert_eq!(produced.2, produced_e4.2);
+                let legacy = produce_ensures_e4_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
+                assert_eq!((&produced.0, &produced.1, &produced.2), (&legacy.0, &legacy.1, &legacy.2));
+                let mut expected_metadata = produced_e4.3.clone().unwrap();
+                expected_metadata.verifier_policy_fingerprint = mizar_artifact::registration_summary::ArtifactHashRef {
+                    class: mizar_artifact::registration_summary::ArtifactHashClass::Interface,
+                    schema_family: "mizar-proof/verifier-policy".into(),
+                    schema_version: mizar_artifact::store::SchemaVersion::new(current_policy.schema_version(), 0),
+                    digest: current_policy.policy_fingerprint().hash(),
+                };
+                expected_metadata.checker_schema_version = mizar_artifact::store::SchemaVersion::new(current_policy.checker_schema_version(), 0);
+                assert_eq!(produced.3, Some(expected_metadata));
                 assert_eq!(produce_ensures_e4(&source, &typed, collected.env(), current, &request, &current_policy).unwrap(), produced);
                 assert_eq!(evidence.0, checked_e4.0);
                 let expected = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
@@ -3015,6 +3058,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     let original_e4_evidence = check_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap();
     let original_e4_wire = produce_ensures_e4(&source, &typed, symbols, &core, &request, &policy).unwrap();
     assert_eq!((&original_e4_wire.0, &original_e4_wire.1), (&original_e4_evidence.0, &original_e4_evidence.1));
+    assert!(original_e4_wire.3.is_some());
     let original_prerequisite_selections = [
         select_ensures_typing(&source, &typed, symbols, &core, &request, &policy).unwrap(),
         select_ensures_single(&source, &typed, symbols, &core, &request, &policy).unwrap(),
