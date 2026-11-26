@@ -422,5 +422,10 @@ fn perf_a06_components(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, frontend_pipeline, perf_a06_components, contextual_local_scaling);
+criterion_group!(
+    benches,
+    frontend_pipeline,
+    perf_a06_components,
+    contextual_local_scaling
+);
 criterion_main!(benches);
