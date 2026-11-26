@@ -3731,6 +3731,287 @@ impl<'core> NativeUnaryCallerE1Inhabitation<'core> {
     }
 }
 
+/// Freshly checks normal Kernel evidence for the clause-bearing caller inhabitation request.
+/// The processed witness instance grants no whole-E1, currentness, status or reuse authority.
+pub fn check_source_unary_caller_ensures_e1_inhabitation(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
+    use mizar_core::{
+        control_flow::ObligationHandoffId,
+        core_ir::{
+            CoreFormulaKind, CoreNodeRef, CoreSourceRef, CoreTermKind, GeneratedFrom,
+            GeneratedOriginKind, LocalProofOrProgramPath, NormalizedSemanticOrigin,
+            ObligationSeedStatus,
+        },
+    };
+    use mizar_kernel::{
+        certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+        formula_evidence::{FormulaEvidenceParseContext, parse_formula_evidence},
+    };
+    use mizar_session::SessionIdAllocator;
+    use mizar_vc::{
+        kernel_evidence_handoff::{
+            KernelClauseTautologyPolicy, KernelEvidenceFingerprint, KernelEvidenceHandoffInput,
+            KernelEvidenceProfile, KernelFormulaPayload, KernelFormulaProjection,
+            KernelGoalPolarity, KernelManifestEntry, build_kernel_evidence_handoff,
+        },
+        vc_ir::{
+            AnchorCompleteness, AnchorIngredient, AnchorOwner, AnchorUnavailableReason,
+            ContextEntryKind, GenerationSchemaVersion, HashMarker, ObligationAnchor,
+            QuantifierKind, SeedAccounting, SeedOriginRef, SeedVcMapping, SeedVcRef, VcFormulaRef,
+            VcGeneratedFormulaShape as Shape, VcIr, VcKind, VcModuleRef, VcProgramValue,
+            VcProvenance, VcProvenancePhase, VcSchemaVersion, VcSet, VcSetParts, VcSourceRef,
+            VcStatus,
+        },
+    };
+
+    let native = NativeUnaryCallerE1Inhabitation::from_source_with_ensures(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e1_inhabitation_evidence".to_owned();
+    let (identity, slice) = native
+        .obligation_identity_with_ensures(source, typed, symbols, core, request, policy)?
+        .ok_or_else(invalid)?;
+    let (context, rows, witness) = native.association.descriptor();
+    let [assumption, declaration] = context.entries() else {
+        return Err(invalid());
+    };
+    let Some(VcFormulaRef::Core(guard)) = assumption.formula else {
+        return Err(invalid());
+    };
+    let ContextEntryKind::BinderDeclaration { var: binder, .. } = declaration.kind else {
+        return Err(invalid());
+    };
+    let Shape::ProgramTypePredicate { subject, ty } = &rows[0].shape else {
+        return Err(invalid());
+    };
+    let Shape::Quantified {
+        kind,
+        binders,
+        body,
+    } = &rows[1].shape
+    else {
+        return Err(invalid());
+    };
+    let CoreTermKind::Var(actual) = core.terms().get(*witness).ok_or_else(invalid)?.kind else {
+        return Err(invalid());
+    };
+    let CoreFormulaKind::TypePred {
+        subject: guarded,
+        ty: guard_ty,
+    } = &core.formulas().get(guard).ok_or_else(invalid)?.kind
+    else {
+        return Err(invalid());
+    };
+    // Validate the retained existential's exact witness substitution, independently of
+    // ensures or normal return. The private goal is its object(a) instance, not E1.
+    if *kind != QuantifierKind::Exists
+        || binders.as_slice() != [declaration.id]
+        || *body != VcFormulaRef::Generated(rows[0].id)
+        || subject.var != binder
+        || subject.definition.is_some()
+        || ty.as_str() != "object"
+        || *witness != request.actual
+        || actual == binder
+        || guard_ty.as_str() != "object"
+        || core
+            .terms()
+            .get(*guarded)
+            .is_none_or(|term| term.kind != CoreTermKind::Var(actual))
+        || native.association.result().binder() != binder
+        || native.association.result().context() != [guard]
+    {
+        return Err(invalid());
+    }
+    let algorithm = request.caller;
+    let flow = *mizar_core::control_flow::build_control_flow_ir(core)
+        .flow_map
+        .get(&algorithm)
+        .ok_or_else(invalid)?;
+
+    let provenance = format!(
+        "source-unary-caller-ensures-e1-inhabitation-evidence-v1;original={identity:?};slice={:?};substitution=result[0]->input[0]",
+        slice.fingerprint(),
+    );
+    let provenance_row = VcProvenance {
+        phase: VcProvenancePhase::Generator,
+        key: provenance.clone().into(),
+        core: None,
+    };
+    let mut instance = rows[0].clone();
+    instance.shape = Shape::ProgramTypePredicate {
+        subject: VcProgramValue {
+            var: actual,
+            definition: None,
+        },
+        ty: ty.clone(),
+    };
+    let goal = VcFormulaRef::Generated(instance.id);
+    let vc = VcId::new(0);
+    let handoff_id = ObligationHandoffId::new(0);
+    // These private processing identifiers claim no registry membership or currentness.
+    let snapshot = mizar_session::BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        source_discharge_hex(identity.obligation_fingerprint().as_bytes()),
+    ))
+    .map_err(|_| invalid())?;
+    let processed = VcSet::try_new(VcSetParts {
+        schema_version: VcSchemaVersion::new("vc-v1"),
+        snapshot,
+        source: mizar_session::InMemorySessionIdAllocator::new()
+            .next_source_id(snapshot)
+            .map_err(|_| invalid())?,
+        module: VcModuleRef::new(format!(
+            "package={}:{};module={}:{}",
+            core.module_id().package().as_str().len(),
+            core.module_id().package().as_str(),
+            core.module_id().path().as_str().len(),
+            core.module_id().path().as_str()
+        )),
+        generated_formulas: vec![instance],
+        vcs: vec![VcIr {
+            id: vc,
+            kind: VcKind::AlgorithmE1ResultInhabitation,
+            source: VcSourceRef {
+                // Bind this private derivation to canonical identity, independent of trivia.
+                primary: CoreSourceRef::generated(GeneratedFrom {
+                    owner: CoreNodeRef::Algorithm(algorithm),
+                    kind: GeneratedOriginKind::TypePredicate,
+                    key: identity.obligation_anchor().as_str().into(),
+                    reason: "checked-unary-caller-object-inhabitation".into(),
+                }),
+                related: Vec::new(),
+            },
+            seed: SeedVcRef {
+                handoff: handoff_id,
+            },
+            anchor: ObligationAnchor {
+                owner: AnchorOwner::Algorithm(algorithm),
+                kind: VcKind::AlgorithmE1ResultInhabitation,
+                local_path: LocalProofOrProgramPath::new(identity.obligation_anchor().as_str()),
+                label: None,
+                semantic_origin: NormalizedSemanticOrigin::new(
+                    "checked-unary-caller-object-inhabitation",
+                ),
+                source_range: None,
+                provenance: vec![provenance_row.clone()],
+                source_shape_hash: HashMarker::Unavailable {
+                    reason: AnchorUnavailableReason::new("private processed source shape"),
+                },
+                canonical_goal_hash: HashMarker::Unavailable {
+                    reason: AnchorUnavailableReason::new("private processed goal"),
+                },
+                canonical_context_hash: HashMarker::Available(identity.local_context_fingerprint()),
+                generation_schema_version: GenerationSchemaVersion::new(
+                    "unary-caller-ensures-e1-inhabitation-evidence-v1",
+                ),
+                completeness: AnchorCompleteness::Incomplete {
+                    missing: vec![
+                        AnchorIngredient::SourceShapeHash,
+                        AnchorIngredient::CanonicalGoalHash,
+                    ],
+                },
+            },
+            local_context: context.clone(),
+            premises: Vec::new(),
+            goal,
+            proof_hint: None,
+            status: VcStatus::Open,
+            provenance: vec![provenance_row],
+        }],
+        seed_accounting: vec![SeedAccounting {
+            handoff: handoff_id,
+            origin: SeedOriginRef::FlowDerived { flow, algorithm },
+            seed_status: ObligationSeedStatus::Active,
+            mapping: SeedVcMapping::One { vc },
+        }],
+    })
+    .map_err(|error| error.to_string())?;
+
+    // Both projections are the authenticated object(a), with a canonical input
+    // coordinate independent of Core IDs; the original existential remains raw.
+    let frame = |tag: u8, subtype: u8, payload: Vec<u8>| -> Result<Vec<u8>, String> {
+        let mut bytes = vec![tag, subtype];
+        bytes.extend(
+            u32::try_from(payload.len())
+                .map_err(|_| invalid())?
+                .to_be_bytes(),
+        );
+        bytes.extend(payload);
+        Ok(bytes)
+    };
+    let mut atom = vec![4];
+    atom.extend(1u32.to_be_bytes()); // object symbol
+    atom.extend(1u32.to_be_bytes()); // arity
+    atom.extend(1u32.to_be_bytes()); // argument count
+    let mut canonical = atom.clone();
+    atom.push(1);
+    atom.extend(0u32.to_be_bytes()); // input variable
+    canonical.extend(frame(1, 1, 0u32.to_be_bytes().to_vec())?);
+    let mut formula_bytes = vec![1];
+    formula_bytes.extend(atom);
+    let mut digest = b"MIZAR_KERNEL_FORMULA\0".to_vec();
+    digest.extend(frame(11, 1, frame(2, 4, canonical)?)?);
+    let formula_payloads =
+        [VcFormulaRef::Core(guard), goal].map(|formula_ref| KernelFormulaPayload {
+            formula_ref,
+            projection: KernelFormulaProjection {
+                formula_fingerprint: KernelEvidenceFingerprint {
+                    algorithm_id: 2,
+                    digest: digest.clone(),
+                },
+                formula_bytes: formula_bytes.clone(),
+                provenance_payload: provenance.as_bytes().to_vec(),
+            },
+        });
+    let symbol_manifest = [KernelManifestEntry {
+        entry_id: 1,
+        payload: vec![4, 0, 0, 0, 1],
+    }];
+    let variable_manifest = [KernelManifestEntry {
+        entry_id: 0,
+        payload: 0u32.to_be_bytes().to_vec(),
+    }];
+    let handoff = build_kernel_evidence_handoff(KernelEvidenceHandoffInput {
+        vc_set: &processed,
+        vc,
+        goal_polarity: KernelGoalPolarity::AssertFalseForRefutation,
+        kernel_profile: KernelEvidenceProfile::v1(1, KernelClauseTautologyPolicy::Reject),
+        symbol_manifest: &symbol_manifest,
+        variable_manifest: &variable_manifest,
+        formula_payloads: &formula_payloads,
+        imported_formula_payloads: &[],
+        substitutions: &[],
+        formula_context: None,
+        discharge_output: None,
+    })
+    .map_err(|error| error.to_string())?;
+    let bytes = handoff.encode_local_evidence(None).map_err(|_| invalid())?;
+    let target = handoff.canonical_evidence().target_vc();
+    let mut parse_context = FormulaEvidenceParseContext::v1(
+        Fingerprint::new(target.algorithm_id, target.digest.clone()),
+        KernelProfileRecord::v1(1, ClauseTautologyPolicy::Reject),
+    );
+    parse_context.accepted_schema_versions.insert(2);
+    let parsed = parse_formula_evidence(&bytes, &parse_context)
+        .map_err(|error| format!("algorithm.proof.inhabitation_evidence_parse:{error:?}"))?;
+    let (result, actual_schema) = check_source_kernel_handoff(&handoff, &parsed, &invalid())?;
+    if actual_schema.is_some_and(|schema| schema != policy.checker_schema_version()) {
+        return Err("algorithm.proof.native_e1_policy_rejected".into());
+    }
+    let input =
+        KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
+    let decision = ProofPolicyEvaluator::new(policy.clone())
+        .evaluate_candidate(&PolicyCandidate::KernelResult(input));
+    Ok((result, decision))
+}
+
 /// Conjoins the three original caller ensures E1 prerequisites under current policy.
 /// Currentness remains caller-owned; this introduces no symbol or later authority.
 pub fn accept_source_unary_caller_ensures_e1(
