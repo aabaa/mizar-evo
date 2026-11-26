@@ -4951,6 +4951,40 @@ pub fn check_source_unary_caller_ensures_e4(
     Ok((result, decision))
 }
 
+/// Selects freshly checked caller ensures E4 evidence under the current policy.
+/// Selection data leaves the original existential and later authority unchanged.
+pub fn select_source_unary_caller_ensures_e4(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<crate::selection::ProofSelection, String> {
+    use crate::selection::{ProofEvidenceCandidate, ProofEvidenceSet, select_winner};
+    let (result, decision) =
+        check_source_unary_caller_ensures_e4(source, typed, symbols, core, request, policy)?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e4_selection".to_owned();
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e4-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin {
+        ProofEvidenceCandidate::from_trusted_kernel_input(
+            id,
+            &KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge),
+        )
+        .ok_or_else(invalid)?
+    } else {
+        ProofEvidenceCandidate::new(id, decision)
+    };
+    Ok(select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    ))
+}
+
 /// Native positive evidence for only the complete original caller E4 existential.
 /// It grants no generic evidence, status or reuse authority.
 pub struct NativeUnaryCallerE4Existential<'core> {
