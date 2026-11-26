@@ -264,6 +264,62 @@ internal staged hash is not a selected proof witness hash. Cache hits cannot
 publish witnesses, upgrade non-trusted statuses, or create trusted
 `used_axioms`.
 
+### Template proof evidence reuse
+
+This is an early design boundary, not an implemented reuse route.
+[Chapter 18](../../../spec/en/18.templates.md#1810-logic-encoding-details)
+checks the body once symbolically under parameter constraints and generates
+first-order instances at use sites. Reusing parametric formula/substitution
+evidence can avoid repeating evidence search; it does not transfer acceptance
+from the symbolic obligation or a previously checked instance. A genuine
+producer must substitute the evidence and bind it to the destination obligation;
+the independent Kernel checks that evidence for that specific instance before
+Proof can select a trusted result. This does not re-prove the template body.
+
+Prefer identical-instantiation candidate reuse as the first implementation
+experiment. A parametric witness could serve several actual lists only after
+producer-owned substitution exists; it offers wider reuse but requires closure,
+binder and constraint handling that exact-instance lookup alone cannot provide.
+Neither option adds a trusted parametric certificate family. Identical actual
+text or an old accepted-result hash alone qualifies neither option.
+
+Eligibility requires the same resolved template declaration/body and parameter
+constraints, role-classified actuals (including selected `qua` reducts), and
+relevant binding environment. Proof-local `defpred`/`deffunc` actuals retain
+definition-time closures and captured parameters; substitution is capture
+avoiding and composes enclosing schema substitutions. Actual validation remains
+upstream: bounds, selected-view attributes/existence, type inhabitation,
+contravariant signature domains, covariant functor results, `such that` guards
+and scheme antecedents must hold at the destination. A signature guard is a
+use-site obligation, never an instantiated functor axiom.
+
+The destination VC/formula context, binder scope, available premise origins and
+complete dependency slice must also be compatible, including relevant
+registration/cluster/reduction activation. Require current policy, Kernel
+profile and checker/evidence schemas; missing authoritative dependency binding
+or unestablished compatibility means a miss. Producer-owned fingerprints alone
+do not establish committed dependency identity. Changed actuals require new
+substitution and checking; changed policy/dependencies require fresh eligibility.
+
+Only identical canonical payload bytes and all existing hash inputs can share
+a witness content hash. Substitution that changes bytes requires the existing
+hashing/staging path anew. Each occurrence retains its own current VC/anchor,
+target binding, provenance, candidate/status association and committed
+publication proof; sharing payload storage never copies a published reference
+or accepted token to a new occurrence. Kernel rejection, missing constraints or
+stale metadata cannot become trusted status through cache or store operations.
+
+Implementation is blocked by the [Core actual boundary](../../mizar-core/en/elaborator.md):
+explicit actual seeds carry skipped guard/substitution metadata, without active
+Template VCs, instantiated axioms or source closure expansion. General Kernel
+substitution and existing theorem/algorithm witnesses are not Template proof
+producers. Defer executable reuse, new schema/key/API and profiling until a
+genuine Template-to-Core-to-VC-to-evidence path exists. Then compare evidence
+generation saved against load/substitution, per-instance Kernel checking and
+occurrence rebinding costs, using identical/distinct actuals and changed-context
+misses; measure time, memory and Kernel calls against fresh generation without
+claiming that symbolic body verification or soundness checks were eliminated.
+
 ## Deferred And External Dependency Gaps
 
 | Gap | Classification | Handling |

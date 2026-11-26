@@ -248,6 +248,56 @@ witness publication proof を供給した後に `publish_ref` からだけ得ら
 internal staged hash は selected proof witness hash ではない。cache hit は witness を
 publish できず、non-trusted status を昇格させられず、trusted `used_axioms` も作れない。
 
+### Template proof evidence reuse
+
+これは早期設計の境界であり、実装済み reuse 経路ではない。
+[第18章](../../../spec/en/18.templates.md#1810-logic-encoding-details) は
+parameter constraints の下で body を一度 symbolic に検証し、use site で
+first-order instance を生成する。parametric formula/substitution evidence の reuse は
+evidence search の繰返しを省けるが、symbolic obligation や既存 instance の acceptance
+を転送しない。genuine producer が evidence を代入して destination obligation に束縛し、
+独立 Kernel がその specific instance の evidence を検証した後にだけ Proof は trusted
+result を選択できる。template body の再証明は行わない。
+
+最初の実装実験には identical-instantiation の candidate reuse を優先する。
+parametric witness は producer-owned substitution が存在して初めて複数の actual list
+を扱える。共有範囲は広いが、exact-instance lookup だけでは供給できない closure、binder、
+constraint の処理を要する。どちらも trusted parametric certificate family を追加しない。
+actual の表記一致や古い accepted-result hash だけでは、どちらにも適格とならない。
+
+eligibility は resolved template declaration/body と parameter constraints、role ごとの
+actual（選択した `qua` reduct を含む）、関連 binding environment の一致を要する。
+proof-local `defpred`/`deffunc` actual は definition-time closure と captured parameter を
+保持する。代入は capture を回避し、enclosing schema の代入と合成する。actual validation
+は upstream の責務であり、bound、selected-view attribute/existence、type inhabitation、
+反変 signature domain、共変 functor result、`such that` guard、scheme antecedent は
+destination で成立する必要がある。signature guard は use-site obligation であり、
+instantiated functor axiom ではない。
+
+destination VC/formula context、binder scope、available premise origin と完全な dependency
+slice も互換である必要があり、関連 registration/cluster/reduction activation を含む。
+現在の policy、Kernel profile、checker/evidence schema を要求し、authoritative dependency
+binding の欠落や未確立の互換性は miss とする。producer-owned fingerprint だけでは
+committed dependency identity を証明できない。actual の変更は新たな代入と検証を要し、
+policy/dependency の変更は eligibility を再評価する。
+
+canonical payload bytes と既存の全 hash input が同一の場合だけ witness content hash を共有できる。
+代入で bytes が変われば既存 hashing/staging 経路を改めて通す。各 occurrence は現在の
+VC/anchor、target binding、provenance、candidate/status association と committed publication
+proof を保持する。payload storage の共有は published reference や accepted token を新たな
+occurrence へ copy しない。Kernel rejection、constraint 欠落、stale metadata は cache/store
+操作によって trusted status にならない。
+
+実装は [Core actual boundary](../../mizar-core/en/elaborator.md) により未解禁である。
+明示 actual seed は skipped guard/substitution metadata を運ぶが、active Template VC、
+instantiated axiom、source closure expansion を供給しない。一般 Kernel substitution や
+既存 theorem/algorithm witness は Template proof producer ではない。genuine な
+Template-to-Core-to-VC-to-evidence 経路が存在するまで、実行可能 reuse、新 schema/key/API、
+profiling を延期する。その後、同一／異なる actual と changed-context miss について、
+省けた evidence generation と load/substitution、instance ごとの Kernel 検証、occurrence
+再結合のコストを fresh generation と比較し、時間・memory・Kernel call を測定する。
+symbolic body 検証や soundness check を除去したとの主張は行わない。
+
 ## Deferred And External Dependency Gaps
 
 | Gap | Classification | Handling |
