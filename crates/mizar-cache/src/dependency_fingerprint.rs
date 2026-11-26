@@ -1029,7 +1029,7 @@ fn append_fail_closed_markers_for_missing_families(request: &mut DependencyFootp
             row.schema_version.as_str(),
         ]
         .into_iter()
-        .any(|value| compatibility_value_is_unknown(value))
+        .any(compatibility_value_is_unknown)
         {
             request.unknown_markers.push(UnknownDependencyMarker {
                 family: "fingerprint".to_owned(),
