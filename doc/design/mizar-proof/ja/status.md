@@ -779,6 +779,10 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 `project_source_unary_caller_ensures_e1_typing_status`、`project_source_unary_caller_ensures_e1_single_valuedness_status`、`project_source_unary_caller_ensures_e1_inhabitation_status`、`project_source_unary_caller_ensures_e2_status` は selection と同じ六入力から既存 projection 全体と元 slice 全体の組を返す。各関数は変更しない E4 composition を使い、対応 association、元 identity/slice、対応 ensures selector 一回、単一 Builtin merge、optional setter なしの現行 policy による projection の順に進む。E1 は ensures association/identity、E2 は通常 association/identity を使う。上流エラーの順序と Display 表記を保持し、identity 不在または merge が一件でない場合は対応する内部 `algorithm.proof.invalid_caller_ensures_{e1_typing,e1_single_valuedness,e1_inhabitation,e2}_status` を使う。
 処理済み証拠と元 identity を区別し、元の Open/unknown/incomplete/cache-miss slice、Accepted/Builtin の publication gap、optional metadata 不在を保持する。各 projection は独立し、ローカル `VcId(0)` は集約時に衝突するため、集約には本 facade の範囲外の役割対応付けが必要である。whole-algorithm acceptance、currentness、完全 footprints/cache、promotion/publication、durable transport association、後続 authority は与えない。
 
+## Caller ensures status tuple
+
+`project_source_unary_caller_ensures_status` は同じ六入力で既存の typing、single-valuedness、inhabitation、E2、E4 status projector をこの順に各一度呼ぶ。変更しない projection/slice 全体の組を tuple の位置 0 から 4 に atomic に返し、最初のエラーをそのまま伝播する。固定位置は独立したローカル `VcId(0)` の役割を区別し、identity の再割当や selection の merge は行わない。bounded role data をまとめるだけで、whole-algorithm acceptance、currentness、完全 footprints/cache、promotion、publication、durable transport association、後続 authority は与えない。
+
 ## Native caller E4 adoption
 
 `NativeUnaryCallerE4Existential` の `from_source_with_ensures` は変更しない ensures consumer を一度呼び、既存 field に association 全体を保持し fingerprint を破棄する。`adopt_original_request_with_ensures` は最初に変更しない `matches_source_with_ensures` を呼び、上流エラーを保持する。request/descriptor 全体または Core pointer の不一致は、現行 Builtin 有効性と保持する実際の checker-schema の完全一致検査より先に false を返す。policy 拒否は変更しない。各 adoption は identity 前提・schema 保存・Kernel 再検査なしで渡された現行 policy を確認する。legacy adoption/identity は引き続き caller ensures を拒否し、後段の権限は与えない。

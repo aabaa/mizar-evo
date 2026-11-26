@@ -5317,6 +5317,62 @@ pub fn project_source_unary_caller_ensures_e4_status(
     Ok((projection, slice))
 }
 
+/// Projects typing, single-valuedness, inhabitation, E2 and E4 in fixed tuple positions.
+/// Returns whole original projection/slice pairs atomically, preserving the first error.
+#[expect(
+    clippy::type_complexity,
+    reason = "Retain five whole role pairs without a holder or identity remapping"
+)]
+pub fn project_source_unary_caller_ensures_status(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        (
+            ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+        ),
+        (
+            ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+        ),
+        (
+            ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+        ),
+        (
+            ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+        ),
+        (
+            ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+        ),
+    ),
+    String,
+> {
+    let typing = project_source_unary_caller_ensures_e1_typing_status(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let single = project_source_unary_caller_ensures_e1_single_valuedness_status(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let inhabitation = project_source_unary_caller_ensures_e1_inhabitation_status(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let e2 = project_source_unary_caller_ensures_e2_status(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let e4 = project_source_unary_caller_ensures_e4_status(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((typing, single, inhabitation, e2, e4))
+}
+
 /// Native positive evidence for only the complete original caller E4 existential.
 /// It grants no generic evidence, status or reuse authority.
 pub struct NativeUnaryCallerE4Existential<'core> {
