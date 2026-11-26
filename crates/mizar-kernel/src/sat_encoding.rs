@@ -272,7 +272,7 @@ pub fn encode_formula_evidence(
             RejectionLocation::new().with_field_path("sat_encoding.assertions"),
         ));
     }
-    sort_assertions(&mut assertions, &target)?;
+    let formula_bytes = sort_assertions(&mut assertions, &target)?;
 
     let atom_variables = assign_atom_variables(&target, &assertions, context)?;
     let atom_lookup = atom_variables
@@ -301,16 +301,21 @@ pub fn encode_formula_evidence(
     }
     let clauses = builder.finish();
 
-    let canonical_bytes =
-        canonical_problem_bytes(evidence.target_vc(), &atom_variables, &assertions, &clauses)
-            .map_err(|detail| {
-                rejection(
-                    &target,
-                    RejectionCategory::KernelRejection,
-                    detail,
-                    RejectionLocation::new().with_field_path("sat_encoding.canonical_bytes"),
-                )
-            })?;
+    let canonical_bytes = canonical_problem_bytes(
+        evidence.target_vc(),
+        &atom_variables,
+        &assertions,
+        &formula_bytes,
+        &clauses,
+    )
+    .map_err(|detail| {
+        rejection(
+            &target,
+            RejectionCategory::KernelRejection,
+            detail,
+            RejectionLocation::new().with_field_path("sat_encoding.canonical_bytes"),
+        )
+    })?;
     if canonical_bytes.len() > context.limits.max_canonical_bytes {
         return Err(resource_rejection(
             &target,
@@ -589,24 +594,27 @@ fn final_goal_assertion(goal: &FinalGoalEvidence) -> EncodedFormulaAssertion {
 }
 
 fn sort_assertions(
-    assertions: &mut [EncodedFormulaAssertion],
+    assertions: &mut Vec<EncodedFormulaAssertion>,
     target: &TargetVcFingerprint,
-) -> SatEncodingResult<()> {
+) -> SatEncodingResult<Vec<Vec<u8>>> {
     let mut keyed = Vec::with_capacity(assertions.len());
-    for assertion in assertions.iter() {
-        keyed.push((assertion_sort_key(assertion, target)?, assertion.clone()));
+    for assertion in assertions.drain(..) {
+        let (key, formula_bytes) = assertion_sort_key(&assertion, target)?;
+        keyed.push((key, formula_bytes, assertion));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
-    for (slot, (_, assertion)) in assertions.iter_mut().zip(keyed) {
-        *slot = assertion;
+    let mut formula_bytes = Vec::with_capacity(keyed.len());
+    for (_, bytes, assertion) in keyed {
+        assertions.push(assertion);
+        formula_bytes.push(bytes);
     }
-    Ok(())
+    Ok(formula_bytes)
 }
 
 fn assertion_sort_key(
     assertion: &EncodedFormulaAssertion,
     target: &TargetVcFingerprint,
-) -> SatEncodingResult<Vec<u8>> {
+) -> SatEncodingResult<(Vec<u8>, Vec<u8>)> {
     let mut bytes = Vec::new();
     bytes.push(assertion.assertion_kind);
     bytes.push(u8::from(assertion.asserted_true));
@@ -623,14 +631,15 @@ fn assertion_sort_key(
             )
         })?,
     );
-    bytes.extend(assertion.formula.canonical_hash_input().map_err(|error| {
+    let formula_bytes = assertion.formula.canonical_hash_input().map_err(|error| {
         formula_error_rejection(
             target,
             error,
             RejectionLocation::new().with_field_path("sat_encoding.assertion.formula"),
         )
-    })?);
-    Ok(bytes)
+    })?;
+    bytes.extend_from_slice(&formula_bytes);
+    Ok((bytes, formula_bytes))
 }
 
 fn assign_atom_variables(
@@ -1636,6 +1645,7 @@ fn canonical_problem_bytes(
     target_vc: &Fingerprint,
     atom_variables: &[SatAtomVariable],
     assertions: &[EncodedFormulaAssertion],
+    formula_bytes: &[Vec<u8>],
     clauses: &[SatClause],
 ) -> Result<Vec<u8>, RejectionDetail> {
     let mut bytes = Vec::from(SAT_PROBLEM_DOMAIN_SEPARATOR);
@@ -1649,19 +1659,15 @@ fn canonical_problem_bytes(
         bytes.extend_from_slice(&atom.atom_canonical_bytes);
     }
     write_len(assertions.len(), &mut bytes)?;
-    for assertion in assertions {
+    for (assertion, formula_bytes) in assertions.iter().zip(formula_bytes) {
         bytes.push(assertion.assertion_kind);
         bytes.push(u8::from(assertion.asserted_true));
         write_option_u32(assertion.source_formula_id, &mut bytes);
         write_option_u32(assertion.substitution_id, &mut bytes);
         write_option_u32(assertion.equality_instance_id, &mut bytes);
         bytes.extend(fingerprint_bytes(&assertion.formula_fingerprint)?);
-        let formula_bytes = assertion
-            .formula
-            .canonical_hash_input()
-            .map_err(formula_error_detail)?;
         write_len(formula_bytes.len(), &mut bytes)?;
-        bytes.extend(formula_bytes);
+        bytes.extend_from_slice(formula_bytes);
     }
     write_len(clauses.len(), &mut bytes)?;
     for clause in clauses {

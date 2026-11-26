@@ -123,6 +123,10 @@ Instantiated formulas と SAT clauses は kernel-derived artifacts である。
 assertions、atom manifest、clauses、canonical bytes を mutate できない。これらは
 diagnostic check trace として記録できるが、trusted input field ではない。
 
+一回の encoding 内で assertion は stable な byte-key sort を所有権移動で通過する。
+Kernel が計算した canonical formula bytes を同じ順序で保持し、最終 serialization に再利用する。
+再利用は encoder 内だけで行い、ATP の信頼境界、木順の Tseitin 出力、resource accounting は変えない。
+
 ## Equality Reflexivity
 
 等号 atom に自動の unit clause は追加しない。両 term が同一でも名前が必要である。

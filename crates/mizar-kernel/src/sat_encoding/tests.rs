@@ -766,6 +766,148 @@ fn resource_limits_reject_before_sat_checking() {
     );
 }
 
+#[test]
+fn assertion_sorting_moves_nested_storage_and_preserves_stable_identities() {
+    let nested = Formula::And(vec![
+        Formula::Or(vec![atom_formula(1), atom_formula(2)]),
+        Formula::Not(Box::new(atom_formula(1))),
+    ]);
+    let parsed = parsed_evidence(
+        vec![formula_item(1, 11, &nested), formula_item(2, 12, &nested)],
+        Vec::new(),
+        goal_item(20, GoalPolarity::AssertFalseForRefutation, &nested),
+    );
+    let problem = encode_formula_evidence(&parsed, &SatEncodingContext::v1()).unwrap();
+    let mut assertions = problem.assertions.clone();
+    let mut substitution = assertions[0].clone();
+    substitution.assertion_kind = ASSERTION_KIND_SUBSTITUTION_INSTANCE;
+    substitution.substitution_id = Some(7);
+    assertions.push(substitution);
+    let mut equality = assertions[0].clone();
+    equality.assertion_kind = 4;
+    equality.source_formula_id = None;
+    equality.equality_instance_id = Some(9);
+    assertions.push(equality);
+    assertions.push(assertions[0].clone());
+    assertions.reverse();
+    let target = TargetVcFingerprint::from_certificate_fingerprint(parsed.target_vc());
+    let storage = |assertion: &EncodedFormulaAssertion| {
+        let Formula::And(children) = &assertion.formula else {
+            panic!("nested conjunction fixture");
+        };
+        let Formula::Or(grandchildren) = &children[0] else {
+            panic!("nested disjunction fixture");
+        };
+        (children.as_ptr(), grandchildren.as_ptr())
+    };
+    let original = assertions.clone();
+    let mut order = (0..assertions.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&i| assertion_sort_key(&assertions[i], &target).unwrap());
+    let expected_storage = order
+        .iter()
+        .map(|&i| storage(&assertions[i]))
+        .collect::<Vec<_>>();
+    let _ = sort_assertions(&mut assertions, &target).unwrap();
+    for ((assertion, &i), pointers) in assertions.iter().zip(&order).zip(expected_storage) {
+        assert_eq!(assertion, &original[i]);
+        assert_eq!(storage(assertion), pointers);
+    }
+}
+
+#[test]
+fn encoding_limits_preserve_locations_and_exact_canonical_byte_boundary() {
+    let nested = Formula::And(vec![
+        atom_formula(1),
+        Formula::Or(vec![atom_formula(1), atom_formula(2)]),
+    ]);
+    let parsed = parsed_evidence(
+        vec![formula_item(1, 11, &nested)],
+        Vec::new(),
+        goal_item(20, GoalPolarity::AssertFalseForRefutation, &atom_formula(3)),
+    );
+    let defaults = SatEncodingLimits::default();
+    let cases = [
+        (
+            SatEncodingLimits {
+                max_assertions: 1,
+                ..defaults
+            },
+            "sat_encoding.assertions",
+        ),
+        (
+            SatEncodingLimits {
+                max_formula_nodes: 0,
+                ..defaults
+            },
+            "sat_encoding.formula_nodes",
+        ),
+        (
+            SatEncodingLimits {
+                max_atoms: 0,
+                ..defaults
+            },
+            "sat_encoding.atom_variables",
+        ),
+        (
+            SatEncodingLimits {
+                max_aux_variables: 0,
+                ..defaults
+            },
+            "sat_encoding.aux_variable",
+        ),
+        (
+            SatEncodingLimits {
+                max_clauses: 0,
+                ..defaults
+            },
+            "sat_encoding.and.forward",
+        ),
+        (
+            SatEncodingLimits {
+                max_literals: 0,
+                ..defaults
+            },
+            "sat_encoding.and.forward",
+        ),
+        (
+            SatEncodingLimits {
+                max_literals_per_clause: 0,
+                ..defaults
+            },
+            "sat_encoding.and.forward",
+        ),
+    ];
+    for (limits, location) in cases {
+        let error = encode_formula_evidence(&parsed, &SatEncodingContext::v1().with_limits(limits))
+            .unwrap_err();
+        assert_eq!(error.category(), RejectionCategory::KernelRejection);
+        assert_eq!(error.detail(), RejectionDetail::ResourceExhaustion);
+        assert_eq!(
+            error.location(),
+            &RejectionLocation::new().with_field_path(location)
+        );
+    }
+    let problem = encode_formula_evidence(&parsed, &SatEncodingContext::v1()).unwrap();
+    let mut limits = SatEncodingLimits {
+        max_canonical_bytes: problem.canonical_bytes().len(),
+        ..defaults
+    };
+    assert_eq!(
+        encode_formula_evidence(&parsed, &SatEncodingContext::v1().with_limits(limits))
+            .unwrap()
+            .canonical_bytes(),
+        problem.canonical_bytes()
+    );
+    limits.max_canonical_bytes -= 1;
+    let error = encode_formula_evidence(&parsed, &SatEncodingContext::v1().with_limits(limits))
+        .unwrap_err();
+    assert_eq!(error.detail(), RejectionDetail::ResourceExhaustion);
+    assert_eq!(
+        error.location(),
+        &RejectionLocation::new().with_field_path("sat_encoding.canonical_bytes")
+    );
+}
+
 fn parsed_evidence(
     formulas: Vec<Vec<u8>>,
     substitutions: Vec<Vec<u8>>,

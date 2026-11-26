@@ -132,6 +132,11 @@ target binding, assertions, atom manifest, clauses, or canonical bytes before
 SAT checking. These artifacts may be recorded as diagnostic check traces, but
 they are never trusted input fields.
 
+During one encoding call, assertions move through the stable byte-key sort.
+Their Kernel-computed canonical formula bytes remain in the same order and
+are reused for final serialization. Reuse stays inside the encoder; ATP trust,
+tree-order Tseitin emission and resource accounting are unchanged.
+
 ## Equality Reflexivity
 
 Equality atoms receive no automatic unit clauses, even for identical terms.
