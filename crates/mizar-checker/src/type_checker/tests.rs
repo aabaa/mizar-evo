@@ -5961,6 +5961,9 @@ fn type_fact_queries_report_contradictions_without_mutating_facts() {
 
 #[test]
 fn type_fact_point_queries_match_linear_oracle_after_clone_and_insert() {
+    let text = "theorem T:X";
+    let source_start = text.find("theorem").unwrap();
+    let query_range = range(source_id(), text.find('X').unwrap(), text.len());
     let mut facts = TypeFactTable::new();
     for subject in (0..3).rev() {
         for predicate in (0..3).rev() {
@@ -6012,7 +6015,7 @@ fn type_fact_point_queries_match_linear_oracle_after_clone_and_insert() {
         subject: site(3),
         predicate: TypePredicateRef::new("p3"),
         polarity: Polarity::Positive,
-        provenance: FactProvenance::Declared(range(source_id(), 0, 0).into()),
+        provenance: FactProvenance::Declared(range(source_id(), source_start, source_start).into()),
         status: FactStatus::Known,
     });
     for facts in [&original, &facts] {
@@ -6055,7 +6058,7 @@ fn type_fact_point_queries_match_linear_oracle_after_clone_and_insert() {
                                 site(subject),
                                 TypePredicateRef::new(format!("p{predicate}")),
                                 polarity,
-                                range(source_id(), 10, 11),
+                                query_range,
                             );
                             query.context = context.map(LocalTypeContextId::new);
                             let mut visible = facts
@@ -6105,6 +6108,8 @@ fn type_fact_point_queries_match_linear_oracle_after_clone_and_insert() {
 #[test]
 #[ignore = "fixed geometric PERF-D01 measurement; no timing threshold"]
 fn perf_d01_fact_point_queries() {
+    let text = "X";
+    let query_range = range(source_id(), text.find('X').unwrap(), text.len());
     for size in [128, 512, 2048] {
         let mut facts = TypeFactTable::new();
         for index in (0..size).rev() {
@@ -6124,7 +6129,7 @@ fn perf_d01_fact_point_queries() {
                     site(index),
                     TypePredicateRef::new("measured"),
                     Polarity::Positive,
-                    range(source_id(), 0, 1),
+                    query_range,
                 ));
                 assert_eq!(
                     std::hint::black_box(output).status(),

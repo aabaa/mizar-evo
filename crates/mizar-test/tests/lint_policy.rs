@@ -4701,6 +4701,9 @@ fn literal_source_offset_workspace_requires_builtin_test_include_proof() {
                 fn include() {}
                 use mizar_session::Hash;
                 #[derive(Debug)] struct Ordinary;
+                #[test]
+                #[ignore = "opt-in measurement fixture"]
+                fn ignored_profile() { let _ = SourceRange::new(id, 3, 4); }
                 include!("orphan.rs");
             }
         "#,
@@ -4710,6 +4713,9 @@ fn literal_source_offset_workspace_requires_builtin_test_include_proof() {
         !ordinary_local_names.contains_key("crates/demo/src/orphan.rs"),
         "function-local names and an ordinary function do not shadow item include!"
     );
+    let active_test_names = literal_source_offset_counts(&root, true).unwrap();
+    assert_eq!(active_test_names.get("crates/demo/src/lib.rs"), Some(&1));
+    assert_eq!(active_test_names.get("crates/demo/src/orphan.rs"), Some(&1));
 
     let cases = [
         (
@@ -6303,6 +6309,7 @@ fn literal_source_offset_counts(
                     "cfg"
                         | "path"
                         | "test"
+                        | "ignore"
                         | "allow"
                         | "inline"
                         | "track_caller"
