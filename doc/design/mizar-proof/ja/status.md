@@ -708,6 +708,12 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `obligation_identity_with_ensures` は同じ五入力で最初に未変更の `matches_source_with_ensures` を呼び、認証エラーを伝播し、不一致は None とする。一致時は同じ引数で [ensures inhabitation canonical inputs](../../mizar-vc/ja/dependency_slice.md#source-unary-caller-e1-inhabitation-canonical-inputs) を得る。完全な小文字 VC hash を `source-unary-caller-ensures-e1-inhabitation-candidate-anchor-v1:` に続け、通常の五文字列 obligation object に Interface `mizar-proof/source-unary-caller-ensures-e1-inhabitation/obligation` v1.0 を使う。Some(既存 ProofObligationIdentity, whole raw slice) を返し、field・policy 入力・追加 Kernel check はない。
 
+## Checked caller ensures E1 inhabitation evidence
+
+`check_source_unary_caller_ensures_e1_inhabitation(source, typed, symbols, core, request, policy)` は既存 native existential-introduction 検証を現行 policy の下で保持し、元の identity と raw slice 全体を取得する。認証済みの exact witness を元の object predicate に代入する。単一の private processed `object(a)` goal は元の `object(a)` context を保持し、identity・slice・代入が canonical target と provenance を結ぶ。
+
+既存 generic handoff と通常 Kernel `ProofObligation` 検査を default limits で実行し、拒否を含む実際の check と `BuiltinDischarge` origin の変更しない policy decision を返す。processed goal は raw existential を置き換えない。入力、raw Open/unknown/incomplete/cache-miss と legacy 拒否を保持し、selection、whole acceptance/status、receipt/currentness、complete footprint/cache、promotion、publication の権限を与えない。
+
 ## Native caller E1 inhabitation adoption
 
 `obligation_identity_with_ensures` は採用と同じ六入力で最初に未変更の `adopt_original_request_with_ensures` を一度呼び、エラーを伝播し、false なら None を返す。true の場合のみ、同じ五つの source 入力で保持 association の未変更の [ensures inhabitation identity](#arena-local-caller-e1-inhabitation-association) と raw slice 全体を返す。一致する呼出しは毎回現行 policy を検査し、arena 間の canonical 一致は association・採用・再利用の権限を与えない。raw Open/unknown/IncompleteUncacheable/cache-miss と後続権限の境界は変更しない。

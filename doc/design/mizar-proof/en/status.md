@@ -740,6 +740,12 @@ Canonical equality across arenas never authorizes association. This grants no ty
 
 `obligation_identity_with_ensures` takes the same five inputs and first calls unchanged `matches_source_with_ensures`, preserving authentication errors and returning None on mismatch. A match obtains [ensures inhabitation canonical inputs](../../mizar-vc/en/dependency_slice.md#source-unary-caller-e1-inhabitation-canonical-inputs) on identical arguments. The full lowercase VC hash follows `source-unary-caller-ensures-e1-inhabitation-candidate-anchor-v1:`; the normal five-string obligation object uses Interface `mizar-proof/source-unary-caller-ensures-e1-inhabitation/obligation` v1.0. Return Some(existing ProofObligationIdentity, whole raw slice), without fields, policy input or another Kernel check.
 
+## Checked caller ensures E1 inhabitation evidence
+
+`check_source_unary_caller_ensures_e1_inhabitation(source, typed, symbols, core, request, policy)` retains the unchanged native existential-introduction validation under current policy and obtains the original identity and whole raw slice. The exact authenticated witness substitutes into the original object predicate. One private processed `object(a)` goal retains the original `object(a)` context; identity, slice and substitution bind its canonical target and provenance.
+
+The existing generic handoff and normal Kernel `ProofObligation` check run at default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed goal does not replace the raw existential. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole acceptance/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
+
 ## Native caller E1 inhabitation adoption
 
 `obligation_identity_with_ensures` takes adoption's six inputs and first calls unchanged `adopt_original_request_with_ensures` once; errors propagate and false returns None. On true it returns the retained association's unchanged [ensures inhabitation identity](#arena-local-caller-e1-inhabitation-association) and whole raw slice on identical five source inputs. Every matching call checks current policy; canonical equality across arenas grants no association, adoption or reuse authority. Raw Open/unknown/IncompleteUncacheable/cache-miss and later-authority boundaries remain unchanged.
