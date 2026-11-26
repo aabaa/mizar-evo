@@ -757,6 +757,10 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `consume_source_unary_caller_e4_existential(source, typed, symbols, core, request, policy)` は最初に既存の [caller association constructor](#arena-local-caller-e4-association) を一度だけ呼び、policy 検査より先に下位エラーを保持する。`BuiltinKernelEvidence` の有効化と実際の caller Kernel result の checker-schema と policy の完全一致を要求し、不一致は `algorithm.proof.unary_caller_e4_policy_rejected`。association 全体と現在の `policy.policy_fingerprint()` を atomic に返す。過去の成功は権限を与えず、currentness は呼出側が担う。受動的 identity は policy に依存せず、native adoption、status、E1/E2/whole acceptance、publication、cache authority は与えない。
 
+## Checked caller ensures E4 evidence
+
+`check_source_unary_caller_ensures_e4(source, typed, symbols, core, request, policy)` は最初に変更しない native positive E4 と元の identity・raw slice 全体を現在の policy で認証する。保持した existential・target・actual-input witness・object context の完全一致だけが、identity と slice に結ぶ private `a=a` instance を認可し、向き付き ensures equality の認証は上流で保持する。既存 generic handoff と既定 limits の通常 Kernel `ProofObligation` check を使い、実際の result と変更しない policy decision を `BuiltinDischarge` origin で返す。raw existential、入力 product、legacy refusal、後続 authority の境界を保持し、E1/E2、whole acceptance/status、currentness、完全 footprint/cache、promotion/publication の権限は与えない。
+
 ## Native caller E4 adoption
 
 `NativeUnaryCallerE4Existential` の `from_source_with_ensures` は変更しない ensures consumer を一度呼び、既存 field に association 全体を保持し fingerprint を破棄する。`adopt_original_request_with_ensures` は最初に変更しない `matches_source_with_ensures` を呼び、上流エラーを保持する。request/descriptor 全体または Core pointer の不一致は、現行 Builtin 有効性と保持する実際の checker-schema の完全一致検査より先に false を返す。policy 拒否は変更しない。各 adoption は identity 前提・schema 保存・Kernel 再検査なしで渡された現行 policy を確認する。legacy adoption/identity は引き続き caller ensures を拒否し、後段の権限は与えない。
