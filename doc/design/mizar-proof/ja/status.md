@@ -633,6 +633,12 @@ arena 間の canonical 一致は association を認可しない。この passive
 
 `consume_source_unary_caller_ensures_e1_single_valuedness` は同じ六入力で最初に `SourceUnaryCallerE1SingleValuednessAssociation::from_source_with_ensures_and_schema` を一度呼び、上流エラーを保持する。同じ Builtin／実際の checker-schema 完全一致規則と上記拒否を適用し、identity を前提とせず clause-bearing association 全体と現在の fingerprint を返す。従来の consumer、identity、従来の native adoption は引き続き caller ensures を拒否し、schema storage や後段の権限は与えない。
 
+## Checked caller ensures E1 single-valuedness evidence
+
+`check_source_unary_caller_ensures_e1_single_valuedness(source, typed, symbols, core, request, policy)` は現行 policy 下で認証済み ensures uniqueness association を消費し、元の identity と raw slice 全体を取得する。既存 Kernel caller postcondition check が、正確な本体・flow・slot と元の入力 guard に対して二つの `returns(a,r_i) => r_i=a` を個別に検査する。一つの非公開 processed VC が元の context と別個の result binder を保持し、goal は `(r1=a and r2=a) => r1=r2`。元の identity と slice fingerprint を canonical target と provenance に束縛する。
+
+汎用 evidence handoff と通常の Kernel `ProofObligation` check が既定 limit で対称律・推移律を検査する。拒否を含む実際の check と、`BuiltinDischarge` origin に対する未変更の policy decision を返す。processed implication は元の量化された returns 命題・raw state・legacy 境界を保持し、他 role、selection/status、receipt/currentness、cache、promotion、publication の権限を与えない。
+
 ## Native caller E1 single-valuedness adoption
 
 `from_source_with_ensures` は同じ六入力で変更しない [ensures single-valuedness consumer](#caller-e1-single-valuedness-current-policy-consumption) を一度呼び、fingerprint だけを破棄して association 全体を既存 field に保持する。`adopt_original_request_with_ensures` は最初に変更しない `matches_source_with_ensures` を呼び、認証エラーを保持し、whole request/tuple/Core ポインタ不一致なら拒否 policy でも false を返す。一致時は渡された現行 policy で同じ ensures consumer を新たに一度呼び、エラーを保持して元の single-valuedness sub-obligation だけを採用する。schema storage や identity 前提は追加せず、currentness は呼出側が担う。従来の構築・adoption・identity はこの holder の identity を含め caller ensures を拒否し、後段の権限は与えない。

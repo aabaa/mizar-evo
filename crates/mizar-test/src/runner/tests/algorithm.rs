@@ -6,6 +6,7 @@ use mizar_vc::generator::check_source_unary_child_call_caller_e1_single_valuedne
 use mizar_proof::status::consume_source_unary_caller_e1_typing as consume_typing;
 use mizar_proof::status::consume_source_unary_caller_ensures_e1_typing as consume_ensures_typing;
 use mizar_proof::status::check_source_unary_caller_ensures_e1_typing as check_ensures_typing;
+use mizar_proof::status::check_source_unary_caller_ensures_e1_single_valuedness as check_ensures_single;
 use mizar_proof::status::consume_source_unary_caller_e1_single_valuedness as consume_single;
 use mizar_proof::status::consume_source_unary_caller_ensures_e1_single_valuedness as consume_ensures_single;
 use mizar_proof::status::consume_source_unary_caller_e2 as consume_e2;
@@ -27,6 +28,223 @@ use mizar_vc::dependency_slice::{
     source_unary_caller_e1_single_valuedness_canonical_inputs as canonical_caller_single,
     source_unary_caller_e2_canonical_inputs as canonical_caller_e2,
 };
+
+#[test]
+fn unary_caller_ensures_single_valuedness_evidence_checks_genuine_source() {
+    use mizar_checker::type_checker::check_source_unary_child_call;
+    use mizar_kernel::checker::{KernelCheckStatus, KernelEvidenceCheckKind};
+    use mizar_proof::{policy::{CandidatePolicyClass, VerifierPolicy}, status::{
+        SourceUnaryCallerE1SingleValuednessAssociation,
+        check_source_unary_caller_ensures_e1_single_valuedness,
+    }};
+    let text = "definition let a be object; algorithm child(a) -> object do return a; end; end; definition let b be object; algorithm caller(b) -> object ensures result = b do return child(b); end; end;";
+    let (source, nodes, collected, _) =
+        source_registration_formula_inputs(text, "unary-child", "single_valuedness_evidence", 0);
+    let typed = super::super::source_registration_receiver(&source, nodes).unwrap();
+    let symbols = collected.env();
+    let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
+        &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
+    ).unwrap();
+    let policy = VerifierPolicy::default();
+    let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
+    let raw = canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap();
+    let (association, fingerprint) = consume_ensures_single(&source, &typed, symbols, &core, &request, &policy).unwrap();
+    let descriptor = association.descriptor().clone();
+    let identity = association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &request).unwrap();
+    let evidence = check_source_unary_caller_ensures_e1_single_valuedness(&source, &typed, symbols, &core, &request, &policy).unwrap();
+    assert_eq!(evidence.0.status(), KernelCheckStatus::Accepted);
+    assert_eq!(evidence.0.evidence_check_kind(), Some(KernelEvidenceCheckKind::ProofObligation));
+    assert!(!evidence.0.policy_taint());
+    assert!(evidence.0.used_axioms().is_empty());
+    assert!(evidence.0.checked_imports().is_empty());
+    assert!(evidence.0.rejections().is_empty());
+    assert_eq!(evidence.1.class, CandidatePolicyClass::DischargedBuiltin);
+    assert_eq!(check_source_unary_caller_ensures_e1_single_valuedness(&source, &typed, symbols, &core, &request, &policy).unwrap(), evidence);
+    assert_eq!(canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap(), raw);
+    assert_eq!(association.descriptor(), &descriptor);
+    assert_eq!(association.obligation_identity_with_ensures(&source, &typed, symbols, &core, &request).unwrap(), identity);
+    assert_eq!(SourceUnaryCallerE1SingleValuednessAssociation::from_source_with_ensures(&source, &typed, symbols, &core, &request).unwrap().descriptor(), &descriptor);
+    assert_eq!(fingerprint, policy.policy_fingerprint());
+    // Independent oracle: each source return reduces separately; equality composes them.
+    // Build the processed proposition literally, using Formula's canonical encoder.
+    {
+        use mizar_core::{control_flow::ObligationHandoffId, core_ir::{CoreNodeRef, CoreSourceRef,
+            CoreTermKind, CoreVarId, GeneratedFrom, GeneratedOriginKind,
+            LocalProofOrProgramPath, NormalizedSemanticOrigin, ObligationSeedStatus}};
+        use mizar_kernel::{certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+            checker::*, clause::{Atom, SymbolKey, SymbolKind, Term, VariableId},
+            formula_evidence::{Formula, FormulaEvidenceParseContext, parse_formula_evidence},
+            rejection::TargetVcFingerprint};
+        use mizar_session::SessionIdAllocator;
+        use mizar_vc::{kernel_evidence_handoff::*, vc_ir::*};
+        let (original, slice) = identity.clone().unwrap();
+        let caller = core.algorithms().get(request.caller).unwrap();
+        let flow = mizar_core::control_flow::build_control_flow_ir(&core).flow_map[&request.caller];
+        let guard = caller.params[0].ty_guard.unwrap();
+        let maximum = core.algorithms().iter().flat_map(|(_, a)| a.params.iter().chain(a.result.iter()))
+            .map(|b| b.var.index()).chain(core.terms().iter().filter_map(|(_, t)| {
+                if let CoreTermKind::Var(v) = t.kind { Some(v.index()) } else { None }
+            })).max().unwrap();
+        let input = VcProgramValue { var: caller.params[0].var, definition: None };
+        let result = VcProgramValue { var: CoreVarId::new(maximum + 1), definition: None };
+        let other = VcProgramValue { var: CoreVarId::new(maximum + 2), definition: None };
+        assert_ne!(input.var, result.var);
+        assert_ne!(input.var, other.var);
+        assert_ne!(result.var, other.var);
+        let callee_flow = mizar_core::control_flow::build_control_flow_ir(&core).flow_map[&request.callee];
+        for returned in [result, other] {
+            let target = (request.caller, flow, caller.statements[0], (input.var, None), (returned.var, None));
+            let conclusion = [(returned.var, None), (input.var, None)];
+            assert_eq!(check_unary_caller_return_postcondition_schema(&core, &request, callee_flow,
+                target, returned.var, conclusion, &[guard]), Some(1));
+            assert_eq!(check_unary_caller_return_postcondition_schema(&core, &request, callee_flow,
+                target, returned.var, [conclusion[1], conclusion[0]], &[guard]), None);
+            assert_eq!(check_unary_caller_return_postcondition_schema(&core, &request, callee_flow,
+                target, input.var, conclusion, &[guard]), None);
+            assert_eq!(check_unary_caller_return_postcondition_schema(&core, &request, callee_flow,
+                target, returned.var, conclusion, &[]), None);
+        }
+        let context = LocalContext::try_new(vec![
+            ContextEntry { id: ContextEntryId::new(0), sort_key: "unary-caller-e2-guard-0000".into(),
+                kind: ContextEntryKind::CheckerFact, formula: Some(VcFormulaRef::Core(guard)), provenance: vec![] },
+            ContextEntry { id: ContextEntryId::new(1), sort_key: "unary-caller-e2-result-0001".into(),
+                kind: ContextEntryKind::BinderDeclaration { var: result.var, role: "result".into() }, formula: None, provenance: vec![] },
+            ContextEntry { id: ContextEntryId::new(2), sort_key: "unary-child-result-0002".into(),
+                kind: ContextEntryKind::BinderDeclaration { var: other.var, role: "result".into() }, formula: None, provenance: vec![] },
+        ], vec![]).unwrap();
+        assert_eq!(descriptor.0, context);
+        let reference = |id| VcFormulaRef::Generated(VcGeneratedFormulaId::new(id));
+        let generated_formulas = [
+            VcGeneratedFormulaShape::ProgramEquals { left: result, right: input },
+            VcGeneratedFormulaShape::ProgramEquals { left: other, right: input },
+            VcGeneratedFormulaShape::And(vec![reference(0), reference(1)]),
+            VcGeneratedFormulaShape::ProgramEquals { left: result, right: other },
+            VcGeneratedFormulaShape::Implies { premise: reference(2), conclusion: reference(3) },
+        ].into_iter().enumerate().map(|(index, shape)| VcGeneratedFormula {
+            id: VcGeneratedFormulaId::new(index), kind: VcGeneratedFormulaKind::SplitGoal,
+            shape, provenance: vec![],
+        }).collect();
+        let provenance = format!("source-unary-caller-ensures-e1-single-valuedness-evidence-v1;original={original:?};slice={:?}", slice.fingerprint());
+        let row = VcProvenance { phase: VcProvenancePhase::Generator, key: provenance.clone().into(), core: None };
+        let vc = VcId::new(0);
+        let handoff_id = ObligationHandoffId::new(0);
+        let snapshot = mizar_session::BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}", mizar_session::lower_hex(original.obligation_fingerprint().as_bytes()))).unwrap();
+        let parts = VcSetParts {
+            schema_version: VcSchemaVersion::new("vc-v1"), snapshot,
+            source: mizar_session::InMemorySessionIdAllocator::new().next_source_id(snapshot).unwrap(),
+            module: VcModuleRef::new(format!("package={}:{};module={}:{}",
+                core.module_id().package().as_str().len(), core.module_id().package().as_str(),
+                core.module_id().path().as_str().len(), core.module_id().path().as_str())),
+            generated_formulas,
+            vcs: vec![VcIr {
+                id: vc, kind: VcKind::AlgorithmE1SingleValuedness,
+                source: VcSourceRef { primary: CoreSourceRef::generated(GeneratedFrom {
+                    owner: CoreNodeRef::Algorithm(request.caller), kind: GeneratedOriginKind::TypePredicate,
+                    key: original.obligation_anchor().as_str().into(),
+                    reason: "checked-unary-caller-return-single-valuedness".into(),
+                }), related: vec![] },
+                seed: SeedVcRef { handoff: handoff_id },
+                anchor: ObligationAnchor {
+                    owner: AnchorOwner::Algorithm(request.caller), kind: VcKind::AlgorithmE1SingleValuedness,
+                    local_path: LocalProofOrProgramPath::new(original.obligation_anchor().as_str()), label: None,
+                    semantic_origin: NormalizedSemanticOrigin::new("checked-unary-caller-return-single-valuedness"),
+                    source_range: None, provenance: vec![row.clone()],
+                    source_shape_hash: HashMarker::Unavailable { reason: AnchorUnavailableReason::new("private processed source shape") },
+                    canonical_goal_hash: HashMarker::Unavailable { reason: AnchorUnavailableReason::new("private processed goal") },
+                    canonical_context_hash: HashMarker::Available(original.local_context_fingerprint()),
+                    generation_schema_version: GenerationSchemaVersion::new("unary-caller-ensures-e1-single-valuedness-evidence-v1"),
+                    completeness: AnchorCompleteness::Incomplete { missing: vec![AnchorIngredient::SourceShapeHash, AnchorIngredient::CanonicalGoalHash] },
+                },
+                local_context: context, premises: vec![], goal: reference(4), proof_hint: None,
+                status: VcStatus::Open, provenance: vec![row],
+            }],
+            seed_accounting: vec![SeedAccounting { handoff: handoff_id,
+                origin: SeedOriginRef::FlowDerived { flow, algorithm: request.caller },
+                seed_status: ObligationSeedStatus::Active, mapping: SeedVcMapping::One { vc } }],
+        };
+        let atom = |kind: SymbolKind, symbol: u32, variables: &[u32]| {
+            let formula = Formula::Atom(Atom::new(SymbolKey::new(kind, symbol),
+                variables.iter().map(|id| Term::Variable(VariableId(*id))).collect()));
+            let mut wire = vec![1, if kind == SymbolKind::Equality { 3 } else { 4 }];
+            wire.extend(symbol.to_be_bytes());
+            wire.extend((variables.len() as u32).to_be_bytes());
+            wire.extend((variables.len() as u32).to_be_bytes());
+            for id in variables { wire.push(1); wire.extend(id.to_be_bytes()); }
+            (formula, wire)
+        };
+        let symbols = [KernelManifestEntry { entry_id: 0, payload: vec![3, 0, 0, 0, 0] },
+            KernelManifestEntry { entry_id: 1, payload: vec![4, 0, 0, 0, 1] }];
+        // Fixed independent schema-2 symmetry and schema-3 transitivity wire literals.
+        let instances = ["00000001020000000001000000020100000000",
+            "000000020300000000010000000101000000000100000002"].map(|literal| {
+                literal.as_bytes().as_chunks::<2>().0.iter()
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect::<Vec<_>>()
+            });
+        for profile in ["genuine", "wrong first equality", "wrong second equality", "missing symmetry", "missing transitivity", "wrong result", "wrong context", "wrong target"] {
+            let processed = VcSet::try_new(parts.clone()).unwrap();
+            let guard_atom = atom(SymbolKind::BuiltinRelation, 1, &[0]);
+            let first = atom(SymbolKind::Equality, 0, &[if profile == "wrong first equality" { 3 } else { 1 }, 0]);
+            let second = atom(SymbolKind::Equality, 0, &[if profile == "wrong second equality" { 3 } else { 2 }, 0]);
+            let conclusion = atom(SymbolKind::Equality, 0, &[1, if profile == "wrong result" { 3 } else { 2 }]);
+            let mut goal_wire = vec![4, 0, 0, 0, 2, 2, 3, 0, 0, 0, 2];
+            goal_wire.extend(&first.1);
+            goal_wire.extend(&second.1);
+            goal_wire.extend(&conclusion.1);
+            let goal_formula = Formula::Or(vec![Formula::Not(Box::new(Formula::And(vec![first.0, second.0]))), conclusion.0]);
+            let formulas = [(VcFormulaRef::Core(guard), guard_atom), (reference(4), (goal_formula, goal_wire))]
+                .into_iter().map(|(formula_ref, (formula, formula_bytes))| KernelFormulaPayload {
+                    formula_ref, projection: KernelFormulaProjection {
+                        formula_fingerprint: KernelEvidenceFingerprint { algorithm_id: 2, digest: formula.canonical_hash_input().unwrap() },
+                        formula_bytes, provenance_payload: provenance.as_bytes().to_vec(),
+                    },
+                }).collect::<Vec<_>>();
+            let variables = (0u32..if matches!(profile, "wrong first equality" | "wrong second equality" | "wrong result") { 4 } else { 3 })
+                .map(|id| KernelManifestEntry { entry_id: id, payload: id.to_be_bytes().to_vec() }).collect::<Vec<_>>();
+            let handoff = build_kernel_evidence_handoff(KernelEvidenceHandoffInput {
+                vc_set: &processed, vc, goal_polarity: KernelGoalPolarity::AssertFalseForRefutation,
+                kernel_profile: KernelEvidenceProfile::v1(1, KernelClauseTautologyPolicy::Reject),
+                symbol_manifest: &symbols, variable_manifest: &variables, formula_payloads: &formulas,
+                imported_formula_payloads: &[], substitutions: &[], formula_context: None, discharge_output: None,
+            }).unwrap();
+            let fp = handoff.canonical_evidence().target_vc();
+            let mut target = TargetVcFingerprint::new(fp.algorithm_id, fp.digest.clone());
+            let mut parse = FormulaEvidenceParseContext::v1(Fingerprint::new(fp.algorithm_id, fp.digest.clone()),
+                KernelProfileRecord::v1(1, ClauseTautologyPolicy::Reject));
+            parse.accepted_schema_versions.insert(2);
+            let names = instances.iter().enumerate()
+                .filter(|(index, _)| !matches!((profile, *index), ("missing symmetry", 0) | ("missing transitivity", 1)))
+                .map(|(_, instance)| instance.clone()).collect::<Vec<_>>();
+            let parsed = parse_formula_evidence(&handoff.encode_local_evidence(Some(&names)).unwrap(), &parse).unwrap();
+            let entries = handoff.context_identity().entries().iter().map(|entry| {
+                let mizar_vc::kernel_evidence_handoff::KernelContextIdentitySource::LocalHypothesis { local_context_id } = entry.source() else { panic!("only input guard") };
+                let VcFormulaRef::Core(id) = entry.producer_formula_ref() else { panic!("Core input guard") };
+                let fp = entry.formula_fingerprint();
+                mizar_kernel::checker::KernelContextIdentityEntry::new(
+                    mizar_kernel::checker::KernelContextIdentitySource::LocalHypothesis { local_context_id },
+                    entry.formula_id(), Fingerprint::new(fp.algorithm_id, fp.digest.clone()), KernelFormulaProducerRef::Core(id))
+            }).collect();
+            let mut context_hash = *handoff.context_identity_hash().as_bytes();
+            if profile == "wrong context" { context_hash[0] ^= 1; }
+            let context = FormulaEvidenceContext::with_context_identity(Some(context_hash.to_vec()),
+                vec![], vec![], Some(mizar_kernel::checker::KernelContextIdentityPayload::new(target.clone(),
+                    handoff.canonical_hash(), mizar_session::Hash::from_bytes(context_hash), entries)), ImportedFactContextLimits::default()).unwrap();
+            if profile == "wrong target" { target.digest[0] ^= 1; }
+            let checked = check_kernel_evidence(KernelEvidenceCheckInput {
+                target_vc_fingerprint: &target, evidence: &parsed,
+                formula_context: Some(&context),
+                check_kind: KernelEvidenceCheckKind::ProofObligation, policy: KernelCheckPolicy::default(),
+                limits: KernelEvidenceCheckLimits::default(),
+            });
+            if profile == "genuine" {
+                assert_eq!(checked, evidence.0);
+            } else {
+                assert_eq!(checked.status(), KernelCheckStatus::Rejected, "{profile}");
+            }
+        }
+    }
+    assert_eq!((source, typed, symbols.clone(), core, request, policy), before);
+}
 
 #[test]
 fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
@@ -650,6 +868,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
 
     let mut baseline = None;
     let mut evidence_target = None;
+    let mut single_evidence_target = None;
     for (source_skip, package, module, formal, actual, child, caller_name, flags, trivia, equivalent) in [
         (0, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", true),
         (1, "unary-child", "caller_ensures", "a", "b", "child", "caller", [false, false], " ", true),
@@ -1095,6 +1314,12 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         assert_eq!(checked_typing.0.status(), mizar_kernel::checker::KernelCheckStatus::Accepted);
         assert_eq!(checked_typing.1.class, mizar_proof::policy::CandidatePolicyClass::DischargedBuiltin);
         assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), checked_typing);
+        let checked_single = check_ensures_single(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+        assert_eq!(checked_single.0.status(), mizar_kernel::checker::KernelCheckStatus::Accepted);
+        assert_eq!(checked_single.1.class, mizar_proof::policy::CandidatePolicyClass::DischargedBuiltin);
+        assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), checked_single);
+        let single_base_target = single_evidence_target.get_or_insert_with(|| checked_single.0.target_vc_fingerprint().clone());
+        assert_eq!(checked_single.0.target_vc_fingerprint() == single_base_target, equivalent);
         let base_target = evidence_target.get_or_insert_with(|| checked_typing.0.target_vc_fingerprint().clone());
         assert_eq!(checked_typing.0.target_vc_fingerprint() == base_target, equivalent);
 
@@ -1243,6 +1468,13 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                         mizar_proof::policy::KernelPolicyInput::from_kernel_result(&evidence.0,
                             mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge)));
                 assert_eq!(evidence.1, expected);
+                let evidence = check_ensures_single(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
+                assert_eq!(evidence.0, checked_single.0);
+                let expected = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
+                    .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
+                        mizar_proof::policy::KernelPolicyInput::from_kernel_result(&evidence.0,
+                            mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge)));
+                assert_eq!(evidence.1, expected);
 
                 let (current_single, current_fingerprint) = consume_ensures_single(
                     &source, &typed, collected.env(), current, &request, &current_policy).unwrap();
@@ -1377,6 +1609,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
             assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
+            assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
+                "algorithm.proof.unary_caller_e1_single_valuedness_policy_rejected");
             assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
             assert_eq!(accept_ensures(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
@@ -1522,6 +1756,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 assert!(retained.matches_source(&source, &typed, collected.env(), &core, &request).unwrap());
             }
             assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), checked_typing);
+            assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, &policy).unwrap(), checked_single);
             assert_eq!(denied, denied_before);
         }
         assert_eq!(generate(&source, &typed, collected.env(), &core, &request).unwrap(), e2);
@@ -1849,6 +2084,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         for current_policy in [&policy, &denied] {
             assert_eq!(consume_ensures_typing(&source, &typed, symbols, &core, &changed, current_policy).err().unwrap(), invalid, "request {mutation}");
             assert_eq!(check_ensures_typing(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
+            assert_eq!(check_ensures_single(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(accept_ensures_e1(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(accept_ensures(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(consume_ensures_single(&source, &typed, symbols, &core, &changed, current_policy).err().unwrap(), invalid, "request {mutation}");
@@ -2071,6 +2307,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     for current_policy in [&policy, &denied] {
         assert_eq!(consume_ensures_typing(&source, &forged, symbols, &core, &request, current_policy).err().unwrap(), forged_error);
         assert_eq!(check_ensures_typing(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
+        assert_eq!(check_ensures_single(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(accept_ensures_e1(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(accept_ensures(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(consume_ensures_single(&source, &forged, symbols, &core, &request, current_policy).err().unwrap(), forged_error);
@@ -2171,6 +2408,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         for current_policy in [&policy, &denied] {
             assert_eq!(consume_ensures_typing(&source, &typed, symbols, &changed, &request, current_policy).err().unwrap(), invalid, "Core {index}");
             assert_eq!(check_ensures_typing(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
+            assert_eq!(check_ensures_single(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(accept_ensures_e1(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(accept_ensures(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(consume_ensures_single(&source, &typed, symbols, &changed, &request, current_policy).err().unwrap(), invalid, "Core {index}");
@@ -2193,6 +2431,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(native.obligation_identity(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(consume_ensures_typing(&source, &forged, symbols, &changed, &wrong_request, current_policy).err().unwrap(), forged_error, "combined {index}");
             assert_eq!(check_ensures_typing(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
+            assert_eq!(check_ensures_single(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(accept_ensures_e1(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(accept_ensures(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(consume_ensures_single(&source, &forged, symbols, &changed, &wrong_request, current_policy).err().unwrap(), forged_error, "combined {index}");
@@ -2237,6 +2476,8 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             let checked = check(&other_source, other_collected.env(), &other_typed).unwrap();
             let (other_core, other_request) = lower(&checked).unwrap();
             assert_eq!(check_ensures_typing(&other_source, &other_typed, other_collected.env(), &other_core, &other_request, &policy).unwrap().0.status(),
+                mizar_kernel::checker::KernelCheckStatus::Accepted);
+            assert_eq!(check_ensures_single(&other_source, &other_typed, other_collected.env(), &other_core, &other_request, &policy).unwrap().0.status(),
                 mizar_kernel::checker::KernelCheckStatus::Accepted);
 
             assert!(generate(&other_source, &other_typed, other_collected.env(), &other_core, &other_request).is_ok());
@@ -2532,6 +2773,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             for current_policy in [&policy, &denied] {
                 assert_eq!(consume_ensures_typing(&source, &typed, symbols, &other_core, &other_request, current_policy).err().unwrap(), invalid);
                 assert_eq!(check_ensures_typing(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
+                assert_eq!(check_ensures_single(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(accept_ensures_e1(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(accept_ensures(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(consume_ensures_single(&source, &typed, symbols, &other_core, &other_request, current_policy).err().unwrap(), invalid);
@@ -2633,6 +2875,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 for current_request in [&request, &wrong_request] {
                     assert_eq!(consume_ensures_typing(s, t, e, &core, current_request, current_policy).err().unwrap(), expected);
                     assert_eq!(check_ensures_typing(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
+                    assert_eq!(check_ensures_single(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(accept_ensures_e1(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(accept_ensures(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(consume_ensures_single(s, t, e, &core, current_request, current_policy).err().unwrap(), expected);
@@ -2894,6 +3137,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             for current_policy in [&policy, &denied] {
                 assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
                 assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(accept_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(consume_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
@@ -2965,6 +3209,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             for current_policy in [&policy, &denied] {
                 assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
                 assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(accept_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(consume_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
@@ -3036,6 +3281,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         for current_policy in [&policy, &denied] {
             assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), current_core, current_request, current_policy).err().unwrap(), error);
             assert_eq!(check_ensures_typing(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
+            assert_eq!(check_ensures_single(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(accept_ensures(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(consume_ensures_single(&source, &typed, collected.env(), current_core, current_request, current_policy).err().unwrap(), error);
@@ -5509,6 +5755,8 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
+        assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
+            "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(accept_ensures(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
@@ -5748,6 +5996,7 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
     for current_policy in [&policy, &policy.clone().with_kernel_evidence_formats([])] {
         assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), upstream);
         assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
+        assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(accept_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(consume_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), upstream);
