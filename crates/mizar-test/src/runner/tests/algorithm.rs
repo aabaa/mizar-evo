@@ -2194,12 +2194,125 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         assert_ne!(ensures_identity.0, identity.0);
         let (schema_association, association_schema) = E2Association::from_source_with_schema(
             &source, &typed, collected.env(), &core, &request).unwrap();
+        let (expected_handoff, expected_wire, expected_checked) = {
+            use mizar_core::{control_flow::ObligationHandoffId, core_ir::{CoreNodeRef, CoreSourceRef,
+                GeneratedFrom, GeneratedOriginKind, LocalProofOrProgramPath, NormalizedSemanticOrigin,
+                ObligationSeedStatus}};
+            use mizar_kernel::{certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+                checker::*, clause::{Atom, SymbolKey, SymbolKind, Term, VariableId},
+                formula_evidence::{Formula, FormulaEvidenceParseContext, parse_formula_evidence},
+                rejection::TargetVcFingerprint};
+            use mizar_session::SessionIdAllocator;
+            use mizar_vc::{kernel_evidence_handoff::*, vc_ir::*};
+            let (original, slice) = &ensures_identity;
+            let flow = mizar_core::control_flow::build_control_flow_ir(&core).flow_map[&request.caller];
+            let provenance = format!("source-unary-caller-ensures-e4-evidence-v1;original={original:?};slice={:?};substitution=result[0]->input[0]", slice.fingerprint());
+            let row = VcProvenance { phase: VcProvenancePhase::Generator, key: provenance.clone().into(), core: None };
+            let vc = VcId::new(0);
+            let handoff_id = ObligationHandoffId::new(0);
+            let snapshot = mizar_session::BuildSnapshotId::from_published_schema_str(&format!(
+                "mizar-session-build-snapshot-v1:{}", lower_hex(original.obligation_fingerprint().as_bytes()))).unwrap();
+            let processed = VcSet::try_new(VcSetParts {
+                schema_version: VcSchemaVersion::new("vc-v1"), snapshot,
+                source: mizar_session::InMemorySessionIdAllocator::new().next_source_id(snapshot).unwrap(),
+                module: VcModuleRef::new(format!("package={}:{};module={}:{}",
+                    core.module_id().package().as_str().len(), core.module_id().package().as_str(),
+                    core.module_id().path().as_str().len(), core.module_id().path().as_str())),
+                generated_formulas: vec![VcGeneratedFormula {
+                    id: VcGeneratedFormulaId::new(0), kind: VcGeneratedFormulaKind::SplitGoal,
+                    shape: Shape::ProgramEquals { left: input, right: input }, provenance: vec![],
+                }],
+                vcs: vec![VcIr {
+                    id: vc, kind: VcKind::AlgorithmE4NormalReturn,
+                    source: VcSourceRef { primary: CoreSourceRef::generated(GeneratedFrom {
+                        owner: CoreNodeRef::Algorithm(request.caller), kind: GeneratedOriginKind::TypePredicate,
+                        key: original.obligation_anchor().as_str().into(),
+                        reason: "checked-unary-caller-existential".into(),
+                    }), related: vec![] },
+                    seed: SeedVcRef { handoff: handoff_id },
+                    anchor: ObligationAnchor {
+                        owner: AnchorOwner::Algorithm(request.caller), kind: VcKind::AlgorithmE4NormalReturn,
+                        local_path: LocalProofOrProgramPath::new(original.obligation_anchor().as_str()), label: None,
+                        semantic_origin: NormalizedSemanticOrigin::new("checked-unary-caller-existential"),
+                        source_range: None, provenance: vec![row.clone()],
+                        source_shape_hash: HashMarker::Unavailable { reason: AnchorUnavailableReason::new("private processed source shape") },
+                        canonical_goal_hash: HashMarker::Unavailable { reason: AnchorUnavailableReason::new("private processed goal") },
+                        canonical_context_hash: HashMarker::Available(original.local_context_fingerprint()),
+                        generation_schema_version: GenerationSchemaVersion::new("unary-caller-ensures-e4-evidence-v1"),
+                        completeness: AnchorCompleteness::Incomplete { missing: vec![AnchorIngredient::SourceShapeHash, AnchorIngredient::CanonicalGoalHash] },
+                    },
+                    local_context: expected_context.clone(), premises: vec![], goal: reference(0), proof_hint: None,
+                    status: VcStatus::Open, provenance: vec![row],
+                }],
+                seed_accounting: vec![SeedAccounting { handoff: handoff_id,
+                    origin: SeedOriginRef::FlowDerived { flow, algorithm: request.caller },
+                    seed_status: ObligationSeedStatus::Active, mapping: SeedVcMapping::One { vc } }],
+            }).unwrap();
+            let formulas = [(VcFormulaRef::Core(guard), SymbolKind::BuiltinRelation, 1u32, vec![0u32]),
+                (reference(0), SymbolKind::Equality, 0, vec![0, 0])]
+                .into_iter().map(|(formula_ref, kind, symbol, variables)| {
+                    let formula = Formula::Atom(Atom::new(SymbolKey::new(kind, symbol),
+                        variables.iter().map(|id| Term::Variable(VariableId(*id))).collect()));
+                    let mut formula_bytes = vec![1, if kind == SymbolKind::Equality { 3 } else { 4 }];
+                    formula_bytes.extend(symbol.to_be_bytes());
+                    formula_bytes.extend((variables.len() as u32).to_be_bytes());
+                    formula_bytes.extend((variables.len() as u32).to_be_bytes());
+                    for id in variables { formula_bytes.push(1); formula_bytes.extend(id.to_be_bytes()); }
+                    KernelFormulaPayload { formula_ref, projection: KernelFormulaProjection {
+                        formula_fingerprint: KernelEvidenceFingerprint { algorithm_id: 2, digest: formula.canonical_hash_input().unwrap() },
+                        formula_bytes, provenance_payload: provenance.as_bytes().to_vec(),
+                    } }
+                }).collect::<Vec<_>>();
+            let symbols = [KernelManifestEntry { entry_id: 0, payload: vec![3, 0, 0, 0, 0] },
+                KernelManifestEntry { entry_id: 1, payload: vec![4, 0, 0, 0, 1] }];
+            let variables = [KernelManifestEntry { entry_id: 0, payload: 0u32.to_be_bytes().to_vec() }];
+            let handoff = build_kernel_evidence_handoff(KernelEvidenceHandoffInput {
+                vc_set: &processed, vc, goal_polarity: KernelGoalPolarity::AssertFalseForRefutation,
+                kernel_profile: KernelEvidenceProfile::v1(1, KernelClauseTautologyPolicy::Reject),
+                symbol_manifest: &symbols, variable_manifest: &variables, formula_payloads: &formulas,
+                imported_formula_payloads: &[], substitutions: &[], formula_context: None, discharge_output: None,
+            }).unwrap();
+            let fp = handoff.canonical_evidence().target_vc();
+            let target = TargetVcFingerprint::new(fp.algorithm_id, fp.digest.clone());
+            let mut parse = FormulaEvidenceParseContext::v1(Fingerprint::new(fp.algorithm_id, fp.digest.clone()),
+                KernelProfileRecord::v1(1, ClauseTautologyPolicy::Reject));
+            parse.accepted_schema_versions.insert(2);
+            // Schema-1 reflexivity instance: ID 1, equality symbol 0, variable 0.
+            let wire = handoff.encode_local_evidence(Some(&[vec![0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0]])).unwrap();
+            let parsed = parse_formula_evidence(&wire, &parse).unwrap();
+            assert_eq!(parsed.schema_version(), 2);
+            let entries = handoff.context_identity().entries().iter().map(|entry| {
+                let mizar_vc::kernel_evidence_handoff::KernelContextIdentitySource::LocalHypothesis { local_context_id } = entry.source() else { panic!("only input guard") };
+                let VcFormulaRef::Core(id) = entry.producer_formula_ref() else { panic!("Core input guard") };
+                let fp = entry.formula_fingerprint();
+                mizar_kernel::checker::KernelContextIdentityEntry::new(
+                    mizar_kernel::checker::KernelContextIdentitySource::LocalHypothesis { local_context_id },
+                    entry.formula_id(), Fingerprint::new(fp.algorithm_id, fp.digest.clone()), KernelFormulaProducerRef::Core(id))
+            }).collect();
+            let context = FormulaEvidenceContext::with_context_identity(Some(handoff.context_identity_hash().as_bytes().to_vec()),
+                vec![], vec![], Some(mizar_kernel::checker::KernelContextIdentityPayload::new(target.clone(),
+                    handoff.canonical_hash(), handoff.context_identity_hash(), entries)), ImportedFactContextLimits::default()).unwrap();
+            let checked = check_kernel_evidence(KernelEvidenceCheckInput {
+                target_vc_fingerprint: &target, evidence: &parsed, formula_context: Some(&context),
+                check_kind: KernelEvidenceCheckKind::ProofObligation, policy: KernelCheckPolicy::default(),
+                limits: KernelEvidenceCheckLimits::default(),
+            });
+            assert_eq!(checked.status(), KernelCheckStatus::Accepted);
+            assert_ne!(target.digest.as_slice(), original.vc_fingerprint().as_bytes());
+            (handoff, wire, checked)
+        };
+        let expected_components = expected_handoff.local_evidence_component_hashes().unwrap();
+        let expected_accepted = mizar_proof::policy::KernelPolicyInput::from_kernel_result(&expected_checked,
+            mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge).accepted_evidence_hash().unwrap();
         let policy = Policy::default();
         let checked_e4 = check_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         let produced_e4 = produce_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         let handoff_e4 = produce_ensures_e4_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         assert_eq!((&handoff_e4.0, &handoff_e4.1, &handoff_e4.2, &handoff_e4.3),
             (&produced_e4.0, &produced_e4.1, &produced_e4.2, &produced_e4.3));
+        assert_eq!(handoff_e4.4, expected_handoff);
+        assert_eq!(handoff_e4.2, expected_wire);
+        assert_eq!(handoff_e4.0, expected_checked);
         assert!(handoff_e4.4.context_identity_is_consistent());
         let handoff_target = handoff_e4.4.canonical_evidence().target_vc();
         assert_eq!(handoff_e4.0.target_vc_fingerprint(), &mizar_kernel::rejection::TargetVcFingerprint::new(
@@ -2434,21 +2547,34 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 let handoff = produce_ensures_e4_handoff(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
                 assert_eq!((&handoff.0, &handoff.1, &handoff.2, &handoff.3),
                     (&produced.0, &produced.1, &produced.2, &produced.3));
-                assert_eq!(handoff.4, handoff_e4.4);
                 assert_eq!(produce_ensures_e4_handoff(&source, &typed, collected.env(), current, &request, &current_policy).unwrap(), handoff);
                 let trusted = produce_ensures_e4_trusted(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
                 assert_eq!((&produced.0, &produced.1), (&evidence.0, &evidence.1));
                 assert_eq!(produced.2, produced_e4.2);
                 let legacy = produce_ensures_e4_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy).unwrap();
                 assert_eq!((&produced.0, &produced.1, &produced.2), (&legacy.0, &legacy.1, &legacy.2));
-                let mut expected_metadata = produced_e4.3.clone().unwrap();
-                expected_metadata.verifier_policy_fingerprint = mizar_artifact::registration_summary::ArtifactHashRef {
+                let hash = |family: &str, major, digest| mizar_artifact::registration_summary::ArtifactHashRef {
                     class: mizar_artifact::registration_summary::ArtifactHashClass::Interface,
-                    schema_family: "mizar-proof/verifier-policy".into(),
-                    schema_version: mizar_artifact::store::SchemaVersion::new(current_policy.schema_version(), 0),
-                    digest: current_policy.policy_fingerprint().hash(),
+                    schema_family: family.into(), schema_version: SchemaVersion::new(major, 0), digest,
                 };
-                expected_metadata.checker_schema_version = mizar_artifact::store::SchemaVersion::new(current_policy.checker_schema_version(), 0);
+                let expected_metadata = mizar_artifact::proof_witness::KernelAcceptanceMetadata {
+                    kernel_profile_fingerprint: hash("mizar-vc/local-evidence-component/profile", 1, expected_components[0]),
+                    verifier_policy_fingerprint: hash("mizar-proof/verifier-policy", current_policy.schema_version(), current_policy.policy_fingerprint().hash()),
+                    checker_schema_version: SchemaVersion::new(current_policy.checker_schema_version(), 0),
+                    evidence_schema_version: SchemaVersion::new(2, 0),
+                    target_binding_hash: hash("mizar-vc/kernel-evidence-handoff-canonical", 1, expected_handoff.canonical_hash()),
+                    formula_evidence_hash: hash("mizar-vc/local-evidence-component/formula", 1, expected_components[1]),
+                    substitution_evidence_hash: hash("mizar-vc/local-evidence-component/substitutions", 1, expected_components[2]),
+                    provenance_hash: hash("mizar-vc/local-evidence-component/provenance", 1, expected_components[3]),
+                    formula_context_hash: None,
+                    accepted_result_hash: hash("mizar-proof/kernel-accepted-evidence", 1, expected_accepted),
+                };
+                let expected_decision = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
+                    .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
+                        mizar_proof::policy::KernelPolicyInput::from_kernel_result(&expected_checked,
+                            mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge)));
+                assert_eq!(handoff, (expected_checked.clone(), expected_decision, expected_wire.clone(),
+                    Some(expected_metadata.clone()), expected_handoff.clone()));
                 assert_eq!(trusted.0.kernel_acceptance(), &expected_metadata);
                 assert_eq!(produced.3, Some(expected_metadata));
                 assert_eq!(trusted.1, produced_e4.2);
