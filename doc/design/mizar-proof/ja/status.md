@@ -665,6 +665,12 @@ arena 間の canonical 一致は association を認可しない。この passive
 `NativeUnaryCallerE2::from_source(source, typed, symbols, core, request, policy)` は変更しない [E2 consumer](#caller-e2-current-policy-consumption) を一度呼び、fingerprint を破棄して association 全体のみを private field に保持する。`adopt_original_request` は最初に変更しない `matches_source` を呼び、認証エラーを保持する。request/tuple 全体または Core の同一性が不一致なら policy 検査前に false を返す。一致時だけ渡された現行 policy で同じ consumer を新たに呼び、エラーを保持し、元の caller E2 postcondition sub-obligation のみを true で採用する。追加の Kernel 検査により schema の保持を避け、currentness は呼出側が担う。whole caller acceptance/status、complete footprints/cache、promotion/publication の権限は与えない。
 `obligation_identity` は最初に同じ6入力で変更しない `adopt_original_request` を一度呼び、エラーを伝播し、false なら None を返す。true の場合、同じ5つの source 入力で保持した association の変更しない passive E2 identity と conservative slice 全体を返す。各呼出しは渡された現行 policy を新たに検査し、identity は追加の権限を与えない。
 
+## Checked caller ensures E2 evidence
+
+`check_source_unary_caller_ensures_e2(source, typed, symbols, core, request, policy)` は最初に未変更の `NativeUnaryCallerE2` を構築し、同一入力と現行 policy で native `obligation_identity` から元の identity と raw slice 全体を取得する。上流の認証エラーは policy 拒否に先行する。既存 Kernel caller postcondition schema checker が正確な本体・flow・slot・result binder・順序付き equality・元の入力 guard に対して `returns(a,r) => r=a` を独立に検査し、実際の schema と現行 policy の一致を要求する。
+
+一つの非公開 processed VC は元の context と別個の result/input 変数を保持する。非公開の returns premise のみを認証済み equality に置換して `(r=a) => (r=a)` とし、元の量化された relation は変更しない。元の identity と slice 全体の fingerprint を canonical target と provenance に束縛する。generic evidence handoff と通常の Kernel `ProofObligation` check は default limits を使い、拒否を含め実際の check と `BuiltinDischarge` origin による未変更の policy decision を返す。入力・以前の生成物・従来の拒否・raw Open/unknown/incomplete/cache-miss 状態は不変。selection、whole-caller/status、receipt/currentness、complete footprint/cache、promotion、publication の権限は与えない。
+
 ## Arena-local caller E1 typing association
 
 `SourceUnaryCallerE1TypingAssociation::from_source_with_schema(source, typed, symbols, core, request)` は変更しない [fresh VC typing schema checker](../../mizar-vc/ja/generator.md#bounded-unary-caller-e1-typing-request) を一度呼び、エラーを保持し、実際の同一呼出しの Kernel schema と `(Self, u16)` を返す。`from_source` は委譲して scalar のみ捨てる。private fields は request 全体、四行の context/formula tuple 全体、同一呼出しの借用 Core を保持し、不変の `request` と `descriptor` getter で既存値を返す。
