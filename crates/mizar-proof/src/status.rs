@@ -4951,6 +4951,145 @@ pub fn check_source_unary_caller_ensures_e4(
     Ok((result, decision))
 }
 
+/// Selects freshly checked caller ensures E1 typing evidence under the current policy.
+/// Selection data leaves the original prerequisite and later authority unchanged.
+pub fn select_source_unary_caller_ensures_e1_typing(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<crate::selection::ProofSelection, String> {
+    use crate::selection::{ProofEvidenceCandidate, ProofEvidenceSet, select_winner};
+    let (result, decision) =
+        check_source_unary_caller_ensures_e1_typing(source, typed, symbols, core, request, policy)?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e1_typing_selection".to_owned();
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e1-typing-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin {
+        ProofEvidenceCandidate::from_trusted_kernel_input(
+            id,
+            &KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge),
+        )
+        .ok_or_else(invalid)?
+    } else {
+        ProofEvidenceCandidate::new(id, decision)
+    };
+    Ok(select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    ))
+}
+
+/// Selects freshly checked caller ensures E1 single-valuedness evidence under the current policy.
+/// Selection data leaves the original prerequisite and later authority unchanged.
+pub fn select_source_unary_caller_ensures_e1_single_valuedness(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<crate::selection::ProofSelection, String> {
+    use crate::selection::{ProofEvidenceCandidate, ProofEvidenceSet, select_winner};
+    let (result, decision) = check_source_unary_caller_ensures_e1_single_valuedness(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let invalid =
+        || "algorithm.proof.invalid_caller_ensures_e1_single_valuedness_selection".to_owned();
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e1-single-valuedness-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin {
+        ProofEvidenceCandidate::from_trusted_kernel_input(
+            id,
+            &KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge),
+        )
+        .ok_or_else(invalid)?
+    } else {
+        ProofEvidenceCandidate::new(id, decision)
+    };
+    Ok(select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    ))
+}
+
+/// Selects freshly checked caller ensures E1 inhabitation evidence under the current policy.
+/// Selection data leaves the original prerequisite and later authority unchanged.
+pub fn select_source_unary_caller_ensures_e1_inhabitation(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<crate::selection::ProofSelection, String> {
+    use crate::selection::{ProofEvidenceCandidate, ProofEvidenceSet, select_winner};
+    let (result, decision) = check_source_unary_caller_ensures_e1_inhabitation(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e1_inhabitation_selection".to_owned();
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e1-inhabitation-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin {
+        ProofEvidenceCandidate::from_trusted_kernel_input(
+            id,
+            &KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge),
+        )
+        .ok_or_else(invalid)?
+    } else {
+        ProofEvidenceCandidate::new(id, decision)
+    };
+    Ok(select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    ))
+}
+
+/// Selects freshly checked caller ensures E2 evidence under the current policy.
+/// Selection data leaves the original prerequisite and later authority unchanged.
+pub fn select_source_unary_caller_ensures_e2(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<crate::selection::ProofSelection, String> {
+    use crate::selection::{ProofEvidenceCandidate, ProofEvidenceSet, select_winner};
+    let (result, decision) =
+        check_source_unary_caller_ensures_e2(source, typed, symbols, core, request, policy)?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e2_selection".to_owned();
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e2-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = if decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin {
+        ProofEvidenceCandidate::from_trusted_kernel_input(
+            id,
+            &KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge),
+        )
+        .ok_or_else(invalid)?
+    } else {
+        ProofEvidenceCandidate::new(id, decision)
+    };
+    Ok(select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    ))
+}
+
 /// Selects freshly checked caller ensures E4 evidence under the current policy.
 /// Selection data leaves the original existential and later authority unchanged.
 pub fn select_source_unary_caller_ensures_e4(
