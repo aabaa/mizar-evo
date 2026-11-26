@@ -66,6 +66,10 @@ pub struct CapturedSnapshot {
     pub(crate) active_snapshot_lease: SnapshotLease,
     native_sources: Option<std::sync::Arc<[(DiskSourceLoader, LoadedSource, SourceInput)]>>,
     source_load_failures: Vec<(SourceInput, SourceLoadError)>,
+    #[expect(
+        clippy::type_complexity,
+        reason = "Keep the capture-local memo table inline without a single-use wrapper."
+    )]
     verified_dependency_summaries: Arc<
         std::sync::Mutex<
             HashMap<
