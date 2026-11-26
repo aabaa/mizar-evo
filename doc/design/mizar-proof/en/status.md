@@ -792,6 +792,7 @@ This passive caller identity grants no currentness, current-policy consumption/n
 ## Checked caller ensures E4 evidence
 
 `check_source_unary_caller_ensures_e4(source, typed, symbols, core, request, policy)` first authenticates the unchanged native positive E4 and its original identity and whole raw slice under current policy. The exact retained existential, target, actual-input witness and object context authorize one private `a=a` instance, bound to that identity and slice; ordered ensures equality remains authenticated upstream. Existing generic handoff and normal Kernel `ProofObligation` checking at default limits return the actual result and unchanged policy decision with `BuiltinDischarge` origin. The raw existential, input products, legacy refusals and later-authority boundaries remain unchanged; no E1/E2, whole acceptance/status, currentness, complete footprint/cache or promotion/publication authority follows.
+`produce_source_unary_caller_ensures_e4_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes; errors and policy behavior remain unchanged. This adds no replay, receipts, payload profile or later authority.
 
 ## Caller ensures E1 and E2 selection
 

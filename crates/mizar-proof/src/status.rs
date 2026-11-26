@@ -4661,6 +4661,22 @@ pub fn check_source_unary_caller_ensures_e4(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, _) = produce_source_unary_caller_ensures_e4_checked_wire(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((result, decision))
+}
+
+/// Produces the actual caller ensures E4 result, decision and exact checked wire.
+/// These same-call bytes grant no replay, currentness or publication authority.
+pub fn produce_source_unary_caller_ensures_e4_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -4948,7 +4964,7 @@ pub fn check_source_unary_caller_ensures_e4(
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision))
+    Ok((result, decision, bytes))
 }
 
 /// Selects freshly checked caller ensures E1 typing evidence under the current policy.
