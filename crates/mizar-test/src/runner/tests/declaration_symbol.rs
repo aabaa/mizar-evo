@@ -2011,7 +2011,7 @@ mod perf_a03 {
         let results = runner::shared::run_admitted_cases(cases, &mut diagnostics,
             |case, ordinal| (case.id.clone(), ordinal),
             |_, (_, ordinal)| (*ordinal != 1).then(|| ValidationDiagnostic::error(
-                format!("{ordinal}"), "test", "E", format!("failure.{ordinal}"), "failure")));
+                format!("{ordinal}"), "test", "E", format!("failure.{ordinal}"), "failure")), 1);
         assert_eq!(results, cases.into_iter().enumerate().map(|(ordinal, case)|
             (case.id.clone(), ordinal)).collect::<Vec<_>>());
         assert_eq!(diagnostics.iter().map(|diagnostic| diagnostic.detail_key.as_str()).collect::<Vec<_>>(),

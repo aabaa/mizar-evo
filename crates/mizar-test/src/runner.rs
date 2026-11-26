@@ -41,7 +41,7 @@ use proof_verification::{
 };
 use shared::{
     FrontendRun, detail_keys_match, frontend_detail_keys, normalized_tests_root,
-    normalized_workspace_root, resolver_symbol_collection, run_admitted_cases, run_frontend,
+    normalized_workspace_root, resolver_symbol_collection, run_frontend,
 };
 use syntax_smoke::{
     parse_syntax_smoke_ledger, read_syntax_smoke_ledger, run_syntax_smoke_case,
