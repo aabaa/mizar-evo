@@ -142,6 +142,12 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                 assert_eq!(actual.0, expected);
                 let draft = &expected.2;
                 let draft_file = draft.source_theorem_file_value()?;
+                assert_eq!(
+                    draft
+                        .source_unary_caller_ensures_e4_file_value()
+                        .unwrap_err(),
+                    "unsupported source unary caller ensures E4 draft FILE profile"
+                );
                 assert_eq!(draft_file, actual.1);
                 let legacy_hash_value = draft.payload_hash_value();
                 let metadata = draft.kernel_acceptance();

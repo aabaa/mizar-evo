@@ -2098,6 +2098,13 @@ fn source_algorithm_state_witness_draft_matches_genuine_checked_wire_and_fields(
                     )
                 };
                 let product = acquire().unwrap();
+                assert_eq!(
+                    product
+                        .2
+                        .source_unary_caller_ensures_e4_file_value()
+                        .unwrap_err(),
+                    "unsupported source unary caller ensures E4 draft FILE profile"
+                );
                 assert_eq!((product.0.clone(), product.1.clone()), (expected, slice));
                 assert_eq!(product.1.status(), &VcStatus::Open);
                 assert_eq!(

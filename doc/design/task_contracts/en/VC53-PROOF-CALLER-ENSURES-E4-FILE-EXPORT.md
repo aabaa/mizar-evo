@@ -1,6 +1,5 @@
 # Task VC53-PROOF-CALLER-ENSURES-E4-FILE-EXPORT: caller FILE export
 Canonical language: English. Japanese companion: [../ja/VC53-PROOF-CALLER-ENSURES-E4-FILE-EXPORT.md](../ja/VC53-PROOF-CALLER-ENSURES-E4-FILE-EXPORT.md).
-Canonical language: English. Japanese companion: [JA](../ja/VC53-PROOF-CALLER-ENSURES-E4-FILE-EXPORT.md).
 
 Status: frozen prerequisite for implementation. Primary owner: mizar-proof witness_store; consumer: existing algorithm tests. Dependency: [E4 witness draft](VC53-PROOF-CALLER-ENSURES-E4-WITNESS-DRAFT.md); ready from genuine native capture and existing Artifact codecs/transport. Gate tier: full; a new public API fails pattern eligibility.
 Owner plan: [Proof](../../mizar-proof/en/00.crate_plan.md).

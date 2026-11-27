@@ -3832,6 +3832,14 @@ fn source_theorem_candidate_witness_file_matches_transport() {
                 (baseline.clone(), file.clone(), expected_ref.clone())
             );
             assert!(actual.0.2.source_theorem_file_value().is_err());
+            assert_eq!(
+                actual
+                    .0
+                    .2
+                    .source_unary_caller_ensures_e4_file_value()
+                    .unwrap_err(),
+                "unsupported source unary caller ensures E4 draft FILE profile"
+            );
             let transport = root.join("unpublished-files");
             let published_path = PublishedArtifactPath::new(&witness_path).unwrap();
             let written =
