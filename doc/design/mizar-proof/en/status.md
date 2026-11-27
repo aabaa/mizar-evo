@@ -671,6 +671,8 @@ Canonical equality across arenas never authorizes association. This passive iden
 
 The generic evidence handoff and normal Kernel `ProofObligation` check validate symmetry/transitivity at default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed implication preserves the original quantified returns proposition, raw states and legacy boundaries; it grants no other-role, selection/status, receipt/currentness, cache, promotion or publication authority.
 
+`produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+
 ## Native caller E1 single-valuedness adoption
 
 `from_source_with_ensures` takes the same six inputs and calls the unchanged [ensures single-valuedness consumer](#caller-e1-single-valuedness-current-policy-consumption) once, discarding only its fingerprint and retaining the whole association in the existing field. `adopt_original_request_with_ensures` first calls unchanged `matches_source_with_ensures`, preserving authentication errors before whole request/tuple/exact Core mismatch returns false, including under denied policy. A match freshly calls that ensures consumer once under supplied current policy, preserving its errors and admitting only the original single-valuedness sub-obligation. No schema storage or identity prerequisite is added; currentness remains caller-owned. Legacy construction/adoption and identity still refuse caller ensures, including identity on this holder; no later authority follows.
@@ -703,6 +705,8 @@ The original guard, fresh binder and ordered definition-free equality retain the
 
 One private processed VC retains the original context and distinct result/input variables. It replaces only the private returns premise with the authenticated equality, giving `(r=a) => (r=a)`; the original quantified relation remains unchanged. Original identity and whole slice fingerprint bind the canonical target and provenance. The generic evidence handoff and normal Kernel `ProofObligation` check use default limits; return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. Inputs, prior products, legacy refusals and raw Open/unknown/incomplete/cache-miss states remain unchanged. No selection, whole-caller/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
 
+`produce_source_unary_caller_ensures_e2_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+
 ## Arena-local caller E1 typing association
 
 `SourceUnaryCallerE1TypingAssociation::from_source_with_schema(source, typed, symbols, core, request)` calls the unchanged [fresh VC typing schema checker](../../mizar-vc/en/generator.md#bounded-unary-caller-e1-typing-request) once, preserving errors, and returns `(Self, u16)` with its actual same-call Kernel schema. `from_source` delegates and discards only the scalar. Private fields retain the whole request, exact four-row context/formula tuple and same-call borrowed Core; immutable `request` and `descriptor` getters expose the existing values.
@@ -725,6 +729,8 @@ Canonical equality across arenas never authorizes association. This passive iden
 `check_source_unary_caller_ensures_e1_typing(source, typed, symbols, core, request, policy)` consumes the unchanged authenticated ensures typing association under current policy and obtains its original identity and whole raw slice. The existing Kernel caller postcondition check independently validates `returns(a,r) => r=a` from the exact bodies, flow, slots and original `object(a)` guard. One private processed VC retains that context and distinct result binder; its goal is `r=a => object(r)`. The original identity and slice fingerprint bind its canonical target and provenance.
 
 The generic evidence handoff and normal Kernel `ProofObligation` check validate equality/predicate congruence with default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed implication does not replace the original universally quantified returns proposition. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole-E1/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
+
+`produce_source_unary_caller_ensures_e1_typing_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
 
 ## Native caller E1 typing adoption
 
@@ -751,6 +757,8 @@ Canonical equality across arenas never authorizes association. This grants no ty
 `check_source_unary_caller_ensures_e1_inhabitation(source, typed, symbols, core, request, policy)` retains the unchanged native existential-introduction validation under current policy and obtains the original identity and whole raw slice. The exact authenticated witness substitutes into the original object predicate. One private processed `object(a)` goal retains the original `object(a)` context; identity, slice and substitution bind its canonical target and provenance.
 
 The existing generic handoff and normal Kernel `ProofObligation` check run at default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed goal does not replace the raw existential. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole acceptance/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
+
+`produce_source_unary_caller_ensures_e1_inhabitation_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
 
 ## Native caller E1 inhabitation adoption
 

@@ -1884,6 +1884,23 @@ pub fn check_source_unary_caller_ensures_e1_single_valuedness(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, _) =
+        produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire(
+            source, typed, symbols, core, request, policy,
+        )?;
+    Ok((result, decision))
+}
+
+/// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
+/// Exact bytes grant no additional authority.
+pub fn produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -2199,7 +2216,7 @@ pub fn check_source_unary_caller_ensures_e1_single_valuedness(
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision))
+    Ok((result, decision, bytes))
 }
 
 /// Consumes a freshly checked caller E1 single-valuedness association under the current policy.
@@ -2607,6 +2624,22 @@ pub fn check_source_unary_caller_ensures_e2(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, _) = produce_source_unary_caller_ensures_e2_checked_wire(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((result, decision))
+}
+
+/// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
+/// Exact bytes grant no additional authority.
+pub fn produce_source_unary_caller_ensures_e2_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -2879,7 +2912,7 @@ pub fn check_source_unary_caller_ensures_e2(
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision))
+    Ok((result, decision, bytes))
 }
 
 /// Arena-local association of a complete freshly checked caller E1 typing request.
@@ -3184,6 +3217,22 @@ pub fn check_source_unary_caller_ensures_e1_typing(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, _) = produce_source_unary_caller_ensures_e1_typing_checked_wire(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((result, decision))
+}
+
+/// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
+/// Exact bytes grant no additional authority.
+pub fn produce_source_unary_caller_ensures_e1_typing_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -3477,7 +3526,7 @@ pub fn check_source_unary_caller_ensures_e1_typing(
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision))
+    Ok((result, decision, bytes))
 }
 
 /// Consumes a freshly checked caller E1 typing association under the current policy.
@@ -4026,6 +4075,22 @@ pub fn check_source_unary_caller_ensures_e1_inhabitation(
     request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
     policy: &VerifierPolicy,
 ) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, _) = produce_source_unary_caller_ensures_e1_inhabitation_checked_wire(
+        source, typed, symbols, core, request, policy,
+    )?;
+    Ok((result, decision))
+}
+
+/// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
+/// Exact bytes grant no additional authority.
+pub fn produce_source_unary_caller_ensures_e1_inhabitation_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision, Vec<u8>), String> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -4294,7 +4359,7 @@ pub fn check_source_unary_caller_ensures_e1_inhabitation(
         KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
     let decision = ProofPolicyEvaluator::new(policy.clone())
         .evaluate_candidate(&PolicyCandidate::KernelResult(input));
-    Ok((result, decision))
+    Ok((result, decision, bytes))
 }
 
 /// Conjoins the three original caller ensures E1 prerequisites under current policy.
