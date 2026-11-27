@@ -274,6 +274,8 @@ The borrowed original tuples carry no live session/editor/publication authority;
 `BuildSession::check_current_source_unary_caller_ensures(snapshots, source, policy)` selects a unique protected native source and requires complete registered/retained snapshot, request-input and selected SourceVersion association plus registry request currentness. Cancelled/superseded sessions refuse. It parses retained bytes without reload using an imports-free local lexical profile, authenticates the original resolved/typed unary pair, lowers through Core, and calls the unchanged [Proof conjunction](../../mizar-proof/en/status.md#bounded-caller-ensures-conjunction) on the same-call products and supplied policy.
 The complete guard repeats before returning the pipeline's boolean or error; current lower errors remain unchanged. This adds no stored receipt, generic status, cache, symbol, promotion or publication authority. Driver lane and editor currentness remain separate.
 
+`BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file(snapshots, source, policy, read, expected)` uses the same complete capture guards and genuine reconstruction, then invokes the unchanged [fresh FILE consumer](../../mizar-proof/en/status.md#caller-ensures-e4-witness-draft) once with the retained snapshot. It returns the existing staged reference or lower error only after the final guard. This associates the point-current request/capture with FILE under the supplied policy; configuration-to-policy binding, retained currentness, cache completion, whole-algorithm promotion, durable authenticated transport association and publication remain deferred.
+
 ## Current-Session Publication Boundary
 
 Before the driver publishes any session output as current, it must check:
