@@ -191,6 +191,11 @@ The [status binding](./status.md#artifact-projection) changes only the matching
 projection's publication fields. Neither route supplies `selected_proof_witness_hash`,
 replaces deterministic-discharge reuse input or establishes cache/currentness authority.
 
+## Caller ensures E4 witness file export
+
+`ProofWitnessDraft::source_unary_caller_ensures_e4_file_value(&self) -> Result<CanonicalJson, String>` returns a separate eight-key FILE1.0 OBJECT: schema_version, schema_family, obligation_id, obligation_fingerprint, payload_schema_family, payload_schema_version, payload_bytes_hex, kernel_acceptance. All except kernel_acceptance are strings; family is `mizar-proof/source-unary-caller-ensures-e4-witness-file`. Preserve original id/Interface `mizar-proof/source-unary-caller-ensures-e4-original-obligation`1.0, entire lowercase hex wire, and full metadata including nullable formula_context_hash through the existing Artifact Builtin reference codec. Propagate codec errors as Strings; do not return its temporary reference/hash.
+Accept only DischargedBuiltin, canonical-required `mizar-proof/source-unary-caller-ensures-e4-checked-wire`2.0, original Interface family/version above, evidence2.0 and absent expected selected hash; otherwise return `unsupported source unary caller ensures E4 draft FILE profile`. No new encoder/check/acquisition/I/O. Whole FILE Artifact1.0 hashing has no exclusions; generic seven-key hash remains separate. Caller export does not authenticate arbitrary public Draft bytes or grant Ref/reader/staging/committed publication, currentness/cache, durable transport association or later authority. Existing theorem export still rejects caller drafts; generic stage remains reference-free.
+
 ## Provenance Metadata
 
 Staged and published records preserve provenance needed for diagnostics and
