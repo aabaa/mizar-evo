@@ -4667,6 +4667,27 @@ pub fn check_source_unary_caller_ensures_e4(
     Ok((result, decision))
 }
 
+/// Associates untrusted wire with freshly checked caller ensures E4 evidence.
+/// Exact bytes grant no retained currentness or later authority.
+pub fn consume_source_unary_caller_ensures_e4_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    wire: &[u8],
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, checked_wire, _, _) =
+        produce_source_unary_caller_ensures_e4_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    if wire != checked_wire.as_slice() {
+        return Err("algorithm.proof.caller_ensures_e4_wire_mismatch".to_owned());
+    }
+    Ok((result, decision))
+}
+
 /// Produces the actual caller ensures E4 result, decision and exact checked wire.
 /// These same-call bytes grant no replay, currentness or publication authority.
 pub fn produce_source_unary_caller_ensures_e4_checked_wire(
