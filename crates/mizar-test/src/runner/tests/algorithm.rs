@@ -75,7 +75,8 @@ use mizar_vc::dependency_slice::{
 fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
     use std::fs;
     use mizar_artifact::{registration_summary::{ArtifactHashClass, ArtifactHashRef},
-        store::{CanonicalJson, SchemaVersion}};
+        store::{CanonicalJson, SchemaVersion, artifact_hash_domain, canonical_json_bytes,
+            PublishedArtifactPath, PublishedArtifactReadOptions, read_published_artifact, write_published_artifact}};
     use mizar_checker::{type_checker::check_source_unary_child_call,
         typed_ast::{TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId, TypedNodeKind}};
     use mizar_frontend::{orchestration::Frontend, parsing::MizarParserSeam,
@@ -257,6 +258,72 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 assert_eq!(produce_ensures_typing_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), checked);
                 assert_eq!(project_ensures_typing(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), legacy);
                 let prior = (actual.clone(), checked.clone(), legacy.clone());
+                let file = actual.2.source_unary_caller_ensures_e1_typing_file_value().unwrap();
+                let wire_hex = checked.2.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+                let expected_metadata = CanonicalJson::object([
+                    ("accepted_result_hash", CanonicalJson::string(metadata.accepted_result_hash.to_artifact_hash_string())),
+                    ("checker_schema_version", CanonicalJson::string(metadata.checker_schema_version.to_string())),
+                    ("evidence_schema_version", CanonicalJson::string(metadata.evidence_schema_version.to_string())),
+                    ("formula_context_hash", metadata.formula_context_hash.as_ref().map_or_else(CanonicalJson::null,
+                        |hash| CanonicalJson::string(hash.to_artifact_hash_string()))),
+                    ("formula_evidence_hash", CanonicalJson::string(metadata.formula_evidence_hash.to_artifact_hash_string())),
+                    ("kernel_profile_fingerprint", CanonicalJson::string(metadata.kernel_profile_fingerprint.to_artifact_hash_string())),
+                    ("provenance_hash", CanonicalJson::string(metadata.provenance_hash.to_artifact_hash_string())),
+                    ("substitution_evidence_hash", CanonicalJson::string(metadata.substitution_evidence_hash.to_artifact_hash_string())),
+                    ("target_binding_hash", CanonicalJson::string(metadata.target_binding_hash.to_artifact_hash_string())),
+                    ("verifier_policy_fingerprint", CanonicalJson::string(metadata.verifier_policy_fingerprint.to_artifact_hash_string())),
+                ]).unwrap();
+                let expected_file = CanonicalJson::object([
+                    ("kernel_acceptance", expected_metadata),
+                    ("obligation_fingerprint", CanonicalJson::string(fingerprint.to_artifact_hash_string())),
+                    ("obligation_id", CanonicalJson::string(original.0.obligation_id())),
+                    ("payload_bytes_hex", CanonicalJson::string(&wire_hex)),
+                    ("payload_schema_family", CanonicalJson::string("mizar-proof/source-unary-caller-ensures-e1-typing-checked-wire")),
+                    ("payload_schema_version", CanonicalJson::string("2.0")),
+                    ("schema_family", CanonicalJson::string("mizar-proof/source-unary-caller-ensures-e1-typing-witness-file")),
+                    ("schema_version", CanonicalJson::string("1.0")),
+                ]).unwrap();
+                assert_eq!(file, expected_file);
+                let context_json = metadata.formula_context_hash.as_ref().map_or_else(|| "null".to_owned(),
+                    |hash| format!("\"{}\"", hash.to_artifact_hash_string()));
+                let expected_bytes = format!(concat!(
+                    "{{\"kernel_acceptance\":{{\"accepted_result_hash\":\"{}\",\"checker_schema_version\":\"{}\",",
+                    "\"evidence_schema_version\":\"{}\",\"formula_context_hash\":{},\"formula_evidence_hash\":\"{}\",",
+                    "\"kernel_profile_fingerprint\":\"{}\",\"provenance_hash\":\"{}\",\"substitution_evidence_hash\":\"{}\",",
+                    "\"target_binding_hash\":\"{}\",\"verifier_policy_fingerprint\":\"{}\"}},",
+                    "\"obligation_fingerprint\":\"{}\",\"obligation_id\":\"{}\",\"payload_bytes_hex\":\"{}\",",
+                    "\"payload_schema_family\":\"mizar-proof/source-unary-caller-ensures-e1-typing-checked-wire\",",
+                    "\"payload_schema_version\":\"2.0\",\"schema_family\":\"mizar-proof/source-unary-caller-ensures-e1-typing-witness-file\",",
+                    "\"schema_version\":\"1.0\"}}\n"),
+                    metadata.accepted_result_hash.to_artifact_hash_string(), metadata.checker_schema_version,
+                    metadata.evidence_schema_version, context_json, metadata.formula_evidence_hash.to_artifact_hash_string(),
+                    metadata.kernel_profile_fingerprint.to_artifact_hash_string(), metadata.provenance_hash.to_artifact_hash_string(),
+                    metadata.substitution_evidence_hash.to_artifact_hash_string(), metadata.target_binding_hash.to_artifact_hash_string(),
+                    metadata.verifier_policy_fingerprint.to_artifact_hash_string(), fingerprint.to_artifact_hash_string(),
+                    original.0.obligation_id(), wire_hex).into_bytes();
+                assert_eq!(canonical_json_bytes(&file), expected_bytes);
+                let transport = root.join("unpublished-caller-files");
+                let published_path = PublishedArtifactPath::new(&witness_path).unwrap();
+                let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e1-typing-witness-file", SchemaVersion::new(1, 0));
+                let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
+                assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
+                assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), expected_bytes);
+                let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
+                    artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
+                }).unwrap();
+                assert_eq!(read, mizar_artifact::store::PublishedArtifactRead {
+                    path: published_path.clone(), value: expected_file, artifact_hash: Some(written.artifact_hash),
+                });
+                assert_eq!(actual.2.source_unary_caller_ensures_e1_typing_file_value().unwrap(), file);
+                assert!(mizar_proof::witness_store::stage(actual.2.clone()).unwrap().artifact_reference_candidate().is_none());
+                let mut detached = file.clone();
+                let CanonicalJson::Object(fields) = &mut detached else { panic!("caller FILE must be an object") };
+                fields.insert("payload_bytes_hex".into(), CanonicalJson::string("00"));
+                assert_ne!(detached, file);
+                assert_eq!(actual.2.source_unary_caller_ensures_e1_typing_file_value().unwrap(), file);
+                let alternate = produce(&source, &typed, symbols, &core, &request, &current_policy, &snapshot,
+                    "proof-witnesses/caller/alternate.json").unwrap();
+                assert_eq!(alternate.2.source_unary_caller_ensures_e1_typing_file_value().unwrap(), file);
                 if index == 0 {
                     // Supplied snapshot and dependency metadata confer no currentness authority.
                     for dependencies_only in [false, true] {
@@ -276,6 +343,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &current_policy, &other, &witness_path).unwrap();
                         assert_eq!((&changed.0, &changed.1, changed.2.payload_bytes(), changed.2.kernel_acceptance(), changed.2.payload_hash_value()),
                             (&actual.0, &actual.1, actual.2.payload_bytes(), actual.2.kernel_acceptance(), actual.2.payload_hash_value()));
+                        assert_eq!(changed.2.source_unary_caller_ensures_e1_typing_file_value().unwrap(), file);
                         let p = changed.2.provenance();
                         assert_ne!(p.build_snapshot_fingerprint(), provenance.build_snapshot_fingerprint());
                         assert_eq!(p.build_snapshot_fingerprint(), other.id.fingerprint());

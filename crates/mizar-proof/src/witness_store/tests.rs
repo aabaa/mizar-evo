@@ -18,7 +18,12 @@ use crate::{
 
 #[test]
 fn stages_kernel_verified_candidate_before_commit() {
-    let staged = stage(kernel_draft()).expect("kernel draft stages");
+    let draft = kernel_draft();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e1_typing_file_value(),
+        Err("unsupported source unary caller ensures E1 typing draft FILE profile".to_owned())
+    );
+    let staged = stage(draft).expect("kernel draft stages");
     let reference = staged
         .artifact_reference_candidate()
         .expect("kernel witness creates unpublished artifact ref");
@@ -473,6 +478,10 @@ fn source_unary_caller_ensures_e4_file_export_isolates_profile_guards() {
     draft.obligation_fingerprint.schema_family =
         "mizar-proof/source-unary-caller-ensures-e4-original-obligation".to_owned();
     draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(2, 0);
+    assert_eq!(
+        draft.source_unary_caller_ensures_e1_typing_file_value(),
+        Err("unsupported source unary caller ensures E1 typing draft FILE profile".to_owned())
+    );
     let before = draft.clone();
     let value = draft
         .source_unary_caller_ensures_e4_file_value()
@@ -535,6 +544,88 @@ fn source_unary_caller_ensures_e4_file_export_isolates_profile_guards() {
     let before = malformed.clone();
     assert_eq!(
         malformed.source_unary_caller_ensures_e4_file_value(),
+        Err("invalid hash field `$.kernel_acceptance.formula_context_hash`: schema family must not be empty".to_owned())
+    );
+    assert_eq!(malformed, before);
+}
+
+#[test]
+fn source_unary_caller_ensures_e1_typing_file_export_isolates_profile_guards() {
+    let mut draft = discharged_builtin_draft();
+    draft.payload_schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+        "mizar-proof/source-unary-caller-ensures-e1-typing-checked-wire",
+        SchemaVersion::new(2, 0),
+        true,
+    )
+    .expect("caller payload schema");
+    draft.obligation_fingerprint.schema_family =
+        "mizar-proof/source-unary-caller-ensures-e1-typing-original-obligation".to_owned();
+    draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(2, 0);
+    let before = draft.clone();
+    let value = draft
+        .source_unary_caller_ensures_e1_typing_file_value()
+        .expect("private fixture matches the export profile");
+    assert_eq!(
+        draft.source_unary_caller_ensures_e1_typing_file_value(),
+        Ok(value)
+    );
+    assert_eq!(draft, before);
+
+    for (field, mutate) in [
+        (
+            "selected class",
+            (|draft: &mut ProofWitnessDraft| {
+                draft.selected_class = ProofWinnerClass::KernelVerified;
+            }) as fn(&mut ProofWitnessDraft),
+        ),
+        ("payload family", |draft| {
+            draft.payload_schema.family = "mizar-proof/foreign-checked-wire".to_owned();
+        }),
+        ("payload version", |draft| {
+            draft.payload_schema.version = SchemaVersion::new(2, 1);
+        }),
+        ("canonical requirement", |draft| {
+            draft.payload_schema.canonical_bytes_required = false;
+        }),
+        ("original hash class", |draft| {
+            draft.obligation_fingerprint.class = ArtifactHashClass::Artifact;
+        }),
+        ("original family", |draft| {
+            draft.obligation_fingerprint.schema_family =
+                "mizar-proof/foreign-original-obligation".to_owned();
+        }),
+        ("original version", |draft| {
+            draft.obligation_fingerprint.schema_version = SchemaVersion::new(1, 1);
+        }),
+        ("evidence version", |draft| {
+            draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(2, 1);
+        }),
+        ("selected witness hash", |draft| {
+            draft.expected_selected_proof_witness_hash = Some(hash(99));
+        }),
+    ] {
+        let mut changed = draft.clone();
+        mutate(&mut changed);
+        let before = changed.clone();
+        assert_eq!(
+            changed.source_unary_caller_ensures_e1_typing_file_value(),
+            Err("unsupported source unary caller ensures E1 typing draft FILE profile".to_owned()),
+            "isolated {field} guard"
+        );
+        assert_eq!(changed, before, "refusal preserves {field} input");
+    }
+
+    let mut malformed = draft;
+    malformed
+        .kernel_acceptance
+        .formula_context_hash
+        .as_mut()
+        .expect("fixture has formula context metadata")
+        .schema_family
+        .clear();
+    let before = malformed.clone();
+    assert_eq!(
+        malformed.source_unary_caller_ensures_e1_typing_file_value(),
         Err("invalid hash field `$.kernel_acceptance.formula_context_hash`: schema family must not be empty".to_owned())
     );
     assert_eq!(malformed, before);
