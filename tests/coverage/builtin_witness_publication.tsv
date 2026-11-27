@@ -1,3 +1,3 @@
 slice	family	predecessor	status	note
 P24-GENERIC-STATE-BUILTIN-PUBLICATION	builtin-witness-publication	PROOF-DISCHARGE-ACCEPTANCE	implemented	full-tier theorem/state FILE publication
-VC53-PROOF-CALLER-ENSURES-E4-COMMITTED-PUBLICATION	builtin-witness-publication	P24-GENERIC-STATE-BUILTIN-PUBLICATION	frozen	caller ensures E4 FILE1.0/Ref3.0 committed reachability only
+VC53-PROOF-CALLER-ENSURES-E4-COMMITTED-PUBLICATION	builtin-witness-publication	P24-GENERIC-STATE-BUILTIN-PUBLICATION	implemented	caller ensures E4 FILE1.0/Ref3.0 committed reachability only

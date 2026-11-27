@@ -1223,7 +1223,7 @@ pub struct CommittedWitnessPublicationProof {
 }
 
 impl CommittedWitnessPublicationProof {
-    /// Validates committed reachability for theorem and algorithm-state FILE witnesses.
+    /// Validates committed reachability for theorem, state and caller ensures E4 FILE witnesses.
     ///
     /// Fresh reads must match the opaque commit and every selected witness file.
     /// `expected_snapshot` is the coordinator's publication expectation, checked
@@ -1321,6 +1321,7 @@ impl CommittedWitnessPublicationProof {
                     family,
                     SOURCE_THEOREM_WITNESS_FILE_SCHEMA_FAMILY
                         | SOURCE_ALGORITHM_STATE_WITNESS_FILE_SCHEMA_FAMILY
+                        | "mizar-proof/source-unary-caller-ensures-e4-witness-file"
                 )
             {
                 return Err("unsupported committed witness FILE profile".to_owned());
@@ -1338,10 +1339,16 @@ impl CommittedWitnessPublicationProof {
                 },
             )
             .map_err(|error| error.to_string())?;
-            if family == SOURCE_ALGORITHM_STATE_WITNESS_FILE_SCHEMA_FAMILY {
-                read_source_algorithm_state_witness_file(&read, witness)?;
-            } else {
-                read_source_theorem_witness_file(&read, witness)?;
+            match family {
+                SOURCE_ALGORITHM_STATE_WITNESS_FILE_SCHEMA_FAMILY => {
+                    read_source_algorithm_state_witness_file(&read, witness)?;
+                }
+                "mizar-proof/source-unary-caller-ensures-e4-witness-file" => {
+                    read_source_unary_caller_ensures_e4_witness_file(&read, witness)?;
+                }
+                _ => {
+                    read_source_theorem_witness_file(&read, witness)?;
+                }
             }
         }
         Ok(Self {
@@ -1690,6 +1697,7 @@ pub fn publish_ref(
             staged.payload_schema.family(),
             SOURCE_THEOREM_WITNESS_FILE_SCHEMA_FAMILY
                 | SOURCE_ALGORITHM_STATE_WITNESS_FILE_SCHEMA_FAMILY
+                | "mizar-proof/source-unary-caller-ensures-e4-witness-file"
         ) && staged.payload_schema.version() == SchemaVersion::new(1, 0)
             && staged
                 .artifact_reference_candidate
@@ -1703,7 +1711,7 @@ pub fn publish_ref(
     {
         return Err(ProofWitnessStoreError::UnsupportedWitnessPublication {
             selected_class: staged.selected_class,
-            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem or state FILE staging",
+            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem, state or caller ensures E4 FILE staging",
         });
     }
     if staged.provenance.build_snapshot_fingerprint() != proof.build_snapshot_fingerprint {

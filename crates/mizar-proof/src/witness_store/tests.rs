@@ -456,7 +456,7 @@ fn discharged_builtin_stages_internal_hash_but_does_not_publish_ref() {
         ),
         Err(ProofWitnessStoreError::UnsupportedWitnessPublication {
             selected_class: ProofWinnerClass::DischargedBuiltin,
-            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem or state FILE staging",
+            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem, state or caller ensures E4 FILE staging",
         })
     );
 }
