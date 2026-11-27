@@ -340,3 +340,8 @@ kernel 呼び出し、cache query、artifact manifest write、placeholder witnes
 `read_source_unary_caller_ensures_e4_witness_file(&PublishedArtifactRead, &ProofWitnessRef) -> Result<Vec<u8>, String>` は caller FILE の構造だけを検証する。OBJECT、path 付き schema version compatibility、正確な family・八キー・型、caller checked-wire2.0、小文字 ASCII の非空偶数 hex の順に確認する。FILE 全体を Artifact1.0・除外無しで再 hash し read.artifact_hash と照合する。
 実 FILE の identity・全 metadata・path・計算 hash から固定 Ref3.0/DischargedBuiltin/FormulaSubstitutionKernelEvidence の未信頼 JSON を構成し、既存 Builtin codec へ渡す。expected hash、Ref 全体、original Interface caller-ensures-E4 family1.0、evidence2.0 を照合し wire 全体だけを返す。下位 error は String のまま。正確な規則は [English](../en/witness_store.md#caller-ensures-e4-witness-file-reader)。
 整合的に再 hash した `00` も構造的に読めるが obligation・evidence・currentness の認証、replay、acceptance、cache、staging、committed publication、durable transport association の権限は無い。既存 theorem/state reader と reference-free generic stage は変更しない。
+
+## Caller ensures E4 witness file staging
+
+`ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file(self, read, expected)` は caller reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire2.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
+未公開の構造的関連付けであり、任意 Draft bytes の認証、acceptance、replay、currentness、cache、publication、後続権限は与えない。既存 theorem/state 専用 publication の caller 拒否を保持する。正確な規則は [English](../en/witness_store.md#caller-ensures-e4-witness-file-staging)。
