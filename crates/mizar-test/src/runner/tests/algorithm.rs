@@ -64,7 +64,8 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
     use mizar_frontend::{orchestration::Frontend, parsing::MizarParserSeam,
         source::{FrontendSourceLoader, source_unit_from_loaded}};
     use mizar_proof::{policy::{KernelEvidenceOrigin, KernelPolicyInput, VerifierPolicy},
-        status::{SourceUnaryCallerE4Association, produce_source_unary_caller_ensures_e4_witness_draft as produce},
+        status::{SourceUnaryCallerE4Association, produce_source_unary_caller_ensures_e4_witness_draft as produce,
+            consume_source_unary_caller_ensures_e4_witness_file as consume},
         witness_store::{ProofWitnessDraft, ProofWitnessPayloadSchema, ProofWitnessProvenance, ProofWitnessStoreError,
             read_source_unary_caller_ensures_e4_witness_file as recover}};
     use mizar_resolve::{declarations::DeclarationShellCollector, env::{NamespacePath, SymbolEnv, SymbolEnvIndexes},
@@ -153,6 +154,12 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                     assert_eq!(produce(&source, &typed, symbols, &core, &request,
                         current_policy, &snapshot, witness_path).unwrap_err(), upstream, "source {index}");
+                    let (_, read, expected) = first_association.as_ref().unwrap();
+                    let mut malformed = read.clone();
+                    malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
+                    malformed.value = CanonicalJson::null();
+                    assert_eq!(consume(&source, &typed, symbols, &core, &request,
+                        current_policy, &snapshot, &malformed, expected).unwrap_err(), upstream, "source {index}");
                 }
             }
         } else {
@@ -190,7 +197,7 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                     "mizar-proof/source-unary-caller-ensures-e4-checked-wire", metadata.evidence_schema_version, true).unwrap();
                 let witness_path = format!("proof-witnesses/caller-{index}/checked.bin");
                 let expected_draft = ProofWitnessDraft::new(original.0.obligation_id(), original.0.obligation_anchor().clone(),
-                    fingerprint.clone(), &expected_projection, trusted.0, schema.clone(), checked.2.clone(),
+                    fingerprint.clone(), &expected_projection, trusted.0.clone(), schema.clone(), checked.2.clone(),
                     &witness_path, provenance.clone()).unwrap();
                 let actual = produce(&source, &typed, symbols, &core, &request, &current_policy, &snapshot, &witness_path).unwrap();
                 assert_eq!(actual, (expected_projection, original.1.clone(), expected_draft));
@@ -313,6 +320,10 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 let prior_products = (actual.clone(), checked.clone(), legacy.clone());
                 assert_eq!(recover(&read, &expected_ref).unwrap(), checked.2);
                 let staged = actual.2.clone().stage_source_unary_caller_ensures_e4_file(&read, &expected_ref).unwrap();
+                assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                    &snapshot, &read, &expected_ref).unwrap(), staged);
+                assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                    &snapshot, &read, &expected_ref).unwrap(), staged);
                 let generic = mizar_proof::witness_store::stage(actual.2.clone()).unwrap();
                 assert_eq!((staged.obligation_id(), staged.obligation_anchor(), staged.obligation_fingerprint(),
                     staged.selected_class(), staged.selected_evidence_hash(), staged.witness_path(), staged.provenance()),
@@ -333,6 +344,8 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                     let associated_read = transport_value(&first_read.path, &file);
                     assert_eq!(recover(&associated_read, &associated_ref).unwrap(), checked.2);
                     assert_eq!(first_draft.clone().stage_source_unary_caller_ensures_e4_file(&associated_read, &associated_ref).unwrap_err(), staging_mismatch);
+                    assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, first_read, first_ref).unwrap_err(), staging_mismatch);
                 }
                 if first_association.is_none() { first_association = Some((actual.2.clone(), read.clone(), expected_ref.clone())); }
                 assert_eq!(recover(&read, &expected_ref).unwrap(), checked.2);
@@ -357,6 +370,8 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 assert_eq!(alternate_staged.witness_path(), alternate_path.as_str());
                 assert_eq!(alternate_staged.artifact_reference_candidate(), Some(&alternate_ref));
                 assert_eq!(alternate_staged.provenance(), alternate.2.provenance());
+                assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                    &snapshot, &alternate_read, &alternate_ref).unwrap(), alternate_staged);
                 assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e4_file(&alternate_read, &alternate_ref).unwrap_err(), staging_mismatch);
                 assert_eq!(mizar_proof::witness_store::stage(actual.2.clone()).unwrap().artifact_reference_candidate(), None);
                 assert_eq!(actual.2, draft_before);
@@ -566,6 +581,10 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         for draft in [&actual.2, &alternate.2] {
                             assert_eq!(draft.clone().stage_source_unary_caller_ensures_e4_file(&received, &expected).unwrap_err(), error);
                         }
+                        if value == CanonicalJson::null() {
+                            assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &received, &expected).unwrap_err(), error);
+                        }
                     }
                     let hash_error = format!("{prefix} read hash mismatch");
                     let foreign_domain = artifact_hash_domain("foreign/file", SchemaVersion::new(1, 0));
@@ -611,6 +630,10 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         assert_ne!(expected, expected_ref);
                         let error = recover(&read, &expected).unwrap_err();
                         assert_eq!(alternate.2.clone().stage_source_unary_caller_ensures_e4_file(&read, &expected).unwrap_err(), error, "expected Ref mutation {mutation}");
+                        if mutation == 5 {
+                            assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &read, &expected).unwrap_err(), error);
+                        }
                     }
                     for name in ["proof-witnesses/foreign.json", "other/checked.json"] {
                         let moved = transport_value(&PublishedArtifactPath::new(name).unwrap(), &file);
@@ -638,6 +661,13 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         if mutation == "wire" {
                             assert_ne!(checked.2, [0]);
                             assert_eq!(recover(&received, &expected).unwrap(), [0]);
+                            let supplied = ProofWitnessDraft::new(original.0.obligation_id(), original.0.obligation_anchor().clone(),
+                                fingerprint.clone(), &actual.0, trusted.0.clone(), schema.clone(), vec![0],
+                                &witness_path, provenance.clone()).unwrap();
+                            let supplied_staged = supplied.stage_source_unary_caller_ensures_e4_file(&received, &expected).unwrap();
+                            assert_eq!(supplied_staged.artifact_reference_candidate(), Some(&expected));
+                            assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
                             assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e4_file(&received, &expected).unwrap_err(), staging_mismatch);
                             assert_eq!(actual.2.payload_bytes(), checked.2);
                         } else {
@@ -671,6 +701,8 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         expected.witness_artifact_hash.digest = received.artifact_hash.unwrap();
                         assert_eq!(recover(&received, &expected).unwrap(), checked.2);
                         assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e4_file(&received, &expected).unwrap_err(), staging_mismatch);
+                        assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                            &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
                     }
                     assert_eq!((&read, &expected_ref), (&reader_before.0, &reader_before.1));
                     for dependencies_only in [false, true] {
@@ -692,6 +724,8 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         let changed_staged = changed.2.clone().stage_source_unary_caller_ensures_e4_file(&read, &expected_ref).unwrap();
                         assert_eq!(changed_staged.provenance(), changed.2.provenance());
                         assert_eq!(changed_staged.artifact_reference_candidate(), Some(&expected_ref));
+                        assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                            &other, &read, &expected_ref).unwrap(), changed_staged);
                         assert_eq!(publish_ref(&changed_staged, &token), Err(ProofWitnessStoreError::StaleBuildSnapshot));
                         let variant_token = CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
                             &commit, &committed_root, &module, other.id.fingerprint()).unwrap();
@@ -710,10 +744,24 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 }
                 assert_eq!((&actual, &checked, &legacy), (&prior_products.0, &prior_products.1, &prior_products.2));
                 assert_eq!((&read, &expected_ref), (&reader_before.0, &reader_before.1));
+                assert_eq!(consume(&source, &typed, symbols, &core, &request, &current_policy,
+                    &snapshot, &read, &expected_ref).unwrap(), staged);
             }
             let denied_error = produce_ensures_e4(&source, &typed, symbols, &core, &request, &denied).unwrap_err();
             for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                 assert_eq!(produce(&source, &typed, symbols, &core, &request, &denied, &snapshot, witness_path).unwrap_err(), denied_error);
+                let (_, read, expected) = first_association.as_ref().unwrap();
+                let mut malformed = read.clone();
+                malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
+                malformed.value = CanonicalJson::null();
+                assert_eq!(consume(&source, &typed, symbols, &core, &request, &denied,
+                    &snapshot, &malformed, expected).unwrap_err(), denied_error);
+                if witness_path == "invalid" {
+                    let path_error = produce(&source, &typed, symbols, &core, &request,
+                        &policy, &snapshot, witness_path).unwrap_err();
+                    assert_eq!(consume(&source, &typed, symbols, &core, &request, &policy,
+                        &snapshot, &malformed, expected).unwrap_err(), path_error);
+                }
             }
             assert_eq!(produce(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
                 ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
@@ -749,6 +797,12 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                         for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                             assert_eq!(produce(&source, current_typed, current_symbols, current_core, current_request,
                                 current_policy, &snapshot, witness_path).unwrap_err(), upstream);
+                            let (_, read, expected) = first_association.as_ref().unwrap();
+                            let mut malformed = read.clone();
+                            malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
+                            malformed.value = CanonicalJson::null();
+                            assert_eq!(consume(&source, current_typed, current_symbols, current_core, current_request,
+                                current_policy, &snapshot, &malformed, expected).unwrap_err(), upstream);
                         }
                     }
                 }
