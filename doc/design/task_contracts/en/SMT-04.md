@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese pointer](../ja/SMT-04.md).
 Status: planned; tier and implementation slice to be frozen before dispatch.
-Owner: [atp TODO](../../mizar-atp/en/todo.md); consumers: Core, VC, Driver, LSP.
+Owner: [atp plan](../../mizar-atp/en/00.crate_plan.md); consumers: Core, VC, Driver, LSP.
 Dependencies: SMT-01 model interface for typed theories; real backend and supported encoding; coordinate with ATP 32 (AIREV-OPEN-STATEMENT-COUNTEREXAMPLE). UF extraction may precede native theories.
 Authority: existing specification and [top-level roadmap](../../todo.md); any semantic or acceptance change requires separate reviewed specification/design before implementation.
 

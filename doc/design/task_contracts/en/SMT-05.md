@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese pointer](../ja/SMT-05.md).
 Status: planned; tier and implementation slice to be frozen before dispatch.
-Owner: [atp TODO](../../mizar-atp/en/todo.md); consumers: Build, Driver, VC, Proof.
+Owner: [atp plan](../../mizar-atp/en/00.crate_plan.md); consumers: Build, Driver, VC, Proof.
 Dependencies: Design after SMT-01 interface; implementation after a genuine solver route and PERF-A01/A06 measurement method; coordinate with PERF-D05 and C03.
 Authority: existing specification and [top-level roadmap](../../todo.md); any semantic or acceptance change requires separate reviewed specification/design before implementation.
 

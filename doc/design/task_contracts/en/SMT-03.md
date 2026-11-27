@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese pointer](../ja/SMT-03.md).
 Status: planned; tier and implementation slice to be frozen before dispatch.
-Owner: [kernel TODO](../../mizar-kernel/en/todo.md); consumers: ATP, Proof, VC.
+Owner: [kernel plan](../../mizar-kernel/en/00.crate_plan.md); consumers: ATP, Proof, VC.
 Dependencies: Design alongside SMT-01 and PERF-D07; implementation per SMT-02 fragment and genuine evidence producer.
 Authority: existing specification and [top-level roadmap](../../todo.md); any semantic or acceptance change requires separate reviewed specification/design before implementation.
 

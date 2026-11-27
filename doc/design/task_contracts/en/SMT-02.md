@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese pointer](../ja/SMT-02.md).
 Status: planned; tier and implementation slice to be frozen before dispatch.
-Owner: [atp TODO](../../mizar-atp/en/todo.md); consumers: Core, VC, Proof.
+Owner: [atp plan](../../mizar-atp/en/00.crate_plan.md); consumers: Core, VC, Proof.
 Dependencies: SMT-01 reviewed; genuine VC/translation producers for each supported fragment; SMT-03 evidence contract before trusted adoption.
 Authority: existing specification and [top-level roadmap](../../todo.md); any semantic or acceptance change requires separate reviewed specification/design before implementation.
 
