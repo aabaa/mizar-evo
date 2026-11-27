@@ -104,6 +104,10 @@ The publisher derives two hashes before sealing:
 - `side_table_hash`: hash of source-map, diagnostic, explanation, and
   documentation side-table records.
 
+After initial validation, canonical hashing and storage backing preparation run
+outside the publisher mutex. Snapshot/work-unit authorization and parent handles
+are validated again under the mutex before identity registration and sealing.
+
 Hash inputs are domain-separated and length-delimited. Collection-valued inputs
 are sorted by stable keys before hashing. The publisher must not include
 `PhaseOutputId`, storage slot ids, storage generations, memory addresses,

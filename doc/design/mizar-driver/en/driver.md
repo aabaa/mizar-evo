@@ -528,3 +528,7 @@ Summaries follow actual dispatch/return order and live in the session's existing
 ## Captured native workers
 
 The captured worker route uses completion-driven scheduling for synchronous, cache-disabled captured submissions with exactly the genuine SourceLoad/Frontend service composition, native captured sources, no explicit input provider and no checkpoint observation. Deferred sessions and other compositions retain their existing path. A scoped pool bounds active native calls by worker count; the Build scheduler additionally enforces resource admission. Workers use immutable captured inputs and dependency results, local query state and an allocator unused by the captured source route. The coordinator merges returned phase results before releasing dependents. Nonnative dispatch drains native work first. Worker panics propagate after pool cleanup. Scheduling grants no proof acceptance, publication or checkpoint receipt authority.
+
+Queued captured tasks retain their dependency outputs until service completion or
+unwind. Release can evict decoded storage ownership while preserving readable
+result handles. Snapshot collection stays with callers that know all live roots.

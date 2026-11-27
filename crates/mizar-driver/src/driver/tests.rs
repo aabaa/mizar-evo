@@ -1462,7 +1462,7 @@ mod captured_worker_tests {
             OutputKind, PipelinePhase as IrPhase, SnapshotHandleRegistry, WorkUnit as IrUnit,
         },
         publisher::{AllowedWorkUnit, PhaseOutputPublisher},
-        storage::{IrStorageService, StoragePolicy},
+        storage::{CollectInput, IrStorageService, RetainOwner, StoragePolicy},
     };
 
     fn run(
@@ -1472,6 +1472,7 @@ mod captured_worker_tests {
         hook: impl FnOnce(
             Arc<PhaseOutputPublisher>,
             mizar_session::BuildSnapshotId,
+            &mut mizar_build::cancel::CancellationPolicy,
         ) -> Option<ServiceEntryHook>,
     ) -> (BuildSubmission, Arc<PhaseOutputPublisher>, BuildEventStream) {
         let ids = InMemorySessionIdAllocator::new();
@@ -1492,7 +1493,11 @@ mod captured_worker_tests {
         input.cache_policy = CacheSchedulingPolicy::Disabled;
         input.worker_count = workers;
         let publisher = Arc::new(PhaseOutputPublisher::new(
-            Arc::new(IrStorageService::with_policy(StoragePolicy::default())),
+            Arc::new(IrStorageService::with_memory_budgets(
+                StoragePolicy::default(),
+                0,
+                0,
+            )),
             Arc::new(SnapshotHandleRegistry::new()),
         ));
         publisher.register_current_snapshot(session.captured().snapshot().id);
@@ -1513,7 +1518,7 @@ mod captured_worker_tests {
         if remove_sources {
             fs::remove_dir_all(fixture.root.join("alpha/src")).unwrap();
         }
-        if let Some(hook) = hook(publisher.clone(), snapshot) {
+        if let Some(hook) = hook(publisher.clone(), snapshot, &mut input.cancellation) {
             SERVICE_ENTRY_HOOKS.lock().unwrap().push((snapshot, hook));
         }
         let submission = driver
@@ -1569,8 +1574,9 @@ mod captured_worker_tests {
     fn captured_workers_preserve_payloads_statuses_diagnostics_and_event_order_after_disk_removal()
     {
         let fixture = ImportedFixture::independent();
-        let (serial, serial_publisher, serial_events) = run(&fixture, 1, false, |_, _| None);
-        let (parallel, parallel_publisher, parallel_events) = run(&fixture, 2, true, |_, _| None);
+        let (serial, serial_publisher, serial_events) = run(&fixture, 1, false, |_, _, _| None);
+        let (parallel, parallel_publisher, parallel_events) =
+            run(&fixture, 2, true, |_, _, _| None);
         assert_eq!(serial.status, parallel.status);
         assert_eq!(
             serial.scheduler_run.as_ref().unwrap().task_states,
@@ -1588,6 +1594,25 @@ mod captured_worker_tests {
             payloads(&serial, &serial_publisher),
             payloads(&parallel, &parallel_publisher)
         );
+        let identities = |submission: &BuildSubmission| {
+            submission
+                .scheduler_run
+                .as_ref()
+                .unwrap()
+                .phase_results
+                .values()
+                .flatten()
+                .flat_map(|result| &result.output_refs)
+                .map(|output| {
+                    (
+                        output.output(),
+                        output.content_hash(),
+                        output.side_table_hash(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(identities(&serial), identities(&parallel));
         let diagnostics = |submission: &BuildSubmission| {
             submission
                 .scheduler_run
@@ -1637,7 +1662,7 @@ mod captured_worker_tests {
             }
         });
         std::thread::scope(|scope| {
-            let build = scope.spawn(|| run(&fixture, 2, false, move |_, _| Some(hook)));
+            let build = scope.spawn(|| run(&fixture, 2, false, move |_, _, _| Some(hook)));
             let observed = (0..3)
                 .map(|_| entered_rx.recv_timeout(Duration::from_secs(5)))
                 .collect::<Result<Vec<_>, _>>();
@@ -1650,6 +1675,150 @@ mod captured_worker_tests {
             assert!(observed.contains(&(PipelinePhase::Frontend, "main".to_owned())));
             assert_eq!(payloads(&submission, &publisher).len(), 4);
         });
+    }
+
+    #[test]
+    fn captured_dependency_owners_survive_collection_and_drain_on_every_exit() {
+        use mizar_build::task_graph::PipelinePhase;
+        use std::{
+            sync::{Mutex, mpsc},
+            time::Duration,
+        };
+
+        let fixture = ImportedFixture::independent();
+        let (baseline, _, _) = run(&fixture, 1, false, |_, _, _| None);
+        let frontends = baseline
+            .task_graph
+            .as_ref()
+            .unwrap()
+            .tasks()
+            .iter()
+            .filter(|task| task.phases == [PipelinePhase::Frontend])
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+        for finish in ["success", "obsolete", "cancel", "panic"] {
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let release_rx = Arc::new(Mutex::new(release_rx));
+            let (publisher_tx, publisher_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let build = scope.spawn(|| {
+                    run(&fixture, 2, false, |publisher, snapshot, cancellation| {
+                        if finish == "cancel" {
+                            for task in &frontends {
+                                cancellation.discard_obsolete_completed_task(task.clone());
+                            }
+                        }
+                        publisher_tx.send((publisher, snapshot)).unwrap();
+                        Some(Arc::new(move |phase, _| {
+                            if phase == PipelinePhase::Frontend {
+                                entered_tx.send(()).unwrap();
+                                release_rx
+                                    .lock()
+                                    .unwrap()
+                                    .recv_timeout(Duration::from_secs(10))
+                                    .unwrap();
+                                assert_ne!(finish, "panic", "captured lifetime test unwind");
+                            }
+                        }))
+                    })
+                });
+                let (publisher, snapshot) =
+                    publisher_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let entered = (0..2)
+                    .map(|_| entered_rx.recv_timeout(Duration::from_secs(5)))
+                    .collect::<Result<Vec<_>, _>>();
+                let active = publisher.storage().collect(CollectInput {
+                    snapshot,
+                    protected_outputs: vec![],
+                });
+                if finish == "obsolete" {
+                    publisher.mark_obsolete(snapshot).unwrap();
+                }
+                let _ = release_tx.send(());
+                let _ = release_tx.send(());
+                let result = build.join();
+                entered.expect("both genuine Frontends must be active");
+                assert_eq!(active.retained_outputs, 2);
+                assert_eq!(active.outputs_dropped, 0);
+                if finish == "panic" {
+                    assert!(result.is_err());
+                } else if finish == "obsolete" {
+                    assert!(
+                        result
+                            .as_ref()
+                            .unwrap()
+                            .0
+                            .scheduler_run
+                            .as_ref()
+                            .unwrap()
+                            .phase_results
+                            .is_empty()
+                    );
+                    assert!(publisher.validate_current_snapshot(snapshot).is_err());
+                }
+                if matches!(finish, "panic" | "obsolete") {
+                    let released = publisher.storage().collect(CollectInput {
+                        snapshot,
+                        protected_outputs: vec![],
+                    });
+                    assert_eq!(released.retained_outputs, 0);
+                    assert_eq!(released.outputs_dropped, 2);
+                    return;
+                }
+                let (submission, _, _) = result.unwrap();
+                let expected_outputs = if finish == "success" { 4 } else { 2 };
+                assert_eq!(payloads(&submission, &publisher).len(), expected_outputs);
+                if finish == "cancel" {
+                    for task in &frontends {
+                        assert_eq!(
+                            submission.scheduler_run.as_ref().unwrap().phase_results[task][0]
+                                .status,
+                            PhaseStatus::Cancelled
+                        );
+                    }
+                }
+                let outputs = submission
+                    .scheduler_run
+                    .as_ref()
+                    .unwrap()
+                    .phase_results
+                    .values()
+                    .flatten()
+                    .flat_map(|result| &result.output_refs)
+                    .map(|output| output.output())
+                    .collect::<Vec<_>>();
+                let drained = publisher.storage().collect(CollectInput {
+                    snapshot,
+                    protected_outputs: outputs.clone(),
+                });
+                assert_eq!(drained.retained_outputs, 0);
+                assert_eq!(drained.protected_outputs, expected_outputs);
+                let external = RetainOwner::new("external-lsp-reader");
+                publisher
+                    .storage()
+                    .retain(outputs[0], external.clone())
+                    .unwrap();
+                let retained = publisher.storage().collect(CollectInput {
+                    snapshot,
+                    protected_outputs: outputs[1..].to_vec(),
+                });
+                assert_eq!(retained.retained_outputs, 1);
+                assert_eq!(retained.outputs_dropped, 0);
+                assert_eq!(payloads(&submission, &publisher).len(), expected_outputs);
+                publisher.storage().release(outputs[0], &external).unwrap();
+                assert_eq!(
+                    publisher
+                        .storage()
+                        .collect(CollectInput {
+                            snapshot,
+                            protected_outputs: vec![]
+                        })
+                        .outputs_dropped,
+                    expected_outputs
+                );
+            });
+        }
     }
 
     #[test]
@@ -1667,7 +1836,7 @@ mod captured_worker_tests {
         let release_rx = Mutex::new(release_rx);
         std::thread::scope(|scope| {
             let build = scope.spawn(|| {
-                run(&fixture, 2, false, move |publisher, snapshot| {
+                run(&fixture, 2, false, move |publisher, snapshot, _| {
                     publisher_tx.send((publisher, snapshot)).unwrap();
                     Some(Arc::new(move |phase, unit| {
                         entered_tx.send((phase, unit.clone())).unwrap();

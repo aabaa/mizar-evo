@@ -91,6 +91,10 @@ publisher は seal 前に 2 つの hash を導出する:
 - `side_table_hash`: source-map、diagnostic、explanation、documentation side-table record の
   hash。
 
+初期検証後の canonical hash と storage backing の準備は publisher mutex の外で行う。
+identity 登録と seal の前に mutex 内で snapshot/work-unit authorization と parent handle を
+再検証する。
+
 hash input は domain-separated かつ length-delimited である。collection-valued input は
 hash 前に stable key で sort する。publisher は `PhaseOutputId`、storage slot id、storage
 generation、memory address、worker id、task id、wall-clock time、temporary filename、retain

@@ -92,7 +92,7 @@ storage は別の IR kind として downcast したり deserialize したりし�
 
 blob-backed payload の typed read path は、まず handle generation、runtime kind tag、
 schema version を検証する。schema-bound blob content hash は sealing 時に storage が
-不変 bytes の所有権を取得した時点で確定し、read は再 hash せずその identity を使う。
+不変 bytes の所有権を取得した時点で確定し、memory-backed read は再 hash せずその identity を使う。
 external/cache bytes には既存の認証を引き続き行う。cold read は、その output kind と `T` に正確に
 登録された schema binding だけを通じて decode する。schema mismatch、kind mismatch、
 corrupt bytes、codec data の欠落は storage error として fail closed する。read path は
@@ -109,6 +109,9 @@ error と panic は cache しない。並行 cold read は待機せず独立し�
 まだ常駐している成功値を共有する。不要になった decode 値の破棄は storage mutex の外で行う。
 collection は cache 値を削除し、進行中の decode が
 collect 済み slot を再登録することを防ぐ。cache、publication、proof authority は付与しない。
+
+disk-backed read は decode 前に schema-bound fingerprint と bytes を照合する。
+不変の memory-backed read は確定済み identity を引き続き使用する。
 
 handle は proof evidence ではない。後続 adapter が cache から rehydrate した handle を
 含め、handle を持つことは proof status や trusted status を昇格しない。
@@ -145,6 +148,13 @@ fingerprint は既存の `mizar-ir/content-blob/v1` domain と length framing �
 この fingerprint を内部保持する。
 cache adapter は handle 検証後、その fingerprint と保存用バイト列を照合する。
 storage bytes なしの resident seal は fingerprint を持たず、cache record に符号化できない。
+
+`IrStorageService::with_memory_budgets` は既存の decode entry cap に加え、resident encoded
+blob bytes と cached decoded blob の canonical-byte charge に任意の上限を設ける。
+既定は従来の memory-backed storage を保つ。予算超過の encoded bytes は非公開の一時 file に
+保存し、最後の storage/read owner とともに解放する。placement は logical identity を変えない。
+任意の resident value、decoder capture、一時 read buffer、caller-held Arc は対象外であり、
+process 全体の memory limit ではない。
 
 ## Side tables
 
@@ -205,6 +215,13 @@ instance に適用し、新 instance は既存 retain owner の和集合を継�
 いずれかの instance から owner を除いた場合に true を返す。collection は対象 slot だけを
 除き、生存 sibling、正確な handle の generation 検証、共有 blob の寿命を保つ。
 
+collection は snapshot-local slot index を走査し、snapshot と sibling slot をまたぐ
+physical-slot ごとの blob reference を減らす。回収した payload、decoder capture、backing file
+は storage mutex を解放した後に破棄する。
+
+予算を設定した service では最後の登録 owner の release で decode working-set entry も解放する。
+seal 済み slot、canonical backing、caller-held value は読み取り可能なまま保つ。
+
 ## Snapshot replacement boundary
 
 Task 13 は current/obsolete snapshot state を追加する。storage はすべての slot に owner の
@@ -229,6 +246,7 @@ publish してはならない。storage は `BuildSnapshotId` の順序や hash 
 | lineage が canonical output id と一致しなくなっている | `InvalidLineage` として拒否し、pending slot を abandoned にする。 |
 | corrupt internal blob | `CorruptBlob` として拒否し、caller が producer を再実行するか cache-origin value を miss として扱う。 |
 | stale generation | `StaleHandle` として拒否し、非互換 handle 間で storage slot を再利用しない。 |
+| private spill write failure | `BlobWrite` として拒否し pending slot を abandon する。handle は公開しない。 |
 
 すべての storage error は fail closed である。cache rehydration 由来の error は、後続の cache
 adapter が handle を公開する前に cache miss として扱う。

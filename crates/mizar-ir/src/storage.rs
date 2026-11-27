@@ -8,8 +8,14 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     error::Error,
     fmt,
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
     marker::PhantomData,
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use mizar_session::{BuildSnapshotId, Hash};
@@ -225,10 +231,13 @@ pub struct PhaseOutputRef<T> {
     marker: PhantomData<fn() -> T>,
 }
 
-/// In-memory storage service for sealed `mizar-ir` phase outputs.
-#[derive(Debug, Default)]
+/// Storage service for sealed `mizar-ir` phase outputs.
+#[derive(Debug)]
 pub struct IrStorageService {
     policy: StoragePolicy,
+    encoded_budget: usize,
+    decoded_budget: usize,
+    encoded_bytes: Arc<AtomicUsize>,
     state: Mutex<StorageState>,
 }
 
@@ -236,9 +245,12 @@ pub struct IrStorageService {
 struct StorageState {
     next_slot_id: u64,
     slots: HashMap<OutputSlotId, SlotRecord>,
+    snapshots: HashMap<BuildSnapshotId, HashSet<OutputSlotId>>,
     outputs: HashMap<PhaseOutputId, Vec<OutputSlotId>>,
     output_generations: HashMap<PhaseOutputId, u64>,
-    blobs: HashMap<ContentBlobId, Arc<Vec<u8>>>,
+    blobs: HashMap<ContentBlobId, Arc<BlobBacking>>,
+    blob_refs: HashMap<ContentBlobId, usize>,
+    decoded_bytes: usize,
     decoded: VecDeque<(OutputSlotId, Arc<dyn Any + Send + Sync>)>,
     collected_outputs: HashSet<PhaseOutputId>,
 }
@@ -284,13 +296,14 @@ type ErasedBlobDecoder =
     Arc<dyn Fn(&[u8]) -> Result<Arc<dyn Any + Send + Sync>, BlobDecodeError> + Send + Sync>;
 type TypedBlobDecoder<T> = Arc<dyn Fn(&[u8]) -> Result<T, BlobDecodeError> + Send + Sync>;
 
-enum PendingPayload {
+pub(crate) enum PendingPayload {
     Resident {
         value: Arc<dyn Any + Send + Sync>,
         storage_fingerprint: Option<ContentBlobId>,
     },
-    BlobCandidate {
-        canonical_bytes: Vec<u8>,
+    Blob {
+        blob: ContentBlobId,
+        backing: Arc<BlobBacking>,
         decode: ErasedBlobDecoder,
     },
 }
@@ -299,7 +312,9 @@ enum PayloadRead {
     Resident(Arc<dyn Any + Send + Sync>),
     Blob {
         output: PhaseOutputId,
-        bytes: Arc<Vec<u8>>,
+        blob: ContentBlobId,
+        schema_version: SchemaVersion,
+        backing: Arc<BlobBacking>,
         decoder: ErasedBlobDecoder,
     },
 }
@@ -376,11 +391,22 @@ pub enum StorageError {
         /// Output id from the stale handle.
         output: PhaseOutputId,
     },
+    /// A pending output could not write its private blob backing.
+    BlobWrite {
+        /// Pending slot id.
+        slot: OutputSlotId,
+    },
     /// A blob-backed payload failed validation or decode.
     CorruptBlob {
         /// Output id.
         output: PhaseOutputId,
     },
+}
+
+impl Default for IrStorageService {
+    fn default() -> Self {
+        Self::with_policy(StoragePolicy::default())
+    }
 }
 
 impl IrStorageService {
@@ -391,8 +417,22 @@ impl IrStorageService {
 
     /// Creates an empty storage service with a custom policy.
     pub fn with_policy(policy: StoragePolicy) -> Self {
+        Self::with_memory_budgets(policy, usize::MAX, usize::MAX)
+    }
+
+    /// Creates storage with encoded resident-byte and decoded canonical-byte limits.
+    /// Resident typed values, decoder captures, transient buffers and caller-owned
+    /// reads are outside these limits.
+    pub fn with_memory_budgets(
+        policy: StoragePolicy,
+        encoded_bytes: usize,
+        decoded_canonical_bytes: usize,
+    ) -> Self {
         Self {
             policy,
+            encoded_budget: encoded_bytes,
+            decoded_budget: decoded_canonical_bytes,
+            encoded_bytes: Arc::new(AtomicUsize::new(0)),
             state: Mutex::default(),
         }
     }
@@ -405,6 +445,11 @@ impl IrStorageService {
         let mut state = self.state.lock().expect("IR storage mutex poisoned");
         let slot = OutputSlotId(state.next_slot_id);
         state.next_slot_id += 1;
+        state
+            .snapshots
+            .entry(input.snapshot)
+            .or_default()
+            .insert(slot);
         let generation = StorageGeneration(0);
         state.slots.insert(
             slot,
@@ -443,7 +488,7 @@ impl IrStorageService {
             input.slot,
             input.lineage,
             input.side_tables,
-            PendingPayload::Resident {
+            &PendingPayload::Resident {
                 value: Arc::new(input.payload),
                 storage_fingerprint: None,
             },
@@ -479,7 +524,7 @@ impl IrStorageService {
                 input.slot,
                 input.lineage,
                 input.side_tables,
-                PendingPayload::Resident {
+                &PendingPayload::Resident {
                     value: payload,
                     storage_fingerprint: Some(storage_fingerprint),
                 },
@@ -487,14 +532,24 @@ impl IrStorageService {
             );
         }
 
+        let payload = self.prepare_blob(
+            input.slot.schema_version,
+            input.slot.id,
+            input.canonical_bytes,
+            decode,
+        );
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.abandon_pending_slot(input.slot.id);
+                return Err(error);
+            }
+        };
         self.seal_with_payload(
             input.slot,
             input.lineage,
             input.side_tables,
-            PendingPayload::BlobCandidate {
-                canonical_bytes: input.canonical_bytes,
-                decode,
-            },
+            &payload,
             false,
         )
     }
@@ -518,39 +573,88 @@ impl IrStorageService {
     where
         T: Send + Sync + 'static,
     {
-        if input.canonical_bytes.len() <= self.policy.blob_spill_threshold {
-            let storage_fingerprint =
-                content_blob_id(input.slot.schema_version, &input.canonical_bytes);
-            return self.seal_with_payload(
-                input.slot,
-                input.lineage,
-                input.side_tables,
-                PendingPayload::Resident {
-                    value: Arc::new(input.payload),
-                    storage_fingerprint: Some(storage_fingerprint),
-                },
-                allow_instance,
-            );
-        }
-
+        let payload = self.prepare_canonical_payload(
+            &input.slot,
+            input.payload,
+            input.canonical_bytes,
+            input.decode,
+        );
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.abandon_pending_slot(input.slot.id);
+                return Err(error);
+            }
+        };
         self.seal_with_payload(
             input.slot,
             input.lineage,
             input.side_tables,
-            PendingPayload::BlobCandidate {
-                canonical_bytes: input.canonical_bytes,
-                decode: input.decode.into_erased(),
-            },
+            &payload,
             allow_instance,
         )
     }
 
-    fn seal_with_payload<T>(
+    pub(crate) fn prepare_canonical_payload<T>(
+        &self,
+        slot: &PendingOutputSlot<T>,
+        payload: T,
+        canonical_bytes: Vec<u8>,
+        decode: BlobDecoder<T>,
+    ) -> Result<PendingPayload, StorageError>
+    where
+        T: Send + Sync + 'static,
+    {
+        if canonical_bytes.len() <= self.policy.blob_spill_threshold {
+            return Ok(PendingPayload::Resident {
+                storage_fingerprint: Some(content_blob_id(slot.schema_version, &canonical_bytes)),
+                value: Arc::new(payload),
+            });
+        }
+        self.prepare_blob(
+            slot.schema_version,
+            slot.id,
+            canonical_bytes,
+            decode.into_erased(),
+        )
+    }
+
+    fn prepare_blob(
+        &self,
+        schema_version: SchemaVersion,
+        slot: OutputSlotId,
+        canonical_bytes: Vec<u8>,
+        decode: ErasedBlobDecoder,
+    ) -> Result<PendingPayload, StorageError> {
+        let blob = content_blob_id(schema_version, &canonical_bytes);
+        let existing = {
+            let state = self.state.lock().expect("IR storage mutex poisoned");
+            state.blobs.get(&blob).cloned()
+        };
+        let backing = match existing {
+            Some(backing) => backing,
+            None => Arc::new(
+                BlobBacking::new(
+                    canonical_bytes,
+                    self.encoded_budget,
+                    self.encoded_bytes.clone(),
+                )
+                .map_err(|_| StorageError::BlobWrite { slot })?,
+            ),
+        };
+        Ok(PendingPayload::Blob {
+            blob,
+            backing,
+            decode,
+        })
+    }
+
+    pub(crate) fn seal_with_payload<T>(
         &self,
         slot: PendingOutputSlot<T>,
         lineage: PhaseOutputLineage,
         side_tables: IrSideTables,
-        payload: PendingPayload,
+        payload: &PendingPayload,
         allow_instance: bool,
     ) -> Result<PhaseOutputRef<T>, StorageError>
     where
@@ -609,8 +713,7 @@ impl IrStorageService {
                     .extend(existing.retain_owners.iter().cloned());
             }
         }
-        let (payload, placement, storage_fingerprint) =
-            build_payload_storage(&mut state, slot.schema_version, payload);
+        let (payload, placement, storage_fingerprint) = build_payload_storage(&mut state, payload);
         let generation = StorageGeneration(*state.output_generations.entry(output).or_insert(0));
         record.generation = generation;
         let handle = AnyPhaseOutputRef {
@@ -713,7 +816,12 @@ impl IrStorageService {
                     slot: slot_for_handle(&state, handle.any())?,
                 });
             };
-            let read = payload_read_request(&state, handle.output(), &sealed.payload)?;
+            let read = payload_read_request(
+                &state,
+                handle.output(),
+                handle.schema_version(),
+                &sealed.payload,
+            )?;
             if let Some(index) = state
                 .decoded
                 .iter()
@@ -735,7 +843,7 @@ impl IrStorageService {
                 // Decoding may reenter storage or race collection. Never repopulate
                 // a removed slot, and share a concurrent winner while it is resident.
                 if sealed_record_for_handle(&state, handle.any()).is_err() {
-                    (None, None)
+                    (None, Vec::new())
                 } else if let Some(index) = state
                     .decoded
                     .iter()
@@ -744,16 +852,26 @@ impl IrStorageService {
                     let entry = state.decoded.remove(index).expect("cached slot exists");
                     let winner = entry.1.clone();
                     state.decoded.push_back(entry);
-                    (Some(winner), None)
+                    (Some(winner), Vec::new())
                 } else {
-                    state
-                        .decoded
-                        .push_back((handle.any().slot, payload.clone()));
-                    let evicted = if state.decoded.len() > MAX_ACTIVE_DECODED_SLOTS {
-                        state.decoded.pop_front()
-                    } else {
-                        None
+                    let len = match handle.placement() {
+                        StoragePlacement::Blob { len, .. } => *len,
+                        StoragePlacement::Resident => 0,
                     };
+                    let mut evicted = Vec::new();
+                    if len <= self.decoded_budget {
+                        while state.decoded.len() >= MAX_ACTIVE_DECODED_SLOTS
+                            || state.decoded_bytes > self.decoded_budget - len
+                        {
+                            let entry = state.decoded.pop_front().expect("cached slot exists");
+                            state.decoded_bytes -= decoded_weight(&state, entry.0);
+                            evicted.push(entry);
+                        }
+                        state.decoded_bytes += len;
+                        state
+                            .decoded
+                            .push_back((handle.any().slot, payload.clone()));
+                    }
                     (None, evicted)
                 }
             };
@@ -853,12 +971,13 @@ impl IrStorageService {
         Ok(())
     }
 
-    /// Releases a retain owner from a sealed output.
+    /// Releases a retain owner; budgeted services evict decoded residency at last use.
     pub fn release(
         &self,
         output: PhaseOutputId,
         owner: &RetainOwner,
     ) -> Result<bool, StorageError> {
+        let mut decoded_drops = Vec::new();
         let mut state = self.state.lock().expect("IR storage mutex poisoned");
         slot_for_output(&state, output)?;
         let slots = state.outputs[&output].clone();
@@ -868,8 +987,19 @@ impl IrStorageService {
                 .slots
                 .get_mut(&slot)
                 .ok_or(StorageError::UnknownOutput { output })?;
-            removed |= record.retain_owners.remove(owner);
+            let owner_removed = record.retain_owners.remove(owner);
+            removed |= owner_removed;
+            if owner_removed
+                && (self.encoded_budget != usize::MAX || self.decoded_budget != usize::MAX)
+                && record.retain_owners.is_empty()
+                && let Some(index) = state.decoded.iter().position(|(cached, _)| *cached == slot)
+            {
+                state.decoded_bytes -= decoded_weight(&state, slot);
+                decoded_drops.push(state.decoded.remove(index));
+            }
         }
+        drop(state);
+        drop(decoded_drops);
         Ok(removed)
     }
 
@@ -881,13 +1011,18 @@ impl IrStorageService {
         let mut drop_slots = Vec::new();
         let mut decoded_drops = Vec::new();
 
-        for (slot, record) in &state.slots {
-            if record.snapshot != input.snapshot {
+        let snapshot_slots = state
+            .snapshots
+            .get(&input.snapshot)
+            .cloned()
+            .unwrap_or_default();
+        for slot in snapshot_slots {
+            let Some(record) = state.slots.get(&slot) else {
                 continue;
-            }
+            };
             match &record.state {
                 SlotState::Pending => {}
-                SlotState::Abandoned => drop_slots.push(*slot),
+                SlotState::Abandoned => drop_slots.push(slot),
                 SlotState::Sealed(sealed) => {
                     let output = sealed.handle.output();
                     if !record.retain_owners.is_empty() {
@@ -895,11 +1030,13 @@ impl IrStorageService {
                     } else if protected.contains(&output) {
                         summary.protected_outputs += 1;
                     } else {
-                        drop_slots.push(*slot);
+                        drop_slots.push(slot);
                     }
                 }
             }
         }
+        let mut slot_drops = Vec::new();
+        let mut blob_drops = Vec::new();
 
         for slot in drop_slots {
             if let Some(index) = state
@@ -907,12 +1044,19 @@ impl IrStorageService {
                 .iter()
                 .position(|(cached_slot, _)| *cached_slot == slot)
             {
+                state.decoded_bytes -= decoded_weight(&state, slot);
                 decoded_drops.push(state.decoded.remove(index));
             }
             let Some(record) = state.slots.remove(&slot) else {
                 continue;
             };
-            match record.state {
+            if let Some(slots) = state.snapshots.get_mut(&input.snapshot) {
+                slots.remove(&slot);
+                if slots.is_empty() {
+                    state.snapshots.remove(&input.snapshot);
+                }
+            }
+            match &record.state {
                 SlotState::Pending => {}
                 SlotState::Abandoned => {
                     summary.abandoned_slots_dropped += 1;
@@ -933,17 +1077,28 @@ impl IrStorageService {
                     }
                     state.collected_outputs.insert(output);
                     summary.outputs_dropped += 1;
-                    if let PayloadStorage::Blob { blob, .. } = sealed.payload
-                        && !blob_is_referenced(&state, blob)
-                        && state.blobs.remove(&blob).is_some()
-                    {
-                        summary.blobs_dropped += 1;
+                    if let PayloadStorage::Blob { blob, .. } = &sealed.payload {
+                        let references = state
+                            .blob_refs
+                            .get_mut(blob)
+                            .expect("sealed blob references exist");
+                        *references -= 1;
+                        if *references == 0 {
+                            state.blob_refs.remove(blob);
+                            if let Some(backing) = state.blobs.remove(blob) {
+                                blob_drops.push(backing);
+                                summary.blobs_dropped += 1;
+                            }
+                        }
                     }
                 }
             }
+            slot_drops.push(record);
         }
 
         drop(state);
+        drop(slot_drops);
+        drop(blob_drops);
         drop(decoded_drops);
         summary
     }
@@ -1337,6 +1492,12 @@ impl fmt::Display for StorageError {
                     "IR phase output handle `{output:?}` has a stale storage generation"
                 )
             }
+            Self::BlobWrite { slot } => {
+                write!(
+                    formatter,
+                    "IR storage slot `{slot:?}` could not write its blob"
+                )
+            }
             Self::CorruptBlob { output } => {
                 write!(formatter, "IR phase output `{output:?}` has a corrupt blob")
             }
@@ -1487,55 +1648,65 @@ where
 
 fn build_payload_storage(
     state: &mut StorageState,
-    schema_version: SchemaVersion,
-    payload: PendingPayload,
+    payload: &PendingPayload,
 ) -> (PayloadStorage, StoragePlacement, Option<ContentBlobId>) {
     match payload {
         PendingPayload::Resident {
             value,
             storage_fingerprint,
         } => (
-            PayloadStorage::Resident(value),
+            PayloadStorage::Resident(value.clone()),
             StoragePlacement::Resident,
-            storage_fingerprint,
+            *storage_fingerprint,
         ),
-        PendingPayload::BlobCandidate {
-            canonical_bytes,
+        PendingPayload::Blob {
+            blob,
+            backing,
             decode,
         } => {
-            let blob = content_blob_id(schema_version, &canonical_bytes);
-            let len = canonical_bytes.len();
-            state
-                .blobs
-                .entry(blob)
-                .or_insert_with(|| Arc::new(canonical_bytes));
+            let len = backing.len();
+            state.blobs.entry(*blob).or_insert_with(|| backing.clone());
+            *state.blob_refs.entry(*blob).or_default() += 1;
             (
                 PayloadStorage::Blob {
-                    blob,
-                    decoder: decode,
+                    blob: *blob,
+                    decoder: decode.clone(),
                 },
-                StoragePlacement::Blob { blob, len },
-                Some(blob),
+                StoragePlacement::Blob { blob: *blob, len },
+                Some(*blob),
             )
         }
+    }
+}
+
+fn decoded_weight(state: &StorageState, slot: OutputSlotId) -> usize {
+    match &state.slots[&slot].state {
+        SlotState::Sealed(sealed) => match sealed.handle.placement() {
+            StoragePlacement::Blob { len, .. } => *len,
+            StoragePlacement::Resident => 0,
+        },
+        _ => 0,
     }
 }
 
 fn payload_read_request(
     state: &StorageState,
     output: PhaseOutputId,
+    schema_version: SchemaVersion,
     payload: &PayloadStorage,
 ) -> Result<PayloadRead, StorageError> {
     match payload {
         PayloadStorage::Resident(value) => Ok(PayloadRead::Resident(value.clone())),
         PayloadStorage::Blob { blob, decoder } => {
-            let bytes = state
+            let backing = state
                 .blobs
                 .get(blob)
                 .ok_or(StorageError::CorruptBlob { output })?;
             Ok(PayloadRead::Blob {
                 output,
-                bytes: bytes.clone(),
+                blob: *blob,
+                schema_version,
+                backing: backing.clone(),
                 decoder: decoder.clone(),
             })
         }
@@ -1548,12 +1719,127 @@ impl PayloadRead {
             Self::Resident(value) => Ok(value),
             Self::Blob {
                 output,
-                bytes,
+                blob,
+                schema_version,
+                backing,
                 decoder,
             } => {
-                // These immutable process-owned bytes were content-addressed at seal.
-                run_decoder(&decoder, bytes.as_slice())
-                    .map_err(|_| StorageError::CorruptBlob { output })
+                let mut file_bytes;
+                let bytes = match &*backing {
+                    BlobBacking::Memory { bytes, .. } => bytes.as_ref(),
+                    BlobBacking::File { path, len } => {
+                        file_bytes = Vec::new();
+                        let file = fs::File::open(path)
+                            .map_err(|_| StorageError::CorruptBlob { output })?;
+                        file.take((*len as u64).saturating_add(1))
+                            .read_to_end(&mut file_bytes)
+                            .map_err(|_| StorageError::CorruptBlob { output })?;
+                        if file_bytes.len() != *len
+                            || content_blob_id(schema_version, &file_bytes) != blob
+                        {
+                            return Err(StorageError::CorruptBlob { output });
+                        }
+                        &file_bytes
+                    }
+                };
+                run_decoder(&decoder, bytes).map_err(|_| StorageError::CorruptBlob { output })
+            }
+        }
+    }
+}
+
+pub(crate) enum BlobBacking {
+    Memory {
+        bytes: Box<[u8]>,
+        resident_bytes: Arc<AtomicUsize>,
+    },
+    File {
+        path: PathBuf,
+        len: usize,
+    },
+}
+
+impl BlobBacking {
+    fn new(bytes: Vec<u8>, budget: usize, resident_bytes: Arc<AtomicUsize>) -> io::Result<Self> {
+        if resident_bytes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current
+                    .checked_add(bytes.len())
+                    .filter(|total| *total <= budget)
+            })
+            .is_ok()
+        {
+            return Ok(Self::Memory {
+                bytes: bytes.into_boxed_slice(),
+                resident_bytes,
+            });
+        }
+        static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
+        let directory = std::env::temp_dir();
+        #[cfg(test)]
+        let directory = SPILL_DIRECTORY
+            .with(|override_directory| override_directory.borrow().clone().unwrap_or(directory));
+        for _ in 0..16 {
+            let path = directory.join(format!(
+                "mizar-ir-{}-{}.blob",
+                std::process::id(),
+                NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = match options.open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            };
+            let backing = Self::File {
+                path,
+                len: bytes.len(),
+            };
+            let written = file.write_all(&bytes);
+            drop(file);
+            written?;
+            return Ok(backing);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "private blob file collision",
+        ))
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Memory { bytes, .. } => bytes.len(),
+            Self::File { len, .. } => *len,
+        }
+    }
+}
+
+impl fmt::Debug for BlobBacking {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Memory { .. } => "Memory(..)",
+            Self::File { .. } => "File(..)",
+        })
+    }
+}
+
+impl Drop for BlobBacking {
+    fn drop(&mut self) {
+        match self {
+            Self::Memory {
+                bytes,
+                resident_bytes,
+            } => {
+                resident_bytes.fetch_sub(bytes.len(), Ordering::Relaxed);
+            }
+            Self::File { path, .. } => {
+                let _ = fs::remove_file(path);
             }
         }
     }
@@ -1569,6 +1855,7 @@ fn run_decoder(
 
 #[cfg(test)]
 thread_local! {
+    static SPILL_DIRECTORY: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static CONTENT_BLOB_HASH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1580,16 +1867,6 @@ pub(crate) fn content_blob_id(schema_version: SchemaVersion, bytes: &[u8]) -> Co
     hasher.update(&(bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
     ContentBlobId(Hash::from_bytes(*hasher.finalize().as_bytes()))
-}
-
-fn blob_is_referenced(state: &StorageState, blob: ContentBlobId) -> bool {
-    state.slots.values().any(|record| {
-        matches!(
-            &record.state,
-            SlotState::Sealed(sealed)
-                if matches!(&sealed.payload, PayloadStorage::Blob { blob: value, .. } if *value == blob)
-        )
-    })
 }
 
 #[cfg(test)]
@@ -2894,5 +3171,413 @@ mod tests {
             storage.get(&third),
             Err(StorageError::CollectedOutput { .. })
         ));
+    }
+
+    mod perf_c02 {
+        use super::*;
+
+        fn seal_bytes(
+            storage: &IrStorageService,
+            snapshot: BuildSnapshotId,
+            name: &str,
+            seed: u8,
+            bytes: &[u8],
+        ) -> PhaseOutputRef<Vec<u8>> {
+            storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate(allocation(snapshot, name)),
+                    lineage: lineage(snapshot, name, seed),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: bytes.to_vec(),
+                    decode: BlobDecoder::new(|bytes| Ok(bytes.to_vec())),
+                })
+                .unwrap()
+        }
+
+        fn backing(
+            storage: &IrStorageService,
+            handle: &PhaseOutputRef<Vec<u8>>,
+        ) -> Arc<BlobBacking> {
+            let StoragePlacement::Blob { blob, .. } = handle.placement() else {
+                panic!("fixture must use canonical blob placement");
+            };
+            storage.state.lock().unwrap().blobs[blob].clone()
+        }
+
+        #[test]
+        fn budgets_preserve_handles_and_bound_storage_owned_bytes() {
+            let policy = StoragePolicy::with_blob_spill_threshold(0);
+            let baseline = IrStorageService::with_policy(policy.clone());
+            let snapshot = snapshot(90);
+            let payloads: &[&[u8]] = &[b"ab", b"cd", b"oversized canonical payload"];
+            let expected = payloads
+                .iter()
+                .enumerate()
+                .map(|(index, bytes)| {
+                    seal_bytes(
+                        &baseline,
+                        snapshot,
+                        &format!("budget-{index}"),
+                        index as u8,
+                        bytes,
+                    )
+                })
+                .collect::<Vec<_>>();
+            for (encoded, decoded) in [(0, 0), (3, 3), (usize::MAX, usize::MAX)] {
+                let storage =
+                    IrStorageService::with_memory_budgets(policy.clone(), encoded, decoded);
+                let mut callers = Vec::new();
+                for (index, bytes) in payloads.iter().enumerate() {
+                    let handle = seal_bytes(
+                        &storage,
+                        snapshot,
+                        &format!("budget-{index}"),
+                        index as u8,
+                        bytes,
+                    );
+                    assert_eq!(handle.any(), expected[index].any());
+                    assert_eq!(
+                        handle.any().storage_fingerprint(),
+                        expected[index].any().storage_fingerprint()
+                    );
+                    callers.push(storage.get(&handle).unwrap());
+                    assert_eq!(callers.last().unwrap().as_slice(), *bytes);
+                    assert_eq!(
+                        Arc::strong_count(callers.last().unwrap()),
+                        if bytes.len() <= decoded { 2 } else { 1 }
+                    );
+                    if index == 1 && decoded == 3 {
+                        assert_eq!(
+                            Arc::strong_count(&callers[0]),
+                            1,
+                            "byte budget evicts the older decoded value"
+                        );
+                    }
+                    assert!(storage.encoded_bytes.load(Ordering::Relaxed) <= encoded);
+                    assert!(storage.state.lock().unwrap().decoded_bytes <= decoded);
+                    if bytes.len() > encoded {
+                        let owner = backing(&storage, &handle);
+                        let BlobBacking::File { path, .. } = owner.as_ref() else {
+                            panic!("oversized encoded payload must be readable from disk");
+                        };
+                        assert_eq!(std::fs::read(path).unwrap().as_slice(), *bytes);
+                    }
+                }
+                storage.collect(CollectInput {
+                    snapshot,
+                    protected_outputs: Vec::new(),
+                });
+                assert_eq!(storage.encoded_bytes.load(Ordering::Relaxed), 0);
+                assert_eq!(storage.state.lock().unwrap().decoded_bytes, 0);
+                for (caller, bytes) in callers.iter().zip(payloads) {
+                    assert_eq!(caller.as_slice(), *bytes);
+                }
+            }
+        }
+
+        #[test]
+        fn disk_blob_lifetime_spans_snapshots_siblings_and_read_owners() {
+            let storage = IrStorageService::with_memory_budgets(
+                StoragePolicy::with_blob_spill_threshold(0),
+                0,
+                32,
+            );
+            let first_snapshot = snapshot(91);
+            let other_snapshot = snapshot(92);
+            let first = seal_bytes(&storage, first_snapshot, "shared", 91, b"shared bytes");
+            let sibling = storage
+                .seal_canonical_instance(
+                    SealCanonicalOutputInput {
+                        slot: storage.allocate(allocation(first_snapshot, "shared")),
+                        lineage: lineage(first_snapshot, "shared", 91),
+                        side_tables: IrSideTables::default(),
+                        payload: b"shared bytes".to_vec(),
+                        canonical_bytes: b"shared bytes".to_vec(),
+                        decode: BlobDecoder::new(|bytes| Ok(bytes.to_vec())),
+                    },
+                    true,
+                )
+                .unwrap();
+            let other = seal_bytes(&storage, other_snapshot, "other", 92, b"shared bytes");
+            assert_ne!(first.any().slot, sibling.any().slot);
+            let read_owner = backing(&storage, &first);
+            assert!(Arc::ptr_eq(&read_owner, &backing(&storage, &other)));
+            let BlobBacking::File { path, .. } = read_owner.as_ref() else {
+                panic!("disk backing");
+            };
+            let path = path.clone();
+            let caller = storage.get(&first).unwrap();
+            let owner = RetainOwner::new("budget-lifetime");
+            storage.retain(first.output(), owner.clone()).unwrap();
+            assert_eq!(
+                storage
+                    .collect(CollectInput {
+                        snapshot: first_snapshot,
+                        protected_outputs: Vec::new(),
+                    })
+                    .retained_outputs,
+                2
+            );
+            assert_eq!(Arc::strong_count(&caller), 2);
+            storage.release(first.output(), &owner).unwrap();
+            assert_eq!(Arc::strong_count(&caller), 1);
+            assert_eq!(storage.state.lock().unwrap().decoded_bytes, 0);
+            assert_eq!(
+                storage
+                    .collect(CollectInput {
+                        snapshot: first_snapshot,
+                        protected_outputs: vec![first.output()],
+                    })
+                    .protected_outputs,
+                2
+            );
+            assert_eq!(
+                storage
+                    .collect(CollectInput {
+                        snapshot: other_snapshot,
+                        protected_outputs: Vec::new(),
+                    })
+                    .blobs_dropped,
+                0
+            );
+            assert!(path.exists());
+            assert_eq!(storage.get(&sibling).unwrap().as_slice(), b"shared bytes");
+            let last = storage.collect(CollectInput {
+                snapshot: first_snapshot,
+                protected_outputs: Vec::new(),
+            });
+            assert_eq!(last.outputs_dropped, 2);
+            assert_eq!(last.blobs_dropped, 1);
+            assert!(path.exists(), "captured backing owner retains the file");
+            drop(read_owner);
+            assert!(!path.exists(), "last backing owner removes the file");
+            assert_eq!(caller.as_slice(), b"shared bytes");
+            assert_eq!(
+                storage.collect(CollectInput {
+                    snapshot: first_snapshot,
+                    protected_outputs: Vec::new(),
+                }),
+                CollectionSummary::default()
+            );
+            assert!(matches!(
+                storage.get(&first),
+                Err(StorageError::CollectedOutput { .. })
+            ));
+        }
+
+        #[test]
+        fn corrupt_and_missing_disk_bytes_never_reach_decoder() {
+            for missing in [false, true] {
+                let storage = IrStorageService::with_memory_budgets(
+                    StoragePolicy::with_blob_spill_threshold(0),
+                    0,
+                    0,
+                );
+                let snapshot = snapshot(93);
+                let calls = Arc::new(AtomicUsize::new(0));
+                let observed = calls.clone();
+                let handle = storage
+                    .seal_blob(SealBlobOutputInput {
+                        slot: storage.allocate::<Vec<u8>>(allocation(snapshot, "corrupt")),
+                        lineage: lineage(snapshot, "corrupt", 93),
+                        side_tables: IrSideTables::default(),
+                        canonical_bytes: b"original".to_vec(),
+                        decode: BlobDecoder::new(move |bytes| {
+                            observed.fetch_add(1, Ordering::SeqCst);
+                            Ok(bytes.to_vec())
+                        }),
+                    })
+                    .unwrap();
+                let owner = backing(&storage, &handle);
+                let BlobBacking::File { path, .. } = owner.as_ref() else {
+                    panic!("disk backing");
+                };
+                if missing {
+                    std::fs::remove_file(path).unwrap();
+                } else {
+                    std::fs::write(path, b"tampered").unwrap();
+                }
+                for _ in 0..2 {
+                    assert!(
+                        matches!(storage.get(&handle), Err(StorageError::CorruptBlob { output }) if output == handle.output())
+                    );
+                }
+                assert_eq!(calls.load(Ordering::SeqCst), 0);
+                assert_eq!(storage.state.lock().unwrap().decoded_bytes, 0);
+            }
+        }
+
+        #[test]
+        fn failed_disk_spill_publishes_nothing_and_leaves_no_temporary_file() {
+            struct RestoreDirectory(Option<std::path::PathBuf>, std::path::PathBuf);
+            impl Drop for RestoreDirectory {
+                fn drop(&mut self) {
+                    SPILL_DIRECTORY.with(|directory| {
+                        directory.replace(self.0.take());
+                    });
+                    std::fs::remove_dir_all(&self.1).unwrap();
+                }
+            }
+            let directory = std::env::temp_dir().join(format!(
+                "mizar-spill-failure-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let blocked = directory.join("not-a-directory");
+            std::fs::write(&blocked, b"block file creation").unwrap();
+            let previous = SPILL_DIRECTORY.with(|value| value.replace(Some(blocked)));
+            let _restore = RestoreDirectory(previous, directory.clone());
+            let storage = IrStorageService::with_memory_budgets(
+                StoragePolicy::with_blob_spill_threshold(0),
+                0,
+                0,
+            );
+            let snapshot = snapshot(96);
+            let lineage = lineage(snapshot, "failed-spill", 96);
+            let output = lineage.output;
+            let slot = storage.allocate::<Vec<u8>>(allocation(snapshot, "failed-spill"));
+            assert!(matches!(
+                storage.seal_blob(SealBlobOutputInput {
+                    slot,
+                    lineage,
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: b"cannot spill".to_vec(),
+                    decode: BlobDecoder::new(|bytes| Ok(bytes.to_vec())),
+                }),
+                Err(StorageError::BlobWrite { .. })
+            ));
+            assert!(matches!(
+                storage.retain(output, RetainOwner::new("no-publication")),
+                Err(StorageError::UnknownOutput { .. })
+            ));
+            assert!(storage.state.lock().unwrap().blobs.is_empty());
+            assert_eq!(storage.encoded_bytes.load(Ordering::Relaxed), 0);
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+            storage.collect(CollectInput {
+                snapshot,
+                protected_outputs: Vec::new(),
+            });
+        }
+
+        #[test]
+        fn collected_payload_and_decoder_destructors_can_reenter_storage() {
+            struct Reenter(std::sync::Weak<IrStorageService>, Arc<AtomicUsize>);
+            impl Drop for Reenter {
+                fn drop(&mut self) {
+                    let storage = self.0.upgrade().unwrap();
+                    assert!(
+                        storage.state.try_lock().is_ok(),
+                        "destruction must release storage lock"
+                    );
+                    storage.collect(CollectInput {
+                        snapshot: snapshot(199),
+                        protected_outputs: Vec::new(),
+                    });
+                    self.1.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            let storage = Arc::new(IrStorageService::with_memory_budgets(
+                StoragePolicy::with_blob_spill_threshold(0),
+                0,
+                0,
+            ));
+            let snapshot = snapshot(94);
+            let drops = Arc::new(AtomicUsize::new(0));
+            let mut held = None;
+            for (index, name) in ["collected", "caller-held"].iter().enumerate() {
+                let handle = storage
+                    .seal(SealOutputInput {
+                        slot: storage.allocate(allocation(snapshot, name)),
+                        lineage: lineage(snapshot, name, index as u8),
+                        side_tables: IrSideTables::default(),
+                        payload: Reenter(Arc::downgrade(&storage), drops.clone()),
+                    })
+                    .unwrap();
+                if index == 1 {
+                    held = Some(storage.get(&handle).unwrap());
+                }
+            }
+            let capture = Reenter(Arc::downgrade(&storage), drops.clone());
+            let _blob = storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate::<Vec<u8>>(allocation(snapshot, "decoder")),
+                    lineage: lineage(snapshot, "decoder", 94),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: b"decoder bytes".to_vec(),
+                    decode: BlobDecoder::new(move |bytes| {
+                        let _capture = &capture;
+                        Ok(bytes.to_vec())
+                    }),
+                })
+                .unwrap();
+            assert_eq!(
+                storage
+                    .collect(CollectInput {
+                        snapshot,
+                        protected_outputs: Vec::new()
+                    })
+                    .outputs_dropped,
+                3
+            );
+            assert_eq!(drops.load(Ordering::SeqCst), 2);
+            drop(held);
+            assert_eq!(drops.load(Ordering::SeqCst), 3);
+        }
+
+        #[test]
+        fn disk_decode_racing_collection_keeps_read_owner_without_resurrection() {
+            let storage = IrStorageService::with_memory_budgets(
+                StoragePolicy::with_blob_spill_threshold(0),
+                0,
+                32,
+            );
+            let snapshot = snapshot(95);
+            let barrier = Arc::new(Barrier::new(2));
+            let decoder_barrier = barrier.clone();
+            let handle = storage
+                .seal_blob(SealBlobOutputInput {
+                    slot: storage.allocate::<Vec<u8>>(allocation(snapshot, "disk-race")),
+                    lineage: lineage(snapshot, "disk-race", 95),
+                    side_tables: IrSideTables::default(),
+                    canonical_bytes: b"in-flight disk bytes".to_vec(),
+                    decode: BlobDecoder::new(move |bytes| {
+                        decoder_barrier.wait();
+                        decoder_barrier.wait();
+                        Ok(bytes.to_vec())
+                    }),
+                })
+                .unwrap();
+            let path = match backing(&storage, &handle).as_ref() {
+                BlobBacking::File { path, .. } => path.clone(),
+                _ => panic!("disk backing"),
+            };
+            std::thread::scope(|scope| {
+                let read = scope.spawn(|| storage.get(&handle));
+                barrier.wait();
+                assert_eq!(
+                    storage
+                        .collect(CollectInput {
+                            snapshot,
+                            protected_outputs: Vec::new()
+                        })
+                        .blobs_dropped,
+                    1
+                );
+                assert!(path.exists(), "in-flight reader retains backing file");
+                barrier.wait();
+                let caller = read.join().unwrap().unwrap();
+                assert_eq!(caller.as_slice(), b"in-flight disk bytes");
+                assert!(!path.exists());
+                assert!(storage.state.lock().unwrap().decoded.is_empty());
+                assert!(matches!(
+                    storage.get(&handle),
+                    Err(StorageError::CollectedOutput { .. })
+                ));
+            });
+        }
     }
 }

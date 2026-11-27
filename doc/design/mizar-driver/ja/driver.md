@@ -505,3 +505,7 @@ summary は実 dispatch/return 順で、既存 session execution/replay record �
 ## Captured native workers
 
 Captured worker route は、native capture があり、genuine SourceLoad/Frontend のみを登録し、cache・明示 input provider・checkpoint observation を使わない同期 captured submission に completion-driven scheduling を適用する。deferred session と他の構成は既存経路を保つ。scoped pool は worker 数で native 呼出を制限し、Build scheduler は追加で resource admission を行う。worker は immutable captured input・dependency result・local query state と、captured source 経路では未使用の allocator を持つ。coordinator は返却 phase result を統合してから後続を解放する。nonnative dispatch の前に native work を排出する。worker panic は pool cleanup 後に伝播する。scheduling は proof acceptance・publication・checkpoint receipt の権威を付与しない。
+
+queue 内の captured task は service 完了または unwind まで dependency output を retain する。
+release は返却 handle の可読性を保ちながら storage の decode 所有権を解放できる。
+snapshot collection は全 live root を把握する caller が行う。

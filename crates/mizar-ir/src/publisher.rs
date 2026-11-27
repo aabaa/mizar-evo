@@ -19,8 +19,8 @@ use crate::{
     },
     storage::{
         AnyPhaseOutputRef, BlobDecoder, IrSideTables, IrStorageService, OutputSlotId,
-        PendingOutputSlot, PhaseOutputRef, SchemaVersion, SealCanonicalOutputInput,
-        SideTableRecord, StorageError, StorageGeneration,
+        PendingOutputSlot, PhaseOutputRef, SchemaVersion, SideTableRecord, StorageError,
+        StorageGeneration,
     },
 };
 
@@ -428,7 +428,7 @@ impl PhaseOutputPublisher {
         T: Send + Sync + 'static,
     {
         let slot_for_abandon = input.slot.clone();
-        let mut state = self.state.lock().expect("publisher mutex poisoned");
+        let state = self.state.lock().expect("publisher mutex poisoned");
         if let Err(error) =
             validate_snapshot_state(&state, input.snapshot, input.origin, input.target)
         {
@@ -470,6 +470,7 @@ impl PhaseOutputPublisher {
             self.storage.abandon(slot_for_abandon);
             return Err(error);
         }
+        drop(state);
         sort_parent_refs(&mut parents);
         let content_hash = match content_hash(
             &canonical_payload,
@@ -490,6 +491,37 @@ impl PhaseOutputPublisher {
             }
         };
         let parent_ids = parents.iter().map(AnyPhaseOutputRef::output).collect();
+
+        let payload = match self.storage.prepare_canonical_payload(
+            &input.slot,
+            input.payload,
+            storage_payload,
+            input.decode,
+        ) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.storage.abandon(slot_for_abandon);
+                return Err(PublishError::Storage {
+                    error: Box::new(error),
+                });
+            }
+        };
+        let mut state = self.state.lock().expect("publisher mutex poisoned");
+        if let Err(error) =
+            validate_snapshot_state(&state, input.snapshot, input.origin, input.target)
+                .and_then(|()| {
+                    validate_allowed_work_unit(
+                        &state,
+                        &input.phase,
+                        &input.work_unit,
+                        &input.output_kind,
+                    )
+                })
+                .and_then(|()| self.validate_parent_handles(input.snapshot, &parents))
+        {
+            self.storage.abandon(slot_for_abandon);
+            return Err(error);
+        }
 
         let captured_execution = self.captured_snapshot == Some(input.snapshot);
         let allow_instance = captured_execution
@@ -546,15 +578,11 @@ impl PhaseOutputPublisher {
         let publishes_open_buffer = input.origin == OutputOrigin::OpenBuffer
             && input.target == PublicationTarget::InternalOnly;
 
-        match self.storage.seal_canonical_instance(
-            SealCanonicalOutputInput {
-                slot: input.slot,
-                lineage: lineage.clone(),
-                side_tables: input.side_tables,
-                payload: input.payload,
-                canonical_bytes: storage_payload,
-                decode: input.decode,
-            },
+        match self.storage.seal_with_payload(
+            input.slot,
+            lineage.clone(),
+            input.side_tables,
+            &payload,
             allow_instance,
         ) {
             Ok(handle) => {
@@ -2124,6 +2152,99 @@ mod tests {
                 assert!(matches!(*error, StorageError::CollectedOutput { .. }));
             }
             other => panic!("expected collected parent rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn preparation_reentry_rechecks_snapshot_and_parent_before_publication() {
+        use crate::storage::{CollectInput, StoragePolicy};
+        use std::{sync::mpsc, time::Duration};
+
+        struct Reenter(Option<Box<dyn FnOnce() + Send + Sync>>);
+        impl Drop for Reenter {
+            fn drop(&mut self) {
+                if let Some(action) = self.0.take() {
+                    action();
+                }
+            }
+        }
+        for obsolete in [false, true] {
+            let snapshot = snapshot(92);
+            let mut owner = publisher(snapshot);
+            owner.storage = Arc::new(IrStorageService::with_memory_budgets(
+                StoragePolicy::with_blob_spill_threshold(0),
+                0,
+                0,
+            ));
+            let publisher = Arc::new(owner);
+            let parent = publish_text(
+                &publisher,
+                snapshot,
+                "parent",
+                "parent",
+                vec![],
+                IrSideTables::default(),
+                (
+                    OutputOrigin::PackageSource,
+                    PublicationTarget::CurrentPackage,
+                ),
+            )
+            .unwrap();
+            let reentrant = publisher.clone();
+            let input = PublishOutputInput {
+                slot: publisher.allocate(
+                    snapshot,
+                    phase(),
+                    work_unit("child"),
+                    output_kind(),
+                    SchemaVersion::new(1),
+                ),
+                snapshot,
+                phase: phase(),
+                work_unit: work_unit("child"),
+                output_kind: output_kind(),
+                schema_version: SchemaVersion::new(1),
+                payload: Reenter(Some(Box::new(move || {
+                    if obsolete {
+                        reentrant
+                            .replace_current_snapshot(snapshot, self::snapshot(93))
+                            .unwrap();
+                    } else {
+                        assert_eq!(
+                            reentrant
+                                .storage()
+                                .collect(CollectInput {
+                                    snapshot,
+                                    protected_outputs: vec![],
+                                })
+                                .outputs_dropped,
+                            1,
+                        );
+                    }
+                }))),
+                canonical_payload: Some(b"child".to_vec()),
+                storage_payload: Some(b"child".to_vec()),
+                decode: BlobDecoder::new(|_| Ok(Reenter(None))),
+                parents: vec![parent.erase()],
+                named_input_hashes: vec![named(1)],
+                side_tables: IrSideTables::default(),
+                origin: OutputOrigin::PackageSource,
+                target: PublicationTarget::CurrentPackage,
+            };
+            let (sent, received) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                sent.send(publisher.publish(input).map(|_| ())).unwrap();
+            });
+            let result = received
+                .recv_timeout(Duration::from_secs(10))
+                .expect("payload destruction must run outside publisher/storage locks");
+            worker.join().unwrap();
+            if obsolete {
+                assert!(matches!(result, Err(PublishError::ObsoleteSnapshot { .. })));
+            } else {
+                assert!(matches!(result, Err(PublishError::Storage { error })
+                    if matches!(*error, StorageError::CollectedOutput { .. })));
+            }
         }
     }
 

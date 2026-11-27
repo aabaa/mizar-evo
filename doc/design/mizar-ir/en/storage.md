@@ -98,7 +98,7 @@ kind.
 For blob-backed payloads, the typed read path first validates the handle
 generation, runtime kind tag and schema version. The schema-bound blob content
 hash is established when storage takes ownership of immutable bytes at sealing;
-reads reuse that identity without rehashing. External/cache bytes still undergo
+immutable memory-backed reads reuse that identity without rehashing. External/cache bytes still undergo
 their existing authentication. A cold read decodes only through the schema
 binding registered for that exact output kind and `T`. Schema mismatch, kind
 mismatch, corrupt bytes, or missing codec data
@@ -118,6 +118,9 @@ winner is shared after decoding. Discarded decoded values are destroyed outside
 the storage mutex. Collection removes cached values and prevents
 an in-flight decode from repopulating a collected slot. These mechanisms grant
 no cache, publication or proof authority.
+
+Disk-backed reads authenticate the bytes against the schema-bound fingerprint
+before decoding; immutable memory-backed reads retain the established identity.
 
 The handle is not proof evidence. Possessing a handle, including a handle
 rehydrated from cache by a later adapter, never upgrades proof status or trusted
@@ -159,6 +162,14 @@ resident and blob placement. The cache adapter authenticates supplied storage
 bytes against that fingerprint after handle validation. A resident seal without
 storage bytes has no fingerprint and cannot be encoded as a cache record.
 
+`IrStorageService::with_memory_budgets` optionally bounds resident encoded blob
+bytes and the canonical-byte charge of cached decoded blobs, alongside the
+existing decoded entry cap. Defaults preserve memory-backed storage. Encoded
+bytes beyond the budget use private temporary files whose lifetime follows the
+last storage/read owner. Placement never changes logical identity. Arbitrary
+resident values, decoder captures, transient read buffers and caller-held Arcs
+are outside these budgets; they are not a total process-memory limit.
+
 ## Side Tables
 
 Side tables are stored beside the sealed output, not inside published artifact
@@ -196,6 +207,9 @@ queries. `collect` may drop only outputs that are sealed or abandoned, have no
 retain owners, are outside the caller-provided protection roots, and are not
 covered by active in-crate guards.
 
+For budgeted services, releasing the last owner also evicts the decoded working-set
+entry; sealed slots, canonical backing and caller-held values remain readable.
+
 If downstream ownership state is unknown, callers must keep the affected
 outputs retained or protected. Collection is fail-closed: unknown protection is
 treated as still live by omission from the collectable set, and storage must
@@ -222,6 +236,10 @@ state must not change the second summary except for zero additional drops.
 Collection must not mutate sealed payload content, published artifacts,
 dependency fingerprints, proof status, or cache validation results.
 
+Collection visits a snapshot-local slot index and decrements per-physical-slot
+blob references across snapshots and sibling slots. Collected payloads, decoder
+captures and backing files are destroyed after releasing the storage mutex.
+
 ## Snapshot Replacement Boundary
 
 Task 13 adds current/obsolete snapshot state. Storage prepares for that rule by
@@ -245,6 +263,7 @@ be published as current results. Storage does not infer currentness from
 | runtime kind mismatch | Reject as `TypeMismatch`; never reinterpret bytes. |
 | lineage no longer matches canonical output id | Reject as `InvalidLineage` and abandon the pending slot. |
 | corrupt internal blob | Reject as `CorruptBlob` and let the caller rerun the producer or treat a cache-origin value as a miss. |
+| private spill write failure | Reject as `BlobWrite` and abandon the pending slot; publish no handle. |
 | stale generation | Reject as `StaleHandle`; do not reuse storage slots across incompatible handles. |
 
 All storage errors fail closed. If an error originates from cache rehydration,

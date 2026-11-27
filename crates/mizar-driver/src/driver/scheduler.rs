@@ -83,6 +83,7 @@ pub(super) struct RegistrySchedulerDispatcher<'a> {
             BuildSnapshotId,
             Option<CancellationToken>,
             BTreeMap<TaskId, Vec<PhaseResult>>,
+            CapturedTaskOwners,
         )>,
     >,
     #[expect(
@@ -98,6 +99,21 @@ pub(super) struct RegistrySchedulerDispatcher<'a> {
     pub(super) cache_owners: Vec<(TaskId, mizar_ir::identity::PhaseOutputId, RetainOwner)>,
     pub(super) native_checkpoint_observations:
         Option<(BuildSessionId, &'a mut Vec<NativeCheckpointObservation>)>,
+}
+
+// The queued job owns its inputs, including while a worker or dispatcher unwinds.
+struct CapturedTaskOwners {
+    publisher: Arc<PhaseOutputPublisher>,
+    owner: RetainOwner,
+    outputs: Vec<mizar_ir::identity::PhaseOutputId>,
+}
+
+impl Drop for CapturedTaskOwners {
+    fn drop(&mut self) {
+        for output in &self.outputs {
+            let _ = self.publisher.storage().release(*output, &self.owner);
+        }
+    }
 }
 
 impl<'a> RegistrySchedulerDispatcher<'a> {
@@ -174,6 +190,7 @@ impl RegistrySchedulerDispatcher<'_> {
                 BuildSnapshotId,
                 Option<CancellationToken>,
                 BTreeMap<TaskId, Vec<PhaseResult>>,
+                CapturedTaskOwners,
             )>();
             let job_receiver = Arc::new(Mutex::new(job_receiver));
             let (result_sender, result_receiver) = mpsc::channel();
@@ -189,7 +206,8 @@ impl RegistrySchedulerDispatcher<'_> {
                         let allocator = InMemorySessionIdAllocator::new();
                         loop {
                             let job = jobs.lock().expect("worker queue poisoned").recv();
-                            let Ok((task, task_snapshot, cancellation, mut parents)) = job else {
+                            let Ok((task, task_snapshot, cancellation, mut parents, owners)) = job
+                            else {
                                 break;
                             };
                             let result =
@@ -216,6 +234,7 @@ impl RegistrySchedulerDispatcher<'_> {
                                     let results = parents.remove(&task.id).unwrap_or_default();
                                     (task.id, outcome, results)
                                 }));
+                            drop(owners);
                             if completed.send(result).is_err() {
                                 break;
                             }
@@ -436,7 +455,7 @@ impl SchedulerTaskDispatcher for RegistrySchedulerDispatcher<'_> {
                 [PipelinePhase::SourceLoad] | [PipelinePhase::Frontend]
             )
         {
-            let parents = task
+            let parents: BTreeMap<_, _> = task
                 .task
                 .dependencies
                 .iter()
@@ -446,8 +465,44 @@ impl SchedulerTaskDispatcher for RegistrySchedulerDispatcher<'_> {
                         .map(|results| (id.clone(), results.clone()))
                 })
                 .collect();
-            jobs.send((task.task.clone(), task.snapshot, task.cancellation, parents))
-                .expect("native worker queue disconnected");
+            let mut owners = CapturedTaskOwners {
+                publisher: self.publisher.expect("captured publisher").clone(),
+                owner: RetainOwner::new(format!(
+                    "captured-task:{:p}:{:?}:{}",
+                    self,
+                    task.snapshot,
+                    task.task.id.as_str()
+                )),
+                outputs: Vec::new(),
+            };
+            for output in parents
+                .values()
+                .flatten()
+                .flat_map(|result| &result.output_refs)
+                .map(|output| output.output())
+            {
+                if owners.outputs.contains(&output) {
+                    continue;
+                }
+                if owners
+                    .publisher
+                    .storage()
+                    .retain(output, owners.owner.clone())
+                    .is_err()
+                {
+                    drop(owners);
+                    return Some(self.dispatch(task));
+                }
+                owners.outputs.push(output);
+            }
+            jobs.send((
+                task.task.clone(),
+                task.snapshot,
+                task.cancellation,
+                parents,
+                owners,
+            ))
+            .expect("native worker queue disconnected");
             self.active_workers += 1;
             return None;
         }
