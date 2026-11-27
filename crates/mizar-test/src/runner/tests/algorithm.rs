@@ -15,18 +15,22 @@ use mizar_proof::status::check_source_unary_caller_ensures_e2 as check_ensures_e
 use mizar_proof::status::consume_source_unary_caller_ensures_e4_existential as consume_ensures_e4;
 use mizar_proof::status::check_source_unary_caller_ensures_e4 as check_ensures_e4;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_checked_wire as produce_ensures_typing_checked_wire;
+use mizar_proof::status::consume_source_unary_caller_ensures_e1_typing_checked_wire as consume_ensures_typing_checked_wire;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_metadata as produce_ensures_typing_metadata;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_checked_handoff as produce_ensures_typing_handoff;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_trusted_metadata_with_wire as produce_ensures_typing_trusted;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire as produce_ensures_single_checked_wire;
+use mizar_proof::status::consume_source_unary_caller_ensures_e1_single_valuedness_checked_wire as consume_ensures_single_checked_wire;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_metadata as produce_ensures_single_metadata;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_checked_handoff as produce_ensures_single_handoff;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_trusted_metadata_with_wire as produce_ensures_single_trusted;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_inhabitation_checked_wire as produce_ensures_inhabitation_checked_wire;
+use mizar_proof::status::consume_source_unary_caller_ensures_e1_inhabitation_checked_wire as consume_ensures_inhabitation_checked_wire;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_inhabitation_metadata as produce_ensures_inhabitation_metadata;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_inhabitation_checked_handoff as produce_ensures_inhabitation_handoff;
 use mizar_proof::status::produce_source_unary_caller_ensures_e1_inhabitation_trusted_metadata_with_wire as produce_ensures_inhabitation_trusted;
 use mizar_proof::status::produce_source_unary_caller_ensures_e2_checked_wire as produce_ensures_e2_checked_wire;
+use mizar_proof::status::consume_source_unary_caller_ensures_e2_checked_wire as consume_ensures_e2_checked_wire;
 use mizar_proof::status::produce_source_unary_caller_ensures_e2_metadata as produce_ensures_e2_metadata;
 use mizar_proof::status::produce_source_unary_caller_ensures_e2_checked_handoff as produce_ensures_e2_handoff;
 use mizar_proof::status::produce_source_unary_caller_ensures_e2_trusted_metadata_with_wire as produce_ensures_e2_trusted;
@@ -1599,6 +1603,22 @@ fn unary_caller_ensures_e2_evidence_checks_genuine_source() {
                 let metadata_before = produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let trusted_before = produce_ensures_e2_trusted(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let handoff_before = produce_ensures_e2_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                let mut extended = handoff_before.2.clone();
+                extended.push(0);
+                let mut prefix_changed = handoff_before.2.clone();
+                prefix_changed[0] ^= 1;
+                let mut tail_changed = handoff_before.2.clone();
+                *tail_changed.last_mut().unwrap() ^= 1;
+                for supplied in [&[][..], &handoff_before.2[..handoff_before.2.len() - 1], &extended, &prefix_changed, &tail_changed] {
+                    let supplied_before = supplied.to_vec();
+                    assert_eq!(consume_ensures_e2_checked_wire(
+                        &source, &typed, collected.env(), &core, &request, &policy, supplied).unwrap_err(),
+                        "algorithm.proof.caller_ensures_e2_wire_mismatch");
+                    assert_eq!(supplied, supplied_before);
+                }
+                assert_eq!(consume_ensures_e2_checked_wire(
+                    &source, &typed, collected.env(), &core, &request, &policy, &handoff_before.2).unwrap(),
+                    (handoff_before.0.clone(), handoff_before.1.clone()));
                 for current_policy in [
                     policy.clone(),
                     policy.clone().with_kernel_evidence_formats([mizar_proof::policy::KernelEvidenceFormat::BuiltinKernelEvidence]),
@@ -1608,6 +1628,8 @@ fn unary_caller_ensures_e2_evidence_checks_genuine_source() {
                     policy.clone().with_schema_version(policy.schema_version() + 1),
                 ] {
                     let produced = produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap();
+                    assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &produced.2).unwrap(),
+                        (produced.0.clone(), produced.1.clone()));
                     assert_eq!(produced.2, wire);
                     let decision = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
                         .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
@@ -1874,6 +1896,22 @@ fn unary_caller_ensures_inhabitation_evidence_checks_genuine_source() {
                 let metadata_before = produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let trusted_before = produce_ensures_inhabitation_trusted(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let handoff_before = produce_ensures_inhabitation_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                let mut extended = handoff_before.2.clone();
+                extended.push(0);
+                let mut prefix_changed = handoff_before.2.clone();
+                prefix_changed[0] ^= 1;
+                let mut tail_changed = handoff_before.2.clone();
+                *tail_changed.last_mut().unwrap() ^= 1;
+                for supplied in [&[][..], &handoff_before.2[..handoff_before.2.len() - 1], &extended, &prefix_changed, &tail_changed] {
+                    let supplied_before = supplied.to_vec();
+                    assert_eq!(consume_ensures_inhabitation_checked_wire(
+                        &source, &typed, collected.env(), &core, &request, &policy, supplied).unwrap_err(),
+                        "algorithm.proof.caller_ensures_e1_inhabitation_wire_mismatch");
+                    assert_eq!(supplied, supplied_before);
+                }
+                assert_eq!(consume_ensures_inhabitation_checked_wire(
+                    &source, &typed, collected.env(), &core, &request, &policy, &handoff_before.2).unwrap(),
+                    (handoff_before.0.clone(), handoff_before.1.clone()));
                 for current_policy in [
                     policy.clone(),
                     policy.clone().with_kernel_evidence_formats([mizar_proof::policy::KernelEvidenceFormat::BuiltinKernelEvidence]),
@@ -1883,6 +1921,8 @@ fn unary_caller_ensures_inhabitation_evidence_checks_genuine_source() {
                     policy.clone().with_schema_version(policy.schema_version() + 1),
                 ] {
                     let produced = produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap();
+                    assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &produced.2).unwrap(),
+                        (produced.0.clone(), produced.1.clone()));
                     assert_eq!(produced.2, wire);
                     let decision = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
                         .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
@@ -2163,6 +2203,22 @@ fn unary_caller_ensures_single_valuedness_evidence_checks_genuine_source() {
                 let metadata_before = produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let trusted_before = produce_ensures_single_trusted(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let handoff_before = produce_ensures_single_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                let mut extended = handoff_before.2.clone();
+                extended.push(0);
+                let mut prefix_changed = handoff_before.2.clone();
+                prefix_changed[0] ^= 1;
+                let mut tail_changed = handoff_before.2.clone();
+                *tail_changed.last_mut().unwrap() ^= 1;
+                for supplied in [&[][..], &handoff_before.2[..handoff_before.2.len() - 1], &extended, &prefix_changed, &tail_changed] {
+                    let supplied_before = supplied.to_vec();
+                    assert_eq!(consume_ensures_single_checked_wire(
+                        &source, &typed, collected.env(), &core, &request, &policy, supplied).unwrap_err(),
+                        "algorithm.proof.caller_ensures_e1_single_valuedness_wire_mismatch");
+                    assert_eq!(supplied, supplied_before);
+                }
+                assert_eq!(consume_ensures_single_checked_wire(
+                    &source, &typed, collected.env(), &core, &request, &policy, &handoff_before.2).unwrap(),
+                    (handoff_before.0.clone(), handoff_before.1.clone()));
                 for current_policy in [
                     policy.clone(),
                     policy.clone().with_kernel_evidence_formats([mizar_proof::policy::KernelEvidenceFormat::BuiltinKernelEvidence]),
@@ -2172,6 +2228,8 @@ fn unary_caller_ensures_single_valuedness_evidence_checks_genuine_source() {
                     policy.clone().with_schema_version(policy.schema_version() + 1),
                 ] {
                     let produced = produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap();
+                    assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &produced.2).unwrap(),
+                        (produced.0.clone(), produced.1.clone()));
                     assert_eq!(produced.2, wire);
                     let decision = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
                         .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
@@ -2435,6 +2493,22 @@ fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
                 let metadata_before = produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let trusted_before = produce_ensures_typing_trusted(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
                 let handoff_before = produce_ensures_typing_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                let mut extended = handoff_before.2.clone();
+                extended.push(0);
+                let mut prefix_changed = handoff_before.2.clone();
+                prefix_changed[0] ^= 1;
+                let mut tail_changed = handoff_before.2.clone();
+                *tail_changed.last_mut().unwrap() ^= 1;
+                for supplied in [&[][..], &handoff_before.2[..handoff_before.2.len() - 1], &extended, &prefix_changed, &tail_changed] {
+                    let supplied_before = supplied.to_vec();
+                    assert_eq!(consume_ensures_typing_checked_wire(
+                        &source, &typed, collected.env(), &core, &request, &policy, supplied).unwrap_err(),
+                        "algorithm.proof.caller_ensures_e1_typing_wire_mismatch");
+                    assert_eq!(supplied, supplied_before);
+                }
+                assert_eq!(consume_ensures_typing_checked_wire(
+                    &source, &typed, collected.env(), &core, &request, &policy, &handoff_before.2).unwrap(),
+                    (handoff_before.0.clone(), handoff_before.1.clone()));
                 for current_policy in [
                     policy.clone(),
                     policy.clone().with_kernel_evidence_formats([mizar_proof::policy::KernelEvidenceFormat::BuiltinKernelEvidence]),
@@ -2444,6 +2518,8 @@ fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
                     policy.clone().with_schema_version(policy.schema_version() + 1),
                 ] {
                     let produced = produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap();
+                    assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &produced.2).unwrap(),
+                        (produced.0.clone(), produced.1.clone()));
                     assert_eq!(produced.2, wire);
                     let decision = mizar_proof::policy::ProofPolicyEvaluator::new(current_policy.clone())
                         .evaluate_candidate(&mizar_proof::policy::PolicyCandidate::KernelResult(
@@ -2918,6 +2994,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
     let mut single_evidence_target = None;
     let mut inhabitation_evidence_target = None;
     let mut prerequisite_wire_baseline = None;
+    let mut prerequisite_cross_wire_refused = [false; 4];
     let mut checked_wire_baseline = None;
     let mut cross_wire_refused = false;
     for (source_skip, package, module, formal, actual, child, caller_name, flags, trivia, equivalent) in [
@@ -3579,6 +3656,28 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         let baseline_wires = prerequisite_wire_baseline.get_or_insert_with(|| wires.clone());
         assert_eq!(wires == *baseline_wires, equivalent);
         assert_eq!([
+            consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &wires[0]).unwrap(),
+            consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &wires[1]).unwrap(),
+            consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &wires[2]).unwrap(),
+            consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &wires[3]).unwrap(),
+        ], produced_prerequisites.clone().map(|produced| (produced.0, produced.1)));
+        let cross_results = [
+            consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &baseline_wires[0]),
+            consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &baseline_wires[1]),
+            consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &baseline_wires[2]),
+            consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &policy, &baseline_wires[3]),
+        ];
+        for (index, (result, role)) in cross_results.into_iter().zip([
+            "e1_typing", "e1_single_valuedness", "e1_inhabitation", "e2",
+        ]).enumerate() {
+            if wires[index] != baseline_wires[index] {
+                assert_eq!(result.unwrap_err(), format!("algorithm.proof.caller_ensures_{role}_wire_mismatch"));
+                prerequisite_cross_wire_refused[index] = true;
+            } else {
+                assert_eq!(result.unwrap(), (produced_prerequisites[index].0.clone(), produced_prerequisites[index].1.clone()));
+            }
+        }
+        assert_eq!([
             produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &policy).unwrap(),
             produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &policy).unwrap(),
             produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &policy).unwrap(),
@@ -3841,6 +3940,12 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                     produce_ensures_inhabitation_handoff(&source, &typed, collected.env(), current, &request, &current_policy).unwrap(),
                     produce_ensures_e2_handoff(&source, &typed, collected.env(), current, &request, &current_policy).unwrap(),
                 ];
+                assert_eq!([
+                    consume_ensures_typing_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy, &handoff_variants[0].2).unwrap(),
+                    consume_ensures_single_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy, &handoff_variants[1].2).unwrap(),
+                    consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy, &handoff_variants[2].2).unwrap(),
+                    consume_ensures_e2_checked_wire(&source, &typed, collected.env(), current, &request, &current_policy, &handoff_variants[3].2).unwrap(),
+                ], handoff_variants.clone().map(|handoff| (handoff.0, handoff.1)));
                 for ((handoff, original), schema) in handoff_variants.iter().zip(&prerequisite_handoffs).zip([2, 2, 1, 1]) {
                     assert_eq!(handoff.4, original.4);
                     assert_eq!(handoff.3, Some(caller_ensures_metadata_oracle(&original.4, schema, &handoff.0, &current_policy)));
@@ -4043,6 +4148,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
             assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
+            assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &denied, &[]).unwrap_err(),
+                "algorithm.proof.unary_caller_e1_typing_policy_rejected");
             assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_typing_policy_rejected");
             assert_eq!(produce_ensures_typing_handoff(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
@@ -4059,6 +4166,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 "algorithm.proof.unary_caller_e1_single_valuedness_policy_rejected");
             assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_single_valuedness_policy_rejected");
+            assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &denied, &[]).unwrap_err(),
+                "algorithm.proof.unary_caller_e1_single_valuedness_policy_rejected");
             assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e1_single_valuedness_policy_rejected");
             assert_eq!(produce_ensures_single_handoff(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
@@ -4072,6 +4181,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.native_e1_policy_rejected");
             assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
+                "algorithm.proof.native_e1_policy_rejected");
+            assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &denied, &[]).unwrap_err(),
                 "algorithm.proof.native_e1_policy_rejected");
             assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.native_e1_policy_rejected");
@@ -4224,6 +4335,8 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
             assert_eq!(check_ensures_e2(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e2_policy_rejected");
             assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
+                "algorithm.proof.unary_caller_e2_policy_rejected");
+            assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &denied, &[]).unwrap_err(),
                 "algorithm.proof.unary_caller_e2_policy_rejected");
             assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, &denied).unwrap_err(),
                 "algorithm.proof.unary_caller_e2_policy_rejected");
@@ -4474,6 +4587,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         assert_eq!((source, typed, collected.env().clone()), before);
     }
     assert!(cross_wire_refused);
+    assert!(prerequisite_cross_wire_refused.into_iter().all(|refused| refused));
 }
 
 #[test]
@@ -4683,6 +4797,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(consume_ensures_typing(&source, &typed, symbols, &core, &changed, current_policy).err().unwrap(), invalid, "request {mutation}");
             assert_eq!(check_ensures_typing(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
+            assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, symbols, &core, &changed, current_policy, &[]).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_typing_metadata(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_typing_handoff(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_typing_trusted(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
@@ -4691,6 +4806,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(check_ensures_single(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_single_checked_wire(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
+            assert_eq!(consume_ensures_single_checked_wire(&source, &typed, symbols, &core, &changed, current_policy, &[]).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_single_metadata(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_single_handoff(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_single_trusted(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
@@ -4698,6 +4814,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures_single(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(check_ensures_inhabitation(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
+            assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, symbols, &core, &changed, current_policy, &[]).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
@@ -4730,6 +4847,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(NativeE2::from_source(&source, &typed, symbols, &core, &changed, current_policy).err().unwrap(), invalid, "request {mutation}");
             assert_eq!(check_ensures_e2(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
+            assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, symbols, &core, &changed, current_policy, &[]).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_e2_metadata(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_e2_handoff(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
             assert_eq!(produce_ensures_e2_trusted(&source, &typed, symbols, &core, &changed, current_policy).unwrap_err(), invalid, "request {mutation}");
@@ -4940,6 +5058,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(consume_ensures_typing(&source, &forged, symbols, &core, &request, current_policy).err().unwrap(), forged_error);
         assert_eq!(check_ensures_typing(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_typing_checked_wire(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
+        assert_eq!(consume_ensures_typing_checked_wire(&source, &forged, symbols, &core, &request, current_policy, &[]).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_typing_metadata(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_typing_handoff(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_typing_trusted(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
@@ -4948,6 +5067,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(project_ensures(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(check_ensures_single(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_single_checked_wire(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
+        assert_eq!(consume_ensures_single_checked_wire(&source, &forged, symbols, &core, &request, current_policy, &[]).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_single_metadata(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_single_handoff(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_single_trusted(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
@@ -4955,6 +5075,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(project_ensures_single(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(check_ensures_inhabitation(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
+        assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &forged, symbols, &core, &request, current_policy, &[]).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_inhabitation_metadata(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_inhabitation_handoff(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_inhabitation_trusted(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
@@ -4987,6 +5108,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
         assert_eq!(NativeE2::from_source(&source, &forged, symbols, &core, &request, current_policy).err().unwrap(), forged_error);
         assert_eq!(check_ensures_e2(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_e2_checked_wire(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
+        assert_eq!(consume_ensures_e2_checked_wire(&source, &forged, symbols, &core, &request, current_policy, &[]).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_e2_metadata(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_e2_handoff(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
         assert_eq!(produce_ensures_e2_trusted(&source, &forged, symbols, &core, &request, current_policy).unwrap_err(), forged_error);
@@ -5075,6 +5197,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(consume_ensures_typing(&source, &typed, symbols, &changed, &request, current_policy).err().unwrap(), invalid, "Core {index}");
             assert_eq!(check_ensures_typing(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
+            assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, symbols, &changed, &request, current_policy, &[]).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_typing_metadata(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_typing_handoff(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_typing_trusted(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
@@ -5083,6 +5206,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(check_ensures_single(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_single_checked_wire(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
+            assert_eq!(consume_ensures_single_checked_wire(&source, &typed, symbols, &changed, &request, current_policy, &[]).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_single_metadata(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_single_handoff(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_single_trusted(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
@@ -5090,6 +5214,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures_single(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(check_ensures_inhabitation(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
+            assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, symbols, &changed, &request, current_policy, &[]).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
@@ -5122,6 +5247,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(NativeE2::from_source(&source, &typed, symbols, &changed, &request, current_policy).err().unwrap(), invalid, "Core {index}");
             assert_eq!(check_ensures_e2(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
+            assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, symbols, &changed, &request, current_policy, &[]).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_e2_metadata(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_e2_handoff(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
             assert_eq!(produce_ensures_e2_trusted(&source, &typed, symbols, &changed, &request, current_policy).unwrap_err(), invalid, "Core {index}");
@@ -5132,6 +5258,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(consume_ensures_typing(&source, &forged, symbols, &changed, &wrong_request, current_policy).err().unwrap(), forged_error, "combined {index}");
             assert_eq!(check_ensures_typing(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_typing_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
+            assert_eq!(consume_ensures_typing_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy, &[]).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_typing_metadata(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_typing_handoff(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_typing_trusted(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
@@ -5140,6 +5267,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(check_ensures_single(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_single_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
+            assert_eq!(consume_ensures_single_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy, &[]).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_single_metadata(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_single_handoff(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_single_trusted(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
@@ -5147,6 +5275,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(project_ensures_single(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(check_ensures_inhabitation(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
+            assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy, &[]).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_inhabitation_metadata(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_inhabitation_handoff(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_inhabitation_trusted(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
@@ -5179,6 +5308,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             assert_eq!(NativeE2::from_source(&source, &forged, symbols, &changed, &wrong_request, current_policy).err().unwrap(), forged_error, "combined {index}");
             assert_eq!(check_ensures_e2(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_e2_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
+            assert_eq!(consume_ensures_e2_checked_wire(&source, &forged, symbols, &changed, &wrong_request, current_policy, &[]).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_e2_metadata(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_e2_handoff(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
             assert_eq!(produce_ensures_e2_trusted(&source, &forged, symbols, &changed, &wrong_request, current_policy).unwrap_err(), forged_error, "combined {index}");
@@ -5561,6 +5691,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 assert_eq!(consume_ensures_typing(&source, &typed, symbols, &other_core, &other_request, current_policy).err().unwrap(), invalid);
                 assert_eq!(check_ensures_typing(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
+                assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy, &[]).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_typing_metadata(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_typing_handoff(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_typing_trusted(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
@@ -5569,6 +5700,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 assert_eq!(project_ensures(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(check_ensures_single(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_single_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
+                assert_eq!(consume_ensures_single_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy, &[]).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_single_metadata(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_single_handoff(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_single_trusted(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
@@ -5576,6 +5708,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 assert_eq!(project_ensures_single(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(check_ensures_inhabitation(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
+                assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy, &[]).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
@@ -5608,6 +5741,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                 assert_eq!(NativeE2::from_source(&source, &typed, symbols, &other_core, &other_request, current_policy).err().unwrap(), invalid);
                 assert_eq!(check_ensures_e2(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
+                assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, symbols, &other_core, &other_request, current_policy, &[]).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_e2_metadata(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_e2_handoff(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
                 assert_eq!(produce_ensures_e2_trusted(&source, &typed, symbols, &other_core, &other_request, current_policy).unwrap_err(), invalid);
@@ -5697,6 +5831,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                     assert_eq!(consume_ensures_typing(s, t, e, &core, current_request, current_policy).err().unwrap(), expected);
                     assert_eq!(check_ensures_typing(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_typing_checked_wire(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
+                    assert_eq!(consume_ensures_typing_checked_wire(s, t, e, &core, current_request, current_policy, &[]).unwrap_err(), expected);
                     assert_eq!(produce_ensures_typing_metadata(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_typing_handoff(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_typing_trusted(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
@@ -5705,6 +5840,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                     assert_eq!(project_ensures(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(check_ensures_single(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_single_checked_wire(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
+                    assert_eq!(consume_ensures_single_checked_wire(s, t, e, &core, current_request, current_policy, &[]).unwrap_err(), expected);
                     assert_eq!(produce_ensures_single_metadata(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_single_handoff(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_single_trusted(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
@@ -5712,6 +5848,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                     assert_eq!(project_ensures_single(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(check_ensures_inhabitation(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_inhabitation_checked_wire(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
+                    assert_eq!(consume_ensures_inhabitation_checked_wire(s, t, e, &core, current_request, current_policy, &[]).unwrap_err(), expected);
                     assert_eq!(produce_ensures_inhabitation_metadata(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_inhabitation_handoff(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_inhabitation_trusted(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
@@ -5744,6 +5881,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
                     assert_eq!(NativeE2::from_source(s, t, e, &core, current_request, current_policy).err().unwrap(), expected);
                     assert_eq!(check_ensures_e2(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_e2_checked_wire(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
+                    assert_eq!(consume_ensures_e2_checked_wire(s, t, e, &core, current_request, current_policy, &[]).unwrap_err(), expected);
                     assert_eq!(produce_ensures_e2_metadata(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_e2_handoff(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
                     assert_eq!(produce_ensures_e2_trusted(s, t, e, &core, current_request, current_policy).unwrap_err(), expected);
@@ -5889,6 +6027,12 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
             produce_ensures_inhabitation_handoff(&source, &typed, symbols, &core, &request, &policy).unwrap(),
             produce_ensures_e2_handoff(&source, &typed, symbols, &core, &request, &policy).unwrap(),
         ], original_handoffs);
+        assert_eq!([
+            consume_ensures_typing_checked_wire(&source, &typed, symbols, &core, &request, &policy, &original_checked_wires[0].2).unwrap(),
+            consume_ensures_single_checked_wire(&source, &typed, symbols, &core, &request, &policy, &original_checked_wires[1].2).unwrap(),
+            consume_ensures_inhabitation_checked_wire(&source, &typed, symbols, &core, &request, &policy, &original_checked_wires[2].2).unwrap(),
+            consume_ensures_e2_checked_wire(&source, &typed, symbols, &core, &request, &policy, &original_checked_wires[3].2).unwrap(),
+        ], original_checked_wires.clone().map(|produced| (produced.0, produced.1)));
         assert_eq!([
             produce_ensures_typing_trusted(&source, &typed, symbols, &core, &request, &policy).unwrap(),
             produce_ensures_single_trusted(&source, &typed, symbols, &core, &request, &policy).unwrap(),
@@ -6039,6 +6183,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
                 assert_eq!(check_ensures_e2(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6046,6 +6191,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(project_ensures_e2(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6054,6 +6200,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(project_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6061,6 +6208,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(project_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6145,6 +6293,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
                 assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_typing_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6153,6 +6302,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(project_ensures(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_single_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6160,6 +6310,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(project_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6192,6 +6343,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
                 assert_eq!(NativeE2::from_source(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), error, "{label}");
                 assert_eq!(check_ensures_e2(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
+                assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_handoff(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
                 assert_eq!(produce_ensures_e2_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), error, "{label}");
@@ -6251,6 +6403,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), current_core, current_request, current_policy).err().unwrap(), error);
             assert_eq!(check_ensures_typing(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
+            assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy, &[]).unwrap_err(), error);
             assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_typing_handoff(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_typing_trusted(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
@@ -6259,6 +6412,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(project_ensures(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(check_ensures_single(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
+            assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy, &[]).unwrap_err(), error);
             assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_single_handoff(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_single_trusted(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
@@ -6266,6 +6420,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(project_ensures_single(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
+            assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy, &[]).unwrap_err(), error);
             assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_inhabitation_handoff(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
@@ -6297,6 +6452,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             assert_eq!(NativeE2::from_source(&source, &typed, collected.env(), current_core, current_request, current_policy).err().unwrap(), error);
             assert_eq!(check_ensures_e2(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
+            assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), current_core, current_request, current_policy, &[]).unwrap_err(), error);
             assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_e2_handoff(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
             assert_eq!(produce_ensures_e2_trusted(&source, &typed, collected.env(), current_core, current_request, current_policy).unwrap_err(), error);
@@ -8760,6 +8916,8 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
+        assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &[]).unwrap_err(),
+            "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_typing_trusted(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
@@ -8768,6 +8926,8 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
+        assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &[]).unwrap_err(),
+            "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_single_trusted(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
@@ -8775,6 +8935,8 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
         assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
+            "algorithms.unary_child.invalid_caller_e2_request");
+        assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &[]).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
         assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
             "algorithms.unary_child.invalid_caller_e2_request");
@@ -8846,6 +9008,9 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
             mizar_vc::generator::check_source_unary_child_call_caller_e2_request_with_schema(
                 &source, &typed, collected.env(), &core, &request).unwrap_err());
         assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
+            mizar_vc::generator::check_source_unary_child_call_caller_e2_request_with_schema(
+                &source, &typed, collected.env(), &core, &request).unwrap_err());
+        assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, &current_policy, &[]).unwrap_err(),
             mizar_vc::generator::check_source_unary_child_call_caller_e2_request_with_schema(
                 &source, &typed, collected.env(), &core, &request).unwrap_err());
         assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, &current_policy).unwrap_err(),
@@ -9056,14 +9221,17 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
         assert_eq!(consume_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), upstream);
         assert_eq!(check_ensures_typing(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
+        assert_eq!(consume_ensures_typing_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), upstream);
         assert_eq!(produce_ensures_typing_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_typing_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(check_ensures_single(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
+        assert_eq!(consume_ensures_single_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), upstream);
         assert_eq!(produce_ensures_single_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_single_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(check_ensures_inhabitation(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
+        assert_eq!(consume_ensures_inhabitation_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), upstream);
         assert_eq!(produce_ensures_inhabitation_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_inhabitation_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(accept_ensures_e1(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
@@ -9098,6 +9266,7 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
         assert_eq!(NativeE2::from_source(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), upstream);
         assert_eq!(check_ensures_e2(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
+        assert_eq!(consume_ensures_e2_checked_wire(&source, &typed, collected.env(), &core, &request, current_policy, &[]).unwrap_err(), upstream);
         assert_eq!(produce_ensures_e2_metadata(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(produce_ensures_e2_trusted(&source, &typed, collected.env(), &core, &request, current_policy).unwrap_err(), upstream);
         assert_eq!(consume_single(&source, &typed, collected.env(), &core, &request, current_policy).err().unwrap(), upstream);

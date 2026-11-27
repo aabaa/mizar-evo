@@ -1967,6 +1967,27 @@ fn caller_ensures_prerequisite_metadata(
     }
 }
 
+/// Associates untrusted wire with freshly checked caller ensures E1 single-valuedness evidence.
+/// Exact bytes grant no retained currentness or later authority.
+pub fn consume_source_unary_caller_ensures_e1_single_valuedness_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    wire: &[u8],
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, checked_wire, _, _) =
+        produce_source_unary_caller_ensures_e1_single_valuedness_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    if wire != checked_wire.as_slice() {
+        return Err("algorithm.proof.caller_ensures_e1_single_valuedness_wire_mismatch".to_owned());
+    }
+    Ok((result, decision))
+}
+
 /// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
 /// Exact bytes grant no additional authority.
 pub fn produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire(
@@ -2800,6 +2821,27 @@ pub fn check_source_unary_caller_ensures_e2(
     Ok((result, decision))
 }
 
+/// Associates untrusted wire with freshly checked caller ensures E2 evidence.
+/// Exact bytes grant no retained currentness or later authority.
+pub fn consume_source_unary_caller_ensures_e2_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    wire: &[u8],
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, checked_wire, _, _) =
+        produce_source_unary_caller_ensures_e2_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    if wire != checked_wire.as_slice() {
+        return Err("algorithm.proof.caller_ensures_e2_wire_mismatch".to_owned());
+    }
+    Ok((result, decision))
+}
+
 /// Returns the actual result, decision and entire wire parsed and Kernel-checked in this call.
 /// Exact bytes grant no additional authority.
 pub fn produce_source_unary_caller_ensures_e2_checked_wire(
@@ -3477,6 +3519,27 @@ pub fn check_source_unary_caller_ensures_e1_typing(
     let (result, decision, _) = produce_source_unary_caller_ensures_e1_typing_checked_wire(
         source, typed, symbols, core, request, policy,
     )?;
+    Ok((result, decision))
+}
+
+/// Associates untrusted wire with freshly checked caller ensures E1 typing evidence.
+/// Exact bytes grant no retained currentness or later authority.
+pub fn consume_source_unary_caller_ensures_e1_typing_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    wire: &[u8],
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, checked_wire, _, _) =
+        produce_source_unary_caller_ensures_e1_typing_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    if wire != checked_wire.as_slice() {
+        return Err("algorithm.proof.caller_ensures_e1_typing_wire_mismatch".to_owned());
+    }
     Ok((result, decision))
 }
 
@@ -4427,6 +4490,27 @@ pub fn check_source_unary_caller_ensures_e1_inhabitation(
     let (result, decision, _) = produce_source_unary_caller_ensures_e1_inhabitation_checked_wire(
         source, typed, symbols, core, request, policy,
     )?;
+    Ok((result, decision))
+}
+
+/// Associates untrusted wire with freshly checked caller ensures E1 inhabitation evidence.
+/// Exact bytes grant no retained currentness or later authority.
+pub fn consume_source_unary_caller_ensures_e1_inhabitation_checked_wire(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    wire: &[u8],
+) -> Result<(KernelCheckResult, crate::policy::PolicyDecision), String> {
+    let (result, decision, checked_wire, _, _) =
+        produce_source_unary_caller_ensures_e1_inhabitation_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    if wire != checked_wire.as_slice() {
+        return Err("algorithm.proof.caller_ensures_e1_inhabitation_wire_mismatch".to_owned());
+    }
     Ok((result, decision))
 }
 
