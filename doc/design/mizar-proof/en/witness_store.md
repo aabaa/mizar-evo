@@ -219,6 +219,12 @@ Artifact retains canonical parsing, duplicate-key/UTF-8/path/I/O and metadata/re
 Call unchanged `stage(self)` once, mapping its error to String. Change only payload_schema to `mizar-proof/source-unary-caller-ensures-e4-witness-file`1.0/canonical=true, staged_payload_hash to the expected whole FILE hash and artifact_reference_candidate to Some(expected.clone()). Preserve every other staged field and whole provenance by move; generic wire hash and FILE hash remain distinct.
 This unpublished structural association authenticates no arbitrary public Draft bytes, obligation, evidence or currentness. It grants no acceptance, replay, cache, committed publication or later authority. The existing committed constructor dispatches caller FILEs to the caller reader before `publish_ref` admits the staged Ref3.0; this grants only committed reachability, preserving the raw projection and generic reference-free stage.
 
+## Caller ensures E1 typing witness file staging
+
+`ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file(self, read: &PublishedArtifactRead, expected: &ProofWitnessRef) -> Result<ProofWitnessStagedRef, String>` first calls the [caller reader](#caller-ensures-e1-typing-witness-file-reader), preserving its String. Then require DischargedBuiltin, exact `mizar-proof/source-unary-caller-ensures-e1-typing-checked-wire`2.0/canonical=true, absent selected witness hash, equal obligation id/whole typed fingerprint/path/whole kernel_acceptance and entire recovered bytes equal to Draft payload. Own mismatch returns `source unary caller ensures E1 typing witness file staging mismatch`; reader validation fixes the expected Builtin profile and original Interface/evidence versions.
+Call unchanged `stage(self)` once, mapping its error to String. Change only payload_schema to `mizar-proof/source-unary-caller-ensures-e1-typing-witness-file`1.0/canonical=true, staged_payload_hash to the expected whole FILE hash and artifact_reference_candidate to Some(expected.clone()). Preserve every other staged field and whole provenance by move; generic wire hash and FILE hash remain distinct.
+This unpublished structural association authenticates no arbitrary public Draft bytes, obligation, evidence or currentness. It grants no acceptance, replay, cache, committed publication or later authority. Caller publication remains refused; raw Open/incomplete/MISS and generic reference-free staging stay unchanged.
+
 ## Provenance Metadata
 
 Staged and published records preserve provenance needed for diagnostics and
