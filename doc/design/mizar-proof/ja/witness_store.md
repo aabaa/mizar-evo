@@ -334,3 +334,9 @@ No exhaustive public enum exceptions are owned by this module.
 witness store は proof search、premise selection、substitution invention、ATP/SAT backend 呼び出し、
 kernel 呼び出し、cache query、artifact manifest write、placeholder witness reference publication
 を行わない。
+
+## Caller ensures E4 witness file reader
+
+`read_source_unary_caller_ensures_e4_witness_file(&PublishedArtifactRead, &ProofWitnessRef) -> Result<Vec<u8>, String>` は caller FILE の構造だけを検証する。OBJECT、path 付き schema version compatibility、正確な family・八キー・型、caller checked-wire2.0、小文字 ASCII の非空偶数 hex の順に確認する。FILE 全体を Artifact1.0・除外無しで再 hash し read.artifact_hash と照合する。
+実 FILE の identity・全 metadata・path・計算 hash から固定 Ref3.0/DischargedBuiltin/FormulaSubstitutionKernelEvidence の未信頼 JSON を構成し、既存 Builtin codec へ渡す。expected hash、Ref 全体、original Interface caller-ensures-E4 family1.0、evidence2.0 を照合し wire 全体だけを返す。下位 error は String のまま。正確な規則は [English](../en/witness_store.md#caller-ensures-e4-witness-file-reader)。
+整合的に再 hash した `00` も構造的に読めるが obligation・evidence・currentness の認証、replay、acceptance、cache、staging、committed publication、durable transport association の権限は無い。既存 theorem/state reader と reference-free generic stage は変更しない。
