@@ -2060,8 +2060,17 @@ impl CompilerDriver {
                 diagnostic_index: None,
             });
         }
-        while !execution.is_finished() {
-            execution.advance(&mut dispatcher);
+        if mode != SubmissionMode::Deferred
+            && cache_policy == CacheSchedulingPolicy::Disabled
+            && native_cache.is_none()
+            && oracle.is_none()
+            && dispatcher.supports_captured_workers()
+        {
+            dispatcher.run_captured_workers(&mut execution, worker_count);
+        } else {
+            while !execution.is_finished() {
+                execution.advance(&mut dispatcher);
+            }
         }
         let phase_results = std::mem::take(&mut dispatcher.phase_results);
         cached_sources.append(&mut dispatcher.cache_owners);

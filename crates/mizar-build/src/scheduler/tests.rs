@@ -2553,3 +2553,182 @@ fn state_for(run: &SchedulerRun, task_id: &TaskId) -> TaskState {
         .expect("state exists")
         .state
 }
+
+struct PendingDispatcher {
+    held: TaskId,
+    pending: Vec<(TaskId, SchedulerQueue)>,
+    started: Vec<TaskId>,
+    max_active: usize,
+    max_source: usize,
+    refilled_while_held: bool,
+    outcome: Option<(TaskId, SchedulerDispatchStatus)>,
+    cancel_on_wait: Option<CancellationSignal>,
+}
+
+impl PendingDispatcher {
+    fn new(held: TaskId) -> Self {
+        Self {
+            held,
+            pending: Vec::new(),
+            started: Vec::new(),
+            max_active: 0,
+            max_source: 0,
+            refilled_while_held: false,
+            outcome: None,
+            cancel_on_wait: None,
+        }
+    }
+}
+
+impl SchedulerTaskDispatcher for PendingDispatcher {
+    fn dispatch(&mut self, _task: SchedulerDispatchTask<'_>) -> SchedulerDispatchOutcome {
+        panic!("concurrent scheduler must start deferred work")
+    }
+
+    fn start(&mut self, task: SchedulerDispatchTask<'_>) -> Option<SchedulerDispatchOutcome> {
+        self.refilled_while_held |= task.task.kind == TaskKind::Frontend
+            && self.pending.iter().any(|(id, _)| *id == self.held);
+        self.started.push(task.task.id.clone());
+        self.pending
+            .push((task.task.id.clone(), scheduler_queue(task.task)));
+        self.max_active = self.max_active.max(self.pending.len());
+        self.max_source = self.max_source.max(
+            self.pending
+                .iter()
+                .filter(|(_, queue)| *queue == SchedulerQueue::SourceLocalCpu)
+                .count(),
+        );
+        None
+    }
+
+    fn wait_completion(&mut self) -> (TaskId, SchedulerDispatchOutcome) {
+        if let Some(signal) = self.cancel_on_wait.take() {
+            signal.request(crate::cancel::CancellationReason::ExplicitRequest);
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|(id, _)| *id != self.held)
+            .unwrap_or(0);
+        let (id, _) = self.pending.remove(index);
+        let status = self
+            .outcome
+            .as_ref()
+            .filter(|(target, _)| *target == id)
+            .map_or(SchedulerDispatchStatus::Complete, |(_, status)| *status);
+        (
+            id,
+            SchedulerDispatchOutcome {
+                status,
+                diagnostics: Vec::new(),
+            },
+        )
+    }
+}
+
+#[test]
+fn concurrent_dispatch_respects_worker_and_resource_limits_and_refills_slots() {
+    for (workers, workspace, source) in [(1, 8, 8), (2, 8, 8), (4, 1, 8), (4, 8, 1)] {
+        let graph = multi_module_graph();
+        let held = task_id_for_module_kind(&graph, TaskKind::SourceLoad, "app", "main");
+        let mut dispatcher = PendingDispatcher::new(held);
+        let mut execution = SchedulerExecution::start(SchedulerInput {
+            graph: graph.clone(),
+            worker_count: workers,
+            resource_budget: ResourceBudget {
+                workspace_workers: workspace,
+                source_workers: source,
+                ..ResourceBudget::unbounded()
+            },
+            ..SchedulerInput::new(graph)
+        })
+        .unwrap();
+        while !execution.is_finished() {
+            execution.advance_concurrent(&mut dispatcher);
+        }
+        let run = execution.finish().unwrap();
+        assert!(dispatcher.pending.is_empty());
+        assert!(dispatcher.max_active <= workers.min(workspace));
+        assert!(dispatcher.max_source <= source);
+        assert_eq!(
+            dispatcher.refilled_while_held,
+            workers > 1 && workspace > 1 && source > 1
+        );
+        assert_all_admitted_tasks_release_once(run);
+    }
+}
+
+#[test]
+fn concurrent_failed_or_blocked_predecessor_preserves_independent_work_and_releases_resources() {
+    for status in [
+        SchedulerDispatchStatus::Failed,
+        SchedulerDispatchStatus::Blocked,
+    ] {
+        let graph = multi_module_graph();
+        let failed = task_id_for_module_kind(&graph, TaskKind::SourceLoad, "app", "main");
+        let dependent = task_id_for_module_kind(&graph, TaskKind::Frontend, "app", "main");
+        let independent = task_id_for_module_kind(&graph, TaskKind::Frontend, "app", "util");
+        let held = task_id_for_module_kind(&graph, TaskKind::SourceLoad, "app", "util");
+        let mut dispatcher = PendingDispatcher::new(held);
+        dispatcher.outcome = Some((failed.clone(), status));
+        let mut execution = SchedulerExecution::start(SchedulerInput {
+            graph: graph.clone(),
+            worker_count: 2,
+            ..SchedulerInput::new(graph)
+        })
+        .unwrap();
+        while !execution.is_finished() {
+            execution.advance_concurrent(&mut dispatcher);
+        }
+        let run = execution.finish().unwrap();
+        assert_eq!(
+            state_for(&run, &failed),
+            if status == SchedulerDispatchStatus::Failed {
+                TaskState::Failed
+            } else {
+                TaskState::Blocked
+            }
+        );
+        assert_eq!(state_for(&run, &dependent), TaskState::Blocked);
+        assert_eq!(state_for(&run, &independent), TaskState::Completed);
+        assert!(!dispatcher.started.contains(&dependent));
+        assert!(dispatcher.pending.is_empty());
+        assert_all_admitted_tasks_release_once(run);
+    }
+}
+
+#[test]
+fn concurrent_cancellation_before_or_during_work_drains_and_suppresses_later_dispatch() {
+    for before in [true, false] {
+        let graph = multi_module_graph();
+        let held = task_id_for_module_kind(&graph, TaskKind::SourceLoad, "app", "main");
+        let mut dispatcher = PendingDispatcher::new(held);
+        let mut execution = SchedulerExecution::start(SchedulerInput {
+            graph: graph.clone(),
+            worker_count: 2,
+            ..SchedulerInput::new(graph.clone())
+        })
+        .unwrap();
+        let signal = execution.cancellation_signal();
+        if before {
+            signal.request(crate::cancel::CancellationReason::ExplicitRequest);
+        } else {
+            dispatcher.cancel_on_wait = Some(signal);
+        }
+        while !execution.is_finished() {
+            execution.advance_concurrent(&mut dispatcher);
+        }
+        let run = execution.finish().unwrap();
+        assert_eq!(dispatcher.started.len(), if before { 0 } else { 2 });
+        for task in &dispatcher.started {
+            assert_eq!(state_for(&run, task), TaskState::Cancelled);
+        }
+        assert!(dispatcher.pending.is_empty());
+        assert!(
+            !run.task_states
+                .iter()
+                .any(|record| record.state == TaskState::Running)
+        );
+        assert_all_admitted_tasks_release_once(run);
+    }
+}

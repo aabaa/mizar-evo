@@ -1441,3 +1441,281 @@ mod imported_cache_lifecycle_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod captured_worker_tests {
+    use std::{fs, sync::Arc};
+
+    use super::*;
+    use crate::{
+        frontend_adapter::{ImportedFixture, SERVICE_ENTRY_HOOKS, ServiceEntryHook},
+        registry::{PhaseRegistryBuilder, PhaseStatus},
+    };
+    use mizar_build::task_graph::WorkUnit;
+    use mizar_frontend::{
+        orchestration::FrontendOutput,
+        parsing::{MizarParserSeam, ParserSeam},
+        source::SourceUnit,
+    };
+    use mizar_ir::{
+        identity::{
+            OutputKind, PipelinePhase as IrPhase, SnapshotHandleRegistry, WorkUnit as IrUnit,
+        },
+        publisher::{AllowedWorkUnit, PhaseOutputPublisher},
+        storage::{IrStorageService, StoragePolicy},
+    };
+
+    fn run(
+        fixture: &ImportedFixture,
+        workers: usize,
+        remove_sources: bool,
+        hook: impl FnOnce(
+            Arc<PhaseOutputPublisher>,
+            mizar_session::BuildSnapshotId,
+        ) -> Option<ServiceEntryHook>,
+    ) -> (BuildSubmission, Arc<PhaseOutputPublisher>, BuildEventStream) {
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (session, mut input) = fixture.capture(&ids, &snapshots);
+        assert_eq!(session.captured().snapshot().source_versions.len(), 2);
+        let snapshot = session.captured().snapshot().id;
+        struct HookGuard(mizar_session::BuildSnapshotId);
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                SERVICE_ENTRY_HOOKS
+                    .lock()
+                    .unwrap()
+                    .retain(|(snapshot, _)| *snapshot != self.0);
+            }
+        }
+        let _guard = HookGuard(snapshot);
+        input.cache_policy = CacheSchedulingPolicy::Disabled;
+        input.worker_count = workers;
+        let publisher = Arc::new(PhaseOutputPublisher::new(
+            Arc::new(IrStorageService::with_policy(StoragePolicy::default())),
+            Arc::new(SnapshotHandleRegistry::new()),
+        ));
+        publisher.register_current_snapshot(session.captured().snapshot().id);
+        for module in ["leaf", "main"] {
+            for (phase, kind) in [("SourceLoad", "SourceUnit"), ("Frontend", "FrontendOutput")] {
+                publisher.allow_work_unit(AllowedWorkUnit::new(
+                    IrPhase::new(phase),
+                    OutputKind::new(kind),
+                    IrUnit::new(format!("{:?}:{:?}", "alpha", module)),
+                ));
+            }
+        }
+        let mut registry = PhaseRegistryBuilder::new();
+        registry.register_source_load();
+        registry.register_frontend(vec![]);
+        let mut driver =
+            CompilerDriver::new(registry.build().unwrap()).with_output_publisher(publisher.clone());
+        if remove_sources {
+            fs::remove_dir_all(fixture.root.join("alpha/src")).unwrap();
+        }
+        if let Some(hook) = hook(publisher.clone(), snapshot) {
+            SERVICE_ENTRY_HOOKS.lock().unwrap().push((snapshot, hook));
+        }
+        let submission = driver
+            .submit_captured(session, &ids, &snapshots, input, SubmitOptions::default())
+            .unwrap();
+        let events = driver.events(submission.session.id);
+        (submission, publisher, events)
+    }
+
+    fn payloads(
+        submission: &BuildSubmission,
+        publisher: &PhaseOutputPublisher,
+    ) -> Vec<(TaskId, Vec<u8>)> {
+        let run = submission.scheduler_run.as_ref().unwrap();
+        let mut payloads = Vec::new();
+        for (task, results) in &run.phase_results {
+            for result in results {
+                for output in &result.output_refs {
+                    let bytes =
+                        if output.output_kind() == &OutputKind::new("SourceUnit") {
+                            let handle = publisher
+                                .storage()
+                                .typed_handle::<SourceUnit>(output, &OutputKind::new("SourceUnit"))
+                                .unwrap();
+                            publisher
+                                .storage()
+                                .get(&handle)
+                                .unwrap()
+                                .canonical_disk_bytes()
+                                .unwrap()
+                        } else if output.output_kind() == &OutputKind::new("FrontendOutput") {
+                            let handle = publisher.storage().typed_handle::<FrontendOutput<
+                            <MizarParserSeam as ParserSeam>::Ast,
+                        >>(output, &OutputKind::new("FrontendOutput")).unwrap();
+                            publisher
+                                .storage()
+                                .get(&handle)
+                                .unwrap()
+                                .canonical_disk_bytes()
+                                .unwrap()
+                        } else {
+                            continue;
+                        };
+                    assert_eq!(result.status, PhaseStatus::Complete);
+                    payloads.push((task.clone(), bytes));
+                }
+            }
+        }
+        payloads
+    }
+
+    #[test]
+    fn captured_workers_preserve_payloads_statuses_diagnostics_and_event_order_after_disk_removal()
+    {
+        let fixture = ImportedFixture::independent();
+        let (serial, serial_publisher, serial_events) = run(&fixture, 1, false, |_, _| None);
+        let (parallel, parallel_publisher, parallel_events) = run(&fixture, 2, true, |_, _| None);
+        assert_eq!(serial.status, parallel.status);
+        assert_eq!(
+            serial.scheduler_run.as_ref().unwrap().task_states,
+            parallel.scheduler_run.as_ref().unwrap().task_states
+        );
+        assert_eq!(
+            serial.scheduler_run.as_ref().unwrap().diagnostics,
+            parallel.scheduler_run.as_ref().unwrap().diagnostics
+        );
+        assert_eq!(
+            serial.scheduler_run.as_ref().unwrap().events,
+            parallel.scheduler_run.as_ref().unwrap().events
+        );
+        assert_eq!(
+            payloads(&serial, &serial_publisher),
+            payloads(&parallel, &parallel_publisher)
+        );
+        let diagnostics = |submission: &BuildSubmission| {
+            submission
+                .scheduler_run
+                .as_ref()
+                .unwrap()
+                .phase_results
+                .iter()
+                .map(|(task, results)| {
+                    (
+                        task.clone(),
+                        results
+                            .iter()
+                            .map(|result| (result.status, result.diagnostics.clone()))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(diagnostics(&serial), diagnostics(&parallel));
+        assert_eq!(serial_events, parallel_events);
+    }
+
+    #[test]
+    fn captured_frontend_runs_while_an_independent_real_source_load_is_held() {
+        use mizar_build::task_graph::PipelinePhase;
+        use std::{
+            sync::{Mutex, mpsc},
+            time::Duration,
+        };
+
+        let fixture = ImportedFixture::independent();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let hook: ServiceEntryHook = Arc::new(move |phase, unit| {
+            let WorkUnit::Module { module } = unit else {
+                unreachable!()
+            };
+            let module = module.path.as_str().to_owned();
+            entered_tx.send((phase, module.clone())).unwrap();
+            if phase == PipelinePhase::SourceLoad && module == "leaf" {
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("held SourceLoad must be released");
+            }
+        });
+        std::thread::scope(|scope| {
+            let build = scope.spawn(|| run(&fixture, 2, false, move |_, _| Some(hook)));
+            let observed = (0..3)
+                .map(|_| entered_rx.recv_timeout(Duration::from_secs(5)))
+                .collect::<Result<Vec<_>, _>>();
+            let _ = release_tx.send(());
+            let (submission, publisher, _) = build.join().unwrap();
+            let observed =
+                observed.expect("both SourceLoads and unheld Frontend must enter before release");
+            assert!(observed.contains(&(PipelinePhase::SourceLoad, "leaf".to_owned())));
+            assert!(observed.contains(&(PipelinePhase::SourceLoad, "main".to_owned())));
+            assert!(observed.contains(&(PipelinePhase::Frontend, "main".to_owned())));
+            assert_eq!(payloads(&submission, &publisher).len(), 4);
+        });
+    }
+
+    #[test]
+    fn captured_active_workers_reject_obsolete_outputs_and_drain_without_frontend_dispatch() {
+        use mizar_build::{scheduler::TaskState, task_graph::PipelinePhase};
+        use std::{
+            sync::{Mutex, mpsc},
+            time::Duration,
+        };
+
+        let fixture = ImportedFixture::independent();
+        let (publisher_tx, publisher_rx) = mpsc::channel();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        std::thread::scope(|scope| {
+            let build = scope.spawn(|| {
+                run(&fixture, 2, false, move |publisher, snapshot| {
+                    publisher_tx.send((publisher, snapshot)).unwrap();
+                    Some(Arc::new(move |phase, unit| {
+                        entered_tx.send((phase, unit.clone())).unwrap();
+                        if phase == PipelinePhase::SourceLoad {
+                            release_rx
+                                .lock()
+                                .unwrap()
+                                .recv_timeout(Duration::from_secs(10))
+                                .expect("active SourceLoad must be released");
+                        }
+                    }))
+                })
+            });
+            let (publisher, snapshot) = publisher_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let entered = (0..2)
+                .map(|_| entered_rx.recv_timeout(Duration::from_secs(5)))
+                .collect::<Result<Vec<_>, _>>();
+            let invalidation = publisher.mark_obsolete(snapshot);
+            let _ = release_tx.send(());
+            let _ = release_tx.send(());
+            let (submission, _, _) = build.join().unwrap();
+            invalidation.unwrap();
+            let entered = entered
+                .expect("both genuine SourceLoad workers must be active before invalidation");
+            assert_eq!(entered.len(), 2);
+            assert_ne!(entered[0].1, entered[1].1);
+            assert!(
+                entered
+                    .iter()
+                    .all(|(phase, _)| *phase == PipelinePhase::SourceLoad)
+            );
+            assert!(
+                entered_rx.try_iter().next().is_none(),
+                "obsolete SourceLoads must not release Frontend"
+            );
+            let run = submission.scheduler_run.as_ref().unwrap();
+            assert!(
+                run.phase_results
+                    .values()
+                    .flatten()
+                    .all(|result| result.output_refs.is_empty())
+            );
+            assert!(
+                run.task_states
+                    .iter()
+                    .all(|record| record.state != TaskState::Running)
+            );
+            assert!(publisher.validate_current_snapshot(snapshot).is_err());
+        });
+    }
+}

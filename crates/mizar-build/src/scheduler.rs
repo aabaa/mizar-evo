@@ -139,6 +139,16 @@ pub trait SchedulerTaskDispatcher {
     }
 
     fn dispatch(&mut self, task: SchedulerDispatchTask<'_>) -> SchedulerDispatchOutcome;
+
+    /// Starts admitted work, returning `None` only when completion will arrive later.
+    fn start(&mut self, task: SchedulerDispatchTask<'_>) -> Option<SchedulerDispatchOutcome> {
+        Some(self.dispatch(task))
+    }
+
+    /// Waits for one previously started task. Called only while deferred work is active.
+    fn wait_completion(&mut self) -> (TaskId, SchedulerDispatchOutcome) {
+        panic!("dispatcher deferred work without a completion receiver")
+    }
 }
 
 impl<F> SchedulerTaskDispatcher for F
@@ -501,6 +511,60 @@ impl SchedulerExecution {
         self.advance_inner(Some(dispatcher));
     }
 
+    /// Fills available slots and integrates one deferred completion on the coordinator.
+    /// Callers must keep using this route until every admitted task has drained.
+    pub fn advance_concurrent(&mut self, dispatcher: &mut dyn SchedulerTaskDispatcher) {
+        if self.finished {
+            return;
+        }
+        loop {
+            if self.pending_dispatch.is_empty() {
+                self.admit_next_batch(Some(dispatcher));
+            }
+            let Some(task_id) = self.pending_dispatch.pop_front() else {
+                break;
+            };
+            let task = self.tasks_by_id[&task_id].clone();
+            let outcome = if self
+                .cancellation_decision(&task, CancellationCheckpoint::RunningSafeCheckpoint)
+                == CancellationDecision::CancelAtCheckpoint
+            {
+                Some(ExecutedTaskOutcome::new(
+                    TaskState::Cancelled,
+                    Vec::new(),
+                    Vec::new(),
+                ))
+            } else {
+                match self.dispatch_request(&task) {
+                    Ok(request) => dispatcher.start(request).map(Self::dispatch_outcome),
+                    Err(outcome) => Some(outcome),
+                }
+            };
+            if let Some(outcome) = outcome {
+                self.complete_admitted_task(&task, outcome);
+            }
+        }
+        if self.running_count() == 0 {
+            self.finished = true;
+            return;
+        }
+        let (task_id, outcome) = dispatcher.wait_completion();
+        assert!(
+            self.states
+                .get(&task_id)
+                .is_some_and(|state| state.state == TaskState::Running)
+        );
+        let task = self.tasks_by_id[&task_id].clone();
+        self.complete_admitted_task(&task, Self::dispatch_outcome(outcome));
+    }
+
+    fn running_count(&self) -> usize {
+        self.states
+            .values()
+            .filter(|state| state.state == TaskState::Running)
+            .count()
+    }
+
     #[must_use]
     pub fn pending_task(&self) -> Option<&BuildTask> {
         self.pending_dispatch
@@ -756,7 +820,8 @@ impl SchedulerExecution {
 
             let mut batch = Vec::new();
             let mut made_progress = false;
-            while batch.len() < self.worker_count() {
+            let available = self.worker_count().saturating_sub(self.running_count());
+            while batch.len() < available {
                 let Some(task_id) = ready.pop_front() else {
                     break;
                 };
@@ -864,20 +929,25 @@ impl SchedulerExecution {
             .expect("running task has task metadata")
             .clone();
 
-        let mut execution = match dispatcher {
+        let execution = match dispatcher {
             Some(dispatcher) => self.dispatch_task(&task, dispatcher),
             None => self.execute_task(&task),
         };
-        execution.state = self.apply_publication_freshness(&task, execution.state);
+        self.complete_admitted_task(&task, execution);
+    }
+
+    fn complete_admitted_task(&mut self, task: &BuildTask, mut execution: ExecutedTaskOutcome) {
+        let task_id = task.id.clone();
+        execution.state = self.apply_publication_freshness(task, execution.state);
         if execution.state == TaskState::Blocked {
-            self.record_dispatch_block(&task, execution.diagnostics);
+            self.record_dispatch_block(task, execution.diagnostics);
             self.release_task_resources(&task_id);
             self.block_dependents(&task_id);
             return;
         }
         let final_state = execution.state;
         self.set_state(&task_id, final_state);
-        self.record_execution_result(&task, execution);
+        self.record_execution_result(task, execution);
         self.events.push(event_for_task(
             if final_state == TaskState::Skipped {
                 SchedulerEventKind::TaskSkipped
@@ -930,6 +1000,16 @@ impl SchedulerExecution {
         task: &BuildTask,
         dispatcher: &mut dyn SchedulerTaskDispatcher,
     ) -> ExecutedTaskOutcome {
+        match self.dispatch_request(task) {
+            Ok(request) => Self::dispatch_outcome(dispatcher.dispatch(request)),
+            Err(outcome) => outcome,
+        }
+    }
+
+    fn dispatch_request<'a>(
+        &self,
+        task: &'a BuildTask,
+    ) -> Result<SchedulerDispatchTask<'a>, ExecutedTaskOutcome> {
         if self
             .cancellation_state
             .decision_for_checkpoint(
@@ -940,13 +1020,20 @@ impl SchedulerExecution {
             .decision
             == CancellationDecision::CancelAtCheckpoint
         {
-            return ExecutedTaskOutcome::new(TaskState::Cancelled, Vec::new(), Vec::new());
+            return Err(ExecutedTaskOutcome::new(
+                TaskState::Cancelled,
+                Vec::new(),
+                Vec::new(),
+            ));
         }
         if self.skip_due_to_dependency(task) {
-            return ExecutedTaskOutcome::new(TaskState::Skipped, Vec::new(), Vec::new());
+            return Err(ExecutedTaskOutcome::new(
+                TaskState::Skipped,
+                Vec::new(),
+                Vec::new(),
+            ));
         }
-
-        let outcome = dispatcher.dispatch(SchedulerDispatchTask {
+        Ok(SchedulerDispatchTask {
             task,
             snapshot: self.input.graph.snapshot,
             cancellation: self
@@ -959,7 +1046,10 @@ impl SchedulerExecution {
                     reason,
                 })
                 .or_else(|| self.cancellation_state.token_for_task(&task.id)),
-        });
+        })
+    }
+
+    fn dispatch_outcome(outcome: SchedulerDispatchOutcome) -> ExecutedTaskOutcome {
         let state = match outcome.status {
             SchedulerDispatchStatus::Complete => TaskState::Completed,
             SchedulerDispatchStatus::Failed => TaskState::Failed,

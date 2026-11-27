@@ -1,14 +1,14 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{Arc, Mutex, mpsc},
 };
 
 use mizar_build::{
     cache_seam::{CacheOutputRef, CacheSchedulingOutcome, ValidatedCacheHit},
-    cancel::CancellationSignal,
+    cancel::{CancellationSignal, CancellationToken},
     scheduler::{
-        SchedulerDiagnosticRef, SchedulerDispatchOutcome, SchedulerDispatchTask, SchedulerRun,
-        SchedulerTaskDispatcher, TaskState,
+        SchedulerDiagnosticRef, SchedulerDispatchOutcome, SchedulerDispatchTask,
+        SchedulerExecution, SchedulerRun, SchedulerTaskDispatcher, TaskState,
     },
     task_graph::{BuildTask, PipelinePhase, TaskGraph, TaskId},
 };
@@ -17,7 +17,9 @@ use mizar_ir::{
     publisher::{OutputAuthorization, PhaseOutputPublisher},
     storage::RetainOwner,
 };
-use mizar_session::{BuildSessionId, module_work_unit_label};
+use mizar_session::{
+    BuildSessionId, BuildSnapshotId, InMemorySessionIdAllocator, module_work_unit_label,
+};
 
 use crate::{
     driver::{
@@ -71,6 +73,27 @@ pub(super) struct RegistrySchedulerDispatcher<'a> {
     publisher: Option<&'a Arc<PhaseOutputPublisher>>,
     source_load: Option<SourceLoadInputs<'a>>,
     pub(super) phase_results: BTreeMap<TaskId, Vec<PhaseResult>>,
+    #[expect(
+        clippy::type_complexity,
+        reason = "Keep the bounded worker message inline."
+    )]
+    worker_jobs: Option<
+        mpsc::Sender<(
+            BuildTask,
+            BuildSnapshotId,
+            Option<CancellationToken>,
+            BTreeMap<TaskId, Vec<PhaseResult>>,
+        )>,
+    >,
+    #[expect(
+        clippy::type_complexity,
+        reason = "Keep the owned worker completion inline."
+    )]
+    worker_results: Option<
+        mpsc::Receiver<std::thread::Result<(TaskId, SchedulerDispatchOutcome, Vec<PhaseResult>)>>,
+    >,
+    active_workers: usize,
+    completed_workers: VecDeque<(TaskId, SchedulerDispatchOutcome)>,
     pub(super) native_cache: Option<(NativeCacheOptions<'a>, &'a TaskGraph, CancellationSignal)>,
     pub(super) cache_owners: Vec<(TaskId, mizar_ir::identity::PhaseOutputId, RetainOwner)>,
     pub(super) native_checkpoint_observations:
@@ -90,10 +113,144 @@ impl<'a> RegistrySchedulerDispatcher<'a> {
             publisher,
             source_load,
             phase_results: BTreeMap::new(),
+            worker_jobs: None,
+            worker_results: None,
+            active_workers: 0,
+            completed_workers: VecDeque::new(),
             native_cache: None,
             cache_owners: Vec::new(),
             native_checkpoint_observations: None,
         }
+    }
+}
+
+impl RegistrySchedulerDispatcher<'_> {
+    pub(super) fn supports_captured_workers(&self) -> bool {
+        use crate::frontend_adapter::{FrontendService, SourceLoadService};
+        self.phase_inputs.is_none()
+            && self.publisher.is_some()
+            && self.native_cache.is_none()
+            && self.native_checkpoint_observations.is_none()
+            && self.source_load.is_some_and(|inputs| {
+                inputs
+                    .captured
+                    .is_some_and(|captured| captured.native_sources().is_some())
+            })
+            && self.registry.descriptors().len() == 2
+            && [
+                (
+                    PipelinePhase::SourceLoad,
+                    std::any::TypeId::of::<SourceLoadService>(),
+                ),
+                (
+                    PipelinePhase::Frontend,
+                    std::any::TypeId::of::<FrontendService>(),
+                ),
+            ]
+            .into_iter()
+            .all(|(phase, concrete)| {
+                self.registry.service_for_phase(phase).is_ok_and(|service| {
+                    std::any::Any::type_id(service) == concrete
+                        && self.registry.descriptor_for_phase(phase).ok() == Some(&service.phase())
+                })
+            })
+    }
+
+    pub(super) fn run_captured_workers(
+        &mut self,
+        execution: &mut SchedulerExecution,
+        workers: usize,
+    ) {
+        let SourceLoadInputs {
+            snapshot,
+            captured,
+            build_plan,
+            module_index,
+            ..
+        } = self.source_load.expect("captured worker inputs");
+        let result = std::thread::scope(|scope| {
+            let (job_sender, job_receiver) = mpsc::channel::<(
+                BuildTask,
+                BuildSnapshotId,
+                Option<CancellationToken>,
+                BTreeMap<TaskId, Vec<PhaseResult>>,
+            )>();
+            let job_receiver = Arc::new(Mutex::new(job_receiver));
+            let (result_sender, result_receiver) = mpsc::channel();
+            self.worker_jobs = Some(job_sender);
+            self.worker_results = Some(result_receiver);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..workers.max(1) {
+                    let registry = self.registry.worker_registry();
+                    let publisher = self.publisher.cloned();
+                    let jobs = job_receiver.clone();
+                    let completed = result_sender.clone();
+                    scope.spawn(move || {
+                        let allocator = InMemorySessionIdAllocator::new();
+                        loop {
+                            let job = jobs.lock().expect("worker queue poisoned").recv();
+                            let Ok((task, task_snapshot, cancellation, mut parents)) = job else {
+                                break;
+                            };
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    let outcome = dispatch_registry_phase(
+                                        &registry,
+                                        None,
+                                        publisher.as_ref(),
+                                        Some(SourceLoadInputs {
+                                            snapshot,
+                                            captured,
+                                            build_plan,
+                                            module_index,
+                                            allocator: &allocator,
+                                        }),
+                                        &mut parents,
+                                        &mut None,
+                                        SchedulerDispatchTask {
+                                            task: &task,
+                                            snapshot: task_snapshot,
+                                            cancellation,
+                                        },
+                                    );
+                                    let results = parents.remove(&task.id).unwrap_or_default();
+                                    (task.id, outcome, results)
+                                }));
+                            if completed.send(result).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                drop(result_sender);
+                while !execution.is_finished() {
+                    execution.advance_concurrent(self);
+                }
+            }));
+            self.worker_jobs = None;
+            self.worker_results = None;
+            result
+        });
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    fn receive_worker(&mut self) -> (TaskId, SchedulerDispatchOutcome) {
+        assert!(self.active_workers > 0);
+        let result = self
+            .worker_results
+            .as_ref()
+            .expect("worker completion receiver")
+            .recv()
+            .expect("active worker disconnected")
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        self.active_workers -= 1;
+        let (task_id, outcome, results) = result;
+        if !results.is_empty() {
+            self.phase_results.insert(task_id.clone(), results);
+        }
+        (task_id, outcome)
     }
 }
 
@@ -270,6 +427,42 @@ impl SchedulerTaskDispatcher for RegistrySchedulerDispatcher<'_> {
             }],
         );
         Some(decision)
+    }
+
+    fn start(&mut self, task: SchedulerDispatchTask<'_>) -> Option<SchedulerDispatchOutcome> {
+        if let Some(jobs) = &self.worker_jobs
+            && matches!(
+                task.task.phases.as_slice(),
+                [PipelinePhase::SourceLoad] | [PipelinePhase::Frontend]
+            )
+        {
+            let parents = task
+                .task
+                .dependencies
+                .iter()
+                .filter_map(|id| {
+                    self.phase_results
+                        .get(id)
+                        .map(|results| (id.clone(), results.clone()))
+                })
+                .collect();
+            jobs.send((task.task.clone(), task.snapshot, task.cancellation, parents))
+                .expect("native worker queue disconnected");
+            self.active_workers += 1;
+            return None;
+        }
+        // Broader owner work and commit phases never overlap native workers.
+        while self.active_workers > 0 {
+            let completion = self.receive_worker();
+            self.completed_workers.push_back(completion);
+        }
+        Some(self.dispatch(task))
+    }
+
+    fn wait_completion(&mut self) -> (TaskId, SchedulerDispatchOutcome) {
+        self.completed_workers
+            .pop_front()
+            .unwrap_or_else(|| self.receive_worker())
     }
 
     fn dispatch(&mut self, task: SchedulerDispatchTask<'_>) -> SchedulerDispatchOutcome {

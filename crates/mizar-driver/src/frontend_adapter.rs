@@ -56,6 +56,26 @@ use crate::registry::{
     PhaseOwner, PhaseResult, PhaseService, PhaseStatus,
 };
 
+#[cfg(test)]
+pub(crate) type ServiceEntryHook = Arc<dyn Fn(PipelinePhase, &WorkUnit) + Send + Sync>;
+#[cfg(test)]
+pub(crate) static SERVICE_ENTRY_HOOKS: std::sync::Mutex<
+    Vec<(mizar_session::BuildSnapshotId, ServiceEntryHook)>,
+> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn service_entry(phase: PipelinePhase, input: &PhaseInput) {
+    let hook = SERVICE_ENTRY_HOOKS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(snapshot, _)| *snapshot == input.snapshot)
+        .map(|(_, hook)| hook.clone());
+    if let Some(hook) = hook {
+        hook(phase, &input.work_unit);
+    }
+}
+
 fn source_publication_route(origin: &SourceOrigin) -> (OutputOrigin, PublicationTarget) {
     match origin {
         SourceOrigin::OpenBuffer { .. } => {

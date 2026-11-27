@@ -1026,6 +1026,15 @@ impl PhaseRegistryBuilder {
 }
 
 impl PhaseRegistry {
+    pub(crate) fn worker_registry(&self) -> Self {
+        Self {
+            services: self.services.clone(),
+            phase_index: self.phase_index.clone(),
+            query_boundary: DriverQueryBoundary::default(),
+            native_source_bootstrap: self.native_source_bootstrap.clone(),
+        }
+    }
+
     pub(crate) fn native_source_policy(
         &self,
         requested: &mizar_proof::policy::VerifierPolicy,

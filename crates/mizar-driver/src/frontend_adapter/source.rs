@@ -2117,6 +2117,8 @@ impl PhaseService for SourceLoadService {
     }
 
     fn execute(&self, input: PhaseInput, context: PhaseExecutionContext<'_>) -> PhaseResult {
+        #[cfg(test)]
+        super::service_entry(PipelinePhase::SourceLoad, &input);
         let snapshot = input.snapshot;
         let Some(mut diagnostics) = context.diagnostics else {
             return blocking();
@@ -2450,6 +2452,7 @@ pub(crate) mod imported_native_frontend_cache_tests {
     pub(crate) struct ImportedFixture {
         pub(crate) root: PathBuf,
         chain_packages: bool,
+        independent: bool,
     }
 
     impl ImportedFixture {
@@ -2470,7 +2473,19 @@ pub(crate) mod imported_native_frontend_cache_tests {
             Self {
                 root,
                 chain_packages: false,
+                independent: false,
             }
+        }
+
+        pub(crate) fn independent() -> Self {
+            let mut fixture = Self::new();
+            fixture.independent = true;
+            fs::write(
+                fixture.root.join("alpha/src/main.miz"),
+                b"definition\nend;\n",
+            )
+            .unwrap();
+            fixture
         }
 
         pub(crate) fn cross_package_chain() -> Self {
@@ -2495,6 +2510,7 @@ pub(crate) mod imported_native_frontend_cache_tests {
             Self {
                 root,
                 chain_packages: true,
+                independent: false,
             }
         }
 
@@ -2594,10 +2610,15 @@ pub(crate) mod imported_native_frontend_cache_tests {
                         "schema_version = 1\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\nsource = { kind = \"workspace\", path = \"alpha\" }\ndependencies = []\n",
                     )
                     .unwrap();
+                let modules: &[&str] = if self.independent {
+                    &["leaf", "main"]
+                } else {
+                    &["leaf", "main", "twig"]
+                };
                 let layout = StaticSourceLayout::new(vec![WorkspaceSourcePackage {
                     package_id: PackageId::new("alpha"),
-                    files: ["leaf", "main", "twig"]
-                        .into_iter()
+                    files: modules
+                        .iter()
                         .map(|module| {
                             WorkspaceSourceFile::new(
                                 format!("src/{module}.miz"),
@@ -2606,7 +2627,7 @@ pub(crate) mod imported_native_frontend_cache_tests {
                         })
                         .collect(),
                 }]);
-                let edges = vec![
+                let mut edges = vec![
                     ModuleDependencyEdge::new(
                         ModuleId::new(PackageId::new("alpha"), ModulePath::new("main")),
                         ModuleId::new(PackageId::new("alpha"), ModulePath::new("leaf")),
@@ -2618,9 +2639,12 @@ pub(crate) mod imported_native_frontend_cache_tests {
                         ModuleDependencyKind::ImportSummary,
                     ),
                 ];
-                let descriptors = ["leaf", "main", "twig"]
-                    .into_iter()
-                    .map(|module| {
+                if self.independent {
+                    edges.clear();
+                }
+                let descriptors = modules
+                    .iter()
+                    .map(|&module| {
                         let path = format!("src/{module}.miz");
                         (
                             DiskSourceLoader::new(self.root.join("alpha")),

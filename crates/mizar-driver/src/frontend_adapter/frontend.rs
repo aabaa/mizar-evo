@@ -586,6 +586,8 @@ impl PhaseService for FrontendService {
     }
 
     fn execute(&self, input: PhaseInput, context: PhaseExecutionContext<'_>) -> PhaseResult {
+        #[cfg(test)]
+        super::service_entry(PipelinePhase::Frontend, &input);
         let snapshot = input.snapshot;
         let Some(mut sink) = context.diagnostics else {
             return blocking();
