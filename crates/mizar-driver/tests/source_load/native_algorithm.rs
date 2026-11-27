@@ -216,6 +216,7 @@ fn current_caller_file(
 
 #[test]
 fn current_caller_file_genuine_disk_open_staging_is_pure() {
+    use mizar_proof::status::{ArtifactStatusPublication, CurrentArtifactObligationStatus};
     for open in [false, true] {
         let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
         let ids = InMemorySessionIdAllocator::new();
@@ -228,6 +229,23 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
             .clone()
             .stage_source_unary_caller_ensures_e4_file(&read, &reference)
             .unwrap();
+        let (projection, slice, fresh_draft) = current_caller_products(
+            output.ast.as_ref().unwrap(),
+            |source, typed, env, core, request| {
+                mizar_proof::status::produce_source_unary_caller_ensures_e4_witness_draft(
+                    source,
+                    typed,
+                    env,
+                    core,
+                    request,
+                    &Default::default(),
+                    session.captured().snapshot(),
+                    read.path.as_str(),
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(fresh_draft, draft);
         let before = (
             session.clone(),
             output.clone(),
@@ -237,6 +255,47 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
         );
         fixture.write(b"changed after capture; invalid source");
         for _ in 0..2 {
+            let (status, actual_slice, staged) = session
+                .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                    &snapshots,
+                    output.source.source_id,
+                    &Default::default(),
+                    &read,
+                    &reference,
+                )
+                .unwrap();
+            assert_eq!(
+                (
+                    status.vc(),
+                    status.obligation_id(),
+                    status.selected_class(),
+                    status.projected_status(),
+                    status.trusted_used_axioms(),
+                    status.diagnostic_refs(),
+                    status.explanation_ref(),
+                    status.reuse_metadata(),
+                ),
+                (
+                    projection.vc(),
+                    projection.obligation_id(),
+                    projection.selected_class(),
+                    projection.projected_status(),
+                    projection.trusted_used_axioms(),
+                    projection.diagnostic_refs(),
+                    projection.explanation_ref(),
+                    projection.reuse_metadata(),
+                )
+            );
+            assert_eq!(
+                status.artifact_publication(),
+                ArtifactStatusPublication::Publishable(CurrentArtifactObligationStatus::Accepted)
+            );
+            assert_eq!(
+                status.accepted_witness_obligation_id(),
+                Some(projection.obligation_id())
+            );
+            assert_eq!(actual_slice, slice);
+            assert_eq!(staged, expected);
             let actual = session
                 .consume_current_source_unary_caller_ensures_e4_witness_file(
                     &snapshots,
@@ -341,7 +400,7 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
     );
     assert_eq!(
         session
-            .consume_current_source_unary_caller_ensures_e4_witness_file(
+            .consume_current_source_unary_caller_ensures_e4_witness_file_status(
                 &snapshots,
                 output.source.source_id,
                 &Default::default(),
@@ -352,13 +411,15 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
         mismatch
     );
     assert_eq!(
-        session.consume_current_source_unary_caller_ensures_e4_witness_file(
-            &snapshots,
-            output.source.source_id,
-            &Default::default(),
-            &read,
-            &reference,
-        ),
+        session
+            .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                &snapshots,
+                output.source.source_id,
+                &Default::default(),
+                &read,
+                &reference,
+            )
+            .map(|(_, _, staged)| staged),
         draft.stage_source_unary_caller_ensures_e4_file(&read, &reference)
     );
 }
@@ -402,7 +463,7 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
             let fresh = current_caller_products(
                 output.ast.as_ref().unwrap(),
                 |source, typed, env, core, request| {
-                    mizar_proof::status::consume_source_unary_caller_ensures_e4_witness_file(
+                    mizar_proof::status::consume_source_unary_caller_ensures_e4_witness_file_status(
                         source,
                         typed,
                         env,
@@ -413,6 +474,7 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
                         received,
                         expected,
                     )
+                    .map(|(_, _, staged)| staged)
                 },
             );
             if received == &read && expected == &reference && selected_policy == policy {
@@ -421,13 +483,15 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
                 assert!(fresh.is_err());
             }
             assert_eq!(
-                session.consume_current_source_unary_caller_ensures_e4_witness_file(
-                    &snapshots,
-                    output.source.source_id,
-                    &selected_policy,
-                    received,
-                    expected,
-                ),
+                session
+                    .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                        &snapshots,
+                        output.source.source_id,
+                        &selected_policy,
+                        received,
+                        expected,
+                    )
+                    .map(|(_, _, staged)| staged),
                 fresh
             );
             let mut stale = session.request().snapshot_input();
@@ -436,7 +500,7 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
                 .create_snapshot(session.request().id, stale)
                 .unwrap();
             assert_eq!(
-                session.consume_current_source_unary_caller_ensures_e4_witness_file(
+                session.consume_current_source_unary_caller_ensures_e4_witness_file_status(
                     &snapshots,
                     output.source.source_id,
                     &selected_policy,
@@ -449,13 +513,15 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
                 .create_snapshot(session.request().id, session.request().snapshot_input())
                 .unwrap();
             assert_eq!(
-                session.consume_current_source_unary_caller_ensures_e4_witness_file(
-                    &snapshots,
-                    output.source.source_id,
-                    &policy,
-                    &read,
-                    &reference,
-                ),
+                session
+                    .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                        &snapshots,
+                        output.source.source_id,
+                        &policy,
+                        &read,
+                        &reference,
+                    )
+                    .map(|(_, _, staged)| staged),
                 Ok(staged.clone())
             );
         }
@@ -821,7 +887,7 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
         Err("algorithms.driver.native_capture_required".into())
     );
     assert_eq!(
-        non_native.consume_current_source_unary_caller_ensures_e4_witness_file(
+        non_native.consume_current_source_unary_caller_ensures_e4_witness_file_status(
             &snapshots, source, &denied, &malformed, &reference,
         ),
         Err("algorithms.driver.native_capture_required".into())
@@ -842,7 +908,7 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
         Err("algorithms.driver.source_not_captured".into())
     );
     assert_eq!(
-        session.consume_current_source_unary_caller_ensures_e4_witness_file(
+        session.consume_current_source_unary_caller_ensures_e4_witness_file_status(
             &snapshots, foreign, &denied, &malformed, &reference,
         ),
         Err("algorithms.driver.source_not_captured".into())
@@ -886,7 +952,7 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
             Err("algorithms.driver.current_capture_required".into())
         );
         assert_eq!(
-            session.consume_current_source_unary_caller_ensures_e4_witness_file(
+            session.consume_current_source_unary_caller_ensures_e4_witness_file_status(
                 &snapshots, source, &denied, &malformed, &reference,
             ),
             Err("algorithms.driver.current_capture_required".into())
@@ -899,9 +965,11 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
             expected
         );
         assert_eq!(
-            session.consume_current_source_unary_caller_ensures_e4_witness_file(
-                &snapshots, source, &policy, &read, &reference,
-            ),
+            session
+                .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                    &snapshots, source, &policy, &read, &reference,
+                )
+                .map(|(_, _, staged)| staged),
             Ok(staged.clone())
         );
     }
@@ -975,7 +1043,7 @@ fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
             "field {field}"
         );
         assert_eq!(
-            session.consume_current_source_unary_caller_ensures_e4_witness_file(
+            session.consume_current_source_unary_caller_ensures_e4_witness_file_status(
                 &snapshots, source, &denied, &malformed, &reference,
             ),
             Err("algorithms.driver.current_capture_required".into()),
@@ -989,9 +1057,11 @@ fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
             expected
         );
         assert_eq!(
-            session.consume_current_source_unary_caller_ensures_e4_witness_file(
-                &snapshots, source, &policy, &read, &reference,
-            ),
+            session
+                .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                    &snapshots, source, &policy, &read, &reference,
+                )
+                .map(|(_, _, staged)| staged),
             Ok(staged.clone())
         );
     }
@@ -1011,7 +1081,7 @@ fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
             Err("algorithms.driver.current_capture_required".into())
         );
         assert_eq!(
-            stopped.consume_current_source_unary_caller_ensures_e4_witness_file(
+            stopped.consume_current_source_unary_caller_ensures_e4_witness_file_status(
                 &snapshots, source, &denied, &malformed, &reference,
             ),
             Err("algorithms.driver.current_capture_required".into())
@@ -1100,7 +1170,7 @@ fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
         );
         assert_eq!(
             session
-                .consume_current_source_unary_caller_ensures_e4_witness_file(
+                .consume_current_source_unary_caller_ensures_e4_witness_file_status(
                     &snapshots,
                     session.request().source_inputs.versions[0].source_id,
                     &policy,
@@ -1122,13 +1192,15 @@ fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
         }
     }
     assert_eq!(
-        original_session.consume_current_source_unary_caller_ensures_e4_witness_file(
-            &snapshots,
-            output.source.source_id,
-            &policy,
-            &read,
-            &reference,
-        ),
+        original_session
+            .consume_current_source_unary_caller_ensures_e4_witness_file_status(
+                &snapshots,
+                output.source.source_id,
+                &policy,
+                &read,
+                &reference,
+            )
+            .map(|(_, _, staged)| staged),
         Ok(staged)
     );
 }

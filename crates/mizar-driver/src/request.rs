@@ -642,6 +642,31 @@ impl BuildSession {
         read: &mizar_artifact::store::PublishedArtifactRead,
         expected: &mizar_artifact::proof_witness::ProofWitnessRef,
     ) -> Result<mizar_proof::witness_store::ProofWitnessStagedRef, String> {
+        self.consume_current_source_unary_caller_ensures_e4_witness_file_status(
+            snapshots, source, policy, read, expected,
+        )
+        .map(|(_, _, staged)| staged)
+    }
+
+    /// Retains the E4 status tuple under the current native capture guards.
+    /// Publication eligibility is local to E4 and grants no later authority.
+    pub fn consume_current_source_unary_caller_ensures_e4_witness_file_status<
+        A: SessionIdAllocator,
+    >(
+        &self,
+        snapshots: &SnapshotRegistry<A>,
+        source: SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+        read: &mizar_artifact::store::PublishedArtifactRead,
+        expected: &mizar_artifact::proof_witness::ProofWitnessRef,
+    ) -> Result<
+        (
+            mizar_proof::status::ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+            mizar_proof::witness_store::ProofWitnessStagedRef,
+        ),
+        String,
+    > {
         use mizar_checker::typed_ast::{
             TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId,
         };
@@ -803,7 +828,7 @@ impl BuildSession {
                 &resolved, &symbols, &typed,
             )?;
             let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(&check)?;
-            mizar_proof::status::consume_source_unary_caller_ensures_e4_witness_file(
+            mizar_proof::status::consume_source_unary_caller_ensures_e4_witness_file_status(
                 &resolved,
                 &typed,
                 &symbols,
