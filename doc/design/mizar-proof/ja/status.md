@@ -639,7 +639,7 @@ arena 間の canonical 一致は association を認可しない。この passive
 
 汎用 evidence handoff と通常の Kernel `ProofObligation` check が既定 limit で対称律・推移律を検査する。拒否を含む実際の check と、`BuiltinDischarge` origin に対する未変更の policy decision を返す。processed implication は元の量化された returns 命題・raw state・legacy 境界を保持し、他 role、selection/status、receipt/currentness、cache、promotion、publication の権限を与えない。
 
-`produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。metadata、aggregate authority、後段の権限は与えない。
+`produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。aggregate authority、後段の権限は与えない。
 
 ## Native caller E1 single-valuedness adoption
 
@@ -673,7 +673,7 @@ arena 間の canonical 一致は association を認可しない。この passive
 
 一つの非公開 processed VC は元の context と別個の result/input 変数を保持する。非公開の returns premise のみを認証済み equality に置換して `(r=a) => (r=a)` とし、元の量化された relation は変更しない。元の identity と slice 全体の fingerprint を canonical target と provenance に束縛する。generic evidence handoff と通常の Kernel `ProofObligation` check は default limits を使い、拒否を含め実際の check と `BuiltinDischarge` origin による未変更の policy decision を返す。入力・以前の生成物・従来の拒否・raw Open/unknown/incomplete/cache-miss 状態は不変。selection、whole-caller/status、receipt/currentness、complete footprint/cache、promotion、publication の権限は与えない。
 
-`produce_source_unary_caller_ensures_e2_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。metadata、aggregate authority、後段の権限は与えない。
+`produce_source_unary_caller_ensures_e2_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。aggregate authority、後段の権限は与えない。
 
 ## Arena-local caller E1 typing association
 
@@ -698,7 +698,7 @@ arena 間の canonical equality は association を認可しない。この pass
 
 汎用 evidence handoff と通常の Kernel `ProofObligation` check が、既定 limit で equality/predicate congruence を検査する。拒否を含む実際の check と、`BuiltinDischarge` origin に対する未変更の policy decision を返す。processed implication は元の全称量化された returns 命題を置換しない。入力・raw Open/unknown/incomplete/cache-miss 生成物・legacy refusal を保持し、selection、whole-E1/status、receipt/currentness、complete footprint/cache、promotion/publication の権限を与えない。
 
-`produce_source_unary_caller_ensures_e1_typing_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。metadata、aggregate authority、後段の権限は与えない。
+`produce_source_unary_caller_ensures_e1_typing_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。aggregate authority、後段の権限は与えない。
 
 ## Native caller E1 typing adoption
 
@@ -726,7 +726,7 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 既存 generic handoff と通常 Kernel `ProofObligation` 検査を default limits で実行し、拒否を含む実際の check と `BuiltinDischarge` origin の変更しない policy decision を返す。processed goal は raw existential を置き換えない。入力、raw Open/unknown/incomplete/cache-miss と legacy 拒否を保持し、selection、whole acceptance/status、receipt/currentness、complete footprint/cache、promotion、publication の権限を与えない。
 
-`produce_source_unary_caller_ensures_e1_inhabitation_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。metadata、aggregate authority、後段の権限は与えない。
+`produce_source_unary_caller_ensures_e1_inhabitation_checked_wire` は同じ六入力を取り、同一呼出しで parse・Kernel 検査した bytes 全体、実際の result と変更しない decision を返す。従来の checker は一度だけ委譲し bytes だけを破棄し、エラー順序と policy 動作を保持する。aggregate authority、後段の権限は与えない。
 
 ## Native caller E1 inhabitation adoption
 
@@ -739,6 +739,10 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 `obligation_identity` は採用と同じ六入力で、最初に既存の採用を一度呼ぶ。エラーを保持し、false なら None を返す。true の場合のみ、同じ五つの source 入力で保持 association の既存 [E1 identity](#arena-local-caller-e1-inhabitation-association) と raw slice 全体を返し、E1 domain・hash・anchor を保持する。毎回現行 policy を検査し、arena 間の canonical equality は採用・再利用の権限を与えない。
 
 `from_source_with_ensures` は同じ六入力で既存の clause-bearing association を一度構築し、保持する実際の result を同じ object-policy evaluator に渡し、既存 association のみを保持する。`adopt_original_request_with_ensures` は最初に `matches_source_with_ensures` を呼び、認証エラーを保持し、request/tuple 全体または Core ポインタが不一致なら false を返す。一致時のみ毎回現行 policy を評価し、既存 E1 拒否を保持する。Kernel 再検査や schema storage は追加しない。従来の採用、passive/native identity、独立した policy consumption は変更せず、この holder の identity を含め caller ensures を拒否する。後続権限は付与しない。
+
+## Caller ensures E1 and E2 metadata
+
+`produce_source_unary_caller_ensures_e1_typing_metadata`、`produce_source_unary_caller_ensures_e1_single_valuedness_metadata`、`produce_source_unary_caller_ensures_e1_inhabitation_metadata`、`produce_source_unary_caller_ensures_e2_metadata` は既存の六入力を取り、`(result, decision, checked_wire, optional_metadata)` を返す。共有 private map が、同じ呼出しの真正な handoff・parse 済み evidence・実際の result・現在の policy に [Builtin metadata guard と field map](#source-theorem-reflexivity-metadata-and-checked-wire) を適用する。実際の parsed schema と処理済み canonical target を用い、元 identity と後続 authority の分離を保つ。各 triple producer は一度だけ委譲し metadata のみ破棄して、正確な wire・error 順序・policy 動作を保持する。trusted marker・handoff 公開・draft・aggregate authority は追加しない。
 
 ## Bounded caller ensures conjunction
 

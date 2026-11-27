@@ -671,7 +671,7 @@ Canonical equality across arenas never authorizes association. This passive iden
 
 The generic evidence handoff and normal Kernel `ProofObligation` check validate symmetry/transitivity at default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed implication preserves the original quantified returns proposition, raw states and legacy boundaries; it grants no other-role, selection/status, receipt/currentness, cache, promotion or publication authority.
 
-`produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+`produce_source_unary_caller_ensures_e1_single_valuedness_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No aggregate authority or later authority follows.
 
 ## Native caller E1 single-valuedness adoption
 
@@ -705,7 +705,7 @@ The original guard, fresh binder and ordered definition-free equality retain the
 
 One private processed VC retains the original context and distinct result/input variables. It replaces only the private returns premise with the authenticated equality, giving `(r=a) => (r=a)`; the original quantified relation remains unchanged. Original identity and whole slice fingerprint bind the canonical target and provenance. The generic evidence handoff and normal Kernel `ProofObligation` check use default limits; return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. Inputs, prior products, legacy refusals and raw Open/unknown/incomplete/cache-miss states remain unchanged. No selection, whole-caller/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
 
-`produce_source_unary_caller_ensures_e2_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+`produce_source_unary_caller_ensures_e2_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No aggregate authority or later authority follows.
 
 ## Arena-local caller E1 typing association
 
@@ -730,7 +730,7 @@ Canonical equality across arenas never authorizes association. This passive iden
 
 The generic evidence handoff and normal Kernel `ProofObligation` check validate equality/predicate congruence with default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed implication does not replace the original universally quantified returns proposition. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole-E1/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
 
-`produce_source_unary_caller_ensures_e1_typing_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+`produce_source_unary_caller_ensures_e1_typing_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No aggregate authority or later authority follows.
 
 ## Native caller E1 typing adoption
 
@@ -758,7 +758,7 @@ Canonical equality across arenas never authorizes association. This grants no ty
 
 The existing generic handoff and normal Kernel `ProofObligation` check run at default limits. Return the actual check and unchanged policy decision with `BuiltinDischarge` origin, including rejection. The processed goal does not replace the raw existential. Inputs, raw Open/unknown/incomplete/cache-miss products and legacy refusals remain unchanged; no selection, whole acceptance/status, receipt/currentness, complete footprint/cache, promotion or publication authority follows.
 
-`produce_source_unary_caller_ensures_e1_inhabitation_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No metadata, aggregate authority or later authority follows.
+`produce_source_unary_caller_ensures_e1_inhabitation_checked_wire` takes the same six inputs and returns the actual result, unchanged decision and entire bytes parsed and Kernel-checked in that call. The legacy checker delegates once and discards only bytes, preserving errors/order and policy behavior. No aggregate authority or later authority follows.
 
 ## Native caller E1 inhabitation adoption
 
@@ -771,6 +771,10 @@ This grants only the original caller object-inhabitation obligation, without typ
 `obligation_identity` takes adoption's six inputs and first calls unchanged adoption once; errors propagate and false returns None. On true it returns the retained association's unchanged [E1 identity](#arena-local-caller-e1-inhabitation-association) on identical five source inputs, preserving E1 domains, hashes, anchor and whole raw slice. Each call checks current policy; canonical equality across arenas grants no adoption or reuse authority.
 
 `from_source_with_ensures` takes the same six inputs, constructs the unchanged clause-bearing association once, consumes its actual retained result through the same object-policy evaluator and retains only the existing association. `adopt_original_request_with_ensures` first uses `matches_source_with_ensures`: authentication errors precede whole request/tuple or exact Core mismatch returning false, then matched adoption reevaluates current policy with the existing E1 refusal. No repeated Kernel check or schema storage is added. Legacy adoption, passive/native identity and separate policy consumption remain unchanged and refuse caller ensures, including identity on this holder; no later authority follows.
+
+## Caller ensures E1 and E2 metadata
+
+`produce_source_unary_caller_ensures_e1_typing_metadata`, `produce_source_unary_caller_ensures_e1_single_valuedness_metadata`, `produce_source_unary_caller_ensures_e1_inhabitation_metadata` and `produce_source_unary_caller_ensures_e2_metadata` take the existing six source inputs and return `(result, decision, checked_wire, optional_metadata)`. A shared private map applies the [Builtin metadata guards and field map](#source-theorem-reflexivity-metadata-and-checked-wire) to each call's genuine handoff, parsed evidence, actual result and current policy. It uses the actual parsed schema and processed canonical target; original identity and later authority remain separate. Each triple producer delegates once and discards only metadata, preserving exact wire, errors/order and policy behavior. No trusted marker, handoff exposure, draft or aggregate authority is added.
 
 ## Bounded caller ensures conjunction
 
