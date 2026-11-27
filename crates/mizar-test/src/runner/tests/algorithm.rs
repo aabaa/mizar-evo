@@ -72,6 +72,282 @@ use mizar_vc::dependency_slice::{
 };
 
 #[test]
+fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
+    use std::fs;
+    use mizar_artifact::{registration_summary::{ArtifactHashClass, ArtifactHashRef},
+        store::{CanonicalJson, SchemaVersion}};
+    use mizar_checker::{type_checker::check_source_unary_child_call,
+        typed_ast::{TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId, TypedNodeKind}};
+    use mizar_frontend::{orchestration::Frontend, parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, source_unit_from_loaded}};
+    use mizar_proof::{policy::{KernelEvidenceFormat, KernelEvidenceOrigin, KernelPolicyInput, VerifierPolicy},
+        status::{SourceUnaryCallerE1TypingAssociation,
+            produce_source_unary_caller_ensures_e1_typing_witness_draft as produce},
+        witness_store::{ProofWitnessDraft, ProofWitnessPayloadSchema, ProofWitnessProvenance, ProofWitnessStoreError}};
+    use mizar_resolve::{declarations::DeclarationShellCollector, env::{NamespacePath, SymbolEnv, SymbolEnvIndexes},
+        resolved_ast::{ModuleId, SurfaceResolvedArena}, symbols::SignatureProjectionExtractor};
+    use mizar_session::{DependencyArtifactRef, DiskSourceLoader, Edition, InMemorySessionIdAllocator,
+        ModulePath, PackageId, SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput,
+        ToolchainInfo, WorkspaceRoot, hash_text, lower_hex};
+    let temporary = std::process::Command::new("mktemp").arg("-d").output().unwrap();
+    assert!(temporary.status.success());
+    let root = std::path::PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
+    let path = root.join("src/caller.miz");
+    fs::create_dir(root.join("src")).unwrap();
+    let base = "definition let a be object; algorithm child(a) -> object do return a; end; end; definition let b be object; algorithm caller(b) -> object ensures result = b do return child(b); end; end;";
+    let registry = SnapshotRegistry::new();
+    let ids = InMemorySessionIdAllocator::new();
+    let policy = VerifierPolicy::default();
+    let denied = policy.clone().with_kernel_evidence_formats([]);
+    let mut genuine_inputs: Option<(mizar_checker::typed_ast::TypedAst, mizar_core::core_ir::CoreIr,
+        mizar_core::elaborator::SourceUnaryChildCallRequest)> = None;
+    for (index, text) in [base.to_owned(),
+        base.replace("child", "descendant").replace("caller", "parent").replace("let b be", "let renamed be").replace("(b)", "(renamed)").replace("result = b", "result = renamed"),
+        format!(":: native capture trivia\n{base}\n"),
+        base.replace("algorithm", "terminating algorithm"),
+        base.replace("result = b", "b = result"),
+        base.replace(" ensures result = b", ""),
+        base.replace("ensures result = b", "ensures result = b ensures result = b"),
+        base.replace("return child(b)", "return b"),
+    ].into_iter().enumerate() {
+        fs::write(&path, &text).unwrap();
+        let input = SourceInput {
+            package_id: PackageId::new("native-e1-typing-draft"), module_path: ModulePath::new("caller"),
+            normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+            edition: Edition::new("2026"), origin: SourceOriginInput::Disk { path: path.clone() },
+        };
+        let (snapshot, lease, loaded) = registry.load_snapshot(ids.next_request_id().unwrap(), (
+            WorkspaceRoot::new(root.to_str().unwrap()), vec![], hash_text(include_str!("../../../../../Cargo.lock")),
+            ToolchainInfo::new("caller-recorded-e1-typing-draft"), policy.policy_fingerprint().hash(),
+        ), vec![(DiskSourceLoader::new(&root), input.clone())]).unwrap();
+        assert_eq!(lease.snapshot, snapshot.id);
+        assert_eq!(registry.get(snapshot.id), Some(snapshot.clone()));
+        let [(loaded, received)] = <[_; 1]>::try_from(loaded).ok().unwrap();
+        assert_eq!(received, input);
+        assert_eq!(snapshot.source_versions[0].source_id, loaded.source_id);
+        assert_eq!(snapshot.source_versions[0].source_hash, hash_text(&text));
+        let unit = source_unit_from_loaded(loaded, path.clone());
+        let frontend = Frontend::new(FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+            super::super::ParseOnlyImportProvider, MizarParserSeam).run_loaded(unit.clone()).unwrap();
+        assert_eq!(frontend.source, unit);
+        assert_eq!(frontend.diagnostics.len(), usize::from(index == 6), "source {index}: {:?}", frontend.diagnostics);
+        let ast = frontend.ast.as_ref().unwrap();
+        let module = ModuleId::new(input.package_id.clone(), input.module_path.clone());
+        let shells = DeclarationShellCollector::new(ast, &module).collect();
+        let collected = SignatureProjectionExtractor::new(ast, &shells,
+            NamespacePath::new(module.path().as_str())).collect(&module);
+        assert!(collected.diagnostics().is_empty());
+        let symbols = collected.env();
+        let source = SurfaceResolvedArena::lower(ast, &module).unwrap();
+        assert_eq!(source.source_id(), snapshot.source_versions[0].source_id);
+        let nodes = TypedArena::try_new(Some(TypedNodeId::new(source.arena().root().index())),
+            source.arena().iter().map(|(id, node)| {
+                TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
+                    .with_resolved_node(id).with_children(node.children().iter()
+                        .map(|child| TypedNodeId::new(child.index())).collect())
+            }).collect()).unwrap();
+        let received = super::super::source_registration_receiver(&source, nodes);
+        let typed = if index == 6 {
+            assert_eq!(received.unwrap_err(), "typed AST source statement handoff is inconsistent");
+            let (typed, _, _) = genuine_inputs.as_ref().unwrap();
+            typed.clone()
+        } else { received.unwrap() };
+        let lowered = check_source_unary_child_call(&source, symbols, &typed)
+            .and_then(|check| mizar_core::elaborator::lower_source_unary_child_call(&check));
+        if index >= 6 { assert!(lowered.is_err(), "source {index}"); }
+        let (core, request) = if index >= 4 {
+            lowered.unwrap_or_else(|_| {
+                let (_, core, request) = genuine_inputs.as_ref().unwrap();
+                (core.clone(), request.clone())
+            })
+        } else { lowered.unwrap_or_else(|error| panic!("source {index}: {error}")) };
+        let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(),
+            snapshot.clone(), policy.clone(), denied.clone(), input.clone(), unit.clone(), ast.snapshot_text());
+        // Invalid source association wins before policy evaluation and path construction.
+        if index >= 4 {
+            let upstream = canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap_err();
+            for current_policy in [&policy, &denied] {
+                for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
+                    assert_eq!(produce(&source, &typed, symbols, &core, &request,
+                        current_policy, &snapshot, witness_path).unwrap_err(), upstream, "source {index}");
+                }
+            }
+        } else {
+            if let Some((prior_typed, prior_core, prior_request)) = genuine_inputs.as_ref() {
+                let upstream = canonical_ensures_typing(&source, prior_typed, symbols, prior_core, prior_request).unwrap_err();
+                for current_policy in [&policy, &denied] {
+                    for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
+                        assert_eq!(produce(&source, prior_typed, symbols, prior_core, prior_request,
+                            current_policy, &snapshot, witness_path).unwrap_err(), upstream);
+                    }
+                }
+            }
+            let original = SourceUnaryCallerE1TypingAssociation::from_source_with_ensures(
+                &source, &typed, symbols, &core, &request).unwrap().obligation_identity_with_ensures(
+                &source, &typed, symbols, &core, &request).unwrap().unwrap();
+            assert_eq!(original.1, canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap().3);
+            for current_policy in [policy.clone(), VerifierPolicy::release().with_require_kernel_certificates(true),
+                VerifierPolicy::development(), VerifierPolicy::interactive(),
+                policy.clone().with_kernel_evidence_formats([KernelEvidenceFormat::BuiltinKernelEvidence]),
+                policy.clone().with_schema_version(policy.schema_version() + 1),
+                policy.clone().with_profile_id("native-e1-typing-draft-variant")] {
+                let legacy = project_ensures_typing(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                let checked = produce_ensures_typing_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                let metadata = checked.3.as_ref().unwrap();
+                let handoff = produce_ensures_typing_handoff(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                assert_eq!(metadata, &caller_ensures_metadata_oracle(&handoff.4, 2, &checked.0, &current_policy));
+                assert_eq!(checked.2, handoff.2);
+                assert_eq!(metadata.evidence_schema_version, SchemaVersion::new(2, 0));
+                let trusted = produce_ensures_typing_trusted(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                assert_eq!(trusted.1, checked.2);
+                let target = checked.0.target_vc_fingerprint().sort_bytes();
+                let candidate_id = CandidateSourceId::new(format!("source-unary-caller-ensures-e1-typing-v1:{}", lower_hex(&target))).unwrap();
+                let kernel_input = KernelPolicyInput::from_kernel_result(&checked.0, KernelEvidenceOrigin::BuiltinDischarge);
+                let candidate = ProofEvidenceCandidate::from_trusted_kernel_input(candidate_id.clone(), &kernel_input).unwrap();
+                let selection = select_winner(&ProofEvidenceSet::new(target, None, current_policy.clone()).with_candidates([candidate]));
+                let mut merged = merge_artifact_proof_selections([], [VcProofSelection::new(original.1.vc(), selection)]).unwrap();
+                assert_eq!(merged.len(), 1);
+                let expected_projection = project_status(ProofStatusProjectionInput::new(
+                    merged.remove(0), current_policy.clone(), original.0.clone())).unwrap();
+                assert_eq!(legacy, (expected_projection.clone(), original.1.clone()));
+                let fingerprint = ArtifactHashRef::new(ArtifactHashClass::Interface,
+                    "mizar-proof/source-unary-caller-ensures-e1-typing-original-obligation", SchemaVersion::new(1, 0),
+                    original.0.obligation_fingerprint());
+                let provenance = ProofWitnessProvenance::new(snapshot.id.fingerprint(),
+                    "mizar-proof/source-unary-caller-ensures-e1-typing-witness-draft/v1", candidate_id,
+                    KernelEvidenceOrigin::BuiltinDischarge, original.0.vc_fingerprint(),
+                    original.1.fingerprint().hash(), snapshot.dependency_artifact_fingerprint(),
+                    current_policy.policy_fingerprint().hash(), metadata.checker_schema_version,
+                    metadata.evidence_schema_version).unwrap().with_accepted_result_hash(metadata.accepted_result_hash.digest);
+                let schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+                    "mizar-proof/source-unary-caller-ensures-e1-typing-checked-wire", metadata.evidence_schema_version, true).unwrap();
+                let witness_path = format!("proof-witnesses/caller-{index}/checked.bin");
+                let expected_draft = ProofWitnessDraft::new(original.0.obligation_id(), original.0.obligation_anchor().clone(),
+                    fingerprint.clone(), &expected_projection, trusted.0.clone(), schema.clone(), checked.2.clone(),
+                    &witness_path, provenance.clone()).unwrap();
+                let actual = produce(&source, &typed, symbols, &core, &request, &current_policy, &snapshot, &witness_path).unwrap();
+                assert_eq!(actual, (expected_projection, original.1.clone(), expected_draft));
+                assert_eq!(actual.2.payload_bytes(), checked.2);
+                assert_eq!(actual.2.kernel_acceptance(), metadata);
+                assert_eq!(actual.2.provenance(), &provenance);
+                assert_eq!(actual.2.payload_schema(), &schema);
+                assert_eq!(actual.2.obligation_fingerprint(), &fingerprint);
+                assert_eq!(actual.2.witness_path(), witness_path);
+                assert_eq!(actual.2.payload_hash_value(), CanonicalJson::object([
+                    ("hash_domain", CanonicalJson::string("mizar-proof/witness-payload/v1")),
+                    ("obligation_fingerprint", CanonicalJson::string(fingerprint.to_artifact_hash_string())),
+                    ("payload_bytes_hex", CanonicalJson::string(lower_hex(&checked.2))),
+                    ("payload_schema_family", CanonicalJson::string(schema.family())),
+                    ("payload_schema_version", CanonicalJson::string(schema.version().to_string())),
+                    ("selected_evidence_hash", CanonicalJson::string(lower_hex(metadata.accepted_result_hash.digest.as_bytes()))),
+                    ("verifier_policy_fingerprint", CanonicalJson::string(lower_hex(current_policy.policy_fingerprint().hash().as_bytes()))),
+                ]).unwrap());
+                assert_eq!(actual.1.status(), &mizar_vc::vc_ir::VcStatus::Open);
+                assert_eq!(actual.1.completeness(), mizar_vc::dependency_slice::DependencySliceCompleteness::IncompleteUncacheable);
+                assert!(actual.1.requires_cache_miss());
+                assert!(!actual.0.reuse_metadata().cache_reuse_predicate_complete());
+                assert_eq!(actual.0.artifact_publication().gap(), Some(mizar_proof::status::ArtifactPublicationGap::DischargedBuiltinWitnessUnsupported));
+                assert_eq!(actual.0.accepted_witness_obligation_id(), None);
+                assert_eq!(actual.0.trusted_used_axioms(), None);
+                assert_eq!(actual.2.provenance().trusted_used_axioms_ref(), None);
+                assert_eq!(actual.2.provenance().advisory_backend_ref(), None);
+                assert_eq!(actual.2.source_theorem_file_value().unwrap_err(), "unsupported source theorem draft FILE profile");
+                assert!(!root.join(&witness_path).exists());
+                assert_eq!(produce(&source, &typed, symbols, &core, &request, &current_policy, &snapshot, &witness_path).unwrap(), actual);
+                assert_eq!(produce_ensures_typing_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), checked);
+                assert_eq!(project_ensures_typing(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), legacy);
+                let prior = (actual.clone(), checked.clone(), legacy.clone());
+                if index == 0 {
+                    // Supplied snapshot and dependency metadata confer no currentness authority.
+                    for dependencies_only in [false, true] {
+                        let dependencies = if dependencies_only {
+                            vec![DependencyArtifactRef::new("caller-recorded/dependency", hash_text("unverified"))]
+                        } else { vec![] };
+                        let variant_registry = SnapshotRegistry::new();
+                        let (other, other_lease, _) = variant_registry.load_snapshot(ids.next_request_id().unwrap(), (
+                            snapshot.workspace_root.clone(), dependencies, snapshot.lockfile_hash,
+                            ToolchainInfo::new(if dependencies_only { "caller-recorded-e1-typing-draft" } else { "variant-toolchain" }),
+                            snapshot.verifier_config_hash,
+                        ), vec![(DiskSourceLoader::new(&root), input.clone())]).unwrap();
+                        assert_ne!(other.id, snapshot.id);
+                        assert_eq!(other.source_versions, snapshot.source_versions);
+                        let supplied = other.clone();
+                        let changed = produce(&source, &typed, symbols, &core, &request,
+                            &current_policy, &other, &witness_path).unwrap();
+                        assert_eq!((&changed.0, &changed.1, changed.2.payload_bytes(), changed.2.kernel_acceptance(), changed.2.payload_hash_value()),
+                            (&actual.0, &actual.1, actual.2.payload_bytes(), actual.2.kernel_acceptance(), actual.2.payload_hash_value()));
+                        let p = changed.2.provenance();
+                        assert_ne!(p.build_snapshot_fingerprint(), provenance.build_snapshot_fingerprint());
+                        assert_eq!(p.build_snapshot_fingerprint(), other.id.fingerprint());
+                        assert_eq!(p.dependency_artifact_fingerprint(), other.dependency_artifact_fingerprint());
+                        assert_eq!(p.dependency_artifact_fingerprint() != provenance.dependency_artifact_fingerprint(), dependencies_only);
+                        assert!(changed.1.requires_cache_miss());
+                        assert!(!changed.0.reuse_metadata().cache_reuse_predicate_complete());
+                        assert_eq!(changed.0.artifact_publication(), actual.0.artifact_publication());
+                        assert_eq!(other, supplied);
+                        variant_registry.release_lease(other.id, other_lease.lease_id).unwrap();
+                    }
+                }
+                assert_eq!((actual, checked, legacy), prior);
+            }
+            for rejected in [denied.clone(),
+                policy.clone().with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
+                policy.clone().with_checker_schema_version(policy.checker_schema_version() - 1),
+                policy.clone().with_checker_schema_version(policy.checker_schema_version() + 1)] {
+                let supplied = rejected.clone();
+                let upstream = produce_ensures_typing_metadata(&source, &typed, symbols, &core, &request, &rejected).unwrap_err();
+                for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
+                    assert_eq!(produce(&source, &typed, symbols, &core, &request,
+                        &rejected, &snapshot, witness_path).unwrap_err(), upstream);
+                }
+                assert_eq!(rejected, supplied);
+            }
+            assert_eq!(produce(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
+                ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
+            if index == 0 {
+                genuine_inputs = Some((typed.clone(), core.clone(), request.clone()));
+                let mut bad_request = request.clone();
+                bad_request.application = request.actual;
+                let empty_symbols = SymbolEnv::new(module.clone(), SymbolEnvIndexes::default());
+                let mut parts = mizar_core::core_ir::CoreIrParts {
+                    source_id: core.source_id(), module_id: core.module_id().clone(), items: core.items().clone(),
+                    terms: core.terms().clone(), formulas: core.formulas().clone(), definitions: core.definitions().clone(),
+                    proofs: core.proofs().clone(), proof_nodes: core.proof_nodes().clone(), algorithms: core.algorithms().clone(),
+                    algorithm_statements: core.algorithm_statements().clone(), generated: core.generated().clone(),
+                    obligation_seeds: core.obligation_seeds().clone(), source_map: core.source_map().clone(), diagnostics: core.diagnostics().clone(),
+                };
+                parts.algorithms.get_mut(request.caller).unwrap().declared_terminating = true;
+                let bad_core = mizar_core::core_ir::CoreIr::try_new(parts).unwrap();
+                let mut nodes: Vec<_> = typed.nodes().iter().map(|(_, node)| node.clone()).collect();
+                let application = check_source_unary_child_call(&source, symbols, &typed).unwrap().application();
+                nodes[application.index()].kind = TypedNodeKind::new("ForgedApplication");
+                let forged = TypedAst::try_new(TypedAstParts {
+                    source_id: typed.source_id(), module_id: typed.module_id().clone(), resolved_root: typed.resolved_root(),
+                    source_context: None, source_type: None, source_attribute: None,
+                    nodes: TypedArena::try_new(typed.nodes().root(), nodes).unwrap(),
+                    contexts: Default::default(), types: Default::default(), facts: Default::default(),
+                    coercions: Default::default(), initial_obligations: Default::default(), diagnostics: Default::default(),
+                }).unwrap();
+                for (current_typed, current_core, current_request, current_symbols) in [(&typed, &core, &bad_request, symbols),
+                    (&typed, &bad_core, &request, symbols), (&typed, &core, &request, &empty_symbols),
+                    (&forged, &core, &request, symbols)] {
+                    let upstream = canonical_ensures_typing(&source, current_typed, current_symbols, current_core, current_request).unwrap_err();
+                    for current_policy in [&policy, &denied] {
+                        for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
+                            assert_eq!(produce(&source, current_typed, current_symbols, current_core, current_request,
+                                current_policy, &snapshot, witness_path).unwrap_err(), upstream);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!((source, typed, symbols.clone(), core, request, snapshot.clone(), policy.clone(), denied.clone(), input, unit, ast.snapshot_text()), before);
+        registry.release_lease(snapshot.id, lease.lease_id).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
     use std::fs;
     use mizar_artifact::{proof_witness::{EvidenceKind, ProofStatus, ProofWitnessRef, ProofWitnessReadOptions,
