@@ -1,0 +1,28 @@
+# Task VC53-DRIVER-CURRENT-CALLER-ENSURES-E4-FILE-CONSUMPTION: current capture FILE association
+Canonical language: English; [Japanese pointer](../ja/VC53-DRIVER-CURRENT-CALLER-ENSURES-E4-FILE-CONSUMPTION.md).
+Status: frozen bounded consumer. Tier: full; new public API fails pattern eligibility.
+Owner: [Driver](../../mizar-driver/en/00.crate_plan.md). Consumers: BuildSession callers.
+Dependencies: [current capture](VC53-DRIVER-CURRENT-CALLER-ENSURES-CHECK.md), [fresh FILE consumer](VC53-PROOF-CALLER-ENSURES-E4-SOURCE-FILE-CONSUMPTION.md). Genuine captures and lower producers exist.
+Authority: [§20.13.1 E4 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Invariants: [native capture](../../mizar-driver/en/request.md#native-source-capture), [current check](../../mizar-driver/en/request.md#current-captured-caller-ensures-check), [FILE staging](../../mizar-proof/en/witness_store.md#caller-ensures-e4-witness-file-staging); [existing fixture](../../../../crates/mizar-driver/tests/source_load/native_algorithm.rs).
+Gap: source_drift/test_gap; current capture reconstruction and fresh FILE consumption exist separately. No language-intent gap or external prerequisite.
+
+## Frozen scope and design
+Add one `BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file(&self, snapshots: &SnapshotRegistry<A>, source: SourceId, policy: &VerifierPolicy, read: &PublishedArtifactRead, expected: &ProofWitnessRef) -> Result<ProofWitnessStagedRef, String>` with the existing allocator bound.
+Preserve the boolean API unchanged. Inline its complete retained/native capture authentication and imports-free genuine source reconstruction, including unique source selection, full registered/retained/request snapshot and SourceVersion equality, lifecycle and registry request-current checks. Never reload source or accept supplied AST/environment/Core.
+Invoke unchanged `consume_source_unary_caller_ensures_e4_witness_file` exactly once on same-call resolved/typed/environment/Core/request inputs, supplied policy, retained snapshot, read and Ref. Repeat the complete capture/currentness guard after the pipeline, including before returning a lower error. Current lower errors and staged results pass through unchanged; stale capture errors override them.
+Claim only point-current request/capture-to-FILE association under supplied policy. Snapshot configuration/dependencies remain provenance; effective configuration-to-policy binding, retained currentness receipts, lane/editor authority, complete cache collectors, whole-algorithm promotion, durable transport authenticated association, publication and later authority remain deferred.
+No new holder, type, field, adapter, helper, lane wrapper, duplicate lower check, parser/codec change, I/O or persistent state. Existing lower owners remain unchanged. Inline reconstruction avoids introducing an abstraction below the repository call-site threshold.
+Files: Driver request.rs, existing Driver tests, paired request module documentation and this contract; owner plan links only for the new API boundary. Spec/.miz/expectation/trace/audit coverage, owner and deferrals remain unchanged; no AGENTS/protocol edits.
+
+## Test matrix and exit
+Cap: six families in existing Driver tests. First establish genuine Disk/OpenBuffer consumption equal to independently reconstructed fresh Draft plus staging; confirm that setup before expanding controls. Reuse native captures, parser and lower producers; never fabricate trusted source products.
+1. Genuine Disk/OpenBuffer staged equality across all fields/provenance, repeatability, input/read/Ref/session purity and retained bytes after disk edit; preserve boolean results.
+2. Missing/foreign native capture and equal-canonical foreign raw/version replacement refuse before malformed FILE/denied policy; original capture restoration succeeds.
+3. Complete snapshot/request association, supersession and cancelled/superseded lifecycle refuse; exercise final guard during work if feasible without a production seam. Reuse existing protected controls where applicable.
+4. Coherently rehashed arbitrary FILE is readable and stages with a supplied Draft, but current-source consumer returns exact fresh staging mismatch; genuine restoration succeeds. No duplicate codec matrix.
+5. Denied Builtin/schema policy and malformed FILE/Ref/path preserve exact unchanged fresh consumer error order; stale capture precedes lower errors, eligible restoration succeeds.
+6. Malformed/unsupported/imported sources preserve existing reconstruction/lower refusals before FILE inspection; original captured source remains reusable.
+Require independent specification/test-intent/trust, sufficiency, precision/trust, removable-only volume, source/docs/EN-JA and final quality reviews.
+Freeze runs both lint_policy suites including links/fragments/volume. Implementation runs fmt, all-target/all-feature Clippy -D warnings, both lint suites, Driver owner tests, algorithm/source_algorithm regressions and short proof-verification E2E. Changed capture/currentness/FILE/policy obligations run locally; unchanged heavy participant/name-byte/snapshot-policy, cache and resolver matrices defer to Muse sealed integration. Full cargo test only on cadence; bounded lane push:no has no full trigger.
+Exit: freeze committed first; genuine fixture established and bounded consumer plus required gates pass, without later-authority credit.
