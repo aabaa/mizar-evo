@@ -2034,6 +2034,36 @@ pub fn produce_source_unary_caller_ensures_e1_single_valuedness_metadata(
     ),
     String,
 > {
+    let (result, decision, bytes, metadata, _) =
+        produce_source_unary_caller_ensures_e1_single_valuedness_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    Ok((result, decision, bytes, metadata))
+}
+
+/// Produces caller ensures evidence, exact checked wire and its owned handoff.
+/// The retained local context grants no replay, currentness or later authority.
+#[expect(
+    clippy::type_complexity,
+    reason = "Retain the same-call metadata tuple and owned handoff without a holder"
+)]
+pub fn produce_source_unary_caller_ensures_e1_single_valuedness_checked_handoff(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+        mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -2356,7 +2386,7 @@ pub fn produce_source_unary_caller_ensures_e1_single_valuedness_metadata(
         &decision,
         policy,
     );
-    Ok((result, decision, bytes, metadata))
+    Ok((result, decision, bytes, metadata, handoff))
 }
 
 /// Consumes a freshly checked caller E1 single-valuedness association under the current policy.
@@ -2830,6 +2860,36 @@ pub fn produce_source_unary_caller_ensures_e2_metadata(
     ),
     String,
 > {
+    let (result, decision, bytes, metadata, _) =
+        produce_source_unary_caller_ensures_e2_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    Ok((result, decision, bytes, metadata))
+}
+
+/// Produces caller ensures evidence, exact checked wire and its owned handoff.
+/// The retained local context grants no replay, currentness or later authority.
+#[expect(
+    clippy::type_complexity,
+    reason = "Retain the same-call metadata tuple and owned handoff without a holder"
+)]
+pub fn produce_source_unary_caller_ensures_e2_checked_handoff(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+        mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -3109,7 +3169,7 @@ pub fn produce_source_unary_caller_ensures_e2_metadata(
         &decision,
         policy,
     );
-    Ok((result, decision, bytes, metadata))
+    Ok((result, decision, bytes, metadata, handoff))
 }
 
 /// Arena-local association of a complete freshly checked caller E1 typing request.
@@ -3485,6 +3545,36 @@ pub fn produce_source_unary_caller_ensures_e1_typing_metadata(
     ),
     String,
 > {
+    let (result, decision, bytes, metadata, _) =
+        produce_source_unary_caller_ensures_e1_typing_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    Ok((result, decision, bytes, metadata))
+}
+
+/// Produces caller ensures evidence, exact checked wire and its owned handoff.
+/// The retained local context grants no replay, currentness or later authority.
+#[expect(
+    clippy::type_complexity,
+    reason = "Retain the same-call metadata tuple and owned handoff without a holder"
+)]
+pub fn produce_source_unary_caller_ensures_e1_typing_checked_handoff(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+        mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -3785,7 +3875,7 @@ pub fn produce_source_unary_caller_ensures_e1_typing_metadata(
         &decision,
         policy,
     );
-    Ok((result, decision, bytes, metadata))
+    Ok((result, decision, bytes, metadata, handoff))
 }
 
 /// Consumes a freshly checked caller E1 typing association under the current policy.
@@ -4407,6 +4497,36 @@ pub fn produce_source_unary_caller_ensures_e1_inhabitation_metadata(
     ),
     String,
 > {
+    let (result, decision, bytes, metadata, _) =
+        produce_source_unary_caller_ensures_e1_inhabitation_checked_handoff(
+            source, typed, symbols, core, request, policy,
+        )?;
+    Ok((result, decision, bytes, metadata))
+}
+
+/// Produces caller ensures evidence, exact checked wire and its owned handoff.
+/// The retained local context grants no replay, currentness or later authority.
+#[expect(
+    clippy::type_complexity,
+    reason = "Retain the same-call metadata tuple and owned handoff without a holder"
+)]
+pub fn produce_source_unary_caller_ensures_e1_inhabitation_checked_handoff(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+        mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_core::{
         control_flow::ObligationHandoffId,
@@ -4682,7 +4802,7 @@ pub fn produce_source_unary_caller_ensures_e1_inhabitation_metadata(
         &decision,
         policy,
     );
-    Ok((result, decision, bytes, metadata))
+    Ok((result, decision, bytes, metadata, handoff))
 }
 
 /// Conjoins the three original caller ensures E1 prerequisites under current policy.
