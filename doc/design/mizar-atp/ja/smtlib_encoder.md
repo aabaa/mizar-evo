@@ -299,3 +299,77 @@ Task 12 は次の focused Rust coverage を追加しなければならない:
 - symbol-binding と assertion-label side metadata。
 - backend runner、kernel/SAT checking、proof acceptance、witness、cache、legacy certificate、
   resolution trace、SMT proof object、unsat-core trust、trusted backend-material API surface がないこと。
+
+## 将来の理論対応設計
+
+本節は将来の対応境界を選択するものであり、dialect、対応表、source API、受理経路を有効化しない。
+現行の [dialect](#範囲) と native sort/theory の保留を維持する。権威は
+[soft type](../../../spec/en/03.type_system.md#37-logic-encoding-details)、
+[部分 functor と guard](../../../spec/en/10.functors.md#104-partial-functions-and-assume)、
+[ATP evidence](../../../spec/en/21.source_code_annotation_and_atp.md#2175-kernel-evidence-format) である。
+Core/Checker は解決・型詳細化・定義域義務、ATP は対応選択・変換・未信頼の射影を所有する。
+Kernel は検査、Proof は受理・公開を所有する。encoding、evidence、model extraction、session の実装は
+それぞれ SMT-02、SMT-03、SMT-04、SMT-05 の別作業とする。
+
+### 対応の登録条件と同一性
+
+最初は小さなレビュー済み組込み表を使う。行はライブラリ定義の canonical resolved identity と
+定義元 package/module/item、具体化した型付き signature・型引数を正確な solver sort/operator に結ぶ。
+綴り、記法、arity、算術性質を主張する宣言だけでは登録できない。同名 overload・変更済み定義は別候補となる。
+各行は引数・結果の表現、残す soft-type/domain guard、等値保存、coercion と、定義域内での
+operator 対応の正当化を指定する。本設計は実際の行を登録しない。
+対応の identity は行の意味的 revision、解決済み定義・statement identity、推移的な定義・bridge 依存と
+currentness binding、表現・guard 規則、選択 theory/profile を含む。決定的な manifest はこれらを
+正確な問題、source/goal context、反駁の極性へ結び、生成 assertion・bridge・symbol は source provenance と
+担当行へ戻れるようにする。依存欠落、独立に正当化した基盤のない循環、古い binding、identity 衝突、
+signature の曖昧さは拒否する。hash は内容を識別するだけで bridge の証明や利用不能な前提の承認にはならない。
+将来 library が供給する表も同じ行を提案できるが、同じ独立レビューと検査済み・利用可能な正当化が必要となる。
+宣言は trust を拡張できず、動的登録や一般 plugin framework は要求しない。
+
+### 保存方向と定義域
+
+R を元の前提・型/domain の事実・閉じた goal の否定とする。反駁には
+`SAT_source(R) => SAT_solver(E(R))`、すなわち全 source 反例に対応する solver model が必要となる。
+これがあれば solver UNSAT から数学的に source UNSAT を導けるが、受理済み証明にはならない。
+行・断片の正当化は、生成 bridge の事実を含め、表現を通した関連 term・等値・formula 真偽の保存を要する。
+通常の環公理や `Integer` という名前だけで solver の標準 `Int` との対応は確立しない。
+登録断片で上の含意を証明することは有効化の前提であり、新たな言語仮定にはしない。
+solver sort が soft-type 定義域を置換するには source 定義域を覆う正当化が必要となる。
+残る mode、attribute、subtype、intersection、sethood、非空性、依存結果の事実は provenance 付き guard に残す。
+制限定量は scope と定義域表現を正当化し、全称を `forall x. G(x) => P(x)`、存在を
+`exists x. G(x) and P(x)` とする。非空 solver sort から source の inhabitation を推論せず、
+存在の定義域を広げず、全称の定義域を狭めない。coercion は値・等値・guard を保存する明示的な解決済み map を要し、
+暗黙の数値 cast は行わない。部分演算の対応は source precondition が成立する場合、または enclosing guarded definition に
+保持される場合に限る。実際の呼出しの definedness は source 義務であり、solver の定義域外 totalization は
+source 値・結果型の事実・bridge 等式を供給しない。
+
+### 初期断片と除外
+
+最初の将来断片は量化子なし線形整数算術とする。解決済み整数 literal、加算、減算、等値・順序、
+整数 literal による乗算を対象とし、parameter は既に正当化した source constant に限る。
+新しい closure・Skolemization は許可しない。正確な library identity、定義域・表現 bridge、利用可能な正当化と
+上記の保存義務をなお必要とする。非対応なら theory profile を拒否するか、独立に対応済みの UF profile で
+元の問題を明示的に再生成する。個々の operator を再解釈してはならない。
+
+| 設計例 | 将来の対応境界 |
+|---|---|
+| 線形整数・同名の別定義 | 正確にレビューした identity のみを認め、同名定義へ算術意味を付与しない。`Int` に機械整数の overflow を帰属させない。 |
+| 符号付き除算・剰余、負値、ゼロ | 初期対象外。後続行は負の除数も含む source の商の丸め・剰余の符号/範囲を固定し、非ゼロ guard 下で solver 演算との同値性を証明する。ゼロは拒否または source の部分性を保つ。 |
+| signed/unsigned 固定幅演算 | 対象外。幅、modular overflow と source checked/domain 動作、signed 比較・変換を固定する必要がある。`Int` と bit-vector の順序は交換できない。 |
+| 有限配列の範囲内・境界・範囲外 access | 対象外。source index domain、長さ・境界規約、要素・結果型、同一性・外延性 bridge が必要。total な SMT select/store は定義域外 source access を定義しない。 |
+| 定量・coercion・混合/非対応 sort | 定量、sort 間 coercion、混合理論は初期対象外。後続 bridge は guarded domain と共有等値を保存し、非交差性、単射性、`Int`/`Real` 変換、array/UF 結合を仮定しない。 |
+
+### Evidence と model の射影境界
+
+将来 encoder は解決済み型付き projection と登録済み行を受け、solver text、決定的 manifest、
+symbol/表現 map、assertion provenance、保持する domain 義務を返す。既存 problem identity と併存させ、
+その identity を変更・暗黙再計算しない。candidate evidence 射影はその正確な manifest、target binding、
+backend candidate を受け、既存 Kernel 検査の対象となる source formula・明示的 substitution・provenance のみを返す。
+solver 算術 step、UNSAT、proof object、manifest 自体は新しい trusted evidence にならない。
+source bridge instance を承認済み evidence 契約で再構築・検査できなければ、別途レビューした作業まで unsupported/open とする。
+model 射影は同じ binding と solver model を受け、解決済み source identity を通して値表現を逆変換し、
+欠落・抽象・未対応の値と未達 domain/bridge 義務を記録する。solver SAT だけでは source 反例にならない。
+再構築した解釈を、solver 入力から削った事実・定量の定義域を含む元の全前提・guard・閉じた goal の偽と照合する。
+有限 sample・不完全な instance 化では定量検証義務を満たせない。成功前は partial/abstract/unvalidated model とし、
+unsupported、unknown、timeout も区別する。検証済み反例も診断に限り proof status を変えない。
+具体的な抽出・検証方法は SMT-04 の作業であり、本節は実装済み interface を意味しない。

@@ -335,3 +335,109 @@ Task 12 must add focused Rust coverage for:
 - absence of backend runner, kernel/SAT checking, proof acceptance, witness,
   cache, legacy certificate, resolution trace, SMT proof object, unsat-core
   trust, and trusted backend-material API surface.
+
+## Future Theory Mapping Design
+
+This section selects a future mapping boundary; it activates no dialect, mapping,
+source API or acceptance path. The current [dialect](#dialect-coverage) and native
+sort/theory deferrals remain unchanged. Authority is [soft types](../../../spec/en/03.type_system.md#37-logic-encoding-details),
+[partial functors and guards](../../../spec/en/10.functors.md#104-partial-functions-and-assume),
+and [ATP evidence](../../../spec/en/21.source_code_annotation_and_atp.md#2175-kernel-evidence-format).
+Core/Checker own resolution, elaborated types and domain obligations; ATP owns
+mapping selection, translation and untrusted projection. Kernel owns checking;
+Proof owns acceptance and publication. Encoding, evidence, model extraction and
+session implementation belong to SMT-02, SMT-03, SMT-04 and SMT-05 respectively.
+
+### Mapping Admission And Identity
+
+Use a small reviewed built-in table first. A row binds the canonical resolved
+library definition and its defining package/module/item identity, instantiated
+typed signature and type parameters to exact solver sorts/operators. Spelling,
+notation, arity or a declaration claiming an arithmetic property cannot admit a
+row. A same-spelled overload or changed definition is a different candidate.
+Each row must specify argument/result representations, residual soft-type and
+domain guards, equality preservation, coercions, and the bridge justification
+for the operator on its admitted domain. No row is registered by this design.
+
+Mapping identity includes the row's semantic revision, resolved definition and
+statement identities, transitive definition/bridge dependencies and their
+currentness bindings, representation/guard rules, and selected theory/profile.
+A deterministic mapping manifest binds these identities to the exact problem,
+source/goal context and refutation polarity; every generated assertion, bridge
+and symbol links back to source provenance and the responsible row. Dependency
+absence, cycles without an independently justified foundation, stale bindings,
+identity conflicts or ambiguous signatures refuse admission. Hashes identify
+content; they do not prove a bridge or authorize an unavailable premise.
+A future library-supplied table may propose the same rows, but needs the same
+independent review and checked, available justifications; declarations cannot
+extend trust. No dynamic registration or general plugin framework is required.
+
+### Preservation And Domains
+
+Let R be the original premises, type/domain facts and negation of the closed
+goal. Refutation requires `SAT_source(R) => SAT_solver(E(R))`: every source
+counterexample must admit a compatible solver model. Only then does solver
+UNSAT imply source UNSAT mathematically; it still supplies no accepted proof.
+The row/fragment justification must preserve relevant terms, equality and
+formula truth under its representations, including generated bridge facts.
+Familiar ring axioms or the name `Integer` alone do not establish correspondence
+with the solver's standard `Int`; a proof of this implication for the admitted
+fragment is an activation prerequisite, not a new language assumption.
+
+A solver sort may replace a soft-type domain only with justified coverage of
+that source domain. Keep all remaining mode, attribute, subtype, intersection,
+sethood, non-emptiness and dependent-result facts as guards with provenance.
+Restricted universal and existential quantifiers retain respectively
+`forall x. G(x) => P(x)` and `exists x. G(x) and P(x)`, with justified domain
+representation and binder scope. Do not infer inhabitation from a nonempty
+solver sort, widen an existential domain, or narrow a universal domain.
+Coercions require explicit resolved maps preserving values/equality and the
+applicable guards; representation changes are never implicit numeric casts.
+A partial operation is mapped only where its source precondition is established
+or retained in the enclosing guarded definition; definedness at actual calls
+remains a source obligation. Solver totalization outside that domain supplies
+no source value, result-type fact or bridge equation.
+
+### Initial Fragment And Exclusions
+
+Select quantifier-free linear integer arithmetic as the first future fragment:
+resolved integer literals, addition, subtraction, equality/order and multiplication
+by a literal integer. Parameters must already be justified source constants;
+this selection authorizes no new closure or Skolemization. Admission still
+requires exact library identities, domain/representation bridges, available
+justifications and the preservation obligation above. Unsupported cases reject
+the theory profile, or explicitly regenerate the original problem through an
+independently supported UF profile; never reinterpret individual operators.
+
+| Design case | Boundary for the future mapping |
+|---|---|
+| Linear integers and same-spelled impostor | Only exact reviewed identities qualify; an impostor has no arithmetic meaning. No bounded-machine overflow is attributed to `Int`. |
+| Signed division/modulo, negative inputs and zero | Excluded initially. A later row must bind the source quotient rounding and remainder sign/range, including negative divisors, and prove equivalence to the selected solver operators under nonzero guards; reject zero or preserve source partiality. |
+| Signed/unsigned fixed-width operations | Excluded. A later mapping must bind width, modular overflow versus source checked/domain behavior, signed comparison and conversions; neither `Int` nor bit-vector order is interchangeable. |
+| Finite array access inside, at and outside bounds | Excluded. Later mappings need source index domain, length/bounds convention, element/result types and identity/extensionality bridges; total SMT select/store cannot define an out-of-domain source access. |
+| Quantifiers, coercions and mixed/unsupported sorts | Quantifiers, cross-sort coercions and mixed theories are excluded initially. Later bridges must preserve guarded domains and shared equality; no disjointness, injectivity, `Int`/`Real` conversion or array/UF combination is assumed. |
+
+### Evidence And Model Projection Interfaces
+
+The future encoder consumes resolved typed projections and admitted rows; it
+returns solver text plus the deterministic manifest, symbol/representation map,
+assertion provenance and retained domain obligations. Keep this alongside the
+existing problem identity; do not mutate or silently recompute that identity.
+Candidate evidence projection consumes that exact manifest, target binding and
+backend candidate, and returns only source formulas, explicit substitutions and
+provenance eligible for existing Kernel checks. Solver arithmetic steps, UNSAT,
+proof objects and the manifest itself are never new trusted evidence. If source
+bridge instances cannot be reconstructed and checked under the approved evidence
+contract, the result stays unsupported/open pending separately reviewed work.
+
+Model projection consumes the same bindings plus a solver model and reverses
+value representations through resolved source identities, recording missing,
+abstract or unmapped values and unmet domain/bridge obligations. Solver SAT does
+not imply a source counterexample: validate the reconstructed interpretation
+against all original premises, guards and the false original closed goal,
+including facts pruned from solver input and quantifier domains. A finite sample
+or incomplete instantiation cannot discharge a quantified validation obligation.
+Until that succeeds, expose only a partial/abstract/unvalidated model; unsupported,
+unknown and timeout remain distinct outcomes. Even a validated counterexample
+is diagnostic and changes no proof status. Concrete extraction and validation
+mechanics remain SMT-04 work, not an implemented interface here.
