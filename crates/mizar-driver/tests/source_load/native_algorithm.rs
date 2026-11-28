@@ -151,7 +151,7 @@ fn current_caller_file(
     fixture: &Fixture,
     session: &mizar_driver::request::BuildSession,
     ast: &<MizarParserSeam as ParserSeam>::Ast,
-    e1: bool,
+    role: u8,
 ) -> (
     mizar_proof::witness_store::ProofWitnessDraft,
     mizar_artifact::store::PublishedArtifactRead,
@@ -165,7 +165,9 @@ fn current_caller_file(
             artifact_hash_domain, read_published_artifact, write_published_artifact,
         },
     };
-    let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if e1 {
+    let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if role == 2 {
+        mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft
+    } else if role == 1 {
         mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_witness_draft
     } else {
         mizar_proof::status::produce_source_unary_caller_ensures_e4_witness_draft
@@ -185,14 +187,18 @@ fn current_caller_file(
     })
     .unwrap();
     let path = PublishedArtifactPath::new(draft.witness_path()).unwrap();
-    let family = if e1 {
+    let family = if role == 2 {
+        "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file"
+    } else if role == 1 {
         "mizar-proof/source-unary-caller-ensures-e1-typing-witness-file"
     } else {
         "mizar-proof/source-unary-caller-ensures-e4-witness-file"
     };
     let domain = artifact_hash_domain(family, SchemaVersion::new(1, 0));
     let root = fixture.root.join("caller-files");
-    let value = if e1 {
+    let value = if role == 2 {
+        draft.source_unary_caller_ensures_e1_single_valuedness_file_value()
+    } else if role == 1 {
         draft.source_unary_caller_ensures_e1_typing_file_value()
     } else {
         draft.source_unary_caller_ensures_e4_file_value()
@@ -230,18 +236,24 @@ fn current_caller_file(
 #[test]
 fn current_caller_file_genuine_disk_open_staging_is_pure() {
     use mizar_proof::status::{ArtifactStatusPublication, CurrentArtifactObligationStatus};
-    for e1 in [false, true] {
-        let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft
+        } else if role == 1 {
             mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_witness_draft
         } else {
             mizar_proof::status::produce_source_unary_caller_ensures_e4_witness_draft
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
         };
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
@@ -253,7 +265,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
             let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, open);
             let output = output.unwrap();
             let (draft, read, reference) =
-                current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), e1);
+                current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
             let expected = stage(draft.clone(), &read, &reference).unwrap();
             let (projection, slice, fresh_draft) = current_caller_products(
                 output.ast.as_ref().unwrap(),
@@ -334,7 +346,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
                 );
                 assert_eq!(actual_slice, slice);
                 assert_eq!(staged, expected);
-                if !e1 {
+                if role == 0 {
                     let actual = session
                         .consume_current_source_unary_caller_ensures_e4_witness_file(
                             &snapshots,
@@ -364,28 +376,38 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
 fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
     use mizar_artifact::store::{SchemaVersion, artifact_hash_domain};
     use mizar_proof::witness_store::ProofWitnessDraft;
-    for e1 in [false, true] {
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
         };
-        let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if e1 {
+        let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft
+        } else if role == 1 {
             mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_witness_draft
         } else {
             mizar_proof::status::produce_source_unary_caller_ensures_e4_witness_draft
         };
-        let recover: fn(&_, &_) -> _ = if e1 {
+        let recover: fn(&_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::read_source_unary_caller_ensures_e1_single_valuedness_witness_file
+        } else if role == 1 {
             mizar_proof::witness_store::read_source_unary_caller_ensures_e1_typing_witness_file
         } else {
             mizar_proof::witness_store::read_source_unary_caller_ensures_e4_witness_file
         };
-        let trusted: fn(&_, &_, &_, &_, &_, &_) -> _ = if e1 {
+        let trusted: fn(&_, &_, &_, &_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::status::produce_source_unary_caller_ensures_e1_single_valuedness_trusted_metadata_with_wire
+        } else if role == 1 {
             mizar_proof::status::produce_source_unary_caller_ensures_e1_typing_trusted_metadata_with_wire
         } else {
             mizar_proof::status::produce_source_unary_caller_ensures_e4_trusted_metadata_with_wire
@@ -396,14 +418,16 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
         let output = output.unwrap();
         let ast = output.ast.as_ref().unwrap();
-        let (draft, read, reference) = current_caller_file(&fixture, &session, ast, e1);
+        let (draft, read, reference) = current_caller_file(&fixture, &session, ast, role);
         let mut arbitrary = read.clone();
         let CanonicalJson::Object(fields) = &mut arbitrary.value else {
             unreachable!()
         };
         fields.insert("payload_bytes_hex".into(), CanonicalJson::string("00"));
         let domain = artifact_hash_domain(
-            if e1 {
+            if role == 2 {
+                "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file"
+            } else if role == 1 {
                 "mizar-proof/source-unary-caller-ensures-e1-typing-witness-file"
             } else {
                 "mizar-proof/source-unary-caller-ensures-e4-witness-file"
@@ -446,7 +470,9 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
                 .artifact_reference_candidate(),
             Some(&expected)
         );
-        let mismatch = if e1 {
+        let mismatch = if role == 2 {
+            "source unary caller ensures E1 single-valuedness witness file staging mismatch"
+        } else if role == 1 {
             "source unary caller ensures E1 typing witness file staging mismatch"
         } else {
             "source unary caller ensures E4 witness file staging mismatch"
@@ -485,18 +511,24 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
 #[test]
 fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
     use mizar_artifact::store::PublishedArtifactPath;
-    for e1 in [false, true] {
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
         };
-        let fresh_consume: fn(&_, &_, &_, &_, &_, &_, &_, &_, &_) -> _ = if e1 {
+        let fresh_consume: fn(&_, &_, &_, &_, &_, &_, &_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::status::consume_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_proof::status::consume_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_proof::status::consume_source_unary_caller_ensures_e4_witness_file_status
@@ -507,7 +539,7 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
         let output = output.unwrap();
         let (draft, read, reference) =
-            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), e1);
+            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
         let policy = mizar_proof::policy::VerifierPolicy::default();
         let staged = stage(draft, &read, &reference).unwrap();
         let mut malformed = read.clone();
@@ -930,13 +962,17 @@ fn current_caller_ensures_captured_variants_are_pure_and_do_not_reload() {
 
 #[test]
 fn current_caller_ensures_requires_original_native_capture_and_recovers() {
-    for e1 in [false, true] {
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
@@ -950,7 +986,7 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
         let source = output.source.source_id;
         let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
         let (draft_file, read, reference) =
-            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), e1);
+            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
         let staged = stage(draft_file, &read, &reference).unwrap();
         let mut malformed = read.clone();
         malformed.value = CanonicalJson::Null;
@@ -1063,13 +1099,17 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
 
 #[test]
 fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
-    for e1 in [false, true] {
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
@@ -1083,7 +1123,7 @@ fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
         let source = output.source.source_id;
         let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
         let (draft, read, reference) =
-            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), e1);
+            current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
         let staged = stage(draft, &read, &reference).unwrap();
         let mut malformed = read.clone();
         malformed.value = CanonicalJson::Null;
@@ -1233,13 +1273,17 @@ fn current_caller_ensures_preserves_policy_errors_and_stale_precedence() {
 
 #[test]
 fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
-    for e1 in [false, true] {
-        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if e1 {
+    for role in [0, 1, 2] {
+        let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 2 {
+            mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status
+        } else if role == 1 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status
         } else {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status
         };
-        let stage: fn(_, &_, &_) -> _ = if e1 {
+        let stage: fn(_, &_, &_) -> _ = if role == 2 {
+            mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_single_valuedness_file
+        } else if role == 1 {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
@@ -1254,7 +1298,7 @@ fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
             &original,
             &original_session,
             output.ast.as_ref().unwrap(),
-            e1,
+            role,
         );
         let staged = stage(draft, &read, &reference).unwrap();
         let mut malformed = read.clone();
