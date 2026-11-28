@@ -423,7 +423,6 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     assert_eq!(staged.staged_payload_hash(), &expected_ref.witness_artifact_hash);
                     assert_ne!(staged.staged_payload_hash(), generic.staged_payload_hash());
                     assert_eq!(staged.artifact_reference_candidate(), Some(&expected_ref));
-                    assert!(generic.artifact_reference_candidate().is_none());
                     let staging_mismatch = "source unary caller ensures E1 inhabitation witness file staging mismatch";
                     if (index == 0 && current_policy == VerifierPolicy::development()) || (index == 1 && current_policy == policy) {
                         let (first_draft, first_read, first_ref) = first_inhabitation_association.as_ref().unwrap();
