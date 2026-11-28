@@ -73,7 +73,7 @@ Calling `publish_ref` without committed publication evidence is an error.
 actual `ManifestCommit`, root, full module identity and coordinator-expected snapshot.
 Fresh all-flags manifest validation must match the commit hash and whole manifest;
 Normal1.1/1.2 or explicit Builtin2.0 main validation and exact witness coverage
-precede concrete FILE hash/reference validation. Dispatch by exact theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness
+precede concrete FILE hash/reference validation. Dispatch by exact theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness/E1-inhabitation
 FILE1.0 hash family to its existing reader; reject other families/versions. Require
 a nonempty set of KernelVerified candidate or DischargedBuiltin FILE witnesses.
 The expected snapshot is compared with staged provenance by unchanged `publish_ref`;
