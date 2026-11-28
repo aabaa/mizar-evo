@@ -740,6 +740,11 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `from_source_with_ensures` は同じ六入力で既存の clause-bearing association を一度構築し、保持する実際の result を同じ object-policy evaluator に渡し、既存 association のみを保持する。`adopt_original_request_with_ensures` は最初に `matches_source_with_ensures` を呼び、認証エラーを保持し、request/tuple 全体または Core ポインタが不一致なら false を返す。一致時のみ毎回現行 policy を評価し、既存 E1 拒否を保持する。Kernel 再検査や schema storage は追加しない。従来の採用、passive/native identity、独立した policy consumption は変更せず、この holder の identity を含め caller ensures を拒否する。後続権限は付与しない。
 
+## Caller ensures E1 single-valuedness witness draft
+
+`produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft(source, typed, symbols, core, request, policy, snapshot, witness_path)` は [typing Draft](#caller-ensures-e1-typing-witness-draft) と同じ構成で、実 single-valuedness metadata と元 ensures identity/全 raw slice から既存 projection/slice/未公開 Draft tuple を返す。欠落は内部 `algorithm.proof.invalid_caller_ensures_e1_single_valuedness_witness_draft`、上流および constructor の Display error はそのまま伝播する。
+Producer `mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-draft/v1`、実 evidence version の canonical-required payload `mizar-proof/source-unary-caller-ensures-e1-single-valuedness-checked-wire`、Interface 1.0 `mizar-proof/source-unary-caller-ensures-e1-single-valuedness-original-obligation` は検査済 wire、実 metadata、元 fingerprint と供給 snapshot/dependency/現 policy provenance を保持する。raw Open/incomplete/MISS と公開 gap は不変。snapshot metadata は currentness を付与しない。FILE/Driver、完全 configuration/policy binding、retained-currentness lifecycle、完全 collectors/compatibility binding、全 member acceptance、認証済 aggregate transport および owner-gated scope は対象外。
+
 ## Caller ensures E1 typing witness draft
 
 `produce_source_unary_caller_ensures_e1_typing_witness_draft(source, typed, symbols, core, request, policy, snapshot, witness_path)` は既存の元 projection、raw slice 全体、未公開 Draft を返す。[E4 構成](#caller-ensures-e4-witness-draft) に従い、元 ensures association/identity の認証、BuiltinDischarge origin 設定、E1 typing metadata 一回の呼出し、実 DischargedBuiltin/Some の確認を行い、同じ result から candidate/selection/merge/projection と trusted metadata を導出する。欠落は内部 `algorithm.proof.invalid_caller_ensures_e1_typing_witness_draft`、上流と constructor の Display error はそのまま伝播する。
