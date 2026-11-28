@@ -57,11 +57,18 @@ static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
 // validating readback, and cleanup. OS filesystem caches are not flushed.
 fn run(modules: usize, rejected: bool) -> Value {
     let started = Instant::now();
-    let root = std::env::temp_dir().join(format!(
-        "mizar-perf-a06-{}-{}",
-        std::process::id(),
-        NEXT_RUN.fetch_add(1, Ordering::Relaxed)
-    ));
+    let retained = std::env::var_os("MIZAR_PERF_A07_FIXTURE");
+    let root = retained
+        .as_ref()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!(
+                "mizar-perf-a06-{}-{}",
+                std::process::id(),
+                NEXT_RUN.fetch_add(1, Ordering::Relaxed)
+            ))
+        });
+    assert!(!root.exists(), "fixture destination must be fresh");
     fs::create_dir_all(root.join("alpha/src")).unwrap();
     fs::create_dir(root.join("alpha/artifacts")).unwrap();
     for index in 0..modules {
@@ -346,11 +353,172 @@ fn run(modules: usize, rejected: bool) -> Value {
     let digest = blake3::hash(serde_json::to_string(&semantics).unwrap().as_bytes())
         .to_hex()
         .to_string();
-    fs::remove_dir_all(root).unwrap();
-    json!({"workload": format!("accepted{modules}"), "modules": modules, "rejected": false, "elapsed_ns": started.elapsed().as_nanos(), "stage_dispatch_counts": dispatches, "manifests": publication.manifests().len(), "artifacts": publication.artifacts().len(), "witness_files": witnesses, "semantic_digest": digest})
+    let mut result = json!({"workload": format!("accepted{modules}"), "modules": modules, "rejected": false, "elapsed_ns": started.elapsed().as_nanos(), "stage_dispatch_counts": dispatches, "manifests": publication.manifests().len(), "artifacts": publication.artifacts().len(), "witness_files": witnesses, "semantic_digest": digest});
+    if retained.is_some() {
+        result["publications"] = json!(publication.manifests().iter().zip(publication.artifact_roots()).map(|(manifest, path)| json!({"root": path.strip_prefix(&root).unwrap(), "manifest_hash": manifest.artifact_hash.as_bytes()})).collect::<Vec<_>>());
+        result["expected_exports"] = json!(
+            semantics
+                .iter()
+                .map(|item| json!({"module": item["module"], "exports": item["exports"]}))
+                .collect::<Vec<_>>()
+        );
+        result["proof_observations"] = json!(semantics.iter().map(|item| {
+            let obligations = item["obligations"].as_array().unwrap();
+            assert_eq!(obligations.len(), 1);
+            assert!(obligations.iter().all(|obligation| obligation["status"] == "accepted"));
+            json!({"module": item["module"], "obligations": item["obligations"], "diagnostics": item["diagnostics"]})
+        }).collect::<Vec<_>>());
+        result["proof_outcome"] = json!(
+            "source pipeline accepted; witness files validated during fixture creation; Doc metadata grants no proof acceptance"
+        );
+        fs::write(
+            root.join("descriptor.json"),
+            serde_json::to_vec(&result).unwrap(),
+        )
+        .unwrap();
+    } else {
+        fs::remove_dir_all(root).unwrap();
+        result["elapsed_ns"] = json!(started.elapsed().as_nanos());
+    }
+    result
+}
+
+fn import_fixture(descriptor_path: &Path) -> Value {
+    let descriptor: Value = serde_json::from_slice(&fs::read(descriptor_path).unwrap()).unwrap();
+    let fixture = descriptor_path.parent().unwrap();
+    let publications = descriptor["publications"].as_array().unwrap();
+    let mut timings = vec![];
+    let mut lookup = BTreeMap::new();
+    for _ in 0..3 {
+        let started = Instant::now();
+        let imported = publications
+            .iter()
+            .map(|entry| {
+                let hash: [u8; 32] =
+                    serde_json::from_value(entry["manifest_hash"].clone()).unwrap();
+                mizar_doc::doc_build::read_published_export_index(
+                    fixture.join(entry["root"].as_str().unwrap()),
+                    mizar_session::Hash::from_bytes(hash),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        timings.push(started.elapsed().as_nanos());
+        let mut observed = vec![];
+        let mut proof_observations = vec![];
+        let mut next_lookup = BTreeMap::new();
+        for ((manifest, index), entry) in imported.iter().zip(publications) {
+            for module in &manifest.manifest.modules {
+                let main = read_published_artifact(
+                    fixture.join(entry["root"].as_str().unwrap()),
+                    &PublishedArtifactPath::new(&module.artifact_file).unwrap(),
+                    PublishedArtifactReadOptions::default(),
+                )
+                .unwrap();
+                let artifact =
+                    read_verified_artifact(&main.value, VerifiedArtifactReadOptions::default())
+                        .unwrap();
+                let mut expected = artifact.exports.clone();
+                expected.sort_by(|a, b| {
+                    a.fully_qualified_name
+                        .cmp(&b.fully_qualified_name)
+                        .then_with(|| a.origin_id.cmp(&b.origin_id))
+                });
+                assert_eq!(index[&artifact.module], expected);
+                let value: Value = serde_json::from_str(&canonical_json_string(
+                    &verified_artifact_json(&artifact).unwrap(),
+                ))
+                .unwrap();
+                observed.push(json!({"module": value["module"], "exports": value["exports"]}));
+                proof_observations.push(json!({"module": value["module"], "obligations": value["obligations"], "diagnostics": value["diagnostics"]}));
+                assert!(
+                    next_lookup
+                        .insert(artifact.module.clone(), index[&artifact.module].clone())
+                        .is_none()
+                );
+            }
+        }
+        assert_eq!(json!(observed), descriptor["expected_exports"]);
+        assert_eq!(json!(proof_observations), descriptor["proof_observations"]);
+        if !lookup.is_empty() {
+            assert_eq!(lookup, next_lookup);
+        }
+        lookup = next_lookup;
+    }
+    let oracle = lookup
+        .iter()
+        .flat_map(|(module, exports)| {
+            exports
+                .iter()
+                .map(move |export| (module.clone(), export.clone()))
+        })
+        .collect::<Vec<_>>();
+    assert!(!oracle.is_empty());
+    let hits = oracle
+        .iter()
+        .map(|(module, export)| {
+            (
+                module.clone(),
+                export.fully_qualified_name.clone(),
+                export.origin_id.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let misses = hits
+        .iter()
+        .map(|(module, name, origin)| (module.clone(), format!("missing:{name}"), origin.clone()))
+        .collect::<Vec<_>>();
+    let measure = |keys: &[(
+        mizar_artifact::module_summary::ModuleSummaryIdentity,
+        String,
+        String,
+    )],
+                   missing: bool| {
+        let mut samples = vec![];
+        for _ in 0..100 {
+            for (module, name, origin) in keys {
+                let started = Instant::now();
+                let found = std::hint::black_box(&lookup)
+                    .get(std::hint::black_box(module))
+                    .and_then(|exports| {
+                        exports.iter().find(|export| {
+                            export.fully_qualified_name == *name && export.origin_id == *origin
+                        })
+                    });
+                samples.push(started.elapsed().as_nanos());
+                let expected = oracle
+                    .iter()
+                    .find(|(candidate, export)| {
+                        candidate == module
+                            && export.fully_qualified_name == *name
+                            && export.origin_id == *origin
+                    })
+                    .map(|(_, export)| export);
+                assert_eq!(found, expected);
+                assert_eq!(found.is_none(), missing);
+            }
+        }
+        samples.sort_unstable();
+        let total = samples.iter().sum::<u128>();
+        json!({"queries": samples.len(), "total_ns": total, "min_ns": samples[0], "p50_ns": samples[samples.len()/2], "p95_ns": samples[samples.len()*95/100], "max_ns": samples[samples.len()-1], "queries_per_second": samples.len() as f64 * 1e9 / total.max(1) as f64})
+    };
+    json!({"kind": "genuine_json_doc_import", "modules": descriptor["modules"], "first_process_import_ns": timings[0], "repeated_import_ns": &timings[1..], "import_includes": "Doc manifest/main parsing, validation and BTreeMap index construction", "lookup": "native Doc BTreeMap module lookup then exact FQN/origin scan; merging publication indexes and JSON equality outside lookup timing", "hits": measure(&hits, false), "misses": measure(&misses, true), "proof_outcome": descriptor["proof_outcome"], "proof_observations": descriptor["proof_observations"], "cache": "first process is not OS-cache cold"})
 }
 
 fn main() {
+    if let Some(descriptor) = std::env::var_os("MIZAR_PERF_A07_IMPORT") {
+        println!("{}", import_fixture(Path::new(&descriptor)));
+        return;
+    }
+    if std::env::var_os("MIZAR_PERF_A07_FIXTURE").is_some() {
+        let modules = std::env::var("MIZAR_PERF_A07_MODULES")
+            .unwrap_or_else(|_| "1".into())
+            .parse()
+            .unwrap();
+        assert!([1, 2, 4].contains(&modules));
+        println!("{}", run(modules, false));
+        return;
+    }
     if std::env::var_os("MIZAR_PERF_A06_PROBE").is_some() {
         let modules = std::env::var("MIZAR_PERF_A06_MODULES")
             .expect("probe module count is required")
