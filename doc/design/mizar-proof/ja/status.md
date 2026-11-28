@@ -740,6 +740,11 @@ arena 間 canonical 一致は association を認可しない。typing/single-val
 
 `from_source_with_ensures` は同じ六入力で既存の clause-bearing association を一度構築し、保持する実際の result を同じ object-policy evaluator に渡し、既存 association のみを保持する。`adopt_original_request_with_ensures` は最初に `matches_source_with_ensures` を呼び、認証エラーを保持し、request/tuple 全体または Core ポインタが不一致なら false を返す。一致時のみ毎回現行 policy を評価し、既存 E1 拒否を保持する。Kernel 再検査や schema storage は追加しない。従来の採用、passive/native identity、独立した policy consumption は変更せず、この holder の identity を含め caller ensures を拒否する。後続権限は付与しない。
 
+## Caller ensures E1 inhabitation witness draft
+
+`produce_source_unary_caller_ensures_e1_inhabitation_witness_draft(source, typed, symbols, core, request, policy, snapshot, witness_path)` は [single-valuedness と同じ構成](#caller-ensures-e1-single-valuedness-witness-draft)で、inhabitation association と同一呼び出しの metadata/wire から元 projection、全 raw slice、未公開 Draft を返す。欠落は内部 `algorithm.proof.invalid_caller_ensures_e1_inhabitation_witness_draft`、上流および constructor の Display error はそのまま伝播する。
+Producer `mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-draft/v1`、実 schema-1 evidence version の canonical-required payload `mizar-proof/source-unary-caller-ensures-e1-inhabitation-checked-wire`、Interface 1.0 `mizar-proof/source-unary-caller-ensures-e1-inhabitation-original-obligation` は正確な checked bytes、元 fingerprint、実 metadata、供給 snapshot/dependency/現 policy provenance を保持する。raw Open/incomplete/MISS と公開 gap は不変。snapshot metadata は currentness を付与せず、リンク先の五つの完全化および owner-gated scope は対象外である。
+
 ## Caller ensures E1 single-valuedness witness draft
 
 `produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft(source, typed, symbols, core, request, policy, snapshot, witness_path)` は [typing Draft](#caller-ensures-e1-typing-witness-draft) と同じ構成で、実 single-valuedness metadata と元 ensures identity/全 raw slice から既存 projection/slice/未公開 Draft tuple を返す。欠落は内部 `algorithm.proof.invalid_caller_ensures_e1_single_valuedness_witness_draft`、上流および constructor の Display error はそのまま伝播する。
