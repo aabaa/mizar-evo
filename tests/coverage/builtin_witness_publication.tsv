@@ -3,3 +3,4 @@ P24-GENERIC-STATE-BUILTIN-PUBLICATION	builtin-witness-publication	PROOF-DISCHARG
 VC53-PROOF-CALLER-ENSURES-E4-COMMITTED-PUBLICATION	builtin-witness-publication	P24-GENERIC-STATE-BUILTIN-PUBLICATION	implemented	caller ensures E4 FILE1.0/Ref3.0 committed reachability only
 VC53-PROOF-CALLER-ENSURES-E1-TYPING-COMMITTED-PUBLICATION	builtin-witness-publication	VC53-PROOF-CALLER-ENSURES-E4-COMMITTED-PUBLICATION	implemented	caller ensures E1 typing FILE1.0/Ref3.0 committed reachability only
 VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-COMMITTED-PUBLICATION	builtin-witness-publication	VC53-PROOF-CALLER-ENSURES-E1-TYPING-COMMITTED-PUBLICATION	implemented	caller ensures E1 single-valuedness FILE1.0/Ref3.0 committed reachability only
+VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-COMMITTED-PUBLICATION	builtin-witness-publication	VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-COMMITTED-PUBLICATION	frozen	caller ensures E1 inhabitation FILE1.0/Ref3.0 committed reachability only
