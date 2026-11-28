@@ -1422,6 +1422,42 @@ impl ProofWitnessDraft {
         Ok(staged)
     }
 
+    /// Associates a caller ensures E1 inhabitation draft with its unpublished file.
+    pub fn stage_source_unary_caller_ensures_e1_inhabitation_file(
+        self,
+        read: &mizar_artifact::store::PublishedArtifactRead,
+        expected: &ProofWitnessRef,
+    ) -> Result<ProofWitnessStagedRef, String> {
+        let bytes = read_source_unary_caller_ensures_e1_inhabitation_witness_file(read, expected)?;
+        if self.selected_class != ProofWinnerClass::DischargedBuiltin
+            || self.payload_schema.family()
+                != "mizar-proof/source-unary-caller-ensures-e1-inhabitation-checked-wire"
+            || self.obligation_id != expected.obligation_id
+            || self.obligation_fingerprint != expected.obligation_fingerprint
+            || self.witness_path != expected.witness_path
+            || self.kernel_acceptance != expected.kernel_acceptance
+            || self.payload_schema.version() != SchemaVersion::new(1, 0)
+            || !self.payload_schema.canonical_bytes_required()
+            || bytes != self.payload_bytes
+            || self.expected_selected_proof_witness_hash.is_some()
+        {
+            return Err(
+                "source unary caller ensures E1 inhabitation witness file staging mismatch"
+                    .to_owned(),
+            );
+        }
+        let mut staged = stage(self).map_err(|error| error.to_string())?;
+        staged.payload_schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+            "mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file",
+            SchemaVersion::new(1, 0),
+            true,
+        )
+        .map_err(|error| error.to_string())?;
+        staged.staged_payload_hash = expected.witness_artifact_hash.clone();
+        staged.artifact_reference_candidate = Some(expected.clone());
+        Ok(staged)
+    }
+
     /// Associates a supplied state draft with its unpublished file.
     pub fn stage_source_algorithm_state_file(
         self,
