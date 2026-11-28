@@ -1361,3 +1361,104 @@ fn contested_candidates_keep_source_order_and_deterministic_winner() {
     assert_eq!(first.selection(), second.selection());
     assert_eq!(first.debug_text(), second.debug_text());
 }
+
+#[test]
+fn repeated_native_templates_keep_distinct_occurrences() {
+    use mizar_checker::{
+        cluster_trace::ClusterFactTable,
+        overload_resolution::TemplateExpansionOutput,
+        resolved_typed_ast::{ResolvedTypedAst, ResolvedTypedAstInputs},
+    };
+    let text = "definition let T be type; let x be T; func OvTemplate: ovtemplate[T](x) -> T equals x; coherence; end;\n\
+                definition let U be type; let z be U; func OtherTemplate: othertemplate[U](z) -> U equals z; coherence; end;\n\
+                definition let a be set; func Ordinary: ordinary(a) -> set equals a; coherence; end;\n\
+                reserve x for set; reserve y for object;\n\
+                theorem Use0: ovtemplate[set](x) = x;\n\
+                theorem Use1: ovtemplate[set](x) = x;\n\
+                theorem Use2: ovtemplate[object](y) = y;\n\
+                theorem Use3: othertemplate[set](x) = x;\n\
+                theorem Use4: ordinary(x) = x;\n";
+    let fixture = SourceFixture::parse(text, "perf_d02_repeated");
+    let (normalization, handoff) =
+        SourceOverloadHandoff::from_source(&fixture.native, &fixture.symbols, &fixture.typed)
+            .expect("native repeated, distinct and ordinary uses");
+    let rerun =
+        SourceOverloadHandoff::from_source(&fixture.native, &fixture.symbols, &fixture.typed)
+            .unwrap();
+    assert_eq!((&normalization, &handoff), (&rerun.0, &rerun.1));
+    assert_eq!(handoff.debug_text(), rerun.1.debug_text());
+    let collection = handoff.collection();
+    let expansion = handoff.expansion();
+    assert_eq!(collection.candidates().len(), 5);
+    assert_eq!(expansion.candidates().len(), 5);
+    assert_eq!(expansion, &TemplateExpansionOutput::expand(collection));
+    let rows: Vec<_> = expansion.expansions().iter().map(|(_, row)| row).collect();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].substitutions, rows[1].substitutions);
+    assert_ne!(
+        rows[0].substitutions[0].value,
+        rows[2].substitutions[0].value
+    );
+    assert_ne!(rows[0].template, rows[3].template);
+    assert_ne!(
+        rows[0].substitutions[0].parameter,
+        rows[3].substitutions[0].parameter
+    );
+    for (index, row) in rows.iter().enumerate() {
+        let original = collection.candidates().get(row.source_candidate).unwrap();
+        let expanded = expansion
+            .candidates()
+            .get(row.instantiated_candidate.unwrap())
+            .unwrap();
+        assert_eq!(expanded.provenance, original.provenance);
+        assert_eq!(expanded.parameters, [row.substitutions[0].value]);
+        assert_eq!(expanded.result, Some(row.substitutions[0].value));
+        for other in &rows[..index] {
+            assert_ne!(row.source_candidate, other.source_candidate);
+            assert_ne!(row.site, other.site);
+            assert_ne!(row.instantiation_key, other.instantiation_key);
+            assert_ne!(row.instantiated_candidate, other.instantiated_candidate);
+            let site = collection.sites().get(row.site).unwrap();
+            let other_site = collection.sites().get(other.site).unwrap();
+            assert_ne!(site.source_range, other_site.source_range);
+        }
+    }
+    let facts = ClusterFactTable::new();
+    let projections = [handoff, rerun.1].map(|output| {
+        let installed = fixture
+            .typed
+            .clone()
+            .with_source_overload(output.clone())
+            .unwrap();
+        let projected = ResolvedTypedAst::assemble(ResolvedTypedAstInputs {
+            typed_ast: &installed,
+            cluster_facts: &facts,
+            overload_collection: output.collection(),
+            template_expansion: output.expansion(),
+            viability: output.viability(),
+            specificity: output.specificity(),
+            overload_selection: output.selection(),
+            expressions: vec![],
+            node_hints: vec![],
+            statement_semantics: None,
+            statement_proofs: None,
+        })
+        .unwrap();
+        assert_eq!(projected.source_overload(), Some(&output));
+        (installed, projected)
+    });
+    assert_eq!(projections[0], projections[1]);
+
+    let changed = SourceFixture::parse(&text.replace("Use4", "ChangedUse"), "perf_d02_changed");
+    let changed_first =
+        SourceOverloadHandoff::from_source(&changed.native, &changed.symbols, &changed.typed)
+            .unwrap();
+    let changed_again =
+        SourceOverloadHandoff::from_source(&changed.native, &changed.symbols, &changed.typed)
+            .unwrap();
+    assert_eq!(changed_first, changed_again);
+    assert_ne!(
+        &changed_first.1,
+        projections[0].1.source_overload().unwrap()
+    );
+}
