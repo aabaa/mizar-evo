@@ -276,6 +276,8 @@ The complete guard repeats before returning the pipeline's boolean or error; cur
 
 `BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status(snapshots, source, policy, read, expected)` uses the same complete capture guards and genuine reconstruction, then invokes the unchanged [Proof status facade](../../mizar-proof/en/status.md#caller-ensures-e4-witness-draft) once with the retained snapshot. It retains the actual whole projection/slice/staged tuple through the final guard, including before returning a lower error; stale capture errors take precedence. The staged-only `consume_current_source_unary_caller_ensures_e4_witness_file` delegates to it. This associates the point-current request/capture with FILE under the supplied policy and grants local E4 publication eligibility. Configuration-to-policy binding, retained currentness receipts, complete cache collectors/compatibility binding, whole-algorithm promotion, durable transport authenticated aggregate production and later authority remain deferred.
 
+`BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status(snapshots, source, policy, read, expected)` follows the same complete pre/post guards and retained reconstruction, calling the unchanged [Proof E1 typing status facade](../../mizar-proof/en/status.md#caller-ensures-e1-typing-witness-draft) once. It returns the whole tuple only after final validation, with stale capture precedence over lower errors. It grants point-current capture association and local E1 typing publication eligibility under the supplied policy; the same deferred authority boundaries apply.
+
 ## Current-Session Publication Boundary
 
 Before the driver publishes any session output as current, it must check:

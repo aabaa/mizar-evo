@@ -269,6 +269,8 @@ pipeline の boolean または error を返す前に関連/currentness guard 全
 
 `BuildSession::consume_current_source_unary_caller_ensures_e4_witness_file_status(snapshots, source, policy, read, expected)` は同じ完全な capture guard と genuine reconstruction を使い、保持 snapshot で変更のない [Proof status facade](../../mizar-proof/en/status.md#caller-ensures-e4-witness-draft) を一度呼ぶ。実際の projection/slice/staged tuple 全体を最終 guard まで保持し、lower error を返す前にも検査する。stale capture error が優先する。staged-only の `consume_current_source_unary_caller_ensures_e4_witness_file` はこの API に委譲する。指定 policy の下で呼出し時点の request/capture と FILE を関連付け、local E4 publication eligibility を与える。configuration-to-policy binding、保持 currentness receipt、完全な cache collector/compatibility binding、全 algorithm promotion、永続 transport の認証済み aggregate 生成と後段 authority は deferred のままである。
 
+`BuildSession::consume_current_source_unary_caller_ensures_e1_typing_witness_file_status(snapshots, source, policy, read, expected)` は同じ完全な前後 guard と保持 byte からの再構築を使い、変更のない [Proof E1 typing status facade](../../mizar-proof/en/status.md#caller-ensures-e1-typing-witness-draft) を一度呼ぶ。最終検査後に tuple 全体を返し、stale capture error を lower error より優先する。指定 policy の下で呼出し時点の capture association と local E1 typing publication eligibility を与え、同じ後段 authority の境界を deferred のまま保つ。
+
 ## Current-Session Publication Boundary
 
 driver が session output を current として公開する前に、必ず次を確認する:
