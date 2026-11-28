@@ -20,7 +20,7 @@ selection に対する `ProofWitnessDraft` だけを消費する:
 
 - 対応する accepted proof-obligation kernel result を持つ `KernelVerified`
   formula/substitution kernel evidence;
-- `DischargedBuiltin` は internal staged outcome とし、検証済み theorem/state/caller-ensures-E4 FILE staging が限定 committed publication を可能にする。
+- `DischargedBuiltin` は internal staged outcome とし、committed publication は [State Machine](#state-machine) に従う。
 
 draft は次を持つ:
 
@@ -68,7 +68,7 @@ origin evidence とする。committed publication evidence なしの `publish_re
 `ManifestCommit`、root、完全な module identity、coordinator が期待する snapshot を受け取る。
 全 flag を有効にした fresh manifest validation で commit hash と manifest 全体を照合し、
 normal1.1/1.2 または明示的 Builtin2.0 main と exact witness coverage の検証後、
-正確な theorem/state/caller-ensures-E4 FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
+正確な theorem/state/caller-ensures-E4/E1-typing FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
 KernelVerified candidate または DischargedBuiltin FILE witness の空でない集合を要求する。
 期待 snapshot は既存の `publish_ref` が staged provenance と比較する値であり、commit 時の
 snapshot receipt、現在の root/source の認証、lease ではない。token は検証時の過去の到達性を
@@ -171,8 +171,6 @@ reference を publication-reachable として返す。
 store は non-trusted status の `ProofWitnessRef` を publish してはならない。unsupported
 trusted status を `kernel_verified` に書き換えてもならない。
 
-`DischargedBuiltin` は検証済み theorem/state/caller-ensures-E4 FILE1.0 Ref3.0 candidate と対応する
-committed reachability がある場合のみ公開する。generic `stage` は internal hash と reference 不在を保持する。
 `ProofWitnessDraft::source_theorem_file_value(&self) -> Result<CanonicalJson, String>` は
 限定 Builtin reflexivity-checked-wire2.0 draft を既存 theorem FILE1.0 として出力する。
 実 identity、全 payload と Artifact reference codec による全 metadata を使い、他 profile を拒否する。
@@ -200,7 +198,6 @@ Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/referen
 ## Caller ensures E1 typing witness file staging
 
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file(self, read, expected)` は E1 typing reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire2.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
-未公開の構造的関連付けであり、任意 Draft bytes の認証、acceptance、replay、currentness、cache、publication、後続権限は与えない。caller publication の拒否、raw Open/incomplete/MISS と reference-free generic stage は保持する。正確な規則は [English](../en/witness_store.md#caller-ensures-e1-typing-witness-file-staging)。
 
 ## Provenance Metadata
 
@@ -323,7 +320,6 @@ symbolic body 検証や soundness check を除去したとの主張は行わな�
 
 | Gap | Classification | Handling |
 |---|---|---|
-| `WITNESS10-G001` | `external_dependency_gap` | 検証済み theorem/state/caller-ensures-E4 FILE staging 以外の `DischargedBuiltin` publication は未対応であり、collapse してはならない。 |
 | `WITNESS10-G002` | `deferred` | [State Machine](#state-machine) の限定 source-theorem candidate 経路が committed exact coverage を供給する。汎用 publication integration は deferred であり、この module は manifest を書かない。 |
 | `WITNESS10-G003` | `deferred` | formula/substitution witness bytes 以外の concrete payload schema は producer-owned のままである。store は schema identity と bytes を hash するが backend proof payload は解釈しない。 |
 | `WITNESS11-G001` | `external_dependency_gap` | opaque Artifact commit は [限定 source-theorem constructor](#state-machine) だけを可能にする。他の production token profile は未提供であり、一致する公開 tuple は commit origin を証明しない。 |
