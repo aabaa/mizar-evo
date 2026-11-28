@@ -1390,6 +1390,81 @@ impl ProofWitnessDraft {
         .map_err(|error| error.to_string())
     }
 
+    /// Exports a caller ensures E1 single-valuedness draft as a separate, unpublished FILE value.
+    ///
+    /// This structural export grants no replay, staging or publication authority.
+    pub fn source_unary_caller_ensures_e1_single_valuedness_file_value(
+        &self,
+    ) -> Result<CanonicalJson, String> {
+        if self.selected_class != ProofWinnerClass::DischargedBuiltin
+            || self.payload_schema.family()
+                != "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-checked-wire"
+            || self.payload_schema.version() != SchemaVersion::new(2, 0)
+            || !self.payload_schema.canonical_bytes_required()
+            || self.obligation_fingerprint.class != ArtifactHashClass::Interface
+            || self.obligation_fingerprint.schema_family
+                != "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-original-obligation"
+            || self.obligation_fingerprint.schema_version != SchemaVersion::new(1, 0)
+            || self.kernel_acceptance.evidence_schema_version != SchemaVersion::new(2, 0)
+            || self.expected_selected_proof_witness_hash.is_some()
+        {
+            return Err(
+                "unsupported source unary caller ensures E1 single-valuedness draft FILE profile"
+                    .to_owned(),
+            );
+        }
+        let reference = ProofWitnessRef {
+            schema_version: SchemaVersion::new(3, 0),
+            obligation_id: self.obligation_id.clone(),
+            obligation_fingerprint: self.obligation_fingerprint.clone(),
+            proof_status: ArtifactProofStatus::DischargedBuiltin,
+            evidence_kind: EvidenceKind::FormulaSubstitutionKernelEvidence,
+            witness_path: self.witness_path.clone(),
+            witness_artifact_hash: witness_payload_hash_ref(self),
+            kernel_acceptance: self.kernel_acceptance.clone(),
+        };
+        let CanonicalJson::Object(reference_fields) =
+            mizar_artifact::proof_witness::builtin_proof_witness_ref_json(&reference)
+                .map_err(|error| error.to_string())?
+        else {
+            return Err(
+                "source unary caller ensures E1 single-valuedness reference must be an object"
+                    .to_owned(),
+            );
+        };
+        CanonicalJson::object([
+            ("schema_version", CanonicalJson::string("1.0")),
+            (
+                "schema_family",
+                CanonicalJson::string(
+                    "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file",
+                ),
+            ),
+            ("obligation_id", CanonicalJson::string(&self.obligation_id)),
+            (
+                "obligation_fingerprint",
+                CanonicalJson::string(self.obligation_fingerprint.to_artifact_hash_string()),
+            ),
+            (
+                "payload_schema_family",
+                CanonicalJson::string(self.payload_schema.family()),
+            ),
+            (
+                "payload_schema_version",
+                CanonicalJson::string(self.payload_schema.version().to_string()),
+            ),
+            (
+                "payload_bytes_hex",
+                CanonicalJson::string(lower_hex(&self.payload_bytes)),
+            ),
+            (
+                "kernel_acceptance",
+                reference_fields["kernel_acceptance"].clone(),
+            ),
+        ])
+        .map_err(|error| error.to_string())
+    }
+
     #[must_use]
     pub fn witness_path(&self) -> &str {
         &self.witness_path

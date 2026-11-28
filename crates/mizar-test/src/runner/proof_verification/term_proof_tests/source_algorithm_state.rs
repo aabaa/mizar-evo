@@ -3753,6 +3753,13 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
                     .unwrap_err(),
                 "unsupported source unary caller ensures E1 typing draft FILE profile"
             );
+            assert_eq!(
+                got.0
+                    .2
+                    .source_unary_caller_ensures_e1_single_valuedness_file_value()
+                    .unwrap_err(),
+                "unsupported source unary caller ensures E1 single-valuedness draft FILE profile"
+            );
             let hash = &got.2.witness_artifact_hash;
             let written = write(&root, &path, &got.1, &domain, &[]).unwrap();
             let read_options = Opt {

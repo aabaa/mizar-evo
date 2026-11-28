@@ -576,6 +576,12 @@ fn source_theorem_file_staging_matches_genuine_file_and_legacy_boundaries() -> R
                 .unwrap_err(),
             "unsupported source unary caller ensures E1 typing draft FILE profile"
         );
+        assert_eq!(
+            draft
+                .source_unary_caller_ensures_e1_single_valuedness_file_value()
+                .unwrap_err(),
+            "unsupported source unary caller ensures E1 single-valuedness draft FILE profile"
+        );
         let old_again = stage(draft.clone()).unwrap();
         assert_eq!(&old_again, legacy);
         assert_eq!(legacy.payload_schema(), draft.payload_schema());
