@@ -89,6 +89,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
             produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft as produce_single,
             produce_source_unary_caller_ensures_e1_inhabitation_witness_draft as produce_inhabitation,
             consume_source_unary_caller_ensures_e1_inhabitation_witness_file as consume_inhabitation,
+            consume_source_unary_caller_ensures_e1_inhabitation_witness_file_status as consume_inhabitation_status,
             consume_source_unary_caller_ensures_e1_typing_witness_file as consume,
             consume_source_unary_caller_ensures_e1_typing_witness_file_status as consume_status,
             consume_source_unary_caller_ensures_e1_single_valuedness_witness_file_status as consume_single_status},
@@ -203,6 +204,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         &snapshot, &malformed, expected).unwrap_err(), single_upstream);
                     assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, current_policy,
                         &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
+                    assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, current_policy,
+                        &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                 }
             }
         } else {
@@ -229,6 +232,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         assert_eq!(consume_single_status(&source, prior_typed, symbols, prior_core, prior_request,
                             current_policy, &snapshot, &malformed, expected).unwrap_err(), single_upstream);
                         assert_eq!(consume_inhabitation(&source, prior_typed, symbols, prior_core, prior_request,
+                            current_policy, &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
+                        assert_eq!(consume_inhabitation_status(&source, prior_typed, symbols, prior_core, prior_request,
                             current_policy, &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                     }
                 }
@@ -420,6 +425,21 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let staged = actual.2.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(&read, &expected_ref).unwrap();
                     assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &read, &expected_ref).unwrap(), staged);
+                    let consumed = consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &read, &expected_ref).unwrap();
+                    assert_eq!(consumed.1, actual.1);
+                    assert_eq!(consumed.2, staged);
+                    assert_eq!(consumed.0.artifact_publication(), mizar_proof::status::ArtifactStatusPublication::Publishable(
+                        mizar_proof::status::CurrentArtifactObligationStatus::Accepted));
+                    assert_eq!(consumed.0.accepted_witness_obligation_id(), Some(inhabitation_original.0.obligation_id()));
+                    assert_eq!((consumed.0.vc(), consumed.0.obligation_id(), consumed.0.selected_class(),
+                        consumed.0.projected_status(), consumed.0.trusted_used_axioms(), consumed.0.diagnostic_refs(),
+                        consumed.0.explanation_ref(), consumed.0.reuse_metadata()),
+                        (actual.0.vc(), actual.0.obligation_id(), actual.0.selected_class(),
+                        actual.0.projected_status(), actual.0.trusted_used_axioms(), actual.0.diagnostic_refs(),
+                        actual.0.explanation_ref(), actual.0.reuse_metadata()));
+                    assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &read, &expected_ref).unwrap(), consumed);
                     let generic = mizar_proof::witness_store::stage(actual.2.clone()).unwrap();
                     assert_eq!((staged.obligation_id(), staged.obligation_anchor(), staged.obligation_fingerprint(),
                         staged.selected_class(), staged.selected_evidence_hash(), staged.witness_path(), staged.provenance()),
@@ -442,6 +462,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &associated_read, &associated_ref).unwrap_err(), staging_mismatch);
                         assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                             &snapshot, first_read, first_ref).unwrap_err(), staging_mismatch);
+                        assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                            &snapshot, first_read, first_ref).unwrap_err(), staging_mismatch);
                     }
                     if first_inhabitation_association.is_none() { first_inhabitation_association = Some((actual.2.clone(), read.clone(), expected_ref.clone())); }
                     let alternate_path = PublishedArtifactPath::new(alternate.2.witness_path()).unwrap();
@@ -455,6 +477,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let alternate_staged = alternate.2.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(&alternate_read, &alternate_ref).unwrap();
                     assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &alternate_read, &alternate_ref).unwrap(), alternate_staged);
+                    assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &alternate_read, &alternate_ref).unwrap(),
+                        (consumed.0.clone(), alternate.1.clone(), alternate_staged.clone()));
                     assert_eq!(alternate_staged.witness_path(), alternate_path.as_str());
                     assert_eq!(alternate_staged.artifact_reference_candidate(), Some(&alternate_ref));
                     assert_eq!(alternate_staged.provenance(), alternate.2.provenance());
@@ -664,6 +689,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             if value == CanonicalJson::null() {
                                 assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, &received, &expected).unwrap_err(), error);
+                                assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, &received, &expected).unwrap_err(), error);
                             }
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
@@ -679,6 +706,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             }).unwrap();
                             assert_ne!(wrong.artifact_hash, read.artifact_hash);
                             assert_eq!(recover_inhabitation(&wrong, &expected_ref).unwrap_err(), hash_error);
+                            assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &wrong, &expected_ref).unwrap_err(), hash_error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
                                     &wrong, &expected_ref).unwrap_err(), hash_error);
@@ -688,6 +717,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         edited.value = detached.clone();
                         assert_ne!(domain.hash(&edited.value, &[]), edited.artifact_hash.unwrap());
                         assert_eq!(recover_inhabitation(&edited, &expected_ref).unwrap_err(), hash_error);
+                        assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                            &snapshot, &edited, &expected_ref).unwrap_err(), hash_error);
                         for draft in [&actual.2, &alternate.2] {
                             assert_eq!(draft.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
                                 &edited, &expected_ref).unwrap_err(), hash_error);
@@ -724,6 +755,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                     expected_ref.witness_artifact_hash.to_artifact_hash_string())
                             } else { format!("{prefix} reference mismatch") };
                             assert_eq!(recover_inhabitation(&read, &expected).unwrap_err(), error, "expected Ref mutation {mutation}");
+                            assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &read, &expected).unwrap_err(), error);
                             if mutation == 3 {
                                 assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, &read, &expected).unwrap_err(), error);
@@ -741,6 +774,11 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 "invalid field `$.witness_path`: witness path must start with proof-witnesses/".into()
                             };
                             assert_eq!(recover_inhabitation(&moved, &expected_ref).unwrap_err(), error, "foreign path {name}");
+                            let status_error = if name.starts_with("proof-witnesses/") { error.clone() }
+                                else { produce_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, name).unwrap_err() };
+                            assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &moved, &expected_ref).unwrap_err(), status_error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
                                     &moved, &expected_ref).unwrap_err(), error);
@@ -777,11 +815,15 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                     .artifact_reference_candidate(), Some(&expected));
                                 assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
+                                assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
                                 assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
                                     &received, &expected).unwrap_err(), staging_mismatch);
                             } else {
                                 assert_eq!(recover_inhabitation(&received, &expected).unwrap_err(), format!("{prefix} reference mismatch"),
                                     "coherent {mutation} profile");
+                                assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, &received, &expected).unwrap_err(), format!("{prefix} reference mismatch"));
                                 for draft in [&actual.2, &alternate.2] {
                                     assert_eq!(draft.clone().stage_source_unary_caller_ensures_e1_inhabitation_file(
                                         &received, &expected).unwrap_err(), format!("{prefix} reference mismatch"));
@@ -821,6 +863,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 &received, &expected).unwrap_err(), staging_mismatch, "association mutation {mutation}");
                             assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
+                            assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
                         }
                     }
                     assert_eq!((&read, &expected_ref), (&reader_before.0, &reader_before.1));
@@ -829,6 +873,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let restored = transport_value(&read.path, &file);
                     assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &restored, &expected_ref).unwrap(), staged);
+                    assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &restored, &expected_ref).unwrap(), consumed);
                     (actual, checked, legacy, read, expected_ref, (commit, committed_root, module, staged, token))
                 };
                 let inhabitation_prior = (inhabitation.clone(), inhabitation_checked.clone(), inhabitation_legacy.clone());
@@ -2065,6 +2111,12 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &inhabitation_read, &inhabitation_ref).unwrap();
                         assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &current_policy,
                             &other, &inhabitation_read, &inhabitation_ref).unwrap(), changed_inhabitation_staged);
+                        let changed_inhabitation_status = consume_inhabitation_status(&source, &typed, symbols, &core, &request,
+                            &current_policy, &other, &inhabitation_read, &inhabitation_ref).unwrap();
+                        let original_inhabitation_status = consume_inhabitation_status(&source, &typed, symbols, &core, &request,
+                            &current_policy, &snapshot, &inhabitation_read, &inhabitation_ref).unwrap();
+                        assert_eq!(changed_inhabitation_status,
+                            (original_inhabitation_status.0, changed_inhabitation.1.clone(), changed_inhabitation_staged.clone()));
                         assert_eq!(changed_inhabitation_staged.provenance(), &expected_provenance);
                         assert_eq!(changed_inhabitation_staged.artifact_reference_candidate(), Some(&inhabitation_ref));
                         let (inhabitation_commit, inhabitation_root, inhabitation_module, inhabitation_staged, inhabitation_token) = &inhabitation_publication;
@@ -2184,6 +2236,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         &snapshot, &malformed, expected).unwrap_err(), single_upstream);
                     assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &rejected,
                         &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
+                    assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &rejected,
+                        &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                 }
                 assert_eq!(rejected, supplied);
             }
@@ -2207,6 +2261,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 &snapshot, &malformed, expected).unwrap_err(), produce_single(&source, &typed, symbols, &core,
                     &request, &policy, &snapshot, "invalid").unwrap_err());
             assert_eq!(consume_inhabitation(&source, &typed, symbols, &core, &request, &policy,
+                &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(),
+                produce_inhabitation(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err());
+            assert_eq!(consume_inhabitation_status(&source, &typed, symbols, &core, &request, &policy,
                 &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(),
                 produce_inhabitation(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err());
             if index == 0 {
@@ -2258,6 +2315,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             assert_eq!(consume_single_status(&source, current_typed, current_symbols, current_core,
                                 current_request, current_policy, &snapshot, &malformed, expected).unwrap_err(), single_upstream);
                             assert_eq!(consume_inhabitation(&source, current_typed, current_symbols, current_core,
+                                current_request, current_policy, &snapshot, &malformed,
+                                &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
+                            assert_eq!(consume_inhabitation_status(&source, current_typed, current_symbols, current_core,
                                 current_request, current_policy, &snapshot, &malformed,
                                 &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                         }
