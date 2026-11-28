@@ -227,7 +227,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 policy.clone().with_kernel_evidence_formats([KernelEvidenceFormat::BuiltinKernelEvidence]),
                 policy.clone().with_schema_version(policy.schema_version() + 1),
                 policy.clone().with_profile_id("native-e1-typing-draft-variant")] {
-                let (single, single_checked, single_legacy, single_read, single_ref) = {
+                let (single, single_checked, single_legacy, single_read, single_ref, single_publication) = {
                     let legacy = project_ensures_single(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
                     let checked = produce_ensures_single_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
                     let metadata = checked.3.as_ref().unwrap();
@@ -432,7 +432,159 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e1_single_valuedness_file(
                         &alternate_read, &alternate_ref).unwrap_err(), staging_mismatch);
                     assert_eq!((&read, &expected_ref), (&reader_before.0, &reader_before.1));
+                    use mizar_artifact::{
+                        manifest::{ArtifactManifest, ManifestCommitOptions, ManifestProofWitnessEntry,
+                            ManifestProvenance, ManifestTransaction, ModuleArtifactEntry, PackageIdentity},
+                        module_summary::{ModuleSummaryIdentity, SourceRangeSummary},
+                        verified_artifact::{BuildProvenance, ObligationMetadata, ObligationStatus,
+                            VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifact,
+                            artifact_hash_excluded_paths, builtin_verified_artifact_json},
+                    };
+                    use mizar_proof::witness_store::{CommittedWitnessPublicationProof, publish_ref};
+                    let module = ModuleSummaryIdentity {
+                        package_id: input.package_id.as_str().into(), package_version: None,
+                        lockfile_identity: None, module_path: input.module_path.as_str().into(), language_edition: "2026".into(),
+                    };
+                    let reuse = actual.0.reuse_metadata();
+                    let interface = |family: &str, digest| ArtifactHashRef::new(ArtifactHashClass::Interface,
+                        family, SchemaVersion::new(1, 0), digest);
+                    // This enclosing schema assembly names only the actual checked E1 single-valuedness; raw projection remains unchanged.
+                    let mut artifact = VerifiedArtifact {
+                        schema_version: SchemaVersion::new(2, 0), module: module.clone(), source_file: "src/caller.miz".into(),
+                        source_hash: snapshot.source_versions[0].source_hash, verified_at: None,
+                        interface_hash: single_original.0.vc_fingerprint(), implementation_hash: fingerprint.digest,
+                        exports: vec![], expressions: vec![], statements: vec![], diagnostics: vec![],
+                        obligations: vec![ObligationMetadata {
+                            obligation_id: staged.obligation_id().into(),
+                            obligation_anchor: Some(staged.obligation_anchor().as_str().into()), owner_origin_id: None,
+                            source_range: SourceRangeSummary { start_byte: 0, end_byte: text.len() as u64 },
+                            obligation_kind: "source_unary_caller_ensures_e1_single_valuedness".into(), statement_summary: text.clone(),
+                            obligation_fingerprint: fingerprint.clone(),
+                            vc_fingerprint: interface("mizar-proof/source-unary-caller-ensures-e1-single-valuedness-vc", reuse.vc_fingerprint()),
+                            local_context_fingerprint: interface("mizar-proof/source-unary-caller-ensures-e1-single-valuedness-context", reuse.local_context_fingerprint()),
+                            dependency_slice_fingerprint: interface("mizar-proof/source-unary-caller-ensures-e1-single-valuedness-dependency-slice", reuse.dependency_slice_fingerprint()),
+                            verifier_policy_fingerprint: metadata.verifier_policy_fingerprint.clone(),
+                            status: ObligationStatus::Accepted, accepted_witness_obligation_id: Some(staged.obligation_id().into()),
+                            deterministic_discharge_hash: None, diagnostic_ref: None,
+                        }],
+                        proof_witnesses: vec![expected_ref.clone()],
+                        provenance: BuildProvenance {
+                            toolchain: snapshot.toolchain.identity().into(), language_edition: "2026".into(),
+                            lockfile_hash: ArtifactHashRef::new(ArtifactHashClass::Artifact, "mizar-build/lockfile",
+                                SchemaVersion::new(1, 0), snapshot.lockfile_hash),
+                            verifier_config_hash: metadata.verifier_policy_fingerprint.clone(),
+                            dependency_artifact_hashes: vec![], cache_key: None, captured_source: None,
+                        },
+                    };
+                    let (interface_hash, implementation_hash) = artifact.refresh_hashes().unwrap();
+                    let main_path = PublishedArtifactPath::new("main.mizir.json").unwrap();
+                    let main_domain = artifact_hash_domain(VERIFIED_ARTIFACT_SCHEMA_FAMILY, SchemaVersion::new(2, 0));
+                    let main_json = builtin_verified_artifact_json(&artifact).unwrap();
+                    let committed_root = transport.join(format!("single-committed-{index}-{}", lower_hex(current_policy.policy_fingerprint().hash().as_bytes())));
+                    let main_write = write_published_artifact(&committed_root, &main_path, &main_json, &main_domain,
+                        &artifact_hash_excluded_paths()).unwrap();
+                    let module_entry = ModuleArtifactEntry {
+                        module: module.clone(), source_file: artifact.source_file.clone(), source_hash: artifact.source_hash,
+                        artifact_file: main_path.as_str().into(),
+                        artifact_hash: ArtifactHashRef::new(ArtifactHashClass::Artifact, VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                            SchemaVersion::new(2, 0), main_write.artifact_hash),
+                        interface_hash: ArtifactHashRef::new(ArtifactHashClass::Interface, VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                            SchemaVersion::new(2, 0), interface_hash),
+                        implementation_hash: ArtifactHashRef::new(ArtifactHashClass::Implementation, VERIFIED_ARTIFACT_SCHEMA_FAMILY,
+                            SchemaVersion::new(2, 0), implementation_hash),
+                        module_summary_file: None, module_summary_hash: None, module_summary_interface_hash: None,
+                        registration_summary_file: None, registration_summary_hash: None, registration_interface_hash: None,
+                        proof_witnesses: vec![ManifestProofWitnessEntry {
+                            obligation_id: expected_ref.obligation_id.clone(), obligation_fingerprint: fingerprint.clone(),
+                            witness_path: witness_path.clone(), witness_artifact_hash: expected_ref.witness_artifact_hash.clone(),
+                        }], diagnostics_hash: None,
+                    };
+                    let manifest = ArtifactManifest {
+                        schema_version: mizar_artifact::manifest::current_schema_version(),
+                        package: PackageIdentity { package_id: module.package_id.clone(), package_version: None, lockfile_identity: None },
+                        artifact_root: "caller-publication".into(), lockfile_hash: artifact.provenance.lockfile_hash.clone(),
+                        toolchain: artifact.provenance.toolchain.clone(), language_edition: "2026".into(),
+                        verifier_config_hash: artifact.provenance.verifier_config_hash.clone(), modules: vec![], development_artifacts: vec![],
+                        provenance: ManifestProvenance { generated_by: "mizar-test".into(), manifest_policy: "caller-ensures-e1-single-valuedness".into(),
+                            transaction_format: "manifest-transaction-v1".into() },
+                    };
+                    write_published_artifact(&committed_root, &read.path, &file, &domain, &[]).unwrap();
+                    let mut transaction = ManifestTransaction::begin(&committed_root, manifest, None).unwrap();
+                    transaction.stage_module(module_entry.clone()).unwrap();
+                    let commit = transaction.commit(ManifestCommitOptions::default()).unwrap();
+                    let token = CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                        &commit, &committed_root, &module, snapshot.id.fingerprint()).unwrap();
+                    let published = publish_ref(&staged, &token).unwrap();
+                    assert_eq!(published.reference(), &expected_ref);
+                    assert_eq!(published.provenance(), &provenance);
+                    assert_eq!(actual.0.accepted_witness_obligation_id(), None);
+                    assert_eq!(publish_ref(&staged, &token).unwrap(), published);
+                    assert_eq!(token.committed_main_artifact_hash(), &module_entry.artifact_hash);
+                    assert!(matches!(publish_ref(&generic, &token),
+                        Err(ProofWitnessStoreError::UnsupportedWitnessPublication { .. })));
                     if index == 0 && current_policy == policy {
+                        for mutation in 0..3 {
+                            let mut altered_entry = module_entry.clone();
+                            match mutation {
+                                0 => altered_entry.proof_witnesses.clear(),
+                                1 => {
+                                    let mut extra = altered_entry.proof_witnesses[0].clone();
+                                    extra.obligation_id.push_str("-extra");
+                                    altered_entry.proof_witnesses.push(extra);
+                                }
+                                _ => altered_entry.proof_witnesses[0].witness_path = alternate_ref.witness_path.clone(),
+                            }
+                            let mut transaction = ManifestTransaction::begin(&committed_root, commit.manifest().clone(), None).unwrap();
+                            transaction.stage_module(altered_entry).unwrap();
+                            assert!(matches!(transaction.commit(ManifestCommitOptions::default()),
+                                Err(mizar_artifact::manifest::ManifestError::WitnessCoverageMismatch { .. })), "manifest mutation {mutation}");
+                        }
+                        for path in [committed_root.join(&witness_path), committed_root.join(main_path.as_str())] {
+                            let bytes = fs::read(&path).unwrap();
+                            for replacement in [None, Some([bytes.as_slice(), b" "].concat())] {
+                                if let Some(replacement) = replacement { fs::write(&path, replacement).unwrap(); }
+                                else { fs::remove_file(&path).unwrap(); }
+                                assert!(CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                                    &commit, &committed_root, &module, snapshot.id.fingerprint()).is_err());
+                                // A retained token records past validation and does not reread current files.
+                                assert_eq!(publish_ref(&staged, &token).unwrap(), published);
+                            }
+                            fs::write(&path, bytes).unwrap();
+                            assert!(CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                                &commit, &committed_root, &module, snapshot.id.fingerprint()).is_ok());
+                        }
+                        let stale = CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                            &commit, &committed_root, &module, hash_text("stale caller snapshot")).unwrap();
+                        assert_eq!(publish_ref(&staged, &stale), Err(ProofWitnessStoreError::StaleBuildSnapshot));
+                        let alternate_root = committed_root.join("alternate-path");
+                        write_published_artifact(&alternate_root, &alternate_path, &file, &domain, &[]).unwrap();
+                        let mut alternate_artifact = artifact.clone();
+                        alternate_artifact.proof_witnesses[0] = alternate_ref.clone();
+                        let (alternate_interface, alternate_implementation) = alternate_artifact.refresh_hashes().unwrap();
+                        let alternate_json = builtin_verified_artifact_json(&alternate_artifact).unwrap();
+                        let alternate_write = write_published_artifact(&alternate_root, &main_path, &alternate_json,
+                            &main_domain, &artifact_hash_excluded_paths()).unwrap();
+                        let mut alternate_entry = module_entry.clone();
+                        alternate_entry.artifact_hash.digest = alternate_write.artifact_hash;
+                        alternate_entry.interface_hash.digest = alternate_interface;
+                        alternate_entry.implementation_hash.digest = alternate_implementation;
+                        let mut transaction = ManifestTransaction::begin(&alternate_root, commit.manifest().clone(), None).unwrap();
+                        transaction.stage_module(alternate_entry.clone()).unwrap();
+                        assert!(matches!(transaction.commit(ManifestCommitOptions::default()),
+                            Err(mizar_artifact::manifest::ManifestError::WitnessCoverageMismatch { .. })));
+                        alternate_entry.proof_witnesses[0].witness_path = alternate_ref.witness_path.clone();
+                        let mut transaction = ManifestTransaction::begin(&alternate_root, commit.manifest().clone(), None).unwrap();
+                        transaction.stage_module(alternate_entry).unwrap();
+                        let alternate_commit = transaction.commit(ManifestCommitOptions::default()).unwrap();
+                        let alternate_token = CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                            &alternate_commit, &alternate_root, &module, snapshot.id.fingerprint()).unwrap();
+                        let alternate_published = publish_ref(&alternate_staged, &alternate_token).unwrap();
+                        assert_eq!(alternate_published.reference(), &alternate_ref);
+                        assert_eq!(alternate_published.provenance(), alternate.2.provenance());
+                        assert!(matches!(publish_ref(&alternate_staged, &token),
+                            Err(ProofWitnessStoreError::MissingCommittedWitnessReference { .. })));
+                        assert!(matches!(publish_ref(&staged, &alternate_token),
+                            Err(ProofWitnessStoreError::MissingCommittedWitnessReference { .. })));
                         let CanonicalJson::Object(fields) = &file else { unreachable!() };
                         let prefix = "source unary caller ensures E1 single-valuedness witness file";
                         let invalid = format!("invalid {prefix}");
@@ -631,7 +783,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     assert_eq!(actual.2.source_theorem_file_value().unwrap_err(), "unsupported source theorem draft FILE profile");
                     assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e1_single_valuedness_file(&read, &expected_ref).unwrap(), staged);
                     assert_eq!((&actual, &checked, &legacy, &current_policy), (&prior.0, &prior.1, &prior.2, &prior.3));
-                    (actual, checked, legacy, read, expected_ref)
+                    (actual, checked, legacy, read, expected_ref, (commit, committed_root, module, staged, token))
                 };
                 let single_prior = (single.clone(), single_checked.clone(), single_legacy.clone());
                 let legacy = project_ensures_typing(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
@@ -1257,6 +1409,14 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &single_read, &single_ref).unwrap();
                         assert_eq!(changed_single_staged.provenance(), &expected_provenance);
                         assert_eq!(changed_single_staged.artifact_reference_candidate(), Some(&single_ref));
+                        let (single_commit, single_root, single_module, single_staged, single_token) = &single_publication;
+                        assert_eq!(publish_ref(&changed_single_staged, single_token), Err(ProofWitnessStoreError::StaleBuildSnapshot));
+                        let changed_single_token = CommittedWitnessPublicationProof::from_source_theorem_manifest_commit(
+                            single_commit, single_root, single_module, other.id.fingerprint()).unwrap();
+                        let changed_single_published = publish_ref(&changed_single_staged, &changed_single_token).unwrap();
+                        assert_eq!(changed_single_published.reference(), &single_ref);
+                        assert_eq!(changed_single_published.provenance(), &expected_provenance);
+                        assert_eq!(publish_ref(single_staged, &changed_single_token), Err(ProofWitnessStoreError::StaleBuildSnapshot));
                         assert_eq!(changed_single.2.source_unary_caller_ensures_e1_single_valuedness_file_value().unwrap(),
                             single.2.source_unary_caller_ensures_e1_single_valuedness_file_value().unwrap());
                         let changed = produce(&source, &typed, symbols, &core, &request,

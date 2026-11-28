@@ -68,7 +68,7 @@ origin evidence とする。committed publication evidence なしの `publish_re
 `ManifestCommit`、root、完全な module identity、coordinator が期待する snapshot を受け取る。
 全 flag を有効にした fresh manifest validation で commit hash と manifest 全体を照合し、
 normal1.1/1.2 または明示的 Builtin2.0 main と exact witness coverage の検証後、
-正確な theorem/state/caller-ensures-E4/E1-typing FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
+正確な theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
 KernelVerified candidate または DischargedBuiltin FILE witness の空でない集合を要求する。
 期待 snapshot は既存の `publish_ref` が staged provenance と比較する値であり、commit 時の
 snapshot receipt、現在の root/source の認証、lease ではない。token は検証時の過去の到達性を
