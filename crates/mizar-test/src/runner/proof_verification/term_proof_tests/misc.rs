@@ -572,6 +572,12 @@ fn source_theorem_file_staging_matches_genuine_file_and_legacy_boundaries() -> R
         let draft = &actual.0.2;
         assert_eq!(
             draft
+                .source_unary_caller_ensures_e1_inhabitation_file_value()
+                .unwrap_err(),
+            "unsupported source unary caller ensures E1 inhabitation draft FILE profile"
+        );
+        assert_eq!(
+            draft
                 .source_unary_caller_ensures_e1_typing_file_value()
                 .unwrap_err(),
             "unsupported source unary caller ensures E1 typing draft FILE profile"

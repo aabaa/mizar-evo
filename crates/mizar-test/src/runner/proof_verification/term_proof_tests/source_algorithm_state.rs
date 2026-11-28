@@ -3749,6 +3749,13 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
             assert_eq!(
                 got.0
                     .2
+                    .source_unary_caller_ensures_e1_inhabitation_file_value()
+                    .unwrap_err(),
+                "unsupported source unary caller ensures E1 inhabitation draft FILE profile"
+            );
+            assert_eq!(
+                got.0
+                    .2
                     .source_unary_caller_ensures_e1_typing_file_value()
                     .unwrap_err(),
                 "unsupported source unary caller ensures E1 typing draft FILE profile"
