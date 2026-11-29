@@ -1228,6 +1228,10 @@ Core 48 additionally owns the missing-`return`-or-`fail` diagnostic, and Core 46
 contract self-reference rejection. Public codes E0330, E0501, and E0502 stay
 spec-reserved until a separately authorized diagnostics adoption.
 
+### Predicate argument-list syntax extension [ ]
+
+1. [ ] [PRED-ARG-PARENS](./task_contracts/en/PRED-ARG-PARENS.md) — optional parentheses on either side of ordinary user predicates; specification compatibility review before implementation. Preserve active VC53-E1 and existing dispatch gates.
+
 ### Reflected-syntax implementation [ ]
 
 Active implementation contracts follow their own dependencies; completed AST-SPEC records remain specification-transfer history.
