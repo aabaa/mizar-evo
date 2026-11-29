@@ -69,6 +69,10 @@ Canonical language: English. Planning inventory, not a second dispatch queue. Th
 - D: checker registration/overload/template paths, ATP instance finder, Kernel formula/SAT processing. Reconfirm earlier audit findings; advisory substitution coverage, equality density and reduction sharing are open measurements.
 - E: `mizar-lexer/src/lexical_environment.rs`, `mizar-frontend/src/lexing.rs`, `mizar-parser/src/module.rs`, `mizar-artifact/src/store.rs`. Existing benchmark edits rerun the full frontend, not actual incremental reuse.
 
+## Algorithm execution performance (owner direction 2026-11-30)
+
+[EXEC-05](./task_contracts/en/EXEC-05.md) defines matched Coq/Rocq, Lean and Rust comparison planning, reusing A01/A06/E04 and MVM-R8; no new benchmark harness or release-speed gate. [EXEC-01](./task_contracts/en/EXEC-01.md)/[EXEC-02](./task_contracts/en/EXEC-02.md) inform the existing runtime representation/format decisions; [EXEC-03](./task_contracts/en/EXEC-03.md)/[EXEC-04](./task_contracts/en/EXEC-04.md) plan measured optimization and native extraction. Distinguish compiler/verification, loader, execution and proof admission/replay. Plan early, measure only supported genuine routes. Preserve current dispatch sequencing.
+
 ## Benchmark and exit policy
 
 A01 measures the development/runtime baseline; A06 supplies component and genuine end-to-end baselines; C05 measures actual incremental/parallel execution; E04 expands scale. Start with small supported source profiles; add geometric workloads for indexes, shared types, clusters, templates, ground instances and scheduler DAGs. Grow real source-to-artifact workloads only with genuine producers. Measure wall/CPU time, peak RSS, allocation/clone counts, replay, ATP/kernel/SAT calls, cache reasons, I/O and actual task overlap. Measure accepted/rejected inputs; changes to trust boundaries need separate reviewed contracts. Benchmark success grants no semantic coverage.
