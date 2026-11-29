@@ -222,6 +222,13 @@ Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/referen
 除外無しの FILE 全体 Artifact1.0 hash を再計算し read.artifact_hash=Some(computed) を要求する。実際の FILE identity/全 metadata/read.path/typed hash から固定3.0/DischargedBuiltin/FormulaSubstitutionKernelEvidence の未信頼 Ref JSON を作り、既存 read_builtin_proof_witness_ref に実 path と expected.witness_artifact_hash を渡す。Ref 全体=expected、original Interface `mizar-proof/source-unary-caller-ensures-e1-inhabitation-original-obligation`1.0、evidence1.0 を要求し、lower codec error は String のまま伝播する。expected から profile を推測せず metadata を独自 parse しない。
 Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/reference 検査を所有する。整合的に再 hash した `00` も復元できるが obligation/evidence/currentness を認証せず replay/acceptance/cache/staging/committed publication/durable transport association 権限を与えない。既存 theorem/state/E4 reader と generic reference-free stage は不変。
 
+## Caller ensures E2 witness file reader
+
+`read_source_unary_caller_ensures_e2_witness_file(&PublishedArtifactRead, &ProofWitnessRef) -> Result<Vec<u8>, String>` は [FILE export](#caller-ensures-e2-witness-file-export) から未信頼 wire 全体を復元する。OBJECT、path-aware SchemaVersionSupport(FILE family,1,0,UpToSupported)、正確な family/八キー/型、checked-wire1.0、空でない偶数長の小文字 ASCII hex の順に検査する。forward-minor extension/migration は無い。
+除外無しの FILE 全体 Artifact1.0 hash を再計算し read.artifact_hash=Some(computed) を要求する。実際の FILE identity/全 metadata/read.path/typed hash から固定3.0/DischargedBuiltin/FormulaSubstitutionKernelEvidence の未信頼 Ref JSON を作り、既存 read_builtin_proof_witness_ref に実 path と expected.witness_artifact_hash を渡す。Ref 全体=expected、original Interface `mizar-proof/source-unary-caller-ensures-e2-original-obligation`1.0、evidence1.0 を要求し、lower codec error は String のまま伝播する。expected から profile を推測せず metadata を独自 parse しない。
+Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/reference 検査を所有する。整合的に再 hash した `00` も復元できるが obligation/evidence/currentness を認証せず replay/acceptance/cache/staging/committed publication/durable transport association 権限を与えない。既存 theorem/state/E4 reader と generic reference-free stage は不変。
+
+
 ## Caller ensures E1 typing witness file staging
 
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e1_typing_file(self, read, expected)` は E1 typing reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire2.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
