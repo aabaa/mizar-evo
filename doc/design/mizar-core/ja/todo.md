@@ -1,5 +1,7 @@
 # mizar-core TODO
 
+- [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 有限データ・反復と数学的演算の計算可能性調査をCore44/49・MVM既存所有者と調整。新規実装gateなし。
+
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
 ## 状態の凡例

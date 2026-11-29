@@ -1,6 +1,7 @@
 # mizar-test TODO
 
 - [x] [PERF-A04](../../task_contracts/en/PERF-A04.md).
+- [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Consider staged genuine Tracer helpers as R8 fixtures once corresponding producers exist; no execution or coverage credit.
 
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/en/VELOCITY-LARGE-FILE-SPLIT.md).
 

@@ -1,5 +1,7 @@
 # mizar-core TODO
 
+- [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Coordinate finite-data/iteration and mathematical-operation computability inventory with existing Core 44/49 and MVM owners; no new implementation gate.
+
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
 ## Status Legend

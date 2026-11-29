@@ -1,5 +1,7 @@
 # mizar-checker TODO
 
+- [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 有限述語・Functorの型検査、計算可能性、対応証明要件を調査。数学的定義だけから実行可能性を認定しない。
+
 - [ ] [DEF-INTRODUCTION-ORDER](../../task_contracts/ja/DEF-INTRODUCTION-ORDER.md) — 宣言時Inhabitation・定義導入順序監査。Checker40/43/47・既存Step 5C所有タスクを再利用し、該当機能の一般化前に確認。
 
 P14: [typed ground invocation](../../task_contracts/ja/CHECKER-P14-GROUND-INVOCATION.md).

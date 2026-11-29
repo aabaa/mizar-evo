@@ -1,5 +1,7 @@
 # mizar-vc TODO
 
+- [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Tracer実行要件調査の連携先。VC49・MVM-R4〜R7の既存検証/受理gateを維持。
+
 - [ ] [VC-PREMISE-ADMISSIBILITY](../../task_contracts/ja/VC-PREMISE-ADMISSIBILITY.md) — 前提許容条件監査。VC32–40/P6・既存handoff/status所有タスクを再利用し、必要な場合のみ限定修正。
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
