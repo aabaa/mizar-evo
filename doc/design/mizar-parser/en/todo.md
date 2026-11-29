@@ -1190,3 +1190,7 @@ Check the task off here once tests pass.
 ## Performance follow-up
 
 - [Performance roadmap](../../performance_optimization_roadmap.md): PERF-E02. Pending owner-contract freeze and dependency readiness; no completion credit.
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — require otherwise in conditional definientia after specification synchronization; preserve unrelated syntax and recovery.
