@@ -483,3 +483,69 @@ validation 成功時に公開できるのは上記の ordinary/definitional prem
 ## Computation Admission Boundary
 
 MVM evaluation による obligation discharge の前に、完全な真正 computation closure と各必須 ensures uniqueness proof/正確な syntactic exemption を検証する。E1 execution single-valuedness と要求された all-call equation/SAT replay は別 gate。Open/failed/stale/forged/不足 requirement は computation fact を与えない。真正 producer/diagnostic integration が存在するとき、Proof が仕様の E0330 projection を所有する。テストは真正 admission、raw VM return、replay-only evidence、不完全 imported closure、誤った call/contract/exemption provenance を区別し、strict/default/replay policy は維持する。
+
+## Automatic and guided inference proposal
+
+これは設計のみの将来案であり、実行可能 policy や新構文のサポートではない。[VC discharge](../../architecture/ja/07.vc_generation.md)、[ATP execution](../../mizar-atp/en/portfolio.md#explicit-sequential-execution)、本 module の既存 policy、独立 Kernel check が引き続き authority を持つ。[仕様 §21.4.2](../../../spec/en/21.source_code_annotation_and_atp.md#2142-solver-selection-and-portfolio-execution) は固定された並列 auto portfolio を要求するが、現在の explicit executor は逐次・診断用である。以下の代替案はどちらの契約も置き換えない。通常の宣言的 `by` を既定とし、利用者に search program を要求しない。
+
+### Evidence and ownership
+
+VC は決定的な local discharge と説明を所有し、backend search は所有しない。ATP は encoding、candidate search、process/session isolation、scheduling を、Proof は route eligibility、evidence-class policy、selection、publication coordination を所有する。独立した proof-obligation evidence check と trusted used axioms は Kernel のみが供給する。共通 handoff は既存の target-bound candidate/provenance 契約を意味し、新しい万能 evidence type や共有 trust authority を意味しない。
+
+全 route は元の goal、binder、local hypothesis、解決済み type/registration fact、[§21.7.2](../../../spec/en/21.source_code_annotation_and_atp.md#2172-problem-translation-pipeline-translator) が許す明示的 citation の premise を使用する。既存 cap/ranking に従い、元と選択後の premise identity を保持する。B08 structural retrieval と将来の B07/C06 index はその pool 内の advisory であり、global library search や assumption 拡張の許可ではない。substitution は type、scope、origin、occurrence provenance を保持する。
+
+通常の Proof scheduling と独立 Kernel check の前に、candidate の現 obligation/context、encoded problem、formula label、symbol、policy、schema、provenance を照合する。formula/substitution または既存 built-in evidence は既存 owner path に従う。UNSAT report、solver proof object、trace、model、heuristic ranking、raw Algorithm result は proof evidence にならない。別の [computation admission](#computation-admission-boundary) と [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step) を維持する。`computed` と `kernel_verified` は異なり、要求された replay は fallback せず、strict policy も変更しない。
+
+### Route comparison and measurement decision
+
+A08 は architecture 選択前に、同一 native obligation の preparation 重複と isolated adapter overhead を調べる根拠となる。direct route は既に与えられた candidate を検査するもので、一般 discovery engine ではない。測定区間には fixture/metadata/assertion/recheck と owner 処理の重複が含まれ、小さな対応文脈から一般的な優劣や exclusive solve/check cost は導けない。より広い native logic、rewriting、arithmetic、difficult、忠実な MML context、resident/embedded、真の並列、exact replay は未測定である。raw measurement と ranking evidence は着地済み benchmark commit に属し、本 owner design には置かない。
+
+| Route | 比較する candidate value と cost | 境界・readiness |
+|---|---|---|
+| 既存 local discharge | 対応する決定的 goal では external startup を避ける。preparation と discharge failure も数える。 | VC status/explanation と既存 checked origin を維持し、未対応 goal の context 全体を保持する。 |
+| Cheap checked inference | Exact lookup、equality/congruence、indexed rewrite、propositional/Horn、bounded matching の search cost 削減候補を、失敗 filter/reconstruction 込みで比較する。 | D09 評価のみ。B08/D03 guard と既存 checkable evidence を再利用し、unchecked equality や新 discharge rule は導入しない。 |
+| Bounded first-order search | 小さな Metis-like resolution/instantiation 実験と既存 backend-free finder を、generated term、失敗 candidate、Kernel recheck 込みで比較する。 | ATP が untrusted search を所有。有限の決定的 bound と exact-context evidence を要求し、新 full ATP や実装済み prototype は主張しない。 |
+| Isolated ATP | 既存 guarded route を launch/probe、translation、search、extraction、checking の基準とし、exhausted attempt も含める。 | D03 finder と D05 scheduler の所有権を保つ。backend success だけでは不十分。 |
+| Resident / embedded ATP | launch/initialization の償却可能性を、IPC、reset、context delta、memory、crash recovery を含め isolated execution と比較する。 | D10 が実在 interface/licensing/isolation を先に確認する。Vampire/E の incremental API を仮定しない。 |
+| SMT | 対応済み UF encoding と将来 arithmetic coverage を分離し、bridge/evidence reconstruction と candidate 不在も含める。 | [SMT owner](../../mizar-atp/en/smtlib_encoder.md) が SMT-01/02/03/04/05 を所有する。native theory mapping や trusted solver object を有効化しない。 |
+| Algorithm automation | 明示的 evidence-producing algorithm と verified reflection を、termination、VM、validation、replay cost 込みで比較する。 | D11 は真正 producer に依存。goal/premise 入力は scoped read-only、出力は validation 必須、privileged proof-state mutation は不可。 |
+| Exact evidence replay | lookup/IO、reconstruction、独立 recheck を discovery と分け、invalidation miss も測定する。 | [Witness reuse](../en/witness_store.md#cache-and-reuse-boundary)、C03/C04、D06 の identity/currentness を維持し、acceptance cache や必要 check の省略を導入しない。 |
+
+同一の許可入力で三つの実験 plan を比較する: cheap tier 後に search する逐次方式、決定的 feature-based routing、bounded parallel dispatch。p50/p95/p99、独立 acceptance の増分 coverage/overlap、失敗 tier overhead、失敗込み accepted throughput、wall/CPU/RSS、観測可能な preparation/search/recheck を報告する。cascade は早い tier の失敗費用を負担し、feature routing は誤分類/setup、parallelism は CPU/memory 増加と candidate closure 待ちの費用を持つ。feature は canonical goal shape と許可 context size を使えても、隠れた premise や timing 依存 learned state は使わない。A08 provenance と unsupported control を再利用し、比較不能なものは明示する。
+
+内部設計の推奨方向は phase-12 discharge の維持、有効な immutable owner preparation の再利用、実行前の obligation route plan 固定である。万能 cascade、feature threshold、仕様上の auto profile 変更は選択しない。
+
+### Configuration, limits and cancellation
+
+既存 solver/timeout は default、package manifest、適用対象 source `@proof_hint` の順で解決する。local solver は他 backend を制限し、timeout は backend ごとで portfolio 全体の deadline ではない。既存 `max_axioms` scope/pruning を維持する。effective setting と origin を immutable obligation plan に記録し、新 module/block inheritance、CLI precedence、manifest key は導入しない。release/trust policy と context validity は全 plan を制約し、search hint で緩和できない。
+
+比較では automatic planning、explicit strict selection、明示要求 fallback を分ける。既存 explicit solver は他 backend に対して strict である。strict route の unsupported/unknown/exhausted/crash は既存 nonaccepted/diagnostic outcome となり、他 solver を暗黙に有効化しない。将来の internal/SMT/Algorithm mode と ordered fallback list は設定次元の候補のみである。新 surface/default/scope または仕様上の auto/solver 動作変更は実装前に別の仕様承認を要する。fallback は同じ premise pool と active policy 内で search のみ変更でき、terminal evidence-binding/Kernel rejection を再開したり、要求 computation replay を弱めたりできない。
+
+premise cap、決定的 generated-term/instantiation/equality/SAT work、backend ごとの timeout/memory/output/temp file、obligation wall/CPU budget、live worker/queued work 総数は別 bound とする。ATP が search/process/session bound を、Proof/Kernel が自身の evidence-size/check limit を所有する。既存の [finder limit](#instance-search-limits) を再利用する。数値 default、concurrency、fallback 配分は別の測定契約を要する。required limit が非対応なら admission 前にその run を失敗とし、exhaustion は terminal diagnostic であって proof や自動 budget 増加ではない。
+
+ATP scheduling は source timeout を再解釈せず、共有 resource envelope で失敗 tier と全並列 worker を計上する。D05 は process scheduling、SMT-05 は incremental session を所有する。declaration/translation 再利用には正確な dependency/profile binding が必要。goal、assumption、source snapshot、policy、dependency が変われば新しい validated query context を用い、reset 失敗・cancel・crash 後の resident state は次の request 前に無効化する。中断された in-process work は cooperative bound または isolation が必要で、hard-kill を仮定しない。
+
+caller cancellation は run 全体の selection/publication を無効化して新作業を止め、遅延 result は診断用に限る。winner finality は別であり、backend が UNSAT や checked evidence を返しただけで pending equal/higher-class producer を cancel しない。Proof が既存 selection 契約による finality を証明するまでは全 planned terminal result を集め、保守的には全 equal/higher-class run を待つ。budget stop は planned work の terminal outcome として表し、candidate を暗黙に削除しない。publication 前に cancellation を確認し、partial accepted artifact を出さない。
+
+### Deterministic selection and explanation
+
+planned-run/result 対応と target/context binding を検証し、既存 policy で分類し、eligible evidence を独立 check した後、closed set に [§21.4.2](../../../spec/en/21.source_code_annotation_and_atp.md#2142-solver-selection-and-portfolio-execution) を適用する。evidence class、backend profile、evidence format、続いて canonical problem、policy、evidence、provenance、stable candidate-source identity の順に比較する。ordering/profile は build input として固定する。local/将来 Algorithm candidate は加入前に既存 supported origin/ordering 契約を要し、架空 priority/success status を作らない。
+
+arrival order、worker id、elapsed time、resource race は tie-break に使わない。Kernel-accepted evidence は external attestation に優先し、external/open/computation class は既存の別 policy semantics を維持する。timeout/failure だけでは evidence にも他 candidate の finality 証明にもならない。決定性は入力・limit・terminal candidate set が同一の場合を意味する。wall-clock limit は既存 §23.4 のとおり負荷で set を変え得るため、無条件 replay 再現性は主張しない。
+
+説明は既存 owner diagnostic record を再利用し、effective mode/configuration origin、planned/unsupported route と理由、元と prune 後の premise identity、route limit/terminal reason、candidate と independent check outcome、selection/finality/cancellation reason を示す。bridge/extractor/checker 不在、stale binding、resource exhaustion を区別し、theory-shaped goal から theory evidence 対応を推定しない。再現性 input は記録するが timing は selection input にしない。これは説明内容の提案のみで、新 public diagnostic code/status は追加しない。後続 integration は既存 diagnostic に対応付けるか別承認を得る。
+
+### Ranked candidate successor scopes and open decisions
+
+以下は Muse が別途 freeze する候補契約であり、実装許可や新 queue ではない。順位は A08 から得られる限定的な情報価値に基づき、speedup の実証ではない。全候補は同一 native success/failure の測定を拡張し、上の evidence boundary を維持する。
+
+| Rank / candidate owner | 限定された候補契約・前提 | 選択・exit の問い |
+|---|---|---|
+| 1 — D09 / VC with ATP | 忠実な statement context を拡張し、bounded first-order prototype の前に既存 discharge/finder と一つの cheap checked rule family を比較する。B08/D03 を再利用し、新 rule/evidence support は owner approval を要する。 | checked coverage 増分は preparation/失敗 tier/reconstruction cost に見合うか。全 inference rule でなく一つの supported family を freeze する。 |
+| 2 — D10 / ATP | preparation/probe 重複を先に帰属し、interface/licensing/reset review 後に実在する resident/API adapter 一つを isolated execution と比較する。D05/SMT-05 と連携して session を重複実装しない。 | 同一 goal の context edit/cancel/failure/memory limit 下でも償却効果があるか。isolated fallback は明示許可時のみ。 |
+| 3 — D12 / Proof | 真正 exact-context stored evidence と C03/C04 currentness/witness binding を先に確立し、discovery と IO/reconstruction/recheck を比較する。使用する D04/D07、E03/E05 は owner prerequisite のまま。 | 必須 validation を省かず search を避けられるか。不足/stale dependency は miss とし、一般的な cross-edit proof transfer はしない。 |
+| 4 — D11 / Proof | 既存 Algorithm/Template/reflected syntax、termination、MVM admission を inventory し、真正 input/validator がある場合だけ evidence production と verified reflection を比較する。 | minimal generic proof-facing extension は必要か。必要なら別の仕様承認を求め、tactic language は作らない。 |
+
+未決事項: 広い corpus の fidelity/accepted coverage、有用な cheap-rule/prover bound、数値 budget/concurrency、実在 resident interface/licensing、SMT theory bridge/checker、replay storage/currentness producer の readiness、Algorithm producer/runtime readiness と proof-facing surface の必要性。未対応 dependency は readiness gate とし、架空 positive case に置き換えない。構文、proof behavior、acceptance boundary の決定は仕様 authority に留保し、D08 は決定しない。
+
+将来の実装 matrix は五 family まで: (1) 同一 goal/context/premise に対する auto、explicit strict、明示許可 fallback、unavailable selection、通常の `by`; (2) supported route の真正 checkable candidate、独立 rejection control、completion 順置換でも決定的 selection; (3) unsupported/timeout/crash/work-limit、publication 前 cancellation、pending equal/higher-class finality; (4) stale/cross-context evidence、cache/dependency mismatch、resident reset isolation の fail-closed; (5) Algorithm malformed/untrusted output、computed/replayed status の区別、要求 replay の拒否、通常 `by` の不変性。後続は真正 positive fixture を先に確立し、producer 不在なら slice を止めて acceptance を捏造しない。
