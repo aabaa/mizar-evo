@@ -2,6 +2,8 @@
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
+- [ ] [KERNEL-LOGICAL-INDEPENDENCE](../../task_contracts/ja/KERNEL-LOGICAL-INDEPENDENCE.md) — FOL証拠検査と言語固有の保証の分離。P6と出力境界の設計結果を再利用し、実装修正は必要な場合に限る。
+
 ## 状態の凡例
 
 - [ ] 未着手
