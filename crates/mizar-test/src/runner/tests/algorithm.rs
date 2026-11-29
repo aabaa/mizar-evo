@@ -97,6 +97,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
         witness_store::{ProofWitnessDraft, ProofWitnessPayloadSchema, ProofWitnessProvenance, ProofWitnessStoreError,
             read_source_unary_caller_ensures_e1_typing_witness_file as recover,
             read_source_unary_caller_ensures_e1_single_valuedness_witness_file as recover_single,
+            read_source_unary_caller_ensures_e2_witness_file as recover_e2,
             read_source_unary_caller_ensures_e1_inhabitation_witness_file as recover_inhabitation}};
     use mizar_resolve::{declarations::DeclarationShellCollector, env::{NamespacePath, SymbolEnv, SymbolEnvIndexes},
         resolved_ast::{ModuleId, SurfaceResolvedArena}, symbols::SignatureProjectionExtractor};
@@ -391,7 +392,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
                     }).unwrap();
                     assert_eq!(read, mizar_artifact::store::PublishedArtifactRead {
-                        path: published_path, value: expected_file, artifact_hash: Some(written.artifact_hash),
+                        path: published_path, value: expected_file.clone(), artifact_hash: Some(written.artifact_hash),
                     });
                     assert_eq!(actual.2.source_unary_caller_ensures_e2_file_value().unwrap(), file);
                     let mut detached = file.clone();
@@ -402,6 +403,189 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let alternate = produce_e2(&source, &typed, symbols, &core, &request, &current_policy, &snapshot,
                         "proof-witnesses/caller/e2-alternate.json").unwrap();
                     assert_eq!(alternate.2.source_unary_caller_ensures_e2_file_value().unwrap(), file);
+                    let expected_ref = ProofWitnessRef {
+                        schema_version: SchemaVersion::new(3, 0), obligation_id: e2_original.0.obligation_id().into(),
+                        obligation_fingerprint: fingerprint.clone(), proof_status: ProofStatus::DischargedBuiltin,
+                        evidence_kind: EvidenceKind::FormulaSubstitutionKernelEvidence, witness_path: read.path.as_str().into(),
+                        witness_artifact_hash: ArtifactHashRef::new(ArtifactHashClass::Artifact,
+                            "mizar-proof/source-unary-caller-ensures-e2-witness-file", SchemaVersion::new(1, 0),
+                            domain.hash(&expected_file, &[])),
+                        kernel_acceptance: metadata.clone(),
+                    };
+                    let CanonicalJson::Object(file_fields) = &expected_file else { unreachable!() };
+                    let reference_json = CanonicalJson::object([
+                        ("schema_version", CanonicalJson::string("3.0")),
+                        ("obligation_id", CanonicalJson::string(e2_original.0.obligation_id())),
+                        ("obligation_fingerprint", CanonicalJson::string(fingerprint.to_artifact_hash_string())),
+                        ("proof_status", CanonicalJson::string("discharged_builtin")),
+                        ("evidence_kind", CanonicalJson::string("formula_substitution_kernel_evidence")),
+                        ("witness_path", CanonicalJson::string(read.path.as_str())),
+                        ("witness_artifact_hash", CanonicalJson::string(expected_ref.witness_artifact_hash.to_artifact_hash_string())),
+                        ("kernel_acceptance", file_fields["kernel_acceptance"].clone()),
+                    ]).unwrap();
+                    assert_eq!(builtin_proof_witness_ref_json(&expected_ref).unwrap(), reference_json);
+                    assert_eq!(read_builtin_proof_witness_ref(&reference_json, ProofWitnessReadOptions {
+                        artifact_path: Some(read.path.as_str()), expected_witness_artifact_hash: Some(&expected_ref.witness_artifact_hash),
+                    }).unwrap(), expected_ref);
+                    let reader_before = (read.clone(), expected_ref.clone());
+                    assert_eq!(recover_e2(&read, &expected_ref).unwrap(), checked.2);
+                    assert_eq!(recover_e2(&read, &expected_ref).unwrap(), checked.2);
+                    let alternate_path = PublishedArtifactPath::new(alternate.2.witness_path()).unwrap();
+                    write_published_artifact(&transport, &alternate_path, &file, &domain, &[]).unwrap();
+                    let alternate_read = read_published_artifact(&transport, &alternate_path, PublishedArtifactReadOptions {
+                        artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
+                    }).unwrap();
+                    let mut alternate_ref = expected_ref.clone();
+                    alternate_ref.witness_path = alternate_path.as_str().into();
+                    assert_eq!(fs::read(transport.join(alternate_path.as_str())).unwrap(), expected_bytes);
+                    assert_eq!(alternate_read.value, expected_file);
+                    assert_eq!(alternate_read.artifact_hash, read.artifact_hash);
+                    assert_eq!(recover_e2(&alternate_read, &alternate_ref).unwrap(), checked.2);
+                    if index == 0 && current_policy == policy {
+                        let transport_value = |path: &PublishedArtifactPath, value: &CanonicalJson| {
+                            write_published_artifact(&transport, path, value, &domain, &[]).unwrap();
+                            read_published_artifact(&transport, path, PublishedArtifactReadOptions {
+                                artifact_hash_domain: Some(&domain), ..Default::default()
+                            }).unwrap()
+                        };
+                        let CanonicalJson::Object(fields) = &file else { unreachable!() };
+                        let prefix = "source unary caller ensures E2 witness file";
+                        let invalid = format!("invalid {prefix}");
+                        let mut cases = vec![(CanonicalJson::null(), format!("{prefix} must be an object"))];
+                        let mut incompatible = fields.clone();
+                        incompatible.insert("schema_version".into(), CanonicalJson::string("1.1"));
+                        incompatible.insert("payload_bytes_hex".into(), CanonicalJson::null());
+                        incompatible.insert("kernel_acceptance".into(), CanonicalJson::null());
+                        let support = SchemaVersionSupport::new("mizar-proof/source-unary-caller-ensures-e2-witness-file",
+                            1, 0, MinorVersionPolicy::UpToSupported);
+                        cases.push((CanonicalJson::Object(incompatible), support.check_at_path(Some("1.1"),
+                            read.path.as_str()).unwrap_err().to_string()));
+                        for (key, replacement, error) in [
+                            ("schema_family", Some(CanonicalJson::string("foreign/file")), format!(
+                                "incompatible schema family for mizar-proof/source-unary-caller-ensures-e2-witness-file: actual version 1.0, supported {}, artifact path {}",
+                                support.supported_range(), read.path.as_str())),
+                            ("obligation_id", None, format!("{invalid} fields")),
+                            ("unknown", Some(CanonicalJson::string("")), format!("{invalid} fields")),
+                            ("obligation_id", Some(CanonicalJson::null()), format!("{prefix} obligation_id must be a string")),
+                            ("kernel_acceptance", Some(CanonicalJson::null()), format!("{prefix} kernel_acceptance must be an object")),
+                            ("payload_schema_family", Some(CanonicalJson::string("foreign/wire")), format!("{invalid} payload profile")),
+                            ("payload_schema_version", Some(CanonicalJson::string("2.0")), format!("{invalid} payload profile")),
+                        ] {
+                            let mut value = fields.clone();
+                            if let Some(replacement) = replacement { value.insert(key.into(), replacement); }
+                            else { value.remove(key); }
+                            cases.push((CanonicalJson::Object(value), error));
+                        }
+                        for hex in ["", "0", "AA", "0g", "é"] {
+                            let mut value = fields.clone();
+                            value.insert("payload_bytes_hex".into(), CanonicalJson::string(hex));
+                            cases.push((CanonicalJson::Object(value), format!("{invalid} payload hex")));
+                        }
+                        let CanonicalJson::Object(mut malformed_metadata) = fields["kernel_acceptance"].clone() else { unreachable!() };
+                        malformed_metadata.insert("accepted_result_hash".into(), CanonicalJson::string("bad-hash"));
+                        let mut value = fields.clone();
+                        value.insert("kernel_acceptance".into(), CanonicalJson::Object(malformed_metadata.clone()));
+                        let CanonicalJson::Object(mut lower) = reference_json.clone() else { unreachable!() };
+                        lower.insert("kernel_acceptance".into(), CanonicalJson::Object(malformed_metadata));
+                        let lower_error = read_builtin_proof_witness_ref(&CanonicalJson::Object(lower),
+                            ProofWitnessReadOptions::default()).unwrap_err().to_string();
+                        cases.push((CanonicalJson::Object(value), lower_error));
+                        assert_eq!(cases.len(), 15);
+                        for (value, error) in cases {
+                            let received = transport_value(&read.path, &value);
+                            let mut expected = expected_ref.clone();
+                            expected.witness_artifact_hash.digest = received.artifact_hash.unwrap();
+                            assert_eq!(received.value, value);
+                            assert_eq!(recover_e2(&received, &expected).unwrap_err(), error);
+                        }
+                        let hash_error = format!("{prefix} read hash mismatch");
+                        let foreign_domain = artifact_hash_domain("foreign/file", SchemaVersion::new(1, 0));
+                        transport_value(&read.path, &file);
+                        for domain in [None, Some(&foreign_domain)] {
+                            let wrong = read_published_artifact(&transport, &read.path, PublishedArtifactReadOptions {
+                                artifact_hash_domain: domain, ..Default::default()
+                            }).unwrap();
+                            assert_ne!(wrong.artifact_hash, read.artifact_hash);
+                            assert_eq!(recover_e2(&wrong, &expected_ref).unwrap_err(), hash_error);
+                        }
+                        let mut edited = read.clone();
+                        edited.value = detached.clone();
+                        assert_ne!(domain.hash(&edited.value, &[]), edited.artifact_hash.unwrap());
+                        assert_eq!(recover_e2(&edited, &expected_ref).unwrap_err(), hash_error);
+                        let foreign_hash = hash_text("foreign caller E2 reader association");
+                        for mutation in 0..18 {
+                            let mut expected = expected_ref.clone();
+                            let acceptance = &mut expected.kernel_acceptance;
+                            match mutation {
+                                0 => expected.schema_version = SchemaVersion::new(2, 0),
+                                1 => expected.proof_status = ProofStatus::KernelVerified,
+                                2 => expected.evidence_kind = EvidenceKind::BuiltinCertificate,
+                                3 => expected.obligation_id.push_str("-other"),
+                                4 => expected.obligation_fingerprint.class = ArtifactHashClass::Artifact,
+                                5 => expected.witness_path = "proof-witnesses/other.json".into(),
+                                6 => expected.witness_artifact_hash.digest = foreign_hash,
+                                7 => acceptance.kernel_profile_fingerprint.digest = foreign_hash,
+                                8 => acceptance.verifier_policy_fingerprint.digest = foreign_hash,
+                                9 => acceptance.checker_schema_version = SchemaVersion::new(2, 0),
+                                10 => acceptance.evidence_schema_version = SchemaVersion::new(2, 0),
+                                11 => acceptance.target_binding_hash.digest = foreign_hash,
+                                12 => acceptance.formula_evidence_hash.digest = foreign_hash,
+                                13 => acceptance.substitution_evidence_hash.digest = foreign_hash,
+                                14 => acceptance.provenance_hash.digest = foreign_hash,
+                                15 => acceptance.accepted_result_hash.digest = foreign_hash,
+                                16 => expected.obligation_fingerprint.digest = foreign_hash,
+                                17 => acceptance.formula_context_hash = Some(expected.obligation_fingerprint.clone()),
+                                _ => unreachable!(),
+                            }
+                            assert_ne!(expected, expected_ref);
+                            let error = if mutation == 6 {
+                                format!("proof witness artifact hash mismatch: expected `{}`, got `{}`",
+                                    expected.witness_artifact_hash.to_artifact_hash_string(),
+                                    expected_ref.witness_artifact_hash.to_artifact_hash_string())
+                            } else { format!("{prefix} reference mismatch") };
+                            assert_eq!(recover_e2(&read, &expected).unwrap_err(), error, "expected Ref mutation {mutation}");
+                        }
+                        for name in ["proof-witnesses/foreign.json", "other/checked.json"] {
+                            let moved = transport_value(&PublishedArtifactPath::new(name).unwrap(), &file);
+                            let error = if name.starts_with("proof-witnesses/") {
+                                format!("{prefix} reference mismatch")
+                            } else {
+                                "invalid field `$.witness_path`: witness path must start with proof-witnesses/".into()
+                            };
+                            assert_eq!(recover_e2(&moved, &expected_ref).unwrap_err(), error, "foreign path {name}");
+                        }
+                        for mutation in ["family", "version", "evidence", "wire"] {
+                            let mut expected = expected_ref.clone();
+                            match mutation {
+                                "family" => expected.obligation_fingerprint.schema_family = "foreign/original".into(),
+                                "version" => expected.obligation_fingerprint.schema_version = SchemaVersion::new(2, 0),
+                                "evidence" => expected.kernel_acceptance.evidence_schema_version = SchemaVersion::new(2, 0),
+                                _ => {}
+                            }
+                            let CanonicalJson::Object(lower) = builtin_proof_witness_ref_json(&expected).unwrap() else { unreachable!() };
+                            let mut value = fields.clone();
+                            for key in ["obligation_fingerprint", "kernel_acceptance"] { value.insert(key.into(), lower[key].clone()); }
+                            if mutation == "wire" { value.insert("payload_bytes_hex".into(), CanonicalJson::string("00")); }
+                            let value = CanonicalJson::Object(value);
+                            let received = transport_value(&read.path, &value);
+                            expected.witness_artifact_hash.digest = received.artifact_hash.unwrap();
+                            assert_eq!(received.value, value);
+                            assert_eq!(read_builtin_proof_witness_ref(&builtin_proof_witness_ref_json(&expected).unwrap(),
+                                ProofWitnessReadOptions {
+                                    artifact_path: Some(received.path.as_str()),
+                                    expected_witness_artifact_hash: Some(&expected.witness_artifact_hash),
+                                }).unwrap(), expected);
+                            if mutation == "wire" {
+                                assert_ne!(checked.2, [0]);
+                                assert_eq!(recover_e2(&received, &expected).unwrap(), [0]);
+                            } else {
+                                assert_eq!(recover_e2(&received, &expected).unwrap_err(), format!("{prefix} reference mismatch"),
+                                    "coherent {mutation} profile");
+                            }
+                        }
+                        assert_eq!(transport_value(&read.path, &file), read);
+                    }
+                    assert_eq!((&read, &expected_ref), (&reader_before.0, &reader_before.1));
                     assert_eq!((&actual, &checked, &legacy, &current_policy), (&prior.0, &prior.1, &prior.2, &prior.3));
                     (actual, checked, legacy)
                 };
