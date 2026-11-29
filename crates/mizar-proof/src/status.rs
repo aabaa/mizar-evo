@@ -4077,6 +4077,85 @@ pub fn consume_source_unary_caller_ensures_e2_witness_file(
     draft.stage_source_unary_caller_ensures_e2_file(read, expected)
 }
 
+/// Retains fresh caller E2 status and its staged FILE, granting publication eligibility only.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Existing E2 inputs plus snapshot, file read and reference"
+)]
+pub fn consume_source_unary_caller_ensures_e2_witness_file_status(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    snapshot: &mizar_session::BuildSnapshot,
+    read: &mizar_artifact::store::PublishedArtifactRead,
+    expected: &mizar_artifact::proof_witness::ProofWitnessRef,
+) -> Result<
+    (
+        ProofStatusProjection,
+        mizar_vc::dependency_slice::DependencySlice,
+        crate::witness_store::ProofWitnessStagedRef,
+    ),
+    String,
+> {
+    use mizar_artifact::{
+        proof_witness::{EvidenceKind, ProofStatus},
+        registration_summary::ArtifactHashClass,
+    };
+
+    let (mut projection, slice, draft) = produce_source_unary_caller_ensures_e2_witness_draft(
+        source,
+        typed,
+        symbols,
+        core,
+        request,
+        policy,
+        snapshot,
+        read.path.as_str(),
+    )?;
+    let staged = draft.stage_source_unary_caller_ensures_e2_file(read, expected)?;
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e2_file_status".to_owned();
+    let reference = staged.artifact_reference_candidate().ok_or_else(invalid)?;
+    let provenance = staged.provenance();
+    let reuse = projection.reuse_metadata();
+    if projection.selected_class != ProofWinnerClass::DischargedBuiltin
+        || projection.projected_status != ProjectedProofStatus::Accepted
+        || staged.selected_class() != projection.selected_class
+        || staged.payload_schema().family()
+            != "mizar-proof/source-unary-caller-ensures-e2-witness-file"
+        || staged.payload_schema().version() != SchemaVersion::new(1, 0)
+        || !staged.payload_schema().canonical_bytes_required()
+        || reference.schema_version != SchemaVersion::new(3, 0)
+        || reference.proof_status != ProofStatus::DischargedBuiltin
+        || reference.evidence_kind != EvidenceKind::FormulaSubstitutionKernelEvidence
+        || staged.obligation_fingerprint().class != ArtifactHashClass::Interface
+        || staged.obligation_fingerprint().schema_family
+            != "mizar-proof/source-unary-caller-ensures-e2-original-obligation"
+        || staged.obligation_fingerprint().schema_version != SchemaVersion::new(1, 0)
+        || projection.obligation_id != staged.obligation_id()
+        || reuse.obligation_fingerprint() != staged.obligation_fingerprint().digest
+        || reuse.obligation_anchor() != staged.obligation_anchor()
+        || reuse.selected_evidence_hash() != Some(staged.selected_evidence_hash())
+        || reuse.selected_proof_witness_hash().is_some()
+        || reuse.selected_candidate_id() != Some(provenance.selected_candidate_id())
+        || provenance.kernel_evidence_origin() != KernelEvidenceOrigin::BuiltinDischarge
+        || reuse.vc_fingerprint() != provenance.target_vc_fingerprint()
+        || reuse.dependency_slice_fingerprint() != provenance.dependency_slice_fingerprint()
+        || reuse.policy_fingerprint().hash() != provenance.verifier_policy_fingerprint()
+        || provenance.accepted_result_hash() != Some(staged.selected_evidence_hash())
+        || projection.trusted_used_axioms.as_ref() != provenance.trusted_used_axioms_ref()
+        || reuse.trusted_used_axioms_hash() != provenance.trusted_used_axiom_ref_hash()
+    {
+        return Err(invalid());
+    }
+    projection.artifact_publication =
+        ArtifactStatusPublication::Publishable(CurrentArtifactObligationStatus::Accepted);
+    projection.accepted_witness_obligation_id = Some(projection.obligation_id.clone());
+    Ok((projection, slice, staged))
+}
+
 /// Associates a caller ensures E1 inhabitation file with a freshly produced source draft.
 /// Snapshot provenance grants no retained currentness or later authority.
 #[expect(

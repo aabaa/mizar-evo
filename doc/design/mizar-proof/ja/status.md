@@ -747,6 +747,8 @@ Producer `mizar-proof/source-unary-caller-ensures-e2-witness-draft/v1`、実 sch
 
 `consume_source_unary_caller_ensures_e2_witness_file(source, typed, symbols, core, request, policy, snapshot, read, expected)` は変更しない producer を `read.path.as_str()` で一度呼び、projection/slice のみ破棄して fresh Draft の変更しない [E2 FILE staging](./witness_store.md#caller-ensures-e2-witness-file-staging) の結果を返す。producer の認証/policy/path error が reader error、staging mismatch に先行する。別 path、I/O、encoding、追加 Kernel check はない。fresh-source FILE association のみを与え、status eligibility、Driver consumption、既存 committed reachability、広範/owner-gated deferral は維持する。
 
+`consume_source_unary_caller_ensures_e2_witness_file_status` は同じ九入力で実際の `(ProofStatusProjection, DependencySlice, ProofWitnessStagedRef)` を返す。producer の全 projection/slice/Draft を保持し、その Draft を一度 stage して、E2 FILE/original-obligation family に対応する [E1 公開ガード](#caller-ensures-e1-inhabitation-witness-draft) を適用する。ガード失敗は `algorithm.proof.invalid_caller_ensures_e2_file_status`。変更は公開適格性 `Publishable(Accepted)` と元 obligation id の accepted-witness id のみ。上流エラーと順序、全 reuse metadata、raw Open/incomplete/MISS を維持する。Driver 消費、五つの広範な closure、owner-gated scope は延期し、VC53-E1 は未完のままとする。
+
 ## Caller ensures E1 inhabitation witness draft
 
 `produce_source_unary_caller_ensures_e1_inhabitation_witness_draft(source, typed, symbols, core, request, policy, snapshot, witness_path)` は [single-valuedness と同じ構成](#caller-ensures-e1-single-valuedness-witness-draft)で、inhabitation association と同一呼び出しの metadata/wire から元 projection、全 raw slice、未公開 Draft を返す。欠落は内部 `algorithm.proof.invalid_caller_ensures_e1_inhabitation_witness_draft`、上流および constructor の Display error はそのまま伝播する。

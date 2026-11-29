@@ -90,6 +90,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
             produce_source_unary_caller_ensures_e1_inhabitation_witness_draft as produce_inhabitation,
             produce_source_unary_caller_ensures_e2_witness_draft as produce_e2,
             consume_source_unary_caller_ensures_e2_witness_file as consume_e2,
+            consume_source_unary_caller_ensures_e2_witness_file_status as consume_e2_status,
             consume_source_unary_caller_ensures_e1_inhabitation_witness_file as consume_inhabitation,
             consume_source_unary_caller_ensures_e1_inhabitation_witness_file_status as consume_inhabitation_status,
             consume_source_unary_caller_ensures_e1_typing_witness_file as consume,
@@ -215,6 +216,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                     assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, current_policy,
                         &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
+                    assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, current_policy,
+                        &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
                 }
             }
         } else {
@@ -248,6 +251,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         assert_eq!(consume_inhabitation_status(&source, prior_typed, symbols, prior_core, prior_request,
                             current_policy, &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                         assert_eq!(consume_e2(&source, prior_typed, symbols, prior_core, prior_request,
+                            current_policy, &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
+                        assert_eq!(consume_e2_status(&source, prior_typed, symbols, prior_core, prior_request,
                             current_policy, &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
                     }
                 }
@@ -438,6 +443,25 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let staged = actual.2.clone().stage_source_unary_caller_ensures_e2_file(&read, &expected_ref).unwrap();
                     assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &read, &expected_ref).unwrap(), staged);
+                    let eligible = consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &read, &expected_ref).unwrap();
+                    assert_eq!(eligible.0.artifact_publication(), mizar_proof::status::ArtifactStatusPublication::Publishable(
+                        mizar_proof::status::CurrentArtifactObligationStatus::Accepted));
+                    assert_eq!(eligible.0.accepted_witness_obligation_id(), Some(actual.0.obligation_id()));
+                    assert_eq!((eligible.0.vc(), eligible.0.obligation_id(), eligible.0.selected_class(),
+                        eligible.0.projected_status(), eligible.0.trusted_used_axioms(), eligible.0.diagnostic_refs(),
+                        eligible.0.explanation_ref(), eligible.0.reuse_metadata()),
+                        (actual.0.vc(), actual.0.obligation_id(), actual.0.selected_class(),
+                        actual.0.projected_status(), actual.0.trusted_used_axioms(), actual.0.diagnostic_refs(),
+                        actual.0.explanation_ref(), actual.0.reuse_metadata()));
+                    assert_eq!(eligible.1, actual.1);
+                    assert_eq!(eligible.2, staged);
+                    assert_eq!(eligible.1.status(), &mizar_vc::vc_ir::VcStatus::Open);
+                    assert!(!eligible.1.unknowns().is_empty());
+                    assert!(eligible.1.requires_cache_miss());
+                    assert!(!eligible.0.reuse_metadata().cache_reuse_predicate_complete());
+                    assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &read, &expected_ref).unwrap(), eligible);
                     let generic = mizar_proof::witness_store::stage(actual.2.clone()).unwrap();
                     assert_eq!((staged.obligation_id(), staged.obligation_anchor(), staged.obligation_fingerprint(),
                         staged.selected_class(), staged.selected_evidence_hash(), staged.witness_path(), staged.provenance()),
@@ -466,6 +490,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &associated_read, &associated_ref).unwrap_err(), staging_mismatch);
                         assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                             &snapshot, first_read, first_ref).unwrap_err(), staging_mismatch);
+                        assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                            &snapshot, first_read, first_ref).unwrap_err(), staging_mismatch);
                     }
                     if first_e2_association.is_none() { first_e2_association = Some((actual.2.clone(), read.clone(), expected_ref.clone())); }
                     assert_eq!(recover_e2(&read, &expected_ref).unwrap(), checked.2);
@@ -483,6 +509,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let alternate_staged = alternate.2.clone().stage_source_unary_caller_ensures_e2_file(&alternate_read, &alternate_ref).unwrap();
                     assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &alternate_read, &alternate_ref).unwrap(), alternate_staged);
+                    assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &alternate_read, &alternate_ref).unwrap(),
+                        (eligible.0.clone(), alternate.1.clone(), alternate_staged.clone()));
                     assert_eq!(alternate_staged.witness_path(), alternate_path.as_str());
                     assert_eq!(alternate_staged.artifact_reference_candidate(), Some(&alternate_ref));
                     assert_eq!(alternate_staged.provenance(), alternate.2.provenance());
@@ -691,6 +720,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             assert_eq!(recover_e2(&received, &expected).unwrap_err(), error);
                             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &received, &expected).unwrap_err(), error);
+                            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &received, &expected).unwrap_err(), error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
                                     &received, &expected).unwrap_err(), error);
@@ -707,6 +738,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             assert_eq!(recover_e2(&wrong, &expected_ref).unwrap_err(), hash_error);
                             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &wrong, &expected_ref).unwrap_err(), hash_error);
+                            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &wrong, &expected_ref).unwrap_err(), hash_error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
                                     &wrong, &expected_ref).unwrap_err(), hash_error);
@@ -717,6 +750,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         assert_ne!(domain.hash(&edited.value, &[]), edited.artifact_hash.unwrap());
                         assert_eq!(recover_e2(&edited, &expected_ref).unwrap_err(), hash_error);
                         assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
+                            &snapshot, &edited, &expected_ref).unwrap_err(), hash_error);
+                        assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
                             &snapshot, &edited, &expected_ref).unwrap_err(), hash_error);
                         for draft in [&actual.2, &alternate.2] {
                             assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
@@ -756,6 +791,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             assert_eq!(recover_e2(&read, &expected).unwrap_err(), error, "expected Ref mutation {mutation}");
                             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &read, &expected).unwrap_err(), error);
+                            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &read, &expected).unwrap_err(), error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
                                     &read, &expected).unwrap_err(), error);
@@ -773,6 +810,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 else { produce_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, name).unwrap_err() };
                             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &moved, &expected_ref).unwrap_err(), consumer_error);
+                            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &moved, &expected_ref).unwrap_err(), consumer_error);
                             for draft in [&actual.2, &alternate.2] {
                                 assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
@@ -810,12 +849,16 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                     .artifact_reference_candidate(), Some(&expected));
                                 assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
+                                assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, &received, &expected).unwrap_err(), staging_mismatch);
                                 assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e2_file(
                                     &received, &expected).unwrap_err(), staging_mismatch);
                             } else {
                                 assert_eq!(recover_e2(&received, &expected).unwrap_err(), format!("{prefix} reference mismatch"),
                                     "coherent {mutation} profile");
                                 assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
+                                    &snapshot, &received, &expected).unwrap_err(), format!("{prefix} reference mismatch"));
+                                assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
                                     &snapshot, &received, &expected).unwrap_err(), format!("{prefix} reference mismatch"));
                                 for draft in [&actual.2, &alternate.2] {
                                     assert_eq!(draft.clone().stage_source_unary_caller_ensures_e2_file(
@@ -856,6 +899,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 &received, &expected).unwrap_err(), staging_mismatch, "association mutation {mutation}");
                             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                                 &snapshot, &received, &expected).unwrap_err(), staging_mismatch, "association mutation {mutation}");
+                            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                                &snapshot, &received, &expected).unwrap_err(), staging_mismatch, "association mutation {mutation}");
                         }
                         assert_eq!(transport_value(&read.path, &file), read);
                     }
@@ -864,6 +909,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     assert_eq!(actual.2.clone().stage_source_unary_caller_ensures_e2_file(&read, &expected_ref).unwrap(), staged);
                     assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                         &snapshot, &read, &expected_ref).unwrap(), staged);
+                    assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &current_policy,
+                        &snapshot, &read, &expected_ref).unwrap(), eligible);
                     (actual, checked, legacy, read, expected_ref, (commit, committed_root, module, staged, token))
                 };
                 let e2_prior = (e2.clone(), e2_checked.clone(), e2_legacy.clone());
@@ -2723,6 +2770,12 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             &e2_read, &e2_ref).unwrap();
                         assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &current_policy,
                             &other, &e2_read, &e2_ref).unwrap(), changed_e2_staged);
+                        let changed_e2_status = consume_e2_status(&source, &typed, symbols, &core, &request,
+                            &current_policy, &other, &e2_read, &e2_ref).unwrap();
+                        let original_e2_status = consume_e2_status(&source, &typed, symbols, &core, &request,
+                            &current_policy, &snapshot, &e2_read, &e2_ref).unwrap();
+                        assert_eq!(changed_e2_status,
+                            (original_e2_status.0, changed_e2.1.clone(), changed_e2_staged.clone()));
                         assert_eq!(changed_e2_staged.provenance(), &expected_provenance);
                         assert_eq!(changed_e2_staged.artifact_reference_candidate(), Some(&e2_ref));
                         let (e2_commit, e2_root, e2_module, e2_staged, e2_token) = &e2_publication;
@@ -2893,6 +2946,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                     assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &rejected,
                         &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
+                    assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &rejected,
+                        &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
                 }
                 assert_eq!(rejected, supplied);
             }
@@ -2924,6 +2979,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 &snapshot, &malformed, &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(),
                 produce_inhabitation(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err());
             assert_eq!(consume_e2(&source, &typed, symbols, &core, &request, &policy,
+                &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(),
+                produce_e2(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err());
+            assert_eq!(consume_e2_status(&source, &typed, symbols, &core, &request, &policy,
                 &snapshot, &malformed, &first_e2_association.as_ref().unwrap().2).unwrap_err(),
                 produce_e2(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err());
             if index == 0 {
@@ -2984,6 +3042,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 current_request, current_policy, &snapshot, &malformed,
                                 &first_inhabitation_association.as_ref().unwrap().2).unwrap_err(), inhabitation_upstream);
                             assert_eq!(consume_e2(&source, current_typed, current_symbols, current_core,
+                                current_request, current_policy, &snapshot, &malformed,
+                                &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
+                            assert_eq!(consume_e2_status(&source, current_typed, current_symbols, current_core,
                                 current_request, current_policy, &snapshot, &malformed,
                                 &first_e2_association.as_ref().unwrap().2).unwrap_err(), e2_upstream);
                         }
