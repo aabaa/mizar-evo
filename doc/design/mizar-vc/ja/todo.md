@@ -647,3 +647,7 @@ task の `external_dependency_gap` / `deferred` verification item として分�
 ## 性能改善の後続作業
 
 - [性能改善ロードマップ](../../performance_optimization_roadmap.md): PERF-C04, PERF-B06 (dependency slices and VC indexes). 既存の producer と受理判定の責務境界を維持する。
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 残余Guardと既存整合性・導入義務を消費。新規Coverageキーワード・利用時Coverageは導入しない。
