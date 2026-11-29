@@ -1,5 +1,7 @@
 # mizar-doc TODO
 
+- [ ] [EXEC-02](../../task_contracts/en/EXEC-02.md) / [EXEC-04](../../task_contracts/en/EXEC-04.md) — Coordinate shared executable semantics with tasks 16–22 (especially RuntimeIr 18 and backend decision 21); no mandatory common concrete IR or native prerequisite for MVM.
+
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
 ## Status Legend
