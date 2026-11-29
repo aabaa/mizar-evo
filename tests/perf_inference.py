@@ -15,6 +15,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -22,12 +23,266 @@ import time
 
 TEST = ('runner::proof_verification::term_proof_tests::statement_inference_benchmark::'
         'statement_inference_benchmark')
+INTERFACES_TEST = TEST.rsplit('::', 1)[0] + '::persistent_atp_interfaces_readiness'
 
 
 def percentiles(values):
     ordered = sorted(values)
     # Nearest-rank empirical quantiles; singleton smoke quantiles are identical.
     return {f'p{p}': ordered[max(0, math.ceil(len(ordered) * p / 100) - 1)] for p in (50, 95, 99)}
+
+
+def collect_interfaces(args, root, out, env, target, initial, diff, requested_e, requested_server,
+                       requested_vampire, save, git, run):
+    """Private, opt-in comparison; every E invocation runs in validated isolation."""
+    def executable(requested, fallback):
+        path = Path(requested or shutil.which(fallback) or '')
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError(f'{fallback} executable required: {requested}')
+        return path.resolve()
+
+    e = executable(args.eprover or requested_e, 'eprover')
+    server = executable(args.e_server or requested_server, 'e_deduction_server')
+    bwrap = executable(args.bwrap, 'bwrap')
+    source = (args.e_source or e.parent.parent).resolve()
+    pin = 'f2fdf7577243e03bc6f2eaec3d8d9630e6cb881d'
+    source_revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+    if source_revision != pin:
+        raise RuntimeError(f'E source must be pinned to {pin}; got {source_revision}')
+    source_diff = subprocess.check_output(['git', '-C', str(source), 'diff', 'HEAD', '--binary', '--no-ext-diff'])
+    (out / 'e-source.diff').write_bytes(source_diff)
+    if source_diff:
+        raise RuntimeError('pinned E source has unreviewed changes; see e-source.diff')
+    shutil.copyfile(source / 'COPYING', out / 'e-COPYING')
+    common = Path(git('rev-parse', '--git-common-dir').decode().strip())
+    common = common if common.is_absolute() else root / common
+    candidates = [args.vampire or requested_vampire] if args.vampire or requested_vampire else []
+    candidates += [root / '.tools/provers/vampire-4.9/vampire',
+                   common.resolve().parent / '.tools/provers/vampire-4.9/vampire']
+    vampire = next((Path(path).resolve() for path in candidates
+                    if Path(path).is_file() and os.access(path, os.X_OK)), None)
+    if (args.vampire or requested_vampire) and vampire != Path(args.vampire or requested_vampire).resolve():
+        raise RuntimeError('explicit Vampire path is not executable')
+    env.update(MIZAR_PERF_D10_E=str(e), MIZAR_PERF_D10_E_SERVER=str(server))
+    if vampire:
+        env['MIZAR_PERF_A08_VAMPIRE'] = str(vampire)
+    wrapper = [str(bwrap), '--unshare-net', '--unshare-pid', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev',
+               '--proc', '/proc', '--bind', '/tmp', '/tmp', '--die-with-parent', '--new-session', '--']
+    probe = ('import json,os,sys; actual={n:os.readlink("/proc/self/ns/"+n) for n in ("net","pid")}; '
+             'assert all(actual[n]!=v for n,v in json.loads(sys.argv[1]).items()); print(json.dumps(actual))')
+    namespaces = {name: os.readlink('/proc/self/ns/' + name) for name in ['net', 'pid']}
+    isolation = run('isolation', [sys.executable, '-c', probe, json.dumps(namespaces)],
+                    'validate private network and PID namespaces before any E execution', resource_prefix=wrapper)
+    versions = {}
+    for name, path in [('eprover', e), ('e_deduction_server', server), *([('vampire', vampire)] if vampire else [])]:
+        versions[name] = run(f'version-{name}', [str(path), '--version'], 'excluded backend version probe',
+                             resource_prefix=wrapper)
+    backends = [dict(name=name, path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                    version=versions[name],
+                    availability='available; acceptance and measured routes recorded separately')
+                for name, path in [('eprover', e), ('e_deduction_server', server),
+                                   *([('vampire', vampire)] if vampire else [])]]
+    if not vampire:
+        backends.append(dict(name='vampire', availability='unavailable for measurement'))
+    limits = [
+        'tiny A08 native equality only; faithful MML and broader logic/rewriting/arithmetic/difficult contexts unavailable',
+        'process-first is not OS-cache cold; host load uncontrolled; repeated native routes recreate owners',
+        'E server retains parsed premises and forks isolated searches; it does not retain saturation state',
+        'E CLI auto and server fixed portfolio use different search/memory profiles; their ratio does not isolate residency',
+        'fresh-server versus retained-server is the matched fixed-plan residency control',
+        'E version probes run once per fixture process; guarded Vampire probes per call; no exclusive probe/startup inference',
+        'owner preparation, translation and encoding repeat per attempt; only parsed E premises are reused',
+        'native equality encodes a conjecture with no axiom records; nonempty premise retention is raw FOF control only',
+        'Vampire 4.9 experimental --interactive on exists; asynchronous unframed lifecycle was not evaluated',
+        'E/Vampire shared-library ABI is unestablished; this fixture does not evaluate a library or shared-memory route',
+        'transport/search timing is inclusive; exclusive startup/IPC/search/extraction intervals unavailable',
+        'conditional phases count actual calls; missing phases are unavailable, not zero',
+        'GNU time runs inside isolation: CPU/RSS cover fixture and reaped descendants, including setup/controls/checks',
+        'orphaned E search workers reaped by namespace init are excluded; full-tree CPU/RSS unavailable; RSS is not a sum',
+        'lifecycle controls are correctness checks outside row latency intervals and are not solver timeout measurements',
+        'unknown statuses use controlled parser inputs; raw FOF premise/goal edit controls are not native candidate coverage',
+        'resident experiment is private and opt-in; default routing and architecture are unchanged']
+    save('availability.json', dict(backends=backends, limits=limits))
+    save('method.json', dict(mode='PERF-D10', revision=git('rev-parse', 'HEAD').decode().strip(),
+         dirty_status=git('status', '--porcelain').decode(), source_sha256=initial['sha256'],
+         diff_sha256=hashlib.sha256(diff).hexdigest(), collector_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+         e_source=dict(path=str(source), revision=source_revision, diff_sha256=hashlib.sha256(source_diff).hexdigest(),
+                       license='GPL/LGPL alternatives; source COPYING saved; no upstream code copied or linked'),
+         interface_commands=dict(
+             e_isolated=['timeout', '--kill-after=1', '4', 'prlimit', '--as=536870912', '--', str(e),
+                         '--auto', '--cpu-limit=2', '--memory-limit=256', '--tstp-format', '--proof-object', '-'],
+             e_server=['prlimit', '--as=536870912', '--', str(server), str(e), '-p', '<ephemeral-port>', '-w', '2'],
+             transport='one loopback TCP connection per dedicated server process group; TCP_NODELAY enabled'),
+         wrapper=wrapper, isolation_namespaces=json.loads(isolation), parent_namespaces=namespaces,
+         deadline_seconds=args.deadline_seconds, build_deadline_seconds=None,
+         deadline_cleanup='kill process group, reap; bwrap die-with-parent and PID namespace',
+         environment={key: value for key, value in env.items() if key.startswith('MIZAR_PERF_') or key in
+                      ['CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'LC_ALL', 'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTUP_TOOLCHAIN']},
+         fixture_overrides={'MIZAR_PERF_D10_ISOLATED_NETWORK': '1'},
+         rustc=subprocess.check_output(['rustc', '-Vv'], cwd=root, text=True),
+         cargo=subprocess.check_output(['cargo', '-V'], cwd=root, text=True), python=sys.version,
+         host=platform.uname()._asdict(), cpu_count=os.cpu_count(), jobs=4, test_threads=1, target=str(target),
+         smoke=args.smoke, iterations=1 if args.smoke else args.iterations,
+         repetitions=1 if args.smoke else args.repetitions, quantiles='empirical nearest rank', limits=limits))
+    build = run('build', ['cargo', 'test', '--release', '--locked', '-p', 'mizar-test', '--lib', '--no-run',
+                         '--message-format=json'], 'release library test compilation; excluded from runtime')
+    artifacts = [message['executable'] for line in build.splitlines()
+                 if (message := json.loads(line)).get('reason') == 'compiler-artifact' and message.get('executable')
+                 and message['target']['name'] == 'mizar_test' and message.get('profile', {}).get('test')]
+    if len(artifacts) != 1:
+        raise RuntimeError(f'expected one mizar-test library test artifact: {artifacts}')
+    original = Path(artifacts[0])
+    executable_hash = hashlib.sha256(original.read_bytes()).hexdigest()
+    binary = str(out / 'interface-test')
+    shutil.copy2(original, binary)
+    if hashlib.sha256(Path(binary).read_bytes()).hexdigest() != executable_hash:
+        raise RuntimeError('test executable changed while being copied')
+    save('test-executable.json', dict(build_path=str(original), executed_path=binary, sha256=executable_hash))
+    listed = run('selection', [binary, '--exact', INTERFACES_TEST, '--list'], 'exact test selection')
+    if [line for line in listed.splitlines() if line.endswith(': test')] != [f'{INTERFACES_TEST}: test']:
+        raise RuntimeError('exact interface selection did not yield one expected test')
+    expected = {'direct', 'finder_sufficient', 'e_isolated', 'e_server_fresh', 'e_resident', 'e_resident_exhausted'}
+    if vampire:
+        expected.add('vampire')
+    identities = ['source_sha256', 'context_identity', 'target_identity', 'allowed_premises', 'vc_ids',
+                  'formula_identity', 'encoded_problem_hash', 'policy']
+    rows, controls, signatures = [], [], None
+    for sample in range(-1, 1 if args.smoke else args.repetitions):
+        iterations = 1 if sample < 0 or args.smoke else args.iterations
+        label = 'preflight' if sample < 0 else f'sample-{sample}'
+        output = run(label, [binary, '--exact', INTERFACES_TEST, '--nocapture', '--test-threads=1'],
+                     'fresh process; native/fresh-server owners repeated; resident parsed premises retained',
+                     {'MIZAR_PERF_D10_ITERATIONS': str(iterations), 'MIZAR_PERF_D10_ISOLATED_NETWORK': '1'},
+                     resource_prefix=wrapper)
+        if not re.search(r'test result: ok\. 1 passed; 0 failed;', output):
+            raise RuntimeError('interface benchmark must report exactly one passed test')
+        current, seen, process_controls = [], set(), []
+        for line in output.splitlines():
+            if 'PERF_D10_CONTROL:' in line:
+                process_controls.append(json.loads(line.partition('PERF_D10_CONTROL:')[2]))
+            _, marker, payload = line.partition('PERF_D10_ROW:')
+            if not marker:
+                continue
+            row = json.loads(payload)
+            required = set(identities) | {'case', 'variant', 'iteration', 'route', 'outcome', 'candidate_count',
+                                         'accepted_count', 'anchors', 'finder_limits', 'phase_ns', 'total_ns'}
+            if not required <= row.keys():
+                raise RuntimeError(f'incomplete interface row: {required - row.keys()}')
+            key = (row['route'], row['iteration'])
+            if key in seen or row['route'] not in expected or not 0 <= row['iteration'] < iterations:
+                raise RuntimeError(f'duplicate or invalid interface iteration: {key}')
+            seen.add(key)
+            if row['total_ns'] <= 0 or any(value < 0 for value in row['phase_ns'].values()):
+                raise RuntimeError('nonpositive total or negative phase timing')
+            if row['accepted_count'] != (0 if row['route'] == 'e_resident_exhausted' else 1):
+                raise RuntimeError(f'interface independent acceptance failed: {key}')
+            if row['route'] == 'e_resident_exhausted' and row['outcome'] != 'resource_exhausted':
+                raise RuntimeError('exhausted route changed its nonaccepted outcome')
+            if row['route'].startswith('e_') and not {'encoded_input', 'encoded_metadata_hash', 'encoded_target_binding',
+                    'e_output', 'e_context_action', 'backend_status', 'backend_observed_result', 'backend_limits',
+                    'e_plan', 'e_command'} <= row.keys():
+                raise RuntimeError('E row lacks exact input, output, binding or plan')
+            if row['route'].startswith('e_') and (row['backend_observed_result'] != 'Unsat' or
+                    row['backend_status'] != ('ResourceExhausted' if row['route'] == 'e_resident_exhausted' else 'Proved')):
+                raise RuntimeError('E backend status differs from observation and candidate availability')
+            if row['route'].startswith('e_') and row['route'] != 'e_isolated' and 'e_session_generation' not in row:
+                raise RuntimeError('E server row lacks its session generation')
+            if row['route'] == 'e_resident' and row['iteration'] > 0 and row['e_context_action'] != 'reused':
+                raise RuntimeError('resident repeat did not retain the prior parsed-premise session')
+            row.update(sample=sample, process_label=label, state='process_first' if row['iteration'] == 0 else
+                       'retained_premises' if row['route'] == 'e_resident' else 'fresh_owner_repeat')
+            current.append(row)
+        if seen != {(route, iteration) for route in expected for iteration in range(iterations)}:
+            raise RuntimeError('missing interface rows or per-route iterations')
+        if len(process_controls) != 1:
+            raise RuntimeError('expected exactly one lifecycle control summary')
+        control = process_controls[0]
+        if not {'context_edits', 'unknown_output', 'unsupported_source', 'exhausted', 'ipc_deadline',
+                'cancellation', 'crash', 'reset', 'recovery'} <= control.keys():
+            raise RuntimeError('incomplete lifecycle controls')
+        if any(control[name] is not True for name in ['unknown_output', 'unsupported_source', 'exhausted', 'reset', 'recovery']):
+            raise RuntimeError('nonpassing lifecycle control')
+        if not {'comment', 'name', 'symbol', 'policy'} <= control['context_edits'].keys():
+            raise RuntimeError('incomplete context edit controls')
+        if control['context_edits']['policy']['accepted_count'] != 0:
+            raise RuntimeError('policy edit published a candidate')
+        if any(control['context_edits'][name]['accepted_count'] != 1 for name in ['comment', 'name', 'symbol']):
+            raise RuntimeError('context edit did not recover independent acceptance')
+        protocol = control.get('protocol_edits', {})
+        if protocol.get('kind') != 'raw_fof_transport_only' or protocol.get('positive_unsat') is not True:
+            raise RuntimeError('missing positive setup for raw FOF context controls')
+        for name in ['premise_removed', 'goal_changed']:
+            if (protocol[name].get('stale_refused') is not True or protocol[name]['unsat'] is not False
+                    or protocol[name]['candidate_count'] or protocol[name]['accepted_count']):
+                raise RuntimeError(f'{name} retained stale premises or published native evidence')
+        for name in ['ipc_deadline', 'cancellation', 'crash']:
+            if control[name]['accepted_count'] != 0 or control[name]['candidate_count'] != 0:
+                raise RuntimeError(f'{name} published a candidate')
+            if control[name]['outcome'] != ('cancelled' if name == 'cancellation' else 'backend_transport_failure'):
+                raise RuntimeError(f'{name} changed its terminal outcome')
+            if not 0 <= control[name]['elapsed_ms'] < 2000:
+                raise RuntimeError(f'{name} cleanup exceeded the fixture deadline')
+        controls.append(dict(sample=sample, process_label=label, controls=control, measurement=False))
+        for iteration in range(iterations):
+            matched = [row for row in current if row['iteration'] == iteration]
+            direct = next(row for row in matched if row['route'] == 'direct')
+            if any(any(row[field] != direct[field] for field in identities) for row in matched):
+                raise RuntimeError('matched route input/context/plan identity differs')
+            e_rows = [row for row in matched if row['route'].startswith('e_')]
+            if any(len({json.dumps(row[field], sort_keys=True) for row in e_rows}) != 1
+                   for field in ['encoded_input', 'encoded_metadata_hash', 'encoded_target_binding']):
+                raise RuntimeError('E CLI/server exact encoded inputs differ')
+            server_rows = [row for row in e_rows if row['route'] in {'e_server_fresh', 'e_resident'}]
+            if any(len({json.dumps(row[field], sort_keys=True) for row in server_rows}) != 1
+                   for field in ['e_plan', 'backend_limits']):
+                raise RuntimeError('fresh and retained server plans or limits differ')
+        signature = [{field: row[field] for field in [*identities, 'route', 'outcome', 'accepted_count']}
+                     for row in current if row['iteration'] == 0]
+        if signatures is not None and signature != signatures:
+            raise RuntimeError('fresh processes changed workload identity or acceptance')
+        signatures = signature
+        rows.extend(current)
+        save('rows.json', rows)
+        save('controls.json', controls)
+    measured = [row for row in rows if row['sample'] >= 0]
+    distributions = []
+    for route, state in sorted({(row['route'], row['state']) for row in measured}):
+        selected = [row for row in measured if (row['route'], row['state']) == (route, state)]
+        accepted, total = sum(row['accepted_count'] for row in selected), sum(row['total_ns'] for row in selected)
+        phases = sorted({phase for row in selected for phase in row['phase_ns']})
+        distributions.append(dict(route=route, state=state, attempts=len(selected), accepted=accepted,
+             accepted_fraction=accepted / len(selected), accepted_per_second=accepted * 1e9 / total,
+             candidates=sum(row['candidate_count'] for row in selected),
+             outcomes={outcome: sum(row['outcome'] == outcome for row in selected)
+                       for outcome in sorted({row['outcome'] for row in selected})},
+             total_ns=percentiles([row['total_ns'] for row in selected]),
+             phase_ns={phase: percentiles([row['phase_ns'][phase] for row in selected if phase in row['phase_ns']])
+                       for phase in phases}, phase_invocations={phase: sum(phase in row['phase_ns'] for row in selected)
+                                                               for phase in phases}))
+    save('distributions.json', distributions)
+    save('route-throughput.json', [dict(route=route, attempts=len(selected),
+         accepted=sum(row['accepted_count'] for row in selected),
+         accepted_per_second=sum(row['accepted_count'] for row in selected) * 1e9 / sum(row['total_ns'] for row in selected),
+         total_ns=sum(row['total_ns'] for row in selected),
+         outcomes={outcome: sum(row['outcome'] == outcome for row in selected)
+                   for outcome in sorted({row['outcome'] for row in selected})})
+         for route in sorted(expected) if (selected := [row for row in measured if row['route'] == route])])
+    save('matched-success.json', [dict(sample=row['sample'], iteration=row['iteration'], route=row['route'],
+         direct_accepted=1, compared_accepted=row['accepted_count'], overlap=row['accepted_count'], marginal=0)
+         for row in measured if row['route'] != 'direct'])
+    save('conclusions.json', dict(ranked_measured_routes=sorted(distributions, key=lambda row: row['total_ns']['p50']),
+         throughput='independently accepted proofs / all attempt time, including exhausted attempts; process resources separate',
+         ranking_scope='inclusive API intervals; do not sum overlapping phases or attribute CLI/server ratio purely to residency',
+         recommendation='retain isolated default; private parsed-premise residency requires broader faithful context evaluation', limits=limits))
+    final_revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+    final_diff = subprocess.check_output(['git', '-C', str(source), 'diff', 'HEAD', '--binary', '--no-ext-diff'])
+    if source_revision != final_revision or source_diff != final_diff:
+        raise RuntimeError('E source changed during measurement; evidence invalid')
+    if any(hashlib.sha256(Path(backend['path']).read_bytes()).hexdigest() != backend['sha256']
+           for backend in backends if 'path' in backend):
+        raise RuntimeError('backend executable changed during measurement; evidence invalid')
+    if hashlib.sha256(Path(binary).read_bytes()).hexdigest() != executable_hash:
+        raise RuntimeError('test executable changed during measurement; evidence invalid')
 
 
 def main():
@@ -37,16 +292,26 @@ def main():
     parser.add_argument('--iterations', type=int, default=20)
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--smoke', action='store_true')
+    parser.add_argument('--atp-interfaces', action='store_true', help='opt-in PERF-D10 matched interface measurements')
+    parser.add_argument('--eprover', type=Path)
+    parser.add_argument('--e-server', type=Path)
+    parser.add_argument('--e-source', type=Path)
+    parser.add_argument('--vampire', type=Path)
+    parser.add_argument('--bwrap', type=Path)
+    parser.add_argument('--deadline-seconds', type=float, default=180)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     out = args.output.resolve()
-    if out.is_relative_to(root) or args.iterations < 1 or args.repetitions < 1:
+    if (out.is_relative_to(root) or args.iterations < 1 or args.repetitions < 1
+            or args.deadline_seconds <= 0 or not math.isfinite(args.deadline_seconds)):
         parser.error('new output outside repository and positive iterations/repetitions required')
     out.mkdir(parents=True, exist_ok=False)
     target = (args.target_dir or Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))).resolve()
     env = dict(os.environ, CARGO_BUILD_JOBS='4', CARGO_TARGET_DIR=str(target), LC_ALL='C')
     sanitized = [key for key in env if key.startswith('MIZAR_PERF_') or key == 'MIZAR_FRONTEND_PHASE_TIMINGS']
     requested_vampire = env.get('MIZAR_PERF_A08_VAMPIRE')
+    requested_e = env.get('MIZAR_PERF_D10_E')
+    requested_server = env.get('MIZAR_PERF_D10_E_SERVER')
     for key in sanitized:
         env.pop(key)
     records, rows = [], []
@@ -69,13 +334,32 @@ def main():
                                   sha256=hashlib.sha256(content).hexdigest()))
         return dict(sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(), files=inventory)
 
-    def run(label, command, interval, overrides=None):
-        record = dict(label=label, command=command, interval=interval, environment_overrides=overrides or {},
+    def run(label, command, interval, overrides=None, resource_prefix=()):
+        record = dict(label=label, command=[*resource_prefix, *command], interval=interval, environment_overrides=overrides or {},
                       utc_started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), load_before=os.getloadavg())
         started = time.monotonic()
         with (out / f'{label}.stdout').open('w') as stdout, (out / f'{label}.stderr').open('w') as stderr:
-            result = subprocess.run(['/usr/bin/time', '-v', '-o', str(out / f'{label}.resources'), *command],
-                                    cwd=root, env=dict(env, **(overrides or {})), stdout=stdout, stderr=stderr)
+            timed = [*resource_prefix, '/usr/bin/time', '-v', '-o', str(out / f'{label}.resources'), *command]
+            if args.atp_interfaces:
+                deadline = None if label == 'build' else args.deadline_seconds
+                record['deadline_seconds'] = deadline
+                process = subprocess.Popen(timed, cwd=root, env=dict(env, **(overrides or {})),
+                                           stdout=stdout, stderr=stderr, start_new_session=True)
+                try:
+                    result = subprocess.CompletedProcess(timed, process.wait(timeout=deadline))
+                except BaseException:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    record.update(exit_code=process.returncode, wall_seconds=time.monotonic() - started,
+                                  error='deadline or caller interruption; process group killed and reaped')
+                    records.append(record)
+                    save('commands.json', records)
+                    raise
+            else:
+                result = subprocess.run(timed, cwd=root, env=dict(env, **(overrides or {})), stdout=stdout, stderr=stderr)
         record.update(exit_code=result.returncode, wall_seconds=time.monotonic() - started, load_after=os.getloadavg())
         for line in (out / f'{label}.resources').read_text().splitlines():
             for key, field in [('User time (seconds):', 'user_seconds'), ('System time (seconds):', 'system_seconds'),
@@ -96,6 +380,10 @@ def main():
     (out / 'untracked.txt').write_bytes(git('ls-files', '--others', '--exclude-standard'))
     shutil.copyfile(__file__, out / 'collector.py')
     try:
+        if args.atp_interfaces:
+            collect_interfaces(args, root, out, env, target, initial, diff, requested_e, requested_server,
+                               requested_vampire, save, git, run)
+            return
         common = Path(git('rev-parse', '--git-common-dir').decode().strip())
         if not common.is_absolute():
             common = root / common
