@@ -52,8 +52,7 @@ G9 の機構検討許可（06:34 JST）は残る問いの決定権を委譲し�
 | 抽出用 `RuntimeIr` を共有 | 消去・追跡モデルを共用できるが、[仕様と構築は計画段階](../../mizar-doc/ja/todo.md)。[§20.10](../../../spec/ja/20.algorithm_and_verification.md) の抽出は terminating 限定、MVM は partial も扱う。profile・意味・版の共同管理が必要で、R4 が抽出側の開発に依存する。 |
 | checked Core/CFG から別の版付き Artifact 実行形式を生成 | 抽出から独立し MVM の範囲を扱えるが、命令・値の意味、正準 encoding、消去対応、互換性検証が別途必要。抽出での将来の再利用は自動ではない。 |
 
-**owner 検討用の推奨：** 最初は狭い MVM 専用形式とし、別のソース lowering を作らず checked Core/CFG の事実を使う。
-対応する操作・値・呼出し・消去と VM／形式の互換性を一緒に freeze する。
+**owner 方針（2026-11-30）：方式C。** checked Core/CFGに基づく実行意味論・値表現対応契約を共有し、Backend固有の命令・保存形式は分離する。最初は狭いMVM専用形式でもよく、抽出RuntimeIrの完成や新規共通IR型を要求しない。[EXEC-01](../../task_contracts/ja/EXEC-01.md)・[EXEC-02](../../task_contracts/ja/EXEC-02.md)で既存R3形式freeze前に関連値profileと共有範囲を決定する。具体IR/encodingは未決のまま、R2/R3/R4の依存を保持し、操作・値・呼出し・消去・互換性を同時にfreezeする。
 
 ### R3-Q3 — 対応証拠と loader（未決）
 
