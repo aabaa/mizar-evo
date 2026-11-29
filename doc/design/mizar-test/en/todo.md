@@ -1,5 +1,7 @@
 # mizar-test TODO
 
+- [ ] [EXEC-05](../../task_contracts/en/EXEC-05.md) — Coordinate staged matched Coq/Rocq, Lean and Rust execution comparisons with PERF-A01/A06/E04 and MVM-R8; no new harness, fake timing or release-speed gate.
+
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Consider staged genuine Tracer helpers as R8 fixtures once corresponding producers exist; no execution or coverage credit.
 
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/en/VELOCITY-LARGE-FILE-SPLIT.md).
