@@ -61,6 +61,8 @@ acceptance, artifact serialization, or LSP protocol conversion.
 
 `CompilerDriver::consume_current_source_unary_caller_ensures_e4_witness_file_status(session, snapshots, source, policy, read, expected)` applies the same stored selection and combined pre/post guards around one unchanged BuildSession E4 FILE-status call. Its actual whole tuple/error passes through while current; obsolete refusal overrides lower errors. This grants point-lane association only.
 
+The corresponding `e1_typing`, `e1_single_valuedness`, `e1_inhabitation` and `e2` FILE-status methods apply the same stored selection and combined guards to exactly one matching BuildSession call, retaining its whole tuple/error with stale refusal precedence. These also grant point-lane association only; all five broader closures and owner-gated scope stay deferred, and VC53-E1 remains open.
+
 ## Public Enum Compatibility
 
 All public enums in this module are downstream-facing driver/session boundary

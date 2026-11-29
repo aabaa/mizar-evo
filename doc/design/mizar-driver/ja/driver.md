@@ -60,6 +60,8 @@ artifact serialization、LSP protocol conversion は所有しない。
 
 `CompilerDriver::consume_current_source_unary_caller_ensures_e4_witness_file_status(session, snapshots, source, policy, read, expected)` は同じ保存セッション選択と前後の複合ガードを、変更しない BuildSession E4 FILE-status 呼出一回に適用する。current なら実際のタプル全体・エラーをそのまま返し、obsolete 拒否は下位エラーに優先する。付与するのはその時点の lane 関連付けだけである。
 
+対応する `e1_typing`、`e1_single_valuedness`、`e1_inhabitation`、`e2` FILE-status メソッドも同じ保存セッション選択・複合ガードを対応する BuildSession 呼出一回に適用し、タプル全体・エラーを保持して stale 拒否を優先する。付与するのはその時点の lane 関連付けだけであり、五つの広域的完結と owner-gated scope は引き続き延期し、VC53-E1 は未完了とする。
+
 ## 公開 enum の互換性
 
 この module の public enum はすべて downstream-facing な driver / session boundary
