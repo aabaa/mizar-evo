@@ -1,5 +1,7 @@
 # mizar-doc TODO
 
+- [ ] [EXEC-02](../../task_contracts/ja/EXEC-02.md) / [EXEC-04](../../task_contracts/ja/EXEC-04.md) — Doc16〜22（特にRuntimeIr18・Backend決定21）と共通実行意味論を調整。共通具体IRやnative完成をMVMの必須条件にしない。
+
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
 ## 状態の凡例
