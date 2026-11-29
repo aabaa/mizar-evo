@@ -820,3 +820,7 @@ Check the task off here once tests pass.
 - [Performance roadmap](../../performance_optimization_roadmap.md): PERF-B06. Pending owner-contract freeze and dependency readiness; no completion credit.
 - Declarative inference follow-up: PERF-D08/D09/D11 (consumer; B08 retrieval and Algorithm/reflection ownership unchanged). A08 baseline and D08 review precede candidate implementation.
 - Persistent storage/retrieval follow-up: PERF-B08 (retrieval primitives; coordinate B06).
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — consumer of mandatory residual branch and existing guarded-definition contract; no new lowering track.

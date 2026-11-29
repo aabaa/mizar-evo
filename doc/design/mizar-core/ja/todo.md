@@ -770,3 +770,7 @@ cargo test -p mizar-vc
 - [性能改善ロードマップ](../../performance_optimization_roadmap.md): PERF-B06. 契約レビューと依存条件成立後に着手。
 - 宣言型推論の後続作業: PERF-D08/D09/D11 (consumer; B08 retrieval and Algorithm/reflection ownership unchanged). A08 baseline and D08 review precede candidate implementation.
 - 永続保存・項検索の後続作業: PERF-B08 (retrieval primitives; coordinate B06).
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 必須残余分岐と既存guarded-definition契約を消費。新規lowering系列は設けない。
