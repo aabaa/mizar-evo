@@ -273,6 +273,8 @@ pipeline の boolean または error を返す前に関連/currentness guard 全
 
 `BuildSession::consume_current_source_unary_caller_ensures_e1_single_valuedness_witness_file_status(snapshots, source, policy, read, expected)` は同じ完全な前後 capture guard と保持 byte からの再構築を使い、変更のない [Proof E1 single-valuedness status facade](../../mizar-proof/en/status.md#caller-ensures-e1-single-valuedness-witness-draft) を一度呼ぶ。実際の tuple 全体または error を最終検査まで保持し、stale capture error を優先する。指定 policy の下で呼出し時点の capture association と local E1 single-valuedness publication eligibility を与え、同じ後段 authority の境界を deferred のままとする。
 
+`BuildSession::consume_current_source_unary_caller_ensures_e1_inhabitation_witness_file_status(snapshots, source, policy, read, expected)` は同じ完全な前後 capture guard と保持 byte からの再構築を使い、変更のない [Proof E1 inhabitation status facade](../../mizar-proof/en/status.md#caller-ensures-e1-inhabitation-witness-draft) を一度呼ぶ。実際の tuple 全体または error を最終検査まで保持し、stale capture error を優先する。指定 policy の下で呼出し時点の capture association と local E1 inhabitation publication eligibility を与え、同じ後段 authority の境界を deferred のままとする。
+
 ## Current-Session Publication Boundary
 
 driver が session output を current として公開する前に、必ず次を確認する:
