@@ -92,10 +92,7 @@ It blocks the R3 implementation freeze and R4 format choice.
 | Share extraction `RuntimeIr` | One erasure/traceability model could serve both consumers, but [RuntimeIr specification and construction](../../mizar-doc/en/todo.md) are still planned. [Extraction §20.10](../../../spec/en/20.algorithm_and_verification.md#2010-code-extraction) requires terminating algorithms; MVM also permits partial algorithms. Sharing needs explicit profiles and joint semantics/version ownership, adding an extraction dependency to R4. |
 | Separate versioned Artifact executable derived from checked Core/CFG | Keeps R3/R4 independent of extraction delivery and supports the MVM profile, but requires its own instruction/value semantics, canonical encoding, erasure correspondence and compatibility checks; future extraction reuse is not automatic. |
 
-**Recommendation for owner consideration:** the separate, initially narrow MVM
-format; reuse checked Core/CFG facts rather than inventing another source
-lowering. Freeze supported operations, value/call semantics, erasure and VM/
-format compatibility together.
+**Owner direction (2026-11-30): option C.** Share executable semantics and value/refinement contracts derived from checked Core/CFG, while retaining backend-specific concrete instruction and serialization formats. The initial MVM may use a narrow separate executable; no completed extraction RuntimeIr or new common IR type is required. [EXEC-01](../../task_contracts/en/EXEC-01.md) and [EXEC-02](../../task_contracts/en/EXEC-02.md) resolve the relevant value profile and sharing scope before R3's existing format freeze. The exact IR/encoding choice remains open; preserve R2/R3/R4 dependencies and freeze supported operations, value/call semantics, erasure and compatibility together.
 
 ### R3-Q3 — correspondence and loader evidence (open)
 
