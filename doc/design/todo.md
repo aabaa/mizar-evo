@@ -1404,6 +1404,9 @@ Initial pinned static audit and owner contracts; no second dispatch queue. Prese
 1. [ ] [FOL-OBLIGATION-EXPORT](./task_contracts/en/FOL-OBLIGATION-EXPORT.md) — VC-owned complete production obligation boundary/export. Reuse existing Core/VC/handoff, identify all actual verification paths and unsupported coverage; opt-in export only after reviewed design and authentic producers.
 2. [ ] [KERNEL-LOGICAL-INDEPENDENCE](./task_contracts/en/KERNEL-LOGICAL-INDEPENDENCE.md) — Kernel-owned logical/native-rule assurance separation. Reuse P6 findings and reviewed export boundary design; no new P6/P13 gate or automatic crate split. Implementation conditional on concrete audit findings.
 
+3. [ ] [VC-PREMISE-ADMISSIBILITY](./task_contracts/en/VC-PREMISE-ADMISSIBILITY.md) — VC-owned production premise-admission audit (formal PR #42 B1); reuse existing context/status contracts and P6. Targeted corrections only on concrete findings.
+4. [ ] [DEF-INTRODUCTION-ORDER](./task_contracts/en/DEF-INTRODUCTION-ORDER.md) — Checker-owned declaration-site inhabitation and definition introduction audit (formal PR #42 B2); reuse Checker 40/43/47 and existing Step 5C/VC owners. Review before corresponding generalization; no new global dispatch gate or spec change.
+
 ### Future SMT theory and solver integration (Oirase investigation) [ ]
 
 Owner-approved planning inventory; not an insertion into the active execution queue.

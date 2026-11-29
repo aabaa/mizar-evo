@@ -1,0 +1,20 @@
+# Task DEF-INTRODUCTION-ORDER: Declaration-site inhabitation and introduction ordering audit
+
+Canonical language: English; [Japanese companion](../ja/DEF-INTRODUCTION-ORDER.md).
+Status: planned audit/design before generalized definition/registration support; no reproduced production defect.
+Owner: mizar-checker; coordinate Resolver, Core, VC, Proof, Driver and Cache.
+Authority: [formal PR #42 B2](https://github.com/aabaa/mizar-evo-formal/pull/42#issuecomment-7256558894); [spec §7.8](../../../spec/en/07.modes.md#78-correctness-conditions), [§17.3.4](../../../spec/en/17.clusters_and_registrations.md#1734-inhabitation-evidence-and-existential-registrations).
+Reuse Checker 40/43/47, existing Step 5C mode/cluster slices, VC 33/35/37/40 and their actual successor contracts. Do not reopen completed spec decisions or duplicate implementation.
+
+## Initial static evidence at main 22d63fd
+The spec explicitly rejects retroactive registration repair for modes. [Mode semantic route](../../mizar-checker/en/source_mode_definition.md#step-5c4-mode-semantics) handles known builtin-set inhabitation; attributed/dependent RHSs remain deferred in that route. [Mode request validation](https://github.com/aabaa/mizar-evo/blob/22d63fd0673b9b00e589ef4c363f67ca350277ec/crates/mizar-checker/src/source_mode_definition.rs#L1506-L1518) checks owner, site, expansion and context for a bounded set request. These are not evidence of general attributed-type admission or a demonstrated bug. Reconcile current local/in-flight code and actual producers.
+
+## Scope and acceptance
+- Inventory real declaration, correctness obligation, activation/publication and use paths. Distinguish source declaration site (exact earlier visible environment, normalized full type and parameter guards, required inhabitation/static evidence), own correctness obligation events in the old signature, introduction after justified conditions, and later uses. Enforce declaration-time availability for each value-introducing/assuming position covered by §17.3.4, including attributed functor parameter/return where applicable and mode RHS. Never consult a later final-module snapshot to repair an earlier missing gate.
+- Preserve existing accepted-registration activation and base-shape rules, including exact normalized argument tuples and full attribute keys. Builtin/unattributed exceptions do not justify attributed types. Correctness goals must bind their actual owner/site/signature/context, not interchangeable equal formulas. No self-justifying axiom, later registration, pending/failed correctness or unsupported type may produce accepted declaration facts. Distinguish legitimate conditional reference generation with earlier prerequisite IDs from ordinary production acceptance; no semantic policy change is implied.
+- Trace model-extension and Proof/Artifact/cache dependencies; record declaration-site invalidation even when a later use sees the same type spelling. Coordinate VC-PREMISE-ADMISSIBILITY and the complete export; preserve all introduction side conditions.
+- Regression requirements as genuine routes mature: earlier active exact registration succeeds; later registration before use still fails at declaration; hidden, failed, pending, weaker/wrong-key registration and stale snapshot cannot supply accepted evidence. Cover mode RHS, attributed functor parameter/return as applicable, unchanged builtin-set control and a conditional reference chain with all earlier prerequisite IDs. Do not claim unsupported routes tested or add source syntax. Use existing corpus/owner tests.
+- Deliver current-path inventory, explicit unsupported coverage and reviewed bounded correction/test plan only where needed. If already enforced, retain existing implementation and document regression gaps. No new workspace crate or language-spec change.
+
+## Sequencing
+Audit/design before corresponding generalized producers, implementation under existing owner gates. Preserve VC53-E1, P6/P13, PERF-A01 and current work; no global gate. Use the corrected formal #14 contract once reviewed; do not defer its mathematical correction to production.
