@@ -10,6 +10,8 @@
 
 - [~] [ALGDEF-PARSER-FAIL](../../task_contracts/en/ALGDEF-PARSER-FAIL.md) — bare syntax complete; message/report forms retain the lexical spec_gap and AST-PARSE deferral.
 
+- [ ] [PRED-ARG-PARENS](../../task_contracts/en/PRED-ARG-PARENS.md) — optional predicate argument-list parentheses; specification review before implementation.
+
 ## Step 5 Frontend Gap Closure
 
 1. [x] **Step 5A.4 / G3** — complete; see the
