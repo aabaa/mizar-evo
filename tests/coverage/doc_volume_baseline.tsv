@@ -471,6 +471,7 @@ ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-257C4C
 ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-LEXICAL-ADMISSION-257C4C1.md	29
 ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-MULTI-CAPTURE-257C4C7.md	15
 ceremony_tokens	doc/design/todo.md	2
+contract_fanout	PERF-D07	1
 contract_fanout	248P	6
 contract_fanout	249M	14
 contract_fanout	249PI	8
