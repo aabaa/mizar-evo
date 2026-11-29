@@ -1,0 +1,27 @@
+# Task PERF-D10: Persistent and in-memory ATP interfaces
+Canonical language: English; [Japanese pointer](../ja/PERF-D10.md).
+Status: frozen, full tier; comparison with conditional implementation.
+Owner: [ATP plan](../../mizar-atp/en/00.crate_plan.md); consumers: Proof, VC, Kernel, Test, Driver.
+Dependencies: landed [PERF-A08](PERF-A08.md), [PERF-D08](PERF-D08.md); coordinate PERF-D05 scheduling and [SMT-05](SMT-05.md) sessions without implementing either unit.
+Authority: [roadmap](../../performance_optimization_roadmap.md), [D08 owner proposal](../../mizar-proof/en/policy.md#automatic-and-guided-inference-proposal), [ATP specification §21.4.2](../../../spec/en/21.source_code_annotation_and_atp.md#2142-solver-selection-and-portfolio-execution), [translation §21.7.2](../../../spec/en/21.source_code_annotation_and_atp.md#2172-problem-translation-pipeline-translator), [ATP architecture](../../architecture/en/10.atp_backend_integration.md).
+Gap: `design_gap`; the isolated guarded Vampire route exists, but resident/API transport and reset-safe target-bound candidate production require readiness evaluation. No audit, traceability or semantic coverage change.
+
+## Scope and readiness
+
+First attribute repeated preparation/version probes using A08 inputs and existing runner metadata, separating observable intervals from unavailable startup/search/extraction splits. Review actual E/Vampire interfaces, pinned source/version, licenses, process isolation, reset, cancellation and resource limits. Upstream interface descriptions alone do not establish a genuine accepted-evidence route.
+
+Compare isolated processes, resident worker/IPC and shared-memory/library interfaces where supported; do not assume incremental ATP support. Before adapter implementation, establish one genuine positive fixture that yields an existing target-bound candidate and passes independent Proof/Kernel checking, with a supported reset/lifecycle contract. If no producer exists, or progress needs a language-specification decision, stop and report the missing prerequisite; do not invent an extractor, substitute SMT sessions, or label repeated isolated launches as persistent execution.
+
+For a ready slice, implement the smallest internal adapter, immutable preparation reuse and context deltas supported by that interface. Keep the per-obligation plan fixed, the exact allowed premises, original target/context/encoding and existing [backend](../../mizar-atp/en/backend.md), [extraction](../../mizar-atp/en/evidence.md), [finder](../../mizar-atp/en/instance_finder.md#api-and-boundary), Proof policy and Kernel owners. Preserve conservative closed-set finality, strict solver selection, explicit-only fallback and nonpublication on caller cancellation. Reset, crash, cancellation or context edits require fresh validation before reuse.
+
+Affected artifacts: this contract pair and ATP plan backlinks; conditional ATP backend source/tests and existing A08 private benchmark/collector. No new public seam, candidate representation, inference engine, default route, manifest/syntax, diagnostic/status/acceptance policy, evidence cache, receipt/coverage, corpus expectations, owner-gated scope, AGENTS or protocol changes. Any broader requirement returns to Muse.
+
+## Test matrix and exit
+
+Cap five families, conditional on the shared genuine positive fixture: (1) identical native A08 obligations cold/warm: compare isolated and supported resident/API outcomes with independent acceptance; (2) changed goal, premises, symbols or policy: stale/cross-context state and evidence fail closed; (3) timeout, caller cancellation, crash and reset: no candidate publication, bounded cleanup and clean recovery; (4) unsupported/unknown/exhausted output: existing nonaccepted outcomes, no implicit fallback, unchanged plan/finality; (5) collector: exact matched inputs and source provenance, raw latency distributions, accepted success/throughput including failures, wall/CPU/RSS and available preparation/probe/search/check costs, with unavailable classes explicit. Establish one positive case before implementing the remaining matrix.
+
+Existing tests: A08 `statement_inference_benchmark.rs`, source theorem/algorithm fixtures and `tests/perf_inference.py`; ATP `backend/tests.rs` guarded evidence, binding, timeout/crash/cancellation and executable/version refusal cases. No `.miz` or expectation changes.
+
+Reviews: specification/test intent before freeze; evaluation/test sufficiency, implementation precision/trust, removable volume, source/EN-JA consistency and final quality. Freeze or documentation-only evaluation runs both `lint_policy` suites, including links/fragments. Executable changes run fmt, all-target/all-feature Clippy with warnings denied, both lint suites, ATP backend tests, complete Test proof group, A08 preflight/measurements and genuine Driver publication. Run changed isolation/evidence obligations immediately; unrelated heavy cache/currentness/resolver matrices defer to integration. Full regression only on a named cadence trigger.
+
+Exit: reviewed interface/readiness decision and reproducible matched A08 evaluation; implement and evaluate a ready adapter with isolation/recovery checks, or report the specific missing producer/specification decision and stop without completion credit for the unavailable interface. Preserve the isolated route; enabling residency by default is outside this unit.
