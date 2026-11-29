@@ -1373,6 +1373,10 @@ early because its result qualifies what the active corpus demonstrates.
 3. [x] Checker 281 — [exact-profile retirement](./task_contracts/en/QUALITY-EXACT-PROFILE-RETIREMENT.md);
    completed through Task 284 exit criterion 3.
 
+### Registration specification consistency [ ]
+
+- [ ] [SPEC-REGISTRATION-CONSISTENCY](./task_contracts/en/SPEC-REGISTRATION-CONSISTENCY.md) — documentation-only reconciliation of Chapters 6/17 and Appendix A.17, English/Japanese grammar and examples; existing language semantics and dispatch gates unchanged.
+
 ### Statement review aids (specification amendment) [ ]
 
 The September 2026 amendment to specification chapters 21-23 and Appendix D
