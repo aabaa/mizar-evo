@@ -2,6 +2,8 @@
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
+- [ ] [FOL-OBLIGATION-EXPORT](../../task_contracts/en/FOL-OBLIGATION-EXPORT.md) — complete production obligation boundary/export; design and producer coverage review before implementation.
+
 ## Status Legend
 
 - [ ] not started
