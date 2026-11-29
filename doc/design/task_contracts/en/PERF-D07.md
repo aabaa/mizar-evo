@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/PERF-D07.md).
 Status: owner direction agreed; design and measurement first, implementation not yet frozen.
-Owner: mizar-kernel; coordinate ATP, VC, Proof, Driver, Cache, Artifact and Test.
+Owner: [mizar-kernel](../../mizar-kernel/en/00.crate_plan.md); coordinate ATP, VC, Proof, Driver, Cache, Artifact and Test.
 Authority: owner decision 2026-11-29; [performance roadmap](../../performance_optimization_roadmap.md); [KERNEL-LOGICAL-INDEPENDENCE](./KERNEL-LOGICAL-INDEPENDENCE.md).
 
 ## Target boundary
