@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/SPEC-REGISTRATION-CONSISTENCY.md).
 Status: planned; documentation consistency only.
-Owner: language specification, with parser review if needed.
+Owner: language specification, with [parser](../../mizar-parser/en/00.crate_plan.md) review if needed.
 Motivation: [mizar-evo-formal PR #36](https://github.com/aabaa/mizar-evo-formal/pull/36), finding T3.
 
 ## Confirmed discrepancies at the inspected pin
