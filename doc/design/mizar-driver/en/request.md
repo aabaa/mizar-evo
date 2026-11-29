@@ -282,6 +282,8 @@ The complete guard repeats before returning the pipeline's boolean or error; cur
 
 `BuildSession::consume_current_source_unary_caller_ensures_e1_inhabitation_witness_file_status(snapshots, source, policy, read, expected)` follows the same complete pre/post capture guards and retained reconstruction, invoking the unchanged [Proof E1 inhabitation status facade](../../mizar-proof/en/status.md#caller-ensures-e1-inhabitation-witness-draft) once. It retains the actual whole tuple or error through final validation, with stale capture precedence. It grants point-current capture association and local E1 inhabitation publication eligibility under the supplied policy; the same deferred authority boundaries apply.
 
+`BuildSession::consume_current_source_unary_caller_ensures_e2_witness_file_status(snapshots, source, policy, read, expected)` follows the same complete pre/post capture guards and retained reconstruction, invoking the unchanged [Proof E2 status facade](../../mizar-proof/en/status.md#caller-ensures-e2-witness-draft) once. It retains the actual whole tuple or error through final validation, with stale capture precedence. It grants point-current capture association and local E2 publication eligibility under the supplied policy; the same deferred authority boundaries apply, including all five broader closures and owner-gated scope. VC53-E1 remains open.
+
 ## Current-Session Publication Boundary
 
 Before the driver publishes any session output as current, it must check:
