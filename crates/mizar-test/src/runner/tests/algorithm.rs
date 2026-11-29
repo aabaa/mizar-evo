@@ -88,6 +88,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
             produce_source_unary_caller_ensures_e1_typing_witness_draft as produce,
             produce_source_unary_caller_ensures_e1_single_valuedness_witness_draft as produce_single,
             produce_source_unary_caller_ensures_e1_inhabitation_witness_draft as produce_inhabitation,
+            produce_source_unary_caller_ensures_e2_witness_draft as produce_e2,
             consume_source_unary_caller_ensures_e1_inhabitation_witness_file as consume_inhabitation,
             consume_source_unary_caller_ensures_e1_inhabitation_witness_file_status as consume_inhabitation_status,
             consume_source_unary_caller_ensures_e1_typing_witness_file as consume,
@@ -184,6 +185,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
             let upstream = canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap_err();
             let single_upstream = canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap_err();
             let inhabitation_upstream = canonical_ensures_inhabitation(&source, &typed, symbols, &core, &request).unwrap_err();
+            let e2_upstream = project_ensures_e2(&source, &typed, symbols, &core, &request, &policy).unwrap_err();
             for current_policy in [&policy, &denied] {
                 for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                     assert_eq!(produce(&source, &typed, symbols, &core, &request,
@@ -192,6 +194,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         current_policy, &snapshot, witness_path).unwrap_err(), single_upstream, "single source {index}");
                     assert_eq!(produce_inhabitation(&source, &typed, symbols, &core, &request,
                         current_policy, &snapshot, witness_path).unwrap_err(), inhabitation_upstream);
+                    assert_eq!(produce_e2(&source, &typed, symbols, &core, &request,
+                        current_policy, &snapshot, witness_path).unwrap_err(), e2_upstream);
                     let (_, read, expected) = first_association.as_ref().unwrap();
                     let mut malformed = read.clone();
                     malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
@@ -213,6 +217,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 let upstream = canonical_ensures_typing(&source, prior_typed, symbols, prior_core, prior_request).unwrap_err();
                 let single_upstream = canonical_ensures_single(&source, prior_typed, symbols, prior_core, prior_request).unwrap_err();
                 let inhabitation_upstream = canonical_ensures_inhabitation(&source, prior_typed, symbols, prior_core, prior_request).unwrap_err();
+                let e2_upstream = project_ensures_e2(&source, prior_typed, symbols, prior_core, prior_request, &policy).unwrap_err();
                 for current_policy in [&policy, &denied] {
                     for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                         assert_eq!(produce(&source, prior_typed, symbols, prior_core, prior_request,
@@ -221,6 +226,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                             current_policy, &snapshot, witness_path).unwrap_err(), single_upstream);
                         assert_eq!(produce_inhabitation(&source, prior_typed, symbols, prior_core, prior_request,
                             current_policy, &snapshot, witness_path).unwrap_err(), inhabitation_upstream);
+                        assert_eq!(produce_e2(&source, prior_typed, symbols, prior_core, prior_request,
+                            current_policy, &snapshot, witness_path).unwrap_err(), e2_upstream);
                         let (_, read, expected) = first_association.as_ref().unwrap();
                         let mut malformed = read.clone();
                         malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
@@ -238,6 +245,10 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     }
                 }
             }
+            let e2_original = mizar_proof::status::SourceUnaryCallerE2Association::from_source(
+                &source, &typed, symbols, &core, &request).unwrap().obligation_identity(
+                &source, &typed, symbols, &core, &request).unwrap().unwrap();
+            assert_eq!(e2_original.1, canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap().3);
             let inhabitation_original = mizar_proof::status::SourceUnaryCallerE1InhabitationAssociation::from_source_with_ensures(
                 &source, &typed, symbols, &core, &request).unwrap().obligation_identity_with_ensures(
                 &source, &typed, symbols, &core, &request).unwrap().unwrap();
@@ -255,6 +266,79 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 policy.clone().with_kernel_evidence_formats([KernelEvidenceFormat::BuiltinKernelEvidence]),
                 policy.clone().with_schema_version(policy.schema_version() + 1),
                 policy.clone().with_profile_id("native-e1-typing-draft-variant")] {
+                let (e2, e2_checked, e2_legacy) = {
+                    let legacy = project_ensures_e2(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                    let checked = produce_ensures_e2_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                    let metadata = checked.3.as_ref().unwrap();
+                    let handoff = produce_ensures_e2_handoff(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                    assert_eq!(metadata, &caller_ensures_metadata_oracle(&handoff.4, 1, &checked.0, &current_policy));
+                    assert_eq!(checked.2, handoff.2);
+                    assert_eq!(metadata.evidence_schema_version, SchemaVersion::new(1, 0));
+                    let trusted = produce_ensures_e2_trusted(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
+                    assert_eq!(trusted.1, checked.2);
+                    let target = checked.0.target_vc_fingerprint().sort_bytes();
+                    let candidate_id = CandidateSourceId::new(format!("source-unary-caller-ensures-e2-v1:{}", lower_hex(&target))).unwrap();
+                    let kernel_input = KernelPolicyInput::from_kernel_result(&checked.0, KernelEvidenceOrigin::BuiltinDischarge);
+                    let candidate = ProofEvidenceCandidate::from_trusted_kernel_input(candidate_id.clone(), &kernel_input).unwrap();
+                    let selection = select_winner(&ProofEvidenceSet::new(target, None, current_policy.clone()).with_candidates([candidate]));
+                    let mut merged = merge_artifact_proof_selections([], [VcProofSelection::new(e2_original.1.vc(), selection)]).unwrap();
+                    assert_eq!(merged.len(), 1);
+                    let expected_projection = project_status(ProofStatusProjectionInput::new(
+                        merged.remove(0), current_policy.clone(), e2_original.0.clone())).unwrap();
+                    assert_eq!(legacy, (expected_projection.clone(), e2_original.1.clone()));
+                    let fingerprint = ArtifactHashRef::new(ArtifactHashClass::Interface,
+                        "mizar-proof/source-unary-caller-ensures-e2-original-obligation", SchemaVersion::new(1, 0),
+                        e2_original.0.obligation_fingerprint());
+                    let provenance = ProofWitnessProvenance::new(snapshot.id.fingerprint(),
+                        "mizar-proof/source-unary-caller-ensures-e2-witness-draft/v1", candidate_id,
+                        KernelEvidenceOrigin::BuiltinDischarge, e2_original.0.vc_fingerprint(),
+                        e2_original.1.fingerprint().hash(), snapshot.dependency_artifact_fingerprint(),
+                        current_policy.policy_fingerprint().hash(), metadata.checker_schema_version,
+                        metadata.evidence_schema_version).unwrap().with_accepted_result_hash(metadata.accepted_result_hash.digest);
+                    let schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+                        "mizar-proof/source-unary-caller-ensures-e2-checked-wire", metadata.evidence_schema_version, true).unwrap();
+                    let witness_path = format!("proof-witnesses/caller-{index}/e2.bin");
+                    let expected_draft = ProofWitnessDraft::new(e2_original.0.obligation_id(), e2_original.0.obligation_anchor().clone(),
+                        fingerprint.clone(), &expected_projection, trusted.0.clone(), schema.clone(), checked.2.clone(),
+                        &witness_path, provenance.clone()).unwrap();
+                    let actual = produce_e2(&source, &typed, symbols, &core, &request, &current_policy, &snapshot, &witness_path).unwrap();
+                    assert_eq!(actual, (expected_projection, e2_original.1.clone(), expected_draft));
+                    assert_eq!(actual.2.payload_bytes(), checked.2);
+                    assert_eq!(actual.2.kernel_acceptance(), metadata);
+                    assert_eq!(actual.2.provenance(), &provenance);
+                    assert_eq!(actual.2.payload_schema(), &schema);
+                    assert_eq!(actual.2.obligation_fingerprint(), &fingerprint);
+                    assert_eq!(actual.2.witness_path(), witness_path);
+                    assert_eq!((actual.2.obligation_id(), actual.2.obligation_anchor()),
+                        (e2_original.0.obligation_id(), e2_original.0.obligation_anchor()));
+                    assert_eq!(actual.2.selected_class(), mizar_proof::selection::ProofWinnerClass::DischargedBuiltin);
+                    assert_eq!(actual.2.selected_evidence_hash(), metadata.accepted_result_hash.digest);
+                    assert_eq!(actual.2.payload_hash_value(), CanonicalJson::object([
+                        ("hash_domain", CanonicalJson::string("mizar-proof/witness-payload/v1")),
+                        ("obligation_fingerprint", CanonicalJson::string(fingerprint.to_artifact_hash_string())),
+                        ("payload_bytes_hex", CanonicalJson::string(lower_hex(&checked.2))),
+                        ("payload_schema_family", CanonicalJson::string(schema.family())),
+                        ("payload_schema_version", CanonicalJson::string(schema.version().to_string())),
+                        ("selected_evidence_hash", CanonicalJson::string(lower_hex(metadata.accepted_result_hash.digest.as_bytes()))),
+                        ("verifier_policy_fingerprint", CanonicalJson::string(lower_hex(current_policy.policy_fingerprint().hash().as_bytes()))),
+                    ]).unwrap());
+                    assert_eq!(actual.1.status(), &mizar_vc::vc_ir::VcStatus::Open);
+                    assert_eq!(actual.1.completeness(), mizar_vc::dependency_slice::DependencySliceCompleteness::IncompleteUncacheable);
+                    assert!(actual.1.requires_cache_miss());
+                    assert!(!actual.0.reuse_metadata().cache_reuse_predicate_complete());
+                    assert_eq!(actual.0.artifact_publication().gap(), Some(mizar_proof::status::ArtifactPublicationGap::DischargedBuiltinWitnessUnsupported));
+                    assert_eq!(actual.0.accepted_witness_obligation_id(), None);
+                    assert_eq!(actual.0.trusted_used_axioms(), None);
+                    assert_eq!(actual.2.provenance().trusted_used_axioms_ref(), None);
+                    assert_eq!(actual.2.provenance().advisory_backend_ref(), None);
+                    assert!(!root.join(&witness_path).exists());
+                    assert!(mizar_proof::witness_store::stage(actual.2.clone()).unwrap().artifact_reference_candidate().is_none());
+                    assert_eq!(produce_e2(&source, &typed, symbols, &core, &request, &current_policy, &snapshot, &witness_path).unwrap(), actual);
+                    assert_eq!(produce_ensures_e2_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), checked);
+                    assert_eq!(project_ensures_e2(&source, &typed, symbols, &core, &request, &current_policy).unwrap(), legacy);
+                    (actual, checked, legacy)
+                };
+                let e2_prior = (e2.clone(), e2_checked.clone(), e2_legacy.clone());
                 let (inhabitation, inhabitation_checked, inhabitation_legacy, inhabitation_read, inhabitation_ref, inhabitation_publication) = {
                     let legacy = project_ensures_inhabitation(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
                     let checked = produce_ensures_inhabitation_metadata(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
@@ -2087,6 +2171,26 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         assert_ne!(other.id, snapshot.id);
                         assert_eq!(other.source_versions, snapshot.source_versions);
                         let supplied = other.clone();
+                        let changed_e2 = produce_e2(&source, &typed, symbols, &core, &request,
+                            &current_policy, &other, e2.2.witness_path()).unwrap();
+                        assert_eq!((&changed_e2.0, &changed_e2.1, changed_e2.2.payload_bytes(),
+                            changed_e2.2.kernel_acceptance(), changed_e2.2.payload_hash_value()),
+                            (&e2.0, &e2.1, e2.2.payload_bytes(), e2.2.kernel_acceptance(), e2.2.payload_hash_value()));
+                        let e2_metadata = e2_checked.3.as_ref().unwrap();
+                        let expected_provenance = ProofWitnessProvenance::new(other.id.fingerprint(),
+                            "mizar-proof/source-unary-caller-ensures-e2-witness-draft/v1",
+                            CandidateSourceId::new(format!("source-unary-caller-ensures-e2-v1:{}",
+                                lower_hex(&e2_checked.0.target_vc_fingerprint().sort_bytes()))).unwrap(),
+                            KernelEvidenceOrigin::BuiltinDischarge, e2_original.0.vc_fingerprint(),
+                            e2_original.1.fingerprint().hash(), other.dependency_artifact_fingerprint(),
+                            current_policy.policy_fingerprint().hash(), e2_metadata.checker_schema_version,
+                            e2_metadata.evidence_schema_version).unwrap()
+                            .with_accepted_result_hash(e2_metadata.accepted_result_hash.digest);
+                        assert_eq!(changed_e2.2.provenance(), &expected_provenance);
+                        assert_ne!(changed_e2.2.provenance(), e2.2.provenance());
+                        assert!(changed_e2.1.requires_cache_miss());
+                        assert!(!changed_e2.0.reuse_metadata().cache_reuse_predicate_complete());
+                        assert_eq!(changed_e2.0.artifact_publication(), e2.0.artifact_publication());
                         let changed_inhabitation = produce_inhabitation(&source, &typed, symbols, &core, &request,
                             &current_policy, &other, inhabitation.2.witness_path()).unwrap();
                         assert_eq!((&changed_inhabitation.0, &changed_inhabitation.1, changed_inhabitation.2.payload_bytes(),
@@ -2198,6 +2302,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         variant_registry.release_lease(other.id, other_lease.lease_id).unwrap();
                     }
                 }
+                assert_eq!((e2, e2_checked, e2_legacy), e2_prior);
                 assert_eq!((inhabitation, inhabitation_checked, inhabitation_legacy), inhabitation_prior);
                 assert_eq!((single, single_checked, single_legacy), single_prior);
                 assert_eq!((actual, checked, legacy), prior);
@@ -2217,6 +2322,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 let upstream = produce_ensures_typing_metadata(&source, &typed, symbols, &core, &request, &rejected).unwrap_err();
                 let single_upstream = produce_ensures_single_metadata(&source, &typed, symbols, &core, &request, &rejected).unwrap_err();
                 let inhabitation_upstream = produce_ensures_inhabitation_metadata(&source, &typed, symbols, &core, &request, &rejected).unwrap_err();
+                let e2_upstream = produce_ensures_e2_metadata(&source, &typed, symbols, &core, &request, &rejected).unwrap_err();
                 for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                     assert_eq!(produce(&source, &typed, symbols, &core, &request,
                         &rejected, &snapshot, witness_path).unwrap_err(), upstream);
@@ -2224,6 +2330,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                         &rejected, &snapshot, witness_path).unwrap_err(), single_upstream);
                     assert_eq!(produce_inhabitation(&source, &typed, symbols, &core, &request,
                         &rejected, &snapshot, witness_path).unwrap_err(), inhabitation_upstream);
+                    assert_eq!(produce_e2(&source, &typed, symbols, &core, &request,
+                        &rejected, &snapshot, witness_path).unwrap_err(), e2_upstream);
                     let (_, read, expected) = first_association.as_ref().unwrap();
                     let mut malformed = read.clone();
                     malformed.path = PublishedArtifactPath::new(witness_path).unwrap();
@@ -2244,6 +2352,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
             assert_eq!(produce_single(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
                 ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
             assert_eq!(produce_inhabitation(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
+                ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
+            assert_eq!(produce_e2(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
                 ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
             assert_eq!(produce(&source, &typed, symbols, &core, &request, &policy, &snapshot, "invalid").unwrap_err(),
                 ProofWitnessStoreError::InvalidWitnessPath { reason: "path must start with proof-witnesses/".into() }.to_string());
@@ -2296,6 +2406,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let upstream = canonical_ensures_typing(&source, current_typed, current_symbols, current_core, current_request).unwrap_err();
                     let single_upstream = canonical_ensures_single(&source, current_typed, current_symbols, current_core, current_request).unwrap_err();
                     let inhabitation_upstream = canonical_ensures_inhabitation(&source, current_typed, current_symbols, current_core, current_request).unwrap_err();
+                    let e2_upstream = project_ensures_e2(&source, current_typed, current_symbols, current_core, current_request, &policy).unwrap_err();
                     for current_policy in [&policy, &denied] {
                         for witness_path in ["proof-witnesses/caller/checked.bin", "invalid"] {
                             assert_eq!(produce(&source, current_typed, current_symbols, current_core, current_request,
@@ -2304,6 +2415,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                                 current_policy, &snapshot, witness_path).unwrap_err(), single_upstream);
                             assert_eq!(produce_inhabitation(&source, current_typed, current_symbols, current_core, current_request,
                                 current_policy, &snapshot, witness_path).unwrap_err(), inhabitation_upstream);
+                            assert_eq!(produce_e2(&source, current_typed, current_symbols, current_core, current_request,
+                                current_policy, &snapshot, witness_path).unwrap_err(), e2_upstream);
                             let (_, read, expected) = first_association.as_ref().unwrap();
                             let mut malformed = read.clone();
                             malformed.path = PublishedArtifactPath::new(witness_path).unwrap();

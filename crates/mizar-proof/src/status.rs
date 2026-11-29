@@ -3559,6 +3559,126 @@ pub fn produce_source_unary_caller_ensures_e1_typing_checked_wire(
     Ok((result, decision, bytes))
 }
 
+/// Produces an unpublished caller ensures E2 draft with its original projection/slice.
+/// Snapshot provenance is metadata and grants no currentness or later authority.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Existing E2 inputs plus snapshot and path"
+)]
+pub fn produce_source_unary_caller_ensures_e2_witness_draft(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    snapshot: &mizar_session::BuildSnapshot,
+    witness_path: &str,
+) -> Result<
+    (
+        ProofStatusProjection,
+        mizar_vc::dependency_slice::DependencySlice,
+        crate::witness_store::ProofWitnessDraft,
+    ),
+    String,
+> {
+    use mizar_artifact::registration_summary::{ArtifactHashClass, ArtifactHashRef};
+
+    use crate::{
+        selection::{
+            ProofEvidenceCandidate, ProofEvidenceSet, VcProofSelection,
+            merge_artifact_proof_selections, select_winner,
+        },
+        witness_store::{
+            ProofWitnessDraft, ProofWitnessPayloadSchema, ProofWitnessProvenance,
+            TrustedKernelWitnessMetadata,
+        },
+    };
+
+    let invalid = || "algorithm.proof.invalid_caller_ensures_e2_witness_draft".to_owned();
+    let association =
+        SourceUnaryCallerE2Association::from_source(source, typed, symbols, core, request)?;
+    let (identity, slice) = association
+        .obligation_identity(source, typed, symbols, core, request)?
+        .ok_or_else(invalid)?;
+    let origin = KernelEvidenceOrigin::BuiltinDischarge;
+    let (result, decision, wire, metadata) = produce_source_unary_caller_ensures_e2_metadata(
+        source, typed, symbols, core, request, policy,
+    )?;
+    let metadata = match (decision.class, metadata) {
+        (crate::policy::CandidatePolicyClass::DischargedBuiltin, Some(metadata)) => metadata,
+        _ => return Err(invalid()),
+    };
+    let target = result.target_vc_fingerprint().sort_bytes();
+    let id = CandidateSourceId::new(format!(
+        "source-unary-caller-ensures-e2-v1:{}",
+        source_discharge_hex(&target)
+    ))
+    .map_err(|_| invalid())?;
+    let candidate = ProofEvidenceCandidate::from_trusted_kernel_input(
+        id,
+        &KernelPolicyInput::from_kernel_result(&result, origin),
+    )
+    .ok_or_else(invalid)?;
+    let selection = select_winner(
+        &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+    );
+    let merged =
+        merge_artifact_proof_selections([], [VcProofSelection::new(slice.vc(), selection)])
+            .map_err(|error| error.to_string())?;
+    let [selection] = <[_; 1]>::try_from(merged).map_err(|_| invalid())?;
+    let projection = project_status(ProofStatusProjectionInput::new(
+        selection,
+        policy.clone(),
+        identity,
+    ))
+    .map_err(|error| error.to_string())?;
+    let reuse = projection.reuse_metadata();
+    let provenance = ProofWitnessProvenance::new(
+        snapshot.id.fingerprint(),
+        "mizar-proof/source-unary-caller-ensures-e2-witness-draft/v1",
+        reuse.selected_candidate_id().cloned().ok_or_else(invalid)?,
+        origin,
+        reuse.vc_fingerprint(),
+        reuse.dependency_slice_fingerprint(),
+        snapshot.dependency_artifact_fingerprint(),
+        policy.policy_fingerprint().hash(),
+        metadata.checker_schema_version,
+        metadata.evidence_schema_version,
+    )
+    .map_err(|error| error.to_string())?
+    .with_accepted_result_hash(metadata.accepted_result_hash.digest);
+    let payload_schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+        "mizar-proof/source-unary-caller-ensures-e2-checked-wire",
+        metadata.evidence_schema_version,
+        true,
+    )
+    .map_err(|error| error.to_string())?;
+    let trusted = TrustedKernelWitnessMetadata::from_kernel_policy_input(
+        &KernelPolicyInput::from_kernel_result(&result, origin),
+        metadata,
+    )
+    .map_err(|error| error.to_string())?;
+    let draft = ProofWitnessDraft::new(
+        projection.obligation_id(),
+        reuse.obligation_anchor().clone(),
+        ArtifactHashRef::new(
+            ArtifactHashClass::Interface,
+            "mizar-proof/source-unary-caller-ensures-e2-original-obligation",
+            SchemaVersion::new(1, 0),
+            reuse.obligation_fingerprint(),
+        ),
+        &projection,
+        trusted,
+        payload_schema,
+        wire,
+        witness_path,
+        provenance,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok((projection, slice, draft))
+}
+
 /// Produces an unpublished caller ensures E1 inhabitation draft with its original projection/slice.
 /// Snapshot provenance is metadata and grants no currentness or later authority.
 #[expect(
