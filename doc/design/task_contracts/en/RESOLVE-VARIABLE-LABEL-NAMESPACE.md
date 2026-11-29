@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/RESOLVE-VARIABLE-LABEL-NAMESPACE.md).
 Status: planned. Owner decision 2026-11-29: same spelling for a variable and a proposition label is legal.
-Owner: resolver, coordinating lexer/parser/checker/test owners only where affected.
+Owner: [resolver](../../mizar-resolve/en/00.crate_plan.md); coordinate lexer/parser/checker/test owners only where affected.
 Motivation: [mizar-evo-formal PR #34](https://github.com/aabaa/mizar-evo-formal/pull/34), E1.
 
 ## Scope
