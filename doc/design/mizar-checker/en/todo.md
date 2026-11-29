@@ -1,5 +1,7 @@
 # mizar-checker TODO
 
+- [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) — Consumer: coordinate exact type, operation and computability correspondence; no new implicit runtime primitives.
+
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Review finite predicate/functor typing, actual computability and correspondence requirements; no implied executable semantics from mathematical definitions.
 
 - [ ] [DEF-INTRODUCTION-ORDER](../../task_contracts/en/DEF-INTRODUCTION-ORDER.md) — Declaration-site inhabitation and introduction ordering audit; reuse Checker 40/43/47 and existing Step 5C owners before corresponding generalization.
