@@ -2,6 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/EXEC-02.md).
 Status: planned, design/measurement planning only.
+Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-core](../../mizar-core/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P0 design; relevant EXEC-01 decisions and R2/Core/CFG contracts; coordinate Artifact R3-Q1 and Doc 18/21 before their corresponding format/design freezes.
 Authority: [Chapter 20 §§20.9–20.10](../../../spec/en/20.algorithm_and_verification.md), [MVM R3](MVM-R3-ARTIFACT-LOADER-DESIGN.md), [MVM R4](MVM-R4-EXECUTOR-DESIGN.md), [performance roadmap](../../performance_optimization_roadmap.md).

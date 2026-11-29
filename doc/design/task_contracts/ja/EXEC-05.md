@@ -1,6 +1,6 @@
 # Task EXEC-05: 実行性能ベンチマーク
 
-正本は[英語契約](../en/EXEC-05.md)。未着手の設計・計測計画。設計調整担当：[mizar-test](../../mizar-test/ja/00.crate_plan.md)。既存実装所有者は変更しない。
+canonical English: [EXEC-05](../en/EXEC-05.md). Owner: [mizar-test](../../mizar-test/ja/00.crate_plan.md)。未着手の設計・計測計画。設計調整担当：[mizar-test](../../mizar-test/ja/00.crate_plan.md)。既存実装所有者は変更しない。
 着手条件：P0計画。PERF-A01/A06・MVM-R8を利用。設計先行、実測は真正な対応経路でのみ。
 
 長期目標は同等のアルゴリズム・データ構造でLean4 nativeと競争可能、選定kernelでRust級。基本MVMはCoq/Rocq vm_compute、最適化MVMはLean内部実行、nativeはLean native（初期2倍以内、合意workloadで同等以下を最終目標）と段階比較する。Coq native_compute/Extractionは別比較。目標であり予測・達成保証・release gateではない。整数精度、有限Sequence/Set/Map、グラフ/閉包、AST/FOL、Tracer・証跡Checkerの同等workload・正解を揃える。検証、compile/link/load、cold/warm実行、証明時受理/replay、全体時間とRSS/割当て等を分離測定し、環境・版・flags・cache・反復を記録する。PERF-A06/E04・R8を再利用し、未実装経路の成功時間やcoverageを捏造しない。

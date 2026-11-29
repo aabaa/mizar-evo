@@ -2,6 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/EXEC-05.md).
 Status: planned, design/measurement planning only.
+Owner: [mizar-test](../../mizar-test/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-test](../../mizar-test/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P0 planning; reuse PERF-A01/A06 measurement method and MVM-R8. Design now; measurements only on real supported routes.
 Authority: [Chapter 20 §§20.9–20.10](../../../spec/en/20.algorithm_and_verification.md), [MVM R3](MVM-R3-ARTIFACT-LOADER-DESIGN.md), [MVM R4](MVM-R4-EXECUTOR-DESIGN.md), [performance roadmap](../../performance_optimization_roadmap.md).
