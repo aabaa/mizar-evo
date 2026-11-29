@@ -149,6 +149,8 @@ steps 4-8 are the implementation waves re-paced around them.
 
 Performance planning inventory (owner direction 2026-11-24): the [performance roadmap](./performance_optimization_roadmap.md) records 28 packages and 79 audit findings, not a second dispatch queue. This top-level TODO Sequential Execution Plan remains the ordering authority. [PERF-A01](./task_contracts/en/PERF-A01.md) and all later PERF implementation work dispatch only after the VC53-E1 chain completes. A01 measures the post-chain sealed revision; its measurement ranking selects the next package. [PERF-A02](./task_contracts/en/PERF-A02.md) remains a draft candidate, not a fixed successor. Only reviewed, dependency-ready owner contracts may dispatch; owner-gated scope remains excluded.
 
+[PERF-D07](./task_contracts/en/PERF-D07.md): owner-approved target of untrusted SAT search and checked UNSAT certificates; early design coordinated with KERNEL-LOGICAL-INDEPENDENCE, implementation and migration remain gated by existing sequencing and reviewed readiness.
+
 ### Development-process improvement priority
 
 Owner standing rule 2026-11-21: development-process improvement tasks take
