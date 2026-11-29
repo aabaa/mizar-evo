@@ -7,7 +7,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
             CanonicalJson, PublishedArtifactPath, PublishedArtifactReadOptions, SchemaVersion,
-            artifact_hash_domain, canonical_json_bytes, read_published_artifact,
+            artifact_hash_domain, canonical_binary_bytes, read_published_artifact,
             write_published_artifact,
         },
     };
@@ -276,7 +276,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                 assert_eq!(written.artifact_hash, hash.digest);
                 assert_eq!(
                     fs::read(transport_root.join(&witness_path)).unwrap(),
-                    canonical_json_bytes(&file)
+                    canonical_binary_bytes(&file).unwrap()
                 );
                 let read = read_published_artifact(
                     &transport_root,
@@ -374,7 +374,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                         module_summary::ModuleSummaryIdentity,
                         registration_summary::{ArtifactHashClass, ArtifactHashRef},
                         store::{
-                            artifact_hash_domain, canonical_json_bytes, write_published_artifact,
+                            artifact_hash_domain, canonical_binary_bytes, write_published_artifact,
                         },
                         verified_artifact::{
                             BuildProvenance, ObligationMetadata, ObligationStatus,
@@ -489,7 +489,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                     .unwrap();
                     assert_eq!(
                         fs::read(transport_root.join(main_path)).unwrap(),
-                        canonical_json_bytes(&main_json)
+                        canonical_binary_bytes(&main_json).unwrap()
                     );
                     let main_read = read_published_artifact(
                         &transport_root,

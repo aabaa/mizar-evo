@@ -127,13 +127,17 @@ fn native_theorem_summary_publication_seals_whole_genuine_summary_and_bytes() {
                 }
                 content.update(source_key(version).as_bytes());
                 let expected_content = Hash::from_bytes(*content.finalize().as_bytes());
+                let storage_bytes = mizar_artifact::store::canonical_binary_bytes(
+                    &mizar_artifact::store::parse_canonical_json_bytes(&bytes, "summary").unwrap(),
+                )
+                .unwrap();
                 let mut blob = blake3::Hasher::new();
                 let domain = b"mizar-ir/content-blob/v1";
                 blob.update(&(domain.len() as u64).to_le_bytes());
                 blob.update(domain);
                 blob.update(&1_u32.to_le_bytes());
-                blob.update(&(bytes.len() as u64).to_le_bytes());
-                blob.update(&bytes);
+                blob.update(&(storage_bytes.len() as u64).to_le_bytes());
+                blob.update(&storage_bytes);
                 let expected_blob = Hash::from_bytes(*blob.finalize().as_bytes());
                 owner.allow_work_unit(AllowedWorkUnit::new(
                     IrPipelinePhase::new("SignatureCollection"),
@@ -183,7 +187,7 @@ fn native_theorem_summary_publication_seals_whole_genuine_summary_and_bytes() {
                     StoragePlacement::Resident => assert_eq!(threshold, usize::MAX),
                     StoragePlacement::Blob { blob, len } => {
                         assert_eq!(threshold, 0);
-                        assert_eq!(*len, bytes.len());
+                        assert_eq!(*len, storage_bytes.len());
                         assert_eq!(blob.hash(), expected_blob);
                     }
                     _ => panic!("unexpected storage placement"),
@@ -275,7 +279,7 @@ fn native_theorem_summary_publication_seals_whole_genuine_summary_and_bytes() {
                     StoragePlacement::Resident => assert_eq!(threshold, 0),
                     StoragePlacement::Blob { blob, len } => {
                         assert_eq!(threshold, usize::MAX);
-                        assert_eq!(*len, bytes.len());
+                        assert_eq!(*len, storage_bytes.len());
                         assert_eq!(blob.hash(), expected_blob);
                     }
                     _ => panic!("unexpected replay placement"),

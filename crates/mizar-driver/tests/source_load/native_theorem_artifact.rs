@@ -842,7 +842,7 @@ fn native_theorem_artifact_main_matches_real_draft() {
     use mizar_artifact::{
         store::{
             FieldPath, PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
-            canonical_json_bytes, read_published_artifact, write_published_artifact,
+            canonical_binary_bytes, read_published_artifact, write_published_artifact,
         },
         verified_artifact::{
             VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifactReadOptions,
@@ -1025,7 +1025,7 @@ fn native_theorem_artifact_main_matches_real_draft() {
                     actual.artifact.implementation_hash
                 );
                 let bytes = fs::read(root.join(main_path.as_str())).unwrap();
-                assert_eq!(bytes, canonical_json_bytes(&value));
+                assert_eq!(bytes, canonical_binary_bytes(&value).unwrap());
                 assert_eq!(
                     bytes,
                     fs::read(expected_root.join(main_path.as_str())).unwrap()
@@ -1070,7 +1070,7 @@ fn native_theorem_artifact_main_matches_real_draft() {
                             .unwrap(),
                     )
                     .unwrap();
-                assert_eq!(witness, canonical_json_bytes(&physical_file));
+                assert_eq!(witness, canonical_binary_bytes(&physical_file).unwrap());
                 let witness_domain = artifact_hash_domain(
                     reference.witness_artifact_hash.schema_family.clone(),
                     reference.witness_artifact_hash.schema_version,
@@ -1960,7 +1960,7 @@ fn native_theorem_artifact_written_types_preserve_raw_roots_and_main() {
     use mizar_artifact::{
         store::{
             PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
-            canonical_json_bytes, read_published_artifact,
+            canonical_binary_bytes, read_published_artifact,
         },
         verified_artifact::{
             VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifactReadOptions,
@@ -2096,7 +2096,7 @@ fn native_theorem_artifact_written_types_preserve_raw_roots_and_main() {
                 assert_eq!(written.artifact_hash, domain.hash(&value, &excluded));
                 assert_eq!(
                     fs::read(root.join(path.as_str())).unwrap(),
-                    canonical_json_bytes(&value)
+                    canonical_binary_bytes(&value).unwrap()
                 );
                 let read = read_published_artifact(
                     &root,
@@ -2188,7 +2188,7 @@ fn native_theorem_artifact_written_types_preserve_raw_roots_and_main() {
                     .unwrap();
                 assert_eq!(
                     fs::read(root.join(witness_path)).unwrap(),
-                    canonical_json_bytes(&physical)
+                    canonical_binary_bytes(&physical).unwrap()
                 );
                 assert_eq!(
                     fs::read(root.join(witness_path)).unwrap(),
@@ -2809,7 +2809,7 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
     use mizar_artifact::{
         store::{
             PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
-            canonical_json_bytes, read_published_artifact,
+            canonical_binary_bytes, read_published_artifact,
         },
         verified_artifact::{
             VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifactReadOptions,
@@ -2941,7 +2941,7 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
                 assert_eq!(written.artifact_hash, domain.hash(&json, &exclusions));
                 assert_eq!(
                     fs::read(root.join(main_path.as_str())).unwrap(),
-                    canonical_json_bytes(&json)
+                    canonical_binary_bytes(&json).unwrap()
                 );
                 let read = read_published_artifact(
                     &root,
@@ -3041,7 +3041,7 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
                     )
                     .unwrap();
                 let witness_bytes = fs::read(root.join(witness_path)).unwrap();
-                assert_eq!(witness_bytes, canonical_json_bytes(&file));
+                assert_eq!(witness_bytes, canonical_binary_bytes(&file).unwrap());
                 assert_eq!(
                     witness_bytes,
                     fs::read(fixture.root.join("oracle-artifact").join(witness_path)).unwrap()
@@ -3093,7 +3093,7 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
                 );
                 assert_eq!(
                     fs::read(root.join(main_path.as_str())).unwrap(),
-                    canonical_json_bytes(&json)
+                    canonical_binary_bytes(&json).unwrap()
                 );
                 assert_eq!(fs::read(root.join(witness_path)).unwrap(), witness_bytes);
                 for reference in refs {
@@ -3457,7 +3457,7 @@ fn native_theorem_artifact_manifest_matches_real_transaction() {
         module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
-            PublishedArtifactReadOptions, artifact_hash_domain, canonical_json_bytes,
+            PublishedArtifactReadOptions, artifact_hash_domain, canonical_binary_bytes,
             read_published_artifact,
         },
         verified_artifact::{
@@ -3627,7 +3627,7 @@ fn native_theorem_artifact_manifest_matches_real_transaction() {
                 );
                 let main_bytes = fs::read(root.join(main_write.path.as_str())).unwrap();
                 let value = verified_artifact_json(&draft.artifact).unwrap();
-                assert_eq!(main_bytes, canonical_json_bytes(&value));
+                assert_eq!(main_bytes, canonical_binary_bytes(&value).unwrap());
                 let main_domain = artifact_hash_domain(
                     VERIFIED_ARTIFACT_SCHEMA_FAMILY,
                     draft.artifact.schema_version,
@@ -3817,7 +3817,11 @@ fn native_theorem_artifact_manifest_matches_real_transaction() {
                 assert_eq!(commit.manifest(), &expected_manifest);
                 let manifest_json = artifact_manifest_json(&expected_manifest).unwrap();
                 let manifest_bytes = write_artifact_manifest(&expected_manifest).unwrap();
-                assert_eq!(manifest_bytes, canonical_json_bytes(&manifest_json));
+                assert_eq!(
+                    manifest_bytes,
+                    mizar_artifact::store::canonical_json_bytes(&manifest_json)
+                );
+                let manifest_bytes = canonical_binary_bytes(&manifest_json).unwrap();
                 assert_eq!(commit.write().path, artifact_manifest_path());
                 assert_eq!(
                     commit.write().artifact_hash,
@@ -3901,7 +3905,7 @@ fn native_theorem_artifact_manifest_matches_real_transaction() {
                 );
                 assert_eq!(
                     fs::read(actual_root.join(artifact_manifest_path().as_str())).unwrap(),
-                    canonical_json_bytes(&actual_json)
+                    canonical_binary_bytes(&actual_json).unwrap()
                 );
                 let actual_read = read_manifest_file(
                     &actual_root,

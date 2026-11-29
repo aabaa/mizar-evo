@@ -2940,10 +2940,11 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
         assert!(!wire.is_empty());
         assert_eq!(
             fs::read(root.join("main.mizir.json")).unwrap(),
-            mizar_artifact::store::canonical_json_bytes(
+            mizar_artifact::store::canonical_binary_bytes(
                 &mizar_artifact::verified_artifact::builtin_verified_artifact_json(&artifact)
                     .unwrap()
             )
+            .unwrap()
         );
         let clean_parent = "reflexivity-artifacts/clean-worker4";
         fs::create_dir_all(fixture.root.join("alpha").join(clean_parent)).unwrap();
@@ -3848,10 +3849,11 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
             let main_bytes = fs::read(root.join("main.mizir.json")).unwrap();
             assert_eq!(
                 main_bytes,
-                mizar_artifact::store::canonical_json_bytes(
+                mizar_artifact::store::canonical_binary_bytes(
                     &mizar_artifact::verified_artifact::builtin_verified_artifact_json(&artifact)
                         .unwrap()
                 )
+                .unwrap()
             );
             let witness = &artifact.proof_witnesses[0];
             let domain = mizar_artifact::store::artifact_hash_domain(

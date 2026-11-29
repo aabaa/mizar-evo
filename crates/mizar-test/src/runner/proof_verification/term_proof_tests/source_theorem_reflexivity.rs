@@ -2717,7 +2717,7 @@ fn source_theorem_reflexivity_trusted_witness_metadata_with_wire_preserves_error
 fn source_theorem_reflexivity_witness_draft_matches_captured_inputs() {
     use mizar_artifact::store::{
         CanonicalJson, HashClass, PublishedArtifactPath, PublishedArtifactReadOptions,
-        artifact_hash_domain, canonical_json_bytes, read_published_artifact,
+        artifact_hash_domain, canonical_binary_bytes, read_published_artifact,
         write_published_artifact,
     };
     use mizar_artifact::{
@@ -3038,7 +3038,7 @@ fn source_theorem_reflexivity_witness_draft_matches_captured_inputs() {
                 assert!(staged.artifact_reference_candidate().is_none());
                 let transport_root = root.join("unpublished-witness-hash-values");
                 let transport_path = PublishedArtifactPath::new(actual.2.witness_path()).unwrap();
-                let expected_bytes = canonical_json_bytes(&expected_value);
+                let expected_bytes = canonical_binary_bytes(&expected_value).unwrap();
                 for _ in 0..2 {
                     assert_eq!(actual.2.payload_hash_value(), expected_value);
                     let written = write_published_artifact(

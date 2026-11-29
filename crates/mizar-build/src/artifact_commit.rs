@@ -288,10 +288,8 @@ mod tests {
             vec!["articles/a", "articles/b"]
         );
         assert_eq!(
-            fs::read_to_string(root_a.path().join(ARTIFACT_MANIFEST_PATH))
-                .expect("first manifest text"),
-            fs::read_to_string(root_b.path().join(ARTIFACT_MANIFEST_PATH))
-                .expect("second manifest text")
+            fs::read(root_a.path().join(ARTIFACT_MANIFEST_PATH)).expect("first manifest text"),
+            fs::read(root_b.path().join(ARTIFACT_MANIFEST_PATH)).expect("second manifest text")
         );
     }
 

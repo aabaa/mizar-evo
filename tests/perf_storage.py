@@ -128,17 +128,22 @@ def dag_decode(raw):
 
 def fixture(descriptor):
     records, seen, genuine_bytes = {}, set(), 0
-    for ordinal, publication in enumerate(json.loads(descriptor.read_bytes())['publications']):
+    metadata = json.loads(descriptor.read_bytes())
+    # Driver exports production-decoded records after its validating readback.
+    # These opt-in projections are a trusted synthetic oracle, never publication authority.
+    exported = metadata.get('trusted_records')
+    for ordinal, publication in enumerate(metadata['publications']):
         root = (descriptor.parent / publication['root']).resolve()
         for path in sorted(root.rglob('*')):
             if not path.is_file() or path.resolve() in seen:
                 continue
-            assert path.suffix == '.json', f'non-JSON fixture: {path}'
             seen.add(path.resolve())
             raw = path.read_bytes()
-            records[f'{ordinal}/{path.relative_to(root).as_posix()}'] = json.loads(raw)
+            key = f'{ordinal}/{path.relative_to(root).as_posix()}'
+            records[key] = exported[key] if exported is not None else json.loads(raw)
             genuine_bytes += len(raw)
     assert records
+    assert exported is None or records.keys() == exported.keys(), 'fixture projection mismatch'
     return records, genuine_bytes
 
 
@@ -234,7 +239,7 @@ def main():
                       'selective': 'mmap binary bodies; only proof-witnesses records zlib compressed'
                   }[args.format],
                   byte_method='logical file lengths; excludes directory metadata and allocated blocks',
-                  genuine_byte_method='unique original publication JSON files, excluding descriptor and sources',
+                  genuine_byte_method='unique physical publication files, excluding descriptor/export and sources',
                   cold_record_count=sum('proof-witnesses' in key.split('/') for key in oracle)
                   if args.format == 'selective' else 0,
                   authority='no proof, import-route, schema, or production codec authority',

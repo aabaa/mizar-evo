@@ -3570,7 +3570,7 @@ fn source_theorem_candidate_witness_file_matches_transport() {
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
             CanonicalJson, PublishedArtifactPath, PublishedArtifactReadOptions, SchemaVersion,
-            artifact_hash_domain, canonical_json_bytes, read_published_artifact,
+            artifact_hash_domain, canonical_binary_bytes, read_published_artifact,
             write_published_artifact,
         },
     };
@@ -3859,7 +3859,7 @@ fn source_theorem_candidate_witness_file_matches_transport() {
             assert_eq!(read.value, file);
             assert_eq!(
                 fs::read(transport.join(&witness_path)).unwrap(),
-                canonical_json_bytes(&file)
+                canonical_binary_bytes(&file).unwrap()
             );
             assert_eq!(recover(&read, &actual.2).unwrap(), d.payload_bytes());
             let staged = actual

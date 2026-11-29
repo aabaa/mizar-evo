@@ -521,7 +521,7 @@ mod q1_comments {
     use mizar_artifact::{
         comment_projection::{
             COMMENTED_ARTIFACT_SCHEMA_FAMILY, COMMENTED_ARTIFACT_SCHEMA_VERSION,
-            artifact_hash_excluded_paths, read_commented_artifact, write_commented_artifact,
+            artifact_hash_excluded_paths, commented_artifact_json, read_commented_artifact,
         },
         manifest::{
             ManifestCommit, ManifestCommitOptions, ManifestFileReadOptions, ManifestTransaction,
@@ -531,8 +531,8 @@ mod q1_comments {
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
             CanonicalJson, PublishedArtifactPath, PublishedArtifactReadOptions,
-            SchemaVersion as ArtifactSchemaVersion, artifact_hash_domain,
-            parse_canonical_json_bytes, read_published_artifact,
+            SchemaVersion as ArtifactSchemaVersion, artifact_hash_domain, parse_artifact_bytes,
+            read_published_artifact,
         },
         verified_artifact::{BuildProvenance, VerifiedArtifactReadOptions},
     };
@@ -1724,7 +1724,10 @@ mod q1_comments {
         let entry = &commit.manifest().modules[0];
         assert_eq!(
             std::fs::read(root.join(&entry.artifact_file)).unwrap(),
-            write_commented_artifact(&expected.artifact).unwrap()
+            mizar_artifact::store::canonical_binary_bytes(
+                &commented_artifact_json(&expected.artifact).unwrap(),
+            )
+            .unwrap()
         );
         let domain = artifact_hash_domain(
             COMMENTED_ARTIFACT_SCHEMA_FAMILY,
@@ -2652,8 +2655,8 @@ mod q1_comments {
             .unwrap();
         assert_eq!(
             std::fs::read(root.join("shared.mizir.json")).unwrap(),
-            mizar_artifact::comment_projection::write_commented_artifact(
-                &concurrent.retained(index).artifact
+            mizar_artifact::store::canonical_binary_bytes(
+                &commented_artifact_json(&concurrent.retained(index).artifact).unwrap(),
             )
             .unwrap(),
         );
@@ -2692,15 +2695,14 @@ mod q1_comments {
             );
         }
         std::fs::write(root.join("artifact-manifest.json"), &manifest_before).unwrap();
-        let mut envelope =
-            parse_canonical_json_bytes(&main_before, "published.mizir.json").unwrap();
+        let mut envelope = parse_artifact_bytes(&main_before, "published.mizir.json").unwrap();
         let CanonicalJson::Object(fields) = &mut envelope else {
             panic!("envelope object")
         };
         fields.insert("comments".into(), CanonicalJson::Null);
         std::fs::write(
             root.join("published.mizir.json"),
-            mizar_artifact::store::canonical_json_bytes(&envelope),
+            mizar_artifact::store::canonical_binary_bytes(&envelope).unwrap(),
         )
         .unwrap();
         assert!(

@@ -101,8 +101,8 @@ fn atomic_write_publishes_final_canonical_artifact_and_hash() {
     assert_eq!(written.path, path);
     assert_eq!(written.artifact_hash, domain.hash(&value, &[]));
     assert_eq!(
-        fs::read_to_string(root.path().join(path.as_str())).expect("final artifact exists"),
-        canonical_json_string(&value)
+        fs::read(root.path().join(path.as_str())).expect("final artifact exists"),
+        super::canonical_binary_bytes(&value).unwrap()
     );
     assert!(
         !fs::read_dir(root.path().join("modules"))
@@ -153,7 +153,7 @@ fn published_artifact_write_is_deterministic_for_identical_inputs() {
     assert_eq!(first_write.artifact_hash, second_write.artifact_hash);
     assert_eq!(first_write.artifact_hash, domain.hash(&value, &[]));
     assert_eq!(first_bytes, second_bytes);
-    assert_eq!(first_bytes, canonical_json_string(&value).into_bytes());
+    assert_eq!(first_bytes, super::canonical_binary_bytes(&value).unwrap());
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn stale_temporary_name_collision_retries_before_publishing() {
     fs::write(&stale_temp, b"stale").expect("stale temp fixture");
     let value = CanonicalJson::object([("schema_version", CanonicalJson::string("1.0"))])
         .expect("unique keys");
-    let bytes = super::canonical_json_bytes(&value);
+    let bytes = super::canonical_binary_bytes(&value).unwrap();
 
     commit_with_temporary_candidates(
         &final_path,
@@ -225,10 +225,7 @@ fn stale_temporary_name_collision_retries_before_publishing() {
     )
     .expect("retry should publish with second temp candidate");
 
-    assert_eq!(
-        fs::read_to_string(&final_path).expect("published artifact"),
-        canonical_json_string(&value)
-    );
+    assert_eq!(fs::read(&final_path).expect("published artifact"), bytes);
     assert!(
         stale_temp.exists(),
         "stale temp files from other sessions must not be removed on collision"
@@ -839,7 +836,7 @@ fn canonical_bytes_parse_matches_literal_value_and_published_read() {
     .unwrap();
     assert_eq!(
         fs::read(root.path().join(path.as_str())).unwrap(),
-        literal.as_bytes()
+        super::canonical_binary_bytes(&expected).unwrap()
     );
     let read = read_published_artifact(root.path(), &path, PublishedArtifactReadOptions::default())
         .unwrap();
@@ -1016,4 +1013,179 @@ fn hash_frames_match_independent_exclusion_oracles_without_mutating_input() {
         );
         assert_eq!(value, original);
     }
+}
+
+fn independent_binary_envelope(payload: &[u8]) -> Vec<u8> {
+    let mut bytes =
+        b"MIZBIN\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x48\0\0\0\0\0\0\0".to_vec();
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let mut integrity = mizar_session::domain_hasher("mizar-artifact/binary-integrity/v1");
+    integrity.update(&bytes);
+    integrity.update(payload);
+    bytes.extend_from_slice(integrity.finalize().as_bytes());
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+#[test]
+fn canonical_binary_matches_independent_vector_and_geometric_round_trips() {
+    let json = "[null,false,true,-7,\"雪\\n\\u001f\",[],{\"a\":[1]}]\n";
+    let value = super::parse_canonical_json_bytes(json.as_bytes(), "vector").unwrap();
+    let mut payload = b"\x05\x07\0\0\0\0\0\0\0\x00\x01\x02\x03\xf9\xff\xff\xff\xff\xff\xff\xff\x04\x05\0\0\0\0\0\0\0".to_vec();
+    payload.extend_from_slice("雪\n\u{1f}".as_bytes());
+    payload.extend_from_slice(b"\x05\0\0\0\0\0\0\0\0\x06\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0a\x05\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0");
+    let expected = independent_binary_envelope(&payload);
+    assert_eq!(super::canonical_binary_bytes(&value).unwrap(), expected);
+    assert_eq!(
+        super::parse_artifact_bytes(&expected, "vector").unwrap(),
+        value
+    );
+    assert_eq!(canonical_json_string(&value), json);
+
+    let domain = artifact_hash_domain("binary-vector", SchemaVersion::new(1, 0));
+    for length in [0, 1, 2, 4, 8, 16, 64, 256, 1024] {
+        let value = CanonicalJson::array([
+            value.clone(),
+            CanonicalJson::string("雪\n".repeat(length)),
+            CanonicalJson::integer(i64::MIN),
+            CanonicalJson::integer(i64::MAX),
+        ]);
+        let json = super::canonical_json_bytes(&value);
+        let binary = super::canonical_binary_bytes(&value).unwrap();
+        assert_eq!(binary, super::canonical_binary_bytes(&value).unwrap());
+        let decoded = super::parse_artifact_bytes(&binary, "geometry").unwrap();
+        assert_eq!(decoded, value);
+        assert_eq!(super::canonical_json_bytes(&decoded), json);
+        assert_eq!(domain.hash(&decoded, &[]), domain.hash(&value, &[]));
+    }
+}
+
+#[test]
+fn canonical_binary_refuses_corrupt_framing_and_integrity_without_json_fallback() {
+    let valid = independent_binary_envelope(&[0]);
+    for length in 8..valid.len() {
+        assert!(matches!(
+            super::parse_artifact_bytes(&valid[..length], "truncated"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    for offset in [8, 12, 16, 20, 24, 32, 40, 72] {
+        let mut corrupt = valid.clone();
+        corrupt[offset] ^= 1;
+        if offset < 40 {
+            let mut integrity = mizar_session::domain_hasher("mizar-artifact/binary-integrity/v1");
+            integrity.update(&corrupt[..40]);
+            integrity.update(&corrupt[72..]);
+            corrupt[40..72].copy_from_slice(integrity.finalize().as_bytes());
+        }
+        assert!(
+            matches!(
+                super::parse_artifact_bytes(&corrupt, "changed"),
+                Err(StoreIoError::CorruptCanonicalBinary { .. })
+            ),
+            "changed byte {offset}"
+        );
+    }
+    let mut overflow = valid.clone();
+    overflow[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+    let mut trailing = valid;
+    trailing.extend_from_slice(b"{\"schema_version\":\"1.0\"}\n");
+    for corrupt in [overflow, trailing] {
+        assert!(matches!(
+            super::parse_artifact_bytes(&corrupt, "corrupt"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+}
+
+#[test]
+fn canonical_binary_refuses_rehashed_invalid_values_and_bounds_depth() {
+    let duplicate = b"\x06\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0a\0\x01\0\0\0\0\0\0\0a\0".to_vec();
+    let mut unsorted = duplicate.clone();
+    unsorted[17] = b'z';
+    for payload in [
+        vec![7],
+        b"\x04\x01\0\0\0\0\0\0\0\xff".to_vec(),
+        duplicate,
+        unsorted,
+        b"\x05\xff\xff\xff\xff\xff\xff\xff\xff".to_vec(),
+        b"\x06\xff\xff\xff\xff\xff\xff\xff\xff".to_vec(),
+        b"\x04\xff\xff\xff\xff\xff\xff\xff\xff".to_vec(),
+        vec![0, 0],
+    ] {
+        let bytes = independent_binary_envelope(&payload);
+        assert!(matches!(
+            super::parse_artifact_bytes(&bytes, "invalid-value"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    let root = TestArtifactRoot::new();
+    let path = PublishedArtifactPath::new("bounded.json").unwrap();
+    let domain = artifact_hash_domain("binary-depth", SchemaVersion::new(1, 0));
+    let published =
+        write_published_artifact(root.path(), &path, &CanonicalJson::null(), &domain, &[]).unwrap();
+    let original_bytes = fs::read(root.path().join(path.as_str())).unwrap();
+    for depth in [128, 129] {
+        let mut payload = b"\x05\x01\0\0\0\0\0\0\0".repeat(depth);
+        payload.push(0);
+        let bytes = independent_binary_envelope(&payload);
+        let decoded = super::parse_artifact_bytes(&bytes, "depth");
+        let mut value = CanonicalJson::null();
+        for _ in 0..depth {
+            value = CanonicalJson::array([value]);
+        }
+        if depth == 128 {
+            assert_eq!(decoded.unwrap(), value);
+            assert_eq!(super::canonical_binary_bytes(&value).unwrap(), bytes);
+        } else {
+            assert!(matches!(
+                decoded,
+                Err(StoreIoError::CorruptCanonicalBinary { .. })
+            ));
+            assert!(super::canonical_binary_bytes(&value).is_err());
+            assert!(write_published_artifact(root.path(), &path, &value, &domain, &[]).is_err());
+            assert_eq!(
+                fs::read(root.path().join(path.as_str())).unwrap(),
+                original_bytes
+            );
+            let preserved = read_published_artifact(
+                root.path(),
+                &path,
+                PublishedArtifactReadOptions {
+                    artifact_hash_domain: Some(&domain),
+                    hash_excluded_paths: &[],
+                    expected_artifact_hash: Some(published.artifact_hash),
+                },
+            )
+            .unwrap();
+            assert_eq!(preserved.value, CanonicalJson::null());
+            assert_eq!(preserved.artifact_hash, Some(published.artifact_hash));
+        }
+    }
+}
+
+#[test]
+fn canonical_binary_dispatch_preserves_legacy_json_and_logical_version_checks() {
+    let legacy = b"{\"schema_version\":\"2.0\",\"value\":false}\n";
+    let value = super::parse_canonical_json_bytes(legacy, "legacy.json").unwrap();
+    let binary = super::canonical_binary_bytes(&value).unwrap();
+    assert_eq!(
+        super::parse_artifact_bytes(legacy, "legacy.json").unwrap(),
+        value
+    );
+    let decoded = super::parse_artifact_bytes(&binary, "legacy.json").unwrap();
+    assert_eq!(decoded, value);
+    assert_eq!(super::canonical_json_bytes(&decoded), legacy);
+    assert!(super::parse_canonical_json_bytes(&binary, "binary").is_err());
+    let support = SchemaVersionSupport::new("store-test", 1, 0, MinorVersionPolicy::UpToSupported);
+    let CanonicalJson::Object(fields) = decoded else {
+        panic!("expected decoded schema object");
+    };
+    let Some(CanonicalJson::String(version)) = fields.get("schema_version") else {
+        panic!("expected decoded schema version");
+    };
+    assert!(matches!(
+        support.check(Some(version)),
+        Err(SchemaVersionError::MajorMismatch { .. })
+    ));
 }

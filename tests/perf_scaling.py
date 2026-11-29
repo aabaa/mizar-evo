@@ -2,7 +2,7 @@
 """Opt-in PERF-A06/A07 baseline; output must be new and outside the source tree.
 
 Run: python3 tests/perf_scaling.py /tmp/perf-a06 [--smoke]
-Use --storage for PERF-A07 JSON publication/Doc import and synthetic codec/query
+Use --storage for PERF-A07 publication/Doc import and synthetic codec/query
 comparisons. This builds only the Driver target and retains genuine fixtures.
 Use --target-dir /tmp/perf-target for a dedicated target; otherwise inherit
 CARGO_TARGET_DIR or use this worktree's target. Jobs remain four. --smoke only
@@ -195,7 +195,10 @@ def main():
                 persisted = {path.resolve() for entry in published['publications']
                              for path in (fixture / entry['root']).rglob('*') if path.is_file()}
                 genuine_bytes = sum(path.stat().st_size for path in persisted)
-                storage.append(dict(kind='genuine_json', modules=modules, total_bytes=genuine_bytes,
+                binary_bytes = sum(path.stat().st_size for path in persisted
+                                   if path.read_bytes().startswith(b'MIZBIN\0\0'))
+                storage.append(dict(kind='genuine_publication', modules=modules, total_bytes=genuine_bytes,
+                                    binary_bytes=binary_bytes, legacy_json_bytes=genuine_bytes - binary_bytes,
                                     publication=published, imports=imports))
                 for repeat in range(1 if args.smoke else args.repetitions):
                     for form in FORMATS:
@@ -211,15 +214,15 @@ def main():
                                             format=form, build=built, load=loaded))
                 save('storage.json', storage)
             save('storage-conclusions.json', dict(
-                supported='Only genuine JSON source publication and validating Doc metadata import are supported native paths.',
+                supported='Genuine source publication and validating Doc metadata import use the production binary codec; canonical JSON is an explicit export.',
                 observations='storage.json records measured bytes/costs and exact hit/miss distributions; commands.json records CPU/RSS/sampled PSS.',
                 scope='Independent singleton reflexivity modules only. Synthetic Python codecs query whole publication-file keys, not theorem/structural relations.',
                 proof='Fixture source pipeline accepts and validates witnesses; metadata reads and synthetic codecs grant no proof acceptance.',
-                gaps=['native compressed/binary/DAG/indexed/mapped imports and proof outcomes unavailable',
+                gaps=['native compressed/DAG/indexed/mapped imports and proof outcomes unavailable',
                       'true OS-cache cold import, native incremental updates and durability/fsync costs unmeasured',
                       'Doc export index is built in memory; no persisted native index bytes',
                       'tiny fixtures, Python implementations and setup-inclusive resource peaks cannot select a production codec'],
-                decision='No codec/index adopted; use these bounded observations as B07 inputs.'))
+                decision='Production JSON/binary costs are measured separately; no alternative codec/index decision follows from synthetic comparisons.'))
         else:
             probe('preflight-singleton', 1)
         for package, executable in ([] if args.storage else executables.items()):

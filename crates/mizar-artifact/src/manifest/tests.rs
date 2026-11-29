@@ -252,7 +252,7 @@ fn replayed_identical_commit_is_idempotent() {
         .commit(ManifestCommitOptions::default())
         .expect("first commit");
     let first_text =
-        fs::read_to_string(root.path().join(ARTIFACT_MANIFEST_PATH)).expect("first manifest text");
+        fs::read(root.path().join(ARTIFACT_MANIFEST_PATH)).expect("first manifest text");
 
     let mut replay =
         ManifestTransaction::begin(root.path(), sample_manifest(), None).expect("begin replay");
@@ -261,7 +261,7 @@ fn replayed_identical_commit_is_idempotent() {
         .commit(ManifestCommitOptions::default())
         .expect("replay commit");
     let replay_text =
-        fs::read_to_string(root.path().join(ARTIFACT_MANIFEST_PATH)).expect("replay manifest text");
+        fs::read(root.path().join(ARTIFACT_MANIFEST_PATH)).expect("replay manifest text");
 
     assert_eq!(
         first_commit.write.artifact_hash,
@@ -289,8 +289,8 @@ fn manifest_transaction_output_is_deterministic_for_identical_inputs() {
     let commit_a = transaction_a
         .commit(ManifestCommitOptions::default())
         .expect("commit a");
-    let manifest_text_a = fs::read_to_string(root_a.path().join(ARTIFACT_MANIFEST_PATH))
-        .expect("first manifest text");
+    let manifest_text_a =
+        fs::read(root_a.path().join(ARTIFACT_MANIFEST_PATH)).expect("first manifest text");
 
     let mut transaction_b =
         ManifestTransaction::begin(root_b.path(), sample_manifest(), None).expect("begin b");
@@ -300,8 +300,8 @@ fn manifest_transaction_output_is_deterministic_for_identical_inputs() {
     let commit_b = transaction_b
         .commit(ManifestCommitOptions::default())
         .expect("commit b");
-    let manifest_text_b = fs::read_to_string(root_b.path().join(ARTIFACT_MANIFEST_PATH))
-        .expect("second manifest text");
+    let manifest_text_b =
+        fs::read(root_b.path().join(ARTIFACT_MANIFEST_PATH)).expect("second manifest text");
 
     assert_eq!(commit_a.manifest, commit_b.manifest);
     assert_eq!(commit_a.write.artifact_hash, commit_b.write.artifact_hash);
@@ -1644,9 +1644,7 @@ fn q1_manifest_set(value: &mut CanonicalJson, path: &[&str], replacement: Canoni
 
 #[test]
 fn q1_manifest_complete_projection_round_trips_through_transaction() {
-    use crate::comment_projection::{
-        commented_artifact_json, read_commented_artifact, write_commented_artifact,
-    };
+    use crate::comment_projection::{commented_artifact_json, read_commented_artifact};
     let root = TestArtifactRoot::new();
     let value = q1_manifest_fixture("::: retained β", true, false);
     let json = commented_artifact_json(&value).unwrap();
@@ -1664,7 +1662,7 @@ fn q1_manifest_complete_projection_round_trips_through_transaction() {
     );
     assert_eq!(
         fs::read(root.path().join(&entry.artifact_file)).unwrap(),
-        write_commented_artifact(&value).unwrap()
+        crate::store::canonical_binary_bytes(&json).unwrap()
     );
     let mut transaction = ManifestTransaction::begin(root.path(), sample_manifest(), None).unwrap();
     transaction.stage_module(entry.clone()).unwrap();
@@ -1681,7 +1679,7 @@ fn q1_manifest_complete_projection_round_trips_through_transaction() {
     .unwrap();
     assert_eq!(read.manifest.schema_version, SchemaVersion::new(1, 0));
     assert_eq!(read.manifest.modules, vec![entry]);
-    let retained = crate::store::parse_canonical_json_bytes(
+    let retained = crate::store::parse_artifact_bytes(
         &fs::read(root.path().join("artifacts/commented.json")).unwrap(),
         "artifacts/commented.json",
     )
@@ -1715,7 +1713,13 @@ fn q1_manifest_availability_determinism_and_inherited_exclusions() {
     for value in [&unavailable, &available] {
         let first = q1_manifest_publish(root.path(), "artifacts/commented.json", value);
         let bytes = fs::read(root.path().join(&first.artifact_file)).unwrap();
-        assert_eq!(bytes, write_commented_artifact(value).unwrap());
+        assert_eq!(
+            bytes,
+            crate::store::canonical_binary_bytes(
+                &crate::comment_projection::commented_artifact_json(value).unwrap()
+            )
+            .unwrap()
+        );
         assert_eq!(
             first,
             q1_manifest_publish(root.path(), "artifacts/commented.json", value)

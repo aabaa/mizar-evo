@@ -566,7 +566,7 @@ fn indexed_summary_read_validates_real_files_hashes_and_known_identity() {
             module_summary_json,
         },
         store::{
-            PublishedArtifactPath, artifact_hash_domain, canonical_json_bytes,
+            PublishedArtifactPath, artifact_hash_domain, canonical_binary_bytes,
             write_published_artifact,
         },
     };
@@ -619,7 +619,7 @@ fn indexed_summary_read_validates_real_files_hashes_and_known_identity() {
     let read = reference.read_current_summary(&root).unwrap();
     assert_eq!(read, value);
     assert_eq!(
-        canonical_json_bytes(&read),
+        canonical_binary_bytes(&read).unwrap(),
         std::fs::read(root.join(path.as_str())).unwrap()
     );
     assert_ne!(reference.content_hash, summary.interface_hash);

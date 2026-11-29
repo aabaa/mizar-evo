@@ -191,7 +191,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
     > {
         use mizar_artifact::{
             module_summary::{ModuleSummaryReadOptions, read_module_summary, write_module_summary},
-            store::parse_canonical_json_bytes,
+            store::{canonical_binary_bytes, parse_artifact_bytes},
         };
 
         const STORAGE_CONTEXT: &str = "native theorem module summary storage";
@@ -279,8 +279,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             return Ok(None);
         };
         let bytes = write_module_summary(&summary).map_err(|error| error.to_string())?;
-        let value = parse_canonical_json_bytes(&bytes, STORAGE_CONTEXT)
-            .map_err(|error| error.to_string())?;
+        let value =
+            parse_artifact_bytes(&bytes, STORAGE_CONTEXT).map_err(|error| error.to_string())?;
         let decoded = read_module_summary(
             &value,
             ModuleSummaryReadOptions {
@@ -293,6 +293,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         if decoded != summary {
             return Err("native theorem summary publication storage mismatch".to_owned());
         }
+        let storage_bytes = canonical_binary_bytes(&value).map_err(|error| error.to_string())?;
         let identity = summary.module.clone();
         let interface_hash = summary.interface_hash;
         let phase = IrPipelinePhase::from(PipelinePhase::SignatureCollection);
@@ -316,10 +317,10 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 output_kind,
                 schema_version: SchemaVersion::new(1),
                 payload: summary,
-                canonical_payload: Some(bytes.clone()),
-                storage_payload: Some(bytes),
+                canonical_payload: Some(bytes),
+                storage_payload: Some(storage_bytes),
                 decode: BlobDecoder::new(move |bytes| {
-                    let value = parse_canonical_json_bytes(bytes, STORAGE_CONTEXT)
+                    let value = parse_artifact_bytes(bytes, STORAGE_CONTEXT)
                         .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                     read_module_summary(
                         &value,

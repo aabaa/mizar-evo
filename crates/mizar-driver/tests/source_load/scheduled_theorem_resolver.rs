@@ -460,7 +460,7 @@ fn scheduled_theorem_resolver_edits_match_independent_clean_modules() {
             artifact_manifest_json, manifest_hash_domain, read_manifest_file,
         },
         store::{
-            PublishedArtifactReadOptions, artifact_hash_domain, canonical_json_bytes,
+            PublishedArtifactReadOptions, artifact_hash_domain, canonical_binary_bytes,
             read_published_artifact,
         },
         verified_artifact::{
@@ -2900,7 +2900,7 @@ fn scheduled_theorem_resolver_edits_match_independent_clean_modules() {
                         );
                         assert_eq!(
                             fs::read(root.join(&witness_path)).unwrap(),
-                            canonical_json_bytes(&file)
+                            canonical_binary_bytes(&file).unwrap()
                         );
                         let main = read_published_artifact(
                             &root,
@@ -2944,7 +2944,7 @@ fn scheduled_theorem_resolver_edits_match_independent_clean_modules() {
                         let json = artifact_manifest_json(&read.manifest).unwrap();
                         assert_eq!(
                             fs::read(root.join("artifact-manifest.json")).unwrap(),
-                            canonical_json_bytes(&json)
+                            canonical_binary_bytes(&json).unwrap()
                         );
                         assert_eq!(
                             read.artifact_hash,

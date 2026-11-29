@@ -2138,7 +2138,7 @@ fn doc_build_refuses_missing_required_metadata_without_defaults() {
             _ => {
                 let entry = &mut manifest.modules[0];
                 let path = PublishedArtifactPath::new(&entry.artifact_file).unwrap();
-                let mut json = parse_canonical_json_bytes(
+                let mut json = parse_artifact_bytes(
                     &std::fs::read(root.join(path.as_str())).unwrap(),
                     path.as_str(),
                 )

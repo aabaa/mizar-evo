@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use mizar_session::{Hash, hash_text};
+use mizar_session::{Hash, domain_hasher, hash_text};
 
 /// Hash construction label for artifact-framed hashes.
 pub const ARTIFACT_HASH_CONSTRUCTION: &str = "mizar-artifact/artifact-framed-hash-text/v1";
@@ -20,6 +20,9 @@ pub const ARTIFACT_HASH_CONSTRUCTION: &str = "mizar-artifact/artifact-framed-has
 const HASH_FRAME_VERSION: &str = "mizar-artifact/hash-frame/v1";
 const TEMP_FILE_PREFIX: &str = ".mizar-artifact-tmp";
 const TEMP_FILE_ATTEMPTS: usize = 32;
+const BINARY_MAGIC: &[u8; 8] = b"MIZBIN\0\0";
+const BINARY_HEADER_LEN: usize = 72;
+const BINARY_INTEGRITY_DOMAIN: &str = "mizar-artifact/binary-integrity/v1";
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -321,6 +324,13 @@ pub enum StoreIoError {
         path: String,
         /// Location of the canonicality failure.
         location: ArtifactTextLocation,
+    },
+    /// A published artifact was not valid canonical binary.
+    CorruptCanonicalBinary {
+        /// Artifact path.
+        path: String,
+        /// Human-readable reason.
+        reason: String,
     },
     /// The computed artifact hash did not match the expected hash.
     ArtifactHashMismatch {
@@ -754,6 +764,9 @@ impl fmt::Display for StoreIoError {
                 "`{path}` is not in canonical JSON spelling at byte {}, line {}, column {}",
                 location.byte_offset, location.line, location.column
             ),
+            Self::CorruptCanonicalBinary { path, reason } => {
+                write!(formatter, "`{path}` is not canonical binary: {reason}")
+            }
             Self::ArtifactHashMismatch {
                 path,
                 expected,
@@ -869,7 +882,7 @@ pub fn artifact_hash_domain(
     CanonicalHashDomain::new(HashClass::Artifact, schema_family, schema_version)
 }
 
-/// Atomically writes a canonical JSON published artifact under an artifact root.
+/// Atomically writes a canonical binary published artifact under an artifact root.
 pub fn write_published_artifact(
     artifact_root: impl AsRef<Path>,
     path: &PublishedArtifactPath,
@@ -878,12 +891,17 @@ pub fn write_published_artifact(
     excluded_paths: &[FieldPath],
 ) -> Result<PublishedArtifactWrite, StoreIoError> {
     ensure_artifact_hash_domain(domain)?;
+    let bytes = canonical_binary_bytes(value).map_err(|mut error| {
+        if let StoreIoError::CorruptCanonicalBinary { path: failed, .. } = &mut error {
+            *failed = path.as_str().to_owned();
+        }
+        error
+    })?;
     let root = canonical_artifact_root_for_write(artifact_root.as_ref())?;
     let final_path = path.join_under(&root);
     let parent = ensure_parent_directories(&root, path)?;
 
     let artifact_hash = domain.hash(value, excluded_paths);
-    let bytes = canonical_json_bytes(value);
     commit_with_temporary_candidates(
         &final_path,
         &parent,
@@ -910,7 +928,22 @@ pub fn parse_canonical_json_bytes(
     parse_canonical_json_artifact(text, artifact_path)
 }
 
-/// Reads and validates a canonical JSON published artifact under an artifact root.
+/// Parses canonical binary or legacy canonical JSON without filesystem access.
+/// The artifact path supplies diagnostic context only.
+pub fn parse_artifact_bytes(
+    bytes: &[u8],
+    artifact_path: &str,
+) -> Result<CanonicalJson, StoreIoError> {
+    if !bytes.starts_with(BINARY_MAGIC) {
+        return parse_canonical_json_bytes(bytes, artifact_path);
+    }
+    parse_canonical_binary(bytes).map_err(|reason| StoreIoError::CorruptCanonicalBinary {
+        path: artifact_path.to_owned(),
+        reason: reason.to_owned(),
+    })
+}
+
+/// Reads and validates a binary or legacy JSON artifact under an artifact root.
 pub fn read_published_artifact(
     artifact_root: impl AsRef<Path>,
     path: &PublishedArtifactPath,
@@ -940,7 +973,7 @@ pub fn read_published_artifact(
 
     let bytes = fs::read(&final_path)
         .map_err(|error| io_error(path.as_str(), StoreIoOperation::Read, error))?;
-    let value = parse_canonical_json_bytes(&bytes, path.as_str())?;
+    let value = parse_artifact_bytes(&bytes, path.as_str())?;
     let artifact_hash = options
         .artifact_hash_domain
         .map(|domain| domain.hash(&value, options.hash_excluded_paths));
@@ -960,6 +993,177 @@ pub fn read_published_artifact(
         value,
         artifact_hash,
     })
+}
+
+/// Serializes a canonical value in the version-one binary envelope.
+/// Rejects nesting deeper than the binary reader's limit of 128.
+pub fn canonical_binary_bytes(value: &CanonicalJson) -> Result<Vec<u8>, StoreIoError> {
+    let mut bytes = Vec::with_capacity(BINARY_HEADER_LEN);
+    bytes.extend_from_slice(BINARY_MAGIC);
+    for field in [1_u32; 4] {
+        bytes.extend_from_slice(&field.to_le_bytes());
+    }
+    bytes.extend_from_slice(&(BINARY_HEADER_LEN as u64).to_le_bytes());
+    bytes.resize(BINARY_HEADER_LEN, 0);
+    write_binary_value(value, &mut bytes, 0).map_err(|reason| {
+        StoreIoError::CorruptCanonicalBinary {
+            path: "<memory>".to_owned(),
+            reason: reason.to_owned(),
+        }
+    })?;
+    let payload_len = (bytes.len() - BINARY_HEADER_LEN) as u64;
+    bytes[32..40].copy_from_slice(&payload_len.to_le_bytes());
+    let mut hasher = domain_hasher(BINARY_INTEGRITY_DOMAIN);
+    hasher.update(&bytes[..40]);
+    hasher.update(&bytes[BINARY_HEADER_LEN..]);
+    bytes[40..BINARY_HEADER_LEN].copy_from_slice(hasher.finalize().as_bytes());
+    Ok(bytes)
+}
+
+fn write_binary_value(
+    value: &CanonicalJson,
+    bytes: &mut Vec<u8>,
+    depth: usize,
+) -> Result<(), &'static str> {
+    if depth > 128 {
+        return Err("binary nesting exceeds 128");
+    }
+    match value {
+        CanonicalJson::Null => bytes.push(0),
+        CanonicalJson::Bool(value) => bytes.push(if *value { 2 } else { 1 }),
+        CanonicalJson::Integer(value) => {
+            bytes.push(3);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        CanonicalJson::String(value) => {
+            bytes.push(4);
+            write_binary_string(value, bytes);
+        }
+        CanonicalJson::Array(values) => {
+            bytes.push(5);
+            bytes.extend_from_slice(&(values.len() as u64).to_le_bytes());
+            for value in values {
+                write_binary_value(value, bytes, depth + 1)?;
+            }
+        }
+        CanonicalJson::Object(values) => {
+            bytes.push(6);
+            bytes.extend_from_slice(&(values.len() as u64).to_le_bytes());
+            for (key, value) in values {
+                write_binary_string(key, bytes);
+                write_binary_value(value, bytes, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_binary_string(value: &str, bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(value.as_bytes());
+}
+
+fn parse_canonical_binary(bytes: &[u8]) -> Result<CanonicalJson, &'static str> {
+    let mut header = bytes;
+    binary_take(&mut header, 8)?;
+    for (expected, reason) in [
+        (1_u32, "unsupported binary version"),
+        (1, "unsupported section count"),
+        (1, "unsupported section kind"),
+        (1, "unsupported section flags"),
+    ] {
+        let field = binary_take(&mut header, 4)?;
+        if field != expected.to_le_bytes() {
+            return Err(reason);
+        }
+    }
+    if binary_u64(&mut header)? != BINARY_HEADER_LEN as u64 {
+        return Err("invalid payload offset");
+    }
+    let payload_len = usize::try_from(binary_u64(&mut header)?)
+        .map_err(|_| "payload length exceeds addressable input")?;
+    let digest = binary_take(&mut header, 32)?;
+    if BINARY_HEADER_LEN.checked_add(payload_len) != Some(bytes.len()) {
+        return Err("payload length does not match envelope");
+    }
+    let mut hasher = domain_hasher(BINARY_INTEGRITY_DOMAIN);
+    hasher.update(&bytes[..40]);
+    hasher.update(header);
+    if digest != hasher.finalize().as_bytes() {
+        return Err("binary integrity mismatch");
+    }
+    let value = read_binary_value(&mut header, 0)?;
+    if !header.is_empty() {
+        return Err("trailing value bytes");
+    }
+    Ok(value)
+}
+
+fn binary_take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], &'static str> {
+    let (value, rest) = input
+        .split_at_checked(len)
+        .ok_or("truncated binary value")?;
+    *input = rest;
+    Ok(value)
+}
+
+fn binary_u64(input: &mut &[u8]) -> Result<u64, &'static str> {
+    let mut bytes = [0; 8];
+    bytes.copy_from_slice(binary_take(input, 8)?);
+    Ok(u64::from_le_bytes(bytes))
+}
+
+fn binary_length(input: &mut &[u8], minimum_width: usize) -> Result<usize, &'static str> {
+    let len = usize::try_from(binary_u64(input)?)
+        .map_err(|_| "value length exceeds addressable input")?;
+    if len > input.len() / minimum_width {
+        return Err("value length exceeds remaining input");
+    }
+    Ok(len)
+}
+
+fn read_binary_string(input: &mut &[u8]) -> Result<String, &'static str> {
+    let len = binary_length(input, 1)?;
+    let value =
+        std::str::from_utf8(binary_take(input, len)?).map_err(|_| "binary string is not UTF-8")?;
+    Ok(value.to_owned())
+}
+
+fn read_binary_value(input: &mut &[u8], depth: usize) -> Result<CanonicalJson, &'static str> {
+    if depth > 128 {
+        return Err("binary nesting exceeds 128");
+    }
+    match binary_take(input, 1)?[0] {
+        0 => Ok(CanonicalJson::Null),
+        1 => Ok(CanonicalJson::Bool(false)),
+        2 => Ok(CanonicalJson::Bool(true)),
+        3 => Ok(CanonicalJson::Integer(binary_u64(input)? as i64)),
+        4 => Ok(CanonicalJson::String(read_binary_string(input)?)),
+        5 => {
+            let count = binary_length(input, 1)?;
+            let mut values = Vec::new();
+            for _ in 0..count {
+                values.push(read_binary_value(input, depth + 1)?);
+            }
+            Ok(CanonicalJson::Array(values))
+        }
+        6 => {
+            let count = binary_length(input, 9)?;
+            let mut values = BTreeMap::new();
+            for _ in 0..count {
+                let key = read_binary_string(input)?;
+                if values
+                    .last_key_value()
+                    .is_some_and(|(last, _)| last >= &key)
+                {
+                    return Err("binary object keys are not strictly sorted");
+                }
+                values.insert(key, read_binary_value(input, depth + 1)?);
+            }
+            Ok(CanonicalJson::Object(values))
+        }
+        _ => Err("unknown binary value tag"),
+    }
 }
 
 /// Serializes a canonical JSON value as UTF-8 bytes ending in one newline.

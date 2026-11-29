@@ -7045,6 +7045,8 @@ fn native_theorem_candidate_witness_file_matches_current_kernel() {
                 );
                 assert_eq!(expected.2.witness_path, path);
                 let bytes = canonical_json_bytes(&expected.1);
+                let storage_bytes =
+                    mizar_artifact::store::canonical_binary_bytes(&expected.1).unwrap();
                 let domain = artifact_hash_domain(
                     "mizar-proof/source-theorem-witness-file",
                     ArtifactVersion::new(1, 0),
@@ -7144,14 +7146,14 @@ fn native_theorem_candidate_witness_file_matches_current_kernel() {
                 );
                 if let StoragePlacement::Blob { blob, len } = file.placement() {
                     assert!(open);
-                    assert_eq!(*len, bytes.len());
+                    assert_eq!(*len, storage_bytes.len());
                     let mut hash = blake3::Hasher::new();
                     let tag = b"mizar-ir/content-blob/v1";
                     hash.update(&u64::try_from(tag.len()).unwrap().to_le_bytes());
                     hash.update(tag);
                     hash.update(&1u32.to_le_bytes());
-                    hash.update(&u64::try_from(bytes.len()).unwrap().to_le_bytes());
-                    hash.update(&bytes);
+                    hash.update(&u64::try_from(storage_bytes.len()).unwrap().to_le_bytes());
+                    hash.update(&storage_bytes);
                     assert_eq!(blob.hash(), Hash::from_bytes(*hash.finalize().as_bytes()));
                 } else {
                     assert!(!open);

@@ -1112,6 +1112,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             "native theorem candidate witness file requires one captured source".to_owned()
         })?;
         let bytes = mizar_artifact::store::canonical_json_bytes(&file);
+        let storage_bytes = mizar_artifact::store::canonical_binary_bytes(&file)
+            .map_err(|error| error.to_string())?;
         let expected = reference.witness_artifact_hash;
         let domain = mizar_artifact::store::artifact_hash_domain(
             expected.schema_family,
@@ -1154,10 +1156,10 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 output_kind: kind,
                 schema_version: SchemaVersion::new(1),
                 payload: file,
-                canonical_payload: Some(bytes.clone()),
-                storage_payload: Some(bytes),
+                canonical_payload: Some(bytes),
+                storage_payload: Some(storage_bytes),
                 decode: BlobDecoder::new(move |bytes| {
-                    let value = mizar_artifact::store::parse_canonical_json_bytes(bytes, &path)
+                    let value = mizar_artifact::store::parse_artifact_bytes(bytes, &path)
                         .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                     if domain.hash(&value, &[]) != expected {
                         return Err(BlobDecodeError::new(

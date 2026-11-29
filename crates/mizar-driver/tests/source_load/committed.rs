@@ -11,7 +11,7 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
         proof_witness::ProofStatus,
         store::{
             PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
-            canonical_json_bytes, read_published_artifact, write_published_artifact,
+            canonical_binary_bytes, read_published_artifact, write_published_artifact,
         },
         verified_artifact::{
             ObligationStatus, VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifactReadOptions,
@@ -183,7 +183,7 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                     reference.witness_artifact_hash.digest
                 );
                 let file_bytes = fs::read(staged_root.join(witness_path)).unwrap();
-                assert_eq!(file_bytes, canonical_json_bytes(&file_value));
+                assert_eq!(file_bytes, canonical_binary_bytes(&file_value).unwrap());
                 let file = read_published_artifact(
                     &staged_root,
                     &PublishedArtifactPath::new(witness_path).unwrap(),
@@ -309,7 +309,8 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                 );
                 assert_eq!(
                     fs::read(root.join(main_write.path.as_str())).unwrap(),
-                    canonical_json_bytes(&verified_artifact_json(&artifact.artifact).unwrap())
+                    canonical_binary_bytes(&verified_artifact_json(&artifact.artifact).unwrap())
+                        .unwrap()
                 );
                 let manifest = read_manifest_file(
                     &root,
@@ -509,10 +510,10 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                         &excluded
                     )
                 );
-                assert_ne!(canonical_json_bytes(&changed_main), main_bytes);
+                assert_ne!(canonical_binary_bytes(&changed_main).unwrap(), main_bytes);
                 fs::write(
                     root.join(main_write.path.as_str()),
-                    canonical_json_bytes(&changed_main),
+                    canonical_binary_bytes(&changed_main).unwrap(),
                 )
                 .unwrap();
                 let excluded_proof =

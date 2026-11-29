@@ -12,7 +12,7 @@ fn registered_source_theorem_artifact_commit_matches_real_owner_products() {
         module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
-            PublishedArtifactReadOptions, artifact_hash_domain, canonical_json_bytes,
+            PublishedArtifactReadOptions, artifact_hash_domain, canonical_binary_bytes,
             read_published_artifact,
         },
         verified_artifact::{
@@ -277,7 +277,7 @@ fn registered_source_theorem_artifact_commit_matches_real_owner_products() {
                 let domain =
                     artifact_hash_domain(VERIFIED_ARTIFACT_SCHEMA_FAMILY, artifact.schema_version);
                 let excluded = artifact_hash_excluded_paths();
-                assert_eq!(main_bytes, canonical_json_bytes(&value));
+                assert_eq!(main_bytes, canonical_binary_bytes(&value).unwrap());
                 assert_eq!(main_write.artifact_hash, domain.hash(&value, &excluded));
                 let parent = "service-artifact-actual";
                 let parent_root = fixture.root.join("alpha").join(parent);
@@ -520,7 +520,7 @@ fn registered_source_theorem_artifact_commit_matches_real_owner_products() {
                 assert_ne!(manifest_hash, baseline_commit.write().artifact_hash);
                 assert_eq!(
                     fs::read(root.join("artifact-manifest.json")).unwrap(),
-                    canonical_json_bytes(&manifest_value)
+                    canonical_binary_bytes(&manifest_value).unwrap()
                 );
                 let actual_commit = result
                     .artifact_commit

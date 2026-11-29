@@ -2611,8 +2611,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
             registration_summary::{ArtifactHashClass, ArtifactHashRef},
             store::{
-                PublishedArtifactPath, artifact_hash_domain, canonical_json_bytes,
-                parse_canonical_json_bytes, write_published_artifact,
+                PublishedArtifactPath, artifact_hash_domain, canonical_binary_bytes,
+                parse_artifact_bytes, write_published_artifact,
             },
             verified_artifact::{
                 VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifactReadOptions,
@@ -2860,7 +2860,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         let domain = artifact_hash_domain(VERIFIED_ARTIFACT_SCHEMA_FAMILY, schema_version);
         let excluded = artifact_hash_excluded_paths();
         let canonical_payload = domain.hash_input(&value, &excluded).into_bytes();
-        let storage_payload = canonical_json_bytes(&value);
+        let storage_payload = canonical_binary_bytes(&value).map_err(|error| error.to_string())?;
         let identity = draft.artifact.module.clone();
         let interface_hash = draft.artifact.interface_hash;
         let implementation_hash = draft.artifact.implementation_hash;
@@ -2890,7 +2890,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 canonical_payload: Some(canonical_payload),
                 storage_payload: Some(storage_payload),
                 decode: BlobDecoder::new(move |bytes| {
-                    let value = parse_canonical_json_bytes(bytes, &artifact_path)
+                    let value = parse_artifact_bytes(bytes, &artifact_path)
                         .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                     let decode =
                         if schema_version == mizar_artifact::store::SchemaVersion::new(2, 0) {
@@ -4323,7 +4323,7 @@ mod snapshot_payload_tests {
                 read_module_summary,
             },
             store::{
-                PublishedArtifactPath, artifact_hash_domain, parse_canonical_json_bytes,
+                PublishedArtifactPath, artifact_hash_domain, parse_artifact_bytes,
                 write_published_artifact,
             },
             verified_artifact::{
@@ -4611,7 +4611,7 @@ mod snapshot_payload_tests {
                     summary,
                     summary_bytes,
                     BlobDecoder::new(|bytes| {
-                        let value = parse_canonical_json_bytes(bytes, "summary")
+                        let value = parse_artifact_bytes(bytes, "summary")
                             .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                         read_module_summary(&value, ModuleSummaryReadOptions::default())
                             .map_err(|error| BlobDecodeError::new(error.to_string()))
@@ -4634,7 +4634,7 @@ mod snapshot_payload_tests {
                 artifact,
                 bytes,
                 BlobDecoder::new(|bytes| {
-                    let value = parse_canonical_json_bytes(bytes, "artifact")
+                    let value = parse_artifact_bytes(bytes, "artifact")
                         .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                     read_verified_artifact(&value, VerifiedArtifactReadOptions::default())
                         .map_err(|error| BlobDecodeError::new(error.to_string()))
@@ -5127,6 +5127,8 @@ mod snapshot_payload_tests {
 
     #[test]
     fn changed_manifest_hash_refuses_complete_payload() {
+        use mizar_artifact::store::CanonicalJson;
+
         let fixture = Fixture::new();
         let (submission, publisher) = publish(&fixture, 3);
         let complete = fixture.resolve(&submission, &publisher).unwrap();
@@ -5135,24 +5137,32 @@ mod snapshot_payload_tests {
             .join("alpha")
             .join(&complete.manifests()[0].manifest.artifact_root)
             .join(complete.manifests()[0].path.as_str());
-        let original = fs::read_to_string(&manifest_path).unwrap();
-        let mut unsupported_schema = original.clone();
-        let key = original.find("\"schema_version\"").unwrap();
-        let colon = original[key..].find(':').unwrap() + key;
-        let start = original[colon..].find('"').unwrap() + colon + 1;
-        let end = original[start..].find('"').unwrap() + start;
-        unsupported_schema.replace_range(start..end, "2.0");
-        fs::write(&manifest_path, unsupported_schema).unwrap();
+        let original = fs::read(&manifest_path).unwrap();
+        let value = mizar_artifact::store::parse_artifact_bytes(&original, "manifest").unwrap();
+        let CanonicalJson::Object(mut fields) = value else {
+            panic!("manifest object")
+        };
+        fields.insert("schema_version".to_owned(), CanonicalJson::string("2.0"));
+        fs::write(
+            &manifest_path,
+            mizar_artifact::store::canonical_binary_bytes(&CanonicalJson::Object(fields)).unwrap(),
+        )
+        .unwrap();
         assert!(fixture.resolve(&submission, &publisher).is_none());
         fs::write(&manifest_path, &original).unwrap();
         assert!(fixture.resolve(&submission, &publisher).is_some());
 
         let artifact_root = &complete.manifests()[0].manifest.artifact_root;
-        let changed_hash = original.replacen(
-            &format!("\"{artifact_root}\""),
-            &format!("\"x{artifact_root}\""),
-            1,
+        let value = mizar_artifact::store::parse_artifact_bytes(&original, "manifest").unwrap();
+        let CanonicalJson::Object(mut fields) = value else {
+            panic!("manifest object")
+        };
+        fields.insert(
+            "artifact_root".to_owned(),
+            CanonicalJson::string(format!("x{artifact_root}")),
         );
+        let changed_hash =
+            mizar_artifact::store::canonical_binary_bytes(&CanonicalJson::Object(fields)).unwrap();
         assert_ne!(changed_hash, original);
         fs::write(&manifest_path, changed_hash).unwrap();
         assert!(fixture.resolve(&submission, &publisher).is_none());
@@ -5197,8 +5207,7 @@ mod snapshot_publication_tests {
     fn mapped_citation_snapshot_requires_original_complete_ancestry_and_files() {
         use mizar_artifact::{
             store::{
-                CanonicalJson, artifact_hash_domain, canonical_json_bytes,
-                parse_canonical_json_bytes,
+                CanonicalJson, artifact_hash_domain, canonical_json_bytes, parse_artifact_bytes,
             },
             verified_artifact::{
                 VERIFIED_ARTIFACT_SCHEMA_FAMILY, VerifiedArtifact, VerifiedArtifactReadOptions,
@@ -5465,7 +5474,7 @@ mod snapshot_publication_tests {
                     ),
                     storage_payload: Some(bytes),
                     decode: BlobDecoder::new(|bytes| {
-                        let value = parse_canonical_json_bytes(bytes, "coverage-control")
+                        let value = parse_artifact_bytes(bytes, "coverage-control")
                             .map_err(|error| BlobDecodeError::new(error.to_string()))?;
                         read_builtin_verified_artifact(
                             &value,

@@ -5537,14 +5537,20 @@ fn imported_native_disk_edits_match_independent_clean_runs_across_profiles() {
                 let mut cursor = magic_len;
                 assert_eq!(
                     u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()),
-                    1
+                    2
                 );
                 cursor += 4;
                 let header_len =
                     u64::from_le_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
                 cursor += 8;
+                let header = mizar_artifact::store::parse_artifact_bytes(
+                    &bytes[cursor..cursor + header_len],
+                    "cache header",
+                )
+                .unwrap();
                 let header: serde_json::Value =
-                    serde_json::from_slice(&bytes[cursor..cursor + header_len]).unwrap();
+                    serde_json::from_slice(&mizar_artifact::store::canonical_json_bytes(&header))
+                        .unwrap();
                 let phase = header["phase"].as_str().unwrap();
                 let work_unit = header["work_unit"].as_str().unwrap();
                 records

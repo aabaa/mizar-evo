@@ -31,11 +31,92 @@ fn record_store_round_trips_inline_output() {
         CacheInsertOutcome::AlreadyPresent
     );
 
+    let bytes = fs::read(store.record_path(&key)).expect("read record");
+    let mut cursor = CACHE_RECORD_MAGIC.len();
+    assert_eq!(read_u32(&bytes, &mut cursor), Some(2));
+    let header_len = read_u64(&bytes, &mut cursor).expect("header length") as usize;
+    let header = take_exact(&bytes, &mut cursor, header_len).expect("header");
+    assert!(header.starts_with(b"MIZBIN\0\0"));
+    assert_eq!(
+        parse_artifact_bytes(header, "cache record header").expect("binary header"),
+        header_json(&record.header)
+    );
+
     let CacheLookupOutcome::Hit(hit) = store.lookup(&key) else {
         panic!("expected cache hit");
     };
     assert_eq!(hit.header.key, key);
     assert_eq!(hit.output, b"cached output");
+    cleanup(root);
+}
+
+#[test]
+fn legacy_v1_records_preserve_inline_and_blob_outputs() {
+    let root = test_root("legacy_v1");
+    let store = CacheStoreRoot::new(&root);
+    let key = key(FootprintCompleteness::Complete, "dev", false);
+    let output = vec![0, 0xff, b'\n', 0x80];
+    for record in [
+        CacheRecord::new_inline(
+            key.clone(),
+            key.validation_inputs.toolchain_compatibility.clone(),
+            output.clone(),
+        ),
+        CacheRecord::new_blob(
+            key.clone(),
+            key.validation_inputs.toolchain_compatibility.clone(),
+            output.clone(),
+        ),
+    ] {
+        if record.header.output.blob_ref().is_some() {
+            store.write_blob(&output).expect("write legacy blob");
+        }
+        write_raw(
+            &store,
+            &key,
+            encode_raw_record(
+                1,
+                &canonical_json_bytes(&header_json(&record.header)),
+                record_payload(&record),
+            ),
+        );
+        assert_eq!(
+            store.lookup(&key),
+            CacheLookupOutcome::Hit(Box::new(record))
+        );
+    }
+    cleanup(root);
+}
+
+#[test]
+fn record_versions_require_their_header_encoding_and_validate_binary_headers() {
+    let root = test_root("header_encoding");
+    let store = CacheStoreRoot::new(&root);
+    let key = key(FootprintCompleteness::Complete, "dev", false);
+    let record = CacheRecord::new_inline(
+        key.clone(),
+        key.validation_inputs.toolchain_compatibility.clone(),
+        b"opaque output".to_vec(),
+    );
+    let json = canonical_json_bytes(&header_json(&record.header));
+    let binary = canonical_binary_bytes(&header_json(&record.header)).expect("encode header");
+    let mut corrupt_binary = binary.clone();
+    *corrupt_binary.last_mut().expect("binary payload") ^= 1;
+    let invalid_header = canonical_binary_bytes(&json_object([])).expect("encode empty header");
+    for (version, header, expected) in [
+        (1, binary.as_slice(), CacheMiss::CorruptRecord),
+        (2, json.as_slice(), CacheMiss::CorruptRecord),
+        (2, corrupt_binary.as_slice(), CacheMiss::CorruptRecord),
+        (2, invalid_header.as_slice(), CacheMiss::CorruptRecord),
+        (3, binary.as_slice(), CacheMiss::UnknownSchema),
+    ] {
+        write_raw(
+            &store,
+            &key,
+            encode_raw_record(version, header, &record.output),
+        );
+        assert_eq!(store.lookup(&key), CacheLookupOutcome::Miss(expected));
+    }
     cleanup(root);
 }
 
@@ -119,7 +200,11 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
         panic!("blob descriptor expected");
     };
     unsupported_blob.hash_family = "unknown-family".to_owned();
-    write_raw(&store, &key, encode_record(&unsupported_family));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&unsupported_family).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -134,7 +219,11 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
         panic!("blob descriptor expected");
     };
     uppercase_blob.digest = uppercase_blob.digest.to_ascii_uppercase();
-    write_raw(&store, &key, encode_record(&uppercase_digest));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&uppercase_digest).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -148,7 +237,11 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
         panic!("blob descriptor expected");
     };
     short_blob.digest = "abcd".to_owned();
-    write_raw(&store, &key, encode_record(&short_digest));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&short_digest).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -169,7 +262,11 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
     );
-    write_raw(&store, &key, encode_record(&path_like_digest));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&path_like_digest).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -197,7 +294,11 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
         panic!("blob descriptor expected");
     };
     *mismatched_blob = alternate_blob;
-    write_raw(&store, &key, encode_record(&mismatched_digest));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&mismatched_digest).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
@@ -210,14 +311,18 @@ fn blob_lookup_fails_closed_for_missing_corrupt_or_unsupported_blob() {
         panic!("blob descriptor expected");
     };
     *byte_len += 1;
-    write_raw(&store, &key, encode_record(&mismatched_len));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&mismatched_len).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
     );
 
     let header = canonical_json_bytes(&header_json(&record.header));
-    write_raw(&store, &key, encode_raw_record(&header, b"nonempty"));
+    write_raw(&store, &key, encode_raw_record(1, &header, b"nonempty"));
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
@@ -341,7 +446,11 @@ fn incompatible_headers_miss_instead_of_erroring() {
         b"schema".to_vec(),
     );
     unknown_schema.header.cache_record_schema_version = SchemaVersion::new("future");
-    write_raw(&store, &key, encode_record(&unknown_schema));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&unknown_schema).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -358,7 +467,11 @@ fn incompatible_headers_miss_instead_of_erroring() {
     );
     unknown_toolchain.header.cache_record_schema_version =
         SchemaVersion::new(CACHE_RECORD_SCHEMA_VERSION);
-    write_raw(&store, &key, encode_record(&unknown_toolchain));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&unknown_toolchain).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownToolchain)
@@ -370,7 +483,11 @@ fn incompatible_headers_miss_instead_of_erroring() {
         b"key schema".to_vec(),
     );
     key_schema_record.header.key.cache_schema_version = SchemaVersion::new("future");
-    write_raw(&store, &key, encode_record(&key_schema_record));
+    write_raw(
+        &store,
+        &key,
+        encode_record(&key_schema_record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::UnknownSchema)
@@ -389,7 +506,7 @@ fn incompatible_headers_miss_instead_of_erroring() {
     write_raw(
         &store,
         &stale_requested_key,
-        encode_record(&stale_requested_record),
+        encode_record(&stale_requested_record).expect("encode record"),
     );
     assert_eq!(
         store.lookup(&stale_requested_key),
@@ -403,7 +520,11 @@ fn incompatible_headers_miss_instead_of_erroring() {
         policy_key.validation_inputs.toolchain_compatibility.clone(),
         b"policy".to_vec(),
     );
-    write_raw(&store, &policy_key, encode_record(&policy_record));
+    write_raw(
+        &store,
+        &policy_key,
+        encode_record(&policy_record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&policy_key),
         CacheLookupOutcome::Miss(CacheMiss::PolicyIncompatible)
@@ -422,7 +543,7 @@ fn incompatible_headers_miss_instead_of_erroring() {
     write_raw(
         &store,
         &output_schema_key,
-        encode_record(&output_schema_record),
+        encode_record(&output_schema_record).expect("encode record"),
     );
     assert_eq!(
         store.lookup(&output_schema_key),
@@ -442,7 +563,11 @@ fn uncacheable_and_incomplete_records_miss_without_disk_trust() {
         b"uncacheable".to_vec(),
     );
     record.header.uncacheable = true;
-    write_raw(&store, &base_key, encode_record(&record));
+    write_raw(
+        &store,
+        &base_key,
+        encode_record(&record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&base_key),
         CacheLookupOutcome::Miss(CacheMiss::Uncacheable)
@@ -498,7 +623,11 @@ fn missing_dependency_and_proof_validation_inputs_miss_fail_closed() {
             .clone(),
         b"dependency".to_vec(),
     );
-    write_raw(&store, &dependency_key, encode_record(&dependency_record));
+    write_raw(
+        &store,
+        &dependency_key,
+        encode_record(&dependency_record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&dependency_key),
         CacheLookupOutcome::Miss(CacheMiss::DependencyUnavailable)
@@ -542,7 +671,7 @@ fn missing_dependency_and_proof_validation_inputs_miss_fail_closed() {
     write_raw(
         &store,
         &mismatched_dependency_key,
-        encode_record(&mismatched_dependency_record),
+        encode_record(&mismatched_dependency_record).expect("encode record"),
     );
     assert_eq!(
         store.lookup(&mismatched_dependency_key),
@@ -572,7 +701,11 @@ fn missing_dependency_and_proof_validation_inputs_miss_fail_closed() {
         proof_key.validation_inputs.toolchain_compatibility.clone(),
         b"proof".to_vec(),
     );
-    write_raw(&store, &proof_key, encode_record(&proof_record));
+    write_raw(
+        &store,
+        &proof_key,
+        encode_record(&proof_record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&proof_key),
         CacheLookupOutcome::Miss(CacheMiss::ProofReuseInvalid)
@@ -588,7 +721,11 @@ fn missing_dependency_and_proof_validation_inputs_miss_fail_closed() {
             .clone(),
         b"proof phase".to_vec(),
     );
-    write_raw(&store, &proof_phase_key, encode_record(&proof_phase_record));
+    write_raw(
+        &store,
+        &proof_phase_key,
+        encode_record(&proof_phase_record).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&proof_phase_key),
         CacheLookupOutcome::Miss(CacheMiss::ProofReuseInvalid)
@@ -623,7 +760,7 @@ fn missing_dependency_and_proof_validation_inputs_miss_fail_closed() {
     write_raw(
         &store,
         &proof_phase_with_vc_key,
-        encode_record(&proof_phase_with_vc_record),
+        encode_record(&proof_phase_with_vc_record).expect("encode record"),
     );
     assert_eq!(
         store.lookup(&proof_phase_with_vc_key),
@@ -643,7 +780,7 @@ fn corrupted_records_and_output_hash_mismatches_are_misses() {
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
     );
 
-    write_raw(&store, &key, encode_raw_record(b"{}\n", b"payload"));
+    write_raw(&store, &key, encode_raw_record(1, b"{}\n", b"payload"));
     assert_eq!(
         store.lookup(&key),
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
@@ -652,7 +789,7 @@ fn corrupted_records_and_output_hash_mismatches_are_misses() {
     write_raw(
         &store,
         &key,
-        encode_raw_record(b"{\"a\":1,\"a\":2}\n", b"payload"),
+        encode_raw_record(1, b"{\"a\":1,\"a\":2}\n", b"payload"),
     );
     assert_eq!(
         store.lookup(&key),
@@ -664,7 +801,7 @@ fn corrupted_records_and_output_hash_mismatches_are_misses() {
         key.validation_inputs.toolchain_compatibility.clone(),
         b"payload".to_vec(),
     );
-    let mut bytes = encode_record(&record);
+    let mut bytes = encode_record(&record).expect("encode record");
     let last = bytes.last_mut().expect("encoded record has payload byte");
     *last ^= 0xff;
     write_raw(&store, &key, bytes);
@@ -673,7 +810,7 @@ fn corrupted_records_and_output_hash_mismatches_are_misses() {
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
     );
 
-    let mut truncated = encode_record(&record);
+    let mut truncated = encode_record(&record).expect("encode record");
     truncated.pop();
     write_raw(&store, &key, truncated);
     assert_eq!(
@@ -694,7 +831,11 @@ fn exact_key_path_still_validates_embedded_key_and_diagnostic_refs() {
         embedded.validation_inputs.toolchain_compatibility.clone(),
         b"wrong key".to_vec(),
     );
-    write_raw(&store, &requested, encode_record(&mismatched));
+    write_raw(
+        &store,
+        &requested,
+        encode_record(&mismatched).expect("encode record"),
+    );
     assert_eq!(
         store.lookup(&requested),
         CacheLookupOutcome::Miss(CacheMiss::CorruptRecord)
@@ -873,10 +1014,10 @@ fn write_raw(store: &CacheStoreRoot, key: &CacheKey, bytes: Vec<u8>) {
     fs::write(path, bytes).expect("write raw record");
 }
 
-fn encode_raw_record(header: &[u8], payload: &[u8]) -> Vec<u8> {
+fn encode_raw_record(version: u32, header: &[u8], payload: &[u8]) -> Vec<u8> {
     let mut encoded = Vec::new();
     encoded.extend_from_slice(CACHE_RECORD_MAGIC);
-    encoded.extend_from_slice(&RECORD_FORMAT_VERSION.to_le_bytes());
+    encoded.extend_from_slice(&version.to_le_bytes());
     encoded.extend_from_slice(&(header.len() as u64).to_le_bytes());
     encoded.extend_from_slice(header);
     encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());

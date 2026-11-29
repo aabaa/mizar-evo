@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
     sync::{
@@ -12,8 +12,9 @@ use std::{
 use mizar_artifact::{
     manifest::{ManifestFileReadOptions, read_manifest_file},
     store::{
-        PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
-        canonical_json_string, read_published_artifact,
+        CanonicalJson, PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
+        canonical_binary_bytes, canonical_json_bytes, canonical_json_string, parse_artifact_bytes,
+        parse_canonical_json_bytes, read_published_artifact,
     },
     verified_artifact::{
         VerifiedArtifactReadOptions, read_verified_artifact, verified_artifact_json,
@@ -261,6 +262,7 @@ fn run(modules: usize, rejected: bool) -> Value {
     assert_eq!(publication.manifests().len(), modules);
     let mut semantics = vec![];
     let mut witnesses = 0;
+    let mut codec_main = None;
     for (manifest, artifact_root) in publication
         .manifests()
         .iter()
@@ -284,6 +286,9 @@ fn run(modules: usize, rejected: bool) -> Value {
                 PublishedArtifactReadOptions::default(),
             )
             .unwrap();
+            if retained.is_some() && codec_main.is_none() {
+                codec_main = Some(main.value.clone());
+            }
             let artifact = read_verified_artifact(
                 &main.value,
                 VerifiedArtifactReadOptions {
@@ -355,6 +360,62 @@ fn run(modules: usize, rejected: bool) -> Value {
         .to_string();
     let mut result = json!({"workload": format!("accepted{modules}"), "modules": modules, "rejected": false, "elapsed_ns": started.elapsed().as_nanos(), "stage_dispatch_counts": dispatches, "manifests": publication.manifests().len(), "artifacts": publication.artifacts().len(), "witness_files": witnesses, "semantic_digest": digest});
     if retained.is_some() {
+        // Trusted benchmark export only; physical publications remain the byte-count authority.
+        let mut records = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for (ordinal, artifact_root) in publication.artifact_roots().iter().enumerate() {
+            let mut pending = vec![artifact_root.to_path_buf()];
+            while let Some(directory) = pending.pop() {
+                for entry in fs::read_dir(directory).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        pending.push(path);
+                    } else if seen.insert(path.clone()) {
+                        let value = parse_artifact_bytes(&fs::read(&path).unwrap(), "perf-fixture")
+                            .unwrap();
+                        records.insert(
+                            format!(
+                                "{ordinal}/{}",
+                                path.strip_prefix(artifact_root).unwrap().display()
+                            ),
+                            serde_json::from_slice::<Value>(&canonical_json_bytes(&value)).unwrap(),
+                        );
+                    }
+                }
+            }
+        }
+        result["trusted_records"] = json!(records);
+        let main = codec_main.unwrap();
+        let mut costs = vec![];
+        for repeat in [1, 2, 4] {
+            let value = CanonicalJson::Array(vec![main.clone(); repeat]);
+            for binary in [false, true] {
+                let mut encode_ns = vec![];
+                let mut decode_ns = vec![];
+                let mut size = 0;
+                for _ in 0..7 {
+                    let started = Instant::now();
+                    let raw = if binary {
+                        canonical_binary_bytes(&value).unwrap()
+                    } else {
+                        canonical_json_bytes(&value)
+                    };
+                    encode_ns.push(started.elapsed().as_nanos());
+                    let started = Instant::now();
+                    let decoded = if binary {
+                        parse_artifact_bytes(&raw, "perf-codec")
+                    } else {
+                        parse_canonical_json_bytes(&raw, "perf-codec")
+                    }
+                    .unwrap();
+                    decode_ns.push(started.elapsed().as_nanos());
+                    assert_eq!(decoded, value);
+                    size = raw.len();
+                }
+                costs.push(json!({"codec": if binary { "production_binary" } else { "canonical_json" }, "repeat": repeat, "bytes": size, "encode_ns": encode_ns, "decode_ns": decode_ns}));
+            }
+        }
+        result["production_codec"] = json!({"scope": "synthetic arrays repeating the same validated accepted main value; seven in-process samples; allocation included; filesystem, schema validation and equality excluded from timing; no speedup claim", "samples": costs});
         result["publications"] = json!(publication.manifests().iter().zip(publication.artifact_roots()).map(|(manifest, path)| json!({"root": path.strip_prefix(&root).unwrap(), "manifest_hash": manifest.artifact_hash.as_bytes()})).collect::<Vec<_>>());
         result["expected_exports"] = json!(
             semantics
@@ -502,7 +563,7 @@ fn import_fixture(descriptor_path: &Path) -> Value {
         let total = samples.iter().sum::<u128>();
         json!({"queries": samples.len(), "total_ns": total, "min_ns": samples[0], "p50_ns": samples[samples.len()/2], "p95_ns": samples[samples.len()*95/100], "max_ns": samples[samples.len()-1], "queries_per_second": samples.len() as f64 * 1e9 / total.max(1) as f64})
     };
-    json!({"kind": "genuine_json_doc_import", "modules": descriptor["modules"], "first_process_import_ns": timings[0], "repeated_import_ns": &timings[1..], "import_includes": "Doc manifest/main parsing, validation and BTreeMap index construction", "lookup": "native Doc BTreeMap module lookup then exact FQN/origin scan; merging publication indexes and JSON equality outside lookup timing", "hits": measure(&hits, false), "misses": measure(&misses, true), "proof_outcome": descriptor["proof_outcome"], "proof_observations": descriptor["proof_observations"], "cache": "first process is not OS-cache cold"})
+    json!({"kind": "genuine_doc_import", "modules": descriptor["modules"], "first_process_import_ns": timings[0], "repeated_import_ns": &timings[1..], "import_includes": "Doc manifest/main parsing, validation and BTreeMap index construction", "lookup": "native Doc BTreeMap module lookup then exact FQN/origin scan; merging publication indexes and JSON equality outside lookup timing", "hits": measure(&hits, false), "misses": measure(&misses, true), "proof_outcome": descriptor["proof_outcome"], "proof_observations": descriptor["proof_observations"], "cache": "first process is not OS-cache cold"})
 }
 
 fn main() {

@@ -14,7 +14,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use mizar_artifact::store::{CanonicalJson, canonical_json_bytes};
+use mizar_artifact::store::{
+    CanonicalJson, canonical_binary_bytes, canonical_json_bytes, parse_artifact_bytes,
+};
 use mizar_session::Hash;
 
 use crate::cache_key::{
@@ -31,7 +33,7 @@ pub const CACHE_RECORD_MAGIC: &[u8] = b"MIZAR-CACHE-RECORD\0";
 /// Supported content-addressed blob hash family.
 pub const CACHE_BLOB_HASH_FAMILY: &str = "blake3";
 
-const RECORD_FORMAT_VERSION: u32 = 1;
+const RECORD_FORMAT_VERSION: u32 = 2;
 const OUTPUT_HASH_DOMAIN: &str = "mizar-cache/cache-record-output/v1";
 const RECORD_EXTENSION: &str = "mcr";
 const TEMP_FILE_ATTEMPTS: usize = 32;
@@ -265,7 +267,8 @@ impl CacheStoreRoot {
             }
         }
 
-        let bytes = encode_record(record);
+        let bytes =
+            encode_record(record).map_err(|reason| CacheStoreError::InvalidRecord { reason })?;
         let (decoded, output) = decode_record_bytes(&bytes)
             .map_err(|reason| CacheStoreError::InvalidRecord { reason })?;
         validate_decoded_record(&self.root, &record.header.key, decoded, output)
@@ -920,8 +923,9 @@ fn proof_reuse_invalid(key: &CacheKey) -> bool {
         })
 }
 
-fn encode_record(record: &CacheRecord) -> Vec<u8> {
-    let header = canonical_json_bytes(&header_json(&record.header));
+fn encode_record(record: &CacheRecord) -> Result<Vec<u8>, CacheMiss> {
+    let header = canonical_binary_bytes(&header_json(&record.header))
+        .map_err(|_| CacheMiss::CorruptRecord)?;
     let payload = record_payload(record);
     let mut encoded =
         Vec::with_capacity(CACHE_RECORD_MAGIC.len() + 4 + 8 + header.len() + 8 + payload.len());
@@ -931,7 +935,7 @@ fn encode_record(record: &CacheRecord) -> Vec<u8> {
     encoded.extend_from_slice(&header);
     encoded.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     encoded.extend_from_slice(payload);
-    encoded
+    Ok(encoded)
 }
 
 fn record_payload(record: &CacheRecord) -> &[u8] {
@@ -947,7 +951,7 @@ fn decode_record_bytes(bytes: &[u8]) -> Result<(DecodedHeader, Vec<u8>), CacheMi
         .filter(|actual| *actual == CACHE_RECORD_MAGIC)
         .ok_or(CacheMiss::CorruptRecord)?;
     let version = read_u32(bytes, &mut cursor).ok_or(CacheMiss::CorruptRecord)?;
-    if version != RECORD_FORMAT_VERSION {
+    if version != 1 && version != RECORD_FORMAT_VERSION {
         return Err(CacheMiss::UnknownSchema);
     }
     let header_len = read_u64(bytes, &mut cursor).ok_or(CacheMiss::CorruptRecord)? as usize;
@@ -959,7 +963,15 @@ fn decode_record_bytes(bytes: &[u8]) -> Result<(DecodedHeader, Vec<u8>), CacheMi
         return Err(CacheMiss::CorruptRecord);
     }
 
-    let header_json = parse_canonical_json(header_bytes)?;
+    let header_json = if version == 1 {
+        parse_canonical_json(header_bytes)?
+    } else {
+        if !header_bytes.starts_with(b"MIZBIN\0\0") {
+            return Err(CacheMiss::CorruptRecord);
+        }
+        parse_artifact_bytes(header_bytes, "cache record header")
+            .map_err(|_| CacheMiss::CorruptRecord)?
+    };
     let decoded = decoded_header_from_json(header_json)?;
     Ok((decoded, payload.to_vec()))
 }
