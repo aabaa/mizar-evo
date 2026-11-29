@@ -58,6 +58,8 @@ artifact serialization、LSP protocol conversion は所有しない。
 
 `CompilerDriver::check_current_source_unary_caller_ensures(session, snapshots, source, policy)` は ID から Driver 内部のセッションだけを選択する。不明なセッションは拒否し、既存の lane/registry 複合 publication decision が、変更しない [BuildSession チェック](request.md#current-captured-caller-ensures-check) の前後で Current であることを、下位エラーを返す場合にも要求する。current な真偽値・エラーはそのまま返す。この時点の検査は、後の editor/currentness、receipt、status、publication の権限を付与せず、output publisher も要求しない。
 
+`CompilerDriver::consume_current_source_unary_caller_ensures_e4_witness_file_status(session, snapshots, source, policy, read, expected)` は同じ保存セッション選択と前後の複合ガードを、変更しない BuildSession E4 FILE-status 呼出一回に適用する。current なら実際のタプル全体・エラーをそのまま返し、obsolete 拒否は下位エラーに優先する。付与するのはその時点の lane 関連付けだけである。
+
 ## 公開 enum の互換性
 
 この module の public enum はすべて downstream-facing な driver / session boundary

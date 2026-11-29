@@ -59,6 +59,8 @@ acceptance, artifact serialization, or LSP protocol conversion.
 
 `CompilerDriver::check_current_source_unary_caller_ensures(session, snapshots, source, policy)` selects only its stored session by ID. Unknown sessions refuse; the existing combined lane/registry publication decision must be Current before and after one unchanged [BuildSession check](request.md#current-captured-caller-ensures-check), including lower errors. Current boolean/error results pass through unchanged. This point check adds no later editor/currentness, receipt, status or publication authority and requires no output publisher.
 
+`CompilerDriver::consume_current_source_unary_caller_ensures_e4_witness_file_status(session, snapshots, source, policy, read, expected)` applies the same stored selection and combined pre/post guards around one unchanged BuildSession E4 FILE-status call. Its actual whole tuple/error passes through while current; obsolete refusal overrides lower errors. This grants point-lane association only.
+
 ## Public Enum Compatibility
 
 All public enums in this module are downstream-facing driver/session boundary

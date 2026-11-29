@@ -458,6 +458,43 @@ impl CompilerDriver {
         result
     }
 
+    /// Retains the stored capture's E4 FILE status while lane and registry are current.
+    /// This point association grants no later currentness or publication authority.
+    pub fn consume_current_source_unary_caller_ensures_e4_witness_file_status<
+        A: SessionIdAllocator,
+    >(
+        &self,
+        session: BuildSessionId,
+        snapshots: &SnapshotRegistry<A>,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+        read: &mizar_artifact::store::PublishedArtifactRead,
+        expected: &mizar_artifact::proof_witness::ProofWitnessRef,
+    ) -> Result<
+        (
+            mizar_proof::status::ProofStatusProjection,
+            mizar_vc::dependency_slice::DependencySlice,
+            mizar_proof::witness_store::ProofWitnessStagedRef,
+        ),
+        String,
+    > {
+        let session = &self
+            .sessions
+            .get(&session)
+            .ok_or("algorithms.driver.unknown_session")?
+            .session;
+        if self.lanes.publication_decision(snapshots, session) != PublicationDecision::Current {
+            return Err("algorithms.driver.current_session_required".into());
+        }
+        let result = session.consume_current_source_unary_caller_ensures_e4_witness_file_status(
+            snapshots, source, policy, read, expected,
+        );
+        if self.lanes.publication_decision(snapshots, session) != PublicationDecision::Current {
+            return Err("algorithms.driver.current_session_required".into());
+        }
+        result
+    }
+
     pub fn cancellation_policy(&self, session: BuildSessionId) -> Option<&CancellationPolicy> {
         self.sessions
             .get(&session)
