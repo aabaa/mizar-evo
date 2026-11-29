@@ -264,6 +264,13 @@ Call unchanged `stage(self)` once, mapping its error to String. Change only payl
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e1_inhabitation_file(self, read: &PublishedArtifactRead, expected: &ProofWitnessRef) -> Result<ProofWitnessStagedRef, String>` first calls the [caller reader](#caller-ensures-e1-inhabitation-witness-file-reader), preserving its String. Then require DischargedBuiltin, exact `mizar-proof/source-unary-caller-ensures-e1-inhabitation-checked-wire`1.0/canonical=true, absent selected witness hash, equal obligation id/whole typed fingerprint/path/whole kernel_acceptance and entire recovered bytes equal to Draft payload. Own mismatch returns `source unary caller ensures E1 inhabitation witness file staging mismatch`; reader validation fixes the expected Builtin profile and original Interface/evidence versions.
 Call unchanged `stage(self)` once, mapping its error to String. Change only payload_schema to `mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file`1.0/canonical=true, staged_payload_hash to the expected whole FILE hash and artifact_reference_candidate to Some(expected.clone()). Preserve every other staged field and whole provenance by move; generic wire hash and FILE hash remain distinct.
 
+## Caller ensures E2 witness file staging
+
+`ProofWitnessDraft::stage_source_unary_caller_ensures_e2_file(self, read: &PublishedArtifactRead, expected: &ProofWitnessRef) -> Result<ProofWitnessStagedRef, String>` first calls the [caller reader](#caller-ensures-e2-witness-file-reader), preserving its String. Then require DischargedBuiltin, exact `mizar-proof/source-unary-caller-ensures-e2-checked-wire`1.0/canonical=true, absent selected witness hash, equal obligation id/whole typed fingerprint/path/whole kernel_acceptance and entire recovered bytes equal to Draft payload. Own mismatch returns `source unary caller ensures E2 witness file staging mismatch`; reader validation fixes the expected Builtin profile and original Interface/evidence versions.
+Call unchanged `stage(self)` once, mapping its error to String. Change only payload_schema to `mizar-proof/source-unary-caller-ensures-e2-witness-file`1.0/canonical=true, staged_payload_hash to the expected whole FILE hash and artifact_reference_candidate to Some(expected.clone()). Preserve every other staged field and whole provenance by move; generic wire hash and FILE hash remain distinct.
+
+This unpublished association grants no acceptance, replay, cache, currentness or committed publication authority; caller E2 publication remains refused.
+
 ## Provenance Metadata
 
 Staged and published records preserve provenance needed for diagnostics and

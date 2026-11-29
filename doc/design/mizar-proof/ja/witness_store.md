@@ -241,6 +241,12 @@ Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/referen
 
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e1_inhabitation_file(self, read, expected)` は E1 inhabitation reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire1.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
 
+## Caller ensures E2 witness file staging
+
+`ProofWitnessDraft::stage_source_unary_caller_ensures_e2_file(self, read, expected)` は E2 reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire1.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
+
+この未公開の関連付けは acceptance、replay、cache、currentness、committed publication の権限を与えず、caller E2 publication は引き続き拒否する。
+
 ## Provenance Metadata
 
 staged record と published record は、diagnostics と reuse validation に必要な provenance を
