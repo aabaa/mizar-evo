@@ -818,3 +818,7 @@ Check the task off here once tests pass.
 ## Performance follow-up
 
 - [Performance roadmap](../../performance_optimization_roadmap.md): PERF-B06. Pending owner-contract freeze and dependency readiness; no completion credit.
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — consumer of mandatory residual branch and existing guarded-definition contract; no new lowering track.
