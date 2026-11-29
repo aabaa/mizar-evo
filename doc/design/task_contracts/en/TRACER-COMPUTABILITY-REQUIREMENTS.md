@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/TRACER-COMPUTABILITY-REQUIREMENTS.md).
 Status: planned design/inventory only; no new language feature or execution credit.
-Owner: mizar-core (inventory coordination); Checker, Resolver, VC, Proof, Artifact and Test retain implementation ownership.
+Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (inventory coordination); Checker, Resolver, VC, Proof, Artifact and Test retain implementation ownership.
 Authority: [formal PR #43](https://github.com/aabaa/mizar-evo-formal/pull/43#issuecomment-7263199102); [TR-03 draft](https://github.com/aabaa/mizar-evo-formal/blob/919022dad3b927b0e8ff11da2bd009c9e494df93/tracer/resolution-typing.md); pinned spec §§10.3.3, 12.3–12.6, 20.2.4, 20.7.2, 20.9.2–3.
 Reuse P10/Core 44/49, VC 49, existing MVM-R2–R8 and ALG-MVM-EVALUATION; the MML port and formal LIB-01 remain separate consumers.
 
