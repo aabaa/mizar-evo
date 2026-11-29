@@ -1,7 +1,7 @@
 # Task PERF-D07: Untrusted SAT search and checked UNSAT certificates
 
 Canonical language: English; [Japanese companion](../ja/PERF-D07.md).
-Status: owner direction agreed; design and measurement first, implementation not yet frozen.
+Status: full-tier design/measurement slice frozen; production migration remains unfrozen.
 Owner: [mizar-kernel](../../mizar-kernel/en/00.crate_plan.md); coordinate ATP, VC, Proof, Driver, Cache, Artifact and Test.
 Authority: owner decision 2026-11-29; [performance roadmap](../../performance_optimization_roadmap.md); [KERNEL-LOGICAL-INDEPENDENCE](./KERNEL-LOGICAL-INDEPENDENCE.md).
 
@@ -17,3 +17,9 @@ Replace trusted SAT re-search for final logical acceptance with independently ch
 
 ## Acceptance and sequencing
 Early design before generalized Step 7. Implementation after VC53-E1 and existing A01 ranking/readiness, with frozen paired owner contracts. Keep current acceptance path until a separately reviewed migration and validated replacement; no unchecked UNSAT fallback in certificate-only mode. Compare both paths and reject wrong CNF/target, invalid hints, deleted/unknown clauses, missing empty clause and unsupported rules. Final goal is removal of SAT search from the logical TCB, not a fixed LOC or performance gate. Preserve P6/P13, Kernel 32 trigger, existing SMT-03 and native checks; no new dispatch gate, crate or mandatory retention policy. Report actual measured results outside doc and unresolved proof/trust assumptions.
+
+## Frozen evaluation slice
+Use the [private evaluation design](../../mizar-kernel/en/sat_checker.md#certificate-evaluation-design) in existing `mizar-test` source-candidate tests; change no production acceptance or schema. Reuse genuine registration candidates, normal admission and Kernel encoding; establish one solver-produced replay before expanding tests. Missing genuine production or a specification decision stops this slice.
+Matrix (six families): genuine single/multiple registration cold/warm/rename-edit comparisons; target/context/polarity/CNF binding mutations; malformed/truncated/missing/unsupported records; ordered propagation, additions/deletions and invalid references; byte/step/storage exhaustion; unchanged SAT/UNSAT and source publication behavior. Preserve existing tests; no new semantic credit.
+Measure current re-search versus pinned CaDiCaL direct LRAT production plus independent replay; report unsupported outcomes, inclusive phase costs, bytes, resources and trust limits outside `doc/`. Formal #7/#25 remain assurance dependencies, not verified-production claims. Defer RAT, conversion, persistence and production wiring.
+Require independent specification, sufficiency, precision, volume and source/EN-JA reviews. Run both lint-policy/link suites; executable changes also require fmt, Clippy, affected source-candidate/Kernel groups and genuine end-to-end publication. Full regression follows cadence; exit requires supported comparison and fail-closed controls.

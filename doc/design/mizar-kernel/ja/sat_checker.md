@@ -91,6 +91,18 @@ random and heuristic surface について明示的に assert する: `random_var
 これらの deterministic heuristic controls は test するが、`SatCheckContext` や evidence には
 expose しない。
 
+## 証跡評価の設計
+
+これは非公開の診断用評価のみを対象とする。通常のserviceは言語仕様21.7の信頼されたBatSat再探索を維持する。実際のregistration candidateに対し通常serviceでtarget、profile、極性、文脈、importを検査した後、`encode_formula_evidence`から正確で不変の問題を得る。この評価は独立したadmissionの代替でも証跡に基づくstatus公開でもなく、FOL・等号検査を複製しない。本番移行には別途レビューしたadmission共有と仕様変更の承認が必要である。
+
+Kernelの読み取り専用節から簡約せずDIMACSを出力し、節順と変数IDを維持する。原節IDは1始まりの位置とする。replayを期待target/profile、candidate全体と正当な文脈、encoding version、正確なcanonical problem bytesに構造的に結び付ける。solver提供のhashやCNFを権威としない。入力変更時は期待問題を再導出する。solverの前処理と補助変換は非信頼であり、原節に対する証跡によって正当化する。
+
+初期形式はASCII LRATのRUP recordのみとする。追加は正の追加ID、符号付き非零literal、零、正の順序付きhint ID、零。削除は現在の追加ID、`d`、active節ID、零とする。十進tokenは検査した整数範囲内でなければならない。余分なtoken、終端欠落、binary入力、負のhint（RAT）を拒否する。追加IDは原節と過去の追加IDより厳密に増加し再利用しない。削除はactive節のみを指定し現在の追加IDを保持する。literalは既存変数のみとし、重複・相補literalを拒否する。暗黙の節やsolver提供の原節は認めない。
+
+各追加についてliteralの否定を新しい割当てに置く。指定されたactive節を順番通りに訪問し、未充足unitは残りのliteralを強制し、未充足empty節は矛盾を確立する。充足済み・非unitのhint、未知・削除済み参照、矛盾欠落、矛盾後のhintを拒否する。検査後にのみ追加節をactiveにする。成功には検査済み空節追加と入力末尾までの完全parseを要し、UNSAT flagや矛盾した原CNFだけでは証跡成功としない。削除は証明を生成しない。不正・欠落・古い・途中切れ・未対応証跡、およびbyte、record、節/literal保存量、伝播budgetの枯渇は診断成功を与えない。producerの実行時間と出力量も別途制限し、process失敗で未検査UNSATへfallbackしない。
+
+同一の実ソース由来問題で現行再探索と固定版の直接LRAT生成＋replayを比較する。初回process、反復process、ソース編集を区別し、未確立のcache-cold保証とは区別する。admission/encoding、外部生成・転送を含む時間、replay、証跡/CNF bytes、成功/未対応件数、resourceの帰属と保持入力を記録する。探索・証跡生成の排他的時間やcomponentから製品全体の高速化を主張しない。形式保証には正当な前提、代入・等号、極性、充足可能性を保存するencoding、RUP健全性の合成が必要である。本番実装のrefinementとソースadmissionは別の保証義務である。
+
 ## Gap classification
 
 - `test_gap`: task 27 は satisfiable rejection、unsatisfiable acceptance、limit failure、

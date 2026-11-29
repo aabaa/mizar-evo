@@ -94,6 +94,18 @@ false`, `rnd_init_act = false`, `phase_saving = 2`, `luby_restart = true`,
 `restart_first = 100`, and `restart_inc = 2.0`. These deterministic heuristic
 controls are tested but not exposed through `SatCheckContext` or evidence.
 
+## Certificate Evaluation Design
+
+This design covers private diagnostic evaluation only. The normal service retains trusted BatSat re-search under language specification 21.7. The experiment first uses that service to validate genuine registration candidate target, profile, polarity, context and imports, then reuses `encode_formula_evidence` to obtain the exact immutable problem. It does not independently replace admission, publish certificate-based status or duplicate FOL/equality checking. A later production migration needs separately reviewed admission sharing and specification authorization.
+
+Export DIMACS directly from read-only Kernel clauses without simplification, preserving clause order and variable IDs; original clause IDs are their one-based positions. Bind replay to the expected target/profile, full candidate and justified context, encoding version and exact canonical problem bytes, compared structurally rather than trusting a solver hash or CNF. Re-derive the expected problem for changed inputs. Solver preprocessing and auxiliary transformations are untrusted and must be justified by proof steps over these original clauses.
+
+Initially accept ASCII LRAT RUP records only: positive addition ID, signed nonzero literals, zero, positive ordered hint IDs, zero; or current addition ID, `d`, active clause IDs, zero. Decimal tokens must fit checked integer bounds; reject extra tokens, missing terminators, binary input and negative hints (RAT). Addition IDs strictly increase beyond every original/previous addition ID and are never reused. Deletions name active clauses and retain the current addition ID. Literals use existing variables; reject duplicate or complementary literals. No implicit clauses or solver-supplied originals are admitted.
+
+For each addition, negate its literals into a fresh assignment. Visit exactly the named active clauses in order: an unsatisfied unit forces its remaining literal; an unsatisfied empty clause establishes conflict. Reject satisfied/non-unit hints, unknown/deleted references, absent conflict and hints following conflict. Only after this check may the clause become active. Success requires a checked empty-clause addition and complete parsing through end of input; an UNSAT flag or an original contradictory CNF alone grants no certificate result. Deletions cannot create evidence. Invalid, absent, stale, truncated or unsupported evidence and any exhausted byte, record, clause/literal storage or propagation budget yield no diagnostic certificate success. Bound producer lifetime/output separately; process failure never falls back to unchecked UNSAT.
+
+Compare identical genuine source-derived problems using current re-search and pinned direct-LRAT production plus replay. Distinguish first-process, repeated-process and source-edit runs from unavailable cache-cold guarantees; record admission/encoding separately, inclusive external production/transfer, replay, proof/CNF bytes, success/unsupported counts, resource attribution and retained inputs. Do not claim exclusive search/proof timings or whole-product acceleration from these components. Formal assurance must compose justified premises, instantiation/equality, polarity, satisfiability-preserving encoding and RUP soundness; production implementation refinement and source admission remain separate obligations.
+
 ## Gap Classification
 
 - `test_gap`: task 27 must cover satisfiable rejection, unsatisfiable
