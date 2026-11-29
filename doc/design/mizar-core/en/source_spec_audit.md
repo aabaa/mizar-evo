@@ -115,7 +115,8 @@ Top-level public items:
   `SubstitutionSideConditions`, `FreshnessConfig`,
   `NormalizedTermOrFormulaPath`, `Substitution`, `SubstitutionResult`,
   `SubstitutionOutput`, `FreshnessWitness`, `BinderDiagnostic`,
-  `BinderDiagnosticClass`, `DefinitionClosure`, `DefinitionExpansion`
+  `BinderDiagnosticClass`, `DefinitionClosure`, `DefinitionExpansion`,
+  `TermBank`, `TermRelation`
 
 Public functions:
 

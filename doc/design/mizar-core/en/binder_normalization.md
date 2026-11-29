@@ -634,6 +634,7 @@ added without breaking downstream exhaustive matches.
 | `SubstitutionReplacement` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `CapturePolicy` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `SubstitutionResult` | `#[non_exhaustive]` downstream forward-compatible surface. |
+| `TermRelation` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `BinderDiagnosticClass` | `#[non_exhaustive]` downstream forward-compatible surface. |
 
 No exhaustive public enum exceptions are owned by this module. Internal

@@ -114,7 +114,8 @@ top-level public item:
   `SubstitutionSideConditions`, `FreshnessConfig`,
   `NormalizedTermOrFormulaPath`, `Substitution`, `SubstitutionResult`,
   `SubstitutionOutput`, `FreshnessWitness`, `BinderDiagnostic`,
-  `BinderDiagnosticClass`, `DefinitionClosure`, `DefinitionExpansion`
+  `BinderDiagnosticClass`, `DefinitionClosure`, `DefinitionExpansion`,
+  `TermBank`, `TermRelation`
 
 public function:
 

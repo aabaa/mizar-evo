@@ -603,6 +603,7 @@ canonicalization、diagnostic category を下流 crate の exhaustive match を�
 | `SubstitutionReplacement` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `CapturePolicy` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `SubstitutionResult` | `#[non_exhaustive]` downstream forward-compatible surface。 |
+| `TermRelation` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `BinderDiagnosticClass` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 
 この module が所有する exhaustive public enum exception はない。現在の variant を意図的に

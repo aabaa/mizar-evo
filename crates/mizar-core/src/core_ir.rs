@@ -310,7 +310,7 @@ impl CoreTerm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum CoreTermKind {
     Var(CoreVarId),

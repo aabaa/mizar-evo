@@ -6,7 +6,11 @@
 use crate::core_ir::{
     CoreBinder, CoreDiagnosticId, CoreDiagnosticMessageKey, CoreFormulaId, CoreFormulaKind, CoreIr,
     CoreItemId, CoreNodeRef, CoreSourceRef, CoreTermId, CoreTermKind, CoreTypePredicate, CoreVarId,
-    CoreVarRole, GeneratedOriginKey, GeneratedOriginKind,
+    CoreVarRole, GeneratedOriginId, GeneratedOriginKey, GeneratedOriginKind,
+};
+use mizar_checker::{
+    type_checker::{NormalizedTypeStatus, NormalizedTypeTable, TypeHeadRef},
+    typed_ast::NormalizedTypeId,
 };
 use mizar_resolve::resolved_ast::SymbolId;
 use mizar_session::SourceId;
@@ -779,6 +783,426 @@ pub fn expand_definition_closure(
         },
         freshness_witnesses: state.freshness_witnesses,
     })
+}
+
+/// Advisory, typed first-order retrieval relations, with stored terms on the left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TermRelation {
+    Exact,
+    Variant,
+    Generalization,
+    Instance,
+    Unification,
+}
+
+/// Immutable semantic keys over original occurrences in one fixed binding context.
+#[derive(Debug)]
+pub struct TermBank<'a> {
+    core: &'a CoreIr,
+    context: &'a BinderContext,
+    term_types: &'a BTreeMap<CoreTermId, NormalizedTypeId>,
+    diagnostic_source: &'a CoreSourceRef,
+    representatives: Vec<CoreTermId>,
+    occurrences: BTreeMap<CoreTermId, Vec<CoreTermId>>,
+    origins: BTreeMap<GeneratedOriginId, GeneratedOriginId>,
+}
+
+impl<'a> TermBank<'a> {
+    pub fn new(
+        core: &'a CoreIr,
+        context: &'a BinderContext,
+        types: &'a NormalizedTypeTable,
+        term_types: &'a BTreeMap<CoreTermId, NormalizedTypeId>,
+        diagnostic_source: &'a CoreSourceRef,
+    ) -> BinderResult<Self> {
+        let state = RawNormalizationState::new(core, context, diagnostic_source);
+        validate_context_frames(context, diagnostic_source)?;
+        let depth = context_depth(context, diagnostic_source)?;
+        if term_types.len() != core.terms().len()
+            || term_types.keys().any(|id| core.terms().get(*id).is_none())
+        {
+            return Err(state.malformed("incomplete-term-types"));
+        }
+        // The immutable Checker table owns type canonicalization. Check every
+        // reachable reference/status, including both attribute polarities.
+        let mut type_pending: Vec<_> = term_types.values().copied().collect();
+        let mut checked_types = BTreeSet::new();
+        while let Some(id) = type_pending.pop() {
+            if !checked_types.insert(id) {
+                continue;
+            }
+            let ty = types
+                .get(id)
+                .ok_or_else(|| state.malformed("missing-normalized-type"))?;
+            if ty.status != NormalizedTypeStatus::Known || matches!(ty.head, TypeHeadRef::Error(_))
+            {
+                return Err(state.malformed("unknown-term-type"));
+            }
+            type_pending.extend(ty.args.iter().copied());
+            for attr in ty
+                .attributes
+                .positive()
+                .iter()
+                .chain(ty.attributes.negative())
+            {
+                type_pending.extend(attr.args.iter().copied());
+            }
+        }
+        let mut bank = Self {
+            core,
+            context,
+            term_types,
+            diagnostic_source,
+            representatives: vec![CoreTermId::new(0); core.terms().len()],
+            occurrences: BTreeMap::new(),
+            origins: BTreeMap::new(),
+        };
+        for frame in &context.frames {
+            bank.validate_variable(frame.original_var, &state)?;
+        }
+        let mut semantic_origins = BTreeMap::new();
+        let mut keys = BTreeMap::new();
+        let mut variable_types = BTreeMap::new();
+        let mut pending = vec![0; core.terms().len()];
+        let mut parents = vec![Vec::new(); core.terms().len()];
+        let mut ready = BTreeSet::new();
+        for (id, term) in core.terms().iter() {
+            let ty = term_types
+                .get(&id)
+                .ok_or_else(|| state.malformed("missing-term-type"))?;
+            match &term.kind {
+                CoreTermKind::Var(var) => {
+                    bank.validate_variable(*var, &state)?;
+                    canonical_term(
+                        &NormalizedTerm::var(state.normalize_var(*var)),
+                        context,
+                        diagnostic_source,
+                    )?;
+                    if variable_types
+                        .insert(*var, *ty)
+                        .is_some_and(|old| old != *ty)
+                    {
+                        return Err(state.malformed("conflicting-variable-types"));
+                    }
+                }
+                CoreTermKind::Generated { origin, .. } => {
+                    let normalized = state.normalize_generated_origin(*origin)?;
+                    for var in &core
+                        .generated()
+                        .get(*origin)
+                        .expect("validated origin")
+                        .params
+                    {
+                        bank.validate_variable(*var, &state)?;
+                    }
+                    validate_generated_origin_shape(
+                        &normalized,
+                        context,
+                        diagnostic_source,
+                        depth,
+                    )?;
+                    let representative = *semantic_origins
+                        .entry(canonicalize_generated_origin(&normalized))
+                        .or_insert(*origin);
+                    bank.origins.insert(*origin, representative);
+                }
+                CoreTermKind::Numeral(_) => return Err(state.malformed("unsupported-core-numeral")),
+                CoreTermKind::Error(id) => {
+                    state.ensure_diagnostic(*id, "missing-term-error-diagnostic")?;
+                }
+                _ => {}
+            }
+            let children = Self::children(&term.kind);
+            pending[id.index()] = children.len();
+            if children.is_empty() {
+                ready.insert(id);
+            }
+            for child in children {
+                let Some(dependents) = parents.get_mut(child.index()) else {
+                    return Err(state.malformed("missing-core-term"));
+                };
+                dependents.push(id);
+            }
+        }
+        let mut processed = 0;
+        while let Some(id) = ready.pop_first() {
+            let mut kind = core.terms().get(id).expect("validated term").kind.clone();
+            match &mut kind {
+                CoreTermKind::Apply { args, .. }
+                | CoreTermKind::Tuple(args)
+                | CoreTermKind::SetEnum(args) => {
+                    for child in args {
+                        *child = bank.representatives[child.index()];
+                    }
+                }
+                CoreTermKind::Select { base, .. } => *base = bank.representatives[base.index()],
+                CoreTermKind::Generated { origin, args } => {
+                    *origin = bank.origins[origin];
+                    for child in args {
+                        *child = bank.representatives[child.index()];
+                    }
+                }
+                _ => {}
+            }
+            let representative = *keys.entry((kind, term_types[&id])).or_insert(id);
+            bank.representatives[id.index()] = representative;
+            bank.occurrences.entry(representative).or_default().push(id);
+            processed += 1;
+            for parent in &parents[id.index()] {
+                pending[parent.index()] -= 1;
+                if pending[parent.index()] == 0 {
+                    ready.insert(*parent);
+                }
+            }
+        }
+        if processed != core.terms().len() {
+            return Err(state.malformed("cyclic-core-term"));
+        }
+        for members in bank.occurrences.values_mut() {
+            members.sort_unstable();
+        }
+        Ok(bank)
+    }
+
+    fn validate_variable(
+        &self,
+        var: CoreVarId,
+        state: &RawNormalizationState<'_>,
+    ) -> BinderResult<()> {
+        if !self.context.variable_classes.contains_key(&var)
+            || !self.context.variable_roles.contains_key(&var)
+            || !self.context.variable_sorts.contains_key(&var)
+        {
+            return Err(BinderDiagnostic::new(
+                BinderDiagnosticClass::MissingVariableMetadata,
+                self.diagnostic_source.clone(),
+                "missing-variable-metadata",
+            ));
+        }
+        if self.context.variable_sorts[&var] != NormalizedVarSort::Term {
+            return Err(BinderDiagnostic::new(
+                BinderDiagnosticClass::SortMismatch,
+                state.diagnostic_source.clone(),
+                "variable-sort-mismatch",
+            ));
+        }
+        Ok(())
+    }
+
+    fn children(kind: &CoreTermKind) -> &[CoreTermId] {
+        match kind {
+            CoreTermKind::Apply { args, .. }
+            | CoreTermKind::Tuple(args)
+            | CoreTermKind::SetEnum(args)
+            | CoreTermKind::Generated { args, .. } => args,
+            CoreTermKind::Select { base, .. } => std::slice::from_ref(base),
+            _ => &[],
+        }
+    }
+
+    pub fn representative(&self, id: CoreTermId) -> BinderResult<CoreTermId> {
+        self.representatives
+            .get(id.index())
+            .copied()
+            .ok_or_else(|| {
+                RawNormalizationState::new(self.core, self.context, self.diagnostic_source)
+                    .malformed("missing-core-term")
+            })
+    }
+
+    pub fn query(
+        &self,
+        query: CoreTermId,
+        relation: TermRelation,
+        visible_roots: &BTreeSet<CoreTermId>,
+    ) -> BinderResult<Vec<CoreTermId>> {
+        let representative = self.representative(query)?;
+        self.validate_roots(visible_roots)?;
+        Ok(if relation == TermRelation::Exact {
+            self.occurrences[&representative]
+                .iter()
+                .copied()
+                .filter(|id| visible_roots.contains(id))
+                .collect()
+        } else {
+            visible_roots
+                .iter()
+                .copied()
+                .filter(|id| self.matches(*id, query, relation))
+                .collect()
+        })
+    }
+
+    pub fn query_subterms(
+        &self,
+        query: CoreTermId,
+        relation: TermRelation,
+        visible_roots: &BTreeSet<CoreTermId>,
+    ) -> BinderResult<Vec<(CoreTermId, Vec<usize>, CoreTermId)>> {
+        self.representative(query)?;
+        self.validate_roots(visible_roots)?;
+        let mut hits = Vec::new();
+        for root in visible_roots {
+            let mut pending = vec![(*root, Vec::new())];
+            while let Some((id, path)) = pending.pop() {
+                if self.matches(id, query, relation) {
+                    hits.push((*root, path.clone(), id));
+                }
+                for (index, child) in
+                    Self::children(&self.core.terms().get(id).expect("validated term").kind)
+                        .iter()
+                        .enumerate()
+                        .rev()
+                {
+                    let mut child_path = path.clone();
+                    child_path.push(index);
+                    pending.push((*child, child_path));
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    fn validate_roots(&self, roots: &BTreeSet<CoreTermId>) -> BinderResult<()> {
+        for root in roots {
+            self.representative(*root)?;
+        }
+        Ok(())
+    }
+
+    fn flexible(
+        &self,
+        side: bool,
+        id: CoreTermId,
+        relation: TermRelation,
+    ) -> Option<(bool, CoreVarId)> {
+        let CoreTermKind::Var(var) = self.core.terms().get(id).expect("validated term").kind else {
+            return None;
+        };
+        (self.context.variable_classes[&var] == NormalizedVarClass::Schematic
+            && !self
+                .context
+                .frames
+                .iter()
+                .any(|frame| frame.original_var == var)
+            && match relation {
+                TermRelation::Generalization => !side,
+                TermRelation::Instance => side,
+                TermRelation::Variant | TermRelation::Unification => true,
+                TermRelation::Exact => false,
+            })
+        .then_some((side, var))
+    }
+
+    fn matches(&self, stored: CoreTermId, query: CoreTermId, relation: TermRelation) -> bool {
+        if relation == TermRelation::Exact {
+            return self.representatives[stored.index()] == self.representatives[query.index()];
+        }
+        // A side bit keeps stored and query schematic namespaces disjoint.
+        let mut substitutions = BTreeMap::new();
+        let mut renaming = BTreeMap::new();
+        let mut inverse = BTreeMap::new();
+        let mut pending = vec![((false, stored), (true, query))];
+        let mut checked = BTreeSet::new();
+        while let Some((left, right)) = pending.pop() {
+            let dereference = |mut node: (bool, CoreTermId)| {
+                while let Some(next) = self
+                    .flexible(node.0, node.1, relation)
+                    .and_then(|var| substitutions.get(&var))
+                {
+                    node = *next;
+                }
+                node
+            };
+            let left = dereference(left);
+            let right = dereference(right);
+            if self.term_types[&left.1] != self.term_types[&right.1] {
+                return false;
+            }
+            let left_var = self.flexible(left.0, left.1, relation);
+            let right_var = self.flexible(right.0, right.1, relation);
+            if relation == TermRelation::Variant && (left_var.is_some() || right_var.is_some()) {
+                let (Some(left_var), Some(right_var)) = (left_var, right_var) else {
+                    return false;
+                };
+                if renaming
+                    .insert(left_var, right_var)
+                    .is_some_and(|old| old != right_var)
+                    || inverse
+                        .insert(right_var, left_var)
+                        .is_some_and(|old| old != left_var)
+                {
+                    return false;
+                }
+                continue;
+            }
+            if let Some((var, target)) = left_var
+                .map(|var| (var, right))
+                .or_else(|| right_var.map(|var| (var, left)))
+            {
+                if left_var == right_var {
+                    continue;
+                }
+                let mut occurs_pending = vec![target];
+                let mut occurs_checked = BTreeSet::new();
+                while let Some(node) = occurs_pending.pop() {
+                    let node = dereference(node);
+                    if self.flexible(node.0, node.1, relation) == Some(var) {
+                        return false;
+                    }
+                    if occurs_checked.insert(node) {
+                        occurs_pending.extend(
+                            Self::children(
+                                &self.core.terms().get(node.1).expect("validated term").kind,
+                            )
+                            .iter()
+                            .map(|child| (node.0, *child)),
+                        );
+                    }
+                }
+                substitutions.insert(var, target);
+                continue;
+            }
+            if !checked.insert((left, right)) {
+                continue;
+            }
+            let left_kind = &self.core.terms().get(left.1).expect("validated term").kind;
+            let right_kind = &self.core.terms().get(right.1).expect("validated term").kind;
+            let same_head = match (left_kind, right_kind) {
+                (CoreTermKind::Var(a), CoreTermKind::Var(b)) => a == b,
+                (CoreTermKind::Const(a), CoreTermKind::Const(b)) => a == b,
+                (
+                    CoreTermKind::Apply { functor: a, .. },
+                    CoreTermKind::Apply { functor: b, .. },
+                ) => a == b,
+                (
+                    CoreTermKind::Select { selector: a, .. },
+                    CoreTermKind::Select { selector: b, .. },
+                ) => a == b,
+                (CoreTermKind::Tuple(_), CoreTermKind::Tuple(_))
+                | (CoreTermKind::SetEnum(_), CoreTermKind::SetEnum(_)) => true,
+                (
+                    CoreTermKind::Generated { origin: a, .. },
+                    CoreTermKind::Generated { origin: b, .. },
+                ) => self.origins[a] == self.origins[b],
+                (CoreTermKind::Error(a), CoreTermKind::Error(b)) => a == b,
+                _ => false,
+            };
+            let left_children = Self::children(left_kind);
+            let right_children = Self::children(right_kind);
+            if !same_head || left_children.len() != right_children.len() {
+                return false;
+            }
+            pending.extend(
+                left_children
+                    .iter()
+                    .zip(right_children)
+                    .map(|(a, b)| ((left.0, *a), (right.0, *b))),
+            );
+        }
+        true
+    }
 }
 
 pub fn normalize_core_term(
