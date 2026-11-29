@@ -471,7 +471,6 @@ ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-257C4C
 ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-LEXICAL-ADMISSION-257C4C1.md	29
 ceremony_tokens	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-MULTI-CAPTURE-257C4C7.md	15
 ceremony_tokens	doc/design/todo.md	2
-contract_fanout	PERF-D07	1
 contract_fanout	248P	6
 contract_fanout	249M	14
 contract_fanout	249PI	8
@@ -536,6 +535,7 @@ contract_fanout	CORE-SOURCE-STRUCTURE-ITEM-CONTEXT-33I263	12
 contract_fanout	CORE-STRUCTURE-PROPERTY-DEFINITION-OWNER-IR264	12
 contract_fanout	PARSER-FRAENKEL-GENERATOR-DELIMITER-257C4C8P	2
 contract_fanout	PARSER-TEMPLATE-TYPEHEAD-277P1	8
+contract_fanout	PERF-D07	1
 contract_fanout	RESOLVE-FRAENKEL-CONTAINING-OWNER-33R	8
 contract_fanout	RESOLVE-FRAENKEL-GENERATOR-VAR-277R2	12
 contract_fanout	RESOLVE-FRAENKEL-NESTED-CAPTURE-257C4C2	4
