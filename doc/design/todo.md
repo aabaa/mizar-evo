@@ -1228,6 +1228,10 @@ Core 48 additionally owns the missing-`return`-or-`fail` diagnostic, and Core 46
 contract self-reference rejection. Public codes E0330, E0501, and E0502 stay
 spec-reserved until a separately authorized diagnostics adoption.
 
+### Variable and proposition-label namespace clarification [ ]
+
+1. [ ] [RESOLVE-VARIABLE-LABEL-NAMESPACE](./task_contracts/en/RESOLVE-VARIABLE-LABEL-NAMESPACE.md) — owner-approved same-spelling legality; specification and regression coverage, implementation changes only if needed. Preserve existing dispatch gates.
+
 ### Reflected-syntax implementation [ ]
 
 Active implementation contracts follow their own dependencies; completed AST-SPEC records remain specification-transfer history.
