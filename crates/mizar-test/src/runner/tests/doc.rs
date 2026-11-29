@@ -5784,7 +5784,7 @@ mod doc10_authenticated {
         );
         std::fs::write(path, bytes).unwrap();
         let manifest_path = dep.root.join("artifact-manifest.json");
-        let manifest_bytes = std::fs::read_to_string(&manifest_path).unwrap();
+        let manifest_bytes = std::fs::read(&manifest_path).unwrap();
         let mut unsupported =
             mizar_artifact::manifest::artifact_manifest_json(&dep.manifest).unwrap();
         let mizar_artifact::store::CanonicalJson::Object(fields) = &mut unsupported else {
