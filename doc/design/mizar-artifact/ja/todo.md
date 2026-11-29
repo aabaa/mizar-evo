@@ -1,5 +1,7 @@
 # mizar-artifact TODO
 
+- [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) / [EXEC-02](../../task_contracts/ja/EXEC-02.md) — 連携先：方式CをR3-Q1の値/形式freezeへ反映。実行Artifact/loader所有者と証拠gateを維持。
+
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
 ## 状態の凡例
