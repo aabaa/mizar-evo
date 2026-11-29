@@ -768,3 +768,7 @@ cargo test -p mizar-vc
 ## 性能改善の後続作業
 
 - [性能改善ロードマップ](../../performance_optimization_roadmap.md): PERF-B06. 契約レビューと依存条件成立後に着手。
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 必須残余分岐と既存guarded-definition契約を消費。新規lowering系列は設けない。
