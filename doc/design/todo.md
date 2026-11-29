@@ -1364,6 +1364,10 @@ early because its result qualifies what the active corpus demonstrates.
 3. [x] Checker 281 — [exact-profile retirement](./task_contracts/en/QUALITY-EXACT-PROFILE-RETIREMENT.md);
    completed through Task 284 exit criterion 3.
 
+### Conditional definiens coverage (specification amendment) [ ]
+
+- [ ] [DEF-OTHERWISE-REQUIRED](./task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — require an explicit otherwise in conditional term/formula definientia; keep ordinary definitions and consistency obligations unchanged. Synchronize specification/Parser and existing guarded-definition consumer contracts without changing active dispatch gates.
+
 ### Statement review aids (specification amendment) [ ]
 
 The September 2026 amendment to specification chapters 21-23 and Appendix D
