@@ -10,6 +10,8 @@ P19 computation scope evidence: [RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE](../../t
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
+- [ ] [RESOLVE-VARIABLE-LABEL-NAMESPACE](../../task_contracts/ja/RESOLVE-VARIABLE-LABEL-NAMESPACE.md) — 変数名と命題ラベルの独立した名前空間を明文化し、既存実装と回帰テストを確認する。
+
 - [x] [元ソースの定理 lexical context](../../task_contracts/ja/RESOLVE-CHECKER-SOURCE-THEOREM-LEXICAL-CONTEXTS.md).
 - [x] [Original-source declaration shells](../../task_contracts/ja/RESOLVE-SOURCE-DECLARATION-SHELLS.md).
 
