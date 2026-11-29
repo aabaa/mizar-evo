@@ -1391,6 +1391,8 @@ Initial pinned static audit and owner contracts; no second dispatch queue. Prese
 3. [ ] [VC-PREMISE-ADMISSIBILITY](./task_contracts/en/VC-PREMISE-ADMISSIBILITY.md) — VC-owned production premise-admission audit (formal PR #42 B1); reuse existing context/status contracts and P6. Targeted corrections only on concrete findings.
 4. [ ] [DEF-INTRODUCTION-ORDER](./task_contracts/en/DEF-INTRODUCTION-ORDER.md) — Checker-owned declaration-site inhabitation and definition introduction audit (formal PR #42 B2); reuse Checker 40/43/47 and existing Step 5C/VC owners. Review before corresponding generalization; no new global dispatch gate or spec change.
 
+5. [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](./task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Core-coordinated executable library/finite predicate/Algorithm capability inventory using formal TR-03 as a genuine consumer. Reuse P10, Core 44/49, VC 49 and MVM-R2–R8; identify actual gaps before proposing implementation or language changes. No new dispatch gate.
+
 ### Future SMT theory and solver integration (Oirase investigation) [ ]
 
 Owner-approved planning inventory; not an insertion into the active execution queue.
