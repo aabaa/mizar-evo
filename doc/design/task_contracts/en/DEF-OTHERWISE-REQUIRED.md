@@ -1,6 +1,6 @@
 # Task DEF-OTHERWISE-REQUIRED: Require otherwise in conditional definientia
 Canonical language: English; [Japanese companion](../ja/DEF-OTHERWISE-REQUIRED.md).
-Status: planned. Owner: language specification and Parser; Checker/Core/VC consumers.
+Status: planned. Owner: language specification and [Parser](../../mizar-parser/en/00.crate_plan.md); Checker/Core/VC consumers.
 Authority: owner decision following [mizar-evo-formal PR #41](https://github.com/aabaa/mizar-evo-formal/pull/41), finding D2; existing EN06/09/10/16 and Appendix A.
 
 ## Language decision
