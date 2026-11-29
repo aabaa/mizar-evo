@@ -270,3 +270,86 @@ task 2 はこの仕様を導入した。source implementation は後続 task に
 `parse_canonical_json_bytes(bytes: &[u8], artifact_path: &str) -> Result<CanonicalJson, StoreIoError>` は既存 UTF-8 検査と未変更の private canonical parser を使う。artifact_path は診断 context だけに複写し、filesystem path として検査しない。既存 InvalidUtf8/CorruptCanonicalJson/NonCanonicalJson の分類・位置・path と canonical value grammar を維持する。
 結果は未信頼 data のみで、I/O、hash/schema 検証、source currentness、受理・公開を認めない。read_published_artifact は先行する hash-domain option guard と root/path/read guard の順序を維持し、file read 後に委譲してから従来の hash 計算・expected-hash 比較を行う。parser/serializer/schema と旧 error 順序は維持する。
 既存 store/tests.rs へ nested/Unicode canonical value、malformed UTF-8/JSON/duplicate/noncanonical bytes、実 filesystem read との正確な分類・位置・path 一致、診断 context 専用 path を検証する test を追加する。旧 read fixture/matrix は維持し、将来の ModuleSummary/SignatureCollection 統合は別責務とする。
+
+## 永続知識と検索の候補設計
+
+本節は内部設計案であり、新たな受入形式ではない。[パッケージ仕様 §23.5・§23.7](../../../spec/ja/23.package_management_and_build_system.md)、既存の公開規則、独立した Kernel 証拠検証を維持する。公開 artifact と仕様で定める cluster-db ファイルは JSON のままとし、binary 採用には別途 owner 契約のレビューと EN/JA 仕様移行の承認を要する。言語の正規化、source replay の削除、証明方針、coverage は変更しない。
+
+### 実経路と識別子
+
+| owner とソース | 既存 producer・reader・索引、および維持する境界 |
+|---|---|
+| [Core](../../../../crates/mizar-core/src/core_ir.rs)、[Checker](../../../../crates/mizar-checker/src/type_checker.rs) | CoreIr の表と source map は局所 occurrence ID を保持する。NormalizedTypeTable/StructuralTypeKey の構造的型識別と、文脈依存 TypeFactTable の事実は別物であり、ポインタ一致や構文の類似で occurrence を統合しない。 |
+| [IR](../../../../crates/mizar-ir/src/storage.rs)、[identity registry](../../../../crates/mizar-ir/src/identity.rs) | IrStorageService は resident/blob 値を seal し typed handle を検証する。slot/generation/schema/hash と snapshot/output lineage は意味ノード ID ではない。 |
+| [Resolve](../../../../crates/mizar-resolve/src/module_summary_reuse.rs)、[Cache](../../../../crates/mizar-cache/src/cluster_db.rs) | read_and_project は検証済 export を読む。ClusterDbIndex が graph/subsumption、attr/type/reduction 索引、module 更新、import-scoped view を既に所有する。既存の可視性・文脈キーと map を再利用する。 |
+| [Driver](../../../../crates/mizar-driver/src/frontend_adapter/publication.rs)、[Build](../../../../crates/mizar-build/src/artifact_commit.rs) | publish_native_output/retained_native_decoder が実出力と framing を保持し、commit_manifest_updates が決定的な公開 transaction を所有する。検索は出力の公開・認証を行わない。 |
+| [VC](../../../../crates/mizar-vc/src/dependency_slice.rs)、[Proof](../../../../crates/mizar-proof/src/witness_store.rs)、[Kernel](../../../../crates/mizar-kernel/src/checker.rs) | 依存 slice/reuse key、witness の完全な対応、imported fact/certificate/evidence の検証は検索から独立する。保存 status や索引への所属は受入根拠にならない。 |
+| [ATP](../../../../crates/mizar-atp/src/translator.rs) | translate_problem は検証済 formula projection を使う。構造候補検索や premise ranking は Step 6/7 producer と MVM gate を置き換えない。 |
+| [LSP](../../../../crates/mizar-lsp/src/metadata.rs)、[Doc](../../../../crates/mizar-doc/src/doc_build.rs) | artifact_hover/artifact_definition、read_published_export_index は実 consumer である。source/range、公開との対応、OpenBuffer の currentness は引き続き owner が確認する。 |
+| [Driver fixture](../../../../crates/mizar-driver/tests/source_load/native_theorem_artifact.rs)、[Cache fixture](../../../../crates/mizar-cache/src/cluster_db/tests.rs)、[LSP fixture](../../../../crates/mizar-lsp/src/metadata_tests.rs) | 実公開・readback・拒否、origin 更新と索引削除、可視性/schema/toolchain、異なる source の対照を後続テストの基盤とする。Test は harness を所有し、意味識別子を定義しない。 |
+
+### 意味 bank と任意の共有
+
+module-local な不変 typed Type/Term/Formula DAG 表を候補 bank とし、occurrence-to-node、source/provenance、証拠の対応は別に保持する。Core と Checker が canonical tuple と厳密な等価性を定義し、binder、型、自由変数/environment、解決済 symbol、template、依存の区別を維持する。束縛変数には owner が認める binder identity/depth と sort、自由変数には綴りでなく宣言/scope identity を含める。永続化によって alpha/beta/eta 正規化、定義的等価性、occurrence 統合を導入しない。
+
+安定 module/declaration origin、意味ノードキー、物理表 ordinal、occurrence ID、snapshot/evidence identity を区別する。候補意味キーは kind・canonicalization version を domain 分離し、子キーと関連 environment を含む完全な canonical tuple を符号化する。digest は検索を速めるだけで、等価性と衝突時の順序は正確な tuple で判定する。子を親より先に置く決定的走査と canonical tuple 順で局所 ordinal を付け、意味上順序を持つ列は別途維持する。hash-map 挿入、アドレス、worker 完了順を bytes に含めない。保証は同一入力の決定性であり、編集後の ordinal 不変性ではない。外部参照は origin・受入済公開 identity・owner node key を使い、他 module の行番号を使わない。
+
+module-local な正しさの後で、検証済不変ノードの session interning を比較する。package/global 共有は任意とする。import 文脈、lineage、可視性、証拠を共有ポインタの属性にしない。origin/occurrence 所属を分離し、residency を制限して保持 owner のコストも計上する。B02 の exact-slot decode と B06 の不変表共有は、この意味 DAG なしでも進められる。本案は新 crate や並列 arena の根拠にならない。
+
+### 物理 section と integrity の候補
+
+通常 binary と、不変 section envelope を比較する。hot な interface/symbol/type/node 表、origin/occurrence/dependency 表、派生 query 索引を分け、cold な witness、trace、diagnostic は個別に参照可能とする。候補 directory は format/schema/producer version、section kind、長さ、offset、codec、content digest を結び付ける。固定長/可変長整数、alignment、byte order、checksum/Merkle 構成、codec は E03 後続契約の未決事項であり、field 定義ではない。E05 は非圧縮 layout の測定後に cold section 単位の圧縮を比較する。mmap は任意の loader 最適化であり、Rust heap dump や未検証 cast は使わない。
+
+使用前に manifest/root/path/symlink 規則と schema/context を確認する。decode 前に directory 算術、section 重複/range、展開サイズ、allocation を制限し、未知の必須 section、不正 tag、dangling reference、cycle、不正な type/binder/symbol 対応を拒否する。typed 値を渡す前に directory と使用 section、その推移的な意味依存を認証する。mapped bytes には不変で安定した lifetime または検証済 owned copy を要し、並行ファイル変更に過去の検証結果を流用しない。authoritative error は既存の拒否・診断挙動を保持する。
+
+部分 integrity は公開全体の検証ではない。現在の manifest の artifact hash を使う間は、選択的な解釈の前に必要ファイル全体を所定の canonicalization と hash 除外規則に従って処理する。将来の認証済 section root は要求 section を証明し得るが、明示的に承認された移行なしに既存 whole-artifact/witness/publication 義務を満たしたことにはできない。必須データの欠損・破損は fail closed とし、任意の派生索引だけを認証済 owner データから再構築できる。既存 atomic write と manifest transaction の commit 点を維持し、manifest にない代替ファイルを公開入力にしない。
+
+### 検索関係と局所 overlay
+
+| owner が要求する関係 | 保存項 t と query q に対して検証する候補関係 |
+|---|---|
+| Exact | 既存 owner の canonical equality t = q。新たな論理的同値ではない。 |
+| Variant | owner 指定変数の全単射な名前変更。binder、sort、rigid symbol を保持する。 |
+| Generalization | 保存側の適格変数への代入で tσ = q となる。 |
+| Instance | query 側の適格変数への代入で qσ = t となる。 |
+| Unification | 互いに分離した変数 namespace に owner 許可の代入を行い、occurs/type/binder check を満たして一致する。無制限の高階完全性は主張しない。 |
+| Subterm | owner 許可の位置と binder environment を列挙し、各 occurrence に明示された検索関係を適用する。 |
+
+B08 は索引選択前に Core/Checker owner と対応関係・向き・query domain を定める。exact map、symbol/type 転置 posting、discrimination、fingerprint、substitution/code-tree filter を exhaustive owner matching と比較する。完全性を約束する対応関係では、候補に exhaustive match のすべてを含める。owner の再確認は false positive を除けても false negative を修復できない。未対応または完全性を確認できない場合は不完全な negative を返さず exhaustive 経路を使う。ranking/text/vector 検索は助言に限定し、既存 ranking・選択方針を変えない。
+
+Cache は正確な受入済 origin 上の、version 付き派生永続索引を所有し、公開 identity、canonicalization/index version、必要な toolchain/schema・import/policy/profile 文脈と結び付ける。不変 library segment と session-local generation-scoped overlay を組み合わせる。更新 origin は旧 posting を置換し、tombstone は削除 origin を隠し、結果を渡す前に owner の可視性/shadow 規則を適用する。occurrence 所属を失わず候補を重複排除し、posting 挿入順でなく安定 origin/node/occurrence key 順にする。stale、不完全、不正な索引は再構築するか検証済入力を exhaustive に検索する。hit で owner guard や独立 Kernel 検証を省略しない。
+
+### 上流方式の比較
+
+以下はソース・文献の基準であり、比較性能結果ではない。moving branch のリンクは探索時 snapshot であり実装 pin ではない。再利用前に後続契約で revision を固定し license を確認する。上流コードは複製しない。調査資料から独立した index bytes や可搬な永続 index format は確定できず、A07 は名称から省メモリを推測せず候補を測定する。
+
+| 基準と code license | 適用可能な観察と限界 |
+|---|---|
+| [LEO-II、2015 §5](https://doi.org/10.1007/s10817-015-9348-y)、著者記載 BSD-style | 完全共有 DAG、structural/road-sign occurrence 検索、β-normal η-short de Bruijn 項。動的 proof-search graph であり公開 disk-index 契約ではない。 |
+| [Leo-III 1.1、2017 §5.1](https://easychair.org/publications/paper/sl/open)、[BSD-3-Clause](https://raw.githubusercontent.com/leoprover/Leo-III/master/LICENSE) | 共有 polymorphic spine/explicit substitution、head/subterm・subsumption filter。項/型の de Bruijn binder、β-normal η-long。LEO-II と正規化が異なり Mizar の等価性へ移植できない。 |
+| [E technology](https://wwwlehre.dhbw-stuttgart.de/~sschulz/E/Technology.html)、[2012 fingerprint](https://wwwlehre.dhbw-stuttgart.de/~sschulz/PAPERS/schulz_fp-index.pdf)、[GPL/LGPL 選択肢](https://raw.githubusercontent.com/eprover/eprover/master/COPYING) | term bank、書換 discrimination tree、subsumption feature vector、generalization/instance/unification 用の不完全 fingerprint。動的 occurrence posting と collection。線形 index scaling は測定済 byte 予算ではない。 |
+| [Vampire、2021 ch.6](https://research.manchester.ac.uk/files/194688767/FULL_TEXT.PDF)、[TermSubstitutionTree.hpp](https://raw.githubusercontent.com/vprover/vampire/master/Indexing/TermSubstitutionTree.hpp)、[modified BSD-3-Clause](https://raw.githubusercontent.com/vprover/vampire/master/LICENCE) | 共有項/型、挿入/削除、instance/unification 検索。現 API は tree 内で型検査し HOL 検索を分ける。古い論文だけから現在の型挙動を推測しない。 |
+| [Lean 4 DiscrTree/Main.lean](https://raw.githubusercontent.com/leanprover/lean4/master/src/Lean/Meta/DiscrTree/Main.lean)、[CompactedRegion.lean](https://github.com/leanprover/lean4/blob/master/src/Lean/CompactedRegion.lean)、[Environment.lean](https://raw.githubusercontent.com/leanprover/lean4/master/src/Lean/Environment.lean)、[Apache-2.0](https://raw.githubusercontent.com/leanprover/lean4/master/LICENSE) | 不完全 discrimination 候補、name/arity/local-variable key、文脈依存 reduction。compacted region は module data と export extension entry を region 単位の lifetime で永続化する。import が extension state を再構築し、関数的 tree の永続性はすべての runtime index の disk 保存を意味しない。 |
+| [Isabelle net、2008 §3.4.2](https://isabelle.in.tum.de/website-Isabelle2008/dist/Isabelle/doc/ref.pdf)、[2025 context](https://www.cl.cam.ac.uk/research/hvg/Isabelle/dist/Isabelle2025/doc/implementation.pdf)、[BSD-style core](https://raw.githubusercontent.com/isabelle-prover/mirror-isabelle/master/COPYRIGHT) | 許容的な matching/unification net と挿入/削除。pure theory/proof context の所有や session heap は可搬 section schema と異なる。完全 interning はこれらの資料から確認できない。 |
+| [Agda 2.9.0 interface](https://agda.readthedocs.io/en/v2.9.0/tools/interface-files.html)、[DiscrimTree source](https://agda.github.io/agda/src/Agda.TypeChecking.DiscrimTree.html)、[MIT](https://raw.githubusercontent.com/agda/agda/master/LICENSE) | 共有 interface serialization と不完全な動的 discrimination tree は別機構。scope 依存 rigidity、blocked argument、η-record は保守的候補を要する。普遍的 runtime hash-consing は推測しない。 |
+| [Zipperposition、2020 §5–6](https://matryoshka-project.github.io/pubs/hounif_paper.pdf)、[1.0 API](https://sneeuwballen.github.io/zipperposition/1.0/libzipperposition.docdir/index.html)、[BSD-2-Clause](https://raw.githubusercontent.com/sneeuwballen/zipperposition/master/LICENSE) | 高階 fingerprint は matching/unification 前に filter する。β-reduced η-long 項の型を考慮した de Bruijn 符号化。複数の index/hash-consing 機構があっても単一 bank や永続 format の証拠ではない。 |
+
+### 検証と benchmark 計画
+
+候補再検証、部分 integrity の否定対照、missing-key query は必須とする。ここでは実行テストも受入主張も追加しない。共通 setup を拡大する前に上記の実 fixture を使う。
+
+未着地 PERF-A07 branch の測定群と連携する。既存 Driver source_pipeline benchmark、tests/perf_scaling.py、tests/perf_storage.py が実 manifest/main/witness readback と Doc export-index import を使う。代替 encoding と exact-key oracle は benchmark-local microbenchmark であり、本番の代替形式 import や構造検索の根拠ではない。first-process read は OS-cache-cold ではなく replacement/rebuild は compiler incremental update ではない。process resource peak は setup を含む。実 owner 経路ができるまで未対応セルを明示する。
+
+同一の受入済意味データ・query workload・proof outcome で通常 codec、DAG 共有、派生索引、圧縮の効果を分離し、各比較に非索引/exhaustive 対照と選択した相互作用の組を含める。表/index/overlay の総 bytes、encode/build/update 時間、cold/warm import、query latency 分布/throughput、wall/CPU、peak RSS/PSS を provenance と生 log とともに doc 外へ記録する。実 module/import/edit workload に加え、反復 subterm/binder-rich、negative/skewed query を synthetic と明示して比較する。§23.7.9 の resident interface/index と lazy な cold proof/trace の memory model を維持し、working set、競合、保持量を測定して勝者を断定しない。
+
+### 後続境界と未決事項
+
+| 後続 owner scope | 前提と独立レビュー可能な終了条件 |
+|---|---|
+| B04/B06 → B08、Core/Checker 意味 bank と検索 primitive | 凍結済の構造型等価性と occurrence ID を維持する。意味 DAG の永続化前に canonical tuple、context key、対応検索 domain を別途凍結する。決定的で衝突安全な identity と exhaustive owner equivalence が終了条件。 |
+| B01/B02、Driver/IR adapter と任意 residency | 既存 retained-output/slot 契約は独立に維持し、後続 owner 契約でのみレビュー済 bank/loader 境界を利用する。同じ実出力、検証、失敗優先順位、lifetime 分離を保持する。ここでは source replay を削除しない。 |
+| E03 後続、Artifact format/loader/migration（凍結済 borrowed-JSON serializer scope とは別契約） | 公開 JSON または §23.7.7 JSON 変更前に仕様移行承認を要する。正確な section envelope、version 方針、integrity、JSON 互換性を凍結し、決定的 round-trip、破損拒否、manifest/witness/Kernel check の保持を確認する。 |
+| C06 と Cache/Resolve/Checker/VC/Proof owner、永続 index/overlay | B08 の identity/関係と受入済公開への結合の後で、cluster-db と既存 dependency/reuse owner を再利用する。exhaustive 同値、clean/edit currentness、安全な派生再構築を確認し、証明 reuse 権限を新設しない。 |
+| E05 と A07、LSP/Doc consumer、圧縮/選択読込評価 | E03 後続 integrity と実 owner reader の後で A07 を拡張し、別 harness は作らない。index bytes を含む独立した size/memory/query/update evidence と source/publication 対応・proof outcome の保持を確認する。 |
+
+未決事項は codec/width/alignment/endian と section 粒度、認証 root と移行互換期間、関係別 index と永続化/再構築、意味 bank canonicalization、session/package 共有と residency 制限、圧縮閾値である。将来の移行では明示的 format adapter で JSON の read/export を維持し、物理 digest を既存の意味 hash class と分離する。JSON hash を binary hash と読み替えず、authoritative error 後に黙って fallback しない。任意の dual-write は後続契約の下で atomic かつ projection 検証付きとする。
