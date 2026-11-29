@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/PRED-ARG-PARENS.md).
 Status: planned; owner-approved extension direction, grammar details pending review.
-Owner: parser; coordinate lexer, syntax, frontend, resolver/checker and test owners as needed.
+Owner: [parser](../../mizar-parser/en/00.crate_plan.md); coordinate lexer, syntax, frontend, resolver/checker and test owners as needed.
 Authority: owner decision 2026-11-29; motivation: [mizar-evo-formal PR #30](https://github.com/aabaa/mizar-evo-formal/pull/30).
 
 ## Scope
