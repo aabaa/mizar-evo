@@ -1232,6 +1232,10 @@ spec-reserved until a separately authorized diagnostics adoption.
 
 1. [ ] [PRED-ARG-PARENS](./task_contracts/en/PRED-ARG-PARENS.md) — optional parentheses on either side of ordinary user predicates; specification compatibility review before implementation. Preserve active VC53-E1 and existing dispatch gates.
 
+### Variable and proposition-label namespace clarification [ ]
+
+1. [ ] [RESOLVE-VARIABLE-LABEL-NAMESPACE](./task_contracts/en/RESOLVE-VARIABLE-LABEL-NAMESPACE.md) — owner-approved same-spelling legality; specification and regression coverage, implementation changes only if needed. Preserve existing dispatch gates.
+
 ### Reflected-syntax implementation [ ]
 
 Active implementation contracts follow their own dependencies; completed AST-SPEC records remain specification-transfer history.

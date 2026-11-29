@@ -10,6 +10,8 @@ P19 computation scope evidence: [RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE](../../t
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
+- [ ] [RESOLVE-VARIABLE-LABEL-NAMESPACE](../../task_contracts/en/RESOLVE-VARIABLE-LABEL-NAMESPACE.md) — clarify variable/proposition-label namespace independence; inspect existing implementation and add missing regressions.
+
 - [x] [Original-source theorem lexical contexts](../../task_contracts/en/RESOLVE-CHECKER-SOURCE-THEOREM-LEXICAL-CONTEXTS.md).
 - [x] [Original-source declaration shells](../../task_contracts/en/RESOLVE-SOURCE-DECLARATION-SHELLS.md).
 
