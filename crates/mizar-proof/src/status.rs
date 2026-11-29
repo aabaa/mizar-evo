@@ -4047,6 +4047,36 @@ pub fn produce_source_unary_caller_ensures_e1_typing_witness_draft(
     Ok((projection, slice, draft))
 }
 
+/// Associates a caller ensures E2 file with a freshly produced source draft.
+/// Snapshot provenance grants no retained currentness or later authority.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Existing E2 inputs plus snapshot, file read and reference"
+)]
+pub fn consume_source_unary_caller_ensures_e2_witness_file(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    request: &mizar_core::elaborator::SourceUnaryChildCallRequest,
+    policy: &VerifierPolicy,
+    snapshot: &mizar_session::BuildSnapshot,
+    read: &mizar_artifact::store::PublishedArtifactRead,
+    expected: &mizar_artifact::proof_witness::ProofWitnessRef,
+) -> Result<crate::witness_store::ProofWitnessStagedRef, String> {
+    let (_, _, draft) = produce_source_unary_caller_ensures_e2_witness_draft(
+        source,
+        typed,
+        symbols,
+        core,
+        request,
+        policy,
+        snapshot,
+        read.path.as_str(),
+    )?;
+    draft.stage_source_unary_caller_ensures_e2_file(read, expected)
+}
+
 /// Associates a caller ensures E1 inhabitation file with a freshly produced source draft.
 /// Snapshot provenance grants no retained currentness or later authority.
 #[expect(
