@@ -551,6 +551,7 @@ projection/slice/draft 全体を一括で返し、stage・I/O は行いません
 ## Native E2 body correctness
 
 `NativeE2BodyCorrectness<'core>::from_source` は [E2 consumption](#original-e2-current-policy-consumption) を最初に一度呼び、元の identity、raw slice 全体、Kernel result、checker schema と正確な snapshot、借用 Core を private に保持し、fingerprint は捨てる。opaque result は変換や getter を公開せず保持する。
+保持前に E2 の既存 schema で認証済みの[直接 return graph 全体](../../mizar-vc/ja/generator.md#bounded-direct-return-e1e4-producer-design)と元の RETURN graph を再生成し、選択 VC の完全一致と元の generated-formula prefix を要求する。不一致は `algorithm.proof.invalid_e2_request`、producer error は伝播する。厳密な sole-return profile により、実際に検査した保持 postcondition を不変な本体全体・guard・contract・CFG に結び付ける。E2 の元 RETURN identity と slice 全体、および従来の選択 return 検査・consumption は維持する。
 `adopt_original_request` は最初に[元 RETURN identity と slice](#source-algorithm-return-obligation-identity) を再生成し error を伝える。identity・slice 全体・snapshot・Core pointer の不一致は policy 検査前に false。完全一致時は現在の BuiltinKernelEvidence 許可と保持 checker schema の一致を要求し、拒否は `algorithm.proof.e2_policy_rejected`。過去の policy 成功に権限はない。採用は E2 のみ、currentness は caller 所有で raw 状態を維持し、aggregate acceptance・symbols・promotion・status・reuse は別工程とする。
 
 ## Bounded aggregate five-role acceptance

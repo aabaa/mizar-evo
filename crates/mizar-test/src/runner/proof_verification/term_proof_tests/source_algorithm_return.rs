@@ -1215,6 +1215,7 @@ fn source_algorithm_return_reflexivity_checks_genuine_targets() {
             .replace("= a\n", "= param\n"),
         format!(":: 日本語 λ\n\n{original}"),
         original.replace("idalgo", "renamed_algorithm"),
+        original.replace("ensures result = a", "ensures a = result"),
     ];
     let generation = GenerationSchemaVersion::new("mizar-vc-generation-step5c14-return-v1");
     let schema = VcSchemaVersion::new("mizar-vc-vcset-step5c14-return-v1");
@@ -1257,6 +1258,26 @@ fn source_algorithm_return_reflexivity_checks_genuine_targets() {
             let prior = (core.clone(), vcs.clone(), policy.clone());
             let check_before = format!("{check:?}");
             let [vc] = vcs.vcs() else { panic!() };
+            let direct = mizar_vc::generator::generate_source_algorithm_direct_return_requests(
+                &source,
+                &check,
+                &symbols,
+                &core,
+                snapshot,
+                &generation,
+                &schema,
+            )
+            .unwrap();
+            assert_eq!(
+                direct.vcs().iter().find(|retained| retained.id == vc.id),
+                Some(vc)
+            );
+            assert_eq!(
+                direct
+                    .generated_formulas()
+                    .get(..vcs.generated_formulas().len()),
+                Some(vcs.generated_formulas())
+            );
             assert_eq!(vc.status, VcStatus::Open);
             assert!(matches!(
                 &vc.anchor.completeness,
@@ -11425,6 +11446,66 @@ fn source_algorithm_native_e1_single_valuedness_rechecks_current_policy_after_up
                 .unwrap()
         );
     });
+}
+
+#[test]
+fn source_algorithm_native_e2_refuses_selected_return_outside_direct_profile() {
+    use mizar_kernel::checker::KernelCheckStatus;
+    use mizar_proof::{
+        policy::VerifierPolicy,
+        status::{
+            NativeE2BodyCorrectness, check_source_algorithm_e2_result as associate,
+            consume_source_algorithm_e2_result as consume,
+        },
+    };
+    let text = fs::read_to_string(config().workspace_root.join(
+        "tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz",
+    ))
+    .unwrap()
+    .replace("terminating algorithm", "algorithm");
+    with_source_algorithm_identity_inputs(
+        &text,
+        "owner-test",
+        "owners",
+        0,
+        |source, _, symbols, check| {
+            assert!(!check.declared_terminating());
+            let core = mizar_core::elaborator::lower_source_algorithms(check).unwrap();
+            let before = format!("{source:?}{check:?}{symbols:?}{core:?}");
+            let snapshot = snapshot_id(0);
+            let selected = VcId::new(0);
+            let associated = associate(source, check, symbols, &core, snapshot, selected).unwrap();
+            assert_eq!(associated.2.status(), KernelCheckStatus::Accepted);
+            let expected = mizar_vc::generator::generate_source_algorithm_direct_return_requests(
+                source,
+                check,
+                symbols,
+                &core,
+                snapshot,
+                &GenerationSchemaVersion::new("mizar-vc-generation-step5c14-return-v1"),
+                &VcSchemaVersion::new("mizar-vc-vcset-step5c14-return-v1"),
+            )
+            .unwrap_err();
+            assert_eq!(expected, "algorithms.direct_return.unsupported_source");
+            for policy in [
+                VerifierPolicy::default(),
+                VerifierPolicy::default().with_profile_id("changed-e2-policy"),
+            ] {
+                assert!(
+                    consume(source, check, symbols, &core, snapshot, selected, &policy).is_ok()
+                );
+                assert_eq!(
+                    NativeE2BodyCorrectness::from_source(
+                        source, check, symbols, &core, snapshot, selected, &policy,
+                    )
+                    .err()
+                    .unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(format!("{source:?}{check:?}{symbols:?}{core:?}"), before);
+        },
+    );
 }
 
 #[test]

@@ -8271,7 +8271,7 @@ pub struct NativeE2BodyCorrectness<'core> {
 }
 
 impl<'core> NativeE2BodyCorrectness<'core> {
-    /// Checks and retains the original E2 request under supplied policy.
+    /// Checks the complete direct-return body and retains its original E2 request.
     pub fn from_source(
         source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
         check: &mizar_checker::type_checker::SourceAlgorithmCheck<'_>,
@@ -8284,6 +8284,33 @@ impl<'core> NativeE2BodyCorrectness<'core> {
         let (identity, slice, result, checker_schema, _) = consume_source_algorithm_e2_result(
             source, check, symbols, core, snapshot, vc_id, policy,
         )?;
+        let generation =
+            mizar_vc::vc_ir::GenerationSchemaVersion::new("mizar-vc-generation-step5c14-return-v1");
+        let schema = mizar_vc::vc_ir::VcSchemaVersion::new("mizar-vc-vcset-step5c14-return-v1");
+        let direct = mizar_vc::generator::generate_source_algorithm_direct_return_requests(
+            source,
+            check,
+            symbols,
+            core,
+            snapshot,
+            &generation,
+            &schema,
+        )?;
+        let returns = mizar_vc::generator::generate_source_algorithm_postconditions(
+            core,
+            snapshot,
+            &generation,
+            &schema,
+        )?;
+        // The strict producer authenticates the entire sole-return body. Its retained
+        // obligation must be exactly the one checked above, under E2's own schemas.
+        if direct.vc(vc_id) != returns.vc(vc_id)
+            || !direct
+                .generated_formulas()
+                .starts_with(returns.generated_formulas())
+        {
+            return Err("algorithm.proof.invalid_e2_request".to_owned());
+        }
         Ok(Self {
             identity,
             slice,
