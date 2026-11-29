@@ -561,7 +561,7 @@ Check the task off here once tests pass.
 
 ## Performance follow-up
 
-- [Performance roadmap](../../performance_optimization_roadmap.md): PERF-D04, PERF-D06 (consumer), PERF-D07. Pending owner-contract freeze and dependency readiness; no completion credit.
+- [Performance roadmap](../../performance_optimization_roadmap.md): PERF-D04, PERF-D06 (consumer), [PERF-D07](../../task_contracts/en/PERF-D07.md). D07 target agreed; early design, implementation contract freeze and readiness pending. No completion credit.
 
 ## Future SMT integration (planning only)
 
