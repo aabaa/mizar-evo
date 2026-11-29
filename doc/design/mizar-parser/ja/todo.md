@@ -10,6 +10,8 @@
 
 - [~] [ALGDEF-PARSER-FAIL](../../task_contracts/ja/ALGDEF-PARSER-FAIL.md) — bare構文は実装済み。message/reportのlexical spec_gapとAST-PARSE待ちは保持する。
 
+- [ ] [PRED-ARG-PARENS](../../task_contracts/ja/PRED-ARG-PARENS.md) — 述語引数リストの任意の丸括弧。仕様レビューを先行する。
+
 ## Step 5 Frontend Gap Closure
 
 1. [x] **Step 5A.4 / G3** — 完了。詳細は
