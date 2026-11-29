@@ -1,5 +1,7 @@
 # mizar-core TODO
 
+- [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) / [EXEC-02](../../task_contracts/en/EXEC-02.md) / [EXEC-03](../../task_contracts/en/EXEC-03.md) — Coordinate value/refinement contracts, shared executable semantics and measured memory optimization; existing Core/CFG and R2 producers unchanged.
+
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Coordinate finite-data/iteration and mathematical-operation computability inventory with existing Core 44/49 and MVM owners; no new implementation gate.
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).

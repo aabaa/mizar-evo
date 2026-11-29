@@ -1,5 +1,7 @@
 # mizar-core TODO
 
+- [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) / [EXEC-02](../../task_contracts/ja/EXEC-02.md) / [EXEC-03](../../task_contracts/ja/EXEC-03.md) — 値表現対応、共通実行意味論、計測に基づくメモリ最適化の設計調整。既存Core/CFG・R2 producerを維持。
+
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 有限データ・反復と数学的演算の計算可能性調査をCore44/49・MVM既存所有者と調整。新規実装gateなし。
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。

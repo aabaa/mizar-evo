@@ -1,5 +1,7 @@
 # mizar-artifact TODO
 
+- [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) / [EXEC-02](../../task_contracts/en/EXEC-02.md) — Consumer: owner option C informs existing R3-Q1 value/format freeze; preserve executable/loader ownership and evidence gates.
+
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
 ## Status Legend

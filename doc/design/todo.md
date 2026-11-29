@@ -1409,6 +1409,20 @@ Initial pinned static audit and owner contracts; no second dispatch queue. Prese
 
 5. [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](./task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Core-coordinated executable library/finite predicate/Algorithm capability inventory using formal TR-03 as a genuine consumer. Reuse P10, Core 44/49, VC 49 and MVM-R2–R8; identify actual gaps before proposing implementation or language changes. No new dispatch gate.
 
+### Algorithm execution architecture and performance design [ ]
+
+Owner direction (2026-11-30): target Lean 4-class native execution on matched workloads and Rust-class selected kernels in the long term. Coq/Rocq VM and native/extraction and Lean interpreted/native modes are distinct comparison baselines, not performance predictions. Adopt option C as a design direction: common executable semantics and value/refinement contracts from checked Core/CFG, separate concrete MVM and native formats. No mandatory shared IR type or extraction dependency for the initial MVM.
+
+| Task | Priority / design coordinator | Readiness and existing owner handoff |
+|---|---|---|
+| [EXEC-01](./task_contracts/en/EXEC-01.md) — runtime value representation | P0 / Core | Design now with Checker and Tracer capability inventory; relevant value profile before R3 freeze. |
+| [EXEC-02](./task_contracts/en/EXEC-02.md) — executable IR architecture | P0 / Core | Relevant EXEC-01 decisions; resolve R3-Q1 sharing scope before corresponding format freeze, coordinate Artifact/VC and Doc 18/21. |
+| [EXEC-03](./task_contracts/en/EXEC-03.md) — memory and optimization | P1 / Core | Relevant EXEC-01/02 inputs, parallel design; actual optimization follows measurements, not an R4 pilot prerequisite. |
+| [EXEC-04](./task_contracts/en/EXEC-04.md) — native compilation | P1 / Doc | Relevant EXEC-01/02, existing Doc 16–22; target selection remains Doc 21; no native dependency for MVM. |
+| [EXEC-05](./task_contracts/en/EXEC-05.md) — execution benchmarks | P0 / Test | Plan now; reuse PERF-A01/A06/E04 and R8 on genuine supported routes. |
+
+Design-only tasks; do not redispatch completed MVM design reviews wholesale. EXEC-01/02 inform the already required R3/R4 format decisions, not a separate global gate. Keep VC53-E1, P6/P13, P10, PERF-A01 and existing producer/admission sequencing intact. Use [TRACER-COMPUTABILITY-REQUIREMENTS](./task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) as capability input and genuine Tracer/evidence-checker workloads when available. No automatic backend selection, new crate, syntax or trust change. Native/extraction and proof-time use remain distinct.
+
 ### Future SMT theory and solver integration (Oirase investigation) [ ]
 
 Owner-approved planning inventory; not an insertion into the active execution queue.
