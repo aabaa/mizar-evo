@@ -3746,6 +3746,15 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
         with_inputs(&text, &p, |s, c, e, b| {
             let path = Path::new(format!("proof-witnesses/reader-{case}.json")).unwrap();
             let got = file(s, c, e, b, &p, path.as_str()).unwrap().unwrap();
+            let e2_before = got.0.2.clone();
+            assert_eq!(
+                got.0
+                    .2
+                    .source_unary_caller_ensures_e2_file_value()
+                    .unwrap_err(),
+                "unsupported source unary caller ensures E2 draft FILE profile"
+            );
+            assert_eq!(got.0.2, e2_before);
             assert_eq!(
                 got.0
                     .2

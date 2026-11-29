@@ -19,6 +19,12 @@ use crate::{
 #[test]
 fn stages_kernel_verified_candidate_before_commit() {
     let draft = kernel_draft();
+    let e2_before = draft.clone();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e2_file_value(),
+        Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned())
+    );
+    assert_eq!(draft, e2_before);
     assert_eq!(
         draft.source_unary_caller_ensures_e1_inhabitation_file_value(),
         Err(
@@ -509,6 +515,10 @@ fn source_unary_caller_ensures_e4_file_export_isolates_profile_guards() {
         )
     );
     let before = draft.clone();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e2_file_value(),
+        Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned())
+    );
     let value = draft
         .source_unary_caller_ensures_e4_file_value()
         .expect("private fixture matches the export profile");
@@ -601,6 +611,10 @@ fn source_unary_caller_ensures_e1_typing_file_export_isolates_profile_guards() {
         )
     );
     let before = draft.clone();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e2_file_value(),
+        Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned())
+    );
     let value = draft
         .source_unary_caller_ensures_e1_typing_file_value()
         .expect("private fixture matches the export profile");
@@ -690,6 +704,10 @@ fn source_unary_caller_ensures_e1_single_valuedness_file_export_isolates_profile
         )
     );
     let before = draft.clone();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e2_file_value(),
+        Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned())
+    );
     let value = draft
         .source_unary_caller_ensures_e1_single_valuedness_file_value()
         .expect("private fixture matches the export profile");
@@ -775,6 +793,10 @@ fn source_unary_caller_ensures_e1_inhabitation_file_export_isolates_profile_guar
         "mizar-proof/source-unary-caller-ensures-e1-inhabitation-original-obligation".to_owned();
     draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(1, 0);
     let before = draft.clone();
+    assert_eq!(
+        draft.source_unary_caller_ensures_e2_file_value(),
+        Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned())
+    );
     let value = draft
         .source_unary_caller_ensures_e1_inhabitation_file_value()
         .expect("private fixture matches the export profile");
@@ -843,6 +865,92 @@ fn source_unary_caller_ensures_e1_inhabitation_file_export_isolates_profile_guar
     assert_eq!(
         malformed.source_unary_caller_ensures_e1_inhabitation_file_value(),
         Err("invalid hash field `$.kernel_acceptance.formula_context_hash`: schema family must not be empty".to_owned())
+    );
+    assert_eq!(malformed, before);
+}
+
+#[test]
+fn source_unary_caller_ensures_e2_file_export_isolates_profile_guards() {
+    let mut draft = discharged_builtin_draft();
+    draft.payload_schema = ProofWitnessPayloadSchema::with_canonical_bytes_required(
+        "mizar-proof/source-unary-caller-ensures-e2-checked-wire",
+        SchemaVersion::new(1, 0),
+        true,
+    )
+    .expect("caller payload schema");
+    draft.obligation_fingerprint.schema_family =
+        "mizar-proof/source-unary-caller-ensures-e2-original-obligation".to_owned();
+    draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(1, 0);
+    let before = draft.clone();
+    let value = draft
+        .source_unary_caller_ensures_e2_file_value()
+        .expect("private fixture matches the export profile");
+    assert_eq!(draft.source_unary_caller_ensures_e2_file_value(), Ok(value));
+    assert_eq!(draft, before);
+
+    for (field, mutate) in [
+        (
+            "selected class",
+            (|draft: &mut ProofWitnessDraft| {
+                draft.selected_class = ProofWinnerClass::KernelVerified;
+            }) as fn(&mut ProofWitnessDraft),
+        ),
+        ("payload family", |draft| {
+            draft.payload_schema.family = "mizar-proof/foreign-checked-wire".to_owned();
+        }),
+        ("payload version", |draft| {
+            draft.payload_schema.version = SchemaVersion::new(1, 1);
+        }),
+        ("canonical requirement", |draft| {
+            draft.payload_schema.canonical_bytes_required = false;
+        }),
+        ("original hash class", |draft| {
+            draft.obligation_fingerprint.class = ArtifactHashClass::Artifact;
+        }),
+        ("original family", |draft| {
+            draft.obligation_fingerprint.schema_family =
+                "mizar-proof/foreign-original-obligation".to_owned();
+        }),
+        ("original version", |draft| {
+            draft.obligation_fingerprint.schema_version = SchemaVersion::new(1, 1);
+        }),
+        ("evidence version", |draft| {
+            draft.kernel_acceptance.evidence_schema_version = SchemaVersion::new(1, 1);
+        }),
+        ("selected witness hash", |draft| {
+            draft.expected_selected_proof_witness_hash = Some(hash(99));
+        }),
+    ] {
+        let mut changed = draft.clone();
+        mutate(&mut changed);
+        let before = changed.clone();
+        let result = changed.source_unary_caller_ensures_e2_file_value();
+        assert_eq!(
+            result,
+            Err("unsupported source unary caller ensures E2 draft FILE profile".to_owned()),
+            "isolated {field} guard"
+        );
+        assert_eq!(changed.source_unary_caller_ensures_e2_file_value(), result);
+        assert_eq!(changed, before, "refusal preserves {field} input");
+    }
+
+    let mut malformed = draft;
+    malformed
+        .kernel_acceptance
+        .formula_context_hash
+        .as_mut()
+        .expect("fixture has formula context metadata")
+        .schema_family
+        .clear();
+    let before = malformed.clone();
+    let result = malformed.source_unary_caller_ensures_e2_file_value();
+    assert_eq!(
+        result,
+        Err("invalid hash field `$.kernel_acceptance.formula_context_hash`: schema family must not be empty".to_owned())
+    );
+    assert_eq!(
+        malformed.source_unary_caller_ensures_e2_file_value(),
+        result
     );
     assert_eq!(malformed, before);
 }
