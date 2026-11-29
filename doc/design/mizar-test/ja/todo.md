@@ -1,5 +1,7 @@
 # mizar-test TODO
 
+- [ ] [EXEC-05](../../task_contracts/ja/EXEC-05.md) — Coq/Rocq・Lean・Rustの段階的比較をPERF-A01/A06/E04・MVM-R8と調整。重複harness・架空実測・速度release gateなし。
+
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 対応producer成立後、真正なTracer helperを段階的なR8 fixture候補とする。実行・coverageの認定なし。
 
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/ja/VELOCITY-LARGE-FILE-SPLIT.md)。
