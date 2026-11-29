@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/KERNEL-LOGICAL-INDEPENDENCE.md).
 Status: planned; design/audit first, implementation conditional on findings.
-Owner: mizar-kernel; coordinate Core, VC, Driver and Proof.
+Owner: [mizar-kernel](../../mizar-kernel/en/00.crate_plan.md); coordinate Core, VC, Driver and Proof.
 Authority: owner discussion 2026-11-29; [production FOL boundary audit and export](./FOL-OBLIGATION-EXPORT.md); [mizar-evo-formal #19](https://github.com/aabaa/mizar-evo-formal/issues/19), [#25](https://github.com/aabaa/mizar-evo-formal/issues/25).
 
 ## Initial finding at `22d63fd0673b9b00e589ef4c363f67ca350277ec`

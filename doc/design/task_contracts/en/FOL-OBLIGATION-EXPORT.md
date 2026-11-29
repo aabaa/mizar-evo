@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/FOL-OBLIGATION-EXPORT.md).
 Status: planned; initial static architecture audit recorded below, detailed current-head implementation inventory and design review required before coding.
-Owner: mizar-vc; coordinate Core, Checker, Driver, ATP, Kernel, Proof, Artifact and Cache as needed.
+Owner: [mizar-vc](../../mizar-vc/en/00.crate_plan.md); coordinate Core, Checker, Driver, ATP, Kernel, Proof, Artifact and Cache as needed.
 Authority: owner discussion 2026-11-29; [mizar-evo-formal #18](https://github.com/aabaa/mizar-evo-formal/issues/18), [#19](https://github.com/aabaa/mizar-evo-formal/issues/19), [PR #35](https://github.com/aabaa/mizar-evo-formal/pull/35).
 
 ## Initial architecture audit (pinned main `22d63fd0673b9b00e589ef4c363f67ca350277ec`)
