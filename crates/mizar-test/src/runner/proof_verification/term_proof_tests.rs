@@ -555,6 +555,7 @@ mod source_theorem_typed;
 mod source_theorem_variable;
 mod source_theorem_witness;
 mod source_witness;
+mod statement_inference_benchmark;
 mod step5c10;
 mod step5c14;
 mod step5c5;
