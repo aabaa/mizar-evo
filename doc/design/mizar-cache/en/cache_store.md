@@ -147,12 +147,12 @@ The record store uses one binary record envelope:
 magic bytes
 record format version
 header length
-canonical UTF-8 JSON header
+canonical binary header (v2); canonical UTF-8 JSON header (v1)
 payload length
 payload bytes
 ```
 
-The JSON header is canonical: object keys are sorted, vectors are sorted by the
+New records use envelope v2 and the [store binary codec](../../mizar-artifact/en/store.md#canonical-binary-publication); readers explicitly accept legacy v1 canonical JSON headers. The logical header is canonical: object keys are sorted, vectors are sorted by the
 canonical keys documented by `cache_key.md` and `dependency_fingerprint.md`,
 and duplicate identity keys are rejected before write. The payload is either:
 
@@ -161,7 +161,7 @@ and duplicate identity keys are rejected before write. The payload is either:
 
 The output hash is computed over the canonical output bytes, not over the
 record file path or record envelope. A key hash mismatch, payload length
-mismatch, malformed canonical JSON, duplicate header key, unsupported enum
+mismatch, malformed canonical header, duplicate header key, unsupported enum
 variant, malformed blob descriptor, missing blob, or output hash mismatch is a
 miss.
 
@@ -265,7 +265,7 @@ Miss reasons are diagnostics for cache behavior. They are not proof status.
 | dependency artifact missing or hash mismatch | `Miss(DependencyUnavailable)` |
 | policy incompatibility | `Miss(PolicyIncompatible)` |
 | proof-reuse validation missing, mismatched, externally attested only, or unsupported | `Miss(ProofReuseInvalid)` |
-| malformed envelope, malformed canonical JSON, duplicate header key, missing blob, or output hash mismatch | `Miss(CorruptRecord)` |
+| malformed envelope, malformed canonical header, duplicate header key, missing blob, or output hash mismatch | `Miss(CorruptRecord)` |
 
 Verbose modes may attach these reasons to build diagnostics. Normal build
 semantics proceed as if the record did not exist.

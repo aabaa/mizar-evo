@@ -143,12 +143,12 @@ record store は単一の binary record envelope を使う:
 magic bytes
 record format version
 header length
-canonical UTF-8 JSON header
+canonical binary header (v2); canonical UTF-8 JSON header (v1)
 payload length
 payload bytes
 ```
 
-JSON header は canonical である。object key は sort し、vector は `cache_key.md` と
+新規 record は envelope v2 と [store binary codec](../../mizar-artifact/ja/store.md#canonical-binary-publication) を使い、reader は旧 v1 canonical JSON header も明示的に受理する。論理 header は canonical である。object key は sort し、vector は `cache_key.md` と
 `dependency_fingerprint.md` が定める canonical key で sort し、duplicate identity key は
 write 前に reject する。payload は以下のいずれかである:
 
@@ -156,7 +156,7 @@ write 前に reject する。payload は以下のいずれかである:
 - 小さな output の場合は inline bytes。
 
 output hash は record file path や record envelope ではなく、canonical output bytes に対して
-計算する。key hash mismatch、payload length mismatch、malformed canonical JSON、
+計算する。key hash mismatch、payload length mismatch、malformed canonical header、
 duplicate header key、unsupported enum variant、malformed blob descriptor、missing blob、
 output hash mismatch は miss である。
 
@@ -252,7 +252,7 @@ miss reason は cache behavior の diagnostic である。proof status ではな
 | dependency artifact missing または hash mismatch | `Miss(DependencyUnavailable)` |
 | policy incompatibility | `Miss(PolicyIncompatible)` |
 | proof-reuse validation missing、mismatched、externally attested only、または unsupported | `Miss(ProofReuseInvalid)` |
-| malformed envelope、malformed canonical JSON、duplicate header key、missing blob、または output hash mismatch | `Miss(CorruptRecord)` |
+| malformed envelope、malformed canonical header、duplicate header key、missing blob、または output hash mismatch | `Miss(CorruptRecord)` |
 
 verbose mode はこれらの reason を build diagnostic に添付してよい。通常の build semantics は
 record が存在しない場合と同じように進む。

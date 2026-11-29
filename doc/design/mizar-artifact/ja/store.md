@@ -9,16 +9,15 @@
 
 これは [architecture 11](../../architecture/ja/11.artifact_and_incremental_build.md)
 と [internal 02](../../internal/ja/02.artifact_store_cache_key_and_manifest.md)
-の phase 15 artifact storage を精緻化する。公開 artifact は安定した UTF-8 JSON
-射影であり、atomic に書かれ、manifest に index され、決定的な正準 byte から
-hash される。
+の phase 15 artifact storage を精緻化する。公開 artifact は安定した論理射影を canonical binary で
+atomic に書き、manifest に index し、canonical JSON byte から semantic hash を計算する。
 
 ## 範囲
 
 この store spec が所有するもの:
 
 - package artifact root layout と path policy。
-- 正準 UTF-8 JSON serialization 要件。
+- canonical binary publication と正準 UTF-8 JSON 射影の要件。
 - top-level `schema_version` 互換性検査。
 - semantic、implementation、diagnostic、local-metadata hash の分離。
 - 公開 file に対する atomic write と validating read の要件。
@@ -79,14 +78,24 @@ witness spec がその公開 path 形状を要求する場合だけである。
 artifact root 内の参照されない file は公開 artifact ではない。failed write や
 interrupted session により残ってよいが、reader はそれらを無視する。
 
+## Canonical Binary Publication
+
+PERF-E03 は owner 決定 G-PERF-E03-SPEC-MIGRATION により本物理形式を採用する。manifest と witness を含む新規公開 file は、`.json` 接尾辞を含む既存の manifest 選択 path へ binary で書く。JSON 例は論理射影であり、明示的 JSON export は決定的に維持する。署名付き Proof descriptor のように正確な canonical JSON transport が明示されたものはその形式を保つ。
+v1 envelope は 72 byte header と単一 value payload から成る。8 byte magic `MIZBIN\0\0`、little-endian u32 version=1 と section count=1、単一 directory entry の u32 kind=1、u32 required=1、u64 absolute offset=72、u64 payload length、32 byte BLAKE3 digest の順である。Session `domain_hasher` の domain `mizar-artifact/binary-integrity/v1` で先頭 40 header byte と全 payload を順に hash する。未対応 version/kind/flag、overflow、padding、末尾 byte は拒否する。
+payload tag は 0=null、1=false、2=true、3=i64 little-endian、4=UTF-8 string、5=array、6=object。string byte length と collection count は u64 little-endian。object は Unicode scalar 順の一意な key を tag なし string（length と byte）として記録し、それぞれの value を続ける。array は順序を保つ。value は正確に一つとし、allocation/recursion 前に算術・length・count を残存入力で制限し、root depth=0 とし nested value ごとに 1 を加え、depth>128 を拒否する。typed decode 前に integrity を検証する。
+物理 version と integrity は、論理 `schema_version`、既存 canonical JSON semantic hash frame/exclusion、manifest/witness/currentness 検証と分離し、後者を変更しない。integrity は部分読込の認証や proof authority を与えない。
+format-dispatch reader は同じ選択 path で v1 binary と canonical legacy JSON を受理し、認識済み binary の破損から JSON へ再試行しない。strict JSON parser は JSON 専用のままとする。dual-write、別 publication index、path probing は禁止する。
+
+`canonical_binary_bytes` は深さ制限を超えた値を publication／retention 前に error とし、`parse_artifact_bytes` は strict JSON adapter を変えず物理形式を振り分ける。
+
 ## 正準 UTF-8 JSON
 
-後続の公開 schema が別形式を明示しない限り、公開 artifact は正準 UTF-8 JSON である。
+canonical JSON は論理射影、semantic hash 入力、および明示的 export 形式である。
 
 正準 JSON byte は次の規則に従う。
 
 - byte stream は byte order mark を持たない UTF-8 である。
-- 各 artifact は 1 つの JSON value と末尾の 1 つの `\n` からなる。
+- 各 JSON export は 1 つの JSON value と末尾の 1 つの `\n` からなる。
 - object member name は一意で、Unicode scalar value 順に並ぶ。
 - schema field は canonical field order で出力される。この順序は、schema が
   より厳密な stable order を定義しない限り、object-member sort と同じである。
@@ -114,7 +123,7 @@ parse 可能だが非正準な artifact を reader が黙って書き換えて�
 
 ## Schema Versions
 
-すべての公開 top-level JSON schema は必須の `schema_version` string を持つ。
+すべての公開 top-level 論理 schema は必須の `schema_version` string を持つ。
 schema version は正準 byte の一部であり、その schema change により意味が変わる
 すべての hash domain の一部である。
 
@@ -197,7 +206,7 @@ temp-and-rename protocol により書かれる。
 5. platform が対応する場合、containing directory を flush する。
 6. final path と hash を manifest transaction へ返す。
 
-reader は以前の完全な file か、新しい完全な file のどちらかを見る。部分的に書かれた JSON file は
+reader は以前の完全な file か、新しい完全な file のどちらかを見る。部分的に書かれた file は
 build error であり、公開 artifact として受理してはならない。manifest commit 前に write が失敗した
 場合、以前の manifest が authoritative のまま残る。新しく書かれた参照されない file は reader に
 無視され、後で clean up してよい。
@@ -217,8 +226,8 @@ hash validation 済みであることを要求する。
 - artifact root の走査ではなく manifest を通じて path を解決する。
 - normalization 後に package artifact root の外へ出る path を拒否する。
 - published file を読む前に final-path symlink を拒否する。
-- UTF-8 JSON を parse し、parse failure には artifact path と、利用可能なら有用な byte、line、column
-  location を報告する。
+- canonical binary または legacy canonical JSON を decode し、failure には artifact path と、
+  利用可能なら有用な byte、line、column location を報告する。
 - schema-specific field を解釈する前に `schema_version` を検査する。
 - 重複 object key を拒否する。
 - manifest entry または consuming command が要求する hash を検証する。
@@ -272,6 +281,8 @@ task 2 はこの仕様を導入した。source implementation は後続 task に
 既存 store/tests.rs へ nested/Unicode canonical value、malformed UTF-8/JSON/duplicate/noncanonical bytes、実 filesystem read との正確な分類・位置・path 一致、診断 context 専用 path を検証する test を追加する。旧 read fixture/matrix は維持し、将来の ModuleSummary/SignatureCollection 統合は別責務とする。
 
 ## 永続知識と検索の候補設計
+
+以下は B07 の歴史的提案であり、物理形式の採用判断は [Canonical Binary Publication](#canonical-binary-publication) により更新される。
 
 本節は内部設計案であり、新たな受入形式ではない。[パッケージ仕様 §23.5・§23.7](../../../spec/ja/23.package_management_and_build_system.md)、既存の公開規則、独立した Kernel 証拠検証を維持する。公開 artifact と仕様で定める cluster-db ファイルは JSON のままとし、binary 採用には別途 owner 契約のレビューと EN/JA 仕様移行の承認を要する。言語の正規化、source replay の削除、証明方針、coverage は変更しない。
 

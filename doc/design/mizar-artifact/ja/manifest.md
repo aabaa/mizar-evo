@@ -15,6 +15,8 @@ manifest を読む。artifact root 内の任意の file を scan して publishe
 
 ## Scope
 
+物理公開は `artifact-manifest.json` に [store canonical binary envelope](./store.md#canonical-binary-publication) を使い、以下の JSON schema は論理射影および semantic hash 入力として維持する。明示された署名付き Proof descriptor JSON は別 transport のままとする。
+
 manifest が所有するもの:
 
 - package-level publication metadata。
@@ -329,7 +331,7 @@ commit は次の手順を行う。
 3. transaction が obsolete なら abort する。base hash が変わっていれば abort または rebase する。rebase は
    active snapshot に対して staged content を refresh し、freshness check を繰り返さなければならない。
 4. unchanged current entry と staged update を merge し、すべての entry を canonical key で sort する。
-5. candidate manifest を canonical JSON で serialize する。
+5. candidate manifest を store canonical binary envelope で serialize する。
 6. すべての entry path と参照先 canonical artifact hash を disk から検証する。producer-owned payload
    reachability を検証し、payload hash recomputation は producer-owned schema に deferred とする。
 7. candidate byte を artifact root 内の temporary manifest path に書く。

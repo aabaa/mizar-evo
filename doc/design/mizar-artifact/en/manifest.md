@@ -18,6 +18,8 @@ that later tasks implement.
 
 ## Scope
 
+Physical publication uses the [store canonical binary envelope](./store.md#canonical-binary-publication) at `artifact-manifest.json`; the JSON schema below remains its logical projection and semantic hash input. Explicitly mandated signed Proof descriptor JSON remains a separate transport.
+
 The manifest owns:
 
 - package-level publication metadata;
@@ -372,7 +374,7 @@ Commit performs these steps:
    repeat the freshness check.
 4. Merge unchanged current entries with staged updates, then sort all entries by
    canonical keys.
-5. Serialize the candidate manifest using canonical JSON.
+5. Serialize the candidate manifest using the store canonical binary envelope.
 6. Validate every entry path and referenced canonical artifact hash from disk;
    validate producer-owned payload reachability and defer payload hash
    recomputation to the producer-owned schema.

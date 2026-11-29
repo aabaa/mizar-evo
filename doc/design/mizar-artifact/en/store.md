@@ -11,15 +11,15 @@ This document specifies the store-level rules shared by published
 It refines phase 15 artifact storage from
 [architecture 11](../../architecture/en/11.artifact_and_incremental_build.md)
 and [internal 02](../../internal/en/02.artifact_store_cache_key_and_manifest.md):
-published artifacts are stable UTF-8 JSON projections, written atomically,
-indexed by a manifest, and hashed from deterministic canonical bytes.
+published artifacts are stable logical projections, published as canonical binary,
+indexed by a manifest, and semantically hashed from canonical JSON bytes.
 
 ## Scope
 
 The store spec owns:
 
 - package artifact root layout and path policy;
-- canonical UTF-8 JSON serialization requirements;
+- canonical binary publication and UTF-8 JSON projection requirements;
 - top-level `schema_version` compatibility checks;
 - semantic, implementation, diagnostic, and local-metadata hash separation;
 - atomic write and validating read requirements for published files.
@@ -80,15 +80,24 @@ schema-specific artifact or witness spec requires that published path shape.
 Unreferenced files in the artifact root are not published artifacts. They may
 be left by failed writes or interrupted sessions, but readers ignore them.
 
+## Canonical Binary Publication
+
+PERF-E03 adopts this physical format under owner decision G-PERF-E03-SPEC-MIGRATION. New published files, including manifests and witnesses, use binary at their existing manifest-selected paths, including `.json` suffixes. JSON examples describe logical projections; explicit JSON export remains deterministic. An explicitly mandated exact canonical JSON transport, such as a signed Proof descriptor, retains that encoding.
+The v1 envelope is exactly 72 header bytes followed by one value payload: magic (8 octets) `MIZBIN\0\0`; little-endian u32 version=1 and section count=1; one directory entry of u32 kind=1, u32 required=1, u64 absolute offset=72, u64 payload length; and a BLAKE3 digest (32 octets). Using Session `domain_hasher` with domain `mizar-artifact/binary-integrity/v1`, hash the first 40 header bytes followed by the entire payload. Reject unsupported versions, kinds or flags, overflow, padding and trailing bytes.
+Payload tags are 0=null, 1=false, 2=true, 3=i64 little-endian, 4=UTF-8 string, 5=array, 6=object. String byte lengths and collection counts are u64 little-endian. Objects contain sorted unique keys in Unicode scalar order, each encoded as an untagged string (length then bytes) followed by its value; arrays preserve order. Encode exactly one value. Bound arithmetic, lengths and counts by remaining input and depth before allocation or recursion: root depth=0, increment for each nested value, and reject depth>128; verify integrity before typed decoding.
+Physical versioning and integrity are separate from logical `schema_version`, existing canonical JSON semantic hash frames/exclusions, and manifest/witness/currentness validation, all of which remain unchanged. Integrity confers neither authenticated partial reads nor proof authority.
+A format-dispatch reader accepts v1 binary and canonical legacy JSON at the same selected path; recognized corrupt binary never retries JSON. The strict JSON parser remains JSON-only. No dual-write, alternate publication index or path probing is permitted.
+
+`canonical_binary_bytes` returns an encoding error beyond the depth bound before publication or retention; `parse_artifact_bytes` dispatches physical formats without changing the strict JSON adapter.
+
 ## Canonical UTF-8 JSON
 
-Published artifacts are canonical UTF-8 JSON unless a later published schema
-explicitly defines another format.
+Canonical JSON is the logical projection, semantic hash input and explicit export format.
 
 Canonical JSON bytes obey these rules:
 
 - the byte stream is UTF-8 without a byte order mark;
-- each artifact is one JSON value followed by one `\n`;
+- each JSON export is one JSON value followed by one `\n`;
 - object member names are unique and sorted by Unicode scalar value;
 - schema fields are emitted in canonical field order, which is the same order
   as object-member sorting unless the schema defines a stricter stable order;
@@ -117,7 +126,7 @@ the consuming command.
 
 ## Schema Versions
 
-Every published top-level JSON schema has a required `schema_version` string.
+Every published top-level logical schema has a required `schema_version` string.
 The schema version is part of the canonical bytes and part of every hash domain
 whose meaning changes when the schema changes.
 
@@ -208,7 +217,7 @@ directory or in a store-owned temporary directory on the same filesystem:
 6. Return the final path and hash to the manifest transaction.
 
 Readers either see the previous complete file or the new complete file. A
-partially written JSON file is a build error and must not be accepted as a
+partially written file is a build error and must not be accepted as a
 published artifact. If a write fails before the manifest commits, the previous
 manifest remains authoritative; newly written unreferenced files are ignored by
 readers and may be cleaned up later.
@@ -230,8 +239,8 @@ Published artifact readers:
 - resolve paths through the manifest, not by scanning the artifact root;
 - reject paths outside the package artifact root after normalization;
 - reject final-path symlinks before reading published files;
-- parse UTF-8 JSON and report parse failures with the artifact path and a
-  useful byte, line, or column location when available;
+- decode canonical binary or legacy canonical JSON and report failures with the
+  artifact path and a useful byte, line, or column location when available;
 - check `schema_version` before interpreting schema-specific fields;
 - reject duplicate object keys;
 - validate hashes requested by the manifest entry or consuming command;
@@ -289,6 +298,8 @@ The result is untrusted data only: no I/O, hash/schema validation, source curren
 Append focused tests in existing store/tests.rs: literal nested/Unicode canonical values and malformed UTF-8/JSON/duplicate/noncanonical bytes, exact class/location/path parity with genuine filesystem reads, and diagnostic-context-only path behavior. Reuse old read fixtures/matrices unchanged; future ModuleSummary/SignatureCollection integration remains separate.
 
 ## Candidate persistent knowledge and retrieval design
+
+Historical B07 proposal below; its physical-format adoption is superseded by [Canonical Binary Publication](#canonical-binary-publication).
 
 This is an internal design proposal, not an additional accepted format. [Package §23.5 and §23.7](../../../spec/en/23.package_management_and_build_system.md), the publication rules above, and independent Kernel evidence remain authoritative. Published artifacts and the specified cluster-db files remain JSON; binary adoption needs separately reviewed owner contracts and approved EN/JA specification migration. No language normalization, source replay removal, proof policy or coverage change is selected here.
 
