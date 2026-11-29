@@ -1,5 +1,7 @@
 # mizar-vc TODO
 
+- [ ] [VC-PREMISE-ADMISSIBILITY](../../task_contracts/en/VC-PREMISE-ADMISSIBILITY.md) — Production premise-admission audit; reuse VC 32–40, P6 and actual handoff/status owners; audit first, bounded corrections if needed.
+
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
 - [ ] [FOL-OBLIGATION-EXPORT](../../task_contracts/en/FOL-OBLIGATION-EXPORT.md) — complete production obligation boundary/export; design and producer coverage review before implementation.
