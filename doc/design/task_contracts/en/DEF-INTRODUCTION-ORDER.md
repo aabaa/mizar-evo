@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/DEF-INTRODUCTION-ORDER.md).
 Status: planned audit/design before generalized definition/registration support; no reproduced production defect.
-Owner: mizar-checker; coordinate Resolver, Core, VC, Proof, Driver and Cache.
+Owner: [mizar-checker](../../mizar-checker/en/00.crate_plan.md); coordinate Resolver, Core, VC, Proof, Driver and Cache.
 Authority: [formal PR #42 B2](https://github.com/aabaa/mizar-evo-formal/pull/42#issuecomment-7256558894); [spec §7.8](../../../spec/en/07.modes.md#78-correctness-conditions), [§17.3.4](../../../spec/en/17.clusters_and_registrations.md#1734-inhabitation-evidence-and-existential-registrations).
 Reuse Checker 40/43/47, existing Step 5C mode/cluster slices, VC 33/35/37/40 and their actual successor contracts. Do not reopen completed spec decisions or duplicate implementation.
 

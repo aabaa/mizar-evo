@@ -2,7 +2,7 @@
 
 Canonical language: English; [Japanese companion](../ja/VC-PREMISE-ADMISSIBILITY.md).
 Status: planned audit; no reproduced production defect.
-Owner: mizar-vc; coordinate Checker, Core, ATP, Kernel, Proof, Driver, Artifact and Cache.
+Owner: [mizar-vc](../../mizar-vc/en/00.crate_plan.md); coordinate Checker, Core, ATP, Kernel, Proof, Driver, Artifact and Cache.
 Authority: [formal PR #42 B1](https://github.com/aabaa/mizar-evo-formal/pull/42#issuecomment-7256558894); [FOL-OBLIGATION-EXPORT](./FOL-OBLIGATION-EXPORT.md), [KERNEL-LOGICAL-INDEPENDENCE](./KERNEL-LOGICAL-INDEPENDENCE.md).
 Reuse VC 32–40, P6 and existing context/provenance/status/reuse contracts; do not duplicate their implementation.
 
