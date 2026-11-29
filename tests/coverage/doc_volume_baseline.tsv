@@ -1213,3 +1213,8 @@ fixture_constants	doc/design/task_contracts/ja/RESOLVE-FRAENKEL-NESTED-MULTI-CAP
 fixture_constants	doc/design/task_contracts/ja/RESOLVE-TEMPLATE-TYPEPARAM-277R1.md	6
 fixture_constants	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-257C4C0.md	2
 fixture_constants	doc/design/task_contracts/ja/TEST-FRAENKEL-NESTED-CAPTURE-LEXICAL-ADMISSION-257C4C1.md	16
+EXEC-01	3	contract_fanout
+EXEC-02	3	contract_fanout
+EXEC-03	1	contract_fanout
+EXEC-04	1	contract_fanout
+EXEC-05	1	contract_fanout
