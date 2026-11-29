@@ -1139,3 +1139,7 @@ cargo test -p mizar-test
 ## 性能改善の後続作業
 
 - [性能改善ロードマップ](../../performance_optimization_roadmap.md): PERF-E02. 契約レビューと依存条件成立後に着手。
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 仕様同期後に条件付きdefiniensのotherwiseを必須化し、他構文・回復を保持。
