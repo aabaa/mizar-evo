@@ -1463,3 +1463,7 @@ Contract: [CHECKER-STACK-DEPTH-FIX](../../task_contracts/en/CHECKER-STACK-DEPTH-
 ## Performance follow-up
 
 - [Performance roadmap](../../performance_optimization_roadmap.md): PERF-B04, PERF-B05, PERF-D01, PERF-D02, PERF-D06 (consumer). Pending owner-contract freeze and dependency readiness; no completion credit.
+
+## Conditional definiens specification follow-up
+
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — preserve bounded guarded-definition transport and refuse missing fallback; coordinate existing semantic owners.
