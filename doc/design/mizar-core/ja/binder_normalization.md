@@ -618,3 +618,15 @@ canonicalization、diagnostic category を下流 crate の exhaustive match を�
 - replay 中に active resolver、checker、parser、cluster、overload、ATP、kernel state を
   参照すること。
 - `VcId`、proof acceptance status、cross-edit reuse anchor の割り当て。
+
+## Term Bank と検索
+
+`TermBank` は単一の不変 `CoreIr`、`BinderContext`、Checker の `NormalizedTypeTable` と完全な `CoreTermId`–`NormalizedTypeId` 対応を借用する。対応自体は型付けの証拠ではない。全参照、Known 型と推移的型参照、変数型の一貫性、class/role/sort を検査し、循環・未対応項・不正束縛を既存 binder 診断で拒否する。構築失敗時は bank を公開しない。
+
+既存 occurrence arena を再利用し、内部キーは既存項 kind、順序付き canonical child 代表、正規化型 identity、generated の意味的 origin から成る。出典は元行に残し、代表は元 Core 行を参照する。子から親への構築と完全な tuple 比較で共有し、hash・pointer・別項 payload arena を使わない。キーは借用 context と canonicalization version 内に限定され、永続 ID・編集間 ordinal・公開 byte encoding を定義しない。
+
+`TermRelation` は Exact、Variant、Generalization（保存側置換）、Instance（query 側置換）、Unification を区別する。ambient binder 外の schematic Term 変数位置だけを置換可能とし、bound/free/generated 変数と origin parameter は固定する。Variant は全単射、matching は反復変数一致、unification は保存側/query 側の別名前空間・occurs check・各 node の厳密な正規化型一致を要求する。型推論・coercion・依存置換・高階完全性を主張しない。
+
+root 検索は query occurrence・relation・明示的可視 root 集合を受ける。Exact は共有キー、他は全探索を使う。subterm は明示的 base relation を順序付き term edge に適用し、元の可視 root・child-index path・一致 occurrence を反復 path も含めて返す。formula binder を越えず、代表の共有で可視性を付与しない。root/path 順を決定的に保ち、不正 query/visibility ID と未対応 domain を明示拒否する。将来の不完全 filter は全探索へ戻す。
+
+bank は公開・import・証明・再利用の権限を与えず、呼出側が型/context/visibility 認証と owner 再検査を維持する。永続 index/overlay は Cache が所有し、広い context と formula traversal は別契約を要する。既存 alpha 正規化・置換動作は変更しない。

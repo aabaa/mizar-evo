@@ -650,3 +650,15 @@ current variants.
 - inspect active resolver, checker, parser, cluster, overload, ATP, or kernel
   state during replay;
 - allocate `VcId`s, proof acceptance status, or cross-edit reuse anchors.
+
+## Term Bank And Retrieval
+
+`TermBank` borrows one immutable `CoreIr`, `BinderContext`, Checker `NormalizedTypeTable`, and complete `CoreTermId` to `NormalizedTypeId` map. The map is owner-supplied association data, not evidence of typing. Validate every reference, require Known types and valid transitive type references, consistent variable types and complete variable class/role/sort metadata. Reject cycles, unsupported raw terms and malformed binding using existing binder diagnostics. A failed construction exposes no bank.
+
+Reuse the existing occurrence arena. A private key replaces raw child IDs in the existing term kind with canonical child representatives and raw generated-origin IDs with semantic-origin representatives, and includes normalized type identity; source/provenance stays on original rows. Representatives reference original Core rows, never persisted semantic IDs. Child-before-parent construction and exact ordered tuple comparison determine sharing without hashes, pointers or a parallel term payload. Keys are local to this borrowed context and canonicalization version; no stable cross-edit ordinal or published byte encoding is defined.
+
+`TermRelation` distinguishes Exact, Variant, Generalization (stored substitution), Instance (query substitution), and Unification. Only schematic Term-sort variable positions outside ambient binder frames are eligible. Bound/free/generated variables and generated-origin parameters are rigid. Variant requires a bijection; matching preserves repeated variables; unification separates stored/query variable namespaces and checks occurs and exact normalized types at every node. No type inference, coercion, dependent substitution or higher-order claim is made.
+
+Root retrieval accepts a query occurrence, relation and explicit visible-root set. Exact lookup uses shared keys; other relations scan exhaustively. Subterm retrieval applies an explicit base relation along ordered term edges, returning visible original root, child-index path and original matched occurrence, including repeated paths. It never crosses a formula binder. Shared representatives confer no visibility: filter roots and preserve their occurrence memberships before emitting deterministic root/path order. Invalid query/visibility IDs reject. Unsupported domains reject explicitly rather than implying no matches; any future incomplete filter must fall back to exhaustive matching.
+
+The bank grants no publication, import, proof or reuse authority. Callers retain type/context/visibility authentication and owner rechecking. Cache owns persistent indexes/overlays; broader contexts and formula traversal require their own contracts. Existing alpha-normalization and substitution behavior is unchanged.
