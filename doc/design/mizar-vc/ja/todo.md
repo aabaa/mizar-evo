@@ -2,6 +2,8 @@
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
+- [ ] [FOL-OBLIGATION-EXPORT](../../task_contracts/ja/FOL-OBLIGATION-EXPORT.md) — Production証明義務の完全な出力境界。設計とproducerの網羅性レビューを先行する。
+
 ## 状態の凡例
 
 - [ ] 未着手
