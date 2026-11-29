@@ -68,7 +68,7 @@ origin evidence とする。committed publication evidence なしの `publish_re
 `ManifestCommit`、root、完全な module identity、coordinator が期待する snapshot を受け取る。
 全 flag を有効にした fresh manifest validation で commit hash と manifest 全体を照合し、
 normal1.1/1.2 または明示的 Builtin2.0 main と exact witness coverage の検証後、
-正確な theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness/E1-inhabitation FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
+正確な theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness/E1-inhabitation/E2 FILE1.0 hash family/version で既存 reader に振り分け、他の profile を拒否する。
 KernelVerified candidate または DischargedBuiltin FILE witness の空でない集合を要求する。
 期待 snapshot は既存の `publish_ref` が staged provenance と比較する値であり、commit 時の
 snapshot receipt、現在の root/source の認証、lease ではない。token は検証時の過去の到達性を
@@ -244,8 +244,6 @@ Artifact が canonical parse、duplicate-key/UTF-8/path/I/O と metadata/referen
 ## Caller ensures E2 witness file staging
 
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e2_file(self, read, expected)` は E2 reader を最初に呼び、その String を保持する。Draft の Builtin・caller wire1.0・canonical・selected hash 無しと identity・path・全 metadata・wire 全体の一致を確認し、既存 stage を一度呼ぶ。変更は staged schema を caller FILE1.0、hash を FILE 全体の hash、reference を検証済み expected にする三点だけで、他の field と provenance 全体を保持する。
-
-この未公開の関連付けは acceptance、replay、cache、currentness、committed publication の権限を与えず、caller E2 publication は引き続き拒否する。
 
 ## Provenance Metadata
 

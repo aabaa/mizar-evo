@@ -73,7 +73,7 @@ Calling `publish_ref` without committed publication evidence is an error.
 actual `ManifestCommit`, root, full module identity and coordinator-expected snapshot.
 Fresh all-flags manifest validation must match the commit hash and whole manifest;
 Normal1.1/1.2 or explicit Builtin2.0 main validation and exact witness coverage
-precede concrete FILE hash/reference validation. Dispatch by exact theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness/E1-inhabitation
+precede concrete FILE hash/reference validation. Dispatch by exact theorem/state/caller-ensures-E4/E1-typing/E1-single-valuedness/E1-inhabitation/E2
 FILE1.0 hash family to its existing reader; reject other families/versions. Require
 a nonempty set of KernelVerified candidate or DischargedBuiltin FILE witnesses.
 The expected snapshot is compared with staged provenance by unchanged `publish_ref`;
@@ -268,8 +268,6 @@ Call unchanged `stage(self)` once, mapping its error to String. Change only payl
 
 `ProofWitnessDraft::stage_source_unary_caller_ensures_e2_file(self, read: &PublishedArtifactRead, expected: &ProofWitnessRef) -> Result<ProofWitnessStagedRef, String>` first calls the [caller reader](#caller-ensures-e2-witness-file-reader), preserving its String. Then require DischargedBuiltin, exact `mizar-proof/source-unary-caller-ensures-e2-checked-wire`1.0/canonical=true, absent selected witness hash, equal obligation id/whole typed fingerprint/path/whole kernel_acceptance and entire recovered bytes equal to Draft payload. Own mismatch returns `source unary caller ensures E2 witness file staging mismatch`; reader validation fixes the expected Builtin profile and original Interface/evidence versions.
 Call unchanged `stage(self)` once, mapping its error to String. Change only payload_schema to `mizar-proof/source-unary-caller-ensures-e2-witness-file`1.0/canonical=true, staged_payload_hash to the expected whole FILE hash and artifact_reference_candidate to Some(expected.clone()). Preserve every other staged field and whole provenance by move; generic wire hash and FILE hash remain distinct.
-
-This unpublished association grants no acceptance, replay, cache, currentness or committed publication authority; caller E2 publication remains refused.
 
 ## Provenance Metadata
 

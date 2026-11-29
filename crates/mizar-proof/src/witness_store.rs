@@ -2275,7 +2275,7 @@ pub struct CommittedWitnessPublicationProof {
 
 impl CommittedWitnessPublicationProof {
     /// Validates committed reachability for theorem, state and caller ensures
-    /// E4/E1 typing/single-valuedness/inhabitation FILE witnesses.
+    /// E4/E1 typing/single-valuedness/inhabitation/E2 FILE witnesses.
     ///
     /// Fresh reads must match the opaque commit and every selected witness file.
     /// `expected_snapshot` is the coordinator's publication expectation, checked
@@ -2377,6 +2377,7 @@ impl CommittedWitnessPublicationProof {
                         | "mizar-proof/source-unary-caller-ensures-e1-typing-witness-file"
                         | "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file"
                         | "mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file"
+                        | "mizar-proof/source-unary-caller-ensures-e2-witness-file"
                 )
             {
                 return Err("unsupported committed witness FILE profile".to_owned());
@@ -2411,6 +2412,9 @@ impl CommittedWitnessPublicationProof {
                 }
                 "mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file" => {
                     read_source_unary_caller_ensures_e1_inhabitation_witness_file(&read, witness)?;
+                }
+                "mizar-proof/source-unary-caller-ensures-e2-witness-file" => {
+                    read_source_unary_caller_ensures_e2_witness_file(&read, witness)?;
                 }
                 _ => {
                     read_source_theorem_witness_file(&read, witness)?;
@@ -2767,6 +2771,7 @@ pub fn publish_ref(
                 | "mizar-proof/source-unary-caller-ensures-e1-typing-witness-file"
                 | "mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file"
                 | "mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file"
+                | "mizar-proof/source-unary-caller-ensures-e2-witness-file"
         ) && staged.payload_schema.version() == SchemaVersion::new(1, 0)
             && staged
                 .artifact_reference_candidate
@@ -2780,7 +2785,7 @@ pub fn publish_ref(
     {
         return Err(ProofWitnessStoreError::UnsupportedWitnessPublication {
             selected_class: staged.selected_class,
-            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem, state or caller ensures E4/E1 typing/single-valuedness/inhabitation FILE staging",
+            gap: "WITNESS10-G001: DischargedBuiltin publication requires validated theorem, state or caller ensures E4/E1 typing/single-valuedness/inhabitation/E2 FILE staging",
         });
     }
     if staged.provenance.build_snapshot_fingerprint() != proof.build_snapshot_fingerprint {
