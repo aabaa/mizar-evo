@@ -324,6 +324,7 @@ Lane 1: NT6 → Vampire-skip → P1 → P4 → P5 → P7. Lane 2: VC53, urgent P
   limits. Scope: `D/mizar-kernel/en/{soundness_argument,todo}.md`, JA pairs;
   Kernel source read-only. Dependencies: none to start; close before P13.
   Docs-only; code findings become separate units (precedent: Kernel 35).
+  Reuse P6 findings in [KERNEL-LOGICAL-INDEPENDENCE](./task_contracts/en/KERNEL-LOGICAL-INDEPENDENCE.md); no additional P6/P13 gate.
 
 #### Wave 2 — source/Core roots and Step 7 preparation
 
@@ -1377,6 +1378,13 @@ when its dependencies are complete; none blocks Steps 6-8.
    deps Step 7 accepted evidence.
 4. [ ] mizar-atp 32 — [counterexample search on open statements](./task_contracts/en/AIREV-OPEN-STATEMENT-COUNTEREXAMPLE.md);
    deps Step 7 item 1.
+
+### FOL translation-validation boundary [ ]
+
+Initial pinned static audit and owner contracts; no second dispatch queue. Preserve current VC53-E1, P6/P13, and existing dispatch gates. Review design before implementation; dispatch only dependency-ready reviewed slices under the existing policy.
+
+1. [ ] [FOL-OBLIGATION-EXPORT](./task_contracts/en/FOL-OBLIGATION-EXPORT.md) — VC-owned complete production obligation boundary/export. Reuse existing Core/VC/handoff, identify all actual verification paths and unsupported coverage; opt-in export only after reviewed design and authentic producers.
+2. [ ] [KERNEL-LOGICAL-INDEPENDENCE](./task_contracts/en/KERNEL-LOGICAL-INDEPENDENCE.md) — Kernel-owned logical/native-rule assurance separation. Reuse P6 findings and reviewed export boundary design; no new P6/P13 gate or automatic crate split. Implementation conditional on concrete audit findings.
 
 ### Future SMT theory and solver integration (Oirase investigation) [ ]
 
