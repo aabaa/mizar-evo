@@ -91,6 +91,9 @@ formula operand として分類されます。括弧内の parse が `=`、`<>`�
 括弧付き term から始まり、`(P implies Q) & R` と `(x = y) & R` は括弧付き
 formula から始まります。
 
+通常の述語引数リストを囲む丸括弧には、[§14.2](./14.formulas.md#142-原子式) の
+互換性のための優先規則も適用します。
+
 Predicate-chain notation is resolved at the atomic-formula boundary, not as
 term-operator associativity. For example, after predicate resolution,
 `a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely

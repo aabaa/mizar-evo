@@ -2,6 +2,20 @@
 
 > 正本は英語です。英語版: [../en/grammar.md](../en/grammar.md)。
 
+
+## 述語引数の丸括弧
+
+通常の述語 segment は、引数リストを囲む任意の `(` / `)` を直接のトークン子として
+保持します。囲まれた `TermExpression` 子はソース上の順序と範囲を保ち、新しい構文種は
+追加しません。分類は [§14.2](../../../spec/ja/14.formulas.md#142-原子式) の既存の
+項・論理式の優先規則と決定的な連鎖境界に従います。
+
+この優先規則に必要な既存の後置関手の括弧付き loci に対して、`PostfixExpression` は
+`(`、コンマで区切った二つ以上の `TermExpression` 子、`)`、後置演算子トークンを
+ソース順に持てます。単項後置ノードは `[base, operator_token]` を保ちます。括弧付き
+loci は後置パターンの引数であり、タプルでも接頭関手適用でもありません。この構文表現
+の拡張によって、未対応の checker 関手経路は有効化しません。
+
 ## Task 46: concrete operator declaration
 
 Task 46はannotation付き、optionally visibleなtop-level positionとdefinition-local

@@ -94,6 +94,9 @@ atomic formula boundary operator such as `=`, `<>`, `in`, or `is`. For example,
 `(a + b) = c` starts from a parenthesized term, whereas `(P implies Q) & R` and
 `(x = y) & R` start from parenthesized formulas.
 
+Ordinary predicate argument-list parentheses additionally follow the compatibility
+priority in [§14.2](./14.formulas.md#142-atomic-formulas).
+
 Predicate-chain notation is resolved at the atomic-formula boundary, not as
 term-operator associativity. For example, after predicate resolution,
 `a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely

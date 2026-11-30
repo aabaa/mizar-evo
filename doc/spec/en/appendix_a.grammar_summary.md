@@ -354,14 +354,18 @@ pred_property    ::= ( "symmetry" | "asymmetry" | "connectedness"
 predicate_application ::= user_predicate_application
                         | builtin_predicate_application ;
 user_predicate_application ::= predicate_segment { predicate_chain_segment } ;
-predicate_segment ::= [ term_list ] [ negation ] predicate_head [ term_list ] ;
-predicate_chain_segment ::= [ negation ] predicate_head term_list ;
+predicate_segment ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ] ;
+predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments ;
 predicate_head ::= predicate_symbol [ template_args ] ;
+predicate_arguments          ::= term_list | "(" term_list ")" ;
 builtin_predicate_application ::= term_expression builtin_pred term_expression ;
 negation              ::= "does" "not" | "do" "not" ;
 term_list             ::= term_expression { "," term_expression } ;
 builtin_pred          ::= "in" | "=" | "<>" ;
 ```
+
+Application grouping and precedence follow [§14.2](./14.formulas.md#142-atomic-formulas),
+including priority for existing complete term, functor and formula interpretations.
 
 ## A.10 Functors and Operator Declarations
 

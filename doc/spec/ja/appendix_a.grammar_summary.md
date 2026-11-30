@@ -339,14 +339,18 @@ pred_property    ::= ( "symmetry" | "asymmetry" | "connectedness"
 predicate_application ::= user_predicate_application
                         | builtin_predicate_application ;
 user_predicate_application ::= predicate_segment { predicate_chain_segment } ;
-predicate_segment ::= [ term_list ] [ negation ] predicate_head [ term_list ] ;
-predicate_chain_segment ::= [ negation ] predicate_head term_list ;
+predicate_segment ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ] ;
+predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments ;
 predicate_head ::= predicate_symbol [ template_args ] ;
+predicate_arguments          ::= term_list | "(" term_list ")" ;
 builtin_predicate_application ::= term_expression builtin_pred term_expression ;
 negation              ::= "does" "not" | "do" "not" ;
 term_list             ::= term_expression { "," term_expression } ;
 builtin_pred          ::= "in" | "=" | "<>" ;
 ```
+
+適用の括弧と優先規則は [§14.2](./14.formulas.md#142-原子式) に従い、既存の
+完全な項・関手・論理式としての解釈を優先します。
 
 ## A.10 functor と演算子宣言
 

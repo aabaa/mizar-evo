@@ -1,5 +1,21 @@
 # mizar-parser: Grammar
 
+
+## Predicate argument parentheses
+
+Ordinary predicate segments preserve optional argument-list delimiters as direct
+`(` / `)` token children; their enclosed `TermExpression` children keep source
+order and ranges. No syntax kind is added. Classification follows
+[§14.2](../../../spec/en/14.formulas.md#142-atomic-formulas), including existing
+term/formula priority and deterministic chain boundaries.
+
+For the existing grouped postfix-functor loci required by that priority,
+`PostfixExpression` may own `(`, two or more comma-separated `TermExpression`
+children, `)`, and the postfix operator token in source order. Unary postfix
+nodes retain `[base, operator_token]`. Grouped loci are arguments to the postfix
+pattern, not a tuple or a prefix functor application. This surface extension
+does not activate an unsupported checker functor route.
+
 ## Task 46: Concrete Operator Declarations
 
 Task 46 implements the canonical notation branch at annotated, optionally
