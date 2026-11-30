@@ -1,7 +1,7 @@
 # Task EXEC-01: Runtime value representation
 
 Canonical language: English; [Japanese companion](../ja/EXEC-01.md).
-Status: frozen, design/measurement planning only. Tier: full documentation gates.
+Status: design/measurement planning complete; implementation remains deferred. Tier: full documentation gates.
 Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-core](../../mizar-core/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P0 design; before the relevant R3 value-format freeze. Checker, VC, Artifact and Doc are consumers.
@@ -20,7 +20,7 @@ Reviewed compact EN/JA design, exact existing-owner handoff, unresolved question
 
 ## Frozen delivery boundary
 
-Deliver paired `mizar-core/{en,ja}/runtime_values.md`; the English design owns the value/operation matrix, refinement obligations, minimal profile, deferred questions and bounded measurement/test plan. The Japanese contract remains a pointer. No source, fixture, schema, trace or coverage status changes; current unavailable execution remains unavailable.
+Deliver paired [runtime value design](../../mizar-core/en/runtime_values.md) / [Japanese design](../../mizar-core/ja/runtime_values.md); the English design owns the value/operation matrix, refinement obligations, minimal profile, deferred questions and bounded measurement/test plan. The Japanese contract remains a pointer. No source, fixture, schema, trace or coverage status changes; current unavailable execution remains unavailable.
 Use the existing [R2 correspondence](../../mizar-core/en/mvm_correspondence.md), [R3 format/loader dossier](../../mizar-artifact/en/mvm_runtime_export.md) and [R4 executor](../../mizar-vc/en/mvm_executor.md) for owner boundaries; EXEC-02/03 consume the shared semantic constraints without selecting a backend or allocator here.
 Classify representation/library gaps against actual sources and the Tracer inventory; unresolved external identities remain explicit deferrals, never trusted bindings. No wholesale inventory completion is required for the minimal profile.
 Future test-design matrix (ten groups, no executable tests here): small/big integer boundaries; cross-representation equality; typed conversion and indexing; duplicate/extensional collections; empty/large collections; immutable aliases/old values; syntax identity/sharing; missing implementations/infinite sets; undefined operation versus runtime/resource failure; authenticated profile/version and proof-stage refusal. Additional groups require a cited specification clause.
