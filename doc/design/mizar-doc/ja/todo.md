@@ -220,6 +220,7 @@ Tasks1–3 は [DOC-PUBLISHED-ARTIFACT-READER](../../task_contracts/ja/DOC-PUBLI
     - 依存: 19。仕様: `runtime_ir.md`（消去の節）。
 
 21. **仕様: `extract_backend.md`。** [ ]
+    - [native strategy 入力](./extract_backend.md)：比較・refinement・計測計画のみ。最初の target 選定は未完。
     - ターゲットバックエンドの仕様を執筆する（英語と日本語、コード
       なし）: バックエンドインターフェース、`RuntimeIr` とターゲット
       オプションに対する決定性、最初のターゲットの決定。

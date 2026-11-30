@@ -223,6 +223,7 @@ Tasks 1–3 form [DOC-PUBLISHED-ARTIFACT-READER](../../task_contracts/en/DOC-PUB
     - Deps: 19. Spec: `runtime_ir.md` (erasure section).
 
 21. **Spec: `extract_backend.md`.** [ ]
+    - [Native strategy inputs](./extract_backend.md): comparison/refinement and measurement planning only; first-target selection remains open.
     - Write the target-backend spec (English and Japanese, no code):
       backend interface, determinism per `RuntimeIr` and target options,
       and the first-target decision.

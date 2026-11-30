@@ -1,7 +1,7 @@
 # Task EXEC-04: Native compilation strategy
 
 Canonical language: English; [Japanese companion](../ja/EXEC-04.md).
-Status: frozen, design/measurement planning only. Gate tier: full (native refinement and trust-boundary design).
+Status: complete, design/measurement planning only. Gate tier: full (native refinement and trust-boundary design).
 Owner: [mizar-doc](../../mizar-doc/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-doc](../../mizar-doc/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P1 design; relevant EXEC-01/02 inputs, existing Doc tasks 16–22. EXEC-03 findings inform optimization, not a hard prerequisite.
@@ -20,7 +20,7 @@ Reviewed compact EN/JA design, exact existing-owner handoff, unresolved question
 
 ## Delivery and validation
 
-Affected artifacts: this contract pair and paired Doc21 `extract_backend.md` design inputs, linked from the existing Doc task list. Reuse [Doc16 selection](../../mizar-doc/en/extract_select.md), Doc18/21 and EXEC-02 ownership; do not resolve their open policy/format/target decisions. EXEC-01 branch inputs remain provisional until integrated. Gap: native comparison/refinement and measurement planning are absent; no implementation or specification coverage credit changes.
+Affected artifacts: this contract pair and paired [Doc21 backend design inputs](../../mizar-doc/en/extract_backend.md), linked from the existing Doc task list. Reuse [Doc16 selection](../../mizar-doc/en/extract_select.md), Doc18/21 and EXEC-02 ownership; do not resolve their open policy/format/target decisions. EXEC-01 branch inputs remain provisional until integrated. Gap addressed: native comparison/refinement and measurement planning; no implementation or specification coverage credit changes.
 
 Design-review matrix (six cases, no executable tests claimed): verified terminating roots with accepted obligations and matching dependencies → candidate only under Doc16 policy; partial/unverified/missing bodies → refusal; ghost escape or unsupported operation/binding → refusal; exact arithmetic and collection representation changes → correspondence obligation; explicit failure or resource exhaustion → no normal result/evidence; changed provenance or native result submitted as proof → no admission bypass. Future owner contracts instantiate positive/negative controls, not new semantics here.
 
