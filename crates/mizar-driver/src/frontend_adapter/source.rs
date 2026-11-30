@@ -2885,7 +2885,7 @@ pub(crate) mod imported_native_frontend_cache_tests {
                 &leaf_sources,
             )
             .unwrap();
-        // Golden v1 dependency bytes from the genuine pre-v2 producer.
+        // Golden v1 dependency framing with the current parser behavior version.
         let legacy = request
             .input_hashes
             .iter()
@@ -2898,8 +2898,8 @@ pub(crate) mod imported_native_frontend_cache_tests {
         assert_eq!(
             legacy.digest,
             Hash::from_bytes([
-                231, 175, 232, 121, 17, 228, 40, 229, 50, 141, 120, 107, 75, 211, 23, 2, 133, 183,
-                196, 79, 248, 34, 14, 191, 167, 67, 48, 11, 116, 100, 145, 176,
+                14, 86, 73, 95, 31, 110, 196, 248, 95, 177, 229, 123, 65, 111, 189, 149, 9, 67,
+                209, 135, 60, 1, 79, 223, 52, 92, 241, 209, 251, 139, 59, 81,
             ])
         );
         let CacheKeyBuildOutcome::Cacheable(key) = CacheKeyBuilder::new(request).build() else {

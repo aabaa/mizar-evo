@@ -27,7 +27,7 @@ Reuse existing segment/head nodes with delimiter tokens. [Parser grammar](../../
 2. Compatibility: `P (x) + y`, `P (x), y`, `(x), y R z`, `P (x,y) f` for a postfix functor; nested new grouping with term continuations; `f(x,y) P z`, `P(x) = y`, template functor equality, `(x P y)` and Binder heads.
 3. Parser negatives: empty/malformed/missing delimiters, malformed commas with no complete legacy interpretation (e.g. `P(x,y),z`), formulas as terms, mixed built-in chains; preserve inline/nullary controls. Keep syntactic rejection distinct from valid syntax with arity/type errors.
 4. Semantics: establish one existing genuine predicate fixture first; compare grouped/plain ordered arguments, resolved predicate/overload identity, negation/chain edges and FOL on supported routes; reject missing/extra arguments at their existing semantic stage.
-5. Preserve delimiter/source ranges, localized diagnostics and unchanged syntax outside predicates; update the existing parser behavior cache version only if affected.
+5. Preserve delimiter/source ranges, localized diagnostics and unchanged syntax outside predicates; update affected parser cache version and derived dependency vectors, preserving dependency encodings.
 6. Reproduce PR #30 predicate-use probe and unchanged FOL draft with available original bytes; syntax observations grant no type/proof credit.
 
 ## Verification
