@@ -1,7 +1,7 @@
 # Task EXEC-02: Executable IR architecture
 
 Canonical language: English; [Japanese companion](../ja/EXEC-02.md).
-Status: frozen delivery scope; design/measurement planning only. Tier: full documentation gates.
+Status: complete, design/measurement planning only. Tier: full documentation gates.
 Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Readiness: P0 design; relevant EXEC-01 decisions and R2/Core/CFG contracts; coordinate Artifact R3-Q1 and Doc 18/21 before their corresponding format/design freezes.
 Authority: [Chapter 20 §§20.9–20.10](../../../spec/en/20.algorithm_and_verification.md), [MVM R3](MVM-R3-ARTIFACT-LOADER-DESIGN.md), [MVM R4](MVM-R4-EXECUTOR-DESIGN.md), [performance roadmap](../../performance_optimization_roadmap.md).
@@ -21,7 +21,7 @@ Reviewed compact EN/JA design, exact existing-owner handoff, unresolved question
 
 ## Frozen delivery boundary
 
-Deliver paired `mizar-core/{en,ja}/executable_semantics.md`; Core owns the sharing comparison, semantic/refinement boundary and bounded handoff. The Japanese contract is a pointer. No source, fixtures, schemas, trace or coverage status changes.
+Deliver paired [executable semantics design](../../mizar-core/en/executable_semantics.md) / [Japanese design](../../mizar-core/ja/executable_semantics.md); Core owns the sharing comparison, semantic/refinement boundary and bounded handoff. The Japanese contract is a pointer. No source, fixtures, schemas, trace or coverage status changes.
 Freeze only [EXEC-01's minimal profile and existing probes](../../mizar-core/en/runtime_values.md#minimal-profile-and-owner-handoff); [R2 authentic body/call](../../mizar-core/en/mvm_correspondence.md) and R3/R4 readiness remain prerequisites. Concrete instructions, serialization, codec/ABI selection, R3-Q2/Q3/N3 and R5 accounting decisions remain with existing owners. RuntimeIr availability is a design gap, not a reason to introduce duplicate semantic authority.
 Future review/test matrix (six groups; no executable tests here; additions require a cited specification clause): authentic direct return versus mismatched body/call/type; partial MVM versus terminating extraction eligibility; calls/control/state and ghost erasure versus unsupported/leaked operations; exact value/specialization correspondence versus lossy conversion; malformed or mismatched executable/transport bindings versus a genuine runtime round trip; failure/resources and normal return versus proof/replay admission. Each group needs positive and negative oracles in its later owner contract.
 Review roles: specification/trust/ownership, test-plan sufficiency, design precision, removable-only volume, EN/JA and final consistency. Verification: both `cargo test -p mizar-checker --test lint_policy` and `cargo test -p mizar-test --test lint_policy`, including local links/fragments and volume. No executable changes: fmt, Clippy and runtime checks are inapplicable; full regression follows existing cadence.
