@@ -1,7 +1,7 @@
 # Task EXEC-03: Memory model and optimization
 
 Canonical language: English; [Japanese companion](../ja/EXEC-03.md).
-Status: frozen, design/measurement planning only. Tier: full documentation gates.
+Status: design/measurement planning complete; implementation remains deferred. Tier: full documentation gates.
 Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-core](../../mizar-core/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P1 design; relevant EXEC-01/02 inputs. May develop design in parallel; implementation only after genuine execution routes and measured bottlenecks.
@@ -20,7 +20,7 @@ Reviewed compact EN/JA design, exact existing-owner handoff, unresolved question
 
 ## Frozen delivery boundary
 
-Deliver paired `mizar-core/{en,ja}/memory_optimization.md`; Core owns the comparison, preservation invariants, ranked experiments and existing-owner handoff. EXEC-01/05 branch inputs inform planning; their pending landing grants no implementation readiness. EXEC-02 format choices remain deferred to their existing owners.
+Deliver paired [memory design](../../mizar-core/en/memory_optimization.md) / [Japanese design](../../mizar-core/ja/memory_optimization.md); Core owns the comparison, preservation invariants, ranked experiments and existing-owner handoff. EXEC-01/05 branch inputs inform planning; their pending landing grants no implementation readiness. EXEC-02 format choices remain deferred to their existing owners.
 Classify missing runtime/measurement support as deferred gaps, not implemented coverage. No source, fixtures, schemas, traceability or coverage status changes; no owner-gated work. Existing R2 correspondence, R3 loader and R4/R5 accounting owners remain authoritative.
 Future before/after matrix (six groups; no executable tests here; additions require a cited specification clause):
 - Shared collection plus retained pre-update value: unchanged aliases/old observations and extensional equality.
