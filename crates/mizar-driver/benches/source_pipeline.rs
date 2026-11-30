@@ -362,6 +362,7 @@ fn run(modules: usize, rejected: bool) -> Value {
     if retained.is_some() {
         // Trusted benchmark export only; physical publications remain the byte-count authority.
         let mut records = BTreeMap::new();
+        let mut stored_costs = BTreeMap::new();
         let mut seen = BTreeSet::new();
         for (ordinal, artifact_root) in publication.artifact_roots().iter().enumerate() {
             let mut pending = vec![artifact_root.to_path_buf()];
@@ -371,8 +372,29 @@ fn run(modules: usize, rejected: bool) -> Value {
                     if path.is_dir() {
                         pending.push(path);
                     } else if seen.insert(path.clone()) {
-                        let value = parse_artifact_bytes(&fs::read(&path).unwrap(), "perf-fixture")
-                            .unwrap();
+                        let stored = fs::read(&path).unwrap();
+                        let value = parse_artifact_bytes(&stored, "perf-fixture").unwrap();
+                        let plain = canonical_binary_bytes(&value).unwrap();
+                        let mut samples = vec![];
+                        for (codec, raw) in [("stored", &stored), ("plain", &plain)] {
+                            let mut decode_ns = vec![];
+                            for _ in 0..7 {
+                                let started = Instant::now();
+                                let decoded = parse_artifact_bytes(raw, "perf-stored").unwrap();
+                                decode_ns.push(started.elapsed().as_nanos());
+                                assert_eq!(decoded, value);
+                            }
+                            samples.push(
+                                json!({"codec": codec, "bytes": raw.len(), "decode_ns": decode_ns}),
+                            );
+                        }
+                        stored_costs.insert(
+                            format!(
+                                "{ordinal}/{}",
+                                path.strip_prefix(artifact_root).unwrap().display()
+                            ),
+                            samples,
+                        );
                         records.insert(
                             format!(
                                 "{ordinal}/{}",
@@ -385,6 +407,7 @@ fn run(modules: usize, rejected: bool) -> Value {
             }
         }
         result["trusted_records"] = json!(records);
+        result["stored_codec"] = json!({"scope": "seven in-process parses per genuine file; stored decode includes selected cold decompression; plain decode uses the same logical value; allocation included; filesystem, schema validation and equality excluded; no speedup claim", "samples": stored_costs});
         let main = codec_main.unwrap();
         let mut costs = vec![];
         for repeat in [1, 2, 4] {

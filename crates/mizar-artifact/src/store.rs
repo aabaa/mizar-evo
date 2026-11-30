@@ -23,6 +23,9 @@ const TEMP_FILE_ATTEMPTS: usize = 32;
 const BINARY_MAGIC: &[u8; 8] = b"MIZBIN\0\0";
 const BINARY_HEADER_LEN: usize = 72;
 const BINARY_INTEGRITY_DOMAIN: &str = "mizar-artifact/binary-integrity/v1";
+const COMPACT_INTEGRITY_DOMAIN: &str = "mizar-artifact/binary-integrity/v2";
+const COMPACT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+const COMPACT_ENTRY_LIMIT: usize = 1_000_000;
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -891,7 +894,11 @@ pub fn write_published_artifact(
     excluded_paths: &[FieldPath],
 ) -> Result<PublishedArtifactWrite, StoreIoError> {
     ensure_artifact_hash_domain(domain)?;
-    let bytes = canonical_binary_bytes(value).map_err(|mut error| {
+    let bytes = encode_canonical_binary(
+        value,
+        path.as_str().split('/').next() == Some("proof-witnesses"),
+    )
+    .map_err(|mut error| {
         if let StoreIoError::CorruptCanonicalBinary { path: failed, .. } = &mut error {
             *failed = path.as_str().to_owned();
         }
@@ -995,29 +1002,242 @@ pub fn read_published_artifact(
     })
 }
 
-/// Serializes a canonical value in the version-one binary envelope.
+/// Serializes a canonical value in a plain compact binary envelope, falling back
+/// to version one for values exceeding compact format limits.
 /// Rejects nesting deeper than the binary reader's limit of 128.
 pub fn canonical_binary_bytes(value: &CanonicalJson) -> Result<Vec<u8>, StoreIoError> {
-    let mut bytes = Vec::with_capacity(BINARY_HEADER_LEN);
+    encode_canonical_binary(value, false)
+}
+
+fn encode_canonical_binary(value: &CanonicalJson, compress: bool) -> Result<Vec<u8>, StoreIoError> {
+    let encoded = (|| {
+        if let Some(mut payload) = compact_payload(value)? {
+            let mut flags = 1;
+            if compress {
+                let compressed = miniz_oxide::deflate::compress_to_vec(&payload, 6);
+                if compressed.len() + 8 < payload.len() {
+                    let mut stored = (payload.len() as u64).to_le_bytes().to_vec();
+                    stored.extend_from_slice(&compressed);
+                    payload = stored;
+                    flags = 3;
+                }
+            }
+            Ok(binary_envelope(&payload, 2, flags))
+        } else {
+            let mut payload = Vec::new();
+            write_binary_value(value, &mut payload, 0)?;
+            Ok(binary_envelope(&payload, 1, 1))
+        }
+    })();
+    encoded.map_err(|reason: &str| StoreIoError::CorruptCanonicalBinary {
+        path: "<memory>".to_owned(),
+        reason: reason.to_owned(),
+    })
+}
+
+fn binary_envelope(payload: &[u8], version: u32, flags: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(BINARY_HEADER_LEN + payload.len());
     bytes.extend_from_slice(BINARY_MAGIC);
-    for field in [1_u32; 4] {
+    for field in [version, 1, 1, flags] {
         bytes.extend_from_slice(&field.to_le_bytes());
     }
     bytes.extend_from_slice(&(BINARY_HEADER_LEN as u64).to_le_bytes());
-    bytes.resize(BINARY_HEADER_LEN, 0);
-    write_binary_value(value, &mut bytes, 0).map_err(|reason| {
-        StoreIoError::CorruptCanonicalBinary {
-            path: "<memory>".to_owned(),
-            reason: reason.to_owned(),
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let domain = if version == 1 {
+        BINARY_INTEGRITY_DOMAIN
+    } else {
+        COMPACT_INTEGRITY_DOMAIN
+    };
+    let mut hasher = domain_hasher(domain);
+    hasher.update(&bytes);
+    hasher.update(payload);
+    bytes.extend_from_slice(hasher.finalize().as_bytes());
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum CompactNode {
+    Null,
+    Bool(bool),
+    Integer(i64),
+    String(usize),
+    Array(Vec<usize>),
+    Object(Vec<(usize, usize)>),
+}
+
+fn compact_payload(value: &CanonicalJson) -> Result<Option<Vec<u8>>, &'static str> {
+    let Some(expanded) = compact_source_size(value, 0, &mut 0)? else {
+        return Ok(None);
+    };
+    let mut texts = BTreeMap::new();
+    let mut nodes = BTreeMap::new();
+    if compact_intern(value, &mut texts, &mut nodes).is_none() {
+        return Ok(None);
+    }
+    let mut payload = (expanded as u64).to_le_bytes().to_vec();
+    write_varint(texts.len() as u64, &mut payload);
+    let mut texts: Vec<_> = texts.into_iter().collect();
+    texts.sort_unstable_by_key(|(_, id)| *id);
+    for (text, _) in texts {
+        if let Some(hash) = Hash::from_lower_hex(text) {
+            payload.push(1);
+            payload.extend_from_slice(hash.as_bytes());
+        } else {
+            payload.push(0);
+            write_varint(text.len() as u64, &mut payload);
+            payload.extend_from_slice(text.as_bytes());
         }
-    })?;
-    let payload_len = (bytes.len() - BINARY_HEADER_LEN) as u64;
-    bytes[32..40].copy_from_slice(&payload_len.to_le_bytes());
-    let mut hasher = domain_hasher(BINARY_INTEGRITY_DOMAIN);
-    hasher.update(&bytes[..40]);
-    hasher.update(&bytes[BINARY_HEADER_LEN..]);
-    bytes[40..BINARY_HEADER_LEN].copy_from_slice(hasher.finalize().as_bytes());
-    Ok(bytes)
+    }
+    write_varint(nodes.len() as u64, &mut payload);
+    let mut nodes: Vec<_> = nodes.into_iter().collect();
+    nodes.sort_unstable_by_key(|(_, id)| *id);
+    for (node, _) in nodes {
+        match node {
+            CompactNode::Null => payload.push(0),
+            CompactNode::Bool(value) => payload.push(if value { 2 } else { 1 }),
+            CompactNode::Integer(value) => {
+                payload.push(3);
+                write_varint(((value as u64) << 1) ^ ((value >> 63) as u64), &mut payload);
+            }
+            CompactNode::String(id) => {
+                payload.push(4);
+                write_varint(id as u64, &mut payload);
+            }
+            CompactNode::Array(children) => {
+                payload.push(5);
+                write_varint(children.len() as u64, &mut payload);
+                for id in children {
+                    write_varint(id as u64, &mut payload);
+                }
+            }
+            CompactNode::Object(fields) => {
+                payload.push(6);
+                write_varint(fields.len() as u64, &mut payload);
+                for (key, value) in fields {
+                    write_varint(key as u64, &mut payload);
+                    write_varint(value as u64, &mut payload);
+                }
+            }
+        }
+    }
+    Ok((payload.len() <= COMPACT_BYTE_LIMIT).then_some(payload))
+}
+
+fn compact_source_size(
+    value: &CanonicalJson,
+    depth: usize,
+    occurrences: &mut usize,
+) -> Result<Option<usize>, &'static str> {
+    if depth > 128 {
+        return Err("binary nesting exceeds 128");
+    }
+    *occurrences += 1;
+    if *occurrences > COMPACT_ENTRY_LIMIT {
+        return Ok(None);
+    }
+    let mut size = match value {
+        CanonicalJson::Null | CanonicalJson::Bool(_) => 1,
+        CanonicalJson::Integer(_) | CanonicalJson::Array(_) | CanonicalJson::Object(_) => 9,
+        CanonicalJson::String(text) => {
+            return Ok(text
+                .len()
+                .checked_add(9)
+                .filter(|size| *size <= COMPACT_BYTE_LIMIT));
+        }
+    };
+    match value {
+        CanonicalJson::Array(children) => {
+            for child in children {
+                let Some(child_size) = compact_source_size(child, depth + 1, occurrences)? else {
+                    return Ok(None);
+                };
+                size += child_size;
+                if size > COMPACT_BYTE_LIMIT {
+                    return Ok(None);
+                }
+            }
+        }
+        CanonicalJson::Object(fields) => {
+            for (key, child) in fields {
+                let Some(child_size) = compact_source_size(child, depth + 1, occurrences)? else {
+                    return Ok(None);
+                };
+                let Some(next_size) = size
+                    .checked_add(8)
+                    .and_then(|size| size.checked_add(key.len()))
+                    .and_then(|size| size.checked_add(child_size))
+                else {
+                    return Ok(None);
+                };
+                size = next_size;
+                if size > COMPACT_BYTE_LIMIT {
+                    return Ok(None);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(Some(size))
+}
+
+fn compact_text<'a>(text: &'a str, texts: &mut BTreeMap<&'a str, usize>) -> Option<usize> {
+    let next = texts.len();
+    if let Some(id) = texts.get(text) {
+        Some(*id)
+    } else if next < COMPACT_ENTRY_LIMIT {
+        texts.insert(text, next);
+        Some(next)
+    } else {
+        None
+    }
+}
+
+fn compact_intern<'a>(
+    value: &'a CanonicalJson,
+    texts: &mut BTreeMap<&'a str, usize>,
+    nodes: &mut BTreeMap<CompactNode, usize>,
+) -> Option<usize> {
+    let node = match value {
+        CanonicalJson::Null => CompactNode::Null,
+        CanonicalJson::Bool(value) => CompactNode::Bool(*value),
+        CanonicalJson::Integer(value) => CompactNode::Integer(*value),
+        CanonicalJson::String(text) => CompactNode::String(compact_text(text, texts)?),
+        CanonicalJson::Array(children) => CompactNode::Array(
+            children
+                .iter()
+                .map(|child| compact_intern(child, texts, nodes))
+                .collect::<Option<_>>()?,
+        ),
+        CanonicalJson::Object(fields) => CompactNode::Object(
+            fields
+                .iter()
+                .map(|(key, child)| {
+                    Some((
+                        compact_text(key, texts)?,
+                        compact_intern(child, texts, nodes)?,
+                    ))
+                })
+                .collect::<Option<_>>()?,
+        ),
+    };
+    let next = nodes.len();
+    if let Some(id) = nodes.get(&node) {
+        Some(*id)
+    } else if next < COMPACT_ENTRY_LIMIT {
+        nodes.insert(node, next);
+        Some(next)
+    } else {
+        None
+    }
+}
+
+fn write_varint(mut value: u64, output: &mut Vec<u8>) {
+    while value >= 128 {
+        output.push(value as u8 | 128);
+        value >>= 7;
+    }
+    output.push(value as u8);
 }
 
 fn write_binary_value(
@@ -1066,17 +1286,22 @@ fn write_binary_string(value: &str, bytes: &mut Vec<u8>) {
 fn parse_canonical_binary(bytes: &[u8]) -> Result<CanonicalJson, &'static str> {
     let mut header = bytes;
     binary_take(&mut header, 8)?;
-    for (expected, reason) in [
-        (1_u32, "unsupported binary version"),
-        (1, "unsupported section count"),
-        (1, "unsupported section kind"),
-        (1, "unsupported section flags"),
-    ] {
-        let field = binary_take(&mut header, 4)?;
-        if field != expected.to_le_bytes() {
+    let version = binary_take(&mut header, 4)?;
+    let compact = match version {
+        [1, 0, 0, 0] => false,
+        [2, 0, 0, 0] => true,
+        _ => return Err("unsupported binary version"),
+    };
+    for reason in ["unsupported section count", "unsupported section kind"] {
+        if binary_take(&mut header, 4)? != 1_u32.to_le_bytes() {
             return Err(reason);
         }
     }
+    let compressed = match binary_take(&mut header, 4)? {
+        [1, 0, 0, 0] => false,
+        [3, 0, 0, 0] if compact => true,
+        _ => return Err("unsupported section flags"),
+    };
     if binary_u64(&mut header)? != BINARY_HEADER_LEN as u64 {
         return Err("invalid payload offset");
     }
@@ -1086,17 +1311,217 @@ fn parse_canonical_binary(bytes: &[u8]) -> Result<CanonicalJson, &'static str> {
     if BINARY_HEADER_LEN.checked_add(payload_len) != Some(bytes.len()) {
         return Err("payload length does not match envelope");
     }
-    let mut hasher = domain_hasher(BINARY_INTEGRITY_DOMAIN);
+    let mut hasher = domain_hasher(if compact {
+        COMPACT_INTEGRITY_DOMAIN
+    } else {
+        BINARY_INTEGRITY_DOMAIN
+    });
     hasher.update(&bytes[..40]);
     hasher.update(header);
     if digest != hasher.finalize().as_bytes() {
         return Err("binary integrity mismatch");
+    }
+    if compact {
+        if compressed {
+            let plain_len = usize::try_from(binary_u64(&mut header)?)
+                .map_err(|_| "compact plain size exceeds limit")?;
+            if plain_len > COMPACT_BYTE_LIMIT {
+                return Err("compact plain size exceeds limit");
+            }
+            let mut plain = vec![0; plain_len];
+            let (status, consumed, written) = miniz_oxide::inflate::core::decompress(
+                &mut miniz_oxide::inflate::core::DecompressorOxide::new(),
+                header,
+                &mut plain,
+                0,
+                miniz_oxide::inflate::core::inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+            );
+            if status != miniz_oxide::inflate::TINFLStatus::Done
+                || consumed != header.len()
+                || written != plain_len
+            {
+                return Err("invalid compressed compact payload");
+            }
+            return read_compact_payload(&plain);
+        }
+        return read_compact_payload(header);
     }
     let value = read_binary_value(&mut header, 0)?;
     if !header.is_empty() {
         return Err("trailing value bytes");
     }
     Ok(value)
+}
+
+fn read_varint(input: &mut &[u8]) -> Result<u64, &'static str> {
+    let mut value = 0;
+    for index in 0..10 {
+        let byte = binary_take(input, 1)?[0];
+        if index == 9 && byte > 1 {
+            return Err("compact varint overflow");
+        }
+        value |= u64::from(byte & 127) << (index * 7);
+        if byte < 128 {
+            if index > 0 && byte == 0 {
+                return Err("nonminimal compact varint");
+            }
+            return Ok(value);
+        }
+    }
+    Err("compact varint overflow")
+}
+
+fn compact_count(input: &mut &[u8], minimum_width: usize) -> Result<usize, &'static str> {
+    let count = usize::try_from(read_varint(input)?).map_err(|_| "compact count exceeds limit")?;
+    if count > COMPACT_ENTRY_LIMIT || count > input.len() / minimum_width {
+        return Err("compact count exceeds limit or input");
+    }
+    Ok(count)
+}
+
+fn compact_id(input: &mut &[u8], count: usize) -> Result<usize, &'static str> {
+    let id = usize::try_from(read_varint(input)?).map_err(|_| "invalid compact reference")?;
+    if id >= count {
+        return Err("invalid compact reference");
+    }
+    Ok(id)
+}
+
+fn read_compact_payload(mut input: &[u8]) -> Result<CanonicalJson, &'static str> {
+    if input.len() > COMPACT_BYTE_LIMIT {
+        return Err("compact plain size exceeds limit");
+    }
+    let expanded = binary_u64(&mut input)?;
+    if expanded > COMPACT_BYTE_LIMIT as u64 {
+        return Err("compact expanded size exceeds limit");
+    }
+    let text_count = compact_count(&mut input, 2)?;
+    let mut texts = Vec::with_capacity(text_count);
+    for _ in 0..text_count {
+        let text = match binary_take(&mut input, 1)?[0] {
+            0 => {
+                let len = usize::try_from(read_varint(&mut input)?)
+                    .map_err(|_| "compact text length exceeds input")?;
+                std::str::from_utf8(binary_take(&mut input, len)?)
+                    .map_err(|_| "binary string is not UTF-8")?
+                    .to_owned()
+            }
+            1 => mizar_session::lower_hex(binary_take(&mut input, 32)?),
+            _ => return Err("unknown compact text tag"),
+        };
+        texts.push(text);
+    }
+    let node_count = compact_count(&mut input, 1)?;
+    let mut nodes = Vec::with_capacity(node_count);
+    let mut sizes: Vec<(usize, usize, usize)> = Vec::with_capacity(node_count);
+    for index in 0..node_count {
+        let node = match binary_take(&mut input, 1)?[0] {
+            0 => CompactNode::Null,
+            1 => CompactNode::Bool(false),
+            2 => CompactNode::Bool(true),
+            3 => {
+                let value = read_varint(&mut input)?;
+                CompactNode::Integer(((value >> 1) as i64) ^ -((value & 1) as i64))
+            }
+            4 => CompactNode::String(compact_id(&mut input, texts.len())?),
+            5 => {
+                let count = compact_count(&mut input, 1)?;
+                let mut children = Vec::with_capacity(count);
+                for _ in 0..count {
+                    children.push(compact_id(&mut input, index)?);
+                }
+                CompactNode::Array(children)
+            }
+            6 => {
+                let count = compact_count(&mut input, 2)?;
+                let mut fields: Vec<(usize, usize)> = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let key = compact_id(&mut input, texts.len())?;
+                    let child = compact_id(&mut input, index)?;
+                    if fields
+                        .last()
+                        .is_some_and(|(previous, _)| texts[*previous] >= texts[key])
+                    {
+                        return Err("binary object keys are not strictly sorted");
+                    }
+                    fields.push((key, child));
+                }
+                CompactNode::Object(fields)
+            }
+            _ => return Err("unknown binary value tag"),
+        };
+        let mut size = match &node {
+            CompactNode::Null | CompactNode::Bool(_) => 1,
+            CompactNode::String(id) => 9 + texts[*id].len(),
+            _ => 9,
+        };
+        let mut occurrences: usize = 1;
+        let mut height = 0;
+        let mut add_child = |child: usize, key_size: usize| -> Result<(), &'static str> {
+            let (child_size, child_count, child_height) = sizes[child];
+            size = size
+                .checked_add(key_size)
+                .and_then(|size| size.checked_add(child_size))
+                .ok_or("compact expansion exceeds limit")?;
+            occurrences = occurrences
+                .checked_add(child_count)
+                .ok_or("compact expansion exceeds limit")?;
+            height = height.max(child_height + 1);
+            Ok(())
+        };
+        match &node {
+            CompactNode::Array(children) => {
+                for child in children {
+                    add_child(*child, 0)?;
+                }
+            }
+            CompactNode::Object(fields) => {
+                for (key, child) in fields {
+                    add_child(*child, 8 + texts[*key].len())?;
+                }
+            }
+            _ => {}
+        }
+        if size > COMPACT_BYTE_LIMIT || occurrences > COMPACT_ENTRY_LIMIT || height > 128 {
+            return Err("compact expansion exceeds limit");
+        }
+        sizes.push((size, occurrences, height));
+        nodes.push(node);
+    }
+    if !input.is_empty() {
+        return Err("trailing value bytes");
+    }
+    let root = nodes.len().checked_sub(1).ok_or("missing compact root")?;
+    if sizes[root].0 as u64 != expanded {
+        return Err("compact expanded size mismatch");
+    }
+    Ok(materialize_compact(root, &nodes, &texts))
+}
+
+fn materialize_compact(id: usize, nodes: &[CompactNode], texts: &[String]) -> CanonicalJson {
+    match &nodes[id] {
+        CompactNode::Null => CanonicalJson::Null,
+        CompactNode::Bool(value) => CanonicalJson::Bool(*value),
+        CompactNode::Integer(value) => CanonicalJson::Integer(*value),
+        CompactNode::String(id) => CanonicalJson::String(texts[*id].clone()),
+        CompactNode::Array(children) => CanonicalJson::Array(
+            children
+                .iter()
+                .map(|child| materialize_compact(*child, nodes, texts))
+                .collect(),
+        ),
+        CompactNode::Object(fields) => CanonicalJson::Object(
+            fields
+                .iter()
+                .map(|(key, child)| {
+                    (
+                        texts[*key].clone(),
+                        materialize_compact(*child, nodes, texts),
+                    )
+                })
+                .collect(),
+        ),
+    }
 }
 
 fn binary_take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], &'static str> {

@@ -3428,7 +3428,7 @@ fn source_algorithm_state_witness_file_matches_genuine_transport() {
         registration_summary::{ArtifactHashClass as Class, ArtifactHashRef as Ref},
         store::{
             CanonicalJson as J, PublishedArtifactPath, PublishedArtifactReadOptions,
-            SchemaVersion as V, artifact_hash_domain, canonical_binary_bytes, canonical_json_bytes,
+            SchemaVersion as V, artifact_hash_domain, canonical_json_bytes,
             read_published_artifact, write_published_artifact,
         },
     };
@@ -3601,9 +3601,10 @@ fn source_algorithm_state_witness_file_matches_genuine_transport() {
             .unwrap();
             assert_eq!(read.value, file);
             assert_eq!(read.artifact_hash, Some(hash.digest));
-            assert_eq!(
-                fs::read(transport.join(path)).unwrap(),
-                canonical_binary_bytes(&file).unwrap()
+            assert!(
+                fs::read(transport.join(path))
+                    .unwrap()
+                    .starts_with(b"MIZBIN\0\0")
             );
             let refusal = recover(&read, &reference).unwrap_err();
             assert!(refusal.starts_with("incompatible schema family for"));
@@ -3720,7 +3721,7 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
         proof_witness::{ProofWitnessReadOptions as R, read_builtin_proof_witness_ref as decode},
         store::{
             CanonicalJson as J, PublishedArtifactPath as Path, PublishedArtifactReadOptions as Opt,
-            SchemaVersion as V, artifact_hash_domain, canonical_binary_bytes, canonical_json_bytes,
+            SchemaVersion as V, artifact_hash_domain, canonical_json_bytes,
             read_published_artifact as read, write_published_artifact as write,
         },
     };
@@ -3792,9 +3793,10 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
             assert_eq!(written.artifact_hash, domain.hash(&got.1, &[]));
             let bytes = canonical_json_bytes(&got.1);
             assert_eq!(bytes.last(), Some(&b'\n'));
-            assert_eq!(
-                fs::read(root.join(path.as_str())).unwrap(),
-                canonical_binary_bytes(&got.1).unwrap()
+            assert!(
+                fs::read(root.join(path.as_str()))
+                    .unwrap()
+                    .starts_with(b"MIZBIN\0\0")
             );
             let J::Object(fields) = &received.value else {
                 panic!("genuine FILE")

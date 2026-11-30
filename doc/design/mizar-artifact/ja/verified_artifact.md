@@ -44,7 +44,7 @@ malformed、異なる major、新しすぎる minor version を拒否する。
 
 
 ## In-Memory Direct-By Projection
-この producer の crate 依存境界は Session、Frontend、Syntax に限定して拡張し、意味的 endpoint mapping は Driver/Resolver に残す。
+この producer は Session、Frontend、Syntax を使い、意味的 endpoint mapping は Driver/Resolver に残す。
 `direct_by::project_frontend_direct_by` は保持した元の `FrontendOutput<SurfaceAst>` 構文と compiler 供給の owner/target binding から不変の `DirectByProjection` を作る。captured source/module/hash/path の来歴を enclosing artifact と照合する。callback の意味的 binding は構造上の構築では認証せず、Driver が真正な publication 時 capture を所有し、Doc が選択 publication と完全 export identity を有限 inventory に対して別途検証する。
 `DirectByEndpoint` は完全 module/publication と `VerifiedExport` identity を再利用する。`DirectByExamination` は調査済みの theorem body/proof range と完全性、`DirectByOccurrence` は引用元 owner、by/target ordinal、元の来歴を保持し、反復・自己・未対応 occurrence も残す。`DirectByTarget` は対応済み theorem、肯定的に解決済みの非 theorem、unmapped を区別する。未対応/recovered/unbound な構文から完全空を確立せず、reexport を別の local body として調べない。
 [spec16.5.2](../../../spec/en/16.theorems_and_proofs.md#1652-grouped-citation-module_pathth1-th2) の grouped item は個別 target ordinal/range を保ち、未対応 bulk reference は unmapped occurrence として残す。

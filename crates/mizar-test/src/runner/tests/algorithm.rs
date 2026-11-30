@@ -77,7 +77,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
     use mizar_artifact::{proof_witness::{EvidenceKind, ProofStatus, ProofWitnessRef, ProofWitnessReadOptions,
             builtin_proof_witness_ref_json, read_builtin_proof_witness_ref},
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
-        store::{CanonicalJson, SchemaVersion, artifact_hash_domain, canonical_binary_bytes, canonical_json_bytes,
+        store::{CanonicalJson, SchemaVersion, artifact_hash_domain, canonical_json_bytes,
             MinorVersionPolicy, SchemaVersionSupport, PublishedArtifactPath, PublishedArtifactReadOptions, read_published_artifact, write_published_artifact}};
     use mizar_checker::{type_checker::check_source_unary_child_call,
         typed_ast::{TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId, TypedNodeKind}};
@@ -398,7 +398,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e2-witness-file", SchemaVersion::new(1, 0));
                     let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
                     assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
-                    assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    assert!(fs::read(transport.join(&witness_path)).unwrap().starts_with(b"MIZBIN\0\0"));
                     let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
                         artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
                     }).unwrap();
@@ -502,7 +502,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     }).unwrap();
                     let mut alternate_ref = expected_ref.clone();
                     alternate_ref.witness_path = alternate_path.as_str().into();
-                    assert_eq!(fs::read(transport.join(alternate_path.as_str())).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    assert!(fs::read(transport.join(alternate_path.as_str())).unwrap().starts_with(b"MIZBIN\0\0"));
                     assert_eq!(alternate_read.value, expected_file);
                     assert_eq!(alternate_read.artifact_hash, read.artifact_hash);
                     assert_eq!(recover_e2(&alternate_read, &alternate_ref).unwrap(), checked.2);
@@ -1034,7 +1034,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e1-inhabitation-witness-file", SchemaVersion::new(1, 0));
                     let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
                     assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
-                    assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    assert!(fs::read(transport.join(&witness_path)).unwrap().starts_with(b"MIZBIN\0\0"));
                     let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
                         artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
                     }).unwrap();
@@ -1129,7 +1129,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let alternate_read = transport_value(&alternate_path, &file);
                     let mut alternate_ref = expected_ref.clone();
                     alternate_ref.witness_path = alternate_path.as_str().into();
-                    assert_eq!(fs::read(transport.join(alternate_path.as_str())).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    let alternate_bytes = fs::read(transport.join(alternate_path.as_str())).unwrap();
+                    assert!(alternate_bytes.starts_with(b"MIZBIN\0\0"));
+                    assert_eq!(mizar_artifact::store::parse_artifact_bytes(&alternate_bytes, alternate_path.as_str()).unwrap(), file);
                     assert_eq!(alternate_read.value, file);
                     assert_eq!(alternate_read.artifact_hash, read.artifact_hash);
                     assert_eq!(recover_inhabitation(&alternate_read, &alternate_ref).unwrap(), checked.2);
@@ -1655,7 +1657,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e1-single-valuedness-witness-file", SchemaVersion::new(1, 0));
                     let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
                     assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
-                    assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    assert!(fs::read(transport.join(&witness_path)).unwrap().starts_with(b"MIZBIN\0\0"));
                     let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
                         artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
                     }).unwrap();
@@ -1749,7 +1751,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                     let alternate_read = transport_value(&alternate_path, &file);
                     let mut alternate_ref = expected_ref.clone();
                     alternate_ref.witness_path = alternate_path.as_str().into();
-                    assert_eq!(fs::read(transport.join(alternate_path.as_str())).unwrap(), canonical_binary_bytes(&file).unwrap());
+                    let alternate_bytes = fs::read(transport.join(alternate_path.as_str())).unwrap();
+                    assert!(alternate_bytes.starts_with(b"MIZBIN\0\0"));
+                    assert_eq!(mizar_artifact::store::parse_artifact_bytes(&alternate_bytes, alternate_path.as_str()).unwrap(), file);
                     assert_eq!(alternate_read.value, file);
                     assert_eq!(alternate_read.artifact_hash, read.artifact_hash);
                     assert_eq!(recover_single(&alternate_read, &alternate_ref).unwrap(), checked.2);
@@ -2260,7 +2264,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e1-typing-witness-file", SchemaVersion::new(1, 0));
                 let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
                 assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
-                assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), canonical_binary_bytes(&file).unwrap());
+                assert!(fs::read(transport.join(&witness_path)).unwrap().starts_with(b"MIZBIN\0\0"));
                 let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
                     artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),
                 }).unwrap();
@@ -3064,7 +3068,7 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
     use mizar_artifact::{proof_witness::{EvidenceKind, ProofStatus, ProofWitnessRef, ProofWitnessReadOptions,
             builtin_proof_witness_ref_json, read_builtin_proof_witness_ref},
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
-        store::{CanonicalJson, SchemaVersion, artifact_hash_domain, canonical_binary_bytes, canonical_json_bytes,
+        store::{CanonicalJson, SchemaVersion, artifact_hash_domain, canonical_json_bytes,
             MinorVersionPolicy, SchemaVersionSupport, PublishedArtifactPath, PublishedArtifactReadOptions, read_published_artifact, write_published_artifact}};
     use mizar_checker::{type_checker::check_source_unary_child_call,
         typed_ast::{TypedArena, TypedAst, TypedAstParts, TypedNode, TypedNodeId, TypedNodeKind}};
@@ -3290,7 +3294,7 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 let domain = artifact_hash_domain("mizar-proof/source-unary-caller-ensures-e4-witness-file", SchemaVersion::new(1, 0));
                 let written = write_published_artifact(&transport, &published_path, &file, &domain, &[]).unwrap();
                 assert_eq!(written.artifact_hash, domain.hash(&expected_file, &[]));
-                assert_eq!(fs::read(transport.join(&witness_path)).unwrap(), canonical_binary_bytes(&file).unwrap());
+                assert!(fs::read(transport.join(&witness_path)).unwrap().starts_with(b"MIZBIN\0\0"));
                 assert_eq!(expected_bytes.last(), Some(&b'\n'));
                 let read = read_published_artifact(&transport, &published_path, PublishedArtifactReadOptions {
                     artifact_hash_domain: Some(&domain), hash_excluded_paths: &[], expected_artifact_hash: Some(written.artifact_hash),

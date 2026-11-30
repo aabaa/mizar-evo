@@ -1070,7 +1070,7 @@ fn native_theorem_artifact_main_matches_real_draft() {
                             .unwrap(),
                     )
                     .unwrap();
-                assert_eq!(witness, canonical_binary_bytes(&physical_file).unwrap());
+                assert!(witness.starts_with(b"MIZBIN\0\0"));
                 let witness_domain = artifact_hash_domain(
                     reference.witness_artifact_hash.schema_family.clone(),
                     reference.witness_artifact_hash.schema_version,
@@ -2186,9 +2186,12 @@ fn native_theorem_artifact_written_types_preserve_raw_roots_and_main() {
                             .unwrap(),
                     )
                     .unwrap();
+                let witness_bytes = fs::read(root.join(witness_path)).unwrap();
+                assert!(witness_bytes.starts_with(b"MIZBIN\0\0"));
                 assert_eq!(
-                    fs::read(root.join(witness_path)).unwrap(),
-                    canonical_binary_bytes(&physical).unwrap()
+                    mizar_artifact::store::parse_artifact_bytes(&witness_bytes, witness_path)
+                        .unwrap(),
+                    *physical
                 );
                 assert_eq!(
                     fs::read(root.join(witness_path)).unwrap(),
@@ -3041,7 +3044,7 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
                     )
                     .unwrap();
                 let witness_bytes = fs::read(root.join(witness_path)).unwrap();
-                assert_eq!(witness_bytes, canonical_binary_bytes(&file).unwrap());
+                assert!(witness_bytes.starts_with(b"MIZBIN\0\0"));
                 assert_eq!(
                     witness_bytes,
                     fs::read(fixture.root.join("oracle-artifact").join(witness_path)).unwrap()

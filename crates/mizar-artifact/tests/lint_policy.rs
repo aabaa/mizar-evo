@@ -27,13 +27,14 @@ fn artifact_manifest_dependencies_match_projection_boundary() {
         [(
             "dependencies".to_string(),
             vec![
+                "miniz_oxide = \"0.9.1\"",
                 "mizar-session = { path = \"../mizar-session\" }",
                 "mizar-frontend = { path = \"../mizar-frontend\" }",
                 "mizar-syntax = { path = \"../mizar-syntax\" }",
             ],
         )],
-        "{} must keep the exact Session/Frontend/Syntax dependency boundary \
-         specified by the Artifact-owned direct-by projection across normal, \
+        "{} must keep the exact store codec and Session/Frontend/Syntax dependency boundary \
+         specified by the Artifact owners across normal, \
          dev, build and target-specific dependency sections",
         manifest_path.display()
     );

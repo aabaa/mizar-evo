@@ -183,7 +183,7 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                     reference.witness_artifact_hash.digest
                 );
                 let file_bytes = fs::read(staged_root.join(witness_path)).unwrap();
-                assert_eq!(file_bytes, canonical_binary_bytes(&file_value).unwrap());
+                assert!(file_bytes.starts_with(b"MIZBIN\0\0"));
                 let file = read_published_artifact(
                     &staged_root,
                     &PublishedArtifactPath::new(witness_path).unwrap(),
@@ -194,6 +194,7 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                     },
                 )
                 .unwrap();
+                assert_eq!(file.value, file_value);
                 assert_eq!(
                     read_source_theorem_witness_file(&file, &reference).unwrap(),
                     payload

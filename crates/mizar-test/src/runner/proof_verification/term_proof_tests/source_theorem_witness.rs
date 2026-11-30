@@ -7,8 +7,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
         registration_summary::{ArtifactHashClass, ArtifactHashRef},
         store::{
             CanonicalJson, PublishedArtifactPath, PublishedArtifactReadOptions, SchemaVersion,
-            artifact_hash_domain, canonical_binary_bytes, read_published_artifact,
-            write_published_artifact,
+            artifact_hash_domain, read_published_artifact, write_published_artifact,
         },
     };
     use mizar_frontend::{
@@ -274,9 +273,10 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                 )
                 .unwrap();
                 assert_eq!(written.artifact_hash, hash.digest);
-                assert_eq!(
-                    fs::read(transport_root.join(&witness_path)).unwrap(),
-                    canonical_binary_bytes(&file).unwrap()
+                assert!(
+                    fs::read(transport_root.join(&witness_path))
+                        .unwrap()
+                        .starts_with(b"MIZBIN\0\0")
                 );
                 let read = read_published_artifact(
                     &transport_root,

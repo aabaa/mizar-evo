@@ -2898,9 +2898,15 @@ fn scheduled_theorem_resolver_edits_match_independent_clean_modules() {
                             fs::read(root.join(main_write.path.as_str())).unwrap(),
                             main_bytes
                         );
+                        let witness_bytes = fs::read(root.join(&witness_path)).unwrap();
+                        assert!(witness_bytes.starts_with(b"MIZBIN\0\0"));
                         assert_eq!(
-                            fs::read(root.join(&witness_path)).unwrap(),
-                            canonical_binary_bytes(&file).unwrap()
+                            mizar_artifact::store::parse_artifact_bytes(
+                                &witness_bytes,
+                                &witness_path
+                            )
+                            .unwrap(),
+                            *file
                         );
                         let main = read_published_artifact(
                             &root,

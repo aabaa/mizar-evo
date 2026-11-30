@@ -46,7 +46,7 @@ later spec explicitly declares forward-compatible minor-version handling.
 
 
 ## In-Memory Direct-By Projection
-This producer expands the exact crate dependency boundary to Session, Frontend and Syntax; semantic endpoint mapping remains with Driver/Resolver.
+This producer uses Session, Frontend and Syntax; semantic endpoint mapping remains with Driver/Resolver.
 `direct_by::project_frontend_direct_by` captures original retained `FrontendOutput<SurfaceAst>` syntax with compiler-supplied owner/target bindings into immutable `DirectByProjection`. It checks captured source/module/hash/path lineage against the enclosing artifact; callbacks supply semantic bindings and are not authenticated by structural construction. Driver owns genuine publication-time capture; Doc separately validates the selected publication and complete export identities against its finite inventory.
 `DirectByEndpoint` reuses full module/publication and `VerifiedExport` identity. `DirectByExamination` records examined theorem body/proof ranges and completeness; `DirectByOccurrence` retains citing owner, by/target ordinals and original provenance, including repeated, self and unmapped occurrences. `DirectByTarget` distinguishes mapped theorem, positively resolved non-theorem and unmapped inputs. Unsupported/recovered or unbound syntax cannot establish complete-empty coverage. Reexports do not create another local body to examine.
 Grouped [spec16.5.2](../../../spec/en/16.theorems_and_proofs.md#1652-grouped-citation-module_pathth1-th2) items retain individual target ordinals/ranges; unsupported bulk references remain unmapped occurrences.

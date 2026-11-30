@@ -214,14 +214,14 @@ def main():
                                             format=form, build=built, load=loaded))
                 save('storage.json', storage)
             save('storage-conclusions.json', dict(
-                supported='Genuine source publication and validating Doc metadata import use the production binary codec; canonical JSON is an explicit export.',
+                supported='Genuine source publication and validating Doc metadata import use the production binary codec, including selected cold compression; canonical JSON is an explicit export.',
                 observations='storage.json records measured bytes/costs and exact hit/miss distributions; commands.json records CPU/RSS/sampled PSS.',
                 scope='Independent singleton reflexivity modules only. Synthetic Python codecs query whole publication-file keys, not theorem/structural relations.',
                 proof='Fixture source pipeline accepts and validates witnesses; metadata reads and synthetic codecs grant no proof acceptance.',
-                gaps=['native compressed/DAG/indexed/mapped imports and proof outcomes unavailable',
+                gaps=['persistent semantic-bank DAG/indexed/mapped imports and their proof outcomes unavailable',
                       'true OS-cache cold import, native incremental updates and durability/fsync costs unmeasured',
                       'Doc export index is built in memory; no persisted native index bytes',
-                      'tiny fixtures, Python implementations and setup-inclusive resource peaks cannot select a production codec'],
+                      'tiny fixtures, Python implementations and setup-inclusive resource peaks do not establish general performance'],
                 decision='Production JSON/binary costs are measured separately; no alternative codec/index decision follows from synthetic comparisons.'))
         else:
             probe('preflight-singleton', 1)

@@ -13,6 +13,7 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
+miniz_oxide = "0.9.1"
 mizar-session = { path = "../mizar-session" }
 mizar-frontend = { path = "../mizar-frontend" }
 mizar-syntax = { path = "../mizar-syntax" }

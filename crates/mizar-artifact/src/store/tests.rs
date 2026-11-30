@@ -1035,7 +1035,6 @@ fn canonical_binary_matches_independent_vector_and_geometric_round_trips() {
     payload.extend_from_slice("雪\n\u{1f}".as_bytes());
     payload.extend_from_slice(b"\x05\0\0\0\0\0\0\0\0\x06\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0a\x05\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0");
     let expected = independent_binary_envelope(&payload);
-    assert_eq!(super::canonical_binary_bytes(&value).unwrap(), expected);
     assert_eq!(
         super::parse_artifact_bytes(&expected, "vector").unwrap(),
         value
@@ -1136,7 +1135,11 @@ fn canonical_binary_refuses_rehashed_invalid_values_and_bounds_depth() {
         }
         if depth == 128 {
             assert_eq!(decoded.unwrap(), value);
-            assert_eq!(super::canonical_binary_bytes(&value).unwrap(), bytes);
+            let encoded = super::canonical_binary_bytes(&value).unwrap();
+            assert_eq!(
+                super::parse_artifact_bytes(&encoded, "depth").unwrap(),
+                value
+            );
         } else {
             assert!(matches!(
                 decoded,
@@ -1188,4 +1191,282 @@ fn canonical_binary_dispatch_preserves_legacy_json_and_logical_version_checks() 
         support.check(Some(version)),
         Err(SchemaVersionError::MajorMismatch { .. })
     ));
+}
+
+fn independent_v2_envelope(payload: &[u8], flags: u32) -> Vec<u8> {
+    let mut bytes = b"MIZBIN\0\0".to_vec();
+    for field in [2_u32, 1, 1, flags] {
+        bytes.extend_from_slice(&field.to_le_bytes());
+    }
+    bytes.extend_from_slice(&72_u64.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let mut integrity = mizar_session::domain_hasher("mizar-artifact/binary-integrity/v2");
+    integrity.update(&bytes);
+    integrity.update(payload);
+    bytes.extend_from_slice(integrity.finalize().as_bytes());
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+fn independent_v2_plain(expanded: u64, body: &[u8]) -> Vec<u8> {
+    let mut payload = expanded.to_le_bytes().to_vec();
+    payload.extend_from_slice(body);
+    independent_v2_envelope(&payload, 1)
+}
+
+fn independent_leb128(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = (value & 127) as u8;
+        value >>= 7;
+        bytes.push(byte | if value == 0 { 0 } else { 128 });
+        if value == 0 {
+            return bytes;
+        }
+    }
+}
+
+#[test]
+fn compact_binary_matches_independent_tables_and_preserves_semantic_hashes() {
+    let hash = "0123456789abcdef".repeat(4);
+    let object = CanonicalJson::object([("same", CanonicalJson::string("same"))]).unwrap();
+    let value = CanonicalJson::array([
+        CanonicalJson::string("same"),
+        CanonicalJson::string("same"),
+        object.clone(),
+        object,
+        CanonicalJson::integer(i64::MIN),
+        CanonicalJson::integer(i64::MAX),
+        CanonicalJson::string(&hash),
+        CanonicalJson::string("雪"),
+        CanonicalJson::null(),
+        CanonicalJson::bool(false),
+        CanonicalJson::bool(true),
+    ]);
+    // Text IDs follow first encounter; nodes follow first postorder encounter.
+    let mut body = b"\x03\x00\x04same\x01".to_vec();
+    body.extend_from_slice(&[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef].repeat(4));
+    body.extend_from_slice(b"\x00\x03");
+    body.extend_from_slice("雪".as_bytes());
+    body.extend_from_slice(b"\x0a\x04\x00\x06\x01\x00\x00\x03");
+    body.extend_from_slice(&independent_leb128(u64::MAX));
+    body.push(3);
+    body.extend_from_slice(&independent_leb128(u64::MAX - 1));
+    body.extend_from_slice(
+        b"\x04\x01\x04\x02\x00\x01\x02\x05\x0b\x00\x00\x01\x01\x02\x03\x04\x05\x06\x07\x08",
+    );
+    let expected = independent_v2_plain(209, &body);
+    assert_eq!(super::canonical_binary_bytes(&value).unwrap(), expected);
+    let decoded = super::parse_artifact_bytes(&expected, "compact-vector").unwrap();
+    assert_eq!(decoded, value);
+    let json = format!(
+        "[\"same\",\"same\",{{\"same\":\"same\"}},{{\"same\":\"same\"}},{},{},\"{}\",\"雪\",null,false,true]\n",
+        i64::MIN,
+        i64::MAX,
+        hash
+    );
+    assert_eq!(super::canonical_json_bytes(&decoded), json.as_bytes());
+    let domain = artifact_hash_domain("compact-vector", SchemaVersion::new(1, 0));
+    let legacy = super::parse_artifact_bytes(json.as_bytes(), "legacy").unwrap();
+    assert_eq!(domain.hash(&decoded, &[]), domain.hash(&legacy, &[]));
+    assert_eq!(super::canonical_binary_bytes(&decoded).unwrap(), expected);
+}
+
+#[test]
+fn compact_binary_refuses_rehashed_descriptor_and_reference_corruption() {
+    let mut excessive_texts = independent_leb128(1_000_001);
+    excessive_texts.extend_from_slice(&vec![0; 2 * 1_000_001]);
+    excessive_texts.extend_from_slice(&[1, 0]);
+    let mut excessive_nodes = vec![0];
+    excessive_nodes.extend_from_slice(&independent_leb128(1_000_001));
+    excessive_nodes.extend_from_slice(&vec![0; 1_000_001]);
+    let mut overflowing_varint = vec![0xff; 9];
+    overflowing_varint.push(2);
+    for body in [
+        vec![0x80, 0, 1, 0], // Nonminimal text count.
+        vec![0x80; 11],      // Unterminated varint.
+        overflowing_varint,
+        excessive_texts,
+        excessive_nodes,
+        vec![1, 0, 1, 0xff, 1, 0], // Invalid UTF-8.
+        vec![1, 2, 1, 0],          // Unknown text tag.
+        vec![0, 1, 7],             // Unknown node tag.
+        vec![0, 1, 3, 0x80, 0],    // Nonminimal integer.
+        vec![0, 1, 4, 0],          // Dangling text reference.
+        vec![0, 1, 5, 1, 0],       // Self/cyclic reference.
+        vec![0, 2, 5, 1, 1, 0],    // Forward reference.
+        vec![0, 2, 0, 5, 1, 2],    // Dangling node reference.
+        vec![0, 1, 0, 0],          // Trailing payload.
+        vec![0, 0],                // No root.
+    ] {
+        assert!(
+            matches!(
+                super::parse_artifact_bytes(&independent_v2_plain(1, &body), "descriptors"),
+                Err(StoreIoError::CorruptCanonicalBinary { .. })
+            ),
+            "accepted descriptor body of {} bytes",
+            body.len()
+        );
+    }
+    for body in [
+        vec![2, 0, 1, b'z', 0, 1, b'a', 2, 0, 6, 2, 0, 0, 1, 0],
+        vec![1, 0, 1, b'a', 2, 0, 6, 2, 0, 0, 0, 0],
+    ] {
+        assert!(matches!(
+            super::parse_artifact_bytes(&independent_v2_plain(29, &body), "object-keys"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+}
+
+#[test]
+fn compact_binary_checks_expansion_before_materializing_and_falls_back_to_v1() {
+    // Each postorder array doubles the preceding subtree without large input.
+    for height in [18_u8, 19, 24, 128, 129] {
+        let doubling = height < 100;
+        let mut body = vec![0];
+        body.extend_from_slice(&independent_leb128(u64::from(height) + 1));
+        body.push(0);
+        let mut expanded = 1_u64;
+        for child in 0..height {
+            body.extend_from_slice(&[5, if doubling { 2 } else { 1 }]);
+            body.extend_from_slice(&independent_leb128(u64::from(child)));
+            if doubling {
+                body.extend_from_slice(&independent_leb128(u64::from(child)));
+            }
+            expanded = 9 + expanded * if doubling { 2 } else { 1 };
+        }
+        let bytes = independent_v2_plain(expanded, &body);
+        let result = super::parse_artifact_bytes(&bytes, "expansion");
+        if height == 18 || height == 128 {
+            assert!(result.is_ok(), "valid height {height}");
+        } else {
+            assert!(matches!(
+                result,
+                Err(StoreIoError::CorruptCanonicalBinary { .. })
+            ));
+        }
+    }
+    for expanded in [0, 2, 64 * 1024 * 1024 + 1] {
+        assert!(
+            super::parse_artifact_bytes(&independent_v2_plain(expanded, &[0, 1, 0]), "size")
+                .is_err()
+        );
+    }
+    // This source is only one MiB on v1 wire and exceeds v2 occurrence bounds.
+    let value = CanonicalJson::array((0..1_000_000).map(|_| CanonicalJson::null()));
+    let bytes = super::canonical_binary_bytes(&value).unwrap();
+    assert_eq!(&bytes[8..12], &1_u32.to_le_bytes());
+    assert_eq!(bytes.len(), 72 + 9 + 1_000_000);
+    assert_eq!(
+        super::parse_artifact_bytes(&bytes, "fallback").unwrap(),
+        value
+    );
+}
+
+#[test]
+fn compact_binary_refuses_framing_and_bounded_compressed_stream_corruption() {
+    let valid = independent_v2_plain(1, &[0, 1, 0]);
+    for length in [8, 40, 71, 72, valid.len() - 1] {
+        assert!(matches!(
+            super::parse_artifact_bytes(&valid[..length], "truncated-v2"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    for offset in [8, 12, 16, 20, 24, 32, 40, 72] {
+        let mut corrupt = valid.clone();
+        corrupt[offset] ^= 1;
+        if offset < 40 {
+            let mut integrity = mizar_session::domain_hasher("mizar-artifact/binary-integrity/v2");
+            integrity.update(&corrupt[..40]);
+            integrity.update(&corrupt[72..]);
+            corrupt[40..72].copy_from_slice(integrity.finalize().as_bytes());
+        }
+        assert!(matches!(
+            super::parse_artifact_bytes(&corrupt, "framing-v2"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    let plain = &valid[72..];
+    let compressed = miniz_oxide::deflate::compress_to_vec(plain, 6);
+    let mut stored = (plain.len() as u64).to_le_bytes().to_vec();
+    stored.extend_from_slice(&compressed);
+    assert_eq!(
+        super::parse_artifact_bytes(&independent_v2_envelope(&stored, 3), "deflate").unwrap(),
+        CanonicalJson::null()
+    );
+    let mut trailing = stored.clone();
+    trailing.push(0);
+    let mut truncated = stored.clone();
+    truncated.pop();
+    let mut invalid = stored.clone();
+    invalid[8] = 7; // Reserved DEFLATE block type.
+    let mut short = stored.clone();
+    short[..8].copy_from_slice(&((plain.len() - 1) as u64).to_le_bytes());
+    let mut long = stored.clone();
+    long[..8].copy_from_slice(&((plain.len() + 1) as u64).to_le_bytes());
+    let mut bomb = stored;
+    bomb[..8].copy_from_slice(&(64_u64 * 1024 * 1024 + 1).to_le_bytes());
+    for corrupt in [trailing, truncated, invalid, short, long, bomb] {
+        assert!(matches!(
+            super::parse_artifact_bytes(&independent_v2_envelope(&corrupt, 3), "deflate-corrupt"),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    let mut trailing = valid;
+    trailing.extend_from_slice(b"null\n");
+    assert!(matches!(
+        super::parse_artifact_bytes(&trailing, "no-json-retry"),
+        Err(StoreIoError::CorruptCanonicalBinary { .. })
+    ));
+}
+
+#[test]
+fn compact_binary_publishes_only_beneficial_cold_compression_at_selected_paths() {
+    let root = TestArtifactRoot::new();
+    let domain = artifact_hash_domain("cold-vector", SchemaVersion::new(1, 0));
+    let value = CanonicalJson::string("repeated witness provenance 雪".repeat(2048));
+    let mut expected_hash = None;
+    for (selected, flags) in [
+        ("proof-witnesses/selected.json", 3_u32),
+        ("interfaces/selected.json", 1),
+        ("nested/proof-witnesses/selected.json", 1),
+        ("proof-witnesses-extra/selected.json", 1),
+    ] {
+        let path = PublishedArtifactPath::new(selected).unwrap();
+        let published = write_published_artifact(root.path(), &path, &value, &domain, &[]).unwrap();
+        let bytes = fs::read(root.path().join(selected)).unwrap();
+        assert_eq!(&bytes[8..12], &2_u32.to_le_bytes());
+        assert_eq!(&bytes[20..24], &flags.to_le_bytes());
+        if flags == 3 {
+            assert!(bytes.len() < super::canonical_binary_bytes(&value).unwrap().len());
+        }
+        let hash = *expected_hash.get_or_insert(published.artifact_hash);
+        assert_eq!(published.artifact_hash, hash);
+        let options = PublishedArtifactReadOptions {
+            artifact_hash_domain: Some(&domain),
+            hash_excluded_paths: &[],
+            expected_artifact_hash: Some(hash),
+        };
+        let read = read_published_artifact(root.path(), &path, options).unwrap();
+        assert_eq!(read.value, value);
+        assert_eq!(read.artifact_hash, Some(hash));
+        let mut corrupt = bytes;
+        *corrupt.last_mut().unwrap() ^= 1;
+        fs::write(root.path().join(selected), corrupt).unwrap();
+        assert!(matches!(
+            read_published_artifact(root.path(), &path, options),
+            Err(StoreIoError::CorruptCanonicalBinary { .. })
+        ));
+    }
+    let incompressible =
+        CanonicalJson::string("a7d3c19e58f026b4d06e93ab84f157c96cb2e0417a95f308d62bc48ef103d579");
+    let path = PublishedArtifactPath::new("proof-witnesses/incompressible.json").unwrap();
+    write_published_artifact(root.path(), &path, &incompressible, &domain, &[]).unwrap();
+    let bytes = fs::read(root.path().join(path.as_str())).unwrap();
+    assert_eq!(&bytes[20..24], &1_u32.to_le_bytes());
+    assert_eq!(
+        super::parse_artifact_bytes(&bytes, "incompressible").unwrap(),
+        incompressible
+    );
 }
