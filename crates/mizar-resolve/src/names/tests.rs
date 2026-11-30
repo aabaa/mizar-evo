@@ -251,6 +251,10 @@ fn proof_bindings_exclude_own_rhs_and_duplicates_without_changing_legacy_profile
             SourceVariableScopeError::DuplicateLocalConstant,
         ),
         (
+            vec![("let", "x", ""), ("let", "x", "")],
+            SourceVariableScopeError::DuplicateLocalConstant,
+        ),
+        (
             vec![("let", "x", ""), ("take", "x", "x")],
             SourceVariableScopeError::DuplicateLocalConstant,
         ),

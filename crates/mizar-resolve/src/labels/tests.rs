@@ -13943,3 +13943,246 @@ fn computation_scope_evidence_refuses_unsupported_shapes_wholly_and_preserves_le
         )
     );
 }
+
+mod variable_label_namespace_positive {
+    use super::*;
+    use crate::names::{
+        SourceVariableBindingKind, SourceVariableScopeInput, SourceVariableScopeResolver,
+    };
+
+    #[test]
+    fn real_source_keeps_variable_and_label_roles_independent() {
+        let cases: &[(&str, &[usize], &str)] = &[
+            (
+                "theorem T: for A being object holds A = A proof let A be object; assume A: A = A; thus A = A by A; end;",
+                &[0, 0, 1, 1, 1, 1],
+                "assume A:",
+            ),
+            (
+                "theorem T: for A being object holds A = A implies A = A proof let A be object; assume A: A = A; thus A = A by A; end;",
+                &[0, 0, 0, 0, 1, 1, 1, 1],
+                "assume A:",
+            ),
+            (
+                "theorem A: 0 = 0; theorem T: for A being object holds A = A proof let A be object; thus A = A by A; end;",
+                &[0, 0, 1, 1],
+                "theorem A:",
+            ),
+            (
+                "lemma A: 0 = 0; theorem T: for A being object holds A = A proof let A be object; thus A = A by A; end;",
+                &[0, 0, 1, 1],
+                "lemma A:",
+            ),
+            (
+                "theorem T: for A being object holds A = A proof let A be object; assume A: A = A; now let A be object; thus A = A by A; end; thus A = A by A; end;",
+                &[0, 0, 1, 1, 2, 2, 1, 1],
+                "assume A:",
+            ),
+        ];
+        for &(text, expected_bindings, label_marker) in cases {
+            let (ast, module, namespace, symbols, native) = parsed_private_theorem_fixture(text);
+            let rebuilt = crate::symbols::validated_source_symbol_ast(&native, &symbols).unwrap();
+            let variables = SourceVariableScopeResolver::resolve_proof_occurrences(
+                SourceVariableScopeInput::new(&ast, &module, &symbols),
+            )
+            .unwrap();
+            let bindings = variables
+                .bindings()
+                .iter()
+                .filter(|binding| binding.spelling() == "A")
+                .collect::<Vec<_>>();
+            assert_eq!(bindings.len(), expected_bindings.iter().max().unwrap() + 1);
+            assert_eq!(bindings[0].kind(), SourceVariableBindingKind::Quantifier);
+            assert!(
+                bindings[1..]
+                    .iter()
+                    .all(|binding| binding.kind() == SourceVariableBindingKind::Let)
+            );
+            let references = variables
+                .references()
+                .iter()
+                .filter(|reference| reference.spelling() == "A")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                references
+                    .iter()
+                    .map(|reference| reference.binding())
+                    .collect::<Vec<_>>(),
+                expected_bindings
+                    .iter()
+                    .map(|&index| bindings[index].id())
+                    .collect::<Vec<_>>(),
+                "{text}"
+            );
+            for node in ast.node_views() {
+                if let Some(token) = node.as_token().filter(|token| token.text.as_ref() == "A") {
+                    assert_eq!(token.kind, SurfaceTokenKind::Identifier);
+                }
+            }
+            let owner = symbols
+                .symbols()
+                .iter()
+                .find(|entry| entry.primary_spelling() == "T")
+                .unwrap();
+            let collection = ProofLabelSourceCollector::new(
+                &rebuilt,
+                &module,
+                namespace.clone(),
+                owner.contribution(),
+                &native,
+            )
+            .unwrap()
+            .collect_with_native_proof_organization(&symbols)
+            .unwrap();
+            let target = collection
+                .projections()
+                .iter()
+                .find(|projection| projection.primary_spelling() == "A")
+                .unwrap();
+            let label_start = text.find(label_marker).unwrap() + label_marker.find("A:").unwrap();
+            let label_node = ast
+                .node_views()
+                .find(|node| {
+                    node.as_token()
+                        .is_some_and(|token| token.text.as_ref() == "A")
+                        && node.range().start == label_start
+                })
+                .unwrap();
+            assert_eq!(target.declaration_range(), label_node.range());
+            let expected_anchor = symbols
+                .symbols()
+                .iter()
+                .find(|entry| entry.primary_spelling() == "A")
+                .map_or(SourceAnchor::Range(label_node.range()), |entry| {
+                    entry.origin().anchor().clone()
+                });
+            assert_eq!(target.origin().anchor(), &expected_anchor);
+            let resolved = LabelResolver::new(collection.projections()).resolve(
+                &module,
+                &namespace,
+                collection.references(),
+            );
+            assert!(resolved.diagnostics().is_empty());
+            assert_eq!(collection.references().len(), text.matches("by A").count());
+            for (index, citation) in collection.references().iter().enumerate() {
+                let reference_node = ast
+                    .node_views()
+                    .find(|node| {
+                        node.kind() == &SurfaceNodeKind::Reference
+                            && node.range() == citation.site().range()
+                    })
+                    .unwrap();
+                assert_eq!(
+                    native.resolved_node_for(reference_node.id()),
+                    Some(citation.site().node())
+                );
+                assert_eq!(
+                    citation.origin().anchor(),
+                    &SourceAnchor::Range(reference_node.range())
+                );
+                assert!(
+                    !references
+                        .iter()
+                        .any(
+                            |reference| citation.site().range().start <= reference.range().start
+                                && reference.range().end <= citation.site().range().end
+                        )
+                );
+                assert_resolved_label(&resolved, index, target.origin_path().as_str());
+            }
+        }
+    }
+}
+
+mod variable_label_namespace_negative {
+    use super::*;
+    use crate::names::{
+        SourceVariableScopeError, SourceVariableScopeInput, SourceVariableScopeResolver,
+    };
+
+    #[test]
+    fn citations_and_terms_do_not_fall_back_to_the_other_namespace() {
+        for (text, missing_variable, missing_label) in [
+            (
+                "theorem T: for A being object holds A = A proof let A be object; thus A = A by A; assume A: A = A; end;",
+                false,
+                false,
+            ),
+            (
+                "theorem T: for A being object holds A = A proof let A be object; A: A = A by A; thus A = A; end;",
+                false,
+                false,
+            ),
+            (
+                "theorem T: for A being object holds A = A proof let A be object; thus A = A by A; end;",
+                false,
+                true,
+            ),
+            (
+                "theorem A: 0 = 0; theorem T: 0 = 0 proof thus A = A by A; end;",
+                true,
+                false,
+            ),
+        ] {
+            let (ast, module, namespace, symbols, native) = parsed_private_theorem_fixture(text);
+            let rebuilt = crate::symbols::validated_source_symbol_ast(&native, &symbols).unwrap();
+            let owner = symbols
+                .symbols()
+                .iter()
+                .find(|entry| entry.primary_spelling() == "T")
+                .unwrap();
+            let collection = ProofLabelSourceCollector::new(
+                &rebuilt,
+                &module,
+                namespace.clone(),
+                owner.contribution(),
+                &native,
+            )
+            .unwrap()
+            .collect_with_native_proof_organization(&symbols)
+            .unwrap();
+            assert_eq!(collection.references().len(), 1, "{text}");
+            let citation = &collection.references()[0];
+            assert_eq!(citation.site().spelling(), "A");
+            assert_eq!(
+                collection
+                    .projections()
+                    .iter()
+                    .filter(|projection| projection.primary_spelling() == "A")
+                    .count(),
+                usize::from(!missing_label),
+                "{text}"
+            );
+            let labels = LabelResolver::new(collection.projections()).resolve(
+                &module,
+                &namespace,
+                collection.references(),
+            );
+            assert!(labels.diagnostics().is_empty(), "{text}");
+            let variables = SourceVariableScopeResolver::resolve_proof_occurrences(
+                SourceVariableScopeInput::new(&ast, &module, &symbols),
+            );
+            if missing_variable {
+                assert_eq!(
+                    variables,
+                    Err(SourceVariableScopeError::UnresolvedReference)
+                );
+                let target = collection
+                    .projections()
+                    .iter()
+                    .find(|projection| projection.primary_spelling() == "A")
+                    .unwrap();
+                assert_resolved_label(&labels, 0, target.origin_path().as_str());
+            } else {
+                let variables = variables.unwrap();
+                assert!(!variables.references().is_empty());
+                assert!(variables.references().iter().all(|reference| {
+                    reference.spelling() == "A"
+                        && !(citation.site().range().start <= reference.range().start
+                            && reference.range().end <= citation.site().range().end)
+                }));
+                assert_unresolved_label(&labels, 0, citation.expectation(), "A");
+            }
+        }
+    }
+}
