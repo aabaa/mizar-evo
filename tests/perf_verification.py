@@ -7,7 +7,10 @@ of PERF-A06's collector. Output must be new and outside the repository. Jobs=4;
 inherit CARGO_TARGET_DIR or select --target-dir. Fresh process/application state
 does not imply cold OS caches. Prefix RSS/CPU cover the entire process including
 cache population and independent clean oracles, not individual request phases.
-Worker count is admission width: the current scheduler dispatches synchronously.
+Worker count is admission width: cached prefix requests and the theorem route
+dispatch synchronously; cache-disabled prefix oracles are eligible for captured
+SourceLoad/Frontend workers. Actual prefix overlap is unmeasured. Use
+--extended-scale for generated counts 1/2/4/8/16 (default: 1/2/4).
 """
 import argparse
 import hashlib
@@ -33,7 +36,10 @@ def main():
     parser.add_argument('--a06-baseline', type=Path)
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--smoke', action='store_true')
+    parser.add_argument('--extended-scale', action='store_true')
     args = parser.parse_args()
+    counts = [1, 2, 4, 8, 16] if args.extended_scale else [1, 2, 4]
+    worker_widths = [1, 2, 4]
     root = Path(__file__).resolve().parents[1]
     out = args.output.resolve()
     if out.is_relative_to(root) or args.repetitions < 1 or (not args.smoke and not args.a06_baseline):
@@ -99,8 +105,10 @@ def main():
                           'CARGO_BUILD_TARGET', 'CARGO_PROFILE_BENCH_DEBUG', 'CARGO_PROFILE_RELEASE_DEBUG',
                           'CARGO_INCREMENTAL', 'CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'LC_ALL']},
                       sanitized_environment_names=sanitized, smoke=args.smoke, repetitions=args.repetitions,
+                      counts=counts, worker_widths=worker_widths,
                       limits=['OS caches/concurrent host load uncontrolled; fresh state is not OS-cold',
-                              'worker counts are admission widths; dispatch is synchronous, true parallelism unavailable',
+                              'worker counts are admission widths; cached prefix requests and theorem dispatch synchronously',
+                              'cache-disabled prefix clean oracles are eligible for captured workers; actual overlap unmeasured',
                               'prefix CPU/RSS include cache seeding, all requests and independent clean oracles',
                               'GNU time RSS is process-tree high-water, not aggregate concurrent memory',
                               'Frontend hit preparation performs full analysis; dispatch skipped is not parsing avoided',
@@ -179,8 +187,8 @@ def main():
         probe('theorem', 1, 1, 'preflight')
         probe('theorem', 1, 1, 'rejection-preflight', True)
         if not args.smoke:
-            for count in [1, 2, 4]:
-                for workers in [1, 2, 4]:
+            for count in counts:
+                for workers in worker_widths:
                     for profile, rejected in [('prefix', False), ('theorem', False)] + ([('theorem', True)] if count == 1 else []):
                         for repeat in range(args.repetitions):
                             probe(profile, count, workers, repeat, rejected)
@@ -199,10 +207,12 @@ def main():
                 old_ns = statistics.median(item['elapsed_ns'] for item in old)
                 comparisons.append(dict(modules=count, c05_median_ns=current_ns, a06_median_ns=old_ns,
                                         ratio=current_ns / old_ns, semantic_equivalence=True))
-            save('comparison.json', dict(theorem=comparisons, limits=method['limits']))
+            save('comparison.json', dict(theorem=comparisons, limits=method['limits'],
+                                        unavailable=[dict(modules=count, reason='A06 reference unavailable')
+                                                     for count in counts if count not in [1, 2, 4]]))
             summary = []
-            for count in [1, 2, 4]:
-                for workers in [1, 2, 4]:
+            for count in counts:
+                for workers in worker_widths:
                     for profile in ['prefix', 'theorem']:
                         selected = [item for item in observations
                                     if item['label'].startswith(f'{profile}-{count}-{workers}-0-')

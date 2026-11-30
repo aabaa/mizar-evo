@@ -601,7 +601,7 @@ fn prefix(leaves: usize, workers: usize) -> Value {
     assert_ne!(cold["semantic_digest"], importer_edit["semantic_digest"]);
     assert_ne!(cold["semantic_digest"], leaf_edit["semantic_digest"]);
     fs::remove_dir_all(root).unwrap();
-    json!({"workload": "prefix", "leaves": leaves, "workers": workers, "store_records_after_cold": records, "samples": [{"name": "cold", "result": cold}, {"name": "warm", "result": warm}, {"name": "importer_edit", "result": importer_edit}, {"name": "leaf_edit", "result": leaf_edit}], "clean": clean, "importer_edit_clean": importer_edit_clean, "leaf_edit_clean": leaf_edit_clean, "max_concurrent_dispatches": 1, "dispatch_basis": "scheduler dispatches each admitted task synchronously; worker count controls admission width", "timing_boundary": "plan, fresh capture, owners, submission and semantic extraction; excludes disk setup and edits"})
+    json!({"workload": "prefix", "leaves": leaves, "workers": workers, "store_records_after_cold": records, "samples": [{"name": "cold", "result": cold}, {"name": "warm", "result": warm}, {"name": "importer_edit", "result": importer_edit}, {"name": "leaf_edit", "result": leaf_edit}], "clean": clean, "importer_edit_clean": importer_edit_clean, "leaf_edit_clean": leaf_edit_clean, "dispatch_basis": "cached requests dispatch synchronously; cache-disabled clean oracles are eligible for captured SourceLoad/Frontend workers; actual overlap is unmeasured", "timing_boundary": "plan, fresh capture, owners, submission and semantic extraction; excludes disk setup and edits"})
 }
 
 fn theorem(modules: usize, workers: usize, rejected: bool) -> Value {
@@ -629,7 +629,7 @@ fn theorem(modules: usize, workers: usize, rejected: bool) -> Value {
     result["workers"] = json!(workers);
     result["max_concurrent_dispatches"] = json!(1);
     result["dispatch_basis"] = json!(
-        "scheduler dispatches each admitted task synchronously; worker count controls admission width"
+        "theorem registry dispatches each admitted task synchronously; worker count controls admission width"
     );
     result
 }
@@ -646,11 +646,11 @@ fn main() {
     }
     assert!(
         (3..=4).contains(&args.len()),
-        "usage: verification_scaling prefix|theorem 1|2|4 1|2|4 [rejected]"
+        "usage: verification_scaling prefix|theorem 1|2|4|8|16 1|2|4 [rejected]"
     );
     let count = args[1].parse::<usize>().unwrap();
     let workers = args[2].parse::<usize>().unwrap();
-    assert!([1, 2, 4].contains(&count) && [1, 2, 4].contains(&workers));
+    assert!([1, 2, 4, 8, 16].contains(&count) && [1, 2, 4].contains(&workers));
     let result = match args[0].as_str() {
         "prefix" => {
             assert_eq!(args.len(), 3);
