@@ -1,7 +1,7 @@
 # Task TRACER-COMPUTABILITY-REQUIREMENTS: Reference Tracer executable capability inventory
 
 Canonical language: English; [Japanese companion](../ja/TRACER-COMPUTABILITY-REQUIREMENTS.md).
-Status: planned design/inventory only; no new language feature or execution credit.
+Status: frozen design/inventory only; full tier; no new language feature or execution credit.
 Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (inventory coordination); Checker, Resolver, VC, Proof, Artifact and Test retain implementation ownership.
 Authority: [formal PR #43](https://github.com/aabaa/mizar-evo-formal/pull/43#issuecomment-7263199102); [TR-03 draft](https://github.com/aabaa/mizar-evo-formal/blob/919022dad3b927b0e8ff11da2bd009c9e494df93/tracer/resolution-typing.md); pinned spec §§10.3.3, 12.3–12.6, 20.2.4, 20.7.2, 20.9.2–3.
 Reuse P10/Core 44/49, VC 49, existing MVM-R2–R8 and ALG-MVM-EVALUATION; the MML port and formal LIB-01 remain separate consumers.
@@ -17,3 +17,9 @@ Reuse P10/Core 44/49, VC 49, existing MVM-R2–R8 and ALG-MVM-EVALUATION; the MM
 ## Deliverable and sequencing
 
 Reviewed EN/JA capability-to-owner matrix (supported, blocked, unimplemented, or design question), concrete minimal fixtures and bounded follow-up contracts only for demonstrated gaps. No implementation, new syntax, mandatory primitive, crate, runtime gate, proof-search pass or acceptance-policy change is authorized. Keep VC53-E1, P6/P13, P10, PERF-A01 and all MVM gates unchanged; design inventory may proceed early. Coordinate with formal #17/#20/#24/#37 and the existing FOL boundary work; do not require the complete Tracer before existing MVM stages can progress.
+
+## Frozen output and checks
+
+The capability inventory belongs to `doc/design/mizar-core/en/tracer_computability.md`, with a Japanese companion pointer. Select core revision `85803e54b` and formal TR-03 revision `919022dad3b927b0e8ff11da2bd009c9e494df93`; retain its language pin and distinguish PR #43 correction obligations from implemented behavior. No latest-head substitution is implied.
+Exit requires defining-module and producer references for each operation family above, explicit direct-import/re-export boundaries, and at most six concrete staged fixture designs: real helper execution first, then finite closure, conditional support and type queries, with failure controls. These are authored call shapes and expected outcomes, not runnable additions or execution evidence. A follow-up may specify only an evidenced gap and its owner; unowned language decisions remain deferred.
+Run independent specification, sufficiency, precision, volume/scope and source/documentation consistency reviews. Verification is both complete `lint_policy` suites and local Markdown link/fragment checks; no executable change or coverage-audit credit is in scope. Full regression follows the existing cadence only.
