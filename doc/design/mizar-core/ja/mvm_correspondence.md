@@ -46,13 +46,11 @@ E5 は将来の MVM 正常実行からのみ生成される。
 
 | 定義側の義務 | 現在の真正な producer と限界 | R3 に不足する受理 |
 |---|---|---|
-| E1 | Checker の [`check_source_algorithm_types`](../../../../crates/mizar-checker/src/type_checker.rs) と Core の [`lower_source_algorithms`](../../../../crates/mizar-core/src/elaborator.rs) が限定形を認証する。Proof は検査済みの元の型・一意性 schema を対応付け、別途 native 方針の下で元の居住性を採用する。 | schema 対応や単独義務の採用は完全な E1・定義受理ではない。 |
-| E2 | VC の [`generate_source_algorithm_postconditions`](../../../../crates/mizar-vc/src/generator.rs) が実際の戻り値目標・文脈を生成し、Proof の [`check_source_algorithm_return_reflexivity`](../../../../crates/mizar-proof/src/status.rs) が選択された一つの VC を Kernel・方針で検査する。 | 単一の戻り値証明は、同一本体・契約・CFG・方針に対応する全義務の受理ではない。[投影試験](../../../../crates/mizar-test/src/runner/proof_verification/term_proof_tests/source_algorithm_return.rs) でも依存 slice は Open・不完全で、Artifact 公開の不足が残る。 |
+| E1 | Proof は現在の native 方針で元の戻り値型・一意性・全型付き入力の居住性を採用する。 | 原子的な対応付けは [P13 五役割受理](../../mizar-proof/ja/status.md#bounded-aggregate-five-role-acceptance) が所有する。currentness と R3 transport は別責務。 |
+| E2 | [P12 本体全体の採用](../../mizar-proof/ja/status.md#native-e2-body-correctness) が唯一の return 本体と保持 postcondition を元 RETURN schema で認証する。 | より広い本体は未対応。raw Open/不完全 slice と Artifact 公開の不足は残る。 |
 | 適用される E4 | Proof は native 方針の下で限定形の元の E4 存在命題を採用できる。[最小ケースの snapshot](../../../../tests/snapshots/vc/pass_proof_verification_algorithm_ensures_return_001.vc_ir.snap) の停止性 seed は具体的 VC のない Deferred 状態。 | 局所 E4 採用は seed と独立の E1/E2 義務を変更しない。一般の正常復帰は失敗・子呼出し・反復範囲も含む。 |
 
 AST-CONTRACT の反射 E1/E2/E4 ガードと形成依存も維持する。
-限定 producer や計画契約は完全な定義の受理証拠ではない。
-R3 は不足する受理済み義務と不変の定義への真正な対応付けを必要とする。
 独立に R4 は元の呼出し・対象の解決済み識別、シグネチャに対して型検査された
 順序付き実引数、完全な対応値とソース・文脈由来情報を必要とする。
 呼出し入力で定義の証拠不足を補ったり、R3 の公開を制限したりしない。
@@ -85,9 +83,9 @@ snapshot の現在性は呼出し側の責任であり、受理境界で確立�
 checker/evidence schema、origin、polarity を再評価する。型・一意性の schema 値だけは
 方針受理済み証拠ではない。既存の[居住性](../../mizar-proof/ja/status.md#native-e1-inhabitation-adoption)・
 [E4](../../mizar-proof/ja/status.md#native-original-e4-adoption)・
-[E2](../../mizar-proof/ja/status.md#source-algorithm-return-reflexivity) 経路の限界を保つ。
+[E2](../../mizar-proof/ja/status.md#native-e2-body-correctness) 経路の限界を保つ。
 切り離した token、過去の方針 fingerprint、捏造 generic receipt は代替にならない。
-五役割と対応が同じ現在方針で全て成功して初めて限定採用集合を返す。
+五役割と対応が同じ現在方針で全て成功して初めて限定採用の判断を返す。
 拒否・エラー時には部分集合・記号・昇格・export を出さず、raw Open/Deferred graph を変更しない。
 
 | 限定形の拒否条件 | 必須結果 |
@@ -97,11 +95,8 @@ checker/evidence schema、origin、polarity を再評価する。型・一意性
 | ソース・check・symbols・Core・CFG・契約の変更、異なる snapshot、古い依存、方針無効・非互換 | 真正な上流検査後に全体を拒否し、producer エラーを保持する。 |
 | 対応外 profile、必要な provenance・方針入力の未解決 | 拒否。ガード・完全 slice・適格性を捏造しない。 |
 
-**R3 の入力であり export ではない。** 将来の消費側へ、対応する定義、五つの元 identity と
-現在方針での採用判断、raw slice 全体、snapshot/provenance の対応、明示した未解決依存を渡す。
-unknown/incomplete slice は再利用不可のまま。独立した限定採用で Open4 や目標のない
-Deferred termination seed を消さない。G10 はここで登録せず保留し、P13 を制約する。
-この凍結は G10 を証明せず、必要な残余条件がある間は定義全体・R3 の準備完了を主張しない。
+**R3 の入力であり export ではない。** [Proof の集約](../../mizar-proof/ja/status.md#bounded-aggregate-five-role-acceptance)は限定された原子的 bool 判断のみを供給する。将来の transport 所有者は対応する定義と五つの元 identity/採用判断、raw slice 全体、snapshot/provenance、未解決依存を保つ。
+G10 は P13 の前提として充足しているが、目標のない raw Deferred termination seed は解消しない。raw Open/unknown/不完全 slice は再利用不可で、currentness と R3 形式・loader・visibility は引き続き必要。
 R3-Q2/R5-Q2 は G/RESERVED/unassigned のままとする。
 
 ## 最小ケースと未完了事項
@@ -124,8 +119,7 @@ R3-Q2/R5-Q2 は G/RESERVED/unassigned のままとする。
 既存試験と sidecar は保存する。これらは将来の段階別対照であり、
 有効化された実行試験ではない。
 
-**R2 実装はブロック中。** 維持された依存ゲートは未充足であり、
-完全に受理された E1/E2 と適用される E4 producer は未完了。
+**R2 実装はブロック中。** 維持された runtime gate と R3 transport は未充足。
 R3 は定義の証拠が揃えば具体的な呼出しなしで公開できるが、
 R4 には別途真正な呼出しが必要。既存 Core 42–53 と VC53 の依存も維持する。
 実行形式とローダー、コード抽出用 RuntimeIr、同一パッケージ内の

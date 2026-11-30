@@ -12387,3 +12387,45 @@ fn source_algorithm_direct_return_aggregate_preserves_upstream_errors() {
         );
     });
 }
+
+#[test]
+fn source_algorithm_direct_return_aggregate_accepts_definition_variants_at_fresh_snapshots() {
+    use mizar_core::elaborator::lower_source_algorithms;
+    use mizar_proof::{
+        policy::VerifierPolicy, status::accept_source_algorithm_direct_return as accept,
+    };
+    let original = fs::read_to_string(config().workspace_root.join(
+        "tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz",
+    ))
+    .unwrap();
+    for text in [
+        original
+            .replace("idalgo", "renamed_definition")
+            .replace("let a be", "let renamed_input be")
+            .replace("(a)", "(renamed_input)")
+            .replace("result = a", "result = renamed_input")
+            .replace("return a;", "return renamed_input;"),
+        original.replace("result = a", "a = result"),
+    ] {
+        with_source_algorithm_identity_inputs(
+            &text,
+            "aggregate-owner",
+            "definitions",
+            0,
+            |source, _, symbols, check| {
+                let core = lower_source_algorithms(check).unwrap();
+                let policy = VerifierPolicy::default();
+                let before = format!("{source:?}{check:?}{symbols:?}{core:?}{policy:?}");
+                // Each call freshly authenticates this definition; snapshot labels
+                // are supplied provenance, not proof of caller-owned currentness.
+                for snapshot in [snapshot_id(0), snapshot_id(77)] {
+                    assert!(accept(source, check, symbols, &core, snapshot, &policy).unwrap());
+                }
+                assert_eq!(
+                    format!("{source:?}{check:?}{symbols:?}{core:?}{policy:?}"),
+                    before
+                );
+            },
+        );
+    }
+}

@@ -556,6 +556,7 @@ projection/slice/draft 全体を一括で返し、stage・I/O は行いません
 
 ## Bounded aggregate five-role acceptance
 
+この原子的 bool の用途は定義側の R3 eligibility 入力／VC59 最初の producer に限る。R3 全体の準備完了・export・publication は与えず、消費側の境界で捕捉ソース・module/依存・snapshot の currentness を確立する。
 `accept_source_algorithm_direct_return(source, check, symbols, core, snapshot, policy) -> Result<bool, String>` は既存の直接 return generator と元の固定 schema、E2 用の独立した元の RETURN graph で要求を認証する。kind ごとに E1 typing・single-valuedness・inhabitation、E4 normal return、E2 body correctness を厳密に一つ選び、欠落・重複を拒否する。同一入力と現在の policy で不変の各 native constructor/adopter を呼び、エラーを伝播して論理積を返す。family 間の identity/schema/slice 比較や holder/receipt の追加はしない。
 各 native 経路の元 identity・checker schema・raw slice 全体を保つ。currentness は呼出側が所有し、Open/Deferred/unknown/incomplete/cache miss を保持する。symbol・promotion・premise 公開・generic status・coverage・reuse は別の責務とする。
 

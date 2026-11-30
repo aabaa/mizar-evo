@@ -574,6 +574,7 @@ Before retention, regenerate the authenticated whole [direct-return graph](../..
 
 ## Bounded aggregate five-role acceptance
 
+This atomic boolean serves only as definition-side R3 eligibility input / VC59’s first producer; it grants no complete R3 readiness, export or publication. The consumer must establish captured-source, module/dependency and snapshot currentness at its boundary.
 `accept_source_algorithm_direct_return(source, check, symbols, core, snapshot, policy) -> Result<bool, String>` authenticates role discovery through the existing direct-return generator with its original fixed schemas and a separate original RETURN graph for E2. Select exactly one by kind for E1 typing, single-valuedness, inhabitation, E4 normal return and E2 body correctness; missing/duplicate roles reject. Invoke each unchanged native constructor/adopter on those same inputs and current policy, propagate errors, and return their conjunction without comparing identities/schemas/slices across families or creating a holder/receipt.
 Each native path retains its original identity, checker schema and whole raw slice. Currentness remains caller-owned; raw Open/Deferred/unknown/incomplete/cache misses persist. Symbols, promotion, premise exposure, generic status, coverage and reuse remain separate.
 

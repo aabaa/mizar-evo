@@ -54,14 +54,12 @@ R2 emits no E5: only later actual MVM normal execution may do so.
 
 | Definition-side obligation | Genuine current producer and its limit | Missing acceptance for R3 |
 |---|---|---|
-| E1 | Checker [`check_source_algorithm_types`](../../../../crates/mizar-checker/src/type_checker.rs) and Core [`lower_source_algorithms`](../../../../crates/mizar-core/src/elaborator.rs) authenticate the bounded profile. Proof associates checked original typing/single-valuedness schemas and separately adopts original inhabitation under native policy. | Schema association or single-obligation adoption is not complete E1 or definition acceptance. |
-| E2 | VC [`generate_source_algorithm_postconditions`](../../../../crates/mizar-vc/src/generator.rs) produces actual return goals/context. Proof [`check_source_algorithm_return_reflexivity`](../../../../crates/mizar-proof/src/status.rs) checks one selected return VC through Kernel/policy. | A checked return step does not establish complete body correctness or acceptance of every applicable obligation under the same body/contracts/CFG and policy. Its [projection test](../../../../crates/mizar-test/src/runner/proof_verification/term_proof_tests/source_algorithm_return.rs) retains an Open, incomplete dependency slice and an Artifact publication gap. |
+| E1 | Proof adopts original result typing, single-valuedness and all-typed-input inhabitation under current native policy. | Their atomic association is owned by [P13 five-role acceptance](../../mizar-proof/en/status.md#bounded-aggregate-five-role-acceptance); currentness and R3 transport remain separate. |
+| E2 | [P12 whole-body adoption](../../mizar-proof/en/status.md#native-e2-body-correctness) authenticates the sole-return body and retained postcondition under its original RETURN schemas. | Broader bodies remain unsupported; raw Open/incomplete slices and Artifact publication gaps persist. |
 | Applicable E4 | Proof can adopt the original bounded E4 existential under native policy; the [pilot snapshot](../../../../tests/snapshots/vc/pass_proof_verification_algorithm_ensures_return_001.vc_ir.snap) still has a Deferred termination seed without a concrete VC. | Local E4 adoption leaves that seed and independent E1/E2 duties unchanged. Broader normal return still covers failure, child calls and iteration ranges. |
 
 AST-CONTRACT retains reflected E1/E2/E4 guards and formation dependencies.
-Neither the bounded producers nor their planning contracts are complete
-accepted definition evidence. R3 still needs the missing accepted obligations
-and their authentic association to the immutable definition. Independently,
+Independently,
 R4 needs resolved original call/target identity, signature-checked ordered
 actuals, complete supported values and source/context provenance; those
 invocation inputs cannot repair missing definition evidence or gate R3 export.
@@ -99,9 +97,9 @@ checker/evidence schema, origin and polarity under the current effective policy.
 Typing/single-valuedness schema scalars alone are not policy-accepted evidence.
 The existing [inhabitation](../../mizar-proof/en/status.md#native-e1-inhabitation-adoption),
 [E4](../../mizar-proof/en/status.md#native-original-e4-adoption) and
-[E2](../../mizar-proof/en/status.md#source-algorithm-return-reflexivity) paths
+[E2](../../mizar-proof/en/status.md#native-e2-body-correctness) paths
 retain their limits; no detached token, earlier policy fingerprint or fabricated
-generic receipt can substitute. Expose the bounded adopted set only after all
+generic receipt can substitute. Return the bounded adoption decision only after all
 five roles and bindings succeed under that policy; any refusal/error exposes
 no partial set, symbol, promotion or export. Raw Open/Deferred graphs are unchanged.
 
@@ -112,13 +110,8 @@ no partial set, symbol, promotion or export. Raw Open/Deferred graphs are unchan
 | Changed source/check/symbols/Core/CFG/contracts, foreign snapshot or stale dependencies; policy disabled or incompatible | Refuse whole set after authentic upstream checks; preserve producer errors. |
 | Unsupported profile or unresolved required provenance/policy input | Refuse; no synthetic guards, complete slices or eligibility. |
 
-**R3 input, not export.** A future consumer receives the matched definition,
-all five original identities and current-policy adoption decisions, entire raw
-slices, snapshot/provenance bindings and explicit unresolved dependencies.
-Unknown/incomplete slices remain reuse-ineligible. Independent bounded adoption
-does not erase Open4 or the goal-free Deferred termination seed. G10 remains
-parked/unregistered here and gates P13; this freeze neither discharges it nor
-claims complete definition/R3 readiness while required residuals remain.
+**R3 input, not export.** The [Proof aggregate](../../mizar-proof/en/status.md#bounded-aggregate-five-role-acceptance) supplies only the atomic bounded boolean decision; a future transport owner must preserve all five original identities/adoptions, raw slices, snapshot/provenance and unresolved dependencies with the matched definition.
+G10 is satisfied for P13; this does not discharge the raw goal-free Deferred termination seed. Raw Open/unknown/incomplete slices remain reuse-ineligible, and currentness plus R3 format/loader/visibility remain required.
 R3-Q2/R5-Q2 remain G/RESERVED/unassigned.
 
 ## Pilot, rejection and successors
@@ -144,9 +137,7 @@ for R3, and separately a typed call joined to that definition for R4:
 Preserve the existing test/sidecar; these are future stage-specific controls,
 not activated runtime tests.
 
-**R2 implementation remains blocked:** the retained gates are unmet, and
-complete accepted E1/E2 and
-applicable E4 producers are still missing. R3 can export a verified body
+**R2 implementation remains blocked:** the retained runtime gates and R3 transport remain unmet. R3 can export a verified body
 **without a prior ground call** once its definition evidence exists.
 A separately authenticated typed invocation is required for R4.
 Existing Core 42–53 and VC53 dependencies remain. R3 then freezes
