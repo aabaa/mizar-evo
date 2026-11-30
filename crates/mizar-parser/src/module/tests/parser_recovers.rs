@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn parser_recovers_stray_close_before_complete_legacy_statements() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, UserSymbol};
+
+    for (head, tail) in [
+        (("F", UserSymbol), &["(", "x", ")", "=", "y"][..]),
+        (("F", UserSymbol), &["(", "x", ",", "y", ")", "=", "z"][..]),
+        (("Q", Identifier), &["(", "x", ")"][..]),
+        (("P", UserSymbol), &[][..]),
+        (("P", UserSymbol), &["(", "x", ")"][..]),
+    ] {
+        let source_id = source_id(237);
+        let mut sequence = vec![(")", ReservedSymbol), head];
+        sequence.extend(tail.iter().map(|text| {
+            let kind = match *text {
+                "x" | "y" | "z" => Identifier,
+                _ => ReservedSymbol,
+            };
+            (*text, kind)
+        }));
+        sequence.push((";", ReservedSymbol));
+        let tokens = token_sequence(source_id, &sequence);
+        let stray_range = tokens[0].span;
+        let statement_range = range(
+            source_id,
+            tokens[1].span.start,
+            tokens.last().unwrap().span.end,
+        );
+        let proposition_range = range(
+            source_id,
+            tokens[1].span.start,
+            tokens[tokens.len() - 2].span.end,
+        );
+        let output = parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+
+        assert_eq!(output.diagnostics.len(), 1, "{head:?} {tail:?}");
+        assert_eq!(
+            output.diagnostics[0].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
+        assert_eq!(output.diagnostics[0].primary, stray_range);
+        let ast = output
+            .ast
+            .expect("complete successor must survive recovery");
+        let skipped = single_node(&ast, |kind| {
+            matches!(
+                kind,
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+            )
+        });
+        assert_eq!(skipped.range, stray_range);
+        let statement = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::StatementItem));
+        assert_eq!(statement.range, statement_range);
+        let proposition = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::Proposition));
+        assert_eq!(proposition.range, proposition_range);
+    }
+}
+
+#[test]
 fn parser_recovers_export_after_ordinary_item() {
     let source_id = source_id(83);
     let tokens = token_sequence(

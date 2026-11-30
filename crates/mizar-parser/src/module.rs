@@ -13194,6 +13194,14 @@ impl Parser {
             });
             if cursor > position
                 && !is_same_prefixed_item
+                // A new grouped multiargument head after a stray close remains in the tail.
+                && !(cursor == position + 1
+                    && self.is_reserved_symbol_at(position, ")")
+                    && self.predicate_head_next_at(cursor)
+                        .and_then(|end| self.predicate_parentheses_end_at(end))
+                        .is_some_and(|(close, comma)| {
+                            comma && self.is_complete_predicate_at(close + 1)
+                        }))
                 && self.is_compilation_item_or_statement_start_at(cursor)
             {
                 break;
