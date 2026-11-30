@@ -1,7 +1,7 @@
 # Task VC-PREMISE-ADMISSIBILITY: Audit premise admission across production verification
 
 Canonical language: English; [Japanese companion](../ja/VC-PREMISE-ADMISSIBILITY.md).
-Status: planned audit; no reproduced production defect.
+Status: frozen audit; full tier. No reproduced production defect is assumed.
 Owner: [mizar-vc](../../mizar-vc/en/00.crate_plan.md); coordinate Checker, Core, ATP, Kernel, Proof, Driver, Artifact and Cache.
 Authority: [formal PR #42 B1](https://github.com/aabaa/mizar-evo-formal/pull/42#issuecomment-7256558894); [FOL-OBLIGATION-EXPORT](./FOL-OBLIGATION-EXPORT.md), [KERNEL-LOGICAL-INDEPENDENCE](./KERNEL-LOGICAL-INDEPENDENCE.md).
 Reuse VC 32–40, P6 and existing context/provenance/status/reuse contracts; do not duplicate their implementation.
@@ -18,3 +18,11 @@ Reuse VC 32–40, P6 and existing context/provenance/status/reuse contracts; do 
 
 ## Sequencing
 Design/audit may be reviewed early; preserve VC53-E1, P6/P13, PERF-A01 and existing owner readiness. No extra mandatory pipeline, global gate or speculative refactor. Complete the mathematical correction in formal PR #42 separately; do not assume its unrevised definitions are normative.
+
+## Delivery boundary
+Normative anchors: [§17.1](../../../spec/en/17.clusters_and_registrations.md#171-overview), [§21.7.1](../../../spec/en/21.source_code_annotation_and_atp.md#2171-minimum-kernel-architecture-and-de-bruijn-criterion); introduction ordering remains owned by DEF-INTRODUCTION-ORDER.
+Record durable trust boundaries and unsupported paths in the existing [VC generator](../../mizar-vc/en/generator.md#local-context-construction), with its paired Japanese document; keep run evidence outside documentation. FOL-OBLIGATION-EXPORT consumes this inventory without implementing export here.
+Audit matrix (six classes, no new source syntax): unjustified falsum/earlier-claim laundering must not authorize publication; cross-scope/state or missing guards/support must fail or remain unsupported; wrong declaration/stage or premature axioms must fail or defer; pending/failed evidence and stale reuse must not yield clean acceptance; exact lexical contradiction hypotheses remain legitimate; justified earlier conditional claims retain all prerequisites. Classify existing genuine source, synthetic fixture and unsupported coverage separately. Add targeted tests only for a reproduced supported-path finding; otherwise document missing tests.
+Exit: current production call-path inventory and bounded findings/deferrals; no general source-soundness claim, owner-gate activation, coverage-credit or specification change. Concrete missing gates receive a bounded paired owning-crate correction contract before implementation.
+Reviews: independent specification/test intent before freeze, then sufficiency, precision, removable volume and source/document consistency with task-scoped full gates and quality scoring.
+Verification: both complete lint_policy suites and changed-document links/fragments for documentation; executable corrections additionally require fmt, all-target/all-feature Clippy, affected owner tests and representative E2E. Full cargo test follows cadence only; no push.
