@@ -788,6 +788,8 @@ consequent_adjectives ::= adjective_list ;
 functor_term          ::= functor_application ;
 ```
 
+Annotation forms are defined in A.21; their target restrictions follow [Chapter 21](./21.source_code_annotation_and_atp.md). `@show_type` and `@eval` are standalone diagnostics, not attachment annotations.
+
 The A.17 `adjective` production is the cluster-registration subset of A.3
 `attribute_ref`; it intentionally excludes `attribute_name(argument_list)` so
 cluster closure remains finite.

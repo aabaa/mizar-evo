@@ -766,6 +766,8 @@ consequent_adjectives ::= adjective_list ;
 functor_term          ::= functor_application ;
 ```
 
+annotation の形式は A.21、適用対象の制限は [第21章](./21.source_code_annotation_and_atp.md) に従います。`@show_type` と `@eval` は単独の診断形式であり、付加 annotation ではありません。
+
 A.17 の `adjective` production は、A.3 `attribute_ref` の cluster-registration subset です。
 cluster closure を有限に保つため、`attribute_name(argument_list)` を意図的に除外します。
 
