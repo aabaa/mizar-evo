@@ -238,7 +238,7 @@ fn attribute_arguments_own_complete_unary_terms_before_root_and_qua_type_heads()
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range() == range(ast.source_id, after, after + "set after_attribute_ownership = sentinel;".len()) && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 127);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v18");
     assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -446,7 +446,7 @@ fn attribute_argument_continuation_preserves_order_payloads_and_actual_type_head
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range() == range(ast.source_id, after, after + "set after_attribute_continuation = sentinel;".len()) && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 128);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v19");
     assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -702,7 +702,7 @@ fn attribute_dispatch_preserves_complete_payloads_heads_and_bare_assertions() {
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range().start == after && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 129);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v20");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -794,4 +794,64 @@ fn attribute_dispatch_recovery_preserves_balanced_malformed_lists_and_successors
     let bytes = ast.canonical_bytes().expect("valid recovered complete attribute dispatch storage");
     let restored = mizar_syntax::SurfaceAst::from_canonical_bytes(&bytes, ast.source_id).unwrap();
     assert_eq!(restored.snapshot_text_with_trivia(), ast.snapshot_text_with_trivia());
+}
+
+
+#[test]
+fn def_otherwise_required_shared_hosts_use_real_frontend_and_preserve_successors() {
+    use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+    use mizar_syntax::SurfaceNodeKind as K;
+    let attributes = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/miz/pass/parser/pass_parser_definition_attributes_001.miz"));
+    let predicates = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/miz/pass/parser/pass_parser_predicate_definitions_001.miz"));
+    let functors = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/miz/pass/parser/pass_parser_functor_definitions_001.miz"));
+    let redefinitions = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/miz/pass/parser/pass_parser_redefinition_notation_001.miz"));
+    let properties = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/miz/pass/parser/pass_parser_property_implementations_001.miz"));
+    for (fixture, head, body, host_kind, definiens_kind) in [
+        (attributes, "attr AttrDef: x is odd means ", "thesis if thesis otherwise thesis", K::AttributeDefinition, K::FormulaDefiniens),
+        (predicates, "pred PrefixDef: R x means ", "thesis if thesis otherwise thesis", K::PredicateDefinition, K::FormulaDefiniens),
+        (functors, "func MeansCaseDef: decide x -> set means ", "thesis if thesis otherwise thesis", K::FunctorDefinition, K::FormulaDefiniens),
+        (functors, "func CaseDef: x ++ y -> set equals ", "x if thesis otherwise x", K::FunctorDefinition, K::TermDefiniens),
+        (redefinitions, "redefine attr AttrR: x is empty means ", "thesis if thesis otherwise thesis", K::AttributeRedefinition, K::FormulaDefiniens),
+        (redefinitions, "redefine pred PredR: x R y means ", "thesis if thesis otherwise thesis", K::PredicateRedefinition, K::FormulaDefiniens),
+        (redefinitions, "redefine func FuncMeansR: g x -> set means ", "thesis if thesis otherwise thesis", K::FunctorRedefinition, K::FormulaDefiniens),
+        (redefinitions, "redefine func FuncR: f x -> set equals ", "x if thesis otherwise x", K::FunctorRedefinition, K::TermDefiniens),
+        (properties, "property M.cased means ", "thesis if thesis otherwise thesis", K::PropertyImplementation, K::FormulaDefiniens),
+        (properties, "property M.selected equals ", "M if thesis otherwise M", K::PropertyImplementation, K::TermDefiniens),
+    ] {
+        let start = fixture.find(head).unwrap();
+        let body_start = start + head.len();
+        let original_end = body_start + fixture[body_start..].find(';').unwrap();
+        let (without_fallback, _) = body.split_once(" otherwise ").unwrap();
+        for (accepted, written_body) in [(true, body), (false, without_fallback)] {
+            let mut text = fixture.to_owned();
+            text.replace_range(body_start..original_end, written_body);
+            text.push_str("\ntheorem OtherwiseSuccessor: thesis;\n");
+            let semicolon = body_start + written_body.len();
+            let output = super::super::formula_statement::step5c8_test_frontend(&text);
+            let ast = output.ast.unwrap();
+            if accepted {
+                assert!(output.diagnostics.is_empty(), "{head}: {:?}", output.diagnostics);
+                assert!(ast.node_views().all(|node| !node.is_recovered()), "{head}");
+            } else {
+                assert_eq!(output.diagnostics.len(), 1, "{head}: {:?}", output.diagnostics);
+                let diagnostic = &output.diagnostics[0];
+                let code = if definiens_kind == K::TermDefiniens {
+                    "malformed_term_expression"
+                } else {
+                    "malformed_formula_expression"
+                };
+                assert_eq!(diagnostic.code, DiagnosticCode::Syntax(code.into()), "{head}");
+                assert_eq!(diagnostic.location, DiagnosticLocation::SourceRange(range(ast.source_id, semicolon, semicolon + 1)), "{head}");
+            }
+            let definiens = ast.node_views().find(|node| node.kind() == &definiens_kind && node.range().start == body_start).expect(head);
+            assert_eq!(definiens.range(), range(ast.source_id, body_start, semicolon), "{head}");
+            assert!(ast.node_views().any(|node| node.kind() == &host_kind && node.children().contains(&definiens.id())), "{head}: expected actual shared-production host");
+            assert_eq!(ast.token_views().filter(|token| token.range().start >= body_start && token.range().end <= semicolon && token.as_token().unwrap().text.as_ref() == "otherwise").count(), usize::from(accepted), "{head}: fallback must be written");
+            assert!(ast.token_views().any(|token| token.range() == range(ast.source_id, semicolon, semicolon + 1) && token.as_token().unwrap().text.as_ref() == ";"), "{head}");
+            assert!(ast.trivia().skipped_token_ranges().is_empty(), "{head}");
+            let successor = "theorem OtherwiseSuccessor: thesis;";
+            let successor_start = text.find(successor).unwrap();
+            assert!(ast.node_views().any(|node| node.kind() == &K::TheoremItem && !node.is_recovered() && node.range() == range(ast.source_id, successor_start, successor_start + successor.len())), "{head}: following theorem must survive");
+        }
+    }
 }

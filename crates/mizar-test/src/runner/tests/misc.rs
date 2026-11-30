@@ -2295,7 +2295,7 @@ fn expr_type_recovery_cache_storage_and_source_provenance() {
         let key = output.cache_keys.ast.as_ref().unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v31"
+            "mizar-parser/surface-ast-v32"
         );
     }
 }
@@ -2493,7 +2493,7 @@ fn qua_constructor_fields_retain_outer_ownership_through_targets_and_recovery() 
             assert_eq!(ast.node_views().filter(|v| v.kind() == &K::TermReference && &text[v.range().start..v.range().end] == "atom").count(), 5);
             let frontend = task257c4c1_frontend_output(&text, 123);
             let current = frontend.cache_keys.ast.as_ref().unwrap();
-            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
+            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
             let mut retained = current.clone();
             retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v14");
             assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -2599,7 +2599,7 @@ fn bracket_actuals_preserve_complete_payloads_and_type_preference() {
         assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range().start == after && !v.is_recovered()));
         let frontend = task257c4c1_frontend_output(&text, 126);
         let current = frontend.cache_keys.ast.as_ref().unwrap();
-        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
+        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
         let mut retained = current.clone();
         retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v17");
         assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -2717,4 +2717,76 @@ fn source_variable_type_projection_preserves_builtin_and_plain_attribute_checkin
         assert!(!output.binding_types().is_empty(), "{text}");
         assert_eq!(ast.snapshot_text(), before, "{text}");
     }
+}
+
+#[test]
+fn def_otherwise_required_preserves_cases_and_explicit_fallback_in_source_order() {
+    use mizar_syntax::SurfaceNodeKind as K;
+    for (introducer, body, kind, case_kind, expected) in [
+        ("equals", "x if thesis otherwise y", K::TermDefiniens, K::TermCase, vec!["x if thesis", "otherwise", "y"]),
+        ("equals", "x if thesis, y if contradiction otherwise x", K::TermDefiniens, K::TermCase, vec!["x if thesis", ",", "y if contradiction", "otherwise", "x"]),
+        ("means", "thesis if thesis otherwise contradiction", K::FormulaDefiniens, K::FormulaCase, vec!["thesis if thesis", "otherwise", "contradiction"]),
+        ("means", "thesis if thesis, contradiction if contradiction otherwise thesis", K::FormulaDefiniens, K::FormulaCase, vec!["thesis if thesis", ",", "contradiction if contradiction", "otherwise", "thesis"]),
+    ] {
+        let source = format!("definition\n  let x, y be set;\n  func Choice: choose x -> set {introducer} {body};\n  func Survivor: survivor x -> set equals x;\nend;\n");
+        let output = super::super::formula_statement::step5c8_test_frontend(&source);
+        assert!(output.diagnostics.is_empty(), "{source}: {:?}", output.diagnostics);
+        let ast = output.ast.unwrap();
+        assert!(ast.node_views().all(|v| !v.is_recovered()));
+        assert!(ast.trivia().skipped_token_ranges().is_empty());
+        let definiens = ast.node_views().find(|v| v.kind() == &kind).unwrap();
+        let children = definiens.children().iter().map(|id| ast.node_view(*id).unwrap()).collect::<Vec<_>>();
+        assert_eq!(children.iter().map(|v| &source[v.range().start..v.range().end]).collect::<Vec<_>>(), expected);
+        assert_eq!(children.iter().filter(|v| v.kind() == &case_kind).count(), if body.contains(',') { 2 } else { 1 });
+        assert_eq!(children[children.len() - 2].as_token().unwrap().text.as_ref(), "otherwise");
+        assert_eq!(children.last().unwrap().kind(), &if introducer == "equals" { K::TermExpression } else { K::FormulaExpression });
+    }
+}
+
+#[test]
+fn def_otherwise_required_refuses_incomplete_fallbacks_and_recovers_next_definition() {
+    use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+    use mizar_syntax::SurfaceNodeKind as K;
+    for (introducer, kind, code, bodies) in [
+        ("equals", K::TermDefiniens, "malformed_term_expression", ["x if contradiction", "x if x = x", "x if thesis otherwise", "x if thesis otherwise y otherwise x", "x if thesis otherwise x |->"]),
+        ("means", K::FormulaDefiniens, "malformed_formula_expression", ["thesis if contradiction", "thesis if x = x", "thesis if thesis otherwise", "thesis if thesis otherwise contradiction otherwise thesis", "thesis if thesis otherwise not"]),
+    ] {
+        for (case, body) in bodies.into_iter().enumerate() {
+            let source = format!("definition\n  let x, y be set;\n  func Choice: choose x -> set {introducer} {body};\n  func Survivor: survivor x -> set equals x;\nend;\n");
+            let output = super::super::formula_statement::step5c8_test_frontend(&source);
+            assert!(!output.diagnostics.is_empty(), "accepted {source}");
+            let ast = output.ast.unwrap();
+            let delimiter = source.find(&format!("{body};")).unwrap() + body.len();
+            let following = source.find("func Survivor:").unwrap();
+            assert!(ast.node_views().any(|v| v.kind() == &K::FunctorDefinition && v.range().start == following && !v.is_recovered()), "{source}: {:?}", output.diagnostics);
+            let definiens = ast.node_views().find(|v| v.kind() == &kind).unwrap();
+            assert!(definiens.range().end <= delimiter);
+            if case <= 2 {
+                assert!(output.diagnostics.iter().any(|d| matches!(&d.code, DiagnosticCode::Syntax(actual) if actual.as_ref() == code)
+                    && d.location == DiagnosticLocation::SourceRange(range(ast.source_id, delimiter, delimiter + 1))), "{source}: {:?}", output.diagnostics);
+            }
+            if case < 2 {
+                let children = definiens.children().iter().map(|id| ast.node_view(*id).unwrap()).collect::<Vec<_>>();
+                assert_eq!(children.len(), 1, "missing fallback must not synthesize children");
+                assert_eq!(children[0].kind(), &if introducer == "equals" { K::TermCase } else { K::FormulaCase });
+                assert!(ast.node_views().all(|v| !v.as_token().is_some_and(|t| t.text.as_ref() == "otherwise")));
+            }
+        }
+    }
+}
+
+#[test]
+fn def_otherwise_required_preserves_unconditional_and_algorithm_controls() {
+    use mizar_syntax::SurfaceNodeKind as K;
+    let source = "definition\n  let x be set;\n  func OrdinaryTerm: ordinary x -> set equals x;\n  func OrdinaryFormula: ordinary_formula x -> set means thesis;\n  algorithm control(x) -> set do\n    if thesis do\n      return x;\n    end;\n    match x do\n      case value do\n        return x;\n      end;\n    end;\n    return x;\n  end;\nend;\n";
+    let output = super::super::formula_statement::step5c8_test_frontend(source);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    assert!(ast.node_views().all(|v| !v.is_recovered()));
+    for kind in [K::TermDefiniens, K::FormulaDefiniens] {
+        let definiens = ast.node_views().find(|v| v.kind() == &kind).unwrap();
+        assert_eq!(definiens.children().len(), 1);
+    }
+    assert_eq!(ast.node_views().filter(|v| v.kind() == &K::MatchStatement).count(), 1);
+    assert!(ast.node_views().all(|v| v.kind() != &K::MatchEnding));
 }

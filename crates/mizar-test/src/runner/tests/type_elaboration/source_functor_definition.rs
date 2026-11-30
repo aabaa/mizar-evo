@@ -4208,6 +4208,11 @@ fn task257b4_guarded_source_refusals_use_real_frontend_and_resolver_prerequisite
     ));
     for (index, (name, source)) in [
         ("missing fallback", text.replace("\n  otherwise x", "")),
+        ("missing fallback body", text.replace("otherwise x", "otherwise")),
+        (
+            "duplicate fallback",
+            text.replace("otherwise x", "otherwise x otherwise x"),
+        ),
         (
             "missing case",
             text.replace("x if x = y,\n    y if y = x", "x if x = y"),
@@ -4246,10 +4251,14 @@ fn task257b4_guarded_source_refusals_use_real_frontend_and_resolver_prerequisite
     {
         let (ast, module, shells, symbols, diagnostics) =
             task253_ast_from_source_text_with_diagnostic_count(&source, 257_450 + index);
-        assert_eq!(
-            diagnostics, 0,
-            "{name}: mutation must reach real source prerequisites"
-        );
+        if matches!(name, "missing fallback" | "missing fallback body" | "duplicate fallback") {
+            assert!(diagnostics > 0, "{name}: malformed fallback must be rejected by the frontend");
+        } else {
+            assert_eq!(
+                diagnostics, 0,
+                "{name}: mutation must reach real source prerequisites"
+            );
+        }
         let result = source_functor_definition_output(&ast, module, &shells, &symbols, &source)
             .expect("guarded candidate must reach its existing route");
         assert!(

@@ -8636,6 +8636,11 @@ impl Parser {
                     );
                     self.push_missing_formula(cursor, &mut children, &mut recovery_nodes);
                 }
+            } else {
+                self.diagnose_malformed_formula_expression(
+                    cursor,
+                    "expected `otherwise` after conditional formula definiens",
+                );
             }
         } else {
             recovery_nodes.extend(first_formula.recovery_nodes.clone());
@@ -8710,6 +8715,11 @@ impl Parser {
                     );
                     self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
                 }
+            } else {
+                self.diagnose_malformed_term_expression(
+                    cursor,
+                    "expected `otherwise` after conditional term definiens",
+                );
             }
         } else {
             recovery_nodes.extend(first_term.recovery_nodes.clone());

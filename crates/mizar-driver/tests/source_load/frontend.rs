@@ -429,6 +429,16 @@ fn frontend_recovery_and_unrecoverable_input_emit_diagnostics_without_output() {
     for (text, status, code) in [
         (b"definition\n".as_slice(), PhaseStatus::Recoverable, 10),
         (b"end".as_slice(), PhaseStatus::Fatal, 52),
+        (
+            b"definition let x be set; func F: f x -> set equals x if thesis; end;".as_slice(),
+            PhaseStatus::Recoverable,
+            47,
+        ),
+        (
+            b"definition let x be set; pred P: p x means thesis if thesis; end;".as_slice(),
+            PhaseStatus::Recoverable,
+            48,
+        ),
     ] {
         let fixture = Fixture::new(text);
         let ids = InMemorySessionIdAllocator::new();
