@@ -251,6 +251,33 @@ the trust policy, using a mock producer, or weakening tests. This is a
 bounded milestone, not full `proof_verification` coverage, MVM execution,
 full cache equivalence, or complete-processor status.
 
+### Formalization-driven frontend capability triage
+
+- [ ] **FORMAL-QUANTIFIED-CONTRACT-SCOPE — reproduce and correct quantified
+  Algorithm-header scope handling if still present** (Lexer / Frontend /
+  Parser). Source: [mizar-evo-formal PR #55](https://github.com/aabaa/mizar-evo-formal/pull/55#issuecomment-7295495742),
+  exact [minimal reproducer](https://github.com/aabaa/mizar-evo-formal/blob/eb2ff81fc71124788b36abf1bdc04b37cb101e63/tests/capabilities/quantified_contract.miz).
+  At formalization pin `22d63fd0673b9b00e589ef4c363f67ca350277ec`,
+  `ensures for x being set holds not x in result` before the Algorithm's
+  `do` produces lexical `ScopeSkeleton(MissingEnd)` without recovery.
+  This is distinct from predicate-call parentheses. Current source inspection
+  of `crates/mizar-lexer/src/scope_skeleton.rs` still finds the
+  `has_do_block` lookahead and pending For-to-do bindings; current-head
+  reproduction is not yet executed. First run the exact minimal source on
+  current main; if reproduced, freeze the smallest owner contract (EN/JA)
+  before implementation, under Chapters 14/20 and Appendix A. Distinguish
+  formula quantifiers in requires/ensures/invariant (including nested
+  for/ex and st/holds) from genuine collection/range loop binders; retain
+  header/body/definition end balance and correct lexical scopes. Test the
+  exact positive reproducer, relevant quantified headers/invariants and
+  genuine loop plus malformed/missing-end controls. Do not require an
+  extra end, invent syntax, suppress diagnostics, weaken scope or claim
+  type/proof acceptance from syntax success. If already fixed, record
+  actual reproduction results and close this triage item. No change to
+  existing VC53-E1, M1 or PERF sequencing; dispatch only at a suitable
+  owner-task boundary. Report exact checked revision to formal #24;
+  formalization repinning remains a separate decision.
+
 ### Adopted frontier producer registration — Waves 1–4 [ ]
 
 Authority: `mizar-frontier-producibility-2026-11-21.md` §§4–5, owner adoption
