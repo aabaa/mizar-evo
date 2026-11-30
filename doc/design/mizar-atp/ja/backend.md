@@ -398,9 +398,10 @@ task 22 は frontend task 25 の方針を `backend` module に適用する。こ
 public enum は downstream crate 向けに `#[non_exhaustive]` とする:
 `BackendWorkingDirectoryPolicy`、`BackendIoMode`、`BackendLimitRequirement`、
 `BackendRunStatus`、`BackendObservedResult`、`BackendTermination`、
-`BackendCandidatePayload`、`BackendConfigError`。
+`BackendCandidatePayload`、`BackendConfigError`、`SmtModelValue`、
+`SmtModelValidation`、`SmtModelOutcome`。
 
-Public enum inventory: `BackendWorkingDirectoryPolicy`, `BackendIoMode`, `BackendLimitRequirement`, `BackendRunStatus`, `BackendObservedResult`, `BackendTermination`, `BackendCandidatePayload`, `BackendConfigError`.
+Public enum inventory: `BackendWorkingDirectoryPolicy`, `BackendIoMode`, `BackendLimitRequirement`, `BackendRunStatus`, `BackendObservedResult`, `BackendTermination`, `BackendCandidatePayload`, `BackendConfigError`, `SmtModelValue`, `SmtModelValidation`, `SmtModelOutcome`.
 
 将来の runner policy、status、observed result、payload class、error variant は、source が使う前に
 仕様化しなければならない。`mizar-atp` 内部では、process execution、candidate evidence

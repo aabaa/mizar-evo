@@ -446,9 +446,10 @@ Task 22 applies the frontend task-25 policy to the `backend` module. Public
 enums owned here are `#[non_exhaustive]` for downstream crates:
 `BackendWorkingDirectoryPolicy`, `BackendIoMode`, `BackendLimitRequirement`,
 `BackendRunStatus`, `BackendObservedResult`, `BackendTermination`,
-`BackendCandidatePayload`, and `BackendConfigError`.
+`BackendCandidatePayload`, `BackendConfigError`, `SmtModelValue`,
+`SmtModelValidation`, and `SmtModelOutcome`.
 
-Public enum inventory: `BackendWorkingDirectoryPolicy`, `BackendIoMode`, `BackendLimitRequirement`, `BackendRunStatus`, `BackendObservedResult`, `BackendTermination`, `BackendCandidatePayload`, `BackendConfigError`.
+Public enum inventory: `BackendWorkingDirectoryPolicy`, `BackendIoMode`, `BackendLimitRequirement`, `BackendRunStatus`, `BackendObservedResult`, `BackendTermination`, `BackendCandidatePayload`, `BackendConfigError`, `SmtModelValue`, `SmtModelValidation`, `SmtModelOutcome`.
 
 Future runner policies, statuses, observed results, payload classes, or error
 variants must be specified before source uses them. Inside `mizar-atp`, matches

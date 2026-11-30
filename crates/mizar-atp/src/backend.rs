@@ -9,6 +9,8 @@
 //! proofs, publish witnesses, or trust backend proof objects, logs, unsat cores,
 //! traces, or used-axiom reports.
 
+pub mod smt_model;
+
 use crate::problem::{AtpProblemId, AtpTargetBinding, ConcreteFormat, ExpectedBackendResult};
 use mizar_session::Hash;
 use std::{

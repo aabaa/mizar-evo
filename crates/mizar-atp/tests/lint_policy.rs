@@ -152,6 +152,8 @@ pub mod translator;
     assert_eq!(
         source_files,
         [
+            "src/backend/smt_model/tests.rs",
+            "src/backend/smt_model.rs",
             "src/backend/tests.rs",
             "src/backend.rs",
             "src/instance_finder.rs",
@@ -188,6 +190,8 @@ fn atp_crate_tree_contains_only_current_spec_backed_files() {
         [
             "Cargo.toml",
             "src/backend.rs",
+            "src/backend/smt_model.rs",
+            "src/backend/smt_model/tests.rs",
             "src/backend/tests.rs",
             "src/instance_finder.rs",
             "src/lib.rs",
@@ -1531,7 +1535,12 @@ fn atp_public_enums_are_non_exhaustive_and_documented() {
         ("portfolio.rs", "portfolio.md"),
     ] {
         let source_path = crate_root().join("src").join(source_file);
-        let source = read_to_string(&source_path);
+        let mut source = read_to_string(&source_path);
+        if source_file == "backend.rs" {
+            source.push_str(&read_to_string(
+                &crate_root().join("src/backend/smt_model.rs"),
+            ));
+        }
         let public_enums = public_enums(&source);
 
         assert!(
