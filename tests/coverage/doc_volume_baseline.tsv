@@ -895,7 +895,9 @@ contract_words	doc/design/task_contracts/en/DOC-COMPACT-MANIFEST.md	1995
 contract_words	doc/design/task_contracts/en/DOC-LEGACY-COMPACTION-LIFECYCLE-REPAIR.md	1199
 contract_words	doc/design/task_contracts/en/DRIVER-ARTIFACT-BOUNDARY-COMMIT-HANDOFF.md	870
 contract_words	doc/design/task_contracts/en/DRIVER-SCHEDULED-THEOREM-ARTIFACT-COMMIT.md	801
-contract_words	doc/design/task_contracts/en/FOL-OBLIGATION-EXPORT.md	986
+contract_words	doc/design/task_contracts/en/EXEC-02.md	766
+contract_words	doc/design/task_contracts/en/EXEC-05.md	668
+contract_words	doc/design/task_contracts/en/FOL-OBLIGATION-EXPORT.md	1176
 contract_words	doc/design/task_contracts/en/KERNEL-LOGICAL-INDEPENDENCE.md	727
 contract_words	doc/design/task_contracts/en/PARSER-FRAENKEL-GENERATOR-DELIMITER-257C4C8P.md	1113
 contract_words	doc/design/task_contracts/en/PARSER-TEMPLATE-TYPEHEAD-277P1.md	1103
