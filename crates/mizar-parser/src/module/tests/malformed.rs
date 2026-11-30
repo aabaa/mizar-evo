@@ -1,5 +1,158 @@
 use super::*;
 
+fn predicate_argument_case_tokens(source_id: SourceId, formula: &str) -> Vec<ParserToken> {
+    let source = format!("theorem Case : {formula} ; theorem Following : thesis ;");
+    let entries = source
+        .split_whitespace()
+        .map(|text| {
+            let kind = match text {
+                "theorem" | "thesis" | "in" => ParserTokenKind::ReservedWord,
+                "P" | "R" => ParserTokenKind::UserSymbol,
+                "(" | ")" | "[" | "]" | ":" | ";" | "," | "&" | "=" => {
+                    ParserTokenKind::ReservedSymbol
+                }
+                _ => ParserTokenKind::Identifier,
+            };
+            (text, kind)
+        })
+        .collect::<Vec<_>>();
+    token_sequence(source_id, &entries)
+}
+
+#[test]
+fn malformed_predicate_argument_groups_recover_before_the_following_theorem() {
+    for formula in [
+        "P ( )",
+        "( ) P",
+        "P ( x , )",
+        "P ( , x )",
+        "( x , ) P",
+        "( , x ) P",
+        "P ( x , y",
+        "( x , y P",
+        "P ( x , y ]",
+        "P ( x & y )",
+        "P ( x = y )",
+        "P ( x , y ) , z",
+        "( x , y ) , z R x",
+        "x R ( y ) = z",
+        "x = y R ( z )",
+        "( x , y ) R ( z ) in x",
+    ] {
+        let source_id = source_id(230);
+        let tokens = predicate_argument_case_tokens(source_id, formula);
+        let formula_start = tokens[3].span.start;
+        let following_start = tokens
+            .iter()
+            .filter(|token| token.text.as_ref() == "theorem")
+            .nth(1)
+            .unwrap()
+            .span
+            .start;
+        let output = parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+        assert!(
+            output.diagnostics.iter().any(|diagnostic| matches!(
+                diagnostic.code,
+                SyntaxDiagnosticCode::MalformedFormulaExpression
+                    | SyntaxDiagnosticCode::MalformedTermExpression
+                    | SyntaxDiagnosticCode::MissingSemicolon
+            )),
+            "{formula}: expected a syntax diagnostic: {:?}",
+            output.diagnostics
+        );
+        assert!(
+            output.diagnostics.iter().any(|diagnostic| {
+                diagnostic.primary.start >= formula_start
+                    && diagnostic.primary.end <= following_start
+            }),
+            "{formula}: retain a diagnostic at the malformed formula: {:?}",
+            output.diagnostics
+        );
+        let ast = output
+            .ast
+            .expect("malformed arguments should retain an AST");
+        // Unclosed groups retain the existing nesting-based tail recovery.
+        if !formula.contains(')') {
+            assert!(ast.nodes().iter().any(|node| node.recovered));
+            continue;
+        }
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::TheoremItem)),
+            2,
+            "{formula}: preserve the following theorem"
+        );
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::FormulaConstant(SurfaceFormulaConstant::Thesis)
+            )),
+            1,
+            "{formula}: preserve the following theorem's formula"
+        );
+        if output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code != SyntaxDiagnosticCode::MissingSemicolon)
+        {
+            assert!(
+                ast.nodes().iter().any(|node| matches!(
+                    node.kind,
+                    SurfaceNodeKind::ErrorRecovery(_)
+                ) && node.range.end <= following_start),
+                "{formula}: malformed argument syntax needs local recovery"
+            );
+        }
+    }
+}
+
+#[test]
+fn predicate_argument_groups_preserve_inline_and_nullary_controls() {
+    for (formula, inline) in [("Q ( )", true), ("Q ( x )", true), ("P", false)] {
+        let source_id = source_id(231);
+        let output = parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            predicate_argument_case_tokens(source_id, formula),
+            Vec::new(),
+        ));
+        assert!(
+            output.diagnostics.is_empty(),
+            "{formula}: existing inline/nullary syntax: {:?}",
+            output.diagnostics
+        );
+        let ast = output.ast.unwrap();
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::InlinePredicateApplication
+            )),
+            usize::from(inline),
+            "{formula}: preserve identifier-based inline classification"
+        );
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::PredicateApplication
+            )),
+            usize::from(!inline),
+            "{formula}: preserve ordinary nullary classification"
+        );
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::ErrorRecovery(_)
+            )),
+            0,
+            "{formula}: valid controls need no recovery"
+        );
+    }
+}
+
 #[test]
 fn malformed_top_level_annotation_prefix_still_finds_the_host_item() {
     let source_id = source_id(70);

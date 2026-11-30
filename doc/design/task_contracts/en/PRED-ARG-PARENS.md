@@ -1,7 +1,7 @@
 # Task PRED-ARG-PARENS: Optional parentheses around predicate argument lists
 
 Canonical language: English; [Japanese companion](../ja/PRED-ARG-PARENS.md).
-Status: frozen; owner-approved extension direction.
+Status: implemented; owner-approved extension direction.
 Gate tier: full (normative syntax extension).
 Owner: [parser](../../mizar-parser/en/00.crate_plan.md); coordinate lexer, syntax, frontend, resolver/checker and test owners as needed.
 Authority: owner decision 2026-11-29; motivation: [mizar-evo-formal PR #30](https://github.com/aabaa/mizar-evo-formal/pull/30).

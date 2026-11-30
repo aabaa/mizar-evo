@@ -10,3 +10,10 @@ theorem UserPred: x divides y;
 theorem UserChain: x divides y does not divides z;
 lemma LemmaBuiltin: x = z;
 theorem InlinePred: IsSmall(x);
+:: Ch.14.2: ordinary predicate lists; parsing grants no arity/type credit.
+theorem GroupedPrefix: divides(x, y);
+theorem GroupedPostfix: (x, y) divides;
+theorem GroupedBoth: (x, y) divides(z, w);
+theorem GroupedMixed: x divides(y, z);
+theorem GroupedNested: divides(f(x), [y, z]);
+theorem GroupedChain: (x) divides(y) does not divides(z);

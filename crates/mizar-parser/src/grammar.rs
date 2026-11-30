@@ -18,6 +18,7 @@ pub(crate) struct Parser {
     pub(super) trivia: SurfaceTriviaBuilder,
     pub(super) template_definition_depth: usize,
     pub(super) formula_closing_parens: Option<Vec<Option<usize>>>,
+    pub(super) predicate_parentheses: Option<Vec<Option<(usize, bool)>>>,
 }
 
 impl Parser {
@@ -42,6 +43,7 @@ impl Parser {
             trivia: SurfaceTriviaBuilder::new(source_id),
             template_definition_depth: 0,
             formula_closing_parens: None,
+            predicate_parentheses: None,
         }
     }
 

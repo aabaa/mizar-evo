@@ -113,7 +113,7 @@ fn match_explicit_formula_patterns_preserve_direct_payloads_and_case_boundaries(
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v30");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v26");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -545,7 +545,7 @@ fn match_boolean_operands_preserve_reference_children_and_existing_pattern_roots
     assert_eq!(token_key.parser_lexing_plan, old_token_key.parser_lexing_plan);
     assert_ne!(token_key.stable_hash(), old_token_key.stable_hash());
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v30");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v31");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v27");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

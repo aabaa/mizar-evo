@@ -9615,6 +9615,25 @@ impl Parser {
         if self.is_reserved_word_at(position, "not") {
             return Some(self.parse_prefix_formula_at(position, operand_context));
         }
+        if self
+            .predicate_parentheses_end_at(position)
+            .is_some_and(|(end, comma)| comma || !self.is_formula_expression_boundary_at(end + 1))
+        {
+            let mut candidate = None;
+            if self.try_predicate_interpretation(|parser| {
+                candidate = parser.parse_parenthesized_formula_at(position, operand_context);
+                candidate.as_ref().is_some_and(|node| {
+                    parser.is_formula_expression_boundary_at(node.next_position)
+                })
+            }) || self.try_predicate_interpretation(|parser| {
+                candidate = parser.parse_atomic_formula_at(position, operand_context);
+                candidate
+                    .as_ref()
+                    .is_some_and(|node| parser.is_complete_predicate_at(node.next_position))
+            }) {
+                return candidate;
+            }
+        }
         if let Some(parenthesized) = self.parse_parenthesized_formula_at(position, operand_context)
         {
             return Some(parenthesized);
@@ -10055,7 +10074,145 @@ impl Parser {
         })
     }
 
+    fn predicate_parentheses_end_at(&mut self, position: usize) -> Option<(usize, bool)> {
+        if !self.is_reserved_symbol_at(position, "(") {
+            return None;
+        }
+        if self.predicate_parentheses.is_none() {
+            let mut groups = vec![None; self.request.tokens.len()];
+            let mut openers = Vec::new();
+            for cursor in 0..self.request.tokens.len() {
+                if self.is_semicolon_at(cursor) {
+                    openers.clear();
+                } else if ["(", "[", "{"]
+                    .iter()
+                    .any(|symbol| self.is_reserved_symbol_at(cursor, symbol))
+                {
+                    openers.push((cursor, false));
+                } else if [")", "]", "}"]
+                    .iter()
+                    .any(|symbol| self.is_reserved_symbol_at(cursor, symbol))
+                {
+                    if let Some((opener, comma)) = openers.pop()
+                        && self.is_reserved_symbol_at(opener, "(")
+                        && self.is_reserved_symbol_at(cursor, ")")
+                    {
+                        groups[opener] = Some((cursor, comma));
+                    }
+                } else if self.is_reserved_symbol_at(cursor, ",")
+                    && let Some((_, comma)) = openers.last_mut()
+                {
+                    *comma = true;
+                }
+            }
+            self.predicate_parentheses = Some(groups);
+        }
+        self.predicate_parentheses
+            .as_ref()?
+            .get(position)
+            .copied()
+            .flatten()
+    }
+
+    // Speculative predicate interpretations must leave no nodes, ownership claims,
+    // diagnostics or skipped trivia behind. The delimiter cache depends only on
+    // tokens, and template-definition depth is balanced by its owning parser.
+    fn try_predicate_interpretation(&mut self, parse: impl FnOnce(&mut Self) -> bool) -> bool {
+        let last_node = self.events.builder.last_node_id();
+        let outermost = self.events.claimed_children_journal.is_none();
+        let claimed_count = self
+            .events
+            .claimed_children_journal
+            .get_or_insert_default()
+            .len();
+        let diagnostic_count = self.diagnostics.len();
+        let recovery_count = self.events.recovery_node_ids().len();
+        let trivia = self.trivia.clone();
+        let accepted = parse(self)
+            && self.diagnostics.len() == diagnostic_count
+            && self.events.recovery_node_ids().len() == recovery_count;
+        if !accepted {
+            self.events.builder.truncate_after(last_node);
+            self.diagnostics.truncate(diagnostic_count);
+            self.trivia = trivia;
+            for child in self
+                .events
+                .claimed_children_journal
+                .as_mut()
+                .unwrap()
+                .drain(claimed_count..)
+            {
+                self.events.claimed_non_root_children.remove(&child);
+            }
+        }
+        if outermost {
+            self.events.claimed_children_journal = None;
+        }
+        accepted
+    }
+
+    fn is_complete_predicate_at(&self, position: usize) -> bool {
+        self.is_formula_expression_boundary_at(position)
+            && !self.is_reserved_symbol_at(position, ",")
+    }
+
     fn parse_atomic_formula_at(
+        &mut self,
+        position: usize,
+        operand_context: FormulaOperandContext,
+    ) -> Option<ParsedTypeNode> {
+        let head_position = self.predicate_negation_end_at(position).unwrap_or(position);
+        let head_end = self
+            .predicate_head_next_at(head_position)
+            .map(|end| self.template_arguments_end_at(end).unwrap_or(end));
+        let grouped_left = self
+            .predicate_parentheses_end_at(position)
+            .is_some_and(|(_, comma)| comma);
+        if !grouped_left && !head_end.is_some_and(|end| self.is_reserved_symbol_at(end, "(")) {
+            return self.parse_legacy_atomic_formula_at(position, operand_context);
+        }
+        let mut candidate = None;
+        if self.try_predicate_interpretation(|parser| {
+            candidate = parser.parse_legacy_atomic_formula_at(position, operand_context);
+            candidate.as_ref().is_some_and(|node| {
+                parser.is_complete_predicate_at(node.next_position)
+                    || (operand_context != FormulaOperandContext::Ordinary
+                        && parser.is_reserved_symbol_at(node.next_position, ","))
+            })
+        }) {
+            return candidate;
+        }
+        if self.try_predicate_interpretation(|parser| {
+            candidate = if grouped_left {
+                let mut children = Vec::new();
+                let mut recovery_nodes = Vec::new();
+                parser
+                    .parse_grouped_predicate_terms_at(position, &mut children, &mut recovery_nodes)
+                    .and_then(|cursor| {
+                        parser.parse_predicate_segment_from_parts(
+                            position,
+                            children,
+                            recovery_nodes,
+                            cursor,
+                            false,
+                        )
+                    })
+                    .map(|segment| {
+                        parser.parse_predicate_application_from_first_segment(position, segment)
+                    })
+            } else {
+                parser.parse_user_predicate_application_at(position)
+            };
+            candidate
+                .as_ref()
+                .is_some_and(|node| parser.is_complete_predicate_at(node.next_position))
+        }) {
+            return candidate;
+        }
+        self.parse_legacy_atomic_formula_at(position, operand_context)
+    }
+
+    fn parse_legacy_atomic_formula_at(
         &mut self,
         position: usize,
         operand_context: FormulaOperandContext,
@@ -10442,7 +10599,70 @@ impl Parser {
         })
     }
 
+    fn parse_grouped_predicate_terms_at(
+        &mut self,
+        position: usize,
+        children: &mut Vec<SurfaceBuilderNodeId>,
+        recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
+    ) -> Option<usize> {
+        if !self.is_reserved_symbol_at(position, "(") {
+            return None;
+        }
+        children.push(self.token_node_ids[position]);
+        let cursor = self.parse_term_list_until(
+            position + 1,
+            ")",
+            TermListPolicy::Required,
+            None,
+            children,
+            recovery_nodes,
+        );
+        if !self.is_reserved_symbol_at(cursor, ")") {
+            return None;
+        }
+        children.push(self.token_node_ids[cursor]);
+        Some(cursor + 1)
+    }
+
     fn parse_optional_predicate_term_list_at(
+        &mut self,
+        position: usize,
+        children: &mut Vec<SurfaceBuilderNodeId>,
+        recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
+    ) -> usize {
+        if self.is_reserved_symbol_at(position, "(") {
+            let child_count = children.len();
+            let recovery_count = recovery_nodes.len();
+            let mut cursor = position;
+            if self.try_predicate_interpretation(|parser| {
+                cursor =
+                    parser.parse_legacy_predicate_term_list_at(position, children, recovery_nodes);
+                parser.is_complete_predicate_at(cursor)
+                    || parser.can_start_predicate_tail_at(cursor)
+            }) {
+                return cursor;
+            }
+            children.truncate(child_count);
+            recovery_nodes.truncate(recovery_count);
+            if self.try_predicate_interpretation(|parser| {
+                let grouped =
+                    parser.parse_grouped_predicate_terms_at(position, children, recovery_nodes);
+                if let Some(end) = grouped {
+                    cursor = end;
+                    parser.is_complete_predicate_at(end) || parser.can_start_predicate_tail_at(end)
+                } else {
+                    false
+                }
+            }) {
+                return cursor;
+            }
+            children.truncate(child_count);
+            recovery_nodes.truncate(recovery_count);
+        }
+        self.parse_legacy_predicate_term_list_at(position, children, recovery_nodes)
+    }
+
+    fn parse_legacy_predicate_term_list_at(
         &mut self,
         mut cursor: usize,
         children: &mut Vec<SurfaceBuilderNodeId>,
@@ -11647,6 +11867,9 @@ impl Parser {
             return Some(self.parse_choice_term_at(position));
         }
         if self.is_reserved_symbol_at(position, "(") {
+            if let Some(postfix) = self.parse_grouped_postfix_term_at(position) {
+                return Some(postfix);
+            }
             return Some(self.parse_parenthesized_term_at(position));
         }
         if self.is_reserved_symbol_at(position, "[") {
@@ -11786,6 +12009,56 @@ impl Parser {
             id,
             next_position: cursor.max(position + 1),
             recovery_nodes,
+        }
+    }
+
+    fn parse_grouped_postfix_term_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+        let (cursor, comma) = self.predicate_parentheses_end_at(position)?;
+        if !comma {
+            return None;
+        }
+        let operator = self.postfix_operator_at(cursor + 1)?.clone();
+        let mut candidate = None;
+        if self.try_predicate_interpretation(|parser| {
+            let mut children = Vec::new();
+            let mut recovery_nodes = Vec::new();
+            let Some(end) = parser.parse_grouped_predicate_terms_at(
+                position,
+                &mut children,
+                &mut recovery_nodes,
+            ) else {
+                return false;
+            };
+            if end != cursor + 1
+                || children
+                    .iter()
+                    .filter(|id| {
+                        parser.events.node_kind(**id) == Some(&SurfaceNodeKind::TermExpression)
+                    })
+                    .count()
+                    < 2
+            {
+                return false;
+            }
+            children.push(parser.token_node_ids[end]);
+            let id = parser.events.emit(SyntaxEvent::Node {
+                kind: SurfaceNodeKind::PostfixExpression(SurfacePostfixOperator {
+                    spelling: operator.spelling,
+                    precedence: operator.precedence,
+                }),
+                range: parser.covering_token_range(position, end + 1),
+                children,
+            });
+            candidate = Some(ParsedTypeNode {
+                id,
+                next_position: end + 1,
+                recovery_nodes,
+            });
+            true
+        }) {
+            candidate
+        } else {
+            None
         }
     }
 
@@ -16627,7 +16900,10 @@ impl Parser {
         if self.is_identifier_at(position) && self.is_reserved_symbol_at(position + 1, "(") {
             return true;
         }
-        if self.should_try_head_first_predicate_at(position) {
+        if self.predicate_head_next_at(position).is_some_and(|end| {
+            self.is_reserved_symbol_at(self.template_arguments_end_at(end).unwrap_or(end), "(")
+        }) || self.should_try_head_first_predicate_at(position)
+        {
             return true;
         }
 

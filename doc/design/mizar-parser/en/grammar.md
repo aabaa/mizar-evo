@@ -1,6 +1,5 @@
 # mizar-parser: Grammar
 
-
 ## Predicate argument parentheses
 
 Ordinary predicate segments preserve optional argument-list delimiters as direct

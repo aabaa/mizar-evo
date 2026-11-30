@@ -2200,4 +2200,87 @@ mod tests {
             assert_eq!(error, "predicates.statement.unsupported_source_types");
         }
     }
+
+    #[test]
+    fn predicate_parentheses_preserve_native_arguments_identity_and_polarity() {
+        use mizar_checker::type_checker::TermFormulaChecker;
+        let root = workspace_root();
+        let case = build_test_plan(&config())
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id.0 == super::STEP5C5_NEGATED_CASE.0)
+            .unwrap();
+        let original = std::fs::read_to_string(&case.source_path).unwrap();
+        let check = |text: &str| {
+            let frontend = super::step5c8_test_frontend(text);
+            assert!(
+                frontend.diagnostics.is_empty(),
+                "{text}: {:?}",
+                frontend.diagnostics
+            );
+            let (source, nodes, symbols) =
+                super::super::source_registration_inputs(&root, &case, frontend).unwrap();
+            TermFormulaChecker::check_source_predicate_statements(&source, &symbols, &nodes)
+        };
+        let (_, _, baseline_typed) = check(&original).unwrap();
+        let signature = |typed: &mizar_checker::typed_ast::TypedAst| {
+            let atomic = typed.source_atomic_formula().unwrap();
+            (
+                atomic.candidates().iter().map(|(_, row)| row.symbol().clone()).collect::<Vec<_>>(),
+                atomic.edges().iter().map(|(_, row)| (row.role(), row.target())).collect::<Vec<_>>(),
+                atomic.predicate_segments().iter().map(|(_, row)| (row.left_edge(), row.right_edge(), matches!(row.polarity(),
+                    mizar_checker::source_atomic_formula::SourcePredicateSegmentPolarityInput::Negative { .. }
+                ))).collect::<Vec<_>>(),
+            )
+        };
+        for call in [
+            "(X) does not strangerto X",
+            "X does not strangerto(X)",
+            "(X) does not strangerto(X)",
+            "((X)) does not strangerto((X))",
+        ] {
+            let text = original.replace("X does not strangerto X", call);
+            let (_, _, typed) = check(&text).unwrap();
+            assert_eq!(signature(&typed), signature(&baseline_typed), "{call}");
+            for (_, term) in typed.source_term().unwrap().terms().iter() {
+                assert_eq!(
+                    &text[term.source_range().start..term.source_range().end],
+                    term.spelling()
+                );
+            }
+        }
+        let chain = original.replace(
+            "X does not strangerto X",
+            "X does not strangerto X strangerto X",
+        );
+        let (_, _, plain_chain) = check(&chain).unwrap();
+        let grouped_chain = chain.replace(
+            "X does not strangerto X strangerto X",
+            "(X) does not strangerto(X) strangerto(X)",
+        );
+        let (_, _, grouped_chain) = check(&grouped_chain).unwrap();
+        assert_eq!(signature(&grouped_chain), signature(&plain_chain));
+        let atomic = grouped_chain.source_atomic_formula().unwrap();
+        let segments = atomic
+            .predicate_segments()
+            .iter()
+            .map(|(_, row)| row)
+            .collect::<Vec<_>>();
+        assert_eq!(segments.len(), 4);
+        for pair in segments.as_chunks::<2>().0 {
+            assert_eq!(pair[0].right_edge(), pair[1].left_edge());
+        }
+        for call in [
+            "X does not strangerto(X, X)",
+            "(X, X) does not strangerto X",
+            "does not strangerto(X)",
+        ] {
+            let text = original.replace("X does not strangerto X", call);
+            assert!(
+                check(&text).is_err(),
+                "arity rejection after clean parsing: {call}"
+            );
+        }
+    }
 }

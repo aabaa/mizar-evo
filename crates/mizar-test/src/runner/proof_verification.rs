@@ -209,7 +209,7 @@ fn step5c5_phrase_admitted(root: Option<&Path>, case: &TestCase) -> bool {
         && case.expectation.architecture22.is_none()
 }
 
-fn phrase_theorem_output(
+pub(super) fn phrase_theorem_output(
     root: &Path,
     case: &TestCase,
     frontend: super::shared::FrontendRun,

@@ -2,6 +2,155 @@ use super::*;
 use crate::{expectation::PipelinePhase, staged_model::Stage};
 
 #[test]
+fn pred_arg_parens_preserves_predicate_overload_choice_and_argument_order() {
+    use mizar_checker::{
+        overload_resolution::{CandidateViabilityStatus, OverloadResultStatus},
+        type_checker::check_source_distinct_loci_overloads,
+    };
+    use mizar_resolve::{env::SymbolKind, names::resolve_template_formal};
+    use mizar_syntax::SurfaceNodeKind as K;
+
+    let config = step5c11_config();
+    let plan = build_test_plan(&config).unwrap();
+    let case = plan
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "fail_type_elaboration_pred_argument_type_mismatch_001")
+        .unwrap();
+    let original = std::fs::read_to_string(&case.source_path)
+        .unwrap()
+        .replace("X being set", "X being PredBox")
+        .replace("X be set", "X be PredBox");
+    // This source consumer supports one actual binder; selectors distinguish
+    // argument positions while preserving its existing type rejection boundary.
+    for (arguments, rejected) in [
+        (["X", "X"], None),
+        (["X.d", "X"], Some(0)),
+        (["X", "X.d"], Some(1)),
+    ] {
+        let mut baseline = None;
+        for mask in 0..4 {
+            let call = arguments
+                .iter()
+                .enumerate()
+                .map(|(index, argument)| {
+                    if mask & (1 << index) == 0 {
+                        argument.to_string()
+                    } else {
+                        format!("({argument})")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" matches ");
+            let text = original.replace("X matches X", &call);
+            let frontend = super::super::formula_statement::step5c8_test_frontend(&text);
+            assert!(
+                frontend.diagnostics.is_empty(),
+                "{text}: {:?}",
+                frontend.diagnostics
+            );
+            let (source, typed, symbols) =
+                super::super::source_registration_inputs(&config.workspace_root, case, frontend)
+                    .unwrap();
+            let (_, collection, _, viability, graphs, selection, _) =
+                check_source_distinct_loci_overloads(&source, &symbols, &typed, true, None)
+                    .unwrap();
+            let predicate = symbols
+                .symbols()
+                .iter()
+                .find(|entry| entry.kind() == SymbolKind::Predicate)
+                .unwrap();
+            assert_eq!(collection.sites().len(), 2);
+            let mut choices = Vec::new();
+            for (site_id, site) in collection.sites().iter() {
+                assert_eq!(&text[site.source_range.start..site.source_range.end], call);
+                assert_eq!(site.arguments.len(), 2);
+                let mut binders = Vec::new();
+                for (index, argument) in site.arguments.iter().enumerate() {
+                    let node = source
+                        .arena()
+                        .node(typed.node(argument.node()).unwrap().resolved_node.unwrap())
+                        .unwrap();
+                    let SourceAnchor::Range(range) = node.origin().anchor() else {
+                        panic!("argument source range")
+                    };
+                    let offset = if index == 0 {
+                        0
+                    } else {
+                        call.find(" matches ").unwrap() + 9
+                    };
+                    let offset = offset + usize::from(mask & (1 << index) != 0);
+                    assert_eq!(range.start, site.source_range.start + offset);
+                    assert_eq!(&text[range.start..range.end], arguments[index]);
+                    let reference = if node.kind() == &K::SelectorAccess {
+                        source.arena().node(node.children()[0]).unwrap()
+                    } else {
+                        node
+                    };
+                    binders
+                        .push(resolve_template_formal(&source, reference.children()[0]).unwrap());
+                }
+                assert_eq!(binders[0], binders[1]);
+                let (_, candidate) = collection
+                    .candidates()
+                    .iter()
+                    .find(|(_, row)| row.site == site_id)
+                    .unwrap();
+                assert_eq!(&candidate.symbol, predicate.symbol());
+                let (_, decision) = viability
+                    .decisions()
+                    .iter()
+                    .find(|(_, row)| row.site == site_id)
+                    .unwrap();
+                let (_, result) = selection
+                    .results()
+                    .iter()
+                    .find(|(_, row)| row.site == site_id)
+                    .unwrap();
+                match rejected {
+                    None => {
+                        assert!(matches!(
+                            decision.status,
+                            CandidateViabilityStatus::Viable { .. }
+                        ));
+                        let OverloadResultStatus::Resolved { root, .. } = result.status else {
+                            panic!("selected predicate: {:?}", result.status)
+                        };
+                        assert_eq!(
+                            &graphs.candidates().get(root).unwrap().symbol,
+                            predicate.symbol()
+                        );
+                    }
+                    Some(index) => {
+                        let CandidateViabilityStatus::Rejected { reasons } = &decision.status
+                        else {
+                            panic!("argument type rejection")
+                        };
+                        assert_eq!(
+                            reasons
+                                .iter()
+                                .map(|reason| reason.argument_index)
+                                .collect::<Vec<_>>(),
+                            vec![index]
+                        );
+                        assert!(matches!(
+                            result.status,
+                            OverloadResultStatus::NoMatch { .. }
+                        ));
+                    }
+                }
+                choices.push(candidate.symbol.clone());
+            }
+            if let Some(baseline) = &baseline {
+                assert_eq!(&choices, baseline);
+            } else {
+                baseline = Some(choices);
+            }
+        }
+    }
+}
+
+#[test]
 fn checker278_real_ordinary_root_survives_final_projection_and_rerun() {
     let config = step5c11_config();
     let case = step5c11_plan()

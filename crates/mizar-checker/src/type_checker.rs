@@ -48,6 +48,61 @@ use std::{
     rc::Rc,
 };
 
+fn predicate_segment_parts(
+    source: &SurfaceResolvedArena,
+    segment: ResolvedNodeId,
+) -> Option<Vec<ResolvedNodeId>> {
+    let node = |id| source.arena().node(id);
+    let token = |id, spelling: &str| {
+        matches!(node(id)?.kind(), K::Token(token)
+            if token.kind == SurfaceTokenKind::ReservedSymbol && token.text.as_ref() == spelling)
+        .then_some(())
+    };
+    let segment = node(segment)?;
+    if segment.kind() != &K::PredicateSegment {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut cursor = 0;
+    while let Some(&child) = segment.children().get(cursor) {
+        let mut term = child;
+        if token(child, "(").is_some() {
+            let &[_, argument, close] = segment.children().get(cursor..cursor + 3)? else {
+                return None;
+            };
+            token(close, ")")?;
+            if cursor != 0 && node(segment.children()[cursor - 1])?.kind() != &K::PredicateHead {
+                return None;
+            }
+            term = argument;
+            cursor += 2;
+        } else if token(child, ")").is_some() {
+            return None;
+        }
+        // A unary side also has the legacy individual-term representation.
+        while node(term)?.kind() == &K::TermExpression {
+            let &[inner] = node(term)?.children() else {
+                break;
+            };
+            if node(inner)?.kind() != &K::ParenthesizedTerm {
+                break;
+            }
+            let &[open, argument, close] = node(inner)?.children() else {
+                return None;
+            };
+            token(open, "(")?;
+            token(close, ")")?;
+            if node(argument)?.kind() != &K::TermExpression {
+                return None;
+            }
+            term = argument;
+        }
+        parts.push(term);
+        cursor += 1;
+    }
+    Some(parts)
+}
+
 /// Carries syntax identity without admitting any node's semantic role.
 pub(crate) fn source_nodes(
     source: &SurfaceResolvedArena,
@@ -3260,7 +3315,8 @@ pub fn check_source_functor_synonym_types(
         }
         let (application, arguments) = if antonym {
             let segment = only(equality, &K::PredicateApplication)?;
-            let [left, head, right] = parts(segment, &K::PredicateSegment)? else {
+            let segment_parts = predicate_segment_parts(source, segment).ok_or_else(invalid)?;
+            let [left, head, right] = segment_parts.as_slice() else {
                 return Err(invalid());
             };
             let head = only(
@@ -5077,7 +5133,8 @@ pub fn check_source_distinct_loci_overloads(
         binder_types.insert(*binder, *ty);
         if predicate {
             let segment = only(equality, &K::PredicateApplication)?;
-            let (left, head, right) = match parts(segment, &K::PredicateSegment)? {
+            let segment_parts = predicate_segment_parts(source, segment).ok_or_else(invalid)?;
+            let (left, head, right) = match segment_parts.as_slice() {
                 [left, head, right] => (left, head, right),
                 [left, auxiliary, not, head, right] => {
                     tokens(&[(*auxiliary, "does"), (*not, "not")])?;
@@ -12819,18 +12876,20 @@ impl TermFormulaChecker {
                 let mut operands = Vec::new();
                 let mut calls = Vec::new();
                 for (index, segment) in segments.iter().copied().enumerate() {
-                    let (left, call_head, right, negative) =
-                        match (index, parts(segment, &K::PredicateSegment)?) {
-                            (0, [left, head, right]) => (Some(*left), *head, *right, None),
-                            (0, [left, verb, not, head, right]) => {
-                                (Some(*left), *head, *right, Some((*verb, *not)))
-                            }
-                            (_, [head, right]) if index > 0 => (None, *head, *right, None),
-                            (_, [verb, not, head, right]) if index > 0 => {
-                                (None, *head, *right, Some((*verb, *not)))
-                            }
-                            _ => return Err(invalid()),
-                        };
+                    let segment_parts =
+                        predicate_segment_parts(source, segment).ok_or_else(invalid)?;
+                    let (left, call_head, right, negative) = match (index, segment_parts.as_slice())
+                    {
+                        (0, [left, head, right]) => (Some(*left), *head, *right, None),
+                        (0, [left, verb, not, head, right]) => {
+                            (Some(*left), *head, *right, Some((*verb, *not)))
+                        }
+                        (_, [head, right]) if index > 0 => (None, *head, *right, None),
+                        (_, [verb, not, head, right]) if index > 0 => {
+                            (None, *head, *right, Some((*verb, *not)))
+                        }
+                        _ => return Err(invalid()),
+                    };
                     if let Some((verb, not)) = negative {
                         let spelling = text(verb)?;
                         if !matches!(spelling, "does" | "do") {

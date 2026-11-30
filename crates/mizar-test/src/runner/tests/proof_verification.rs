@@ -12,6 +12,66 @@
     use mizar_resolve::env::{DefinitionKind, DefinitionShell, SymbolIndex};
 
     #[test]
+    fn predicate_parentheses_preserve_source_to_fol_lowering() {
+        use mizar_core::core_ir::CoreFormulaKind;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let config = DiscoveryConfig {
+            workspace_root: root.to_path_buf(),
+            tests_root: root.join("tests"),
+            manifest_path: root.join("tests/coverage/spec_trace.toml"),
+            profile: TestProfile::Fast,
+            validation_mode: ValidationMode::Metadata,
+        };
+        let plan = build_test_plan(&config).unwrap();
+        for (id, head) in [
+            (
+                "pass_proof_verification_pred_phrase_identifier_001",
+                "likes",
+            ),
+            ("pass_proof_verification_pred_symbolic_infix_001", "<<="),
+        ] {
+            let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
+            let text = std::fs::read_to_string(&case.source_path).unwrap();
+            let fol = |source: &str| {
+                let frontend = super::formula_statement::step5c8_test_frontend(source);
+                assert!(
+                    frontend.diagnostics.is_empty(),
+                    "{source}: {:?}",
+                    frontend.diagnostics
+                );
+                let (core, _) =
+                    super::proof_verification::phrase_theorem_output(root, case, frontend).unwrap();
+                let formulas = core.formulas().iter().map(|(_, row)| match &row.kind {
+                    CoreFormulaKind::Forall { binders, body } | CoreFormulaKind::Exists { binders, body } => {
+                        let binders = binders.iter().map(|binder| (binder.var, &binder.role, binder.ty_guard, &binder.source_name)).collect::<Vec<_>>();
+                        format!("{} {binders:?} {body:?}", if matches!(row.kind, CoreFormulaKind::Forall { .. }) { "forall" } else { "exists" })
+                    }
+                    kind => format!("{kind:?}"),
+                }).collect::<Vec<_>>();
+                let terms = core.terms().iter().map(|(_, row)| row.kind.clone()).collect::<Vec<_>>();
+                assert!(core.formulas().iter().any(|(_, row)| matches!(row.kind, CoreFormulaKind::Atom { .. })));
+                (formulas, terms)
+            };
+            let baseline = fol(&text);
+            for call in [
+                format!("(X) {head} X"),
+                format!("X {head}(X)"),
+                format!("(X) {head}(X)"),
+            ] {
+                assert_eq!(
+                    fol(&text.replace(&format!("X {head} X"), &call)),
+                    baseline,
+                    "{call}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn task31_repository_vc_debug_is_deterministic() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

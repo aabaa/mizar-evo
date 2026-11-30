@@ -6638,3 +6638,251 @@ fn parser_parses_task21_inline_definition_nodes() {
         "inline definitions are standalone statements, not linkable children"
     );
 }
+fn assert_predicate_argument_parse(
+    formula: &str,
+    expected_segments: &[&str],
+) -> mizar_syntax::SurfaceAst {
+    let source_id = source_id(232);
+    let source = format!("theorem A : {formula} ;");
+    let entries = source
+        .split_whitespace()
+        .map(|text| {
+            let kind = match text {
+                "theorem" | "not" | "do" | "does" | "in" | "thesis" => {
+                    ParserTokenKind::ReservedWord
+                }
+                "(" | ")" | "[" | "]" | "," | ":" | ";" | "." | "=" | "|->" => {
+                    ParserTokenKind::ReservedSymbol
+                }
+                "P" | "R" | "S" | "T" | "f" | "+" => ParserTokenKind::UserSymbol,
+                _ => ParserTokenKind::Identifier,
+            };
+            (text, kind)
+        })
+        .collect::<Vec<_>>();
+    let mut fixities = vec![OperatorFixityEntry::infix(
+        "+",
+        10,
+        OperatorAssociativity::Left,
+    )];
+    if formula.contains(") f") {
+        fixities.push(OperatorFixityEntry::postfix("f", 90));
+    }
+    let output = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        token_sequence(source_id, &entries),
+        fixities,
+    ));
+    assert!(
+        output.diagnostics.is_empty(),
+        "{formula}: {:?}",
+        output.diagnostics
+    );
+    let ast = output.ast.expect("predicate fixture retains an AST");
+    assert!(ast.nodes().iter().all(|node| !node.recovered), "{formula}");
+    let segments = surface_views(&ast, |kind| {
+        matches!(kind, SurfaceNodeKind::PredicateSegment)
+    });
+    assert_eq!(segments.len(), expected_segments.len(), "{formula}");
+    for (segment, expected) in segments.into_iter().zip(expected_segments) {
+        let children = segment.child_views().collect::<Vec<_>>();
+        let signatures = children
+            .iter()
+            .map(|child| {
+                let node = ast.node(child.id()).unwrap();
+                assert_eq!(node.range.source_id, source_id);
+                assert!(
+                    segment.range().start <= node.range.start
+                        && node.range.end <= segment.range().end
+                );
+                let prefix = match node.kind {
+                    SurfaceNodeKind::TermExpression => "$",
+                    SurfaceNodeKind::PredicateHead => "@",
+                    SurfaceNodeKind::Token(_) => "",
+                    _ => panic!("unexpected segment child: {:?}", node.kind),
+                };
+                format!("{prefix}{}", &source[node.range.start..node.range.end])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(signatures.join("|"), *expected, "{formula}");
+        assert_eq!(
+            segment.range().start,
+            children.first().unwrap().range().start
+        );
+        assert_eq!(segment.range().end, children.last().unwrap().range().end);
+    }
+    ast
+}
+
+#[test]
+fn parser_parses_predicate_argument_parentheses() {
+    for (formula, segments) in [
+        ("P ( x , y )", vec!["@P|(|$x|,|$y|)"]),
+        ("( x , y ) P", vec!["(|$x|,|$y|)|@P"]),
+        ("( a , b ) R ( x , y )", vec!["(|$a|,|$b|)|@R|(|$x|,|$y|)"]),
+        ("a , b R ( x , y )", vec!["$a|,|$b|@R|(|$x|,|$y|)"]),
+        ("( a , b ) R x , y", vec!["(|$a|,|$b|)|@R|$x|,|$y"]),
+        ("x R ( y , z )", vec!["$x|@R|(|$y|,|$z|)"]),
+        ("P ( x )", vec!["@P|$( x )"]),
+        ("( x ) P", vec!["$( x )|@P"]),
+        ("( x ) R ( y )", vec!["$( x )|@R|$( y )"]),
+        ("P ( ( x ) , ( y ) )", vec!["@P|(|$( x )|,|$( y )|)"]),
+        ("P ( f ( x , y ) , z )", vec!["@P|(|$f ( x , y )|,|$z|)"]),
+        ("P ( [ x , y ] , z )", vec!["@P|(|$[ x , y ]|,|$z|)"]),
+        ("P [ T ] ( x , y )", vec!["@P [ T ]|(|$x|,|$y|)"]),
+        (
+            "( a , b ) R [ T ] ( x , y )",
+            vec!["(|$a|,|$b|)|@R [ T ]|(|$x|,|$y|)"],
+        ),
+        ("not P ( x , y )", vec!["@P|(|$x|,|$y|)"]),
+        (
+            "( a , b ) do not R ( x , y )",
+            vec!["(|$a|,|$b|)|do|not|@R|(|$x|,|$y|)"],
+        ),
+        (
+            "( a , b ) R ( x , y ) S ( z , a )",
+            vec!["(|$a|,|$b|)|@R|(|$x|,|$y|)", "@S|(|$z|,|$a|)"],
+        ),
+        (
+            "x R ( a , b ) does not S ( y , z )",
+            vec!["$x|@R|(|$a|,|$b|)", "does|not|@S|(|$y|,|$z|)"],
+        ),
+        ("( P , y ) R z", vec!["(|$P|,|$y|)|@R|$z"]),
+        ("( Ns . P , y ) R z", vec!["(|$Ns . P|,|$y|)|@R|$z"]),
+        ("P ( ( a , b ) f , z )", vec!["@P|(|$( a , b ) f|,|$z|)"]),
+    ] {
+        assert_predicate_argument_parse(formula, &segments);
+    }
+}
+
+#[test]
+fn parser_keeps_complete_terms_before_predicate_argument_grouping() {
+    for (formula, segments, nested_kind) in [
+        ("P ( x ) + y", vec!["@P|$( x ) + y"], "infix"),
+        ("P ( x ) , y", vec!["@P|$( x )|,|$y"], "parenthesized"),
+        ("( x ) , y R z", vec!["$( x )|,|$y|@R|$z"], "parenthesized"),
+        ("P ( x , y ) f", vec!["@P|$( x , y ) f"], "postfix"),
+        ("P ( x ) f", vec!["@P|$( x ) f"], "unary postfix"),
+        ("f ( x , y ) P z", vec!["$f ( x , y )|@P|$z"], "application"),
+        (
+            "( a , b ) R ( c , d ) f S e",
+            vec!["(|$a|,|$b|)|@R|$( c , d ) f", "@S|$e"],
+            "postfix",
+        ),
+        (
+            "P ( ( x ) + y , z )",
+            vec!["@P|(|$( x ) + y|,|$z|)"],
+            "infix",
+        ),
+        (
+            "P ( ( x , y ) |-> x , z )",
+            vec!["@P|(|$( x , y ) |-> x|,|$z|)"],
+            "binder",
+        ),
+        ("( x P y )", vec!["$x|@P|$y"], "formula"),
+        (
+            "( x , y ) |-> x P z",
+            vec!["$( x , y ) |-> x|@P|$z"],
+            "binder",
+        ),
+    ] {
+        let ast = assert_predicate_argument_parse(formula, &segments);
+        assert!(
+            ast.nodes().iter().any(|node| match nested_kind {
+                "infix" => matches!(node.kind, SurfaceNodeKind::InfixExpression(_)),
+                "postfix" | "unary postfix" =>
+                    matches!(node.kind, SurfaceNodeKind::PostfixExpression(_)),
+                "application" => matches!(node.kind, SurfaceNodeKind::ApplicationTerm),
+                "binder" => matches!(node.kind, SurfaceNodeKind::BinderExpression),
+                "formula" => matches!(node.kind, SurfaceNodeKind::ParenthesizedFormula),
+                "parenthesized" => matches!(node.kind, SurfaceNodeKind::ParenthesizedTerm),
+                _ => unreachable!(),
+            }),
+            "{formula}: missing {nested_kind}"
+        );
+        if nested_kind == "postfix" {
+            let postfix = single_node(&ast, |kind| {
+                matches!(kind, SurfaceNodeKind::PostfixExpression(_))
+            });
+            assert_eq!(postfix.children.len(), 6, "{formula}");
+            assert_eq!(
+                ast.node(postfix.children[0]).unwrap().token_text(),
+                Some("(")
+            );
+            assert_eq!(
+                ast.node(postfix.children[2]).unwrap().token_text(),
+                Some(",")
+            );
+            assert_eq!(
+                ast.node(postfix.children[4]).unwrap().token_text(),
+                Some(")")
+            );
+            assert_eq!(
+                ast.node(postfix.children[5]).unwrap().token_text(),
+                Some("f")
+            );
+        } else if nested_kind == "unary postfix" {
+            let postfix = single_node(&ast, |kind| {
+                matches!(kind, SurfaceNodeKind::PostfixExpression(_))
+            });
+            assert_eq!(postfix.children.len(), 2);
+            assert!(matches!(
+                ast.node(postfix.children[0]).unwrap().kind,
+                SurfaceNodeKind::ParenthesizedTerm
+            ));
+            assert_eq!(
+                ast.node(postfix.children[1]).unwrap().token_text(),
+                Some("f")
+            );
+        }
+    }
+}
+
+#[test]
+fn parser_keeps_builtin_and_inline_predicate_parentheses_distinct() {
+    for (formula, builtin) in [
+        ("P ( x ) = y", true),
+        ("P [ T ] ( x ) = y", true),
+        ("( x ) = ( y )", true),
+        ("( x ) in ( y )", true),
+        ("Inline ( x , y )", false),
+    ] {
+        let ast = assert_predicate_argument_parse(formula, &[]);
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::BuiltinPredicateApplication
+            )),
+            usize::from(builtin),
+            "{formula}"
+        );
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::InlinePredicateApplication
+            )),
+            usize::from(!builtin),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
+fn predicate_parentheses_index_preserves_nested_formula_and_term_groups() {
+    for depth in [4, 8, 16, 32, 64] {
+        let formula = format!("{}thesis {}", "( ".repeat(depth), ") ".repeat(depth));
+        let ast = assert_predicate_argument_parse(&formula, &[]);
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::ParenthesizedFormula
+            )),
+            depth
+        );
+        let group = format!("{}x {}", "( ".repeat(depth), ") ".repeat(depth));
+        let formula = format!("{} R y", group.trim());
+        let expected = format!("${}|@R|$y", group.trim());
+        assert_predicate_argument_parse(&formula, &[&expected]);
+    }
+}
