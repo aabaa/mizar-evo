@@ -121,6 +121,45 @@ order に依存せず、task 8 が local-context fingerprint を計算できる�
 unknown または incomplete context は empty context として扱わない。candidate を conservative、
 deferred、または diagnostic 付き error にしなければならない。
 
+## 前提受入れの境界
+
+`VC-PREMISE-ADMISSIBILITY`は、生の義務生成、ソース上の前提許容性、論理的証拠検査を別の責務として扱う。整合するVC/contextハッシュ、先行行ID、SAT反駁だけでは前提のソース意味論を認証できない。
+
+### ソース由来と対応経路
+
+| 由来 | 受入れと保持する文脈 | 対応する受理境界 |
+|---|---|---|
+| 局所型Guard／定理引用 | Checker/Coreは解決済み束縛変数、set Guard、ソース順序と引用先を保持し、`generate_source_theorem_vcs`は元の文脈・依存を保持する。 | `build_source_theorem_kernel_handoff`は生のグラフ全体を再生成し、set型の反射律だけを許す。先行引用の所有者・文脈を検査するが、検査する強い局所シークエントの前提はset Guardだけで、引用は元のtarget identityに残る。一般的な先行主張の採用ではない。 |
+| 登録／透明な属性定義 | `check_source_existential_registration_proof`はソース、typed arena、symbolsを認証する。loweringと専用generatorは定義所有者、仮引数から実引数への代入、object Guard、ソース順序と登録correctness leafを保持する。 | `prove_source_existential_registration`は全leafを通常Kernelと現在policyで検査してからaccepted activationを作る。falseな本体で述語を定義しても、その本体を周囲の事実として仮定しない。一般的な条件付き登録と宣言時の属性付き型inhabitationはこの限定経路の対象外。 |
+| Algorithmの経路・状態／先行assertion | ソース検査、Core/CFGと状態投影はalgorithm/statement所有者、不変入力、現在・snapshot値、代入事実、分岐Guard、loop文脈を保持する。`PendingAlgorithmAssertion`は同じflow/algorithm内の正確な先行goalを指す。 | VC検証は論理式・所有者・ソース順序を検査する。決定的dischargeはpending assertionを使わず、dependency sliceはsupport未解決とする。state Kernel handoffはassertion付きprofileを拒否する。生の条件付き生成からその連鎖のclean acceptanceは得られない。 |
+| Native direct return | 認証されたソース/Core requestは元のGuard、束縛変数、不変の実入力、witness、algorithm/CFG/return位置、義務identityを保持する。 | Native Kernel規則は渡された型付き入力・環境前提の下で条件付き。Proof adoptionは元requestとの一致、Core arenaとの関連、snapshot、現在policyを検査する。direct-return全体の受理にはE1 typing・single-valuedness・inhabitation、E4 return、E2 correctnessが全て必要。局所的成功だけでは足りない。 |
+| Native unary child/caller | 限定caller-ensures E4経路は元requestを認証し、同じCore内でcalleeの存在命題を検査してからcallerのreturnを合成する。 | `accept_source_unary_caller_ensures`は元のcaller E1/E2/E4 adoptionをrequest/Core関連と現在policyの下で全て要求する。このchild依存の合成でもcurrentnessはcaller責務であり、symbol・status・一般的な公開権限は与えない。 |
+| import/core事実 | 汎用ATP投影はimport、局所仮説、引用前提、生成論理式を区別し、未対応の前提classを拒否する。 | Kernelはimport文・status・projectionと局所identityを不変なcaller contextに照合する。依存artifactの真正性とソース上の許容性はcallerの責務であり、汎用APIから一般的なソースimport・局所証明経路の対応は導けない。 |
+| Policy入力 | Verifier policyはschedule、許可する証拠、taintとstatusを制御し、そのidentityはadoption/reuseに参加する。 | Policy入力は追加の論理公理ではない。汎用status projectionは選択証拠と渡された依存metadataを消費し、ソースの前提閉包を再構築しない。 |
+
+実装所有者：[Checker registration](../../../../crates/mizar-checker/src/registration_resolution.rs)、[Core lowering](../../../../crates/mizar-core/src/elaborator.rs)、[VC generation](../../../../crates/mizar-vc/src/generator.rs)、[VC validation](../../../../crates/mizar-vc/src/vc_ir.rs)、[discharge](../../../../crates/mizar-vc/src/discharge.rs)、[dependency slicing](../../../../crates/mizar-vc/src/dependency_slice.rs)、[source handoff](../../../../crates/mizar-vc/src/kernel_evidence_handoff.rs)、[ATP projection](../../../../crates/mizar-atp/src/translator.rs)、[Proof adoption](../../../../crates/mizar-proof/src/status.rs)。
+
+### 検査・公開・再利用
+
+[Kernelのtrust model](../../mizar-kernel/en/soundness_argument.md#trust-model)は真正な不変caller contextを要求する。通常検査はtarget/polarity、正確な論理式・由来identity、import、代入、自身のSAT反駁を検査する。渡された正確なスコープにおける正当な矛盾仮説は許される。充足性検査やfalse前提の禁止ではソース上の許容性を代替できない。Native Algorithm規則は担当する操作入力を検査するが、完全に独立したsource-to-FOL検査器ではない。
+
+限定された[Driver candidate経路](../../../../crates/mizar-driver/src/frontend_adapter/candidate.rs)は元のsource/Core/VC parentと不変Kernel contextを再構築する。[Artifact publication](../../../../crates/mizar-driver/src/frontend_adapter/artifact.rs)は限定ソースmoduleの全定理item、selected root、policy、witness関連を検査してからaccepted文を公開する。汎用status projectionはこのmodule全体の受理gateではない。[Cache validation](../../../../crates/mizar-cache/src/proof_reuse.rs)は現在のowner由来context・依存/status/policy/schema metadata・footprint完全性を検査し、誤って受け入れた前提を証明する機能は持たない。Native adoptionのcurrentnessと真正な環境前提はcaller責務。汎用artifact decodeは構造・identity・witness関係を検査し、ソース意味論を再検証しない。Driverの保存candidateは別途replayする。Proof-reuse schedulingは未接続で、限定定理phaseは不完全な依存footprintのため`NoKey`を使う。Cache fixtureは実際のsource-proof復元テストではない。
+
+### 回帰と未対応の境界
+
+| 監査class | 既存境界と残るcoverage |
+|---|---|
+| 不当なfalsum／先行主張を介する混入 | 真正な登録candidateテストはfalseな定義本体に対するcorrectness goalを拒否し、source handoffは変更されたグラフを拒否する。一般ソース証明で、metadataを完全に一致させて意味論的に不当なfalse前提を注入する経路のテストではない。そのソース受入れ経路が未対応。 |
+| Scope・状態・Guard・推移的support | 真正なAlgorithmテストは代入/snapshot文脈とassertion profile拒否を扱い、pending assertionの正確な所有者・順序・goal検査にはunit fixtureもある。一般的な入れ子局所仮説と推移的な条件付き主張の採用は未対応。 |
+| 宣言・stageの誤り／早過ぎる公理 | 登録proofがactivationに先行する。限定mode requestは宣言所有者・位置・文脈を認証し、builtin setだけを許す。一般的な属性付き宣言とmodel-extension順序は`DEF-INTRODUCTION-ORDER`の責務であり、use-siteハッシュ検証の責務ではない。 |
+| Pending/failed proof／古いreuse | 真正candidate・publication・native adoptionテストは入力変更、異なるsnapshot/Core関連、拒否policyを検査する。汎用Kernel/import/cache mismatch fixtureは各局所契約のテストで、ソース前提の真理のテストではない。 |
+| 正当な矛盾仮説 | Kernelの条件付き論理規則を維持する。上記の限定profileから一般ソースの局所矛盾仮説の受入れ経路は確立されず、汎用証拠fixtureからそのE2E対応は主張できない。 |
+| 正当化された先行条件付き主張 | ソース定理引用はidentityに残るが強い検査シークエントには不要で、pending assertionは採用されず前提依存を保持する。実際に前提へ依存する受理済みの先行定理/assertion連鎖は、将来の所有producerに対する回帰gap。 |
+
+既存の真正テスト所有者：[registration](../../../../crates/mizar-test/src/runner/tests/source_registration.rs)、[Algorithm state](../../../../crates/mizar-test/src/runner/tests/source_algorithm.rs)、[native return/adoption](../../../../crates/mizar-test/src/runner/proof_verification/term_proof_tests/source_algorithm_return.rs)、[unary caller](../../../../crates/mizar-test/src/runner/tests/algorithm.rs)、[Driver candidates](../../../../crates/mizar-driver/tests/source_load/native_theorem_candidate.rs)。direct-returnテストは実際のfrontend/checker/loweringを使う。unary caller evidenceテストはrunner構築のtyped adapterも使うowner単位の検査で、Driver全体のE2Eではない。Kernel/Cacheのfixtureのみのcontrolもこの区別を維持する。
+
+`FOL-OBLIGATION-EXPORT`はこれらの由来、元と検査対象のシークエント、正確なGuard/論理式、束縛変数・状態代入、source/event/signature stage、必要supportと未解決statusを保持する必要がある。一般的な段階的origin証明、完全なmodel-extension admission、ソースimport閉包、条件付き主張の一般的合成はここでは未対応。このinventoryは新たな受理経路、export API、owner gate、coverage creditを与えない。
+
 ## Step 3: Theorem And Definition VCs
 
 Theorem、lemma、proof-step、terminal-proof candidate は `CoreIr` 内の explicit proof skeleton と

@@ -4,7 +4,7 @@
 
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Consumer of the Tracer capability inventory; coordinate VC49 and MVM-R4–R7 with existing verification/admission gates unchanged.
 
-- [ ] [VC-PREMISE-ADMISSIBILITY](../../task_contracts/en/VC-PREMISE-ADMISSIBILITY.md) — Production premise-admission audit; reuse VC 32–40, P6 and actual handoff/status owners; audit first, bounded corrections if needed.
+- [x] [VC-PREMISE-ADMISSIBILITY](../../task_contracts/en/VC-PREMISE-ADMISSIBILITY.md) — Production premise-admission audit; reuse VC 32–40, P6 and actual handoff/status owners; audit first, bounded corrections if needed.
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
