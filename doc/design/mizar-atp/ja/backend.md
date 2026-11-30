@@ -33,6 +33,8 @@ task-14 source は generic process runner と mock backend fixture を実装す�
 
 validation level は `Unvalidated` のみとする。部分 interpretation、抽象要素、量化入力、前提を削減した入力から具体的反例を認定しない。problem identity は保持した前提だけを識別する。元の source 全体の検証、native sort/width、引数付き interpretation は [projection boundary](../en/smtlib_encoder.md#evidence-and-model-projection-interfaces) の将来範囲とする。この API は Kernel/Proof を呼ばず backend proof status を変更しない。消費機能と E0310 は ATP 32 が所有する。
 
+明示呼び出しの `produce_cvc5_models` API は互換な最大16件を有限 incremental child にまとめ、宣言・公理を共有し、局所条件・目標を push/pop 内に置く。SAT のみの別モデル pass は区切った応答を元の target と mapping で decode する。文脈変更と後続呼び出しは新規 process を使う。既存の単独 producer が既定経路と fallback であり、cancel 時は retry を止める。上限は batch ごとで、wall budget は単独 solve より増やさない。この診断 API は acceptance identity と evidence policy を変えない。
+
 ## 入力と出力
 
 概念上の task-14 API は次を消費する:

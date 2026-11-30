@@ -36,6 +36,8 @@ Return the immutable queried `AtpProblem` with values keyed by its ATP symbols, 
 
 The sole validation level is `Unvalidated`: partial interpretations, abstract elements, quantified inputs and pruned premises never imply a concrete counterexample. The queried problem identity identifies only the retained premises. Full original-source validation, native sorts/widths and positive-arity interpretations remain deferred under the [projection boundary](smtlib_encoder.md#evidence-and-model-projection-interfaces). This API does not call Kernel or Proof or change backend proof status; ATP 32 owns eventual consumption and E0310.
 
+The opt-in `produce_cvc5_models` API batches at most sixteen compatible obligations per finite incremental child, sharing declarations/axioms while enclosing local conditions and goals in push/pop. A separate SAT-only model pass decodes each framed response against its original target and mapping. Context changes and later calls start fresh processes. The existing isolated producer remains the default and fallback; cancellation stops retries. Limits apply per batch, with no larger wall budget than an isolated solve. This diagnostic API changes no acceptance identity or evidence policy.
+
 ## Inputs And Output
 
 The conceptual task-14 API consumes:
