@@ -1317,7 +1317,7 @@ attr_def               ::= "attr" label ":" subject "is" attr_pattern
 attr_pattern           ::= [ param_prefix ] attribute_def_name ;
 formula_definiens      ::= formula
                          | formula_case { "," formula_case }
-                           [ "otherwise" formula ] ;
+                           "otherwise" formula ;
 formula_case           ::= formula "if" formula ;
 
 correctness_condition  ::= ( "existence" | "uniqueness" | "coherence"
@@ -1346,7 +1346,7 @@ binder を placeholder として保持する。
 所有する。`AttributePattern` は任意の task-8 `ParameterPrefix` と、
 コンストラクタ名形の属性名を保持する。任意の演算子風のユーザーシンボル綴りは
 属性名ではない。`FormulaDefiniens` は単一の
-`FormulaExpression`、または comma で区切られた `FormulaCase` 列と任意の
+`FormulaExpression`、または comma で区切られた `FormulaCase` 列と必須の
 `otherwise` formula を所有する。`FormulaCase` は value formula、`if`、condition
 formula を所有する。
 
@@ -1461,7 +1461,7 @@ template_loci          ::= "[" locus_list "]" ;
 functor_symbol         ::= identifier | user_symbol ;
 term_definiens         ::= term_expression
                          | term_case { "," term_case }
-                           [ "otherwise" term_expression ] ;
+                           "otherwise" term_expression ;
 term_case              ::= term_expression "if" formula ;
 ```
 
@@ -1491,7 +1491,7 @@ recover する。
 
 `TermDefiniens` は `equals` body 用に `FormulaDefiniens` と対応する。1 個の
 `TermExpression`、または comma token で区切られた source-order `TermCase` child と
-任意の `otherwise TermExpression` を所有する。`TermCase` は value `TermExpression`、
+必須の `otherwise TermExpression` を所有する。`TermCase` は value `TermExpression`、
 `if`、condition `FormulaExpression` を所有する。
 
 template-loci token は `FunctorPattern` に保持してよいが、task 25 は

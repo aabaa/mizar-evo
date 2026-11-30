@@ -43,12 +43,18 @@ deffunc_identifier ::= identifier ;
 defpred_identifier ::= identifier ;
 scheme_name        ::= label_identifier ;
 formula_definiens ::= formula
-                    | formula_case { "," formula_case } [ "otherwise" formula ] ;
+                    | formula_case { "," formula_case } "otherwise" formula ;
 formula_case      ::= formula "if" formula ;
 term_definiens    ::= term_expression
-                    | term_case { "," term_case } [ "otherwise" term_expression ] ;
+                    | term_case { "," term_case } "otherwise" term_expression ;
 term_case         ::= term_expression "if" formula ;
 ```
+
+Conditional term/formula definientia require an explicit `otherwise`, including
+attribute, predicate, functor and property implementations and redefinitions
+that use these productions. Unconditional forms are unchanged. This is an
+intentional restriction relative to legacy Mizar; Algorithm `if`/`match` syntax
+is unchanged. Shared guarded semantics follow Chapter 10, §10.12.3.
 
 `term_expression` and `formula` are precedence-driven grammars. The productions
 below remove direct left recursion where possible. Term-level user operators

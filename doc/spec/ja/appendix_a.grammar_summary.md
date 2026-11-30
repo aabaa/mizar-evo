@@ -39,12 +39,17 @@ deffunc_identifier ::= identifier ;
 defpred_identifier ::= identifier ;
 scheme_name        ::= label_identifier ;
 formula_definiens ::= formula
-                    | formula_case { "," formula_case } [ "otherwise" formula ] ;
+                    | formula_case { "," formula_case } "otherwise" formula ;
 formula_case      ::= formula "if" formula ;
 term_definiens    ::= term_expression
-                    | term_case { "," term_case } [ "otherwise" term_expression ] ;
+                    | term_case { "," term_case } "otherwise" term_expression ;
 term_case         ::= term_expression "if" formula ;
 ```
+
+条件付き term/formula definiens は明示的な `otherwise` を必須とします。この規則は、
+この生成規則を使う属性・述語・functor・property implementation および再定義に適用します。
+無条件形式は変更しません。これは legacy Mizar に対する意図的な制限であり、
+Algorithm の `if`/`match` 構文は変更しません。共通の guard 付き意味論は第10章 §10.12.3 に従います。
 
 `term_expression` と `formula` は優先順位に基づく文法です。以下の生成規則では可能な範囲で直接左再帰を除いています。term レベルのユーザー演算子と template functor application は parser-facing な表層形式であり、その結合の振る舞いは付録 B と第 10 章・第 13 章で定義される active operator table によって解決されます。
 

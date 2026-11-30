@@ -1416,7 +1416,7 @@ attr_def               ::= "attr" label ":" subject "is" attr_pattern
 attr_pattern           ::= [ param_prefix ] attribute_def_name ;
 formula_definiens      ::= formula
                          | formula_case { "," formula_case }
-                           [ "otherwise" formula ] ;
+                           "otherwise" formula ;
 formula_case           ::= formula "if" formula ;
 
 correctness_condition  ::= ( "existence" | "uniqueness" | "coherence"
@@ -1446,7 +1446,7 @@ the terminating semicolon. `AttributePattern` preserves an optional task-8
 `ParameterPrefix` and a constructor-name-shaped attribute name; arbitrary
 operator-like user-symbol spellings are not attribute names.
 `FormulaDefiniens` owns either one `FormulaExpression` or a list of
-`FormulaCase` nodes separated by commas, plus an optional `otherwise` formula.
+`FormulaCase` nodes separated by commas, plus a required `otherwise` formula.
 `FormulaCase` owns the value formula, `if`, and the condition formula.
 
 `CorrectnessCondition` owns one of the correctness keywords and an optional
@@ -1570,7 +1570,7 @@ template_loci          ::= "[" locus_list "]" ;
 functor_symbol         ::= identifier | user_symbol ;
 term_definiens         ::= term_expression
                          | term_case { "," term_case }
-                           [ "otherwise" term_expression ] ;
+                           "otherwise" term_expression ;
 term_case              ::= term_expression "if" formula ;
 ```
 
@@ -1600,7 +1600,7 @@ and unsupported tokens recover as malformed functor patterns.
 
 `TermDefiniens` mirrors `FormulaDefiniens` for `equals` bodies. It owns either
 one `TermExpression` or source-ordered `TermCase` children separated by comma
-tokens plus an optional `otherwise TermExpression`. `TermCase` owns a value
+tokens plus a required `otherwise TermExpression`. `TermCase` owns a value
 `TermExpression`, `if`, and a condition `FormulaExpression`.
 
 Template-loci tokens may be preserved in `FunctorPattern`, but task 25 does not

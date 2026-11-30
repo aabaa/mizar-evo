@@ -558,14 +558,14 @@ task-35 `AnnotatedRegistrationContent` まで、compatibility `Token` wrapper、
 | `SurfaceNodeKind::DefinitionParameter` | なし | `SyntaxKind::DefinitionParameter` | parser task 23 の通常 definition parameter。`let`、1 個以上の qualified-variable segment、任意の condition または justification、任意の recovery、任意の semicolon を所有する |
 | `SurfaceNodeKind::AttributeDefinition` | なし | `SyntaxKind::AttributeDefinition` | parser task 23 の `attr` definition。`attr`、label identifier または `MissingTerm`、`:`、subject identifier または `MissingTerm`、`is`、`AttributePattern`、`means`、`FormulaDefiniens`、任意の recovery、任意の semicolon を所有する |
 | `SurfaceNodeKind::AttributePattern` | なし | `SyntaxKind::AttributePattern` | parser task 23 の attribute pattern head。任意の `ParameterPrefix` と identifier または user-symbol name、name 欠落時の `MissingTerm` を所有する |
-| `SurfaceNodeKind::FormulaDefiniens` | なし | `SyntaxKind::FormulaDefiniens` | parser task 23 の formula definiens。1 個の `FormulaExpression`、または comma token で区切られた source-order `FormulaCase` child と任意の `otherwise FormulaExpression` を所有する |
+| `SurfaceNodeKind::FormulaDefiniens` | なし | `SyntaxKind::FormulaDefiniens` | parser task 23 の formula definiens。1 個の `FormulaExpression`、または comma token で区切られた source-order `FormulaCase` child と必須の `otherwise FormulaExpression`（回復時のみ欠落可） を所有する |
 | `SurfaceNodeKind::FormulaCase` | なし | `SyntaxKind::FormulaCase` | parser task 23 の conditional formula definiens case。value `FormulaExpression`、`if`、condition `FormulaExpression` を所有し、value または condition formula 欠落時は `MissingFormula` recovery を使う |
 | `SurfaceNodeKind::CorrectnessCondition` | なし | `SyntaxKind::CorrectnessCondition` | parser task 23 の correctness condition。condition keyword、任意の general justification（`by`、`by computation`、または `proof`）、任意の recovery、任意の semicolon を所有する |
 | `SurfaceNodeKind::PredicateDefinition` | なし | `SyntaxKind::PredicateDefinition` | parser task 24 の `pred` definition。`pred`、label identifier または `MissingTerm`、`:`、raw `PredicatePattern`、`means`、`FormulaDefiniens`、任意の recovery、任意の semicolon を所有する |
 | `SurfaceNodeKind::PredicatePattern` | なし | `SyntaxKind::PredicatePattern` | parser task 24 の predicate definition pattern。`pred_pattern`（`loci`、1 個の `def_predicate_symbol`、任意の `template_loci`、任意の trailing `loci`）として受理できる source-order raw pattern token と、grammar-shaped split が存在しない場合の `MissingTerm` recovery を所有する。どの identifier が predicate symbol かは encode しない |
 | `SurfaceNodeKind::FunctorDefinition` | なし | `SyntaxKind::FunctorDefinition` | parser task 25 の `func` definition。`func`、label identifier または `MissingTerm`、`:`、raw `FunctorPattern`、`->`、return `TypeExpression` または `MissingTypeExpression`、`means` plus `FormulaDefiniens` または `equals` plus `TermDefiniens`、任意の recovery、任意の semicolon を所有する |
 | `SurfaceNodeKind::FunctorPattern` | なし | `SyntaxKind::FunctorPattern` | parser task 25 の functor definition pattern。canonical single-symbol `func_pattern` または文書化済み two-symbol circumfix surface shape として受理できる source-order raw pattern token と、grammar-shaped split が存在しない場合の `MissingTerm` recovery を所有する。どの token が functor symbol かは encode しない |
-| `SurfaceNodeKind::TermDefiniens` | なし | `SyntaxKind::TermDefiniens` | parser task 25 の term definiens。1 個の `TermExpression`、または comma token で区切られた source-order `TermCase` child と任意の `otherwise TermExpression` を所有する |
+| `SurfaceNodeKind::TermDefiniens` | なし | `SyntaxKind::TermDefiniens` | parser task 25 の term definiens。1 個の `TermExpression`、または comma token で区切られた source-order `TermCase` child と必須の `otherwise TermExpression`（回復時のみ欠落可） を所有する |
 | `SurfaceNodeKind::TermCase` | なし | `SyntaxKind::TermCase` | parser task 25 の conditional term definiens case。value `TermExpression`、`if`、condition `FormulaExpression` を所有し、value または condition 欠落時は `MissingTerm` または `MissingFormula` recovery を使う |
 | `SurfaceNodeKind::ModeDefinition` | なし | `SyntaxKind::ModeDefinition` | parser task 26 の `mode` definition。`mode`、label identifier または `MissingTerm`、`:`、raw `ModePattern`、`is`、body `TypeExpression` または `MissingTypeExpression`、存在する場合の最初の semicolon、任意の `ModeProperty` を所有する |
 | `SurfaceNodeKind::ModePattern` | なし | `SyntaxKind::ModePattern` | parser task 26 の mode definition pattern。`mode_def_name [ type_params ]` として受理できる source-order raw token と、grammar-shaped split が存在しない場合の `MissingTerm` recovery を所有する。semantic parameter role は encode しない |
@@ -1108,7 +1108,7 @@ semicolon を所有する。`AttributeDefinition` は `attr`、definition label�
 subject identifier、`is`、`AttributePattern`、`means`、`FormulaDefiniens`、
 任意の recovery、存在する場合の semicolon を所有する。`AttributePattern` は
 任意の `ParameterPrefix` と identifier または user-symbol name を所有する。
-`FormulaDefiniens` は単一の `FormulaExpression`、または任意の `otherwise` formula
+`FormulaDefiniens` は単一の `FormulaExpression`、または必須の `otherwise` formula（回復時のみ欠落可）
 を伴う conditional `FormulaCase` child を所有する。`CorrectnessCondition` は
 correctness keyword と、`by`、`by computation(...)`、または full `ProofBlock` を
 含む任意の general justification を所有する。

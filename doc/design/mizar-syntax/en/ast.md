@@ -572,14 +572,14 @@ The current implemented surface node vocabulary is deliberately small:
 | `SurfaceNodeKind::DefinitionParameter` | none | `SyntaxKind::DefinitionParameter` | parser task-23 ordinary definition parameter; owns `let`, one or more qualified-variable segments, optional conditions or justification, optional recovery, and optional semicolon |
 | `SurfaceNodeKind::AttributeDefinition` | none | `SyntaxKind::AttributeDefinition` | parser task-23 `attr` definition; owns `attr`, a label identifier or `MissingTerm`, `:`, a subject identifier or `MissingTerm`, `is`, an `AttributePattern`, `means`, a `FormulaDefiniens`, optional recovery, and optional semicolon |
 | `SurfaceNodeKind::AttributePattern` | none | `SyntaxKind::AttributePattern` | parser task-23 attribute pattern head; owns an optional `ParameterPrefix` plus an identifier or user-symbol name, or `MissingTerm` when the name is absent |
-| `SurfaceNodeKind::FormulaDefiniens` | none | `SyntaxKind::FormulaDefiniens` | parser task-23 formula definiens; owns either one `FormulaExpression` or source-ordered `FormulaCase` children separated by comma tokens plus optional `otherwise FormulaExpression` |
+| `SurfaceNodeKind::FormulaDefiniens` | none | `SyntaxKind::FormulaDefiniens` | parser task-23 formula definiens; owns either one `FormulaExpression` or source-ordered `FormulaCase` children separated by comma tokens plus required `otherwise FormulaExpression` (absent only in recovery) |
 | `SurfaceNodeKind::FormulaCase` | none | `SyntaxKind::FormulaCase` | parser task-23 conditional formula definiens case; owns the value `FormulaExpression`, `if`, and the condition `FormulaExpression`, with `MissingFormula` recovery for absent value or condition formulas |
 | `SurfaceNodeKind::CorrectnessCondition` | none | `SyntaxKind::CorrectnessCondition` | parser task-23 correctness condition; owns the condition keyword, optional general justification (`by`, `by computation`, or `proof`), optional recovery, and optional semicolon |
 | `SurfaceNodeKind::PredicateDefinition` | none | `SyntaxKind::PredicateDefinition` | parser task-24 `pred` definition; owns `pred`, a label identifier or `MissingTerm`, `:`, a raw `PredicatePattern`, `means`, a `FormulaDefiniens`, optional recovery, and optional semicolon |
 | `SurfaceNodeKind::PredicatePattern` | none | `SyntaxKind::PredicatePattern` | parser task-24 predicate definition pattern; owns source-ordered raw pattern tokens accepted by `pred_pattern` (`loci`, one `def_predicate_symbol`, optional `template_loci`, optional trailing `loci`) plus `MissingTerm` recovery when no grammar-shaped split exists; it does not encode which identifier is the predicate symbol |
 | `SurfaceNodeKind::FunctorDefinition` | none | `SyntaxKind::FunctorDefinition` | parser task-25 `func` definition; owns `func`, a label identifier or `MissingTerm`, `:`, a raw `FunctorPattern`, `->`, a return `TypeExpression` or `MissingTypeExpression`, `means` plus `FormulaDefiniens` or `equals` plus `TermDefiniens`, optional recovery, and optional semicolon |
 | `SurfaceNodeKind::FunctorPattern` | none | `SyntaxKind::FunctorPattern` | parser task-25 functor definition pattern; owns source-ordered raw pattern tokens accepted by canonical single-symbol `func_pattern` or by the documented two-symbol circumfix surface shape, plus `MissingTerm` recovery when no grammar-shaped split exists; it does not encode which token is a functor symbol |
-| `SurfaceNodeKind::TermDefiniens` | none | `SyntaxKind::TermDefiniens` | parser task-25 term definiens; owns either one `TermExpression` or source-ordered `TermCase` children separated by comma tokens plus optional `otherwise TermExpression` |
+| `SurfaceNodeKind::TermDefiniens` | none | `SyntaxKind::TermDefiniens` | parser task-25 term definiens; owns either one `TermExpression` or source-ordered `TermCase` children separated by comma tokens plus required `otherwise TermExpression` (absent only in recovery) |
 | `SurfaceNodeKind::TermCase` | none | `SyntaxKind::TermCase` | parser task-25 conditional term definiens case; owns the value `TermExpression`, `if`, and the condition `FormulaExpression`, with `MissingTerm` or `MissingFormula` recovery for absent value or condition |
 | `SurfaceNodeKind::ModeDefinition` | none | `SyntaxKind::ModeDefinition` | parser task-26 `mode` definition; owns `mode`, a label identifier or `MissingTerm`, `:`, a raw `ModePattern`, `is`, a body `TypeExpression` or `MissingTypeExpression`, the first semicolon when present, and optional `ModeProperty` |
 | `SurfaceNodeKind::ModePattern` | none | `SyntaxKind::ModePattern` | parser task-26 mode definition pattern; owns source-ordered raw tokens accepted by `mode_def_name [ type_params ]` plus `MissingTerm` recovery when no grammar-shaped split exists; it does not encode semantic parameter roles |
@@ -1167,8 +1167,8 @@ definition label, `:`, the subject identifier, `is`, an `AttributePattern`,
 `means`, a `FormulaDefiniens`, optional recovery, and the semicolon when
 present. `AttributePattern` owns an optional `ParameterPrefix` and an
 identifier or user-symbol name. `FormulaDefiniens` owns either a single
-`FormulaExpression` or conditional `FormulaCase` children with an optional
-`otherwise` formula. `CorrectnessCondition` owns the correctness keyword and an
+`FormulaExpression` or conditional `FormulaCase` children with a required
+`otherwise` formula (absent only in recovery). `CorrectnessCondition` owns the correctness keyword and an
 optional general justification, including `by`, `by computation(...)`, or a
 full `ProofBlock`.
 
