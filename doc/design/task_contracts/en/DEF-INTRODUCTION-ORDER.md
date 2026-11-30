@@ -1,7 +1,7 @@
 # Task DEF-INTRODUCTION-ORDER: Declaration-site inhabitation and introduction ordering audit
 
 Canonical language: English; [Japanese companion](../ja/DEF-INTRODUCTION-ORDER.md).
-Status: planned audit/design before generalized definition/registration support; no reproduced production defect.
+Status: frozen audit/design before generalized definition/registration support; full tier; no reproduced production defect.
 Owner: [mizar-checker](../../mizar-checker/en/00.crate_plan.md); coordinate Resolver, Core, VC, Proof, Driver and Cache.
 Authority: [formal PR #42 B2](https://github.com/aabaa/mizar-evo-formal/pull/42#issuecomment-7256558894); [spec §7.8](../../../spec/en/07.modes.md#78-correctness-conditions), [§17.3.4](../../../spec/en/17.clusters_and_registrations.md#1734-inhabitation-evidence-and-existential-registrations).
 Reuse Checker 40/43/47, existing Step 5C mode/cluster slices, VC 33/35/37/40 and their actual successor contracts. Do not reopen completed spec decisions or duplicate implementation.
@@ -18,3 +18,8 @@ The spec explicitly rejects retroactive registration repair for modes. [Mode sem
 
 ## Sequencing
 Audit/design before corresponding generalized producers, implementation under existing owner gates. Preserve VC53-E1, P6/P13, PERF-A01 and current work; no global gate. Use the corrected formal #14 contract once reviewed; do not defer its mathematical correction to production.
+
+## Frozen delivery boundary
+Keep the current-path inventory and unsupported regression matrix in this contract, linking existing owners rather than duplicating module protocols. Classify declaration admission separately from explicit payload gates, accepted source registration proof and conditional reference generation. Review the corrected [formal draft](https://github.com/aabaa/mizar-evo-formal/blob/3ca21a02cafba77616fcb725c9043cca6d485197/formal/source/conditional_obligations.miz); retain the existing formal pin and owner gates.
+Use existing tests only; add no syntax or generalized producer. Matrix cap: six grouped cases—earlier exact evidence; late evidence at declaration; hidden/pending/failed evidence; wrong full key/tuple; stale declaration environment; builtin-set control and conditional prerequisite chain. Record supported outcomes and missing genuine routes without coverage credit. A demonstrated defect requires a bounded owner correction plan before implementation; no speculative API allocation.
+Required independent reviews: specification intent, sufficiency, precision, removable volume and source/document consistency. Run both complete `lint_policy` suites (including contract links/fragments); executable changes additionally require the protocol's per-task gates. Exit with the inventory, explicit gaps and bounded successor requirements; no coverage-audit status or ownership change.
