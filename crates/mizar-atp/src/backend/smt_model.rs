@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     problem::{AtpDeclarationKind, AtpProblem, AtpSymbolName, AtpTargetBinding, ConcreteFormat},
-    smtlib_encoder::{SmtLibDialect, encode_smtlib},
+    smtlib_encoder::{SmtLibAssertionItem, SmtLibDialect, SmtLibEncodingOutput, encode_smtlib},
 };
 use std::{collections::BTreeMap, path::Path};
 
@@ -67,6 +67,22 @@ pub fn produce_cvc5_model(
     expected_target: &AtpTargetBinding,
     limits: BackendResourceLimits,
 ) -> Result<SmtModelOutcome, String> {
+    produce_isolated(
+        executable,
+        problem,
+        expected_target,
+        limits,
+        BackendCancellationToken::new(),
+    )
+}
+
+fn produce_isolated(
+    executable: &Path,
+    problem: &AtpProblem,
+    expected_target: &AtpTargetBinding,
+    limits: BackendResourceLimits,
+    cancellation: BackendCancellationToken,
+) -> Result<SmtModelOutcome, String> {
     if problem.target_binding() != expected_target || !executable.is_absolute() {
         return Err(
             "CVC5 model extraction requires the exact target and an absolute executable".into(),
@@ -74,7 +90,53 @@ pub fn produce_cvc5_model(
     }
     let output =
         encode_smtlib(problem, SmtLibDialect::Uninterpreted).map_err(|error| error.to_string())?;
-    let mut input = BackendRunInput::new(
+    let mut input = model_input(executable, problem, limits, cancellation)?;
+    probe_version(executable, &input)?;
+    let first = run_backend(input.clone());
+    if first.termination() == BackendTermination::Timeout {
+        return Ok(SmtModelOutcome::Timeout);
+    }
+    match checked_stdout(&first)?.trim() {
+        "unsat" => return Ok(SmtModelOutcome::Unsat),
+        "unknown" => return Ok(SmtModelOutcome::Unknown),
+        "sat" => {}
+        _ => return Err("unexpected CVC5 satisfiability output".into()),
+    }
+
+    let (mut values, queries) = model_queries(problem, &output);
+    let mut model_text = format!("(set-option :produce-models true)\n{}", output.text());
+    append_queries(&mut model_text, &queries);
+    set_input(&mut input, model_text);
+    let second = run_backend(input);
+    if second.termination() == BackendTermination::Timeout {
+        return Ok(SmtModelOutcome::Timeout);
+    }
+    let text = checked_stdout(&second)?;
+    if text.trim() == "unknown" {
+        return Ok(SmtModelOutcome::Unknown);
+    }
+    for (symbol, value) in decode_values(text, &queries)? {
+        values.insert(symbol, Some(value));
+    }
+    Ok(SmtModelOutcome::Sat(SmtModel {
+        problem: Box::new(problem.clone()),
+        values,
+    }))
+}
+
+fn model_input(
+    executable: &Path,
+    problem: &AtpProblem,
+    limits: BackendResourceLimits,
+    cancellation: BackendCancellationToken,
+) -> Result<BackendRunInput, String> {
+    if cancellation.is_cancelled() {
+        return Err("CVC5 model extraction cancelled".into());
+    }
+    if limits.has_required_unsupported_limits() {
+        return Err("required CVC5 resource limit is unsupported".into());
+    }
+    Ok(BackendRunInput::new(
         BackendRunId::new("cvc5-model").map_err(|error| error.to_string())?,
         EncodedBackendProblem::encode(problem, ConcreteFormat::SmtLib)?,
         BackendProfile::new(
@@ -86,18 +148,18 @@ pub fn produce_cvc5_model(
             .map_err(|error| error.to_string())?,
         limits,
         BackendIoMode::Stdin,
-        BackendCancellationToken::new(),
-    );
-    if input.resource_limits.has_required_unsupported_limits() {
-        return Err("required CVC5 resource limit is unsupported".into());
-    }
+        cancellation,
+    ))
+}
+
+fn probe_version(executable: &Path, input: &BackendRunInput) -> Result<(), String> {
     let probe = BackendVersionProbe::new(
         executable,
         vec!["--version".into()],
         input.resource_limits.wall_timeout(),
     )
     .map_err(|error| error.to_string())?;
-    let version = run_version_probe(&probe, &input);
+    let version = run_version_probe(&probe, input);
     if !version.success()
         || !complete(version.stdout())
         || !complete(version.stderr())
@@ -111,17 +173,15 @@ pub fn produce_cvc5_model(
     {
         return Err("CVC5 model extraction requires a complete successful CVC5 1.1.2 probe".into());
     }
-    let first = run_backend(input.clone());
-    if first.termination() == BackendTermination::Timeout {
-        return Ok(SmtModelOutcome::Timeout);
-    }
-    match checked_stdout(&first)?.trim() {
-        "unsat" => return Ok(SmtModelOutcome::Unsat),
-        "unknown" => return Ok(SmtModelOutcome::Unknown),
-        "sat" => {}
-        _ => return Err("unexpected CVC5 satisfiability output".into()),
-    }
+    Ok(())
+}
 
+type ModelQueries = BTreeMap<String, (AtpSymbolName, AtpDeclarationKind)>;
+
+fn model_queries(
+    problem: &AtpProblem,
+    output: &SmtLibEncodingOutput,
+) -> (BTreeMap<AtpSymbolName, Option<SmtModelValue>>, ModelQueries) {
     let mut values = BTreeMap::new();
     let mut queries = BTreeMap::new();
     for binding in output.symbol_bindings() {
@@ -140,41 +200,239 @@ pub fn produce_cvc5_model(
             );
         }
     }
-    let mut model_input = format!("(set-option :produce-models true)\n{}", output.text());
+    (values, queries)
+}
+
+fn append_queries(text: &mut String, queries: &ModelQueries) {
     if !queries.is_empty() {
-        model_input.push_str("(get-value (");
-        model_input.push_str(
+        text.push_str("(get-value (");
+        text.push_str(
             &queries
                 .keys()
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(" "),
         );
-        model_input.push_str("))\n");
+        text.push_str("))\n");
     }
+}
+
+fn set_input(input: &mut BackendRunInput, text: String) {
     let encoded = &mut input.encoded_problem;
-    encoded.input_text = model_input.into_bytes();
+    encoded.input_text = text.into_bytes();
     encoded.input_hash = hash_input(
         encoded.concrete_format,
         &encoded.logic_profile_name,
         &encoded.logic_fragment,
         &encoded.input_text,
     );
-    let second = run_backend(input);
-    if second.termination() == BackendTermination::Timeout {
-        return Ok(SmtModelOutcome::Timeout);
+}
+
+/// Explicit opt-in finite incremental batches; failures retry isolated extraction.
+/// Only consecutive matching dependency contexts share a child, at most sixteen.
+pub fn produce_cvc5_models(
+    executable: &Path,
+    problems: &[(&AtpProblem, &AtpTargetBinding)],
+    limits: BackendResourceLimits,
+    cancellation: BackendCancellationToken,
+) -> Result<Vec<SmtModelOutcome>, String> {
+    if !executable.is_absolute()
+        || problems
+            .iter()
+            .any(|(problem, target)| problem.target_binding() != *target)
+    {
+        return Err(
+            "CVC5 model extraction requires the exact target and an absolute executable".into(),
+        );
     }
-    let text = checked_stdout(&second)?;
-    if text.trim() == "unknown" {
-        return Ok(SmtModelOutcome::Unknown);
+    if limits.has_required_unsupported_limits() || cancellation.is_cancelled() {
+        return Err("CVC5 batching cancelled or required resource limit unsupported".into());
     }
-    for (symbol, value) in decode_values(text, &queries)? {
-        values.insert(symbol, Some(value));
+    let outputs = problems
+        .iter()
+        .map(|(problem, _)| {
+            encode_smtlib(problem, SmtLibDialect::Uninterpreted).map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let parts = outputs
+        .iter()
+        .map(context_parts)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut outcomes = Vec::with_capacity(problems.len());
+    let mut start = 0;
+    while start < problems.len() {
+        let first = problems[start].0;
+        let mut end = start + 1;
+        while end < problems.len() && end - start < 16 {
+            let next = problems[end].0;
+            if first.logic_profile() != next.logic_profile()
+                || first.declarations() != next.declarations()
+                || first.axioms() != next.axioms()
+                || first.symbol_map() != next.symbol_map()
+                || first.provenance() != next.provenance()
+                || parts[start].0 != parts[end].0
+                || problems[start..end]
+                    .iter()
+                    .any(|(_, target)| *target == problems[end].1)
+            {
+                break;
+            }
+            end += 1;
+        }
+        let batch = produce_batch(
+            executable,
+            &problems[start..end],
+            &outputs[start..end],
+            &parts[start..end],
+            limits.clone(),
+            cancellation.clone(),
+        );
+        if cancellation.is_cancelled() {
+            return Err("CVC5 model extraction cancelled".into());
+        }
+        match batch {
+            Ok(batch) => outcomes.extend(batch),
+            Err(_) => {
+                for (problem, target) in &problems[start..end] {
+                    outcomes.push(produce_isolated(
+                        executable,
+                        problem,
+                        target,
+                        limits.clone(),
+                        cancellation.clone(),
+                    )?);
+                }
+            }
+        }
+        start = end;
     }
-    Ok(SmtModelOutcome::Sat(SmtModel {
-        problem: Box::new(problem.clone()),
-        values,
-    }))
+    if cancellation.is_cancelled() {
+        return Err("CVC5 model extraction cancelled".into());
+    }
+    Ok(outcomes)
+}
+
+fn context_parts(output: &SmtLibEncodingOutput) -> Result<(&str, &str), String> {
+    let label = output
+        .assertion_labels()
+        .iter()
+        .find(|label| {
+            matches!(
+                label.item(),
+                SmtLibAssertionItem::TypeGuard(_)
+                    | SmtLibAssertionItem::Property(_)
+                    | SmtLibAssertionItem::NegatedConjecture(_)
+            )
+        })
+        .ok_or("missing local CVC5 assertion")?;
+    let suffix = format!(":named {}))", label.label());
+    let mut offset = 0;
+    for line in output.text().split_inclusive('\n') {
+        if line.trim_end_matches('\n').ends_with(&suffix) {
+            let (common, local) = output.text().split_at(offset);
+            return Ok((
+                common,
+                local
+                    .strip_suffix("(check-sat)\n")
+                    .ok_or("missing CVC5 check-sat suffix")?,
+            ));
+        }
+        offset += line.len();
+    }
+    Err("missing canonical CVC5 local assertion".into())
+}
+
+fn produce_batch(
+    executable: &Path,
+    problems: &[(&AtpProblem, &AtpTargetBinding)],
+    outputs: &[SmtLibEncodingOutput],
+    parts: &[(&str, &str)],
+    limits: BackendResourceLimits,
+    cancellation: BackendCancellationToken,
+) -> Result<Vec<SmtModelOutcome>, String> {
+    let mut input = model_input(executable, problems[0].0, limits, cancellation)?;
+    input.command.args.push("--incremental".into());
+    probe_version(executable, &input)?;
+    let all = (0..problems.len()).collect::<Vec<_>>();
+    let make_text = |indices: &[usize], models: bool| {
+        let mut text = String::new();
+        if models {
+            text.push_str("(set-option :produce-models true)\n");
+        }
+        text.push_str(parts[0].0);
+        for &index in indices {
+            text.push_str(&format!(
+                "(push 1)\n(echo \"mizar-model-{index}-begin\")\n{}(check-sat)\n",
+                parts[index].1
+            ));
+            if models {
+                append_queries(
+                    &mut text,
+                    &model_queries(problems[index].0, &outputs[index]).1,
+                );
+            }
+            text.push_str(&format!("(echo \"mizar-model-{index}-end\")\n(pop 1)\n"));
+        }
+        text
+    };
+    set_input(&mut input, make_text(&all, false));
+    let first = run_backend(input.clone());
+    let statuses = framed_output(checked_stdout(&first)?, &all)?;
+    let mut sat = Vec::new();
+    let mut outcomes = Vec::with_capacity(problems.len());
+    for (index, status) in statuses.iter().enumerate() {
+        outcomes.push(match status.trim() {
+            "sat" => {
+                sat.push(index);
+                SmtModelOutcome::Unknown
+            }
+            "unsat" => SmtModelOutcome::Unsat,
+            "unknown" => SmtModelOutcome::Unknown,
+            _ => return Err("unexpected CVC5 batch satisfiability output".into()),
+        });
+    }
+    if !sat.is_empty() {
+        set_input(&mut input, make_text(&sat, true));
+        let second = run_backend(input);
+        let models = framed_output(checked_stdout(&second)?, &sat)?;
+        for (&index, text) in sat.iter().zip(models) {
+            let (mut values, queries) = model_queries(problems[index].0, &outputs[index]);
+            for (symbol, value) in decode_values(&text, &queries)? {
+                values.insert(symbol, Some(value));
+            }
+            outcomes[index] = SmtModelOutcome::Sat(SmtModel {
+                problem: Box::new(problems[index].0.clone()),
+                values,
+            });
+        }
+    }
+    Ok(outcomes)
+}
+
+fn framed_output(text: &str, indices: &[usize]) -> Result<Vec<String>, String> {
+    let mut lines = text.trim().lines();
+    let mut frames = Vec::with_capacity(indices.len());
+    for index in indices {
+        let begin = format!("\"mizar-model-{index}-begin\"");
+        let end = format!("\"mizar-model-{index}-end\"");
+        if lines.next() != Some(begin.as_str()) {
+            return Err("missing or reordered CVC5 batch frame".into());
+        }
+        let mut frame = String::new();
+        loop {
+            let line = lines.next().ok_or("incomplete CVC5 batch frame")?;
+            if line == end {
+                break;
+            }
+            frame.push_str(line);
+            frame.push('\n');
+        }
+        frames.push(frame);
+    }
+    if lines.next().is_some() {
+        return Err("extra CVC5 batch output".into());
+    }
+    Ok(frames)
 }
 
 fn complete(capture: &BackendStreamCapture) -> bool {
