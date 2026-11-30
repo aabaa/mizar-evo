@@ -31,7 +31,7 @@ task-14 source は generic process runner と mock backend fixture を実装す�
 
 返却値は query 対象の不変 `AtpProblem` と ATP symbol をキーにした値であり、既存の symbol map、declaration、provenance が source projection を所有する。値は正確な Bool または抽象的な `mizar_universe` 要素とし、取得できない interpretation は値なしと明示する。solver の文字列を source identity にしない。要求 symbol と対応する厳密な値形状だけを decode し、不完全 capture、不正・重複・欠落・外来値や異なる版は拒否する。
 
-validation level は `Unvalidated` のみとする。部分 interpretation、抽象要素、量化入力、前提を削減した入力から具体的反例を認定しない。problem identity は保持した前提だけを識別する。元の source 全体の検証、native sort/width、引数付き interpretation は [projection boundary](smtlib_encoder.md#evidence-and-model-projection-interfaces) の将来範囲とする。この API は Kernel/Proof を呼ばず backend proof status を変更しない。消費機能と E0310 は ATP 32 が所有する。
+validation level は `Unvalidated` のみとする。部分 interpretation、抽象要素、量化入力、前提を削減した入力から具体的反例を認定しない。problem identity は保持した前提だけを識別する。元の source 全体の検証、native sort/width、引数付き interpretation は [projection boundary](../en/smtlib_encoder.md#evidence-and-model-projection-interfaces) の将来範囲とする。この API は Kernel/Proof を呼ばず backend proof status を変更しない。消費機能と E0310 は ATP 32 が所有する。
 
 ## 入力と出力
 
