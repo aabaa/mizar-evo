@@ -1,7 +1,7 @@
 # Task EXEC-03: Memory model and optimization
 
 Canonical language: English; [Japanese companion](../ja/EXEC-03.md).
-Status: planned, design/measurement planning only.
+Status: frozen, design/measurement planning only. Tier: full documentation gates.
 Owner: [mizar-core](../../mizar-core/en/00.crate_plan.md) (sole design coordinator); existing implementation owners retain authority.
 Sole design coordinator: [mizar-core](../../mizar-core/en/00.crate_plan.md); existing implementation owners retain authority.
 Readiness: P1 design; relevant EXEC-01/02 inputs. May develop design in parallel; implementation only after genuine execution routes and measured bottlenecks.
@@ -17,3 +17,17 @@ Authority: [Chapter 20 §§20.9–20.10](../../../spec/en/20.algorithm_and_verif
 ## Exit and restrictions
 
 Reviewed compact EN/JA design, exact existing-owner handoff, unresolved questions and bounded later implementation/measurement contracts as needed. No code, new grammar, proof status, trusted primitive, backend selection by fiat or fabricated tests. Keep VC53-E1, P6/P13, P10, PERF-A01 and existing MVM execution/admission gates; no global dispatch gate or new independent queue. Review specification, trust/ownership, test sufficiency, scope and EN/JA consistency; run documentation/link checks before design closeout.
+
+## Frozen delivery boundary
+
+Deliver paired `mizar-core/{en,ja}/memory_optimization.md`; Core owns the comparison, preservation invariants, ranked experiments and existing-owner handoff. EXEC-01/05 branch inputs inform planning; their pending landing grants no implementation readiness. EXEC-02 format choices remain deferred to their existing owners.
+Classify missing runtime/measurement support as deferred gaps, not implemented coverage. No source, fixtures, schemas, traceability or coverage status changes; no owner-gated work. Existing R2 correspondence, R3 loader and R4/R5 accounting owners remain authoritative.
+Future before/after matrix (six groups; no executable tests here; additions require a cited specification clause):
+- Shared collection plus retained pre-update value: unchanged aliases/old observations and extensional equality.
+- Typed small/big boundary and boxed/unboxed values: identical exact results; refuse unsupported domains/overflow shortcuts.
+- Eliminated copy/allocation around failing operands: identical required evaluation order and failure; no new normal return.
+- Inlined/tail/loop calls at exact and insufficient limits: same logical steps/nest/cumulative accounting, bounded interruption and outcome class.
+- Shared FOL children/binders and alternative/cyclic supports: unchanged identities/capture rules and every admissible derivation; no address equality or pruning.
+- Optimized executable with altered body/version/input or ghost dependency: authenticate refinement, erase ghost/snapshot effects and refuse invalid provenance/leaks; normal return alone grants no proof status.
+Exit: specification/trust/ownership, test-sufficiency, precision, removable-only volume and EN/JA consistency reviews; compact ranked design, unresolved questions and bounded later freezes. Audit/coverage status remains unchanged.
+Verification: both `cargo test -p mizar-checker --test lint_policy` and `cargo test -p mizar-test --test lint_policy`, including documentation volume and local links/fragments. No executable change: fmt, Clippy and runtime checks are inapplicable; full regression follows existing cadence.
