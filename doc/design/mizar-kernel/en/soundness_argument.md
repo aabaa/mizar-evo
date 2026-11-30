@@ -40,24 +40,54 @@ The trusted computing base for proof acceptance is:
   `sat_checker` wrapper;
 - the audited `batsat = "=0.6.0"` dependency (with `bit-vec 0.5.1`), pinned and
   wrapped per [sat_dependency_audit.md](./sat_dependency_audit.md);
-- `mizar-core` data shapes whose binder contract the kernel independently
-  re-checks (the kernel consumes shapes, not validity claims);
+- `mizar-core` term/binder contracts and, for separate native APIs, Core
+  inspection and CFG helpers; ordinary formula checking performs no source replay;
 - `mizar-session` infrastructure types.
 
-Everything else is untrusted with respect to acceptance: ATP backends and their
-logs, `mizar-atp` translation, `mizar-vc` generation and discharge evidence,
-resolver/checker state, caches, artifacts, and the evidence producer that
-assembled the `KernelEvidence` bytes. A caller-supplied field is never
-acceptance material by itself; it is either (a) re-derived and compared, (b)
-checked against the caller's immutable context, or (c) ignored/rejected.
+ATP backends/logs, translation, VC generation/discharge evidence, resolver/checker
+state, caches, artifacts and producer bytes are candidate material, not independent
+proof authority. Context-bound acceptance re-derives evidence or matches it against
+immutable caller inputs; source assurance additionally depends on admission of
+those inputs. The builtin source class is an unchecked-admission exception to the
+blanket context guarantee; see the conditional logical boundary below.
 
 One input is trusted by construction and must be produced by the phase-14
 orchestrator, not by the evidence producer: the immutable check context
 (`FormulaEvidenceContext`, expected target VC fingerprint, policy, limits).
-The soundness of the whole scheme depends on the orchestrator populating that
-context only from kernel-accepted dependency artifacts and the canonical VC
-identity, never from the same channel that delivered the evidence bytes. See
-finding F2.
+Source assurance depends on authentic admitted site-specific assumptions,
+accepted dependency artifacts and canonical VC identity, independently of the
+channel delivering candidate evidence. Context identity alone proves neither
+source translation nor premise admissibility. See finding F2 and the boundary below.
+
+## Conditional Logical Boundary
+
+For a supported `ProofObligation`, let P be the exact supplied premise formulas, I the kernel-replayed substitution instances, E the kernel-constructed named equality laws and G the exact final goal. Acceptance establishes UNSAT of the kernel encoding of `P ∧ I ∧ E ∧ ¬G`. Conditional on correct parsing, normalized atom/term interpretation, capture-avoiding instantiation, equality laws, CNF encoding and trusted SAT checking, every model satisfying P and I satisfies G. To conclude `Γ ⊨ G` for an admitted source context Γ additionally requires that Γ justifies every P and I, with their instantiation licenses at the actual site. This is a conditional soundness argument, not a mechanized proof of this Rust implementation. The supported formula tree is `Atom/Not/And/Or`; quantified source semantics are not a general quantified calculus in this API.
+
+Identity, logical validity and source authority are distinct claims. Exact fingerprints/provenance match the requested sequent; UNSAT checks its logical consequence; neither licenses its premises. An unjustified false premise makes an implication valid without establishing its source conclusion. Genuine contradictory local assumptions remain valid within their exact scope. An accepted `ConsistencyCheck` instead establishes UNSAT with G asserted true; it is diagnostic evidence and does not prove G.
+
+### Existing execution and admission boundaries
+
+| Path | Checked execution and remaining trust |
+|---|---|
+| Ordinary formula evidence | `check_kernel_evidence`, its schema wrapper and batch entry use target/polarity, context/import checking, `encode_formula_evidence` and `check_sat_problem`. Their input contains no Core object; they execute no source resolution, type inference or CFG construction. |
+| Evidence reconstruction | Parsing/limits, normalized clauses/terms, substitution replay, named equality construction and formula-to-CNF encoding remain trusted. Equality uses only supported manifest-bound schema instances, not a general equality engine. |
+| Admission | Imported projections/status and local/cited/generated formula identities are matched to immutable caller context. This authenticates correspondence, not lexical scope, premise truth, declaration stage or prerequisite discharge. |
+| Builtin designation | `FormulaSource::PolicyBoundedBuiltin` is parsed structurally but omitted from import and context-identity matching. Its name is not a checked logical law or general theory hook; source assurance requires an independently justified admission rule for its formula. |
+| Native Algorithm rules | Separate `check_sole_return_var`, return/typing/single-valuedness/existential, unary caller/child and object-inhabitation APIs inspect Core; several rebuild CFG. Their trusted semantic checks and environment/request/currentness premises remain as specified in the native-rule argument below. Ordinary logical acceptance does not execute them. |
+| Legacy certificates | `check_kernel_certificate` and `check_kernel_batch` reject ordinary acceptance. Optional audit replay still rejects, with no trusted final goal or status promotion. |
+| Policy and composition | Imported external policy taint, diagnostic results and assumed outcomes cannot become unqualified logical verification. Proof adoption, whole-definition checks, Driver publication, Artifact identity and Cache currentness add separate conditions; no local success supplies their source authority. |
+
+The existing API boundary suffices for calling logical checking independently; no crate split or extraction is required for that property. Kernel's Core compile dependency, and Core's Checker/Resolver dependencies, do not mean that ordinary checking runs source semantics. The ordinary reachable trusted components above, Session identity/hash support, BatSat and its dependencies, and the Rust toolchain/runtime differ from whole-crate LOC. Native paths add Core inspection/CFG helpers. No closed reachable-code LOC census or small-core size claim follows from module totals. SAT search remains trusted; the [certificate separation design](./sat_certificate_separation.md) and separate PERF-D07 migration do not yet replace production re-search. There is no general theory-plugin acceptance route in the inspected ordinary checker.
+
+### Source assurance and regression limits
+
+The generic builtin admission gap is demonstrated by `sat_backed_kernel_evidence_exempts_policy_bounded_builtin_from_context_identity`: an arbitrary atom used as both builtin premise and goal is accepted without caller context. This proves only `{P} ⊨ P`, not builtin validity or `⊨ P`. No supported source producer of this class was identified: the VC local encoder rejects it and ATP rejects builtin source claims, with existing refusal regressions. Do not infer a production source bypass from the generic API finding.
+
+An owner-local successor must freeze the builtin admission contract before extending that route: specify justified formula authority and caller/target binding, then derive positive and negative tests including arbitrary-goal and false-premise injection. This audit selects no registry, reconstruction, context-binding or rejection policy; the existing class contract does not determine that choice. Preserve current behavior and existing producer refusal while recording the generic gap, rather than presenting the class name as proof.
+
+Consume the finalized [B1 premise audit](https://github.com/aabaa/mizar-evo/blob/b43ef856f876e17470de5fcbbf9c9b9a64bdbf92/doc/design/mizar-vc/en/generator.md#premise-admission-boundary) and [B2 introduction audit](https://github.com/aabaa/mizar-evo/commit/5e913532f202df18fac03c4223a0fd6bbce617f0). The original source VC and stronger actually checked theorem sequent can differ; source publication must justify that relation. General lexical hypotheses/import closure, prerequisite-dependent accepted claim chains, attributed declaration consumers and declaration-to-cache staged invalidation remain unsupported or missing genuine coverage in those audits. Keep trusted admission separate from independent source translation validation; a complete FOL obligation export remains a design obligation, not an existing verifier.
+
+Existing regression owners map to six audit classes: ordinary UNSAT/SAT and substitution acceptance in `checker/tests.rs`; malformed/target/context/polarity/import refusals there and in `formula_evidence/tests.rs`; equality and capture controls in `formula_evidence`, `sat_encoding` and `substitution_checker` tests; native Core/request/refusal controls in the existing Algorithm runner and Driver tests; B1/B2 premise/introduction matrices; legacy rejection and Proof policy/reuse status controls. These generic fixtures do not establish source-level premise truth. Missing genuine producers above, including general source-scoped contradiction admission, need owner-local contracts and regressions as those routes mature. Retain current implementation absent a demonstrated supported bypass; this classification grants no coverage credit or verified-production claim.
 
 ## Checked Invariants
 
@@ -139,10 +169,10 @@ findings section.
   verifiable against the caller's immutable context identity, not merely
   well-shaped (architecture 15, "Context Identity Covers Non-Imported Source
   Bindings"; finding F2). The corrected checker requires the task-28
-  context-identity payload before SAT encoding, matches every non-imported
-  formula entry against immutable source/id, formula-id, and formula-fingerprint
-  rows, and rejects missing, stale, or ambiguous identity as
-  `missing_provenance`.
+  context-identity payload before SAT encoding for these three source classes,
+  matches their entries against immutable source/id, formula-id and formula-fingerprint
+  rows, and rejects missing, stale or ambiguous identity as `missing_provenance`.
+  The builtin exception is described in the conditional logical boundary above.
 - P5. `used_axioms` is derived only from accepted formula evidence whose source
   class is accepted imported axiom/theorem. Backend-reported used-axiom lists
   are never trusted.

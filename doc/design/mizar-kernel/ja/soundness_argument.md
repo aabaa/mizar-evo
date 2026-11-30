@@ -37,23 +37,52 @@
 - 監査済みの依存 `batsat = "=0.6.0"`(`bit-vec 0.5.1` を含む)。
   [sat_dependency_audit.md](../en/sat_dependency_audit.md) に従い固定・
   ラップされる;
-- カーネルが独立に再検査する binder 契約を持つ `mizar-core` のデータ形状
-  (カーネルは形状を消費し、妥当性の主張は消費しない);
+- `mizar-core` の term/binder 契約と、別の native API が呼ぶ Core 検査・CFG helper。
+  通常の式検査はソース再生を実行しない;
 - `mizar-session` の基盤型。
 
-それ以外はすべて受理に関して untrusted である: ATP バックエンドとそのログ、
-`mizar-atp` の変換、`mizar-vc` の生成・discharge evidence、resolver/checker の
-状態、キャッシュ、アーティファクト、そして `KernelEvidence` バイト列を組み
-立てた evidence producer。呼び出し側が与えたフィールドは、それ単体では決して
-受理材料にならない。(a) 再導出して比較する、(b) 呼び出し側の不変コンテキスト
-と照合する、(c) 無視または拒否する、のいずれかである。
+ATP のバックエンド・ログ、変換、VC 生成・discharge evidence、resolver/checker 状態、
+cache、artifact、producer バイト列は候補材料であり、独立した証明権限ではない。
+文脈に結び付く受理は再導出または不変 caller 入力との照合を行い、ソース保証は
+さらにその入力の受理根拠に依存する。builtin source class は一律の文脈保証に対する
+未検査の例外であり、後述の条件付き論理境界で扱う。
 
 一つだけ、構成上信頼される入力がある。それは第 14 相オーケストレータが
 生成しなければならない不変検査コンテキスト(`FormulaEvidenceContext`、期待
-対象 VC フィンガープリント、ポリシー、リミット)である。本方式全体の健全性
-は、オーケストレータがこのコンテキストを、evidence バイト列を運んだのと同じ
-チャネルからではなく、カーネル受理済みの依存アーティファクトと正準 VC
-同一性からのみ構成することに依存する。所見 F2 を参照。
+対象 VC フィンガープリント、ポリシー、リミット)である。ソース保証は、候補証拠の
+チャネルから独立した、真正で受理根拠を持つ箇所固有の仮定、受理済み依存 artifact、
+正準 VC 同一性に依存する。同一性だけではソース変換や前提許容性を証明しない。
+所見 F2 と後述の境界を参照。
+
+## 条件付き論理境界
+
+対応する `ProofObligation` について、P を与えられた前提式、I を Kernel が再生した 代入 instance、E を Kernel が構成した名前付き等号法則、G を正確な最終ゴールとする。 受理は `P ∧ I ∧ E ∧ ¬G` の Kernel エンコーディングが UNSAT であることを示す。 構文解析、正規化 atom/term の解釈、捕獲回避代入、等号法則、CNF 変換、信頼する SAT 検査の正しさを条件として、P と I を満たすすべてのモデルは G を満たす。 受理されたソース文脈 Γ について `Γ ⊨ G` を得るには、実際の箇所で Γ がすべての P と I およびその instance 化の権限を正当化することがさらに必要である。 これは条件付き健全性の議論であり、Rust 実装の機械検証ではない。式の木は `Atom/Not/And/Or` であり、一般の量化 FOL 計算体系ではない。
+
+同一性、論理的妥当性、ソース上の権限は別の主張である。fingerprint/provenance は 要求された sequent との対応を、UNSAT は論理的帰結を検査するが、前提の権限を 与えない。不当な false 前提からの妥当な含意はソースの保証にならない。 正当な局所矛盾仮定はその正確なスコープ内で保持する。`ConsistencyCheck` の受理は G を真として加えた UNSAT を示す診断証拠であり、G の証明ではない。
+
+### 既存の実行境界と前提受理
+
+| 経路 | 検査と残る信頼 |
+|---|---|
+| 通常の式証拠 | `check_kernel_evidence`、schema wrapper、batch は対象・極性・文脈・import を検査し、`encode_formula_evidence` と `check_sat_problem` を実行する。入力に Core はなく、ソース解決・型推論・CFG 構築は実行しない。 |
+| 証拠再構成 | 構文解析・上限、正規化 clause/term、代入再生、名前付き等号構成、CNF 変換は信頼対象。等号は manifest に結び付いた対応 schema instance のみであり、一般の等号推論器ではない。 |
+| 前提受理 | import の射影・状態および local/cited/generated の式同一性を不変 caller context と照合する。スコープ、前提の真理、宣言段階、必要証明の完了をこれだけで保証しない。 |
+| Builtin 指定 | `FormulaSource::PolicyBoundedBuiltin` は構造を解析するが import と文脈同一性の照合から除外する。名前は検査済み論理法則でも一般 theory hook でもなく、ソース保証にはその式の独立した受理根拠が必要。 |
+| native Algorithm 規則 | 別 API の sole-return、return/typing/single-valuedness/existential、unary caller/child、object inhabitation は Core を調べ、一部は CFG を再構築する。信頼する意味論検査と environment/request/currentness の前提は後述の native 議論に従い、通常の論理検査からは実行されない。 |
+| legacy | `check_kernel_certificate` と `check_kernel_batch` は通常の受理を拒否する。任意の監査再生も拒否のままで、信頼する final goal や状態昇格を生まない。 |
+| policy と合成 | import の外部 policy taint、診断、assumed を無条件の論理検証へ昇格しない。Proof 採用、定義全体の検査、Driver 公開、Artifact 同一性、Cache currentness は独立した追加条件である。 |
+
+既存 API でソース意味論を実行せず論理検査を呼べるため、この性質のための crate 分割や抽出は不要である。Kernel→Core→Checker/Resolver のコンパイル依存は通常検査 での意味論実行を意味しない。上記の到達する信頼部分、Session の同一性/hash、BatSat と依存、Rust toolchain/runtime は crate 全体の LOC と異なる。native は Core/CFG helper を追加する。モジュール総行数から閉じた到達コードの行数や小規模 core 達成を主張しない。 SAT 探索は現在も信頼対象であり、[証明書分離設計](../en/sat_certificate_separation.md) と 別の PERF-D07 移行は production の再探索を置き換えていない。調査した通常 checker に 一般 theory-plugin 受理経路はない。
+
+### ソース保証と回帰の限界
+
+汎用 builtin の前提受理欠落は `sat_backed_kernel_evidence_exempts_policy_bounded_builtin_from_context_identity` が示す。任意の atom を builtin 前提とゴールの両方に置くと caller context なしで受理される。これは `{P} ⊨ P` のみを示し、builtin の妥当性や `⊨ P` を示さない。この class の対応済みソース producer は確認されず、VC local encoder と ATP は既存回帰で拒否する。汎用 API の所見を本番ソース経路の突破と解釈しない。
+
+当該経路の拡張前に owner-local successor が builtin 受理契約を凍結し、式の権限と caller/対象 binding を定め、任意ゴール・false 前提注入を含む正負テストを導出する必要がある。本監査は registry、再構成、文脈 binding、一律拒否の policy を選ばない。既存 class 契約だけでは選択が確定しないため、現行動作と producer の拒否を保持し、名前を証明扱いせず汎用の欠落として記録する。
+
+確定済みの [B1 前提監査](https://github.com/aabaa/mizar-evo/blob/b43ef856f876e17470de5fcbbf9c9b9a64bdbf92/doc/design/mizar-vc/en/generator.md#premise-admission-boundary) と [B2 導入監査](https://github.com/aabaa/mizar-evo/commit/5e913532f202df18fac03c4223a0fd6bbce617f0) を消費する。 元のソース VC と実際に検査する強い theorem sequent が異なる場合、公開時にその関係を 正当化する。一般の局所仮説/import 閉包、前提依存の採用済み claim 連鎖、属性付き宣言 consumer、 宣言から cache への段階的無効化は、両監査で未対応または実ソース回帰が未成立である。 信頼する前提受理と独立したソース変換検証を分離する。完全な FOL obligation export は 設計上の義務であり、既存の検証器ではない。
+
+既存回帰の六分類は、`checker/tests.rs` の UNSAT/SAT・代入受理、同ファイルと `formula_evidence/tests.rs` の malformed/対象/文脈/極性/import 拒否、`formula_evidence`・ `sat_encoding`・`substitution_checker` の等号・捕獲制御、既存 Algorithm runner/Driver の native Core/request/refusal、B1/B2 の前提・導入 matrix、legacy 拒否と Proof の policy/reuse 状態制御である。汎用 fixture はソース前提の真理を保証しない。一般のソース上の矛盾仮定 受理を含む未成立の producer は、対応経路の開発時に owner 契約と回帰を必要とする。 対応済み経路での具体的突破が示されない限り実装を保持し、coverage credit や production の検証済み主張を与えない。
 
 ## 検査される不変条件
 
@@ -132,9 +161,10 @@
   well-shaped であるだけでなく、呼び出し側の不変コンテキスト同一性に対して
   検証可能でなければならない(architecture 15「Context Identity Covers
   Non-Imported Source Bindings」; 所見 F2)。訂正後 checker は SAT encoding 前に
-  task-28 context-identity payload を要求し、すべての非 import formula entry を
+  上記三つの source class に task-28 context-identity payload を要求し、それらの entry を
   不変な source/id、formula-id、formula-fingerprint row と照合し、欠落・stale・
   ambiguous な identity を `missing_provenance` として拒否する。
+  builtin の例外は前述の条件付き論理境界で扱う。
 - P5. `used_axioms` は、source class が accepted imported axiom/theorem で
   ある受理済み formula evidence のみから導出される。バックエンド報告の
   used-axiom リストは決して信頼されない。
