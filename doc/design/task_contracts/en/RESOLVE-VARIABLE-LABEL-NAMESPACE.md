@@ -1,7 +1,7 @@
 # Task RESOLVE-VARIABLE-LABEL-NAMESPACE: Separate variable and proposition-label namespaces
 
 Canonical language: English; [Japanese companion](../ja/RESOLVE-VARIABLE-LABEL-NAMESPACE.md).
-Status: planned. Owner decision 2026-11-29: same spelling for a variable and a proposition label is legal.
+Status: specified. Gate tier: full (normative specification clarification). Owner decision 2026-11-29: same spelling for a variable and a proposition label is legal.
 Owner: [resolver](../../mizar-resolve/en/00.crate_plan.md); coordinate lexer/parser/checker/test owners only where affected.
 Motivation: [mizar-evo-formal PR #34](https://github.com/aabaa/mizar-evo-formal/pull/34), E1.
 
@@ -18,4 +18,12 @@ The existing resolver label contract (R-017/R-018, [labels.md](../../mizar-resol
 - No proof, runtime or artifact acceptance claim follows from successful name resolution.
 
 ## Sequencing
-Use the existing sequential dispatch policy; preserve current active work and gates. Specification clarification first; implementation only where necessary.
+Specification clarification first; implementation only where necessary.
+
+## Authority and execution boundary
+Normative owners: [Chapter 4 §4.6](../../../spec/en/04.variables_and_constants.md#46-scoping-and-shadowing), [Chapter 15 §15.10](../../../spec/en/15.statements.md#1510-scoping-and-context-rules), and [Chapter 16 scope](../../../spec/en/16.theorems_and_proofs.md#1642-scope-and-visibility) and [citations](../../../spec/en/16.theorems_and_proofs.md#1651-simple-citation), with their Japanese companions. Resolver API and visibility invariants remain owned by [labels.md](../../mizar-resolve/en/labels.md#proof-block-scope).
+Consumers are the contextual frontend and checker; no new public API, grammar, diagnostic, proof acceptance, trace status, or coverage credit is authorized. Inspect dedicated lookup paths for source drift and missing assertions for test gaps. Source-local tests may exercise real parsing/lowering without corpus activation. Existing coverage ownership and deferrals remain unchanged unless inspection finds a boundary change.
+
+The bounded matrix has at most twelve input shapes: the exact minimal example above; an implication-goal proof-skeleton variant; an earlier module theorem label and an earlier lemma label sharing a variable spelling; duplicate same-scope variables; duplicate same-scope labels; nested visible-label duplication; forward and self citations; missing variable with only a proposition label; missing label with only a variable; and allowed inner-variable shadowing. Assert contextual token classification and downstream variable/citation identities for positives, and existing role-specific failure outcomes for negatives. Reuse existing controls where they already cover a shape; do not change their intent.
+
+Freeze the reviewed specification and contract before test/implementation changes. Exit requires independent specification, test-sufficiency, precision, removable-volume, and source/documentation consistency reviews; required formatting, Clippy, both lint suites, affected lexer/frontend/resolver/checker groups, documentation links/fragments, and relevant corpus checks. Resolver edit/clean and evidence-heavy matrices remain cadence obligations unless their behavior is affected. Full regression follows repository cadence. The orchestrator receives the selected specification/tool commit for the mizar-evo-formal #9/#16 E1 handoff; workers do not post owner-facing PR comments.
