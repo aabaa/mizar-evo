@@ -88,6 +88,13 @@ format-dispatch reader は同じ選択 path で v1 binary と canonical legacy J
 
 `canonical_binary_bytes` は深さ制限を超えた値を publication／retention 前に error とし、`parse_artifact_bytes` は strict JSON adapter を変えず物理形式を振り分ける。
 
+### Compact binary v2
+
+新規 encode は物理 v2 とし v1/legacy JSON reader を維持する。header は v1 の layout で version=2、flags=1（plain）または3（raw DEFLATE）、integrity domain は `mizar-artifact/binary-integrity/v2`。保存 payload の integrity を展開前に検証する。圧縮 payload は little-endian u64 plain 長と単一の完全な raw DEFLATE stream とし、展開長一致と入力全消費を要求する。公開 path の先頭 component が `proof-witnesses` の場合だけ level 6 の圧縮候補とし、長さ prefix 込みで小さくなる場合だけ採用する。manifest、interface、保持 blob、Cache header は plain。既存 cold file が独立 block であり sidecar や公開 index は増やさない。
+plain payload は little-endian u64 の展開 v1 payload byte 数、unsigned LEB128 text 数と text record、unsigned LEB128 node 数と postorder node record。LEB128 は最小表現、最大10 byte、u64 overflow 禁止。text tag 0 は LEB128 UTF-8 byte 長と正確な byte、tag 1 は小文字16進64文字へ復元する raw 32 byte。key と string value は file-local 表を共有する。text ID は深さ優先の初出順、node ID は postorder の初出順で、完全一致する text/node tuple を共有する。最終 node が root。
+node tag は0=null、1=false、2=true、3=zigzag i64 LEB128、4=text ID、5=array、6=object。collection は LEB128 count を持ち、array は順序付き child ID、object は復号 key が整列・一意となる key-text ID と child ID の組を持つ。ID は0始まりで child は parent より前に限る。共有は物理 tuple のみであり、元の全 occurrence と source/dependency/型 identity/証拠 field を復元する。意味正規化や file 間 ordinal 再利用は行わない。
+tree allocation 前に descriptor、UTF-8、参照、key、入力全消費と展開 byte/count/height の checked 計算を検証する。各 node の展開 v1 byte cost は元の tag/length/data cost と child の展開 cost の和、occurrence 数は1と child 数の和、leaf height は0。root cost と prefix の一致、深さ128以下、各物理表 entry 数と展開 occurrence 百万以下（descriptor allocation 前に count を確認）、plain/展開 v1 payload 各64 MiB以下を要求する。inflate は申告済上限付き plain 長を超えない。node ごとの復号 tree を保持せず検証後の root だけを具体化する。v2 size/count 制限を超える妥当入力は v1 encode に戻し、共通の深さ上限だけは error。file-local 表は Core semantic bank の永続化ではなく semantic hash、logical schema、独立検証を変更しない。
+
 ## 正準 UTF-8 JSON
 
 canonical JSON は論理射影、semantic hash 入力、および明示的 export 形式である。
