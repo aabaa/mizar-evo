@@ -85,3 +85,82 @@ R8-C requires R2, R8-D requires R2/R3, and R8-E–H require their
 applicable R2–R7 producers and required stage runner. No change to existing
 `.miz`, expectations, `spec_trace.toml`, acceptance status,
 proof policy or compiler behavior follows from this design.
+
+## Execution performance comparison plan
+
+Test coordinates comparison design; existing producers retain authority.
+This is a measurement plan, with no execution, proof or coverage credit.
+Use the R8 gates above and the [performance method](../../performance_optimization_roadmap.md#benchmark-and-exit-policy).
+Extend [A06's collector](../../../../tests/perf_scaling.py) and existing Criterion targets when eligible;
+reuse [A01 provenance/resource conventions](../../../../tests/perf_baseline.py), with E04 only for later scale.
+The current A06 theorem-publication route is not an MVM baseline.
+
+### Matched suite and eligibility
+
+Freeze a workload record before collecting timings: algorithm/pseudocode, operation count,
+input generator/seed and geometric sizes, result encoding and independent oracle,
+integer precision/overflow/division rules, representation and complexity, tool versions,
+source revisions, build modes/flags and effective execution/replay limits.
+Match these across systems; label unavoidable representation/library/GC differences.
+Keep a separately labelled idiomatic implementation if it changes the algorithm or layout;
+do not merge it into the matched ratio. Produce/force the entire result inside execution
+timing; check it independently outside. Prevent dead-result elimination and report input/output conversion separately.
+
+Start with the first two small families; expand only after one authentic positive fixture
+and its refusal control pass setup. Other rows are conditional, not required implementations.
+
+| Review case / geometric input family | Independent result oracle and eligibility |
+|---|---|
+| Exact integers: Euclidean GCD and repeated exact arithmetic; vary operand bit lengths and iterations. | Reference arbitrary-precision calculation plus algebraic identities and boundary/zero cases. Machine integers qualify only within a proved common range; no wrapping substitute. |
+| Finite sequences/sets/maps: grow element count and duplicate/key distributions; same explicit traversal/update algorithm and layout where possible. | Small exhaustive model; full ordered sequence or canonical set/map entries, including empty and repeated updates. Disclose enumeration/ordering and hashing differences; require supported finite operations. |
+| Graph/closure: grow vertices and edge density with the same adjacency representation and closure algorithm. | Exhaustive reachability on small graphs and independent larger reference; canonical edge relation, including cycles/disconnected vertices. Require actual control-flow/collection support. |
+| AST/FOL transformations: grow tree size/depth/sharing, using one explicitly specified traversal/substitution. | Independent structural reference and binding/capture checks; exact canonical structure, not pretty-printed equality. Require genuine typed operations and matching identity/binder semantics. |
+| Tracer/evidence checker: authentic helper, then connected slice, then whole application; grow trace/evidence size. | Independent expected trace or existing checker decision, with malformed/stale evidence refused. Preserve the same premises, evidence and trust mode; only measure genuine supported implementations, never a mock helper. |
+| Reporting controls: repeat a fixed supported case with fresh/warm state, plus invalid input, exhausted limit and unavailable route. | Same checked result across repetitions; failures retain outcome/phase and attempted cost, never a successful timing or proof of non-return. Missing counters are unavailable, not zero. |
+
+### Stages, intervals and reports
+
+Comparison labels are separate experiment configurations: basic MVM versus Rocq/Coq
+`vm_compute`; optimized MVM versus Lean interpreted execution; native versus Lean native.
+Record the exact command/runtime meant by “interpreted” for the pinned Lean version.
+Report Rocq `native_compute` and extraction separately, with their compile/link costs;
+Rust is a selected compute-kernel reference with matched exact arithmetic, not a general guarantee.
+Long-term aspirations are Lean native competitiveness and Rust-class selected kernels;
+native initially aims at <=2x Lean native elapsed, then parity or better on agreed workloads.
+These are research targets, never forecasts, release gates or permission to choose a backend.
+
+Record frontend/verification; compile/extraction/link; artifact validation/load; cold and warm
+execution; proof-time admission and replay; and complete end-to-end intervals separately.
+Tag overlapping intervals instead of summing them. Runtime-only comparisons may exclude proof
+work only when clearly labelled; end-to-end reports include each system's actual required work.
+Use fresh processes for process-first samples, fresh application/storage state for cold-state
+samples, and explicit warmup for warm execution. OS-cache coldness requires its own controlled
+experiment; fresh state alone does not establish it. State which setup, allocation and I/O each
+interval includes. Record effective steps/timeout/nest and external watchdogs; MVM zero defaults
+remain unlimited. Equal step counts across different VMs do not imply equal work.
+
+Predeclare repetitions, warmups and size range; start with ten fresh-process samples per size
+and existing Criterion sampling for components. Keep all samples, failures and outliers;
+report median, spread/quantiles, throughput with units, CPU/wall time and matched elapsed ratios.
+Record host/CPU/OS, compiler/runtime versions, affinity/concurrency, load, memory and cache state,
+commands, source/dirty identity, seeds, raw outputs and resource logs outside `doc/`.
+Distinguish process peak RSS from sampled concurrent PSS; report allocations/bytes only with
+identified counters and their scope. Unobservable internal calls, allocations and phases remain gaps.
+Rank bottlenecks by measured exclusive phase cost, scaling and memory only after genuine samples;
+report uncertainty and correctness/coverage alongside speed. No automatic tuning or speed gate.
+
+### Existing-owner handoff and unresolved choices
+
+| Existing owner / bounded later freeze | Required input and deliverable |
+|---|---|
+| Artifact with Build/Driver: [runtime export](../../mizar-artifact/en/mvm_runtime_export.md#consequences-and-next-freeze-prerequisites) | Accepted R2 body correspondence and approved R3 format/loader; validated executable identity, dependency closure and load interval. No source fallback. |
+| VC: [executor](../../mizar-vc/en/mvm_executor.md#readiness-and-test-design) | Genuine R1–R3 inputs and frozen R5 accounting; first authenticated call/result and failure/budget controls before broader workloads. Optimization stays with that owner. |
+| Proof with Artifact/Cache: [computation import](../../mizar-proof/en/mvm_computation_import.md#trust-controls-and-next-implementation-freeze) | R6 closure admission and R7 conversion/replay; preserve computed versus kernel_verified, strict policy and reuse identities; measure separately. |
+| Doc with IR/Driver: [extraction selection](../../mizar-doc/en/extract_select.md#authority-and-fixed-boundaries) | Separate Doc18/21 and native-strategy design decisions, approved extraction route/configuration for terminating algorithms; matched native build/result measurements only after real producers exist. No target or numeric mapping is selected here. |
+| Test: R8 and A06 measurement extension | Resolve R8-Q1/Q2/Q3 as applicable; freeze one supported workload/runner, oracle/refusal pair and collector delta before scaling. |
+
+Before each later measurement freeze, Test and the relevant owner must settle the exact
+workload/layout, independent oracle, tool versions/commands (including Lean execution mode),
+observable counters and cache controls. Tracer owners must supply authentic helper/evidence
+boundaries before that row opens. These are local prerequisites, not a new dispatch queue.
+VC53-E1, P6/P13, P10, PERF-A01 and all existing execution/admission gates retain their ordering.
