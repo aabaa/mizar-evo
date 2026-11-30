@@ -26,7 +26,15 @@ processes, integrate a real backend, parse backend proof languages, extract
 formula/substitution candidates from a real backend, call the kernel, publish
 artifact witnesses, run a portfolio, or implement proof policy.
 
-Task-14 source implements the generic process runner and mock backend fixtures. The guarded Vampire FOF route uses that runner and the existing kernel-checked instance finder, under the separate [extraction owner](evidence.md). Other backend routes and downstream acceptance remain deferred.
+Task-14 source implements the generic process runner and mock backend fixtures. The guarded Vampire FOF route uses that runner and the existing kernel-checked instance finder, under the separate [extraction owner](evidence.md). The CVC5 value route below produces unvalidated models. Other backend routes and downstream acceptance remain deferred.
+
+## CVC5 Model Values
+
+The explicit `backend::smt_model` producer uses CVC5 1.1.2 and the unchanged uninterpreted emitter. Its caller supplies an absolute executable path, exact target binding and resource limits. The generic runner handles process isolation, bounded capture and timeouts. Probe the pinned version; after a genuine SAT check, rerun the same input with model production and nullary `get-value` queries. Each solve is bounded by the supplied limits; a call may perform two solves and version probes. UNSAT and unknown never request values or become proof evidence.
+
+Return the immutable queried `AtpProblem` with values keyed by its ATP symbols, so the existing symbol map, declarations and provenance own source projection. Values are exact Bool or abstract `mizar_universe` elements; bindings without an extracted interpretation are explicitly absent values. No solver-owned spelling is a source identity. Decode only the requested symbols and exact supported value shapes; incomplete captures, malformed/duplicate/missing/foreign values and wrong versions fail closed.
+
+The sole validation level is `Unvalidated`: partial interpretations, abstract elements, quantified inputs and pruned premises never imply a concrete counterexample. The queried problem identity identifies only the retained premises. Full original-source validation, native sorts/widths and positive-arity interpretations remain deferred under the [projection boundary](smtlib_encoder.md#evidence-and-model-projection-interfaces). This API does not call Kernel or Proof or change backend proof status; ATP 32 owns eventual consumption and E0310.
 
 ## Inputs And Output
 

@@ -23,7 +23,15 @@ Rust source、process spawn、real backend integration、backend proof language 
 からの formula/substitution candidate extraction、kernel 呼び出し、artifact witness publication、
 portfolio、proof policy は追加しない。
 
-task-14 source は generic process runner と mock backend fixture を実装する。guarded Vampire FOF route は、別の [extraction owner](evidence.md) に従い、その runner と既存の kernel-checked instance finder を使う。他 backend route と下流 acceptance は deferred のままである。
+task-14 source は generic process runner と mock backend fixture を実装する。guarded Vampire FOF route は、別の [extraction owner](evidence.md) に従い、その runner と既存の kernel-checked instance finder を使う。下記の CVC5 value route は未検証モデルを生成する。他 backend route と下流 acceptance は deferred のままである。
+
+## CVC5 モデル値
+
+明示的な `backend::smt_model` producer は CVC5 1.1.2 と変更しない UF emitter を使う。呼び出し側は実行ファイルの絶対パス、正確な target binding、resource limits を渡す。既存 runner が process isolation、出力上限、timeout を担当する。固定版を probe し、実際の SAT 確認後に同じ入力をモデル生成と引数なし `get-value` query 付きで再実行する。各 solve に指定上限を適用し、一呼び出しで最大二回の solve と version probe を行う。UNSAT と unknown は値を要求せず、proof evidence にならない。
+
+返却値は query 対象の不変 `AtpProblem` と ATP symbol をキーにした値であり、既存の symbol map、declaration、provenance が source projection を所有する。値は正確な Bool または抽象的な `mizar_universe` 要素とし、取得できない interpretation は値なしと明示する。solver の文字列を source identity にしない。要求 symbol と対応する厳密な値形状だけを decode し、不完全 capture、不正・重複・欠落・外来値や異なる版は拒否する。
+
+validation level は `Unvalidated` のみとする。部分 interpretation、抽象要素、量化入力、前提を削減した入力から具体的反例を認定しない。problem identity は保持した前提だけを識別する。元の source 全体の検証、native sort/width、引数付き interpretation は [projection boundary](smtlib_encoder.md#evidence-and-model-projection-interfaces) の将来範囲とする。この API は Kernel/Proof を呼ばず backend proof status を変更しない。消費機能と E0310 は ATP 32 が所有する。
 
 ## 入力と出力
 
