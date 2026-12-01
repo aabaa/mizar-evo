@@ -9,7 +9,211 @@ type NativeFrontendCachePayload = (
     Vec<serde_json::Value>,
 );
 
+/// Immutable point-current inputs for the closed native theorem module profile.
+/// Retaining this observation does not retain currentness or authorize cache reuse.
+#[derive(Debug)]
+pub struct CurrentModuleInputs {
+    snapshot: mizar_session::BuildSnapshot,
+    source_index: usize,
+    policy: Hash,
+    profile: crate::request::BuildProfile,
+    targets: crate::request::BuildTargets,
+    footprint: mizar_proof::status::AcceptedModuleFootprint,
+}
+
+impl CurrentModuleInputs {
+    pub fn footprint(&self) -> &mizar_proof::status::AcceptedModuleFootprint {
+        &self.footprint
+    }
+
+    /// Reports conservative input changes independently of live session authority.
+    pub fn invalidation_reasons(&self, previous: &Self) -> Vec<&'static str> {
+        let source = &self.snapshot.source_versions[self.source_index];
+        let old_source = &previous.snapshot.source_versions[previous.source_index];
+        let changed = [
+            (
+                "source",
+                source.package_id != old_source.package_id
+                    || source.module_path != old_source.module_path
+                    || source.normalized_path != old_source.normalized_path
+                    || source.source_hash != old_source.source_hash,
+            ),
+            ("edition", source.edition != old_source.edition),
+            ("snapshot", self.snapshot.id != previous.snapshot.id),
+            (
+                "configuration",
+                self.snapshot.verifier_config_hash != previous.snapshot.verifier_config_hash,
+            ),
+            (
+                "lockfile",
+                self.snapshot.lockfile_hash != previous.snapshot.lockfile_hash,
+            ),
+            (
+                "toolchain",
+                self.snapshot.toolchain != previous.snapshot.toolchain,
+            ),
+            ("policy", self.policy != previous.policy),
+            (
+                "build",
+                self.profile != previous.profile || self.targets != previous.targets,
+            ),
+            (
+                "contracts",
+                self.footprint.contract_dependencies()
+                    != previous.footprint.contract_dependencies(),
+            ),
+            (
+                "implementation",
+                self.footprint.implementation_hash() != previous.footprint.implementation_hash(),
+            ),
+        ];
+        changed
+            .into_iter()
+            .filter_map(|(reason, changed)| changed.then_some(reason))
+            .collect()
+    }
+}
+
 impl<'a> crate::registry::SourceLoadInputs<'a> {
+    /// Reconstructs genuine semantic inputs from a current protected native Disk capture.
+    /// Both currentness checks apply even when a lower stage refuses the source.
+    pub fn current_native_module_inputs<A: mizar_session::SessionIdAllocator>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+    ) -> Result<CurrentModuleInputs, String> {
+        use crate::request::{BuildSessionOutcome, BuildSessionState};
+        let validate = || {
+            let request = session.request();
+            if !self
+                .captured
+                .is_some_and(|captured| std::ptr::eq(captured, session.captured()))
+                || session.captured().snapshot() != self.snapshot
+                || !session.captured().source_load_failures().is_empty()
+                || matches!(
+                    session.state(),
+                    BuildSessionState::Cancelling
+                        | BuildSessionState::Finished(
+                            BuildSessionOutcome::Cancelled | BuildSessionOutcome::Superseded
+                        )
+                )
+                || snapshots.get(self.snapshot.id).as_ref() != Some(self.snapshot)
+                || !snapshots.is_current_for_request(self.snapshot.id, request.id)
+                || !lanes.is_session_current(session)
+                || self.snapshot.workspace_root != request.workspace_root
+                || self.snapshot.source_versions != request.source_inputs.versions
+                || self.snapshot.dependency_artifacts != request.dependency_inputs.artifacts
+                || self.snapshot.lockfile_hash != request.dependency_inputs.lockfile_hash
+                || self.snapshot.toolchain != request.dependency_inputs.toolchain
+                || self.snapshot.verifier_config_hash != request.verifier_config.hash
+            {
+                return Err(
+                    "current module inputs require the current native session capture".to_owned(),
+                );
+            }
+            Ok(())
+        };
+        validate()?;
+        let result = (|| {
+            self.validate_native_config_content()?;
+            self.validate_native_lock_content()?;
+            if !self.snapshot.dependency_artifacts.is_empty()
+                || !self.module_index.dependency_summaries.is_empty()
+                || self.module_index.modules.iter().any(|entry| {
+                    !matches!(entry.location, ModuleIndexLocation::WorkspaceFile { .. })
+                })
+            {
+                return Err(
+                    "current module inputs require the closed dependency-free profile".to_owned(),
+                );
+            }
+            let (source_index, version) = unique(
+                self.snapshot
+                    .source_versions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, version)| version.source_id == source),
+            )
+            .ok_or_else(|| "current module inputs require one captured source".to_owned())?;
+            if version.origin != SourceOrigin::Disk {
+                return Err("current module inputs require native Disk source".to_owned());
+            }
+            let (unit, input) = self
+                .native_source(version)
+                .ok_or_else(|| "current module inputs capture binding failed".to_owned())?;
+            if !matches!(input.origin, SourceOriginInput::Disk { .. }) {
+                return Err("current module inputs require native Disk capture".to_owned());
+            }
+            let (loader, _, _) = unique(
+                session
+                    .captured()
+                    .native_sources()
+                    .ok_or_else(|| "current module inputs require native capture".to_owned())?
+                    .iter()
+                    .filter(|(_, loaded, _)| loaded.source_id == source),
+            )
+            .ok_or_else(|| "current module inputs capture loader mismatch".to_owned())?;
+            let frontend = Frontend::new(
+                FrontendSourceLoader::new(loader.clone()),
+                self.dependency_lexical_provider(&[]),
+                MizarParserSeam,
+            )
+            .run_loaded(unit)
+            .map_err(|error| error.to_string())?;
+            if !frontend.diagnostics.is_empty() || !frontend.preprocessed.import_stubs.is_empty() {
+                return Err(
+                    "current module inputs refuse frontend diagnostics and imports".to_owned(),
+                );
+            }
+            let ast = frontend
+                .ast
+                .as_ref()
+                .ok_or_else(|| "current module inputs require a parsed source".to_owned())?;
+            let module = mizar_resolve::resolved_ast::ModuleId::new(
+                version.package_id.clone(),
+                version.module_path.clone(),
+            );
+            let (arena, env) =
+                mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)?
+                    .ok_or_else(|| {
+                        "current module inputs require the supported theorem profile".to_owned()
+                    })?;
+            let (scope, labels, resolved) =
+                mizar_resolve::symbols::source_proof_inputs(&arena, &env)?;
+            let (_, _, typed, _) =
+                mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)?;
+            let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                &arena, &typed, &scope, &env, &labels, &resolved, None,
+            )?;
+            let footprint = mizar_proof::status::source_theorem_module_footprint(
+                &arena,
+                &check,
+                &env,
+                self.snapshot.id,
+                policy,
+            )?;
+            if !footprint.is_complete() {
+                return Err(format!(
+                    "current module inputs incomplete: {}",
+                    footprint.incomplete_reasons().join(", ")
+                ));
+            }
+            Ok(CurrentModuleInputs {
+                snapshot: self.snapshot.clone(),
+                source_index,
+                policy: policy.policy_fingerprint().hash(),
+                profile: session.request().profile.clone(),
+                targets: session.request().targets.clone(),
+                footprint,
+            })
+        })();
+        validate()?;
+        result
+    }
+
     /// Explicitly compares protected native capture with Build's package config content profile.
     pub fn validate_native_config_content(self) -> Result<(), String> {
         let captured = self

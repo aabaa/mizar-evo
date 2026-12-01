@@ -131,6 +131,7 @@ pub use checking::{
     native_theorem_registration_closure_storage_bytes, native_theorem_typed_ast_from_storage_bytes,
     native_theorem_typed_ast_storage_bytes,
 };
+pub use source::CurrentModuleInputs;
 #[cfg(test)]
 pub(crate) use source::imported_native_frontend_cache_tests::ImportedFixture;
 mod core;

@@ -60,6 +60,12 @@ Use real temporary source files and actual planner/index/snapshot outputs. Exerc
 Exercise real invalid UTF-8, deleted/unreadable files, symlink escape where supported, and allocator failure through the shared diagnostic sink. Preserve absent later-service blocking and existing registry tests.
 The real Frontend service below consumes frontend-owned preprocessing, lexing, parsing, recovery and aggregate storage. Cache compatibility, LSP conversion, artifact publication and later semantic/proof phases stay with their existing owners.
 
+
+## Current module input observation
+
+`SourceLoadInputs::current_native_module_inputs(session, snapshots, lanes, source, policy)` validates the exact protected session capture, registered request snapshot and supplied current Driver lane before and after reconstruction, including lower errors. It reuses native Disk plan/index/root binding and actual configuration/lock content checks, then reconstructs Frontend/Resolver/Checker from retained bytes and invokes Proof's closed theorem-reflexivity module footprint. Dependencies, imports, recovery, unsupported declarations and unaccepted modules refuse.
+`CurrentModuleInputs` is an immutable point-current observation. Its `footprint()` borrows the semantic result; `invalidation_reasons(previous)` separates selected source/edition, whole snapshot, configuration, lockfile, toolchain, explicit policy, build profile/targets, semantic contracts and local implementation changes. Existing snapshot identity ignores allocator ids and origin versions; another captured source or absolute workspace root may conservatively invalidate the snapshot. Configuration content and explicit Proof policy remain separate inputs. Retention grants no live editor/currentness, cache Hit, Kernel skip or publication authority; broader profiles and reuse integration remain deferred.
+
 ## Dependency lexical provider
 
 The provider consumes `mizar-resolve`; `mizar-artifact` is a production dependency for the canonical identity and lexical payload APIs used by supplied source leaves. The exact dependency-boundary lint admits these owner seams only; artifact publication authority stays outside the driver.

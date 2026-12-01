@@ -1308,3 +1308,595 @@ fn current_native_diagnostic_submission_preserves_captured_precondition_errors()
         DriverSubmitError::InvalidCapturedSession { .. }
     ));
 }
+
+#[test]
+fn current_native_module_inputs_complete_retained_theorems() {
+    let single = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for (text, count) in [
+        (single.to_owned(), 1),
+        (
+            format!("{single} {}", single.replace("theorem T:", "theorem U:")),
+            2,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (_, submission, _, _, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, usize::MAX);
+        let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+        let source = inputs.snapshot.source_versions[0].source_id;
+        let mut lanes = mizar_driver::request::DriverLanes::default();
+        assert!(lanes.mark_current(&submission.session));
+        fs::remove_file(fixture.root.join("alpha/src/main.miz")).unwrap();
+        let policy = mizar_proof::policy::VerifierPolicy::release();
+        let observation = inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
+            .unwrap();
+        let footprint = observation.footprint();
+        assert!(footprint.is_complete());
+        assert!(footprint.incomplete_reasons().is_empty());
+        assert_eq!(footprint.contract_dependencies().unwrap().len(), count);
+        assert_eq!(footprint.definition_dependencies(), Some([].as_slice()));
+        assert_eq!(footprint.execution_dependencies(), Some([].as_slice()));
+        assert!(footprint.implementation_hash().is_some());
+        let repeated = inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
+            .unwrap();
+        assert!(repeated.invalidation_reasons(&observation).is_empty());
+    }
+}
+
+fn current_module_submission(
+    fixture: &Fixture,
+    ids: &InMemorySessionIdAllocator,
+    snapshots: &SnapshotRegistry<InMemorySessionIdAllocator>,
+    configure: impl FnOnce(
+        &mut BuildRequestDraft,
+        &mut DriverSubmitInput<StaticSourceLayout>,
+        &mut Vec<SourceInput>,
+    ),
+) -> mizar_driver::driver::BuildSubmission {
+    use mizar_build::planner::{lockfile_content_hash, workspace_config_content_hash};
+    let (mut draft, mut input) = fixture.submit_request(vec![], vec![]);
+    let mut descriptors = vec![SourceInput {
+        package_id: fixture.version.package_id.clone(),
+        module_path: fixture.version.module_path.clone(),
+        normalized_path: fixture.version.normalized_path.clone(),
+        edition: fixture.version.edition.clone(),
+        origin: SourceOriginInput::Disk {
+            path: "src/main.miz".into(),
+        },
+    }];
+    configure(&mut draft, &mut input, &mut descriptors);
+    let plan = produce_build_plan(
+        input.plan_request.clone(),
+        input.workspace_packages.clone(),
+        input.lockfile.clone(),
+    )
+    .unwrap();
+    draft.source_inputs.versions.clear();
+    draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
+    draft.dependency_inputs.toolchain = plan.toolchain.clone();
+    draft.verifier_config = VerifierConfigInput::new(workspace_config_content_hash(
+        &plan.verifier_config,
+        &plan.build_config,
+    ));
+    let session = draft
+        .capture_sources(
+            ids,
+            snapshots,
+            descriptors
+                .into_iter()
+                .map(|descriptor| {
+                    (
+                        DiskSourceLoader::new(fixture.root.join("alpha")),
+                        descriptor,
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+    CompilerDriver::new(source_registry())
+        .submit_captured(session, ids, snapshots, input, Default::default())
+        .unwrap()
+}
+
+fn current_module_observation(
+    submission: &mizar_driver::driver::BuildSubmission,
+    ids: &InMemorySessionIdAllocator,
+    snapshots: &SnapshotRegistry<InMemorySessionIdAllocator>,
+    policy: &mizar_proof::policy::VerifierPolicy,
+) -> Result<mizar_driver::CurrentModuleInputs, String> {
+    let (inputs, _) = native_disk_lookup_context(submission, ids);
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&submission.session));
+    inputs.current_native_module_inputs(
+        &submission.session,
+        snapshots,
+        &lanes,
+        inputs.snapshot.source_versions[0].source_id,
+        policy,
+    )
+}
+
+#[test]
+fn current_native_module_inputs_compare_independent_captures_and_whole_snapshot() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let mut previous = None;
+    for (offset, other) in [(0, ":: first\n"), (7, ":: first\n"), (11, ":: changed\n")] {
+        fs::write(fixture.root.join("alpha/src/other.miz"), other).unwrap();
+        let ids = InMemorySessionIdAllocator::new();
+        let source_ids = InMemorySessionIdAllocator::new();
+        for _ in 0..offset {
+            source_ids.next_source_id(snapshot_id(0x52)).unwrap();
+        }
+        let snapshots = SnapshotRegistry::with_allocator(source_ids);
+        let submission =
+            current_module_submission(&fixture, &ids, &snapshots, |_, input, sources| {
+                let mut other = sources[0].clone();
+                other.module_path = ModulePath::new("other");
+                other.normalized_path =
+                    normalize_path(&fixture.root.join("alpha"), Path::new("src/other.miz"))
+                        .unwrap();
+                other.origin = SourceOriginInput::Disk {
+                    path: "src/other.miz".into(),
+                };
+                sources.push(other);
+                input.source_layout = StaticSourceLayout::new(vec![WorkspaceSourcePackage {
+                    package_id: PackageId::new("alpha"),
+                    files: vec![
+                        WorkspaceSourceFile::new("src/main.miz", "main.miz"),
+                        WorkspaceSourceFile::new("src/other.miz", "other.miz"),
+                    ],
+                }]);
+            });
+        let observation =
+            current_module_observation(&submission, &ids, &snapshots, &policy).unwrap();
+        if let Some((previous_source, previous_observation)) = previous {
+            assert_ne!(
+                submission.session.captured().snapshot().source_versions[0].source_id,
+                previous_source
+            );
+            assert_eq!(
+                observation.invalidation_reasons(&previous_observation),
+                if offset == 7 {
+                    vec![]
+                } else {
+                    vec!["snapshot"]
+                }
+            );
+        }
+        previous = Some((
+            submission.session.captured().snapshot().source_versions[0].source_id,
+            observation,
+        ));
+    }
+}
+
+#[test]
+fn current_native_module_inputs_separate_source_contract_and_proof_edits() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let baseline = current_module_observation(
+        &current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {}),
+        &ids,
+        &snapshots,
+        &policy,
+    )
+    .unwrap();
+    for (changed, semantic) in [
+        (format!(":: comment\n{text}"), vec![]),
+        (
+            text.replace(
+                "proof let X be set; thus X = X",
+                "proof let Y be set; thus Y = Y",
+            ),
+            vec!["implementation"],
+        ),
+        (
+            text.replace("theorem T:", "theorem Renamed:"),
+            vec!["contracts", "implementation"],
+        ),
+        (
+            format!("private {text}"),
+            vec!["contracts", "implementation"],
+        ),
+        (
+            text.replace("for X being set holds X = X", "for Y being set holds Y = Y")
+                .replace(
+                    "proof let X be set; thus X = X",
+                    "proof let Y be set; thus Y = Y",
+                ),
+            vec!["implementation"],
+        ),
+    ] {
+        fixture.write(changed.as_bytes());
+        let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        let observation =
+            current_module_observation(&submission, &ids, &snapshots, &policy).unwrap();
+        let mut expected = vec!["source", "snapshot"];
+        expected.extend(semantic);
+        assert_eq!(
+            observation.invalidation_reasons(&baseline),
+            expected,
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn current_native_module_inputs_track_configuration_policy_and_build_inputs() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let baseline = current_module_observation(&original, &ids, &snapshots, &policy).unwrap();
+    for (case, expected) in [
+        ("verifier", vec!["snapshot", "configuration"]),
+        ("build config", vec!["snapshot", "configuration"]),
+        ("lockfile", vec!["snapshot", "lockfile"]),
+        ("toolchain", vec!["snapshot", "toolchain"]),
+        ("profile", vec!["build"]),
+        ("targets", vec!["build"]),
+    ] {
+        let snapshots = SnapshotRegistry::new();
+        let submission =
+            current_module_submission(&fixture, &ids, &snapshots, |draft, input, _| match case {
+                "verifier" => input.workspace_packages[0].manifest.verifier.atp_timeout += 1,
+                "build config" => input.workspace_packages[0].manifest.build.incremental = false,
+                "lockfile" => {
+                    input.workspace_packages[0].manifest.version.patch += 1;
+                    input.lockfile.packages[0].version.patch += 1;
+                }
+                "toolchain" => input.plan_request.toolchain = ToolchainInfo::new("other-toolchain"),
+                "profile" => draft.profile = BuildProfile::new("release"),
+                "targets" => draft.targets.modules.push(ModulePath::new("main")),
+                _ => unreachable!(),
+            });
+        let observation =
+            current_module_observation(&submission, &ids, &snapshots, &policy).unwrap();
+        assert_eq!(
+            observation.invalidation_reasons(&baseline),
+            expected,
+            "{case}"
+        );
+    }
+    let development = current_module_observation(
+        &original,
+        &ids,
+        &snapshots,
+        &mizar_proof::policy::VerifierPolicy::development(),
+    )
+    .unwrap();
+    assert_eq!(
+        development.invalidation_reasons(&baseline),
+        ["policy", "implementation"]
+    );
+
+    let (inputs, _) = native_disk_lookup_context(&original, &ids);
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&original.session));
+    for case in ["configuration", "lockfile", "toolchain"] {
+        let mut plan = inputs.build_plan.clone();
+        match case {
+            "configuration" => plan.verifier_config.packages[0].config.atp_timeout += 1,
+            "lockfile" => plan.lockfile.packages[0].version.patch += 1,
+            "toolchain" => plan.toolchain = ToolchainInfo::new("mismatched-toolchain"),
+            _ => unreachable!(),
+        }
+        let error = SourceLoadInputs {
+            build_plan: &plan,
+            ..inputs
+        }
+        .current_native_module_inputs(
+            &original.session,
+            &snapshots,
+            &lanes,
+            inputs.snapshot.source_versions[0].source_id,
+            &policy,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains(if case == "lockfile" {
+                "lock content"
+            } else {
+                "config content"
+            }),
+            "{case}: {error}"
+        );
+    }
+    let unsupported_edition =
+        current_module_submission(&fixture, &ids, &snapshots, |_, _, sources| {
+            sources[0].edition = Edition::new("2024")
+        });
+    assert!(
+        current_module_observation(&unsupported_edition, &ids, &snapshots, &policy)
+            .unwrap_err()
+            .contains("capture binding")
+    );
+}
+
+#[test]
+fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let foreign_capture_registry = SnapshotRegistry::new();
+    let foreign =
+        current_module_submission(&fixture, &ids, &foreign_capture_registry, |draft, _, _| {
+            draft.generation = BuildRequestGeneration::new(1)
+        });
+    let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+    let source = inputs.snapshot.source_versions[0].source_id;
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&submission.session));
+    let foreign_registry = SnapshotRegistry::new();
+    let empty_lanes = mizar_driver::request::DriverLanes::default();
+    let mut wrong_source = ids.next_source_id(inputs.snapshot.id).unwrap();
+    if wrong_source == source {
+        wrong_source = ids.next_source_id(inputs.snapshot.id).unwrap();
+    }
+    for (case, selected, session, registry, selected_lanes, selected_source) in [
+        (
+            "missing capture",
+            SourceLoadInputs {
+                captured: None,
+                ..inputs
+            },
+            &submission.session,
+            &snapshots,
+            &lanes,
+            source,
+        ),
+        (
+            "foreign capture",
+            SourceLoadInputs {
+                captured: Some(foreign.session.captured()),
+                ..inputs
+            },
+            &submission.session,
+            &snapshots,
+            &lanes,
+            source,
+        ),
+        (
+            "foreign session",
+            inputs,
+            &foreign.session,
+            &snapshots,
+            &lanes,
+            source,
+        ),
+        (
+            "foreign registry",
+            inputs,
+            &submission.session,
+            &foreign_registry,
+            &lanes,
+            source,
+        ),
+        (
+            "missing lane",
+            inputs,
+            &submission.session,
+            &snapshots,
+            &empty_lanes,
+            source,
+        ),
+        (
+            "wrong source",
+            inputs,
+            &submission.session,
+            &snapshots,
+            &lanes,
+            wrong_source,
+        ),
+    ] {
+        let error = selected
+            .current_native_module_inputs(
+                session,
+                registry,
+                selected_lanes,
+                selected_source,
+                &policy,
+            )
+            .unwrap_err();
+        assert!(
+            error.contains(if case == "wrong source" {
+                "one captured source"
+            } else {
+                "current native session capture"
+            }),
+            "{case}: {error}"
+        );
+    }
+    assert!(lanes.mark_current(&foreign.session));
+    assert!(
+        inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
+            .unwrap_err()
+            .contains("current native session capture")
+    );
+
+    for state in [
+        "cancelling",
+        "cancelled",
+        "superseded",
+        "missing native capture",
+    ] {
+        let snapshots = SnapshotRegistry::new();
+        let (mut draft, _) = fixture.submit_request(vec![], vec![]);
+        draft.source_inputs.versions.clear();
+        let mut session = if state == "missing native capture" {
+            draft.source_inputs.versions =
+                submission.session.request().source_inputs.versions.clone();
+            draft
+                .allocate(&ids)
+                .unwrap()
+                .capture_snapshot(&snapshots)
+                .unwrap()
+        } else {
+            draft
+                .capture_sources(
+                    &ids,
+                    &snapshots,
+                    submission
+                        .session
+                        .captured()
+                        .native_sources()
+                        .unwrap()
+                        .iter()
+                        .map(|(loader, _, descriptor)| (loader.clone(), descriptor.clone()))
+                        .collect(),
+                )
+                .unwrap()
+        };
+        match state {
+            "cancelling" => assert!(session.cancel()),
+            "cancelled" => assert!(session.finish(BuildSessionOutcome::Cancelled)),
+            "superseded" => assert!(session.finish(BuildSessionOutcome::Superseded)),
+            _ => {}
+        }
+        let mut lanes = mizar_driver::request::DriverLanes::default();
+        assert!(lanes.mark_current(&session));
+        let selected = SourceLoadInputs {
+            snapshot: session.captured().snapshot(),
+            captured: Some(session.captured()),
+            ..inputs
+        };
+        let error = selected
+            .current_native_module_inputs(
+                &session,
+                &snapshots,
+                &lanes,
+                selected.snapshot.source_versions[0].source_id,
+                &policy,
+            )
+            .unwrap_err();
+        assert!(
+            error.contains(if state == "missing native capture" {
+                "native config content context mismatch"
+            } else {
+                "current native session capture"
+            }),
+            "{state}: {error}"
+        );
+    }
+
+    fixture.write(format!(":: replacement\n{text}").as_bytes());
+    let request = submission.session.request();
+    snapshots
+        .load_snapshot(
+            request.id,
+            (
+                request.workspace_root.clone(),
+                request.dependency_inputs.artifacts.clone(),
+                request.dependency_inputs.lockfile_hash,
+                request.dependency_inputs.toolchain.clone(),
+                request.verifier_config.hash,
+            ),
+            submission
+                .session
+                .captured()
+                .native_sources()
+                .unwrap()
+                .iter()
+                .map(|(loader, _, descriptor)| (loader.clone(), descriptor.clone()))
+                .collect(),
+        )
+        .unwrap();
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&submission.session));
+    assert!(
+        inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
+            .unwrap_err()
+            .contains("current native session capture")
+    );
+}
+
+#[test]
+fn current_native_module_inputs_refuse_unsupported_modules_dependencies_and_policy() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    for unsupported in [
+        format!("import other; {text}"),
+        format!(
+            "{text} definition let X be set; func Unused: unused X -> set equals X; coherence; end;"
+        ),
+        format!(
+            "{text} {}",
+            include_str!(
+                "../../../../tests/miz/pass/clusters/pass_advanced_semantics_reduce_registration_001.miz"
+            )
+        ),
+        format!(
+            "{text} {}",
+            include_str!(
+                "../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz"
+            )
+        ),
+        format!("{text} theorem Comp: 0 = 0 by computation(steps: 8);"),
+        format!("{text} theorem Broken:"),
+        text.replace("thus X = X;", "thus X = X"),
+        text.replace("holds X = X", "holds X = Y"),
+    ] {
+        fixture.write(unsupported.as_bytes());
+        let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        let error = current_module_observation(&submission, &ids, &snapshots, &policy).unwrap_err();
+        assert!(
+            !error.contains("current native session capture"),
+            "{unsupported}: {error}"
+        );
+    }
+    fixture.write(text.as_bytes());
+    let dependency = current_module_submission(&fixture, &ids, &snapshots, |draft, _, _| {
+        draft
+            .dependency_inputs
+            .artifacts
+            .push(DependencyArtifactRef::new("unused-dependency", hash(0xd1)))
+    });
+    assert!(
+        current_module_observation(&dependency, &ids, &snapshots, &policy)
+            .unwrap_err()
+            .contains("closed dependency-free profile")
+    );
+    let open_buffer = current_module_submission(&fixture, &ids, &snapshots, |_, _, sources| {
+        sources[0].origin = SourceOriginInput::OpenBuffer {
+            uri: format!(
+                "file://{}",
+                fixture.root.join("alpha/src/main.miz").display()
+            ),
+            expected_version: 7,
+            actual_version: 7,
+            text: text.into(),
+        }
+    });
+    assert!(
+        current_module_observation(&open_buffer, &ids, &snapshots, &policy)
+            .unwrap_err()
+            .contains("native Disk source")
+    );
+    let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let denied =
+        policy.with_kernel_evidence_formats([] as [mizar_proof::policy::KernelEvidenceFormat; 0]);
+    assert!(
+        current_module_observation(&submission, &ids, &snapshots, &denied)
+            .unwrap_err()
+            .contains("incomplete")
+    );
+}

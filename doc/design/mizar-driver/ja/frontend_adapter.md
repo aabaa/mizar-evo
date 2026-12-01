@@ -59,6 +59,12 @@ publication 成功時だけ実 sealed output を持つ Complete を返す。[sch
 実 invalid UTF-8、削除・読取不可 file、対応環境での symlink escape、allocator failure を shared sink 経由で検証する。後続 service 不足の blocking と既存 registry test を維持する。
 下記の実Frontendサービスがfrontend所有のpreprocess/lex/parse/recoveryと集約storageを利用する。cache compatibility、LSP、artifact と後続 semantic/proof phase は既存 owner に残す。
 
+
+## Current module input observation
+
+`SourceLoadInputs::current_native_module_inputs(session, snapshots, lanes, source, policy)` は、保護された session capture、登録済み request snapshot、指定された Driver lane の currentness を再構築前後に検査し、下位処理のエラー時も再検査する。既存の native Disk plan/index/root binding と実 configuration/lock 内容の照合を再利用し、保持済み bytes から Frontend/Resolver/Checker を再構築して Proof の閉じた theorem-reflexivity module footprint を生成する。dependency、import、recovery、未対応宣言、未受理 module は拒否する。
+`CurrentModuleInputs` は呼出時点の不変な観測結果である。`footprint()` は意味的結果を参照し、`invalidation_reasons(previous)` は選択 source/edition、snapshot 全体、configuration、lockfile、toolchain、明示 policy、build profile/targets、意味的 contract、local implementation の変化を区別する。既存 snapshot identity は allocator id と origin version を除外するが、別の捕捉済み source や絶対 workspace root の変化は保守的に snapshot を失効させ得る。configuration 内容と明示 Proof policy は別入力のままとする。結果の保持は live editor/currentness、cache Hit、Kernel skip、publication 権限を与えず、広い profile と reuse 統合は延期する。
+
 ## Dependency lexical provider
 
 provider は `mizar-resolve` を利用し、供給された source leaf の canonical identity と lexical payload API 用に `mizar-artifact` を本体依存とする。依存境界 lint はこれらの所有者接続だけを許可し、artifact publication 権限は driver の外に維持する。
