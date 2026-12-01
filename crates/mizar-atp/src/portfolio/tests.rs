@@ -1270,3 +1270,342 @@ fn execute_portfolio_preserves_shared_and_distinct_inflight_cancellation() {
         std::fs::remove_file(marker).expect("remove readiness marker");
     }
 }
+
+mod guarded_vampire_composition {
+    use super::*;
+    use crate::backend::{BackendTermination, BackendVersionProbe, run_vampire_backend};
+    use mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff;
+
+    fn input(ids: &[&str]) -> (PortfolioInput, VcKernelEvidenceHandoff) {
+        let (problem, handoff) = crate::translator::backend_extraction_fixture();
+        let executable = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.tools/provers/vampire-4.9/vampire");
+        let command = BackendCommand::new(
+            &executable,
+            [
+                "--mode",
+                "vampire",
+                "--input_syntax",
+                "tptp",
+                "--proof",
+                "tptp",
+                "--output_axiom_names",
+                "on",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        )
+        .expect("pinned command");
+        let profile = BackendProfile::new(
+            BackendProfileId::new("portfolio-vampire").unwrap(),
+            BackendKind::new("vampire").unwrap(),
+            ConcreteFormat::Tptp,
+        )
+        .with_version_probe(
+            BackendVersionProbe::new(executable, vec!["--version".into()], Duration::from_secs(5))
+                .unwrap(),
+        );
+        let encoded = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp).unwrap();
+        let runs = ids
+            .iter()
+            .map(|id| {
+                BackendRunInput::new(
+                    BackendRunId::new(*id).unwrap(),
+                    encoded.clone(),
+                    profile
+                        .clone()
+                        .with_deterministic_priority(u32::from(id.as_bytes()[0])),
+                    command.clone(),
+                    BackendResourceLimits::new().with_wall_timeout(Duration::from_secs(20)),
+                    BackendIoMode::PrivateProblemFile,
+                    BackendCancellationToken::new(),
+                )
+            })
+            .collect();
+        (
+            PortfolioInput::new(PortfolioInputParts {
+                portfolio_id: PortfolioId::new("guarded-portfolio").unwrap(),
+                vc_hash: hash_with_seed(3),
+                atp_problem: problem,
+                backend_runs: runs,
+                obligation_budget: PortfolioBudget::unbounded(),
+                scheduler_budget: PortfolioBudget::unbounded(),
+                policy_constraints: PortfolioPolicyConstraints::new(),
+                cancellation: BackendCancellationToken::new(),
+            }),
+            handoff,
+        )
+    }
+
+    #[test]
+    fn genuine_portfolio_matches_manual_composition_and_kernel_accepts_bytes() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["a"]);
+        let problem = input.atp_problem.clone();
+        let plan = plan_portfolio(input.clone()).unwrap();
+        let results = plan
+            .scheduled_runs()
+            .iter()
+            .cloned()
+            .map(|run| run_vampire_backend(run, &problem, &handoff, Some([1, 2, 0, 2])))
+            .collect();
+        let manual = collect_portfolio_results(plan, results).unwrap();
+        let composed = execute_vampire_portfolio(input, &handoff, Some([1, 2, 0, 2])).unwrap();
+        assert_eq!(composed.plan_hash(), manual.plan_hash());
+        assert_eq!(composed.candidates(), manual.candidates());
+        assert_eq!(composed.stop_summary(), manual.stop_summary());
+        assert_eq!(composed.candidates().len(), 1);
+        assert_eq!(
+            composed.candidates()[0].evidence_format(),
+            PortfolioEvidenceFormat::FormulaSubstitutionBytes
+        );
+        let result = &composed.backend_results()[0];
+        assert_eq!(result.status(), BackendRunStatus::Proved);
+        assert_eq!(result.observed_result(), Some(BackendObservedResult::Unsat));
+        assert!(result.child_reaped());
+        let candidate = result.candidate_evidence().unwrap();
+        assert_eq!(
+            Some(candidate),
+            manual.backend_results()[0].candidate_evidence()
+        );
+        assert!(
+            matches!(candidate.payload(), BackendCandidatePayload::FormulaSubstitutionBytes(bytes) if !bytes.is_empty())
+        );
+        crate::translator::assert_kernel_accepts_instance_candidate(candidate, &handoff);
+    }
+
+    #[test]
+    fn shuffled_genuine_runs_keep_stable_order_and_collect_after_success() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut input, handoff) = input(&["b", "a"]);
+        let first = execute_vampire_portfolio(input.clone(), &handoff, Some([1, 2, 0, 2])).unwrap();
+        input.backend_runs.reverse();
+        let second = execute_vampire_portfolio(input, &handoff, Some([1, 2, 0, 2])).unwrap();
+        assert_eq!(first.plan_hash(), second.plan_hash());
+        assert_eq!(first.candidates(), second.candidates());
+        assert_eq!(first.candidates().len(), 2);
+        assert_eq!(
+            first
+                .backend_results()
+                .iter()
+                .map(|run| run.run_id().as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+        assert_eq!(
+            first
+                .candidates()
+                .iter()
+                .map(|candidate| candidate.source_run_id().as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+        for evidence in [&first, &second] {
+            assert_eq!(
+                evidence.stop_summary().reason(),
+                PortfolioStopReason::AllRunsCollected
+            );
+            assert_eq!(evidence.backend_results().len(), 2);
+            for run in evidence.backend_results() {
+                assert_eq!(run.status(), BackendRunStatus::Proved);
+                crate::translator::assert_kernel_accepts_instance_candidate(
+                    run.candidate_evidence().unwrap(),
+                    &handoff,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn literal_zero_and_exhausted_finder_limits_preserve_unsat_without_candidates() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["a"]);
+        for limits in [None, Some([0; 4]), Some([1, 1, 0, 2])] {
+            let evidence = execute_vampire_portfolio(input.clone(), &handoff, limits).unwrap();
+            assert_eq!(evidence.backend_results().len(), 1);
+            let run = &evidence.backend_results()[0];
+            assert_eq!(run.observed_result(), Some(BackendObservedResult::Unsat));
+            assert_ne!(run.status(), BackendRunStatus::Proved);
+            assert!(run.candidate_evidence().is_none());
+            assert!(evidence.candidates().is_empty());
+        }
+    }
+
+    #[test]
+    fn local_guard_refusal_continues_and_foreign_handoff_cannot_supply_evidence() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["a", "b"]);
+        for foreign_bytes in [true, false] {
+            let mut input = input.clone();
+            let run = &input.backend_runs[0];
+            let encoded = run.encoded_problem();
+            let foreign = EncodedBackendProblem::new(EncodedBackendProblemParts {
+                problem_id: encoded.problem_id(),
+                target_binding: encoded.target_binding().clone(),
+                expected_result: encoded.expected_result(),
+                concrete_format: encoded.concrete_format(),
+                logic_profile_name: encoded.logic_profile_name().into(),
+                logic_fragment: encoded.logic_fragment().into(),
+                input_text: b"fof(foreign,axiom,$false).".to_vec(),
+                formula_labels: encoded.formula_labels().to_vec(),
+                symbol_bindings: encoded.symbol_bindings().to_vec(),
+                provenance_hash: encoded.provenance_hash(),
+            })
+            .unwrap();
+            input.backend_runs[0] = BackendRunInput::new(
+                run.run_id().clone(),
+                if foreign_bytes {
+                    foreign
+                } else {
+                    encoded.clone()
+                },
+                run.profile().clone(),
+                if foreign_bytes {
+                    run.command().clone()
+                } else {
+                    BackendCommand::new("/bin/false", vec![]).unwrap()
+                },
+                run.resource_limits().clone(),
+                run.io_mode(),
+                BackendCancellationToken::new(),
+            );
+            let evidence = execute_vampire_portfolio(input, &handoff, Some([1, 2, 0, 2])).unwrap();
+            let refused = &evidence.backend_results()[0];
+            assert_eq!(refused.termination(), BackendTermination::NotStarted);
+            assert!(refused.version_record().is_none());
+            assert!(refused.candidate_evidence().is_none());
+            assert!(
+                refused
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.key() == "vampire_guarded_input_rejected")
+            );
+            assert_eq!(
+                evidence.backend_results()[1].status(),
+                BackendRunStatus::Proved
+            );
+            assert_eq!(evidence.candidates().len(), 1);
+            assert_eq!(evidence.candidates()[0].source_run_id().as_str(), "b");
+        }
+        // Rebind the genuine formula problem to a different VC; the original
+        // handoff is now foreign even though the solver still finds refutation.
+        let mut foreign = input;
+        let problem = &foreign.atp_problem;
+        foreign.atp_problem = AtpProblem::try_new(AtpProblemParts {
+            vc_id: problem.vc_id(),
+            target_binding: AtpTargetBinding::new(
+                AtpFingerprint::new(18, vec![99; 32]).unwrap(),
+                "foreign-vc",
+            )
+            .unwrap(),
+            logic_profile: problem.logic_profile().clone(),
+            expected_result: problem.expected_result(),
+            declarations: problem.declarations().to_vec(),
+            axioms: problem.axioms().to_vec(),
+            conjecture: problem.conjecture().clone(),
+            type_context: problem.type_context().clone(),
+            properties: problem.properties().to_vec(),
+            symbol_map: problem.symbol_map().to_vec(),
+            provenance: problem.provenance().to_vec(),
+            diagnostics: problem.diagnostics().to_vec(),
+        })
+        .unwrap();
+        let run = &foreign.backend_runs[0];
+        foreign.backend_runs = vec![BackendRunInput::new(
+            run.run_id().clone(),
+            EncodedBackendProblem::encode(&foreign.atp_problem, ConcreteFormat::Tptp).unwrap(),
+            run.profile().clone(),
+            run.command().clone(),
+            run.resource_limits().clone(),
+            run.io_mode(),
+            BackendCancellationToken::new(),
+        )];
+        let evidence = execute_vampire_portfolio(foreign, &handoff, Some([1, 2, 0, 2])).unwrap();
+        assert_eq!(
+            evidence.backend_results()[0].observed_result(),
+            Some(BackendObservedResult::Unsat)
+        );
+        assert_ne!(
+            evidence.backend_results()[0].status(),
+            BackendRunStatus::Proved
+        );
+        assert!(evidence.backend_results()[0].candidate_evidence().is_none());
+        assert!(evidence.candidates().is_empty());
+    }
+
+    #[test]
+    fn stopped_plans_launch_nothing_and_independent_cancelled_run_does_not_stop_success() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["a", "b"]);
+        for reason in [
+            PortfolioStopReason::NoSchedulableProfile,
+            PortfolioStopReason::BudgetExhausted,
+            PortfolioStopReason::Cancelled,
+        ] {
+            let mut stopped = input.clone();
+            match reason {
+                PortfolioStopReason::NoSchedulableProfile => stopped.backend_runs.clear(),
+                PortfolioStopReason::BudgetExhausted => {
+                    stopped.obligation_budget = PortfolioBudget::with_max_scheduled_runs(0)
+                }
+                PortfolioStopReason::Cancelled => {
+                    stopped.cancellation = {
+                        let token = BackendCancellationToken::new();
+                        token.cancel();
+                        token
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let evidence = execute_vampire_portfolio(stopped, &handoff, None).unwrap();
+            assert_eq!(evidence.stop_summary().reason(), reason);
+            assert!(evidence.backend_results().is_empty());
+            assert!(evidence.candidates().is_empty());
+        }
+        let mut input = input;
+        let token = BackendCancellationToken::new();
+        token.cancel();
+        let run = &input.backend_runs[0];
+        input.backend_runs[0] = BackendRunInput::new(
+            run.run_id().clone(),
+            run.encoded_problem().clone(),
+            run.profile().clone(),
+            run.command().clone(),
+            run.resource_limits().clone(),
+            run.io_mode(),
+            token.clone(),
+        );
+        let evidence = execute_vampire_portfolio(input, &handoff, Some([1, 2, 0, 2])).unwrap();
+        assert_eq!(
+            evidence.backend_results()[0].status(),
+            BackendRunStatus::Cancelled
+        );
+        assert_eq!(
+            evidence.backend_results()[0].termination(),
+            BackendTermination::Cancelled
+        );
+        assert!(!evidence.backend_results()[0].child_reaped());
+        assert!(evidence.backend_results()[0].version_record().is_none());
+        assert_eq!(
+            evidence.backend_results()[1].status(),
+            BackendRunStatus::Proved
+        );
+        assert_eq!(evidence.candidates().len(), 1);
+        assert!(token.is_cancelled());
+        assert_eq!(
+            evidence.stop_summary().reason(),
+            PortfolioStopReason::AllRunsCollected
+        );
+    }
+}

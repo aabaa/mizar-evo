@@ -38,4 +38,4 @@ provisioning 時に binary の SHA-256 を計算し、provisioning/implementatio
 
 ## 保留する所有範囲
 
-portfolio execution、CVC5/Z3/E adapter、SMT-LIB extraction、TFF/typed path（ATP-G-010/ATP-G-012）、proof policy、witness/cache/artifact integration、externally attested handling は各 owner に deferred のままとする。CVC5 は theory-heavy goal の primary、Z3 は optional/diagnostic のままで、どちらもこの route に加えない。Step 7 item 1 は未完了とする。実装は凍結契約の real encoded-problem matrix と guarded executable を検証してから ATP-G-015/ATP-G-016 の解決を記録する。provisioning だけでは不十分である。
+明示的な guarded [portfolio execution](portfolio.md#explicit-sequential-execution) はこの runner と既存 planner/collector を接続する。並列 scheduling、CVC5/Z3/E adapter、SMT-LIB extraction、TFF/typed path（ATP-G-010/ATP-G-012）、proof policy、witness/cache/artifact integration、externally attested handling は各 owner に deferred のままとする。CVC5 は theory-heavy goal の primary、Z3 は optional/diagnostic のままで、どちらもこの route に加えない。Step 7 item 1 は未完了とする。実装は凍結契約の real encoded-problem matrix と guarded executable を検証してから ATP-G-015/ATP-G-016 の解決を記録する。provisioning だけでは不十分である。

@@ -4,7 +4,7 @@
 //! [portfolio.md](../../../doc/design/mizar-atp/en/portfolio.md). It builds
 //! deterministic plans from prebuilt backend runs and collects terminal backend
 //! results into untrusted evidence sets, with explicit sequential process execution.
-//! It does not call the kernel, evaluate proof policy, select artifact winners, publish
+//! It does not accept proofs, evaluate proof policy, select artifact winners, publish
 //! witnesses, update caches, or trust backend proof material.
 
 use crate::{
@@ -577,6 +577,30 @@ pub fn execute_portfolio(plan: PortfolioPlan) -> Result<PortfolioEvidenceSet, Po
             break;
         }
         results.push(crate::backend::run_backend(run.clone()));
+    }
+    collect_portfolio_results(plan, results)
+}
+
+/// Executes explicit guarded Vampire runs, collecting untrusted finder candidates.
+/// Original planning, extraction guards, limits and cancellation rules still apply.
+pub fn execute_vampire_portfolio(
+    input: PortfolioInput,
+    handoff: &mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    limits: Option<[u64; 4]>,
+) -> Result<PortfolioEvidenceSet, PortfolioError> {
+    let problem = input.atp_problem.clone();
+    let plan = plan_portfolio(input)?;
+    let mut results = Vec::new();
+    for run in &plan.backend_runs {
+        if plan.cancellation.is_cancelled() {
+            break;
+        }
+        results.push(crate::backend::run_vampire_backend(
+            run.clone(),
+            &problem,
+            handoff,
+            limits,
+        ));
     }
     collect_portfolio_results(plan, results)
 }
