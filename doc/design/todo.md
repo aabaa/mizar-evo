@@ -1405,6 +1405,56 @@ when its dependencies are complete; none blocks Steps 6-8.
 4. [ ] mizar-atp 32 — [counterexample search on open statements](./task_contracts/en/AIREV-OPEN-STATEMENT-COUNTEREXAMPLE.md);
    deps Step 7 item 1.
 
+### Library dependency discipline and import optimization (specification amendment) [ ]
+
+Owner-directed specification amendment in Chapters 12/23; no new .miz syntax.
+Use the existing module graph, summaries and phase footprints. Reconcile
+local/in-flight work, preserve VC53-E1, M1, MVM and PERF sequencing, and freeze
+paired owner contracts at dispatch. The following are planning units, not
+claims of implemented CLI support or a new completion gate for unrelated work.
+
+- [ ] **LIBDEP-01 — Graph analysis** (Resolve / Build / Driver / Test):
+  expose the actual resolved import/re-export graph and canonical dependency
+  counts through `mizar deps`, including selected module scope, external
+  transitive edges, reverse counts, deterministic JSON and incomplete-graph
+  reporting. Reuse real graph/index providers; graph-only work does not wait
+  for complete proof footprints. Test alias/group imports, facade paths,
+  diamonds, cross-package reachability, cycles and unresolved imports.
+- [ ] **LIBDEP-02 — Package policy** (Build / Resolve / Driver / Test):
+  implement the §23.1 manifest fields and §23.11 rule composition,
+  `mizar deps-check` and build/publication gates over the actual graph from
+  LIBDEP-01. Test deny precedence, allow union, component-boundary patterns,
+  transitive evasion, distinct-count limits, disabled/default behavior,
+  malformed config, partial graph refusal and current-policy rechecking on
+  cache hits. Do not change logical proof status or visibility.
+- [ ] **LIBDEP-03 — Semantic footprint reports** (Resolve / Checker /
+  Artifact / Driver / Test): extend LIBDEP-01 as complete public summaries,
+  registration views and proof evidence become available. Deduplicate by
+  canonical identity; expose scope, completeness, bytes and counts, not
+  invented zeroes or RSS estimates. Reuse existing Step 6/7 producers.
+- [ ] **LIBDEP-04 — Import refinement** (Driver with Frontend / Resolve /
+  Checker / Core / VC / Proof / Artifact / Test): §23.12 preview and verified
+  deletion using actual complete footprints; apply only after normal
+  verification and local/downstream preservation checks. Depends on
+  LIBDEP-01/02 and actual phase comparison producers, not a mock oracle.
+  Test unused import, notation/overload changes, implicit registration
+  facts, transitive re-export visibility, runtime identity, stale source,
+  failure rollback and unchanged proof trust. Missing semantic comparison
+  data blocks automatic application, not graph reporting.
+- [ ] **LIBDEP-05 — Import minimization** (Driver / Test with same owners):
+  extend LIBDEP-04's validated edit boundary with deterministic bounded
+  deletion trials and cost/completeness reporting. Reuse verification/cache
+  infrastructure; no global minimum claim, second resolver, proof rewrite or
+  automatic facade substitution. Test unknown/timeout refusal, shared
+  transitive dependencies and search budget exhaustion.
+
+Prioritize graph/policy before bulk MML migration when the real module graph
+is ready. MML and application libraries may define independent namespace
+boundaries (for example a small shared foundation, general mathematics and
+software-verification libraries); their actual policies belong to those
+libraries, not this processor. Performance evaluation belongs to existing
+PERF-A06/C04/D01/E04, not a duplicate queue.
+
 ### Future SMT theory and solver integration (Oirase investigation) [ ]
 
 Owner-approved planning inventory; not an insertion into the active execution queue.
