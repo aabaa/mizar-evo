@@ -549,3 +549,34 @@ arrival order、worker id、elapsed time、resource race は tie-break に使わ
 未決事項: 広い corpus の fidelity/accepted coverage、有用な cheap-rule/prover bound、数値 budget/concurrency、実在 resident interface/licensing、SMT theory bridge/checker、replay storage/currentness producer の readiness、Algorithm producer/runtime readiness と proof-facing surface の必要性。未対応 dependency は readiness gate とし、架空 positive case に置き換えない。構文、proof behavior、acceptance boundary の決定は仕様 authority に留保し、D08 は決定しない。
 
 将来の実装 matrix は五 family まで: (1) 同一 goal/context/premise に対する auto、explicit strict、明示許可 fallback、unavailable selection、通常の `by`; (2) supported route の真正 checkable candidate、独立 rejection control、completion 順置換でも決定的 selection; (3) unsupported/timeout/crash/work-limit、publication 前 cancellation、pending equal/higher-class finality; (4) stale/cross-context evidence、cache/dependency mismatch、resident reset isolation の fail-closed; (5) Algorithm malformed/untrusted output、computed/replayed status の区別、要求 replay の拒否、通常 `by` の不変性。後続は真正 positive fixture を先に確立し、producer 不在なら slice を止めて acceptance を捏造しない。
+
+### Algorithm による証明自動化の評価
+
+PERF-D11 の設計上の比較であり、以下の interface は概念的な要件であって、新 API や実行可能な support ではない。
+
+| 既存の仕様上の surface | 自動化への用途と制約 |
+|---|---|
+| [Algorithm Template §18.8.4](../../../spec/en/18.templates.md#1884-algorithm-templates) | type/predicate/functor actual を持つ再利用可能な契約・計算。Algorithm の functor actual は検証済み停止性を要し、数学的妥当性だけでは計算可能性を意味しない。actual、guard、dependency を保持し、[証拠再利用](../en/witness_store.md#cache-and-reuse-boundary) は instantiation 間の未検査の受理移転を許さない。 |
+| [反映構文 §20.5.3](../../../spec/en/20.algorithm_and_verification.md#2053-reflected-syntax) | 元の型・UID・guard・互換 context を保持した認証済み構文だけを検査する。opaque binder を分解しない。meaning operation は無制限の自己評価を許さず、公開 environment/substitution/reconstruction API は留保されたまま。 |
+| [justification §15.8](../../../spec/en/15.statements.md#158-justification-forms) と [computation §20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step) | Template theorem reference と明示 Algorithm call は既に仕様上の合成点。省略された call は推測せず、label と `thesis` は規定された computation-input 位置に限定する。全 proof state への暗黙 access は得ない。 |
+
+A08 は native theorem/Algorithm-state の obligation を supplied evidence、bounded finder、isolated backend で検査しており、Algorithm を prover として実行してはいない。inclusive timing と小さい context から proof program の速度や一般的 coverage は予測できない。新しい [五役割の definition 判定](../../mizar-core/en/mvm_correspondence.md#bounded-accepted-definition-boundary) は真正だが、executable export、E5、promotion を供給しない。[Template transport](../../mizar-checker/en/source_template.md#task-277a-direct-parser-origin-template-transport) も一般的な proof instantiation を供給しない。
+
+#### Evidence route と interface の要件
+
+概念的には immutable な現在の goal と許可 premise の identity を、resolved type、binder、occurrence、dependency、policy と共に入力する。premise の拡張、特権的 goal mutation、名前/hash だけによる権威付与はしない。既存 evidence boundary の適用であって、公開 environment 型を作るものではない。
+
+| 経路 | 証拠と権威 | cost/readiness |
+|---|---|---|
+| 明示的な checked evidence | 将来の Algorithm は既存対応形式の candidate instance を出力し、既存 ATP handoff と独立 Kernel 検査が正確な goal/context に結合してから Proof が選択する。生の success、ranking、未検査 substitution は受理を与えない。 | discovery、構築/binding、失敗、再検査を比較する。真正 Algorithm-to-candidate producer は存在せず、native finder evidence は比較対象。MVM 実行には真正な実行前提が必要。 |
+| 検証済み reflection | 検証済み soundness contract が構造計算と数学的主張を結ぶ。`requires`、compatibility、InputOK を独立に正当化し、[T1–T8](../en/mvm_computation_import.md#directed-conversion-requirements) が完全な contract candidate を変換し residual syntax を拒否する。boolean/AST だけでは goal を証明しない。非 ground claim は自由変数の runtime 評価ではなく、正当化した変換済み契約を用いる。 | 認証/formation、契約検証、実行、変換/inspection、replay を比較する。一般の certified-library/per-use evidence と executable/import producer は前提のまま。 |
+
+検証済み reflection が自動的に `kernel_verified` を与えるわけではない。仕様上の validated-MVM path は許可された policy 下で `computed` を与え、strict policy は transitive な未 replay computation を拒否する。要求 replay は全実行 call の defining-equation basis と minimum-kernel check を要し、fallback しない。後続の Kernel 検査で computed dependency を消去できず、[import owner](../en/mvm_computation_import.md#trust-controls-and-next-implementation-freeze) が admission authority を維持する。
+
+#### Producer gate と拡張の問い
+
+実行実験の前に、typed invocation、受理済み definition/contract、認証 executable/loader と transitive closure、実際の有限 normal return、選んだ validation/admission path を持つ真正 positive setup を一つ確立する。reflection はさらに [受理済み pinned-library 認証と per-use derivation](../../mizar-checker/en/typed_ast.md#pinned-library-inventory) を要する。[readiness inventory](../../mizar-vc/en/mvm_readiness.md#source-to-runtime-edge-inventory) と現在の bounded-definition owner が個別の lower-stage gate を保持し、ordinary-only bypass や合成証拠は許可しない。
+
+検証済み停止性は steps/time/depth budget 内の完了を保証しない。実行失敗、枯渇、変換/replay 失敗は未検査 fact を公開せず、抽象的 non-return も証明しない。再利用は既存 witness/Cache owner の下で actual、context、executable/dependency identity、実効 policy/replay mode を再検証する。
+
+現状の証拠は新 justification 表記や proof-state interface の必要性を示していない。producer が揃えば既存の仕様上の合成点を最初の比較対象とし、実行上の十分性は未検証のまま。後続の拡張案は表現不能な具体的 task と最小 delta を特定し、言語または主要 architecture の選択は実装前に owner に戻す。ここでは route/default/runtime architecture を選択しない。同一の許可 premise で accepted coverage、失敗、latency 分布、throughput、CPU/RSS、測定不能 phase と通常の `by` control を比較する。
