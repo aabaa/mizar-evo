@@ -691,3 +691,220 @@ fn scope_skeleton_reports_recoverable_block_diagnostics_deterministically() {
     );
     assert!(first.binding_overrides_symbol("x", 27));
 }
+
+#[test]
+fn scope_skeleton_quantified_algorithm_upstream_has_balanced_blocks() {
+    let source = include_str!(
+        "../../../../tests/miz/pass/parser/pass_parser_quantified_algorithm_contract_001.miz"
+    );
+    let preprocessed = preprocess_source_for_lexing(source);
+    assert!(preprocessed.diagnostics.is_empty());
+    let source = preprocessed.lexical_text.as_str();
+    let skeleton = build_scope_skeleton(&scan_raw(source).unwrap());
+
+    assert!(
+        skeleton.diagnostics.is_empty(),
+        "{:?}",
+        skeleton.diagnostics
+    );
+    assert_eq!(
+        skeleton
+            .blocks
+            .iter()
+            .map(|block| block.kind)
+            .collect::<Vec<_>>(),
+        vec![LexicalBlockKind::Definition, LexicalBlockKind::Algorithm]
+    );
+    assert_eq!(
+        skeleton.blocks[0].range.end,
+        source.rfind("end;").unwrap() + 3
+    );
+    assert_eq!(
+        skeleton.blocks[1].range.end,
+        nth_index(source, "end;", 0) + 3
+    );
+    assert!(skeleton.binding_overrides_symbol("x", nth_index(source, "not x", 0)));
+    assert!(!skeleton.binding_overrides_symbol("x", nth_index(source, "do", 0)));
+}
+
+#[test]
+fn scope_skeleton_quantified_algorithm_contracts_stop_at_next_clause() {
+    let source = include_str!(
+        "../../../../tests/miz/pass/parser/pass_parser_quantified_algorithm_scopes_001.miz"
+    );
+    let preprocessed = preprocess_source_for_lexing(source);
+    assert!(preprocessed.diagnostics.is_empty());
+    let source = preprocessed.lexical_text.as_str();
+    let skeleton = build_scope_skeleton(&scan_raw(source).unwrap());
+
+    assert!(
+        skeleton.diagnostics.is_empty(),
+        "{:?}",
+        skeleton.diagnostics
+    );
+    for (name, kind, use_text, boundary) in [
+        (
+            "required",
+            BindingShapeKind::For,
+            "witness = required",
+            "ensures",
+        ),
+        (
+            "witness",
+            BindingShapeKind::Ex,
+            "witness = required",
+            "ensures",
+        ),
+        (
+            "assured",
+            BindingShapeKind::Ex,
+            "nested = assured",
+            "decreasing",
+        ),
+        (
+            "nested",
+            BindingShapeKind::For,
+            "nested = assured",
+            "decreasing",
+        ),
+    ] {
+        assert!(
+            skeleton
+                .frames
+                .iter()
+                .flat_map(|frame| &frame.bindings)
+                .any(|binding| binding.spelling == name && binding.kind == kind)
+        );
+        assert!(
+            skeleton.binding_overrides_symbol(name, nth_index(source, use_text, 0)),
+            "{name}"
+        );
+        assert!(
+            !skeleton.binding_overrides_symbol(name, nth_index(source, boundary, 0)),
+            "{name}"
+        );
+        assert!(
+            !skeleton.binding_overrides_symbol(name, nth_index(source, "do", 0)),
+            "{name}"
+        );
+    }
+    assert!(
+        skeleton.binding_overrides_symbol("required", nth_index(source, "required = required", 0))
+    );
+    assert!(
+        !skeleton.binding_overrides_symbol("witness", nth_index(source, "required = required", 0))
+    );
+}
+
+#[test]
+fn scope_skeleton_quantified_algorithm_invariants_preserve_only_loop_binders() {
+    let source = include_str!(
+        "../../../../tests/miz/pass/parser/pass_parser_quantified_algorithm_scopes_001.miz"
+    );
+    let preprocessed = preprocess_source_for_lexing(source);
+    assert!(preprocessed.diagnostics.is_empty());
+    let source = preprocessed.lexical_text.as_str();
+    let skeleton = build_scope_skeleton(&scan_raw(source).unwrap());
+
+    assert!(
+        skeleton.diagnostics.is_empty(),
+        "{:?}",
+        skeleton.diagnostics
+    );
+    assert_eq!(
+        skeleton
+            .blocks
+            .iter()
+            .map(|block| block.kind)
+            .collect::<Vec<_>>(),
+        vec![
+            LexicalBlockKind::Definition,
+            LexicalBlockKind::Algorithm,
+            LexicalBlockKind::Do,
+            LexicalBlockKind::Do
+        ]
+    );
+    for (name, use_text, after) in [
+        ("inv", "inner = inv", "assert i"),
+        ("inner", "inner = inv", "assert i"),
+        ("member", "member = item", "assert item"),
+    ] {
+        assert!(
+            skeleton.binding_overrides_symbol(name, nth_index(source, use_text, 0)),
+            "{name}"
+        );
+        assert!(
+            !skeleton.binding_overrides_symbol(name, nth_index(source, after, 0)),
+            "{name}"
+        );
+    }
+    for (name, within, outside) in [
+        ("i", "inner = inv", "for item"),
+        ("item", "member = item", "return n"),
+        ("Seen", "assert item", "return n"),
+    ] {
+        assert!(
+            skeleton.binding_overrides_symbol(name, nth_index(source, within, 0)),
+            "{name}"
+        );
+        assert!(
+            !skeleton.binding_overrides_symbol(name, nth_index(source, outside, 0)),
+            "{name}"
+        );
+    }
+    assert!(skeleton.binding_overrides_symbol("i", nth_index(source, "assert i", 0)));
+    assert!(skeleton.binding_overrides_symbol("item", nth_index(source, "assert item", 0)));
+}
+
+#[test]
+fn scope_skeleton_quantified_algorithm_nested_formulas_restore_symbols() {
+    let environment = build_lexical_environment(
+        &[resolved_import("std.names")],
+        &[summary(
+            "std.names",
+            72,
+            &[exported("inner", "std.names#inner", "std.names", 0)],
+        )],
+    )
+    .unwrap();
+    for formula in [
+        "for outer being set holds (ex inner being set st inner = outer) & inner = outer",
+        "for outer being set st ex inner being set st inner = outer holds inner = outer",
+        "for outer being set st for inner being set for deeper being set holds inner = deeper holds inner = outer",
+        "for outer being set st ex inner being set st for a being set for b being set holds inner = outer holds inner = outer",
+        "for outer being set st for inner being set st inner = inner for deeper being set holds inner = deeper holds inner = outer",
+    ] {
+        let source = format!(
+            "definition algorithm f() -> set ensures {formula} do return result; end; end;"
+        );
+        let raw = scan_raw(&source).unwrap();
+        let skeleton = build_scope_skeleton(&raw);
+        assert!(skeleton.diagnostics.is_empty(), "{formula}");
+        let within = source.find("inner =").unwrap();
+        let outside = source.rfind("inner =").unwrap();
+        assert!(
+            skeleton.binding_overrides_symbol("inner", within),
+            "{formula}"
+        );
+        assert!(
+            !skeleton.binding_overrides_symbol("inner", outside),
+            "{formula}"
+        );
+        let stream = disambiguate(&raw, &environment, &ParserLexContext::general(), &skeleton);
+        for (position, kind) in [
+            (within, TokenKind::Identifier),
+            (outside, TokenKind::UserSymbol),
+        ] {
+            assert_eq!(
+                stream
+                    .tokens
+                    .iter()
+                    .find(|token| token.span.start == position)
+                    .unwrap()
+                    .kind,
+                kind,
+                "{formula}"
+            );
+        }
+    }
+}

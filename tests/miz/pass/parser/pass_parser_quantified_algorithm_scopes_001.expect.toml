@@ -1,0 +1,12 @@
+schema_version = 1
+id = "pass_parser_quantified_algorithm_scopes_001"
+kind = "pass"
+stage = "parse_only"
+domain = "parser.algorithm_verification"
+source = "pass_parser_quantified_algorithm_scopes_001.miz"
+expected_outcome = "pass"
+expected_phase = "parse"
+tags = ["active_parse_only"]
+diagnostic_codes = []
+spec_refs = ["spec.en.20.algorithm_verification.parser"]
+notes = "Specification-derived FORMAL-QUANTIFIED-CONTRACT-SCOPE fixture: Chapter 14.4 nested universal/existential st/holds formulas in Chapter 20.4.1 requires/ensures, followed by decreasing/body, and Chapter 20.2.3/20.2.4 quantified loop invariants with range/collection processed binders. Appendix A.20 syntax only; no type, proof or execution claim."

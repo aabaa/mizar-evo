@@ -1,0 +1,13 @@
+:: ASSURE-02 syntax-only upstream reproducer, not a checked contract.
+:: Pin 22d63fd0673b9b00e589ef4c363f67ca350277ec, Chapter 20.1/20.4.
+:: Expected by specification: a quantified ensures formula is legal.
+:: Observed: lexical ScopeSkeleton(MissingEnd), before type/proof checking.
+import formal.fol.syntax;
+
+definition
+  algorithm quantified_contract_probe() -> set
+    ensures for x being set holds not x in result
+  do
+    return fol_zero;
+  end;
+end;

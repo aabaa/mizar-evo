@@ -78,6 +78,7 @@ pub fn build_scope_skeleton(raw: &RawTokenStream) -> ScopeSkeleton;
   束縛宣言ではありません。そのため scope frame への binding contribution と
   binder statement range のいずれも追加しません。
 - `for`, `ex`, `given` は、復元した文範囲にだけ束縛します。
+- 論理式の `for`/`ex` は入れ子の束縛を保持し、囲む括弧・条件の境界、次の契約節、または本体の `do` の前で終了します。ループ束縛を保留するのは `for name in ... do` と `for name = ... do` の先頭形だけです。
 - `algorithm ... do ... end` は 1 つの algorithm lexical block です。header の `do` は別の `Do` frame を開きません。
 - Algorithm の `if` branch は `else` または共有の `end` で終わる個別の `Do` frame を使います。`else if` は直前の branch frame を置き換え、branch の束縛を兄弟 branch や後続文に漏らしません。
 - アルゴリズムの `for ... do` の束縛子と、省略可能な `processed name` は、後続の `Do` ブロックに束縛します。それ以外の header ではない `do` token は、隣接する `do not` predicate pair を除き、保守的な `Do` block を開きます。algorithm header の `do` は従来通り `Algorithm` frame に付きます。

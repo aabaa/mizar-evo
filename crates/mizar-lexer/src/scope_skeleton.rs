@@ -587,13 +587,100 @@ impl ScopeSkeletonBuilder {
             );
         }
 
-        let has_do_block = self.tokens_until_stop_contain_word("do");
+        let has_do_block = kind == BindingShapeKind::For
+            && self
+                .peek()
+                .is_some_and(|token| matches!(token.lexeme.as_str(), "in" | "="))
+            && self.tokens_until_stop_contain_word("do");
         let processed_binding = if has_do_block {
             self.processed_binder_before_block()
         } else {
             None
         };
-        let statement_end = self.recover_to_binder_statement_end();
+        let statement_end = if matches!(kind, BindingShapeKind::For | BindingShapeKind::Ex)
+            && !has_do_block
+        {
+            // Keep scanning nested quantifiers, but bound each binding to its formula.
+            let mut group_depth = 0_usize;
+            // Pending universal headers: false before `st`, true in its condition.
+            let mut universal_headers = if kind == BindingShapeKind::For {
+                vec![false]
+            } else {
+                Vec::new()
+            };
+            self.tokens[self.cursor..]
+                .iter()
+                .enumerate()
+                .find(|(offset, token)| {
+                    match token.kind {
+                        ScopeSkeletonTokenKind::LParen
+                        | ScopeSkeletonTokenKind::LBracket
+                        | ScopeSkeletonTokenKind::LBrace => group_depth += 1,
+                        ScopeSkeletonTokenKind::RParen
+                        | ScopeSkeletonTokenKind::RBracket
+                        | ScopeSkeletonTokenKind::RBrace => {
+                            if group_depth == 0 {
+                                return true;
+                            }
+                            group_depth -= 1;
+                        }
+                        ScopeSkeletonTokenKind::Word if group_depth == 0 => {
+                            match token.lexeme.as_str() {
+                                "for" | "ex" => {
+                                    let previous = &self.tokens[self.cursor + offset - 1];
+                                    // A direct quantified body replaces its header's `holds`.
+                                    let starts_body = previous.kind == ScopeSkeletonTokenKind::Word
+                                        && !matches!(
+                                            previous.lexeme.as_str(),
+                                            "st" | "not"
+                                                | "and"
+                                                | "or"
+                                                | "implies"
+                                                | "iff"
+                                                | "holds"
+                                        )
+                                        || matches!(
+                                            previous.kind,
+                                            ScopeSkeletonTokenKind::RParen
+                                                | ScopeSkeletonTokenKind::RBracket
+                                                | ScopeSkeletonTokenKind::RBrace
+                                        );
+                                    if universal_headers.last() == Some(&false) || starts_body {
+                                        universal_headers.pop();
+                                    }
+                                    if token.lexeme == "for" {
+                                        universal_headers.push(false);
+                                    }
+                                }
+                                "st" => {
+                                    if let Some(in_condition) = universal_headers.last_mut() {
+                                        *in_condition = true;
+                                    }
+                                }
+                                "holds" if universal_headers.pop().is_none() => return true,
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                    token.kind == ScopeSkeletonTokenKind::Semicolon
+                        || token_is_block_boundary(token)
+                        || (token.kind == ScopeSkeletonTokenKind::Word
+                            && matches!(
+                                token.lexeme.as_str(),
+                                "requires" | "ensures" | "decreasing"
+                            ))
+                })
+                .map_or(self.source_end, |(_, token)| {
+                    if token.kind == ScopeSkeletonTokenKind::Semicolon {
+                        token.span.end
+                    } else {
+                        token.span.start
+                    }
+                })
+        } else {
+            self.recover_to_binder_statement_end()
+        };
         if bindings.is_empty() {
             return;
         }
@@ -969,7 +1056,9 @@ impl ScopeSkeletonBuilder {
     }
 
     fn should_parse_for_binder(&self) -> bool {
-        self.tokens_until_stop_contain_word("holds") || self.tokens_until_stop_contain_word("do")
+        self.tokens_until_stop_contain_word("holds")
+            || self.tokens_until_stop_contain_word("ex")
+            || self.tokens_until_stop_contain_word("do")
     }
 
     fn tokens_until_stop_contain_word(&self, spelling: &str) -> bool {

@@ -79,6 +79,7 @@ Lexical lifetimes are conservative:
   lexical binding declaration, and therefore contributes no binding to a
   scope frame and no binder statement range;
 - `for`, `ex`, and `given` bind only for the recovered statement range;
+- Formula `for`/`ex` retain nested binders, ending at enclosing group/condition boundaries, the next contract clause, or body `do`; only `for name in ... do` and `for name = ... do` heads queue loop bindings.
 - `algorithm ... do ... end` is one lexical algorithm block; the header `do` does not open a separate `Do` frame.
 - Algorithm `if` branches use separate `Do` frames ending at `else` or the shared `end`; `else if` replaces the preceding branch frame, so branch bindings do not escape into sibling branches or following statements.
 - algorithm `for ... do` binders, including optional `processed name`, bind in the following `Do` block. Other non-header `do` tokens open a conservative `Do` block except the adjacent `do not` predicate pair, which opens no block; the algorithm header `do` remains attached to its `Algorithm` block.

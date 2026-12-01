@@ -1,0 +1,19 @@
+definition
+  algorithm quantified_scopes(n) -> set
+    requires for required being set st required = required
+      ex witness being set st witness = required
+    ensures ex assured being set st
+      for nested being set holds nested = assured
+    decreasing n
+  do
+    for i = 0 to 2 do
+      invariant for inv being set holds ex inner being set st inner = inv;
+      assert i = i;
+    end;
+    for item in Items processed Seen do
+      invariant ex member being set st member = item;
+      assert item in Seen;
+    end;
+    return n;
+  end;
+end;

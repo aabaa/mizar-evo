@@ -1,0 +1,12 @@
+schema_version = 1
+id = "pass_parser_quantified_algorithm_contract_001"
+kind = "pass"
+stage = "parse_only"
+domain = "parser.algorithm_verification"
+source = "pass_parser_quantified_algorithm_contract_001.miz"
+expected_outcome = "pass"
+expected_phase = "parse"
+tags = ["active_parse_only"]
+diagnostic_codes = []
+spec_refs = ["spec.en.20.algorithm_verification.parser"]
+notes = "Byte-for-byte upstream tests/capabilities/quantified_contract.miz at https://github.com/aabaa/mizar-evo-formal/blob/eb2ff81fc71124788b36abf1bdc04b37cb101e63/tests/capabilities/quantified_contract.miz. Chapter 14.4, Chapter 20.4.1 and Appendix A.20 permit the quantified ensures formula with ordinary Algorithm/definition end balance. Syntax-only; no type, contract-proof or execution claim."

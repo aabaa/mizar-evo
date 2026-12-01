@@ -34,7 +34,7 @@ pub const ACTIVE_LEXICAL_ENVIRONMENT_CACHE_KEY_VERSION: &str =
 pub const PARSER_LEXING_PLAN_CACHE_KEY_VERSION: &str =
     "mizar-frontend/parser-lexing-plan/position-sensitive-v1";
 /// Version tag for token-stream cache keys.
-pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v6";
+pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v7";
 /// Version tag for surface-AST cache keys.
 pub const SURFACE_AST_CACHE_KEY_VERSION: &str = "mizar-frontend/surface-ast-cache-key/v1";
 
@@ -971,7 +971,7 @@ mod tests {
     fn token_stream_cache_key_version_is_bumped_for_local_notation_aliases() {
         assert_eq!(
             TOKEN_STREAM_CACHE_KEY_VERSION,
-            "mizar-frontend/token-stream-cache-key/v6"
+            "mizar-frontend/token-stream-cache-key/v7"
         );
 
         let mut current = TokenStreamCacheKey::new(
@@ -985,6 +985,27 @@ mod tests {
         let current_hash = current.stable_hash();
         current.version = Arc::from("mizar-frontend/token-stream-cache-key/v2");
         assert_ne!(current_hash, current.stable_hash());
+    }
+
+    #[test]
+    fn quantified_contract_scopes_invalidate_historical_token_and_ast_keys() {
+        let current = TokenStreamCacheKey::new(
+            &preprocessed(include_str!(
+                "../../../tests/miz/pass/parser/pass_parser_quantified_algorithm_contract_001.miz"
+            )),
+            LexicalEnvironmentFingerprint::new(7),
+            ParserLexContext::general(),
+            ParserLexingPlanCacheKey::current(),
+        );
+        let mut historical = current.clone();
+        historical.version = Arc::from("mizar-frontend/token-stream-cache-key/v6");
+        assert_ne!(current.stable_hash(), historical.stable_hash());
+        let inputs = parser_inputs(Edition::new("2026"));
+        let parser_version = ParserCacheKeyVersion::new("parser/v1");
+        assert_ne!(
+            SurfaceAstCacheKey::new(current.stable_hash(), parser_version.clone(), &inputs),
+            SurfaceAstCacheKey::new(historical.stable_hash(), parser_version, &inputs),
+        );
     }
 
     #[test]

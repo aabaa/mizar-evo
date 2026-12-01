@@ -4401,6 +4401,8 @@ required = true
 coverage = "pass_and_fail"
 tests = [
   "tests/miz/pass/parser/pass_parser_algorithm_verification_001.expect.toml",
+  "tests/miz/pass/parser/pass_parser_quantified_algorithm_contract_001.expect.toml",
+  "tests/miz/pass/parser/pass_parser_quantified_algorithm_scopes_001.expect.toml",
   "tests/miz/fail/parser/fail_parser_algorithm_verification_recovery_001.expect.toml",
 ]
 
