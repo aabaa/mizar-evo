@@ -1347,6 +1347,470 @@ fn current_native_module_inputs_complete_retained_theorems() {
     }
 }
 
+#[test]
+fn current_native_module_reuse_fresh_then_unchanged() {
+    let single = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for (text, count) in [
+        (single.to_owned(), 1),
+        (
+            format!("{single} {}", single.replace("theorem T:", "theorem U:")),
+            2,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+        let source = inputs.snapshot.source_versions[0].source_id;
+        let mut lanes = mizar_driver::request::DriverLanes::default();
+        assert!(lanes.mark_current(&submission.session));
+        let policy = mizar_proof::policy::VerifierPolicy::release();
+        let fresh = inputs
+            .current_native_module_reuse(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                source,
+                &policy,
+                None,
+            )
+            .unwrap();
+        assert!(fresh.footprint().is_complete());
+        assert_eq!((fresh.fresh_count(), fresh.replayed_count()), (count, 0));
+        assert!(!fresh.module_reused());
+        let replay = inputs
+            .current_native_module_reuse(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                source,
+                &policy,
+                Some(&fresh),
+            )
+            .unwrap();
+        assert!(replay.module_reused());
+        assert_eq!((replay.fresh_count(), replay.replayed_count()), (0, count));
+        assert_eq!(replay.proof().projections(), fresh.proof().projections());
+        let clean = inputs
+            .current_native_module_reuse(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                source,
+                &policy,
+                None,
+            )
+            .unwrap();
+        assert_eq!(replay.proof().projections(), clean.proof().projections());
+        assert_eq!(replay.proof().raw_slices(), fresh.proof().raw_slices());
+    }
+}
+
+fn current_module_reuse(
+    submission: &mizar_driver::driver::BuildSubmission,
+    ids: &InMemorySessionIdAllocator,
+    snapshots: &SnapshotRegistry<InMemorySessionIdAllocator>,
+    policy: &mizar_proof::policy::VerifierPolicy,
+    previous: Option<&mizar_driver::CurrentModuleReuse>,
+) -> Result<mizar_driver::CurrentModuleReuse, String> {
+    let (inputs, _) = native_disk_lookup_context(submission, ids);
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&submission.session));
+    inputs.current_native_module_reuse(
+        &submission.session,
+        snapshots,
+        &lanes,
+        inputs.snapshot.source_versions[0].source_id,
+        policy,
+        previous,
+    )
+}
+
+#[test]
+fn current_native_module_reuse_independent_captures_rebind_retained_bytes() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let mut previous = None;
+    for offset in [0, 7] {
+        let capture_text = if offset == 0 {
+            text.to_owned()
+        } else {
+            format!(":: recapture\n{text}")
+        };
+        fixture.write(capture_text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        for _ in 0..offset {
+            ids.next_source_id(snapshot_id(0x52)).unwrap();
+        }
+        let snapshots = SnapshotRegistry::new();
+        let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        fs::remove_file(fixture.root.join("alpha/src/main.miz")).unwrap();
+        let current =
+            current_module_reuse(&submission, &ids, &snapshots, &policy, previous.as_ref())
+                .unwrap();
+        let clean = current_module_reuse(&submission, &ids, &snapshots, &policy, None).unwrap();
+        assert_eq!(current.proof().projections(), clean.proof().projections());
+        assert!(
+            current
+                .proof()
+                .raw_slices()
+                .iter()
+                .all(|slice| !slice.is_complete())
+        );
+        assert_eq!(
+            current.footprint().definition_dependencies(),
+            Some([].as_slice())
+        );
+        assert_eq!(
+            current.footprint().execution_dependencies(),
+            Some([].as_slice())
+        );
+        if let Some(old) = &previous {
+            assert_eq!((current.fresh_count(), current.replayed_count()), (0, 1));
+            assert_eq!(
+                current.footprint().contract_dependencies(),
+                old.footprint().contract_dependencies()
+            );
+            assert_eq!(
+                current.footprint().implementation_hash(),
+                old.footprint().implementation_hash()
+            );
+            let discharge = current.proof().projections()[0]
+                .reuse_metadata()
+                .deterministic_discharge_hash();
+            assert!(discharge.is_some());
+            assert_eq!(
+                discharge,
+                old.proof().projections()[0]
+                    .reuse_metadata()
+                    .deterministic_discharge_hash()
+            );
+            assert_ne!(
+                current.proof().projections()[0]
+                    .reuse_metadata()
+                    .selected_candidate_id(),
+                old.proof().projections()[0]
+                    .reuse_metadata()
+                    .selected_candidate_id()
+            );
+            assert_eq!(
+                current.proof().projections()[0].artifact_publication(),
+                old.proof().projections()[0].artifact_publication()
+            );
+        }
+        previous = Some(current);
+    }
+}
+
+#[test]
+fn current_native_module_reuse_local_edits_preserve_unaffected_candidates() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let second = theorem.replace("theorem T:", "theorem U:");
+    let text = format!("{theorem} {second}");
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let baseline = current_module_reuse(&original, &ids, &snapshots, &policy, None).unwrap();
+    for (first, counts) in [
+        (format!(":: comment\n{theorem}"), Some((0, 2))),
+        (
+            theorem.replace(
+                "proof let X be set; thus X = X",
+                "proof let Y be set; thus Y = Y",
+            ),
+            Some((1, 1)),
+        ),
+        (
+            theorem.replace("theorem T:", "theorem Renamed:"),
+            Some((1, 1)),
+        ),
+        (format!("private {theorem}"), None),
+        (theorem.replace("X", "Y"), Some((1, 1))),
+        (
+            format!("{theorem} {}", theorem.replace("theorem T:", "theorem V:")),
+            // Inserting V before U changes U's canonical VC identity.
+            Some((2, 1)),
+        ),
+    ] {
+        fixture.write(format!("{first} {second}").as_bytes());
+        let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        let Some(counts) = counts else {
+            // Existing Core supports private visibility only for a single owner.
+            assert!(
+                current_module_reuse(&submission, &ids, &snapshots, &policy, Some(&baseline))
+                    .is_err()
+            );
+            assert!(current_module_reuse(&submission, &ids, &snapshots, &policy, None).is_err());
+            continue;
+        };
+        let current = current_module_reuse(&submission, &ids, &snapshots, &policy, Some(&baseline))
+            .unwrap_or_else(|error| panic!("{first}: {error}"));
+        let clean = current_module_reuse(&submission, &ids, &snapshots, &policy, None).unwrap();
+        assert!(!current.module_reused());
+        assert_eq!(
+            (current.fresh_count(), current.replayed_count()),
+            counts,
+            "{first}"
+        );
+        assert_eq!(
+            current.proof().projections(),
+            clean.proof().projections(),
+            "{first}"
+        );
+    }
+}
+
+#[test]
+fn current_native_module_reuse_configuration_changes_suppress_candidates() {
+    let fixture = Fixture::new(
+        b"theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
+    );
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let baseline = current_module_reuse(&original, &ids, &snapshots, &policy, None).unwrap();
+    for case in [
+        "verifier",
+        "build config",
+        "lockfile",
+        "toolchain",
+        "profile",
+        "targets",
+        "edition",
+        "policy",
+    ] {
+        let snapshots = SnapshotRegistry::new();
+        let submission = current_module_submission(
+            &fixture,
+            &ids,
+            &snapshots,
+            |draft, input, sources| match case {
+                "verifier" => input.workspace_packages[0].manifest.verifier.atp_timeout += 1,
+                "build config" => input.workspace_packages[0].manifest.build.incremental = false,
+                "lockfile" => {
+                    input.workspace_packages[0].manifest.version.patch += 1;
+                    input.lockfile.packages[0].version.patch += 1;
+                }
+                "toolchain" => input.plan_request.toolchain = ToolchainInfo::new("other-toolchain"),
+                "profile" => draft.profile = BuildProfile::new("release"),
+                "targets" => draft.targets.modules.push(ModulePath::new("main")),
+                "edition" => sources[0].edition = Edition::new("2024"),
+                _ => {}
+            },
+        );
+        let selected_policy = if case == "policy" {
+            mizar_proof::policy::VerifierPolicy::development()
+        } else {
+            policy.clone()
+        };
+        let result = current_module_reuse(
+            &submission,
+            &ids,
+            &snapshots,
+            &selected_policy,
+            Some(&baseline),
+        );
+        if case == "edition" {
+            assert!(result.is_err());
+            continue;
+        }
+        let current = result.unwrap();
+        assert!(!current.module_reused());
+        assert_eq!(
+            (current.fresh_count(), current.replayed_count()),
+            (1, 0),
+            "{case}"
+        );
+        assert_eq!(
+            current.proof().projections()[0].selected_class(),
+            baseline.proof().projections()[0].selected_class()
+        );
+    }
+    let denied =
+        policy.with_kernel_evidence_formats([] as [mizar_proof::policy::KernelEvidenceFormat; 0]);
+    assert!(current_module_reuse(&original, &ids, &snapshots, &denied, Some(&baseline)).is_err());
+}
+
+#[test]
+fn current_native_module_reuse_cache_metadata_fails_closed() {
+    use mizar_cache::{
+        cache_key::{
+            CompatibilityField, DependencyArtifactAvailability, FootprintCompleteness,
+            NamedSchemaVersion, SchemaVersion,
+        },
+        proof_reuse::{
+            PROOF_REUSE_SCHEMA_VERSION, ProofReuseMetadataSnapshot,
+            ProofReuseValidationEnvironment, ProofReuseValidationOutcome,
+            ProofReuseValidationRequest, ProofReuseValidator,
+        },
+    };
+    let fixture = Fixture::new(
+        b"theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
+    );
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+    let current = current_module_reuse(&submission, &ids, &snapshots, &policy, None).unwrap();
+    let metadata =
+        ProofReuseMetadataSnapshot::from(current.proof().projections()[0].reuse_metadata());
+    let request = ProofReuseValidationRequest {
+        current: metadata.clone(),
+        cached: metadata,
+        environment: ProofReuseValidationEnvironment {
+            proof_reuse_schema_versions: vec![NamedSchemaVersion {
+                schema_family: "mizar-cache/proof-reuse".into(),
+                name: "validator".into(),
+                version: SchemaVersion::new(PROOF_REUSE_SCHEMA_VERSION),
+            }],
+            toolchain_compatibility: vec![CompatibilityField {
+                family: "toolchain".into(),
+                field_name: "identity".into(),
+                value: submission
+                    .session
+                    .request()
+                    .dependency_inputs
+                    .toolchain
+                    .identity()
+                    .into(),
+            }],
+            policy_compatibility: vec![CompatibilityField {
+                family: "policy".into(),
+                field_name: "profile".into(),
+                value: policy.profile_id().into(),
+            }],
+            footprint_completeness: FootprintCompleteness::Complete,
+            uncacheable: false,
+            ..Default::default()
+        },
+        diagnostic_refs: vec![],
+    };
+    assert!(matches!(
+        ProofReuseValidator::validate_known_empty(
+            &request,
+            current.proof(),
+            submission.session.captured().snapshot()
+        ),
+        ProofReuseValidationOutcome::Hit(_)
+    ));
+    assert!(matches!(
+        ProofReuseValidator::validate(&request),
+        ProofReuseValidationOutcome::Miss(_)
+    ));
+    for case in [
+        "target",
+        "context",
+        "discharge",
+        "policy",
+        "compatibility",
+        "schema",
+        "footprint",
+        "toolchain",
+        "availability",
+        "receipt",
+        "missing",
+    ] {
+        let mut changed = request.clone();
+        match case {
+            "target" => changed.cached.obligation_fingerprint = hash(0xa1),
+            "context" => changed.cached.local_context_fingerprint = hash(0xa2),
+            "discharge" => changed.cached.deterministic_discharge_hash = Some(hash(0xa3)),
+            "policy" => changed.cached.policy_fingerprint = hash(0xa4),
+            "compatibility" => changed.cached.dependency_compatibility = None,
+            "schema" => {
+                changed.environment.proof_reuse_schema_versions[0].version =
+                    SchemaVersion::new("unsupported")
+            }
+            "footprint" => {
+                changed.environment.footprint_completeness =
+                    FootprintCompleteness::IncompleteUncacheable
+            }
+            "toolchain" => changed.environment.toolchain_compatibility.clear(),
+            "availability" => {
+                changed
+                    .environment
+                    .dependency_artifacts
+                    .push(DependencyArtifactAvailability {
+                        package_id: "unavailable".into(),
+                        module_path: "main".into(),
+                        artifact_kind: "interface".into(),
+                        artifact_path: "missing".into(),
+                        domain: "missing".into(),
+                        digest: hash(0xa5),
+                    })
+            }
+            "receipt" => changed.current.obligation_fingerprint = hash(0xa6),
+            "missing" => changed.cached.deterministic_discharge_hash = None,
+            _ => unreachable!(),
+        }
+        assert!(
+            matches!(
+                ProofReuseValidator::validate_known_empty(
+                    &changed,
+                    current.proof(),
+                    submission.session.captured().snapshot()
+                ),
+                ProofReuseValidationOutcome::Miss(_)
+            ),
+            "{case}"
+        );
+    }
+    // A receipt's boundary attachment must not authenticate unsupported schemas or hashes.
+    super::native_theorem_kernel::with_module_footprint_check(
+        "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
+        0,
+        |arena, env, _, check| {
+            use mizar_artifact::store::SchemaVersion as ArtifactSchema;
+            use mizar_proof::status::{
+                ProofReuseDependencyCompatibility, source_theorem_module_reuse,
+            };
+            let snapshot = submission.session.captured().snapshot();
+            for (fingerprint, dependency_schema, reuse_schema) in [
+                (
+                    hash(0xc1),
+                    ArtifactSchema::new(1, 0),
+                    ArtifactSchema::new(1, 0),
+                ),
+                (
+                    snapshot.dependency_artifact_fingerprint(),
+                    ArtifactSchema::new(99, 0),
+                    ArtifactSchema::new(1, 0),
+                ),
+                (
+                    snapshot.dependency_artifact_fingerprint(),
+                    ArtifactSchema::new(1, 0),
+                    ArtifactSchema::new(99, 0),
+                ),
+            ] {
+                let proof =
+                    source_theorem_module_reuse(arena, check, env, snapshot.id, &policy, None)
+                        .unwrap()
+                        .with_dependency_compatibility(ProofReuseDependencyCompatibility::new(
+                            fingerprint,
+                            dependency_schema,
+                            reuse_schema,
+                        ));
+                let metadata =
+                    ProofReuseMetadataSnapshot::from(proof.projections()[0].reuse_metadata());
+                let changed = ProofReuseValidationRequest {
+                    current: metadata.clone(),
+                    cached: metadata,
+                    ..request.clone()
+                };
+                assert!(matches!(
+                    ProofReuseValidator::validate_known_empty(&changed, &proof, snapshot),
+                    ProofReuseValidationOutcome::Miss(_)
+                ));
+            }
+        },
+    );
+}
+
 fn current_module_submission(
     fixture: &Fixture,
     ids: &InMemorySessionIdAllocator,
@@ -1703,6 +2167,19 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
             wrong_source,
         ),
     ] {
+        assert!(
+            selected
+                .current_native_module_reuse(
+                    session,
+                    registry,
+                    selected_lanes,
+                    selected_source,
+                    &policy,
+                    None
+                )
+                .is_err(),
+            "{case}"
+        );
         let error = selected
             .current_native_module_inputs(
                 session,
@@ -1775,6 +2252,19 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
             captured: Some(session.captured()),
             ..inputs
         };
+        assert!(
+            selected
+                .current_native_module_reuse(
+                    &session,
+                    &snapshots,
+                    &lanes,
+                    selected.snapshot.source_versions[0].source_id,
+                    &policy,
+                    None
+                )
+                .is_err(),
+            "{state}"
+        );
         let error = selected
             .current_native_module_inputs(
                 &session,
@@ -1857,6 +2347,10 @@ fn current_native_module_inputs_refuse_unsupported_modules_dependencies_and_poli
     ] {
         fixture.write(unsupported.as_bytes());
         let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
+        assert!(
+            current_module_reuse(&submission, &ids, &snapshots, &policy, None).is_err(),
+            "{unsupported}"
+        );
         let error = current_module_observation(&submission, &ids, &snapshots, &policy).unwrap_err();
         assert!(
             !error.contains("current native session capture"),
@@ -1875,6 +2369,7 @@ fn current_native_module_inputs_refuse_unsupported_modules_dependencies_and_poli
             .unwrap_err()
             .contains("closed dependency-free profile")
     );
+    assert!(current_module_reuse(&dependency, &ids, &snapshots, &policy, None).is_err());
     let open_buffer = current_module_submission(&fixture, &ids, &snapshots, |_, _, sources| {
         sources[0].origin = SourceOriginInput::OpenBuffer {
             uri: format!(
@@ -1891,6 +2386,7 @@ fn current_native_module_inputs_refuse_unsupported_modules_dependencies_and_poli
             .unwrap_err()
             .contains("native Disk source")
     );
+    assert!(current_module_reuse(&open_buffer, &ids, &snapshots, &policy, None).is_err());
     let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
     let denied =
         policy.with_kernel_evidence_formats([] as [mizar_proof::policy::KernelEvidenceFormat; 0]);

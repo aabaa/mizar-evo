@@ -63,7 +63,20 @@ publication 成功時だけ実 sealed output を持つ Complete を返す。[sch
 ## Current module input observation
 
 `SourceLoadInputs::current_native_module_inputs(session, snapshots, lanes, source, policy)` は、保護された session capture、登録済み request snapshot、指定された Driver lane の currentness を再構築前後に検査し、下位処理のエラー時も再検査する。既存の native Disk plan/index/root binding と実 configuration/lock 内容の照合を再利用し、保持済み bytes から Frontend/Resolver/Checker を再構築して Proof の閉じた theorem-reflexivity module footprint を生成する。dependency、import、recovery、未対応宣言、未受理 module は拒否する。
-`CurrentModuleInputs` は呼出時点の不変な観測結果である。`footprint()` は意味的結果を参照し、`invalidation_reasons(previous)` は選択 source/edition、snapshot 全体、configuration、lockfile、toolchain、明示 policy、build profile/targets、意味的 contract、local implementation の変化を区別する。既存 snapshot identity は allocator id と origin version を除外するが、別の捕捉済み source や絶対 workspace root の変化は保守的に snapshot を失効させ得る。configuration 内容と明示 Proof policy は別入力のままとする。結果の保持は live editor/currentness、cache Hit、Kernel skip、publication 権限を与えず、広い profile と reuse 統合は延期する。
+`CurrentModuleInputs` は呼出時点の不変な観測結果である。`footprint()` は意味的結果を参照し、`invalidation_reasons(previous)` は選択 source/edition、snapshot 全体、configuration、lockfile、toolchain、明示 policy、build profile/targets、意味的 contract、local implementation の変化を区別する。既存 snapshot identity は allocator id と origin version を除外するが、別の捕捉済み source や絶対 workspace root の変化は保守的に snapshot を失効させ得る。configuration 内容と明示 Proof policy は別入力のままとする。結果の保持は live editor/currentness、cache Hit、Kernel skip、publication 権限を与えず、広い profile は延期する。
+
+`SourceLoadInputs::current_native_module_reuse(..., previous)` は opt-in 操作であり、
+同じ再構築と前後の currentness 検査を共有し、先に fresh proof evidence を生成しない。
+`CurrentModuleReuse` は合成した現在入力と Proof の不変 evidence を保持する。
+module 入力を先に比較し、source/snapshot 編集時は独立に照合した owner/VC 候補へ
+fallback する。edition、configuration、lockfile、toolchain、明示 policy、build の
+変更は保持候補を無効にする。`module_reused()` は不変 module の経路を示し、
+fresh/replayed 件数は実際の Proof 処理を示す。Proof は保持 name を現在の handoff に
+再束縛して Kernel で再検査する。Driver は dependency-free availability を認証し、
+snapshot の正規 dependency-reference fingerprint を付与して、Cache の明示的な
+known-empty validator を現在 target の metadata に適用する。`proof()` は既存の
+class、不完全な raw slice、publication gap を公開する。保持は publication 権限を
+与えず、currentness 検査も省略しない。
 
 ## Dependency lexical provider
 

@@ -222,6 +222,48 @@ impl ProofReuseValidator {
     pub fn validate(request: &ProofReuseValidationRequest) -> ProofReuseValidationOutcome {
         validate_proof_reuse(request)
     }
+
+    /// Validates explicit known-empty availability from a complete closed-source producer.
+    /// The Driver still owns current capture and composed phase-input authentication.
+    pub fn validate_known_empty(
+        request: &ProofReuseValidationRequest,
+        proof: &mizar_proof::status::SourceTheoremModuleReuse,
+        snapshot: &mizar_session::BuildSnapshot,
+    ) -> ProofReuseValidationOutcome {
+        if request
+            .current
+            .dependency_compatibility
+            .is_some_and(|compatibility| {
+                compatibility.dependency_schema_version != ArtifactSchemaVersion::new(1, 0)
+                    || compatibility.proof_reuse_schema_version != ArtifactSchemaVersion::new(1, 0)
+            })
+        {
+            return miss(
+                ProofReuseMissReason::UnsupportedSchema,
+                canonical_diagnostic_refs(request.diagnostic_refs.clone()),
+            );
+        }
+        if !request.environment.dependency_artifacts.is_empty()
+            || !snapshot.dependency_artifacts.is_empty()
+            || request
+                .current
+                .dependency_compatibility
+                .is_none_or(|compatibility| {
+                    compatibility.dependency_artifact_fingerprint
+                        != snapshot.dependency_artifact_fingerprint()
+                })
+            || !proof.footprint().is_complete()
+            || !proof.projections().iter().any(|projection| {
+                ProofReuseMetadataSnapshot::from(projection.reuse_metadata()) == request.current
+            })
+        {
+            return miss(
+                ProofReuseMissReason::DependencyArtifactMismatch,
+                canonical_diagnostic_refs(request.diagnostic_refs.clone()),
+            );
+        }
+        validate_proof_reuse_inner(request, true)
+    }
 }
 
 impl Default for ProofReuseValidationEnvironment {
@@ -282,6 +324,13 @@ impl From<&StatusReuseMetadata> for ProofReuseMetadataSnapshot {
 
 /// Validates a cached proof-reuse candidate against current metadata.
 pub fn validate_proof_reuse(request: &ProofReuseValidationRequest) -> ProofReuseValidationOutcome {
+    validate_proof_reuse_inner(request, false)
+}
+
+fn validate_proof_reuse_inner(
+    request: &ProofReuseValidationRequest,
+    known_empty: bool,
+) -> ProofReuseValidationOutcome {
     let diagnostic_refs = canonical_diagnostic_refs(request.diagnostic_refs.clone());
     let current = &request.current;
     let cached = &request.cached;
@@ -298,7 +347,7 @@ pub fn validate_proof_reuse(request: &ProofReuseValidationRequest) -> ProofReuse
             diagnostic_refs,
         );
     }
-    if dependency_artifacts_unavailable(&request.environment.dependency_artifacts) {
+    if !known_empty && dependency_artifacts_unavailable(&request.environment.dependency_artifacts) {
         return miss(
             ProofReuseMissReason::DependencyArtifactMismatch,
             diagnostic_refs,

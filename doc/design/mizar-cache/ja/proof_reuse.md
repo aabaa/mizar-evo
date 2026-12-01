@@ -128,6 +128,13 @@ trusted used-axioms reference hash は validation field でしかない。proof-
 必要な入力が missing、malformed、unknown、unsupported、mismatched の場合はすべて cache miss である。
 miss は再計算へ退化する。proof acceptance へは決して退化しない。
 
+`ProofReuseValidator::validate_known_empty` は不変な [Proof closed-source result](../../mizar-proof/ja/status.md#current-closed-module-proof-reuse) を追加で受け取る。
+producer の完全な coverage と現在の projection の厳密一致がある場合だけ、空 artifact list を
+既知の空集合として扱う。Driver が現在の capture と合成 phase 入力を認証し、以前の自己 artifact は依存にしない。
+通常の validation guard に加え、対応 compatibility schema と現在 snapshot の canonical な空 dependency-reference fingerprint を検査する。snapshot をまたぐ candidate は、Proof が保持 evidence を
+独立に再構築した現在 target に再束縛し、通常の Kernel/policy 検査を通した後でのみ到達する。
+従来 validator は空 artifact list を引き続き拒否する。Cache 結果は受理や公開の権限を与えない。
+
 ## Determinism
 
 validation predicate は以下に依存してはならない:

@@ -409,6 +409,13 @@ Retain the single-registration behavior and all non-transferable-database restri
 `is_complete` describes this bounded semantic-owner operation only. Contract dependencies bind normalized owners, visibility, the validated universal set-reflexivity statement and accepted guarantee. Definition and runtime execution dependencies are explicitly empty only for that closed profile. Proof syntax, policy and normalized same-check evidence belong to the separate implementation hash. Incomplete reasons withhold every dependency class and hash; unsupported declarations cannot disappear from the inventory.
 This does not complete existing raw VC slices or compose lexical/parser, edition, configuration/lock, toolchain or live-source bindings. Cache/reuse, publication, status promotion and broader module profiles retain their existing boundaries under [architecture 22](../../architecture/en/22.incremental_verification_contract.md#dependency-slice-completeness).
 
+## Current closed-module proof reuse
+
+`source_theorem_module_reuse(..., previous)` shares the complete accepted-module profile with the legacy footprint operation and returns opaque `SourceTheoremModuleReuse`.
+Only complete owner/VC coverage exposes current projections, retained proof names and the semantic footprint. Matching independently rebuilt owner/proof syntax, canonical VC/context and active policy allows name replay; current handoff encoding, parsing, Kernel checking and policy evaluation remain mandatory. Replay refusal falls back to fresh name production, and counters report the selected fresh/replay branches.
+The opt-in `DischargedBuiltin` projection carries a domain-separated deterministic discharge identity over authenticated normalized inputs, actual proof names, policy/profile and schema identities. Legacy status APIs retain absent discharge metadata; raw slices remain incomplete and publication remains separate.
+Dependency compatibility does not supply completeness or capture freshness. Driver owns composed current-input coverage; Cache may authenticate known-empty dependencies only against a matching current projection and this complete producer result. No Proof-to-Cache dependency is introduced.
+
 ## Source theorem original obligation identity
 
 `source_theorem_obligation_identity(source: &mizar_resolve::resolved_ast::SurfaceResolvedArena, check: &mizar_checker::type_checker::SourceTheoremCheck<'_>, symbols: &mizar_resolve::env::SymbolEnv, snapshot: mizar_session::BuildSnapshotId, vc_id: VcId) -> Result<(ProofObligationIdentity, mizar_vc::dependency_slice::DependencySlice), String>` is one additive inline function in `crates/mizar-proof/src/status.rs`.

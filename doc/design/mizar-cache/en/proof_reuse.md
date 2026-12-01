@@ -140,6 +140,17 @@ Any missing, malformed, unknown, unsupported, or mismatched required input is a
 cache miss. A miss degrades to recomputation. It never degrades to proof
 acceptance.
 
+`ProofReuseValidator::validate_known_empty` additionally accepts the opaque
+[Proof closed-source result](../../mizar-proof/en/status.md#current-closed-module-proof-reuse). Only complete producer coverage
+and an exact authenticated current projection establish that an empty artifact
+list is known empty. Driver authenticates the current capture and composed phase
+inputs; a previous self-artifact is not a dependency. All ordinary validation
+guards remain mandatory, including supported compatibility schemas and the current
+snapshot's canonical empty dependency-reference fingerprint. Cross-snapshot candidates reach this boundary only
+after Proof rebinds retained evidence to the independently rebuilt current
+target and replays normal Kernel/policy checks. The legacy validator continues
+to reject empty artifact lists. No cache result grants acceptance or publication.
+
 ## Determinism
 
 The validation predicate must not depend on:

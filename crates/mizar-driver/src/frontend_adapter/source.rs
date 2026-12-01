@@ -13,12 +13,17 @@ type NativeFrontendCachePayload = (
 /// Retaining this observation does not retain currentness or authorize cache reuse.
 #[derive(Debug)]
 pub struct CurrentModuleInputs {
+    context: CurrentModuleContext,
+    footprint: mizar_proof::status::AcceptedModuleFootprint,
+}
+
+#[derive(Debug)]
+struct CurrentModuleContext {
     snapshot: mizar_session::BuildSnapshot,
     source_index: usize,
     policy: Hash,
     profile: crate::request::BuildProfile,
     targets: crate::request::BuildTargets,
-    footprint: mizar_proof::status::AcceptedModuleFootprint,
 }
 
 impl CurrentModuleInputs {
@@ -28,6 +33,19 @@ impl CurrentModuleInputs {
 
     /// Reports conservative input changes independently of live session authority.
     pub fn invalidation_reasons(&self, previous: &Self) -> Vec<&'static str> {
+        let mut reasons = self.context.invalidation_reasons(&previous.context);
+        if self.footprint.contract_dependencies() != previous.footprint.contract_dependencies() {
+            reasons.push("contracts");
+        }
+        if self.footprint.implementation_hash() != previous.footprint.implementation_hash() {
+            reasons.push("implementation");
+        }
+        reasons
+    }
+}
+
+impl CurrentModuleContext {
+    fn invalidation_reasons(&self, previous: &Self) -> Vec<&'static str> {
         let source = &self.snapshot.source_versions[self.source_index];
         let old_source = &previous.snapshot.source_versions[previous.source_index];
         let changed = [
@@ -57,20 +75,42 @@ impl CurrentModuleInputs {
                 "build",
                 self.profile != previous.profile || self.targets != previous.targets,
             ),
-            (
-                "contracts",
-                self.footprint.contract_dependencies()
-                    != previous.footprint.contract_dependencies(),
-            ),
-            (
-                "implementation",
-                self.footprint.implementation_hash() != previous.footprint.implementation_hash(),
-            ),
         ];
         changed
             .into_iter()
             .filter_map(|(reason, changed)| changed.then_some(reason))
             .collect()
+    }
+}
+
+/// Retained evidence composed with authenticated current native module inputs.
+/// Every call reconstructs the current target and checks it through Kernel.
+#[derive(Debug)]
+pub struct CurrentModuleReuse {
+    context: CurrentModuleContext,
+    proof: mizar_proof::status::SourceTheoremModuleReuse,
+    module_reused: bool,
+}
+
+impl CurrentModuleReuse {
+    pub fn proof(&self) -> &mizar_proof::status::SourceTheoremModuleReuse {
+        &self.proof
+    }
+
+    pub fn footprint(&self) -> &mizar_proof::status::AcceptedModuleFootprint {
+        self.proof.footprint()
+    }
+
+    pub fn fresh_count(&self) -> usize {
+        self.proof.fresh_count()
+    }
+
+    pub fn replayed_count(&self) -> usize {
+        self.proof.replayed_count()
+    }
+
+    pub fn module_reused(&self) -> bool {
+        self.module_reused
     }
 }
 
@@ -85,6 +125,159 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         source: mizar_session::SourceId,
         policy: &mizar_proof::policy::VerifierPolicy,
     ) -> Result<CurrentModuleInputs, String> {
+        let (context, footprint) = self.reconstruct_current_module(
+            session,
+            snapshots,
+            lanes,
+            source,
+            policy,
+            |arena, check, env, _| {
+                let footprint = mizar_proof::status::source_theorem_module_footprint(
+                    arena,
+                    check,
+                    env,
+                    self.snapshot.id,
+                    policy,
+                )?;
+                if !footprint.is_complete() {
+                    return Err(format!(
+                        "current module inputs incomplete: {}",
+                        footprint.incomplete_reasons().join(", ")
+                    ));
+                }
+                Ok(footprint)
+            },
+        )?;
+        Ok(CurrentModuleInputs { context, footprint })
+    }
+
+    /// Replays eligible retained evidence against independently reconstructed current targets.
+    pub fn current_native_module_reuse<A: mizar_session::SessionIdAllocator>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+        previous: Option<&CurrentModuleReuse>,
+    ) -> Result<CurrentModuleReuse, String> {
+        let (context, (proof, module_reused)) = self.reconstruct_current_module(
+            session,
+            snapshots,
+            lanes,
+            source,
+            policy,
+            |arena, check, env, context| {
+                let previous = previous.filter(|previous| {
+                    context
+                        .invalidation_reasons(&previous.context)
+                        .iter()
+                        .all(|reason| matches!(*reason, "source" | "snapshot"))
+                });
+                let module_reused = previous.is_some_and(|previous| {
+                    context.invalidation_reasons(&previous.context).is_empty()
+                });
+                let proof = mizar_proof::status::source_theorem_module_reuse(
+                    arena,
+                    check,
+                    env,
+                    self.snapshot.id,
+                    policy,
+                    previous.map(|previous| &previous.proof),
+                )?;
+                if !proof.footprint().is_complete() {
+                    return Err(format!(
+                        "current module reuse incomplete: {}",
+                        proof.footprint().incomplete_reasons().join(", ")
+                    ));
+                }
+                let proof = proof.with_dependency_compatibility(
+                    mizar_proof::status::ProofReuseDependencyCompatibility::new(
+                        self.snapshot.dependency_artifact_fingerprint(),
+                        mizar_artifact::store::SchemaVersion::new(1, 0),
+                        mizar_artifact::store::SchemaVersion::new(1, 0),
+                    ),
+                );
+                use mizar_cache::{
+                    cache_key::{
+                        CompatibilityField, FootprintCompleteness, NamedSchemaVersion,
+                        SchemaVersion,
+                    },
+                    proof_reuse::{
+                        PROOF_REUSE_SCHEMA_VERSION, ProofReuseMetadataSnapshot,
+                        ProofReuseValidationEnvironment, ProofReuseValidationOutcome,
+                        ProofReuseValidationRequest, ProofReuseValidator,
+                    },
+                };
+                let environment = ProofReuseValidationEnvironment {
+                    proof_reuse_schema_versions: vec![NamedSchemaVersion {
+                        schema_family: "mizar-cache/proof-reuse".to_owned(),
+                        name: "validator".to_owned(),
+                        version: SchemaVersion::new(PROOF_REUSE_SCHEMA_VERSION),
+                    }],
+                    toolchain_compatibility: vec![CompatibilityField {
+                        family: "mizar-session/toolchain".to_owned(),
+                        field_name: "identity".to_owned(),
+                        value: self.snapshot.toolchain.identity().to_owned(),
+                    }],
+                    policy_compatibility: vec![CompatibilityField {
+                        family: "mizar-proof/verifier-policy".to_owned(),
+                        field_name: "profile".to_owned(),
+                        value: policy.profile_id().to_owned(),
+                    }],
+                    footprint_completeness: FootprintCompleteness::Complete,
+                    uncacheable: false,
+                    ..Default::default()
+                };
+                for projection in proof.projections() {
+                    let current = ProofReuseMetadataSnapshot::from(projection.reuse_metadata());
+                    // Proof has already rebound retained evidence to the current target and
+                    // replayed Kernel. Cache validates that resulting current representation.
+                    let request = ProofReuseValidationRequest {
+                        cached: current.clone(),
+                        current,
+                        environment: environment.clone(),
+                        diagnostic_refs: Vec::new(),
+                    };
+                    match ProofReuseValidator::validate_known_empty(&request, &proof, self.snapshot)
+                    {
+                        ProofReuseValidationOutcome::Hit(_) => {}
+                        ProofReuseValidationOutcome::Miss(miss) => {
+                            return Err(format!(
+                                "current module reuse cache validation: {:?}",
+                                miss.reason
+                            ));
+                        }
+                        _ => return Err("unsupported module reuse validation outcome".to_owned()),
+                    }
+                }
+                let module_reused = module_reused
+                    && proof.fresh_count() == 0
+                    && proof.replayed_count() == proof.projections().len();
+                Ok((proof, module_reused))
+            },
+        )?;
+        Ok(CurrentModuleReuse {
+            context,
+            proof,
+            module_reused,
+        })
+    }
+
+    fn reconstruct_current_module<A: mizar_session::SessionIdAllocator, T>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+        operation: impl FnOnce(
+            &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+            &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+            &mizar_resolve::env::SymbolEnv,
+            &CurrentModuleContext,
+        ) -> Result<T, String>,
+    ) -> Result<(CurrentModuleContext, T), String> {
         use crate::request::{BuildSessionOutcome, BuildSessionState};
         let validate = || {
             let request = session.request();
@@ -188,27 +381,15 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
                 &arena, &typed, &scope, &env, &labels, &resolved, None,
             )?;
-            let footprint = mizar_proof::status::source_theorem_module_footprint(
-                &arena,
-                &check,
-                &env,
-                self.snapshot.id,
-                policy,
-            )?;
-            if !footprint.is_complete() {
-                return Err(format!(
-                    "current module inputs incomplete: {}",
-                    footprint.incomplete_reasons().join(", ")
-                ));
-            }
-            Ok(CurrentModuleInputs {
+            let context = CurrentModuleContext {
                 snapshot: self.snapshot.clone(),
                 source_index,
                 policy: policy.policy_fingerprint().hash(),
                 profile: session.request().profile.clone(),
                 targets: session.request().targets.clone(),
-                footprint,
-            })
+            };
+            let result = operation(&arena, &check, &env, &context)?;
+            Ok((context, result))
         })();
         validate()?;
         result

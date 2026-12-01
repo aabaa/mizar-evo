@@ -391,6 +391,13 @@ orchestration 内で producer を使い、任意の public database を証明権
 `is_complete` はこの有界 semantic-owner 操作だけを表す。contract dependency は正規化 owner、visibility、検証済み集合反射律の全称命題と受理保証を束縛する。definition と runtime execution の dependency は当該 profile に限り明示的に空であり、証明構文・policy・同じ check の正規化 evidence は別の implementation hash に含める。不完全理由があれば全 dependency class と hash を返さず、未対応宣言を inventory から脱落させない。
 既存 raw VC slice の完全化、lexical/parser・edition・configuration/lock・toolchain・live source の合成は行わない。cache/reuse、publication、status promotion と一般 module profile は [architecture 22](../../architecture/ja/22.incremental_verification_contract.md#dependency-slice-完全性) の既存境界を保持する。
 
+## Current closed-module proof reuse
+
+`source_theorem_module_reuse(..., previous)` は旧 footprint 操作と同じ完全な accepted-module profile を共有し、不透明な `SourceTheoremModuleReuse` を返す。
+全 owner/VC の coverage を検証した場合だけ、現在の projection・保持した proof names・semantic footprint を公開する。独立再構成した owner/proof syntax、canonical VC/context と現在の policy が一致すれば names を再利用するが、現在の handoff の encode・parse・Kernel 検査・policy 評価は必須である。replay 拒否時は fresh な names 生成へ戻り、counter は選択した fresh/replay 分岐を数える。
+opt-in の `DischargedBuiltin` projection は認証済み正規化入力、実 names、policy/profile と schema identity を domain-separated discharge hash に束縛する。旧 status API の discharge 不在、raw slice の不完全性、独立した publication 境界は維持する。
+compatibility は completeness や capture currentness を与えない。Driver が現在入力の合成 coverage を所有し、Cache は現在の projection と完全な producer result の一致によってのみ既知空依存を認証する。Proof-to-Cache 依存は追加しない。
+
 ## Source theorem original obligation identity
 
 `source_theorem_obligation_identity(source: &mizar_resolve::resolved_ast::SurfaceResolvedArena, check: &mizar_checker::type_checker::SourceTheoremCheck<'_>, symbols: &mizar_resolve::env::SymbolEnv, snapshot: mizar_session::BuildSnapshotId, vc_id: VcId) -> Result<(ProofObligationIdentity, mizar_vc::dependency_slice::DependencySlice), String>` を `crates/mizar-proof/src/status.rs` に一つの inline function として追加する。

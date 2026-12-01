@@ -214,6 +214,7 @@ Top-level public items:
 Public functions and methods:
 
 - `ProofReuseValidator::validate`
+- `ProofReuseValidator::validate_known_empty`: authenticated closed-source availability; [boundary](./proof_reuse.md#validation-predicate).
 - `validate_proof_reuse`
 
 | Spec promise | Source evidence | Test evidence | Status |

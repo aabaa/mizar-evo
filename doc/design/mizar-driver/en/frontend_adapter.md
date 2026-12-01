@@ -64,7 +64,21 @@ The real Frontend service below consumes frontend-owned preprocessing, lexing, p
 ## Current module input observation
 
 `SourceLoadInputs::current_native_module_inputs(session, snapshots, lanes, source, policy)` validates the exact protected session capture, registered request snapshot and supplied current Driver lane before and after reconstruction, including lower errors. It reuses native Disk plan/index/root binding and actual configuration/lock content checks, then reconstructs Frontend/Resolver/Checker from retained bytes and invokes Proof's closed theorem-reflexivity module footprint. Dependencies, imports, recovery, unsupported declarations and unaccepted modules refuse.
-`CurrentModuleInputs` is an immutable point-current observation. Its `footprint()` borrows the semantic result; `invalidation_reasons(previous)` separates selected source/edition, whole snapshot, configuration, lockfile, toolchain, explicit policy, build profile/targets, semantic contracts and local implementation changes. Existing snapshot identity ignores allocator ids and origin versions; another captured source or absolute workspace root may conservatively invalidate the snapshot. Configuration content and explicit Proof policy remain separate inputs. Retention grants no live editor/currentness, cache Hit, Kernel skip or publication authority; broader profiles and reuse integration remain deferred.
+`CurrentModuleInputs` is an immutable point-current observation. Its `footprint()` borrows the semantic result; `invalidation_reasons(previous)` separates selected source/edition, whole snapshot, configuration, lockfile, toolchain, explicit policy, build profile/targets, semantic contracts and local implementation changes. Existing snapshot identity ignores allocator ids and origin versions; another captured source or absolute workspace root may conservatively invalidate the snapshot. Configuration content and explicit Proof policy remain separate inputs. Retention grants no live editor/currentness, cache Hit, Kernel skip or publication authority; broader profiles remain deferred.
+
+`SourceLoadInputs::current_native_module_reuse(..., previous)` is an opt-in operation
+sharing those pre/post guards and reconstruction, without first producing fresh
+proof evidence. `CurrentModuleReuse` retains the composed current-input closure
+and Proof's immutable evidence. It compares the module closure first; source and
+snapshot edits may fall back to independently matched owner/VC candidates, while
+edition, configuration, lockfile, toolchain, explicit policy and build changes
+suppress retained candidates. `module_reused()` distinguishes the unchanged
+module path; fresh/replayed counts report actual Proof work. Proof rebinds retained
+names to current handoffs and replays Kernel. Driver authenticates dependency-free
+availability, attaches the snapshot's canonical dependency-reference fingerprint,
+and invokes Cache's explicit known-empty validator on current-target metadata.
+`proof()` exposes the preserved classes, incomplete raw slices and publication
+gaps; retention neither authorizes publication nor bypasses currentness.
 
 ## Dependency lexical provider
 

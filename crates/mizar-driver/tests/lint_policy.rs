@@ -793,7 +793,7 @@ fn lib_has_unexpected_code_line(line: &str) -> bool {
         && line != "pub mod events;"
         && line != "mod frontend_adapter;"
         && line != "pub mod registry;"
-        && line != "pub use frontend_adapter::CurrentModuleInputs;"
+        && line != "pub use frontend_adapter::{CurrentModuleInputs, CurrentModuleReuse};"
         && line != "pub use frontend_adapter::native_algorithm_core_from_storage_bytes;"
         && line != "pub use frontend_adapter::native_algorithm_core_storage_bytes;"
         && line != "pub use frontend_adapter::native_algorithm_vc_from_storage_bytes;"

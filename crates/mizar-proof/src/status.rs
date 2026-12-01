@@ -8900,6 +8900,50 @@ fn check_source_theorem_reflexivity_payload(
     ),
     String,
 > {
+    check_source_theorem_reflexivity_payload_with_names(
+        source,
+        check,
+        symbols,
+        snapshot,
+        vc_id,
+        policy,
+        include_metadata,
+        None,
+    )
+    .map(
+        |(result, decision, handoff, bytes, metadata, core, vcs, _)| {
+            (result, decision, handoff, bytes, metadata, core, vcs)
+        },
+    )
+}
+
+#[expect(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    reason = "Shares the authenticated fresh/replay path without a single-use request type"
+)]
+fn check_source_theorem_reflexivity_payload_with_names(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    snapshot: mizar_session::BuildSnapshotId,
+    vc_id: VcId,
+    policy: &VerifierPolicy,
+    include_metadata: bool,
+    retained_names: Option<&[Vec<u8>]>,
+) -> Result<
+    (
+        KernelCheckResult,
+        crate::policy::PolicyDecision,
+        mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+        Vec<u8>,
+        Option<mizar_artifact::proof_witness::KernelAcceptanceMetadata>,
+        mizar_core::core_ir::CoreIr,
+        mizar_vc::vc_ir::VcSet,
+        Vec<Vec<u8>>,
+    ),
+    String,
+> {
     use crate::policy::{PolicyCandidate, ProofPolicyEvaluator};
     use mizar_kernel::{
         certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
@@ -8948,9 +8992,13 @@ fn check_source_theorem_reflexivity_payload(
         Fingerprint::new(target.algorithm_id, target.digest.clone()),
         KernelProfileRecord::v1(profile.profile_id, tautology),
     );
-    let parsed = parse_formula_evidence(&bytes, &parse_context)
-        .map_err(|error| format!("theorem.proof.parse:{error:?}"))?;
-    let names = mizar_atp::backend::encode_local_variable_reflexivity_names(&parsed)?;
+    let names = if let Some(names) = retained_names {
+        names.to_vec()
+    } else {
+        let parsed = parse_formula_evidence(&bytes, &parse_context)
+            .map_err(|error| format!("theorem.proof.parse:{error:?}"))?;
+        mizar_atp::backend::encode_local_variable_reflexivity_names(&parsed)?
+    };
     let bytes = handoff.encode_local_evidence(Some(&names))?;
     parse_context.accepted_schema_versions.insert(2);
     let parsed = parse_formula_evidence(&bytes, &parse_context)
@@ -9039,7 +9087,7 @@ fn check_source_theorem_reflexivity_payload(
     } else {
         None
     };
-    Ok((result, decision, handoff, bytes, metadata, core, vcs))
+    Ok((result, decision, handoff, bytes, metadata, core, vcs, names))
 }
 
 /// Returns ordinary acceptance metadata and the exact wire from one genuine theorem check.
@@ -10048,6 +10096,53 @@ impl AcceptedModuleFootprint {
     }
 }
 
+/// Immutable, producer-authenticated evidence for the closed theorem module profile.
+/// Raw slices remain incomplete; callers must compose current build/capture inputs.
+#[derive(Debug)]
+pub struct SourceTheoremModuleReuse {
+    footprint: AcceptedModuleFootprint,
+    projections: Vec<ProofStatusProjection>,
+    raw_slices: Vec<mizar_vc::dependency_slice::DependencySlice>,
+    retained: Vec<(ProofObligationIdentity, Hash, Vec<Vec<u8>>)>,
+    fresh_count: usize,
+    replayed_count: usize,
+}
+
+impl SourceTheoremModuleReuse {
+    pub const fn footprint(&self) -> &AcceptedModuleFootprint {
+        &self.footprint
+    }
+
+    pub fn projections(&self) -> &[ProofStatusProjection] {
+        &self.projections
+    }
+
+    pub fn raw_slices(&self) -> &[mizar_vc::dependency_slice::DependencySlice] {
+        &self.raw_slices
+    }
+
+    pub const fn fresh_count(&self) -> usize {
+        self.fresh_count
+    }
+
+    pub const fn replayed_count(&self) -> usize {
+        self.replayed_count
+    }
+
+    #[must_use]
+    pub fn with_dependency_compatibility(
+        mut self,
+        compatibility: ProofReuseDependencyCompatibility,
+    ) -> Self {
+        self.projections = self
+            .projections
+            .into_iter()
+            .map(|projection| projection.with_dependency_compatibility(compatibility))
+            .collect();
+        self
+    }
+}
+
 /// Accepts every owner of the closed builtin-set reflexivity module profile.
 /// Source freshness and the composed frontend/build/cache footprint remain caller-owned.
 pub fn source_theorem_module_footprint(
@@ -10057,6 +10152,32 @@ pub fn source_theorem_module_footprint(
     snapshot: mizar_session::BuildSnapshotId,
     policy: &VerifierPolicy,
 ) -> Result<AcceptedModuleFootprint, String> {
+    source_theorem_module_evidence(source, check, symbols, snapshot, policy, None, false)
+        .map(|result| result.footprint)
+}
+
+/// Produces current trusted statuses, replaying matching retained names through Kernel.
+/// Unsupported or incomplete modules never expose partial reuse eligibility.
+pub fn source_theorem_module_reuse(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+    previous: Option<&SourceTheoremModuleReuse>,
+) -> Result<SourceTheoremModuleReuse, String> {
+    source_theorem_module_evidence(source, check, symbols, snapshot, policy, previous, true)
+}
+
+fn source_theorem_module_evidence(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+    previous: Option<&SourceTheoremModuleReuse>,
+    retain: bool,
+) -> Result<SourceTheoremModuleReuse, String> {
     use mizar_artifact::store::{CanonicalHashDomain, CanonicalJson as J, HashClass};
     use mizar_checker::source_statement::{
         SourceStatementRecovery, SourceTheoremRole, SourceTheoremStatus,
@@ -10070,10 +10191,17 @@ pub fn source_theorem_module_footprint(
     };
 
     let incomplete = |reason: &str| {
-        Ok(AcceptedModuleFootprint {
-            incomplete_reasons: vec![reason.to_owned()],
-            contracts: Vec::new(),
-            implementation: None,
+        Ok(SourceTheoremModuleReuse {
+            footprint: AcceptedModuleFootprint {
+                incomplete_reasons: vec![reason.to_owned()],
+                contracts: Vec::new(),
+                implementation: None,
+            },
+            projections: Vec::new(),
+            raw_slices: Vec::new(),
+            retained: Vec::new(),
+            fresh_count: 0,
+            replayed_count: 0,
         })
     };
     let ast = mizar_resolve::symbols::validated_source_symbol_ast(source, symbols)?;
@@ -10149,6 +10277,11 @@ pub fn source_theorem_module_footprint(
             hex(&value.digest),
         ])
     };
+    let mut projections = Vec::new();
+    let mut raw_slices = Vec::new();
+    let mut retained = Vec::new();
+    let mut fresh_count = 0;
+    let mut replayed_count = 0;
     let mut covered = std::collections::BTreeSet::new();
     let mut contracts = Vec::new();
     let mut evidence = Vec::new();
@@ -10191,12 +10324,51 @@ pub fn source_theorem_module_footprint(
             SchemaVersion::new(1, 0),
         )
         .hash(&contract, &[]);
-        let (result, _, handoff, _, metadata, checked_core, checked_vcs) =
-            match check_source_theorem_reflexivity_payload(
-                source, &fresh, symbols, snapshot, vc.id, policy, true,
-            ) {
-                Ok(value) => value,
-                Err(error) => return incomplete(&format!("theorem.footprint.acceptance:{error}")),
+        let identity_slice = retain
+            .then(|| source_theorem_obligation_identity(source, &fresh, symbols, snapshot, vc.id))
+            .transpose()?;
+        let previous_names = identity_slice.as_ref().and_then(|(identity, _)| {
+            previous
+                .filter(|previous| previous.footprint.is_complete())?
+                .retained
+                .iter()
+                .find(|(old_identity, old_policy, _)| {
+                    old_identity == identity && *old_policy == policy.policy_fingerprint().hash()
+                })
+                .map(|(_, _, names)| names.as_slice())
+        });
+        let replay = previous_names.and_then(|names| {
+            check_source_theorem_reflexivity_payload_with_names(
+                source,
+                &fresh,
+                symbols,
+                snapshot,
+                vc.id,
+                policy,
+                true,
+                Some(names),
+            )
+            .ok()
+            .filter(|(result, decision, _, _, metadata, _, _, _)| {
+                result.status() == KernelCheckStatus::Accepted
+                    && decision.class == crate::policy::CandidatePolicyClass::DischargedBuiltin
+                    && metadata.is_some()
+            })
+        });
+        let (result, decision, handoff, _, metadata, checked_core, checked_vcs, names) =
+            if let Some(value) = replay {
+                replayed_count += 1;
+                value
+            } else {
+                fresh_count += 1;
+                match check_source_theorem_reflexivity_payload_with_names(
+                    source, &fresh, symbols, snapshot, vc.id, policy, true, None,
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return incomplete(&format!("theorem.footprint.acceptance:{error}"));
+                    }
+                }
             };
         if checked_core != core || checked_vcs != vcs {
             return Err("theorem.footprint.mismatched_check".to_owned());
@@ -10227,7 +10399,7 @@ pub fn source_theorem_module_footprint(
         // provenance and allocation-dependent owner ids with authenticated owner syntax.
         // Reflexivity equality instances are derived from these formula bytes by
         // the existing payload checker; this profile has no substitution/import input.
-        evidence.push(J::array([
+        let accepted_evidence = J::array([
             hex(contract.as_bytes()),
             hex(&syntax[&owner.symbol]),
             J::string(envelope.schema_version().to_string()),
@@ -10241,7 +10413,76 @@ pub fn source_theorem_module_footprint(
             J::array(hypotheses),
             fingerprint(&envelope.final_goal().formula_fingerprint),
             hex(&envelope.final_goal().formula_bytes),
-        ]));
+        ]);
+        if let Some((identity, slice)) = identity_slice {
+            use crate::selection::{
+                ProofEvidenceCandidate, ProofEvidenceSet, VcProofSelection,
+                merge_artifact_proof_selections, select_winner,
+            };
+            let origin = KernelEvidenceOrigin::BuiltinDischarge;
+            let discharge = J::object([
+                ("authenticated_inputs", accepted_evidence.clone()),
+                ("proof_names", J::array(names.iter().map(|name| hex(name)))),
+                ("policy", hex(policy.policy_fingerprint().hash().as_bytes())),
+                (
+                    "policy_schema",
+                    J::string(policy.schema_version().to_string()),
+                ),
+                (
+                    "checker_schema",
+                    J::string(policy.checker_schema_version().to_string()),
+                ),
+                ("generation_schema", J::string("source-theorem-local-v1")),
+                ("vc_schema", J::string("vc-v1")),
+                ("kernel_profile", J::string("v1:1:reject")),
+                ("evidence_schema", J::string("2")),
+                (
+                    "candidate_anchor",
+                    J::string(identity.obligation_anchor().as_str()),
+                ),
+            ])
+            .map_err(|error| error.to_string())?;
+            let discharge = CanonicalHashDomain::new(
+                HashClass::Interface,
+                "mizar-proof/source-theorem-builtin-discharge",
+                SchemaVersion::new(1, 0),
+            )
+            .hash(&discharge, &[]);
+            if decision.class != crate::policy::CandidatePolicyClass::DischargedBuiltin {
+                return incomplete("theorem.footprint.acceptance");
+            }
+            let target = result.target_vc_fingerprint().sort_bytes();
+            let id = CandidateSourceId::new(format!(
+                "source-theorem-reflexivity-v1:{}",
+                source_discharge_hex(&target),
+            ))
+            .map_err(|error| error.to_string())?;
+            let candidate = ProofEvidenceCandidate::from_trusted_kernel_input(
+                id,
+                &KernelPolicyInput::from_kernel_result(&result, origin),
+            )
+            .ok_or_else(|| "theorem.footprint.acceptance".to_owned())?
+            .with_deterministic_discharge_hash(discharge);
+            let selection = select_winner(
+                &ProofEvidenceSet::new(target, None, policy.clone()).with_candidates([candidate]),
+            );
+            let merged =
+                merge_artifact_proof_selections([], [VcProofSelection::new(vc.id, selection)])
+                    .map_err(|error| error.to_string())?;
+            let [selection] = <[_; 1]>::try_from(merged)
+                .map_err(|_| "theorem.footprint.acceptance".to_owned())?;
+            let reference = TrustedUsedAxiomsRef::from_kernel_result(&result, origin)
+                .map_err(|error| error.to_string())?;
+            let projection = project_status(
+                ProofStatusProjectionInput::new(selection, policy.clone(), identity.clone())
+                    .with_trusted_used_axioms(reference),
+            )
+            .map_err(|error| error.to_string())?;
+            projections.push(projection);
+            raw_slices.push(slice);
+            retained.push((identity, policy.policy_fingerprint().hash(), names));
+        }
+        evidence.push(accepted_evidence);
         contracts.push(contract);
     }
     if covered != owners {
@@ -10254,17 +10495,24 @@ pub fn source_theorem_module_footprint(
         ("accepted_evidence", J::array(evidence)),
     ])
     .map_err(|error| error.to_string())?;
-    Ok(AcceptedModuleFootprint {
-        incomplete_reasons: Vec::new(),
-        contracts,
-        implementation: Some(
-            CanonicalHashDomain::new(
-                HashClass::Implementation,
-                "mizar-proof/accepted-module-implementation",
-                SchemaVersion::new(1, 0),
-            )
-            .hash(&implementation, &[]),
-        ),
+    Ok(SourceTheoremModuleReuse {
+        footprint: AcceptedModuleFootprint {
+            incomplete_reasons: Vec::new(),
+            contracts,
+            implementation: Some(
+                CanonicalHashDomain::new(
+                    HashClass::Implementation,
+                    "mizar-proof/accepted-module-implementation",
+                    SchemaVersion::new(1, 0),
+                )
+                .hash(&implementation, &[]),
+            ),
+        },
+        projections,
+        raw_slices,
+        retained,
+        fresh_count,
+        replayed_count,
     })
 }
 

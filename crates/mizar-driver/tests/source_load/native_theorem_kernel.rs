@@ -52,7 +52,7 @@ fn with_module_footprint_source<R>(
     inspect(&arena, &env, input.snapshot)
 }
 
-fn with_module_footprint_check<R>(
+pub(super) fn with_module_footprint_check<R>(
     text: &str,
     source_offset: usize,
     inspect: impl FnOnce(

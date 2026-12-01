@@ -214,6 +214,7 @@ Top-level public item:
 Public function / method:
 
 - `ProofReuseValidator::validate`
+- `ProofReuseValidator::validate_known_empty`: 認証済み closed-source availability。[境界](./proof_reuse.md#validation-predicate)。
 - `validate_proof_reuse`
 
 | Spec promise | Source evidence | Test evidence | Status |
