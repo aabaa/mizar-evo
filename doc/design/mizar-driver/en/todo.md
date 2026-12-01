@@ -740,3 +740,5 @@ Check the task off here once tests pass.
 - Persistent storage/retrieval follow-up: PERF-B07, PERF-E03, PERF-C06 (consumer; B01/C03 retain integration).
 
 - [STEP6-COMPAT](../../task_contracts/en/STEP6-COMPAT.md): current source/snapshot/configuration input producer for PERF-C03.
+
+- [PERF-C03](../../task_contracts/en/PERF-C03.md): current module and VC reuse.

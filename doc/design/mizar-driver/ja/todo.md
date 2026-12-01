@@ -707,3 +707,5 @@ cargo test -p mizar-frontend
 - 永続保存・項検索の後続作業: PERF-B07, PERF-E03, PERF-C06 (consumer; B01/C03 retain integration).
 
 - [STEP6-COMPAT](../../task_contracts/ja/STEP6-COMPAT.md): current source/snapshot/configuration input producer for PERF-C03.
+
+- [PERF-C03](../../task_contracts/ja/PERF-C03.md): current module and VC reuse.

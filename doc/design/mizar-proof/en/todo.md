@@ -581,3 +581,5 @@ Check the task off here once tests pass.
 - Persistent storage/retrieval follow-up: PERF-E03, PERF-E05 (consumer; preserve witness identity and acceptance).
 
 - Draft contract: [PERF-D08](../../task_contracts/en/PERF-D08.md). PERF-D11, PERF-D12 (conditional follow-up).
+
+- [PERF-C03](../../task_contracts/en/PERF-C03.md): current module and VC reuse.

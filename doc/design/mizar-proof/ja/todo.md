@@ -559,3 +559,5 @@ cargo test -p mizar-cache
 - 永続保存・項検索の後続作業: PERF-E03, PERF-E05 (consumer; preserve witness identity and acceptance).
 
 - 契約草案: [PERF-D08](../../task_contracts/ja/PERF-D08.md). PERF-D11, PERF-D12 (conditional follow-up).
+
+- [PERF-C03](../../task_contracts/ja/PERF-C03.md): current module and VC reuse.
