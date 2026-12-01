@@ -2320,3 +2320,129 @@ fn native_theorem_kernel_handoff_core_vc_caller_preserves_refusals() {
         );
     }
 }
+
+#[test]
+fn native_theorem_reuse_handoff_preserves_incomplete_source_evidence() {
+    use mizar_artifact::store::SchemaVersion as ArtifactSchema;
+    use mizar_cache::{
+        cache_key::{
+            CompatibilityField, DependencyArtifactAvailability, FootprintCompleteness,
+            NamedSchemaVersion, SchemaVersion,
+        },
+        proof_reuse::{
+            PROOF_REUSE_SCHEMA_VERSION, ProofReuseMetadataSnapshot, ProofReuseMissReason,
+            ProofReuseValidationEnvironment, ProofReuseValidationOutcome,
+            ProofReuseValidationRequest, ProofReuseValidator,
+        },
+    };
+    use mizar_proof::{
+        policy::VerifierPolicy,
+        selection::ProofWinnerClass,
+        status::{ProofReuseDependencyCompatibility, check_source_theorem_reflexivity_with_status},
+    };
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    with_module_footprint_check(text, 0, |arena, env, snapshot, check| {
+        let policy = VerifierPolicy::release();
+        let footprint = mizar_proof::status::source_theorem_module_footprint(
+            arena, check, env, snapshot, &policy,
+        )
+        .unwrap();
+        assert!(footprint.is_complete());
+        let (_, vcs, result, _, original, slice) = check_source_theorem_reflexivity_with_status(
+            arena,
+            check,
+            env,
+            snapshot,
+            mizar_vc::vc_ir::VcId::new(0),
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(
+            result.status(),
+            mizar_kernel::checker::KernelCheckStatus::Accepted
+        );
+        assert!(original.trusted_used_axioms().is_some());
+        let compatibility = ProofReuseDependencyCompatibility::new(
+            footprint.implementation_hash().unwrap(),
+            ArtifactSchema::new(1, 0),
+            ArtifactSchema::new(2, 0),
+        );
+        // Supplied boundary metadata is not a composed footprint or publication receipt.
+        let attached = original
+            .clone()
+            .with_dependency_compatibility(compatibility);
+        assert_eq!(
+            attached.selected_class(),
+            ProofWinnerClass::DischargedBuiltin
+        );
+        assert_eq!(attached.projected_status(), original.projected_status());
+        assert_eq!(
+            attached.artifact_publication(),
+            original.artifact_publication()
+        );
+        assert_eq!(
+            attached.trusted_used_axioms(),
+            original.trusted_used_axioms()
+        );
+        assert!(attached.accepted_witness_obligation_id().is_none());
+        let current = ProofReuseMetadataSnapshot::from(attached.reuse_metadata());
+        let mut expected = ProofReuseMetadataSnapshot::from(original.reuse_metadata());
+        assert_ne!(
+            current.proof_reuse_validation_hash,
+            expected.proof_reuse_validation_hash
+        );
+        expected.dependency_compatibility = Some(compatibility.into());
+        expected.proof_reuse_validation_hash = current.proof_reuse_validation_hash;
+        assert_eq!(current, expected);
+        assert!(current.selected_proof_witness_hash.is_none());
+        assert!(current.deterministic_discharge_hash.is_none());
+        assert!(!current.cache_reuse_predicate_complete);
+        assert!(!slice.is_complete());
+        assert!(slice.requires_cache_miss());
+        assert_eq!(slice.status(), &mizar_vc::vc_ir::VcStatus::Open);
+        assert!(
+            vcs.vcs()
+                .iter()
+                .all(|vc| vc.status == mizar_vc::vc_ir::VcStatus::Open)
+        );
+
+        // Isolate the actual incomplete slice even under otherwise permissive lookup guards.
+        let environment = ProofReuseValidationEnvironment {
+            proof_reuse_schema_versions: vec![NamedSchemaVersion {
+                schema_family: "mizar-cache/proof-reuse".into(),
+                name: "validator".into(),
+                version: SchemaVersion::new(PROOF_REUSE_SCHEMA_VERSION),
+            }],
+            toolchain_compatibility: vec![CompatibilityField {
+                family: "toolchain".into(),
+                field_name: "test".into(),
+                value: "current".into(),
+            }],
+            policy_compatibility: vec![CompatibilityField {
+                family: "policy".into(),
+                field_name: "test".into(),
+                value: "current".into(),
+            }],
+            dependency_artifacts: vec![DependencyArtifactAvailability {
+                package_id: "alpha".into(),
+                module_path: "main".into(),
+                artifact_kind: "test-guard".into(),
+                artifact_path: "test-guard".into(),
+                domain: "test-guard".into(),
+                digest: compatibility.dependency_artifact_fingerprint(),
+            }],
+            footprint_completeness: FootprintCompleteness::IncompleteUncacheable,
+            ..Default::default()
+        };
+        let outcome = ProofReuseValidator::validate(&ProofReuseValidationRequest {
+            cached: current.clone(),
+            current,
+            environment,
+            diagnostic_refs: Vec::new(),
+        });
+        let ProofReuseValidationOutcome::Miss(miss) = outcome else {
+            panic!("semantic-owner completeness must not grant proof reuse")
+        };
+        assert_eq!(miss.reason, ProofReuseMissReason::IncompleteFootprint);
+    });
+}

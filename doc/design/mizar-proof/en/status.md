@@ -196,6 +196,8 @@ selected proof witness hash, `DischargedBuiltin` requires the deterministic
 discharge hash, and non-trusted classes remain exported metadata only rather
 than complete proof-reuse hits.
 
+`ProofStatusProjection::with_dependency_compatibility` attaches the existing artifact/cache-boundary input after projection and recomputes the validation hash; it preserves all other fields. Like the input-time setter, it establishes neither completeness nor currentness. Genuine source reflexivity still lacks a deterministic discharge hash and has an incomplete raw VC slice, so attachment alone remains a Cache miss.
+
 ## Deferred And External Dependency Gaps
 
 | Gap | Classification | Handling |

@@ -118,7 +118,12 @@ fn snapshot(class: ProofWinnerClass) -> ProofReuseMetadataSnapshot {
 
 #[test]
 fn status_reuse_metadata_conversion_carries_accepted_goal_polarity() {
-    let projection = projected_kernel_status();
+    let projection = projected_trusted_status(KernelEvidenceOrigin::AtpFormulaSubstitution, true)
+        .with_dependency_compatibility(ProofReuseDependencyCompatibility::new(
+            hash(24),
+            version(1, 0),
+            version(2, 0),
+        ));
     let metadata = projection.reuse_metadata();
     assert_eq!(
         metadata
@@ -135,6 +140,87 @@ fn status_reuse_metadata_conversion_carries_accepted_goal_polarity() {
     );
     assert_eq!(snapshot.selected_proof_witness_hash, Some(hash(50)));
     assert!(snapshot.cache_reuse_predicate_complete);
+}
+
+#[test]
+fn late_attached_trusted_projections_validate_only_with_required_hash_and_environment() {
+    for (origin, class, selected_hash, missing_hash) in [
+        (
+            KernelEvidenceOrigin::AtpFormulaSubstitution,
+            ProofWinnerClass::KernelVerified,
+            hash(50),
+            ProofReuseMissReason::SelectedWitnessHashMissing,
+        ),
+        (
+            KernelEvidenceOrigin::BuiltinDischarge,
+            ProofWinnerClass::DischargedBuiltin,
+            hash(51),
+            ProofReuseMissReason::DeterministicDischargeHashMissing,
+        ),
+    ] {
+        let unattached = projected_trusted_status(origin, true);
+        let compatibility =
+            ProofReuseDependencyCompatibility::new(hash(24), version(1, 0), version(2, 0));
+        let attached = unattached
+            .clone()
+            .with_dependency_compatibility(compatibility);
+        let current = ProofReuseMetadataSnapshot::from(attached.reuse_metadata());
+        let request = ProofReuseValidationRequest {
+            cached: current.clone(),
+            current,
+            environment: cacheable_environment(),
+            diagnostic_refs: Vec::new(),
+        };
+        let accepted = hit(&request);
+        assert_eq!(accepted.selected_class, class);
+        assert_eq!(accepted.witness_or_discharge_hash, selected_hash);
+        assert_eq!(
+            accepted.proof_reuse_validation_hash,
+            attached.reuse_metadata().proof_reuse_validation_hash()
+        );
+
+        let missing =
+            projected_trusted_status(origin, false).with_dependency_compatibility(compatibility);
+        for (projection, expected) in [
+            (
+                unattached,
+                ProofReuseMissReason::IncompleteUpstreamPredicate,
+            ),
+            (missing, missing_hash),
+        ] {
+            let mut incomplete = request.clone();
+            incomplete.current = ProofReuseMetadataSnapshot::from(projection.reuse_metadata());
+            incomplete.cached = incomplete.current.clone();
+            assert_eq!(miss_reason(&incomplete), expected);
+        }
+        for (environment, expected) in [
+            (
+                ProofReuseValidationEnvironment {
+                    footprint_completeness: FootprintCompleteness::IncompleteUncacheable,
+                    ..cacheable_environment()
+                },
+                ProofReuseMissReason::IncompleteFootprint,
+            ),
+            (
+                ProofReuseValidationEnvironment {
+                    uncacheable: true,
+                    ..cacheable_environment()
+                },
+                ProofReuseMissReason::Uncacheable,
+            ),
+            (
+                ProofReuseValidationEnvironment {
+                    dependency_artifacts: Vec::new(),
+                    ..cacheable_environment()
+                },
+                ProofReuseMissReason::DependencyArtifactMismatch,
+            ),
+        ] {
+            let mut unavailable = request.clone();
+            unavailable.environment = environment;
+            assert_eq!(miss_reason(&unavailable), expected);
+        }
+    }
 }
 
 fn make_request(class: ProofWinnerClass) -> ProofReuseValidationRequest {
@@ -609,29 +695,34 @@ fn diagnostic_order_is_not_validation_input() {
     assert_eq!(first_hit.diagnostic_refs, second_hit.diagnostic_refs);
 }
 
-fn projected_kernel_status() -> mizar_proof::status::ProofStatusProjection {
+fn projected_trusted_status(
+    origin: KernelEvidenceOrigin,
+    with_required_hash: bool,
+) -> mizar_proof::status::ProofStatusProjection {
     let kernel_result = accepted_kernel_result();
-    let policy_input = KernelPolicyInput::from_kernel_result(
-        &kernel_result,
-        KernelEvidenceOrigin::AtpFormulaSubstitution,
-    );
-    let candidate = ProofEvidenceCandidate::from_trusted_kernel_input(
+    let policy_input = KernelPolicyInput::from_kernel_result(&kernel_result, origin);
+    let mut candidate = ProofEvidenceCandidate::from_trusted_kernel_input(
         CandidateSourceId::new("kernel").expect("stable candidate id"),
         &policy_input,
     )
     .expect("accepted proof-obligation kernel input is trusted")
-    .with_selected_proof_witness_hash(hash(50))
     .with_provenance_hash(hash(34));
+    if with_required_hash {
+        candidate = if origin == KernelEvidenceOrigin::BuiltinDischarge {
+            candidate.with_deterministic_discharge_hash(hash(51))
+        } else {
+            candidate.with_selected_proof_witness_hash(hash(50))
+        };
+    }
     let proof_set =
         ProofEvidenceSet::new(b"obligation".to_vec(), hash(100), VerifierPolicy::release())
             .with_candidates([candidate]);
-    let selection = merge_artifact_proof_selections(
-        [VcProofSelection::new(
-            VcId::new(0),
-            select_winner(&proof_set),
-        )],
-        [],
-    )
+    let selection = VcProofSelection::new(VcId::new(0), select_winner(&proof_set));
+    let selection = if origin == KernelEvidenceOrigin::BuiltinDischarge {
+        merge_artifact_proof_selections([], [selection])
+    } else {
+        merge_artifact_proof_selections([selection], [])
+    }
     .expect("artifact selection")
     .into_iter()
     .next()
@@ -645,13 +736,11 @@ fn projected_kernel_status() -> mizar_proof::status::ProofStatusProjection {
         hash(23),
     )
     .expect("valid identity");
-    let dependency_compatibility =
-        ProofReuseDependencyCompatibility::new(hash(24), version(1, 0), version(2, 0));
-
-    project_status(
-        ProofStatusProjectionInput::new(selection, VerifierPolicy::release(), identity)
-            .with_dependency_compatibility(dependency_compatibility),
-    )
+    project_status(ProofStatusProjectionInput::new(
+        selection,
+        VerifierPolicy::release(),
+        identity,
+    ))
     .expect("status projection")
 }
 

@@ -431,6 +431,78 @@ fn reuse_metadata_exports_architecture_22_identity() {
 }
 
 #[test]
+fn late_dependency_compatibility_preserves_projection_and_matches_input_attachment() {
+    for (selection, policy) in [
+        (selection_for_kernel(true), VerifierPolicy::release()),
+        (selection_for_kernel(false), VerifierPolicy::release()),
+        (selection_for_builtin(), VerifierPolicy::release()),
+        (selection_for_external(), external_policy()),
+        (selection_for_assumed(), assumed_policy()),
+        (selection_for_open(), VerifierPolicy::interactive()),
+        (selection_for_rejected(), VerifierPolicy::release()),
+        (
+            selection_for_no_selectable(VerifierPolicy::release()),
+            VerifierPolicy::release(),
+        ),
+    ] {
+        let trusted = selection.selected_class().is_trusted();
+        let mut input =
+            project_input(selection, policy).with_explanation_ref(ExplanationRef::new(hash(70)));
+        if trusted {
+            input = input.with_trusted_used_axioms(TrustedUsedAxiomsRef::for_test(
+                hash(10),
+                hash(90),
+                2,
+            ));
+        }
+        let original = project_status(input.clone()).expect("projection succeeds");
+        let attached = original
+            .clone()
+            .with_dependency_compatibility(dependency_compatibility(40));
+        assert_eq!(
+            attached,
+            project_status(
+                input
+                    .clone()
+                    .with_dependency_compatibility(dependency_compatibility(40))
+            )
+            .expect("input-time attachment succeeds")
+        );
+        assert_ne!(
+            attached.reuse_metadata().proof_reuse_validation_hash(),
+            original.reuse_metadata().proof_reuse_validation_hash()
+        );
+        let mut restored = attached.clone();
+        restored.reuse_metadata.dependency_compatibility = None;
+        restored.reuse_metadata.proof_reuse_validation_hash =
+            original.reuse_metadata().proof_reuse_validation_hash();
+        assert_eq!(restored, original);
+        assert_eq!(
+            attached
+                .clone()
+                .with_dependency_compatibility(dependency_compatibility(40)),
+            attached
+        );
+        let replaced = attached
+            .clone()
+            .with_dependency_compatibility(dependency_compatibility(41));
+        assert_eq!(
+            replaced,
+            project_status(input.with_dependency_compatibility(dependency_compatibility(41)))
+                .expect("replacement input-time attachment succeeds")
+        );
+        assert_ne!(
+            replaced.reuse_metadata().proof_reuse_validation_hash(),
+            attached.reuse_metadata().proof_reuse_validation_hash()
+        );
+        if !trusted {
+            assert!(!attached.reuse_metadata().cache_reuse_predicate_complete());
+            assert_eq!(attached.trusted_used_axioms(), None);
+        }
+    }
+}
+
+#[test]
 fn proof_reuse_validation_hash_changes_or_invalidates_for_exported_components() {
     let projection = project_status(
         project_input(selection_for_kernel(true), VerifierPolicy::release())

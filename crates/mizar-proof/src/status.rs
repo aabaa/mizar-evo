@@ -12199,6 +12199,26 @@ impl ProofStatusProjection {
     pub const fn reuse_metadata(&self) -> &StatusReuseMetadata {
         &self.reuse_metadata
     }
+
+    /// Attaches artifact/cache-boundary compatibility to an existing projection.
+    ///
+    /// This has the same supplied-input authority as the projection-input setter.
+    /// It preserves the selected class, evidence, status and publication gaps;
+    /// it cannot supply a missing witness or deterministic discharge hash.
+    /// Completeness, dependency availability and currentness remain caller-owned
+    /// and must be checked independently by the cache boundary.
+    /// Reattachment replaces the compatibility input; identical inputs produce
+    /// the same metadata and validation hash.
+    #[must_use]
+    pub fn with_dependency_compatibility(
+        mut self,
+        compatibility: ProofReuseDependencyCompatibility,
+    ) -> Self {
+        self.reuse_metadata.dependency_compatibility = Some(compatibility);
+        self.reuse_metadata.proof_reuse_validation_hash =
+            hash_status_reuse_metadata(&self.reuse_metadata);
+        self
+    }
 }
 
 /// Projection error.

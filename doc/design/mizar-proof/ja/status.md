@@ -183,6 +183,8 @@ selected proof witness hash が必要であり、`DischargedBuiltin` には dete
 discharge hash が必要である。non-trusted class は exported metadata のままで、
 complete proof-reuse hit にはならない。
 
+`ProofStatusProjection::with_dependency_compatibility` は既存の artifact/cache 境界入力を projection 後に付け、validation hash を再計算する。他の field はすべて保持する。入力時の setter と同様、completeness/currentness は確立しない。実ソース reflexivity は deterministic discharge hash を欠き、raw VC slice も incomplete のため、attachment だけでは Cache miss のままである。
+
 ## Deferred And External Dependency Gaps
 
 | Gap | Classification | Handling |
