@@ -1,0 +1,33 @@
+# Task PERF-C06: Persistent library indexes and scoped consumers
+Canonical language: English; [Japanese pointer](../ja/PERF-C06.md).
+Status: frozen. Tier: full; persistent retrieval and consumer seams.
+Owner: [Cache plan](../../mizar-cache/en/00.crate_plan.md); consumers: Resolve, Core, Checker, Driver, LSP, Doc and ATP through their existing owners.
+Dependencies: [B07](PERF-B07.md), [B08](PERF-B08.md), [E03 binary reader](PERF-E03-canonical-binary.md), [B03](PERF-B03.md), [C04](PERF-C04.md), [D01](PERF-D01.md), [D02](PERF-D02-TEMPLATE-LOCAL-EVALUATION-REUSE.md), [D03](PERF-D03.md), [D05](PERF-D05.md).
+Authority: [modules](../../../spec/en/12.modules_and_namespaces.md), [binding](../../architecture/en/16.substitution_and_binding.md), [build and memory](../../../spec/en/23.package_management_and_build_system.md#2379-memory-design-principles), [retrieval boundary](../../mizar-artifact/en/store.md#retrieval-relations-and-local-overlays), [roadmap](../../performance_optimization_roadmap.md#work-packages).
+
+## Scope and decisions
+
+`source_drift`/`test_gap`: repeated metadata scans, absent persistent segments and missing genuine B08 typed associations. Preserve existing closed source profiles and dependency direction.
+Cache owns immutable module segments with original occurrences/origins and owner-issued keys, plus generation-scoped replacement/tombstone overlays. Query FQN/label/prefix/type/symbol/structural keys; filter visible origins and return deterministic deduplicated occurrences. Share segments; never clone global graphs per import. Missing/incompatible dependency, publication, schema/toolchain, policy or owner-context bindings cannot reuse a segment. Changes/removal invalidate affected module/dependency segments, including negative searches; unrelated modules remain shareable.
+Persist regenerable derived segments using existing canonical binary/store facilities. Authenticate complete owner input before trusting postings or completeness; corrupt, stale, incomplete or unsupported indexes rebuild from that input or use exhaustive owner retrieval. Derived files are not publication inputs; whole-publication validation remains mandatory.
+Integrate genuine LSP definition and Doc export/label routes while retaining publication, source, duplicate, import and currentness guards. ATP exact symbol/structural candidates stay within its authenticated supplied premise pool; ranking remains a separate unchanged policy. Checker registration/type candidate validation stays in Checker. Avoid Cache dependency cycles: compose through existing lower owners and Driver, without moving acceptance into Cache.
+Core derives complete term/type associations and binder contexts from authenticated Checker/Core source-theorem products. Bind persisted keys and occurrence maps to that exact owner context; recheck structural relations through B08. Missing/unsupported input retains existing exhaustive/no-index behavior and source success/refusal. No cross-context semantic equality is inferred from local IDs or rendered signatures.
+Affected: existing Cache storage/index sources and tests; minimal Core producer, Driver composition, LSP/Doc readers and ATP/Checker candidate paths with existing tests, necessary lint allowances and paired boundary documents. No parallel semantic IR. Owner-local invariants remain [Core binding](../../mizar-core/en/binder_normalization.md#term-bank-and-retrieval), [Cache views](../../mizar-cache/en/cluster_db.md), [Checker registration](../../mizar-checker/en/registration_resolution.md), [ATP finder](../../mizar-atp/en/instance_finder.md#api-and-boundary).
+Forbidden: language/spec/test-intent/diagnostic/recovery/acceptance changes; premise expansion or eligibility/ranking configuration changes; new proof/cache authority, Kernel skip, gated producers, published schemas/migration, cross-context matching, natural-language search, spec/.miz/expectation/trace/audit credit, AGENTS/protocol edits. No coverage-audit or receipt-policy change.
+
+## Test matrix
+
+Cap six families; reuse existing owner fixtures. Establish a genuine typed producer and one passing setup before expanding its dependent cases.
+1. Module segments: shuffled/duplicate rows and present/absent FQN/label/prefix/type/symbol keys equal independent exhaustive owner scans; deterministic occurrences preserve provenance and ambiguity.
+2. Persistence: cold/warm round-trip, truncation/corrupt postings, wrong publication/context/schema/toolchain/policy and incomplete owner rows reject/rebuild; deletion preserves clean outcomes and cannot establish acceptance.
+3. Overlays/invalidation: replace/delete/shadow and generation changes hide old origins; dependency additions/removals and previous misses update; clean-versus-edited results agree and unrelated immutable segments remain shared.
+4. Checker/Core products: complete supported associations enable B08 exact/variant/generalization/instance/unification/subterm queries equal exhaustive owner oracles; missing/conflicting types, changed binder/context or hidden occurrences cannot leak results. Unsupported source profiles retain their existing behavior.
+5. LSP/Doc: genuine published export/label/definition candidates retain exact records/order, duplicate refusal, source/import/publication validation and stale OpenBuffer suppression; no unauthenticated cache row supplies metadata.
+6. ATP/Checker integration: exact candidates agree with owner scans within existing pools; full ranking/ties, structural matching/fallback, budgets, registration activation/refusals and fresh independent Kernel outcomes remain unchanged.
+Measure build/load/query/update and retained/index bytes with A01 exhaustive controls; evidence outside doc, no speed threshold.
+
+## Reviews, verification and exit
+
+Review intent before freeze; sufficiency, precision/trust, volume, paired consistency and final gates/quality afterward. Freeze runs both mandatory lint_policy suites including links/fragments/volume.
+Implementation runs fmt, all-target/all-feature Clippy with warnings denied, both lint_policy suites, affected Cache/Core/Checker/ATP/LSP/Doc owners, Driver source-theorem/publication and cache edit/rebind checks, and genuine publication/Kernel E2E. Affected persistence/currentness matrices run; unchanged heavy obligations defer to integration. Jobs four; full cargo test only on a named cadence trigger, lane push disabled.
+Exit: genuine supported owner setup, exhaustive equivalence, safe persistent reload/overlay invalidation and consumer guards demonstrated; required reviews/checks pass; freeze then implementation committed as one changed task. Unsupported contexts remain explicitly outside completeness claims.
