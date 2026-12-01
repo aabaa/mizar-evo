@@ -2,6 +2,7 @@
 """Opt-in PERF-A08 statement inference measurements, with no extra dependencies.
 
 python3 tests/perf_inference.py /tmp/perf-a08 [--smoke]
+python3 tests/perf_inference.py /tmp/perf-d12 --checked-replay
 Output must be new and outside the repository. Build the exact release library
 benchmark, then preflight and repeat fresh processes. Repeated rows use fresh
 application owners, not retained solver state. OS caches are uncontrolled.
@@ -293,6 +294,7 @@ def main():
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--smoke', action='store_true')
     parser.add_argument('--atp-interfaces', action='store_true', help='opt-in PERF-D10 matched interface measurements')
+    parser.add_argument('--checked-replay', action='store_true', help='PERF-D12 discovery versus checked replay')
     parser.add_argument('--eprover', type=Path)
     parser.add_argument('--e-server', type=Path)
     parser.add_argument('--e-source', type=Path)
@@ -300,6 +302,9 @@ def main():
     parser.add_argument('--bwrap', type=Path)
     parser.add_argument('--deadline-seconds', type=float, default=180)
     args = parser.parse_args()
+    if args.atp_interfaces and args.checked_replay:
+        parser.error('select one measurement mode')
+    benchmark = TEST.rsplit('::', 1)[0] + '::checked_evidence_replay_benchmark' if args.checked_replay else TEST
     root = Path(__file__).resolve().parents[1]
     out = args.output.resolve()
     if (out.is_relative_to(root) or args.iterations < 1 or args.repetitions < 1
@@ -396,7 +401,7 @@ def main():
         if vampire:
             env['MIZAR_PERF_A08_VAMPIRE'] = str(vampire)
         backends = []
-        for name in ['vampire', 'eprover', 'z3', 'cvc5']:
+        for name in ([] if args.checked_replay else ['vampire', 'eprover', 'z3', 'cvc5']):
             paths = {str(Path(path).resolve()) for path in [shutil.which(name)] if path}
             if name == 'vampire' and vampire:
                 paths.add(str(vampire))
@@ -418,7 +423,8 @@ def main():
              mml_context_fidelity='unavailable: no faithful imported premise/context producer in this benchmark',
              prototype='ATPK-BENCHMARK is a blocked theorem re-proving design, not an executable comparator')
         save('availability.json', availability)
-        save('method.json', dict(revision=git('rev-parse', 'HEAD').decode().strip(),
+        save('method.json', dict(mode='PERF-D12' if args.checked_replay else 'PERF-A08',
+             revision=git('rev-parse', 'HEAD').decode().strip(),
              dirty_status=git('status', '--porcelain').decode(), source_sha256=initial['sha256'],
              diff_sha256=hashlib.sha256(diff).hexdigest(), collector_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
              rustc=subprocess.check_output(['rustc', '-Vv'], cwd=root, text=True),
@@ -432,7 +438,19 @@ def main():
                  'RUSTC', 'RUSTDOC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTUP_TOOLCHAIN',
                  'CARGO_BUILD_TARGET', 'CARGO_PROFILE_RELEASE_DEBUG', 'CARGO_INCREMENTAL', 'CARGO_TARGET_DIR',
                  'CARGO_BUILD_JOBS', 'LC_ALL', 'MIZAR_PERF_A08_VAMPIRE']},
-             limits=['fresh processes are process-first, not OS-cache cold; host load uncontrolled',
+             limits=([
+                     'tiny genuine native reflexivity only; broader/MML contexts unavailable',
+                     'replay avoids ATP/name discovery; Kernel checking still performs trusted SAT re-search',
+                     'C03 counters are observable; internal name-generation timing/count is unavailable here',
+                     'buffered temporary wire write/read without fsync is not Artifact publication or E03/E05 compressed-witness I/O',
+                     'discovery includes wire production; exclusive evidence encoding is unavailable',
+                     'phases are actual calls, inclusive where named; missing intervals are unavailable, not zero',
+                     'reconstruction includes independently rebuilt source owners, VC/discharge and encoding',
+                     'total includes assertions and row metadata; setup is excluded only for memory replay',
+                     'fresh processes are not OS-cache cold; repeats retain no solver state; host load uncontrolled',
+                     'GNU time CPU/RSS include fixture setup and checks; RSS is high-water, not sum',
+                     'D07 certificate migration and production routing remain deferred'] if args.checked_replay else [
+                     'fresh processes are process-first, not OS-cache cold; host load uncontrolled',
                      'warm iterations recreate application owners, not retained solver state',
                      'GNU time CPU/RSS include fixture setup, assertions and independent checks; RSS is tree high-water, not sum',
                      'handoff/translation APIs replay discharge; checking APIs regenerate lower/VC/encoding work; intervals are inclusive API costs, not exclusive logical phases',
@@ -441,7 +459,7 @@ def main():
                      'source preparation includes fixture mktemp process/disk I/O, frontend/check/resolver and cleanup',
                      'total intervals include metadata formatting, oracle/assertion checks and regenerated Proof wrappers; JSON printing excluded',
                      'algorithm selected-VC acceptance is not whole-algorithm acceptance; seed/deferred fields retained',
-                     'tiny native workloads do not establish MML source compatibility or a production routing policy']))
+                     'tiny native workloads do not establish MML source compatibility or a production routing policy'])))
         build = run('build', ['cargo', 'test', '--release', '--locked', '-p', 'mizar-test', '--lib', '--no-run',
                              '--message-format=json'], 'release library test compilation; excluded from runtime')
         artifacts = [message['executable'] for line in build.splitlines()
@@ -451,8 +469,8 @@ def main():
         if len(artifacts) != 1:
             raise RuntimeError(f'expected one mizar-test library test artifact: {artifacts}')
         binary = artifacts[0]
-        listed = run('selection', [binary, '--exact', TEST, '--list'], 'exact test selection')
-        if [line for line in listed.splitlines() if line.endswith(': test')] != [f'{TEST}: test']:
+        listed = run('selection', [binary, '--exact', benchmark, '--list'], 'exact test selection')
+        if [line for line in listed.splitlines() if line.endswith(': test')] != [f'{benchmark}: test']:
             raise RuntimeError('exact benchmark selection did not yield one expected test')
         expected = {('native_theorem_reflexivity', variant, route)
                     for variant in ['base', 'fresh_repeat', 'comment_edit']
@@ -464,18 +482,27 @@ def main():
                         ['direct', 'search_sufficient', 'search_absent', 'search_exhausted', 'deferred_termination'])
         if vampire:
             expected.update(('native_theorem_reflexivity', 'base', route) for route in ['vampire', 'vampire_exhausted'])
+        if args.checked_replay:
+            expected = {('native_theorem_reflexivity', variant, route)
+                        for variant in ['base', 'fresh_repeat', 'comment_edit']
+                        for route in ['discovery', 'memory_replay', 'reconstructed_replay', 'file_replay']}
+            expected.update(('native_theorem_reflexivity', 'base', route) for route in
+                            ['changed_target', 'changed_context', 'changed_policy', 'changed_profile',
+                             'changed_schema', 'corrupt', 'truncated', 'discovery_absent', 'discovery_exhausted'])
+            expected.update(('c03_module_reuse', 'base', route) for route in
+                            ['fresh', 'reuse', 'changed_fresh', 'changed_fallback'])
         signatures = None
         for sample in range(-1, 1 if args.smoke else args.repetitions):
             iterations = 1 if sample < 0 or args.smoke else args.iterations
             label = 'preflight' if sample < 0 else f'sample-{sample}'
-            output = run(label, [binary, '--exact', TEST, '--nocapture', '--test-threads=1'],
+            output = run(label, [binary, '--exact', benchmark, '--nocapture', '--test-threads=1'],
                          'fresh process; fresh owners per iteration; includes assertions',
-                         {'MIZAR_PERF_A08_ITERATIONS': str(iterations)})
+                         {'MIZAR_PERF_D12_ITERATIONS' if args.checked_replay else 'MIZAR_PERF_A08_ITERATIONS': str(iterations)})
             if not re.search(r'test result: ok\. 1 passed; 0 failed;', output):
                 raise RuntimeError('benchmark must report exactly one passed test')
             current, seen = [], set()
             for line in output.splitlines():
-                _, marker, payload = line.partition('PERF_A08_ROW:')
+                _, marker, payload = line.partition('PERF_D12_ROW:' if args.checked_replay else 'PERF_A08_ROW:')
                 if not marker:
                     continue
                 row = json.loads(payload)
@@ -484,6 +511,31 @@ def main():
                             'allowed_premises', 'policy', 'finder_limits', 'phase_ns', 'total_ns'}
                 if not required <= row.keys():
                     raise RuntimeError(f'incomplete benchmark row: {required - row.keys()}')
+                if args.checked_replay:
+                    if not {'evidence_sha256', 'evidence_bytes', 'discovery_calls'} <= row.keys():
+                        raise RuntimeError('incomplete replay identity/accounting')
+                    if row['accepted_count'] != int(row['outcome'] == 'accepted'):
+                        raise RuntimeError('replay acceptance/outcome mismatch')
+                    positive = row['route'] in ['discovery', 'memory_replay', 'reconstructed_replay',
+                                                'file_replay', 'fresh', 'reuse', 'changed_fresh', 'changed_fallback']
+                    if row['accepted_count'] != int(positive):
+                        raise RuntimeError('unexpected replay acceptance/refusal')
+                    if row['case'] == 'native_theorem_reflexivity':
+                        identities = {'generation_schema', 'vc_schema', 'kernel_profile', 'discharge_policy',
+                                      'formula_identity', 'encoded_problem_hash', 'accepted_evidence_hash'}
+                        if positive:
+                            identities.update(['accepted_schema_versions', 'accepted_kernel_profiles'])
+                        if not identities <= row.keys():
+                            raise RuntimeError('incomplete native replay configuration/identity')
+                        if (not isinstance(row['evidence_bytes'], int) or row['evidence_bytes'] <= 0
+                                or not re.fullmatch('[0-9a-f]{64}', row['evidence_sha256'])):
+                            raise RuntimeError('invalid retained evidence identity')
+                    if row['case'] == 'c03_module_reuse':
+                        counts = (0, 1) if row['route'] == 'reuse' else (1, 0)
+                        if (row.get('fresh_count'), row.get('replayed_count')) != counts:
+                            raise RuntimeError('C03 fresh/replay accounting differs')
+                    if row['route'] in ['memory_replay', 'reconstructed_replay', 'file_replay'] and row['discovery_calls'] != 0:
+                        raise RuntimeError('replay performed discovery')
                 key = tuple(row[field] for field in ['case', 'variant', 'route', 'iteration'])
                 if key in seen or not 0 <= row['iteration'] < iterations:
                     raise RuntimeError(f'duplicate or invalid iteration: {key}')
@@ -497,6 +549,18 @@ def main():
                 raise RuntimeError(f'benchmark group mismatch; missing={sorted(expected - groups)}, unexpected={sorted(groups - expected)}')
             if len(current) != len(expected) * iterations:
                 raise RuntimeError('missing benchmark rows or per-group iterations')
+            if args.checked_replay:
+                for iteration in range(iterations):
+                    for variant in ['base', 'fresh_repeat', 'comment_edit']:
+                        matched = [row for row in current if row['iteration'] == iteration
+                                   and row['variant'] == variant and row['route'] in
+                                   ['discovery', 'memory_replay', 'reconstructed_replay', 'file_replay']]
+                        fields = ['source_sha256', 'context_identity', 'target_identity', 'allowed_premises',
+                                  'vc_ids', 'policy', 'evidence_sha256', 'evidence_bytes', 'generation_schema',
+                                  'vc_schema', 'kernel_profile', 'accepted_schema_versions', 'accepted_kernel_profiles',
+                                  'discharge_policy', 'formula_identity', 'encoded_problem_hash', 'accepted_evidence_hash']
+                        if any(any(row[field] != matched[0][field] for field in fields) for row in matched):
+                            raise RuntimeError('discovery/replay matched inputs or evidence differ')
             native = [{key: value for key, value in row.items() if key not in
                        {'phase_ns', 'total_ns', 'sample', 'process_label', 'iteration', 'state'}}
                       for row in current if row['iteration'] == 0 and 'backend_status' not in row]
@@ -547,13 +611,22 @@ def main():
                      overlap=min(direct['accepted_count'], finder['accepted_count']),
                      marginal=max(0, finder['accepted_count'] - direct['accepted_count'])))
         save('matched-success.json', matches)
-        save('conclusions.json', dict(ranked_measured_routes=sorted(distributions, key=lambda row: row['total_ns']['p50'], reverse=True),
-             ranking_scope='inclusive per-attempt medians include fixture process/I/O and oracle/assertion costs; overlapping phases cannot be summed',
-             throughput='accepted proofs / all attempt time, including open/rejected/exhausted attempts; build/process overhead separate',
-             backend_acceptance='backend status alone is not acceptance; accepted_count requires independent Proof checking',
-             unavailable=['faithful MML imported contexts', 'logic/rewriting/arithmetic/difficult distributions',
-                          'parallel execution', 'exclusive solve/IPC/extraction/replay intervals', 'retained solver state'],
-             recommendation='D08: measure broader faithful contexts and matched native/backend successes before choosing a routing design'))
+        if not args.checked_replay:
+            save('conclusions.json', dict(ranked_measured_routes=sorted(distributions, key=lambda row: row['total_ns']['p50'], reverse=True),
+                 ranking_scope='inclusive per-attempt medians include fixture process/I/O and oracle/assertion costs; overlapping phases cannot be summed',
+                 throughput='accepted proofs / all attempt time, including open/rejected/exhausted attempts; build/process overhead separate',
+                 backend_acceptance='backend status alone is not acceptance; accepted_count requires independent Proof checking',
+                 unavailable=['faithful MML imported contexts', 'logic/rewriting/arithmetic/difficult distributions',
+                              'parallel execution', 'exclusive solve/IPC/extraction/replay intervals', 'retained solver state'],
+                 recommendation='D08: measure broader faithful contexts and matched native/backend successes before choosing a routing design'))
+        else:
+            save('conclusions.json', dict(
+                ranked_measured_routes=sorted(distributions, key=lambda row: row['total_ns']['p50'], reverse=True),
+                ranking_scope='inclusive row totals have different setup scopes; compare matched phases and identities',
+                throughput='accepted checks / all row time including refused controls; not independent new theorems',
+                unavailable=['faithful MML/broader statement distributions', 'D07 certificate-only replay',
+                             'E03/E05 compressed witness I/O', 'exclusive discovery wire encoding', 'OS-cache coldness'],
+                recommendation='retain existing authority; use measured reconstruction/check/I/O costs to scope later owner work'))
     finally:
         final = state()
         save('source-state-after.json', final)

@@ -1146,6 +1146,501 @@ fn persistent_atp_interfaces_readiness() {
 }
 
 #[test]
+fn checked_evidence_replay_benchmark() {
+    use super::super::super::tests::source_registration_owner_inputs as inputs;
+    use mizar_atp::{
+        backend::{BackendCandidatePayload, EncodedBackendProblem},
+        instance_finder::find_instance_evidence,
+        problem::*,
+    };
+    use mizar_kernel::{
+        certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+        checker::{
+            FormulaEvidenceContext, ImportedFactContextLimits, KernelCheckPolicy,
+            KernelContextIdentityEntry, KernelContextIdentityPayload, KernelContextIdentitySource,
+            KernelEvidenceCheckInput, KernelEvidenceCheckKind, KernelEvidenceCheckLimits,
+            KernelFormulaProducerRef, check_kernel_evidence,
+        },
+        formula_evidence::{FormulaEvidenceParseContext, parse_formula_evidence},
+        rejection::TargetVcFingerprint,
+    };
+    use mizar_proof::policy::{
+        CandidatePolicyClass, KernelEvidenceOrigin, KernelPolicyInput, PolicyCandidate,
+        ProofPolicyEvaluator,
+    };
+    use mizar_vc::{
+        discharge::{ComputationLimit, DischargeInput, DischargePolicy, try_discharge},
+        generator::generate_source_theorem_vcs,
+        kernel_evidence_handoff::{
+            KernelClauseTautologyPolicy, KernelContextIdentitySource as SourceContext,
+            VcKernelEvidenceHandoff, build_source_theorem_discharge_kernel_handoff,
+        },
+        vc_ir::{PolicyKey, VcFormulaRef},
+    };
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let prepare = |text: &str, variant: &str, iteration| {
+        let start = Instant::now();
+        let mut row = row(
+            text,
+            "native_theorem_reflexivity",
+            variant,
+            "discovery",
+            iteration,
+        );
+        let (frontend, source, symbols) = inputs(text, "owner-test", "owners", 0);
+        assert!(frontend.diagnostics.is_empty() && symbols.diagnostics().is_empty());
+        let (problem, handoff) = with_source_theorem_check(
+            frontend.ast.as_ref().unwrap(),
+            &source,
+            symbols.env(),
+            |check| {
+                row["phase_ns"]["source_preparation_inclusive"] = json!(start.elapsed().as_nanos());
+                let phase = Instant::now();
+                let core = mizar_core::elaborator::lower_source_theorem_skeletons(check, None)?;
+                row["phase_ns"]["lower"] = json!(phase.elapsed().as_nanos());
+                let phase = Instant::now();
+                let vcs = generate_source_theorem_vcs(
+                    &core,
+                    snapshot_id(777),
+                    &GenerationSchemaVersion::new("source-theorem-local-v1"),
+                    &VcSchemaVersion::new("vc-v1"),
+                )?;
+                row["phase_ns"]["vc_generation"] = json!(phase.elapsed().as_nanos());
+                let [vc] = vcs.vcs() else {
+                    panic!("one genuine theorem VC")
+                };
+                row["vc_ids"] = json!([format!("{:?}", vc.id)]);
+                row["selected_vc_ids"] = row["vc_ids"].clone();
+                row["anchors"] = json!([format!("{:?}", vc.anchor)]);
+                row["allowed_premises"] = json!([format!("{:?}", vc.premises)]);
+                let policy = DischargePolicy {
+                    computation_limit: ComputationLimit {
+                        policy: PolicyKey::new("explicit"),
+                        max_steps: 64,
+                    },
+                };
+                row["discharge_policy"] = json!(format!("{policy:?}"));
+                let phase = Instant::now();
+                let discharge = try_discharge(DischargeInput {
+                    vc_set: &vcs,
+                    policy: &policy,
+                })
+                .map_err(|e| e.to_string())?;
+                row["phase_ns"]["discharge"] = json!(phase.elapsed().as_nanos());
+                let phase = Instant::now();
+                let handoff = build_source_theorem_discharge_kernel_handoff(
+                    &core, &vcs, vc.id, &discharge, &policy,
+                )?;
+                row["phase_ns"]["handoff"] = json!(phase.elapsed().as_nanos());
+                let profile = LogicProfile::try_new(
+                    "source-finder",
+                    LogicFragment::Fof,
+                    EqualitySupport::Supported,
+                    QuantifierPolicy::FirstOrder,
+                    SoftTypeStrategy::ScopedGuardPredicates,
+                    NativePropertySupport::Supported,
+                    [ConcreteFormat::Tptp].into_iter().collect(),
+                )
+                .map_err(|e| e.to_string())?;
+                let phase = Instant::now();
+                let problem = mizar_atp::translator::translate_source_theorem_sequent(
+                    &core, &vcs, vc.id, &discharge, &policy, profile,
+                )?;
+                row["phase_ns"]["translation"] = json!(phase.elapsed().as_nanos());
+                Ok((problem, handoff))
+            },
+        )
+        .unwrap();
+        let phase = Instant::now();
+        let encoded = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp).unwrap();
+        row["phase_ns"]["encoding"] = json!(phase.elapsed().as_nanos());
+        row["encoded_problem_hash"] = json!(format!("{:?}", encoded.input_hash()));
+        row["generation_schema"] = json!("source-theorem-local-v1");
+        row["vc_schema"] = json!("vc-v1");
+        row["kernel_profile"] = json!(format!(
+            "{:?}",
+            handoff.canonical_evidence().kernel_profile()
+        ));
+        row["phase_ns"]["reconstruction_inclusive"] = json!(start.elapsed().as_nanos());
+        row["context_identity"] = json!([format!("{:?}", handoff.context_identity_hash())]);
+        row["target_identity"] = json!([format!("{:?}", handoff.canonical_evidence().target_vc())]);
+        row["formula_identity"] = json!(
+            handoff
+                .canonical_evidence()
+                .formula_evidence()
+                .iter()
+                .map(|entry| format!("{:?}", entry.formula_fingerprint()))
+                .chain(std::iter::once(format!(
+                    "{:?}",
+                    handoff
+                        .canonical_evidence()
+                        .final_goal()
+                        .formula_fingerprint
+                )))
+                .collect::<Vec<_>>()
+        );
+        (problem, encoded, handoff, row)
+    };
+    // This closure has no finder or candidate producer: only current context, parser, Kernel and policy.
+    let replay = |handoff: &VcKernelEvidenceHandoff,
+                  wire: &[u8],
+                  encoded_problem_matches: bool,
+                  mut row: Value| {
+        let start = Instant::now();
+        let route = row["route"].as_str().unwrap().to_owned();
+        row["outcome"] = json!("rejected");
+        row["accepted_evidence_hash"] = Value::Null;
+        row["discovery_calls"] = json!(0);
+        row["candidate_count"] = json!(1);
+        row["evidence_bytes"] = json!(wire.len());
+        row["evidence_sha256"] = json!(
+            sha2::Sha256::digest(wire)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        let policy = if route == "changed_policy" {
+            VerifierPolicy::release().with_kernel_evidence_formats([])
+        } else {
+            VerifierPolicy::release()
+        };
+        row["policy"] = json!(format!("{policy:?}"));
+        let evaluator = ProofPolicyEvaluator::new(policy);
+        let phase = Instant::now();
+        let schedule =
+            evaluator.can_schedule_kernel_check(&PolicyCandidate::UncheckedFormulaSubstitution {
+                encoded_problem_matches,
+            });
+        row["phase_ns"]["policy_precheck"] = json!(phase.elapsed().as_nanos());
+        if !schedule {
+            row["diagnostic"] = json!("policy_or_current_binding_refused");
+            row["total_ns"] = json!(start.elapsed().as_nanos());
+            return row;
+        }
+        let phase = Instant::now();
+        let target = handoff.canonical_evidence().target_vc();
+        let profile = handoff.canonical_evidence().kernel_profile();
+        let tautology = match profile.clause_tautology_policy {
+            KernelClauseTautologyPolicy::Reject => ClauseTautologyPolicy::Reject,
+            KernelClauseTautologyPolicy::Marker => ClauseTautologyPolicy::Marker,
+            _ => panic!(),
+        };
+        let mut parse_context = FormulaEvidenceParseContext::v1(
+            Fingerprint::new(target.algorithm_id, target.digest.clone()),
+            KernelProfileRecord::v1(profile.profile_id, tautology),
+        );
+        parse_context.accepted_schema_versions.insert(2);
+        if route == "changed_profile" {
+            parse_context.accepted_kernel_profiles.clear();
+        }
+        if route == "changed_schema" {
+            parse_context.accepted_schema_versions.clear();
+        }
+        row["accepted_kernel_profiles"] =
+            json!(format!("{:?}", parse_context.accepted_kernel_profiles));
+        row["accepted_schema_versions"] = json!(parse_context.accepted_schema_versions);
+        let target = TargetVcFingerprint::new(target.algorithm_id, target.digest.clone());
+        let entries = handoff
+            .context_identity()
+            .entries()
+            .iter()
+            .map(|entry| {
+                let VcFormulaRef::Core(formula) = entry.producer_formula_ref() else {
+                    panic!()
+                };
+                let SourceContext::LocalHypothesis { local_context_id } = entry.source() else {
+                    panic!()
+                };
+                KernelContextIdentityEntry::new(
+                    KernelContextIdentitySource::LocalHypothesis { local_context_id },
+                    entry.formula_id(),
+                    Fingerprint::new(
+                        entry.formula_fingerprint().algorithm_id,
+                        entry.formula_fingerprint().digest.clone(),
+                    ),
+                    KernelFormulaProducerRef::Core(formula),
+                )
+            })
+            .collect();
+        let identity = (route != "changed_context").then(|| {
+            KernelContextIdentityPayload::new(
+                target.clone(),
+                handoff.canonical_hash(),
+                handoff.context_identity_hash(),
+                entries,
+            )
+        });
+        let context = FormulaEvidenceContext::with_context_identity(
+            Some(handoff.context_identity_hash().as_bytes().to_vec()),
+            vec![],
+            vec![],
+            identity,
+            ImportedFactContextLimits::default(),
+        )
+        .unwrap();
+        if route == "changed_context" {
+            row["context_identity"] = json!([]);
+        }
+        row["phase_ns"]["context_reconstruction"] = json!(phase.elapsed().as_nanos());
+        let phase = Instant::now();
+        let parsed = parse_formula_evidence(wire, &parse_context);
+        row["phase_ns"]["evidence_parse"] = json!(phase.elapsed().as_nanos());
+        let parsed = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                row["diagnostic"] = json!(format!("{error:?}"));
+                row["total_ns"] = json!(start.elapsed().as_nanos());
+                return row;
+            }
+        };
+        let phase = Instant::now();
+        let result = check_kernel_evidence(KernelEvidenceCheckInput {
+            target_vc_fingerprint: &target,
+            evidence: &parsed,
+            formula_context: Some(&context),
+            check_kind: KernelEvidenceCheckKind::ProofObligation,
+            policy: KernelCheckPolicy::default(),
+            limits: KernelEvidenceCheckLimits::default(),
+        });
+        row["phase_ns"]["kernel_check"] = json!(phase.elapsed().as_nanos());
+        let phase = Instant::now();
+        let input = KernelPolicyInput::from_kernel_result(
+            &result,
+            KernelEvidenceOrigin::AtpFormulaSubstitution,
+        );
+        row["accepted_evidence_hash"] = json!(format!("{:?}", input.accepted_evidence_hash()));
+        let accepted = evaluator
+            .evaluate_candidate(&PolicyCandidate::KernelResult(input))
+            .class
+            == CandidatePolicyClass::KernelVerified;
+        row["phase_ns"]["policy"] = json!(phase.elapsed().as_nanos());
+        if accepted {
+            assert_eq!(result.status(), KernelCheckStatus::Accepted);
+            assert!(!result.policy_taint() && result.used_axioms().is_empty());
+            row["accepted_count"] = json!(1);
+            row["outcome"] = json!("accepted");
+        }
+        row["total_ns"] = json!(start.elapsed().as_nanos());
+        row
+    };
+    let iterations = std::env::var("MIZAR_PERF_D12_ITERATIONS")
+        .map(|value| value.parse::<usize>().expect("bounded iteration count"))
+        .unwrap_or(1);
+    assert!((1..=100).contains(&iterations), "one to 100 iterations");
+    let mut baseline = None;
+    for iteration in 0..iterations {
+        for (variant, source_text) in [
+            ("base", text.to_owned()),
+            ("fresh_repeat", text.to_owned()),
+            ("comment_edit", format!(":: replay comment\n{text}")),
+        ] {
+            let total = Instant::now();
+            let (problem, encoded, handoff, mut discovery) =
+                prepare(&source_text, variant, iteration);
+            let phase = Instant::now();
+            let candidate =
+                find_instance_evidence(&problem, &encoded, &handoff, Some([1, 0, 1, 2]), None)
+                    .unwrap()
+                    .unwrap();
+            discovery["phase_ns"]["discovery_inclusive"] = json!(phase.elapsed().as_nanos());
+            discovery["finder_limits"] = json!([1, 0, 1, 2]);
+            assert_eq!(candidate.target_binding(), encoded.target_binding());
+            assert_eq!(candidate.encoded_problem_hash(), encoded.input_hash());
+            assert_eq!(candidate.provenance_hash(), encoded.provenance_hash());
+            assert_eq!(candidate.formula_label_refs(), encoded.formula_labels());
+            assert_eq!(candidate.symbol_binding_refs(), encoded.symbol_bindings());
+            let BackendCandidatePayload::FormulaSubstitutionBytes(wire) = candidate.payload()
+            else {
+                panic!()
+            };
+            discovery = replay(&handoff, wire, true, discovery);
+            discovery["discovery_calls"] = json!(1);
+            discovery["total_ns"] = json!(total.elapsed().as_nanos());
+            assert_eq!(discovery["accepted_count"], 1);
+            let semantic = json!([
+                discovery["outcome"],
+                discovery["accepted_count"],
+                discovery["formula_identity"],
+                discovery["allowed_premises"]
+            ]);
+            if let Some(prior) = &baseline {
+                assert_eq!(&semantic, prior);
+            } else {
+                baseline = Some(semantic);
+            }
+            println!("PERF_D12_ROW:{discovery}");
+            for route in ["memory_replay", "reconstructed_replay", "file_replay"] {
+                let total = Instant::now();
+                let (current, mut row) = if route == "memory_replay" {
+                    let mut row = discovery.clone();
+                    row["phase_ns"] = json!({});
+                    (handoff.clone(), row)
+                } else {
+                    let (_, current_encoded, current, row) =
+                        prepare(&source_text, variant, iteration);
+                    assert_eq!(encoded, current_encoded);
+                    (current, row)
+                };
+                row["route"] = json!(route);
+                row["accepted_count"] = json!(0);
+                let bytes = if route == "file_replay" {
+                    let path = std::env::temp_dir().join(format!(
+                        "mizar-perf-d12-{}-{iteration}-{variant}.evidence",
+                        std::process::id()
+                    ));
+                    let phase = Instant::now();
+                    fs::write(&path, wire).unwrap();
+                    row["phase_ns"]["file_write"] = json!(phase.elapsed().as_nanos());
+                    let phase = Instant::now();
+                    let bytes = fs::read(&path).unwrap();
+                    row["phase_ns"]["file_read"] = json!(phase.elapsed().as_nanos());
+                    fs::remove_file(path).unwrap();
+                    assert_eq!(&bytes, wire);
+                    bytes
+                } else {
+                    wire.clone()
+                };
+                let mut row = replay(&current, &bytes, true, row);
+                row["total_ns"] = json!(total.elapsed().as_nanos());
+                assert_eq!(row["accepted_count"], 1);
+                for field in [
+                    "context_identity",
+                    "target_identity",
+                    "evidence_sha256",
+                    "accepted_evidence_hash",
+                ] {
+                    assert_eq!(row[field], discovery[field]);
+                }
+                println!("PERF_D12_ROW:{row}");
+            }
+            if variant != "base" {
+                continue;
+            }
+            for route in [
+                "changed_target",
+                "changed_context",
+                "changed_policy",
+                "changed_profile",
+                "changed_schema",
+                "corrupt",
+                "truncated",
+                "discovery_absent",
+                "discovery_exhausted",
+            ] {
+                let total = Instant::now();
+                let mut row = discovery.clone();
+                row["route"] = json!(route);
+                row["phase_ns"] = json!({});
+                row["accepted_count"] = json!(0);
+                let mut bytes = wire.clone();
+                if route == "corrupt" {
+                    bytes[0] ^= 0xff;
+                }
+                if route == "truncated" {
+                    bytes.truncate(bytes.len() / 2);
+                }
+                if route.starts_with("discovery_") {
+                    let limits = (route == "discovery_exhausted").then_some([0, 0, 0, 0]);
+                    let phase = Instant::now();
+                    assert!(
+                        find_instance_evidence(&problem, &encoded, &handoff, limits, None)
+                            .unwrap()
+                            .is_none()
+                    );
+                    row["phase_ns"]["discovery_inclusive"] = json!(phase.elapsed().as_nanos());
+                    row["finder_limits"] = json!(limits);
+                    row["discovery_calls"] = json!(1);
+                    row["candidate_count"] = json!(0);
+                    row["accepted_evidence_hash"] = Value::Null;
+                    row["evidence_role"] = json!("retained_reference_not_discovered");
+                    row["outcome"] = json!(if limits.is_none() {
+                        "open"
+                    } else {
+                        "resource_exhausted"
+                    });
+                } else if route == "changed_target" {
+                    let (_, current_encoded, current, mut changed) =
+                        prepare(&text.replace("T:", "Changed:"), variant, iteration);
+                    changed["route"] = json!(route);
+                    row = replay(&current, &bytes, current_encoded == encoded, changed);
+                } else {
+                    row = replay(&handoff, &bytes, true, row);
+                }
+                row["total_ns"] = json!(total.elapsed().as_nanos());
+                assert_eq!(row["accepted_count"], 0, "{route}");
+                println!("PERF_D12_ROW:{row}");
+            }
+        }
+        let run = |text: &str, route: &str, previous| {
+            let total = Instant::now();
+            let mut row = row(text, "c03_module_reuse", "base", route, iteration);
+            let (frontend, source, _) = inputs(text, "owner-test", "owners", 0);
+            assert!(frontend.diagnostics.is_empty());
+            let (source, symbols) = mizar_resolve::symbols::source_theorem_module_original_inputs(
+                frontend.ast.as_ref().unwrap(),
+                source.module(),
+            )
+            .unwrap()
+            .unwrap();
+            let reuse = with_source_theorem_check(
+                frontend.ast.as_ref().unwrap(),
+                &source,
+                &symbols,
+                |check| {
+                    row["phase_ns"]["source_preparation_inclusive"] =
+                        json!(total.elapsed().as_nanos());
+                    let phase = Instant::now();
+                    let reuse = mizar_proof::status::source_theorem_module_reuse(
+                        &source,
+                        check,
+                        &symbols,
+                        snapshot_id(777),
+                        &VerifierPolicy::release(),
+                        previous,
+                    )?;
+                    row["phase_ns"]["module_reuse_inclusive"] = json!(phase.elapsed().as_nanos());
+                    Ok(reuse)
+                },
+            )
+            .unwrap();
+            assert!(reuse.footprint().is_complete());
+            assert_eq!(reuse.projections().len(), 1);
+            assert!(
+                reuse
+                    .projections()
+                    .iter()
+                    .all(|projection| projection.projected_status()
+                        == mizar_proof::status::ProjectedProofStatus::Accepted)
+            );
+            row["fresh_count"] = json!(reuse.fresh_count());
+            row["replayed_count"] = json!(reuse.replayed_count());
+            row["outcome"] = json!("accepted");
+            row["candidate_count"] = json!(1);
+            row["accepted_count"] = json!(1);
+            row["discovery_calls"] = Value::Null;
+            row["evidence_sha256"] = Value::Null;
+            row["evidence_bytes"] = Value::Null;
+            row["total_ns"] = json!(total.elapsed().as_nanos());
+            println!("PERF_D12_ROW:{row}");
+            reuse
+        };
+        let fresh = run(text, "fresh", None);
+        let reuse = run(text, "reuse", Some(&fresh));
+        assert_eq!((fresh.fresh_count(), fresh.replayed_count()), (1, 0));
+        assert_eq!((reuse.fresh_count(), reuse.replayed_count()), (0, 1));
+        assert_eq!(reuse.projections(), fresh.projections());
+        assert_eq!(reuse.raw_slices(), fresh.raw_slices());
+        let changed = text.replace("T:", "Changed:");
+        let clean = run(&changed, "changed_fresh", None);
+        let fallback = run(&changed, "changed_fallback", Some(&fresh));
+        assert_eq!((clean.fresh_count(), clean.replayed_count()), (1, 0));
+        assert_eq!((fallback.fresh_count(), fallback.replayed_count()), (1, 0));
+        assert_eq!(fallback.projections(), clean.projections());
+        assert_eq!(fallback.raw_slices(), clean.raw_slices());
+    }
+}
+
+#[test]
 fn statement_inference_benchmark() {
     let iterations = std::env::var("MIZAR_PERF_A08_ITERATIONS")
         .map(|value| value.parse::<usize>().expect("positive iteration count"))
