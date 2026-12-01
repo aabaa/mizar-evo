@@ -1,6 +1,322 @@
 use super::*;
 
 impl<'a> crate::registry::SourceLoadInputs<'a> {
+    /// Snapshots the bounded raw theorem inventory as untrusted translation-validation input.
+    pub fn native_theorem_obligation_export_with_core_vc_parents(
+        self,
+        input: &PhaseInput,
+        publisher: &mizar_ir::publisher::PhaseOutputPublisher,
+    ) -> Result<Option<Vec<u8>>, String> {
+        use mizar_core::core_ir::{
+            CoreFormulaKind, CoreNodeRef, CoreProofNodeKind, CoreSourceAnchor,
+        };
+        use mizar_vc::vc_ir::{
+            AnchorCompleteness, AnchorOwner, HashMarker, SeedOriginRef, SeedVcMapping, VcFormulaRef,
+        };
+        use serde_json::json;
+        let invalid =
+            || "native theorem obligation export requires authentic bounded material".to_owned();
+        let WorkUnit::Module { module } = &input.work_unit else {
+            return Err(invalid());
+        };
+        let core_parent = unique(input.parent_outputs().iter().filter(|parent| {
+            parent.as_output_ref().output_kind() == &OutputKind::new("SourceTheoremCore")
+        }))
+        .ok_or_else(invalid)?
+        .as_output_ref();
+        let vc_parent = unique(input.parent_outputs().iter().filter(|parent| {
+            parent.as_output_ref().output_kind() == &OutputKind::new("SourceTheoremVC")
+        }))
+        .ok_or_else(invalid)?
+        .as_output_ref();
+        let storage = publisher.storage();
+        let handle = storage
+            .typed_handle::<mizar_vc::vc_ir::VcSet>(vc_parent, &OutputKind::new("SourceTheoremVC"))
+            .map_err(|error| error.to_string())?;
+        let vcs = storage.get(&handle).map_err(|error| error.to_string())?;
+        if vcs.vcs().is_empty() {
+            return Err(invalid());
+        }
+        let handle = storage
+            .typed_handle::<mizar_core::core_ir::CoreIr>(
+                core_parent,
+                &OutputKind::new("SourceTheoremCore"),
+            )
+            .map_err(|error| error.to_string())?;
+        let core = storage.get(&handle).map_err(|error| error.to_string())?;
+        let Some(metadata) =
+            self.native_theorem_source_metadata(module, "native theorem obligation export")?
+        else {
+            return Ok(None);
+        };
+        let (arena, env, _, typed, _) = metadata.as_ref();
+        let (scope, labels, resolved) = mizar_resolve::symbols::source_proof_inputs(arena, env)?;
+        let check =
+            mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                arena, typed, &scope, env, &labels, &resolved, None,
+            )?;
+        let roots = core
+            .obligation_seeds()
+            .iter()
+            .flat_map(|(_, seed)| seed.context.iter().copied().chain(seed.goal))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let formulas =
+            mizar_core::elaborator::source_theorem_formula_payloads(&check, &core, &roots)?;
+        let semantic = mizar_core::elaborator::source_theorem_core_semantic_payload(&check, &core)?;
+        let version = unique(self.snapshot.source_versions.iter().filter(|version| {
+            version.package_id == module.package && version.module_path == module.path
+        }))
+        .ok_or_else(invalid)?;
+        let (source, _) = self.native_source(version).ok_or_else(invalid)?;
+        let origin =
+            |source: &mizar_core::core_ir::CoreSourceRef| -> Result<serde_json::Value, String> {
+                let CoreSourceAnchor::SourceRange(range) = &source.anchor else {
+                    return Err(invalid());
+                };
+                Ok(
+                    json!({"source": range.source_id.to_nonportable_provenance_string(),
+                "start": range.start, "end": range.end,
+                "provenance": source.provenance.iter().map(|row| json!({
+                    "phase": format!("{:?}", row.phase), "key": row.key.as_str()
+                })).collect::<Vec<_>>()}),
+                )
+            };
+        let formula_rows = formulas
+            .iter()
+            .map(|(id, bytes)| {
+                Ok(json!({"id": id.index(), "bytes": bytes,
+                "source": origin(&core.formulas().get(*id).ok_or_else(invalid)?.source)?}))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut seed_rows = Vec::new();
+        let mut vc_rows = Vec::new();
+        let mut vc_observations = Vec::new();
+        let mut seed_observations = Vec::new();
+        let provenance = |rows: &[mizar_vc::vc_ir::VcProvenance]| {
+            rows.iter().map(|row| json!({
+            "phase": format!("{:?}", row.phase), "key": row.key.as_str(), "core": row.core.as_ref().map(|core| json!({
+                "phase": format!("{:?}", core.phase), "key": core.key.as_str()
+            }))
+        })).collect::<Vec<_>>()
+        };
+        let anchor_hash = |marker: &HashMarker| -> Result<serde_json::Value, String> {
+            Ok(match marker {
+                HashMarker::Available(hash) => {
+                    json!({"kind": "Available", "digest": mizar_session::lower_hex(hash.as_bytes())})
+                }
+                HashMarker::Unavailable { reason } => {
+                    json!({"kind": "Unavailable", "owner": "mizar-vc", "reason": reason.as_str()})
+                }
+                HashMarker::ConservativeUnknown { reason } => {
+                    json!({"kind": "ConservativeUnknown", "owner": "mizar-vc", "reason": reason.as_str()})
+                }
+                _ => return Err(invalid()),
+            })
+        };
+        for (seed_id, seed) in core.obligation_seeds().iter() {
+            let accounting = unique(
+                vcs.seed_accounting()
+                    .iter()
+                    .filter(|row| row.origin == SeedOriginRef::ExistingCore { seed: seed_id }),
+            )
+            .ok_or_else(invalid)?;
+            let SeedVcMapping::One { vc: vc_id } = accounting.mapping else {
+                return Err(invalid());
+            };
+            let core_refs = seed
+                .core_refs
+                .iter()
+                .map(|reference| {
+                    let (kind, id) = match reference {
+                        CoreNodeRef::Item(id) => ("item", id.index()),
+                        CoreNodeRef::Formula(id) => ("formula", id.index()),
+                        CoreNodeRef::Proof(id) => ("proof", id.index()),
+                        CoreNodeRef::ProofNode(id) => ("proof_node", id.index()),
+                        _ => return Err(invalid()),
+                    };
+                    Ok(json!({"kind": kind, "id": id}))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            seed_rows.push(json!({"id": seed_id.index(), "owner": seed.owner.index(),
+                "kind": "theorem_proof", "goal": seed.goal.map(|id| id.index()),
+                "context": seed.context.iter().map(|id| id.index()).collect::<Vec<_>>(),
+                "local_path": seed.local_path.as_str(), "semantic_origin": seed.semantic_origin.as_str(),
+                "source": origin(&seed.source)?, "handoff": accounting.handoff.index(), "vc": vc_id.index(), "core_refs": core_refs,
+                "provenance": seed.provenance.iter().map(|row| json!({"phase": format!("{:?}", row.phase), "key": row.key.as_str()})).collect::<Vec<_>>()}));
+            seed_observations.push(
+                json!({"id": seed_id.index(), "status": format!("{:?}", seed.status),
+                "intake_status": format!("{:?}", accounting.seed_status)}),
+            );
+        }
+        for vc in vcs.vcs() {
+            let Some(handoff) =
+                self.native_theorem_kernel_handoff_with_core_vc_parents(input, publisher, vc.id)?
+            else {
+                return Ok(None);
+            };
+            let (canonical_vc, canonical_goal, canonical_context) =
+                vcs.source_theorem_canonical_components(vc.id, &core, &formulas)?;
+            let accounting = vcs
+                .seed_accounting_for(vc.seed.handoff)
+                .ok_or_else(invalid)?;
+            let SeedOriginRef::ExistingCore { seed: seed_id } = accounting.origin else {
+                return Err(invalid());
+            };
+            let seed = core.obligation_seeds().get(seed_id).ok_or_else(invalid)?;
+            let item = core.items().get(seed.owner).ok_or_else(invalid)?;
+            let (_, proof) = unique(
+                core.proofs()
+                    .iter()
+                    .filter(|(_, proof)| proof.item == seed.owner),
+            )
+            .ok_or_else(invalid)?;
+            let CoreProofNodeKind::IntroduceBinder { binder: local, .. } =
+                &core.proof_nodes().get(proof.root).ok_or_else(invalid)?.kind
+            else {
+                return Err(invalid());
+            };
+            let CoreFormulaKind::Forall { binders, body } = &core
+                .formulas()
+                .get(proof.proposition)
+                .ok_or_else(invalid)?
+                .kind
+            else {
+                return Err(invalid());
+            };
+            let [original_binder] = binders.as_slice() else {
+                return Err(invalid());
+            };
+            let mut premises = Vec::new();
+            for entry in vc.local_context.entries() {
+                let Some(VcFormulaRef::Core(id)) = entry.formula else {
+                    return Err(invalid());
+                };
+                premises.push(json!({"context_id": entry.id.index(), "formula": id.index(),
+                    "role": if Some(id) == local.ty_guard { "type_guard" } else { "earlier_theorem_citation" },
+                    "producer_role": "ProofAssumption", "source": origin(&core.formulas().get(id).ok_or_else(invalid)?.source)?,
+                    "provenance": provenance(&entry.provenance),
+                    "admissibility": "conditional_generation_only"}));
+            }
+            let envelope = handoff.canonical_evidence();
+            let request_formulas = envelope.formula_evidence().iter().map(|formula| {
+                let Some(VcFormulaRef::Core(id)) = formula.producer_formula_ref() else { return Err(invalid()); };
+                Ok(json!({"id": formula.formula_id(), "source": format!("{:?}", formula.source()),
+                    "producer_formula": id.index(), "bytes": formula.formula_bytes()}))
+            }).collect::<Result<Vec<_>, String>>()?;
+            let dropped = seed
+                .context
+                .iter()
+                .filter(|id| Some(**id) != local.ty_guard)
+                .map(|id| id.index())
+                .collect::<Vec<_>>();
+            let mut transitive = std::collections::BTreeSet::new();
+            let mut pending = item.dependencies.clone();
+            while let Some(id) = pending.pop() {
+                if transitive.insert(id) {
+                    pending.extend(&core.items().get(id).ok_or_else(invalid)?.dependencies);
+                }
+            }
+            let manifest = |rows: &[mizar_vc::kernel_evidence_handoff::KernelManifestEntry]| {
+                rows.iter()
+                    .map(|row| json!({"id": row.entry_id, "bytes": row.payload}))
+                    .collect::<Vec<_>>()
+            };
+            let goal = envelope.final_goal();
+            let profile = envelope.kernel_profile();
+            let AnchorOwner::Theorem(anchor_owner) = vc.anchor.owner else {
+                return Err(invalid());
+            };
+            let completeness = match &vc.anchor.completeness {
+                AnchorCompleteness::Complete => json!({"kind": "Complete", "missing": []}),
+                AnchorCompleteness::Incomplete { missing } => {
+                    json!({"kind": "Incomplete", "missing": missing.iter().map(|ingredient| format!("{ingredient:?}")).collect::<Vec<_>>()})
+                }
+                _ => return Err(invalid()),
+            };
+            vc_rows.push(json!({"id": vc.id.index(), "seed": seed_id.index(), "handoff": vc.seed.handoff.index(),
+                "kind": format!("{:?}", vc.kind), "provenance": provenance(&vc.provenance),
+                "owner": {"id": seed.owner.index(), "symbol": item.symbol.fqn().as_str(), "source": origin(&item.source)?},
+                "source": origin(&vc.source.primary)?,
+                "anchor": {"local_path": vc.anchor.local_path.as_str(), "semantic_origin": vc.anchor.semantic_origin.as_str(),
+                    "generation_schema": vc.anchor.generation_schema_version.as_str(),
+                    "owner": {"kind": "Theorem", "id": anchor_owner.index()}, "kind": format!("{:?}", vc.anchor.kind),
+                    "label": vc.anchor.label.as_ref().map(|label| json!({"role": format!("{:?}", label.role), "hint": label.hint.as_ref().map(|hint| hint.as_str())})),
+                    "source_range": vc.anchor.source_range.map(|range| json!({"source": range.source_id.to_nonportable_provenance_string(), "start": range.start, "end": range.end})),
+                    "provenance": provenance(&vc.anchor.provenance), "source_shape_hash": anchor_hash(&vc.anchor.source_shape_hash)?,
+                    "canonical_goal_hash": anchor_hash(&vc.anchor.canonical_goal_hash)?, "canonical_context_hash": anchor_hash(&vc.anchor.canonical_context_hash)?,
+                    "completeness": completeness},
+                "original": {"premises": premises, "goal": seed.goal.map(|id| id.index()), "polarity": "AssertFalseForRefutation"},
+                "prerequisites": {"direct": item.dependencies.iter().map(|id| id.index()).collect::<Vec<_>>(),
+                    "transitive": transitive.iter().map(|id| id.index()).collect::<Vec<_>>(), "edge_kind": "source_theorem_citation"},
+                "variables": {"source_binder": {"id": original_binder.var.index(), "name": original_binder.source_name,
+                    "role": original_binder.role.as_str(), "source": origin(&original_binder.source)?, "slot": 0,
+                    "proposition": {"core_formula_id": proof.proposition.index(), "container": "core_semantic_bytes",
+                        "item_index": seed.owner.index(), "framed_field_ordinal_1based": 8,
+                        "module_item_wrapped": core.items().len() > 1},
+                    "guard": {"core_formula_id": original_binder.ty_guard.map(|id| id.index()), "path": "proposition/Forall/binders/0/ty_guard",
+                        "source": original_binder.ty_guard.map(|id| origin(&core.formulas().get(id).ok_or_else(invalid)?.source)).transpose()?},
+                    "body": {"core_formula_id": body.index(), "path": "proposition/Forall/body", "source": origin(&core.formulas().get(*body).ok_or_else(invalid)?.source)?}},
+                    "local": {"id": local.var.index(), "name": local.source_name, "role": local.role.as_str(),
+                        "source": origin(&local.source)?, "free_slot": 0, "guard": local.ty_guard.map(|id| id.index())},
+                    "assignment": {"kind": "forall_instantiation", "source_bound_slot": 0,
+                        "local_free_slot": 0, "request_variable": 0}, "binder_order": [original_binder.var.index()]},
+                "request": {"relation": if dropped.is_empty() { "same_sequent" } else { "stronger_guard_only_sequent" },
+                    "requested_check_kind": "ProofObligation",
+                    "dropped_original_formulas": dropped, "justification": "set reflexivity does not require cited theorem premises",
+                    "original_identity": {"vc": mizar_session::lower_hex(canonical_vc.hash().as_bytes()),
+                        "goal": mizar_session::lower_hex(canonical_goal.as_bytes()),
+                        "context": mizar_session::lower_hex(canonical_context.hash().as_bytes())},
+                    "symbol_manifest": manifest(envelope.symbol_manifest()), "variable_manifest": manifest(envelope.variable_manifest()),
+                    "symbols": [{"id": 0, "meaning": "equality", "arity": 2}, {"id": 1, "meaning": "set_type_predicate", "arity": 1}],
+                    "formulas": request_formulas, "goal": {"producer_formula": seed.goal.map(|id| id.index()),
+                        "bytes": goal.formula_bytes, "polarity": format!("{:?}", goal.polarity)},
+                    "substitutions": [], "profile": {"id": profile.profile_id, "clause_schema": profile.clause_schema_version,
+                        "clause_encoding": profile.clause_encoding_version, "tautology_policy": format!("{:?}", profile.clause_tautology_policy),
+                        "certificate_hash_input": format!("{:?}", profile.certificate_hash_input_algorithm)}}}));
+            vc_observations.push(json!({"id": vc.id.index(), "status": format!("{:?}", vc.status),
+                "request_target": {"algorithm": envelope.target_vc().algorithm_id, "bytes": envelope.target_vc().digest}}));
+        }
+        let gaps = [
+            ("raw_source_input_and_loading_maps", "Session/Frontend", "Source bytes are the captured normalized loaded UTF-8 text; raw pre-normalization bytes and loading-map bodies are not exported."),
+            ("other_and_request_only_producers", "VC/Driver", "Only the bounded raw source theorem producer is inventoried; registration, Algorithm, native and request-only duties are unavailable."),
+            ("declaration_events_environments_signatures", "Checker/Resolve", "Historical declaration events, exact S_i and old/new signatures are not supplied by this producer."),
+            ("admitted_backgrounds_and_introduction_licenses", "Checker/Proof", "Exact B_i, closed well-formed B_0 and stage-local introduction licenses are unavailable; terminal Core cannot reconstruct them."),
+            ("actual_check_backend_evidence_cache_associations", "Driver/Kernel/ATP/Cache", "This read-only raw export invokes no check, backend, evidence consumer or cache evidence association; requests are not actual checks."),
+            ("native_to_fol_and_terminal_signature_coverage", "Kernel/VC", "Native-to-FOL justification and independent model/reduct coverage are unavailable."),
+        ].into_iter().map(|(field, owner, reason)| json!({"field": field, "owner": owner, "reason": reason})).collect::<Vec<_>>();
+        let content = json!({"profile": "source-set-reflexivity-v1",
+            "source": {"bytes": source.source_text.as_bytes(), "id": source.source_id.to_nonportable_provenance_string(),
+                "encoding": "UTF-8", "stage": "captured_normalized_loaded_text", "origin": format!("{:?}", source.origin),
+                "package": source.package_id.as_str(), "module": source.module_path.as_str(), "path": source.normalized_path.as_str(),
+                "hash": mizar_session::lower_hex(source.source_hash.as_bytes()), "edition": source.edition.as_str()},
+            "identities": {"snapshot": mizar_session::lower_hex(input.snapshot.fingerprint().as_bytes()),
+                "input_hash": mizar_session::lower_hex(input.identities().input_hash().as_bytes()),
+                "dependency_hashes": input.identities().dependency_hashes().iter().map(|hash| mizar_session::lower_hex(hash.as_bytes())).collect::<Vec<_>>(),
+                "toolchain": self.snapshot.toolchain.identity(), "verifier_config_hash": mizar_session::lower_hex(self.snapshot.verifier_config_hash.as_bytes()),
+                "lockfile_hash": mizar_session::lower_hex(self.snapshot.lockfile_hash.as_bytes()),
+                "dependency_artifacts": self.snapshot.dependency_artifacts.iter().map(|artifact| json!({
+                    "artifact": artifact.artifact, "content_hash": mizar_session::lower_hex(artifact.content_hash.as_bytes())
+                })).collect::<Vec<_>>(),
+                "parent_outputs": [format!("{:?}", core_parent.output()), format!("{:?}", vc_parent.output())],
+                "parent_storage_schema": 1, "vc_schema": vcs.schema_version().as_str()},
+            "codecs": {"core": if core.items().len() == 1 { "mizar-core/source-theorem-core-semantics/v1" } else { "mizar-core/source-theorem-core-semantics/module/v1" },
+                "formula": "mizar-core/source-theorem-formula/v1",
+                "request_formula": "mizar-vc-kernel-evidence-handoff-v1/formula-wire-v1", "manifest": "mizar-vc-kernel-evidence-handoff-v1/manifest-v1"},
+            "core_semantic_bytes": semantic, "formulas": formula_rows, "seeds": seed_rows, "vcs": vc_rows, "generated_formulas": [],
+            "completeness": {"bounded_inventory": true, "materialized_logical_content": true, "source_obligation_closure": false,
+                "stage_admission": false, "actual_check_association": false, "independent_staged_fol": false}, "gaps": gaps});
+        let bytes = serde_json::to_vec(&content).map_err(|error| error.to_string())?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"mizar-driver/obligation-export/content/v1\0");
+        hasher.update(&bytes);
+        let content_id = hasher.finalize().to_hex().to_string();
+        serde_json::to_vec(&json!({"schema_version": 1, "content_id": content_id, "content": content,
+            "observations": {"content_id": content_id, "stage": "raw", "vcs": vc_observations, "seeds": seed_observations, "checks": []}}))
+            .map(Some).map_err(|error| error.to_string())
+    }
+
     /// Associates source-authenticated Core and VCs with an untrusted local handoff.
     pub fn native_theorem_kernel_handoff_with_core_vc_parents(
         self,

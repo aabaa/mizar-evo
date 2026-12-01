@@ -1293,3 +1293,704 @@ fn native_theorem_vcs_core_preparation_publication_preserves_refusals() {
         );
     }
 }
+
+fn with_obligation_export(
+    text: &str,
+    threshold: usize,
+    case: &str,
+    check: impl FnOnce(
+        &Fixture,
+        SourceLoadInputs<'_>,
+        &PhaseInput,
+        &std::sync::Arc<PhaseOutputPublisher>,
+        (
+            &<MizarParserSeam as ParserSeam>::Ast,
+            [AnyPhaseOutputRef; 3],
+        ),
+    ),
+) {
+    use mizar_vc::vc_ir::{GenerationSchemaVersion, VcSchemaVersion};
+    with_native_summary_parent(
+        text,
+        false,
+        threshold,
+        |fixture, inputs, old, owner, outputs, _| {
+            for (phase, kind) in [
+                ("SignatureCollection", "SourceTheoremModuleSummary"),
+                ("TypeChecking", "SourceTheoremTypedAst"),
+                ("RegistrationResolution", "SourceTheoremRegistrationClosure"),
+                ("OverloadResolution", "SourceTheoremMetadata"),
+                ("Elaboration", "SourceTheoremCore"),
+                ("AlgorithmPreparation", "SourceTheoremPreparation"),
+                ("VcGenerate", "SourceTheoremVC"),
+            ] {
+                owner.allow_work_unit(AllowedWorkUnit::new(
+                    IrPipelinePhase::new(phase),
+                    OutputKind::new(kind),
+                    IrWorkUnit::new("\"alpha\":\"main\""),
+                ));
+            }
+            let child = |parents| obligation_export_input(old, owner, parents);
+            let signature = inputs
+                .publish_native_theorem_module_summary(old, owner)
+                .unwrap()
+                .unwrap();
+            let typed = inputs
+                .publish_native_theorem_typed_ast(&child(vec![signature.erase()]), owner)
+                .unwrap()
+                .unwrap();
+            let registration = inputs
+                .publish_native_theorem_registration_closure(&child(vec![typed.erase()]), owner)
+                .unwrap()
+                .unwrap();
+            let metadata = inputs
+                .publish_native_theorem_metadata(
+                    &child(vec![typed.erase(), registration.erase()]),
+                    owner,
+                )
+                .unwrap()
+                .unwrap();
+            let core = inputs
+                .publish_native_theorem_core_with_metadata_parent(
+                    &child(vec![metadata.erase()]),
+                    owner,
+                )
+                .unwrap()
+                .unwrap();
+            let preparation = inputs
+                .publish_native_theorem_preparation(&child(vec![core.erase()]), owner)
+                .unwrap()
+                .unwrap();
+            let raw_input = child(vec![core.erase(), preparation.erase()]);
+            let generation = GenerationSchemaVersion::new("export-generation/v1");
+            let schema = VcSchemaVersion::new("export-vc/v1");
+            let vcs = if case == "raw" {
+                inputs
+                    .publish_native_theorem_vcs_with_core_preparation_parents(
+                        &raw_input,
+                        owner,
+                        &generation,
+                        &schema,
+                    )
+                    .unwrap()
+                    .unwrap()
+                    .erase()
+            } else {
+                use mizar_ir::{
+                    publisher::{OutputOrigin, PublicationTarget, PublishOutputInput},
+                    storage::{BlobDecodeError, BlobDecoder, IrSideTables, SchemaVersion},
+                };
+                use mizar_vc::vc_ir::{
+                    ContextEntryKind, LocalContext, PremiseRef, VcKind, VcSet, VcSetParts, VcText,
+                };
+                let original = inputs
+                    .native_theorem_vcs_with_core_preparation_parents(
+                        &raw_input,
+                        owner,
+                        &generation,
+                        &schema,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let original = if case == "status" {
+                    original
+                        .try_with_status_plan(
+                            &mizar_vc::vc_ir::VcStatusPlan::try_new(
+                                mizar_vc::vc_ir::VcStatusAction::NeedsAtp,
+                                vec![],
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap()
+                } else {
+                    original
+                };
+                let mut parts = VcSetParts {
+                    schema_version: original.schema_version().clone(),
+                    snapshot: original.snapshot(),
+                    source: original.source(),
+                    module: original.module().clone(),
+                    generated_formulas: original.generated_formulas().to_vec(),
+                    vcs: original.vcs().to_vec(),
+                    seed_accounting: original.seed_accounting().to_vec(),
+                };
+                let row = &mut parts.vcs[0];
+                match case {
+                    "missing-premise" => {
+                        row.premises.pop().unwrap();
+                    }
+                    "extra-premise" => row.premises.push(PremiseRef::ImportedFact {
+                        symbol: VcText::new("unadmitted"),
+                    }),
+                    "wrong-origin" => {
+                        row.premises[0] = PremiseRef::GeneratedFact {
+                            formula: row.local_context.entries()[0].formula.unwrap(),
+                        }
+                    }
+                    "goal" => row.goal = row.local_context.entries()[0].formula.unwrap(),
+                    "guard" | "context" => {
+                        let mut entries = row.local_context.entries().to_vec();
+                        if case == "guard" {
+                            entries[0].formula = Some(row.goal);
+                        } else {
+                            entries[0].kind = ContextEntryKind::CheckerFact;
+                        }
+                        row.local_context = LocalContext::try_new(entries, vec![]).unwrap();
+                    }
+                    "polarity-kind" => row.kind = VcKind::TerminalProofGoal,
+                    "dropped-vc-seed" => {
+                        parts.vcs.pop();
+                        parts.seed_accounting.pop();
+                    }
+                    "source" => {
+                        let mut changed = inputs.allocator.next_source_id(old.snapshot).unwrap();
+                        if changed == original.source() {
+                            changed = inputs.allocator.next_source_id(old.snapshot).unwrap();
+                        }
+                        assert_ne!(changed, original.source());
+                        parts.source = changed;
+                    }
+                    "parent" | "status" => {}
+                    _ => unreachable!(),
+                }
+                let graph = VcSet::try_new(parts).unwrap();
+                let parents = if case == "parent" {
+                    vec![core.erase()]
+                } else {
+                    vec![core.erase(), preparation.erase()]
+                };
+                let phase = IrPipelinePhase::new("VcGenerate");
+                let kind = OutputKind::new("SourceTheoremVC");
+                let work_unit = parents[0].work_unit().clone();
+                let named_input_hashes = parents[0].lineage().named_input_hashes.clone();
+                let bytes = format!("{graph:?}").into_bytes();
+                let output = owner
+                    .publish(PublishOutputInput {
+                        slot: owner.allocate(
+                            old.snapshot,
+                            phase.clone(),
+                            work_unit.clone(),
+                            kind.clone(),
+                            SchemaVersion::new(1),
+                        ),
+                        snapshot: old.snapshot,
+                        phase,
+                        work_unit,
+                        output_kind: kind,
+                        schema_version: SchemaVersion::new(1),
+                        payload: graph.clone(),
+                        canonical_payload: Some(bytes.clone()),
+                        storage_payload: Some(bytes),
+                        decode: BlobDecoder::new(|_| {
+                            Err(BlobDecodeError::new("resident adversarial VC fixture"))
+                        }),
+                        parents,
+                        named_input_hashes,
+                        side_tables: IrSideTables::default(),
+                        origin: OutputOrigin::PackageSource,
+                        target: PublicationTarget::CurrentPackage,
+                    })
+                    .unwrap();
+                assert_eq!(*owner.storage().get(&output).unwrap(), graph);
+                output.erase()
+            };
+            let frontend = outputs
+                .iter()
+                .find(|output| output.output_kind() == &OutputKind::new("FrontendOutput"))
+                .unwrap();
+            let frontend = owner
+                .storage()
+                .typed_handle::<FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>>(
+                    frontend,
+                    frontend.output_kind(),
+                )
+                .unwrap();
+            let frontend = owner.storage().get(&frontend).unwrap();
+            check(
+                fixture,
+                inputs,
+                &child(vec![core.erase(), vcs.clone()]),
+                owner,
+                (
+                    frontend.ast.as_ref().unwrap(),
+                    [core.erase(), preparation.erase(), vcs.clone()],
+                ),
+            );
+        },
+    );
+}
+
+fn obligation_export_input(
+    old: &PhaseInput,
+    owner: &PhaseOutputPublisher,
+    parents: Vec<AnyPhaseOutputRef>,
+) -> PhaseInput {
+    PhaseInput::new(
+        old.work_unit.clone(),
+        PhaseDispatchInputBundle::new(
+            old.snapshot,
+            old.identities().input_hash(),
+            old.identities().dependency_hashes().to_vec(),
+            parents
+                .into_iter()
+                .map(|parent| {
+                    SealedParentOutputHandle::from_published_output(owner, old.snapshot, parent)
+                        .unwrap()
+                })
+                .collect(),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn native_theorem_obligation_export_genuine_source_fixture() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for threshold in [usize::MAX, 0] {
+        with_obligation_export(
+            text,
+            threshold,
+            "raw",
+            |fixture, inputs, input, owner, (_, [core, _, vc])| {
+                assert_eq!(
+                    core.placement() == &StoragePlacement::Resident,
+                    threshold != 0
+                );
+                assert_eq!(
+                    vc.placement() == &StoragePlacement::Resident,
+                    threshold != 0
+                );
+                let export = || {
+                    inputs
+                        .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                        .unwrap()
+                        .unwrap()
+                };
+                let before = export();
+                let value: serde_json::Value = serde_json::from_slice(&before).unwrap();
+                assert_eq!(
+                    value["content"]["source"]["bytes"],
+                    serde_json::json!(text.as_bytes())
+                );
+                assert_eq!(value["content"]["vcs"].as_array().unwrap().len(), 1);
+                assert_eq!(before, export());
+                fixture.write(b"theorem Changed: contradiction;");
+                assert_eq!(before, export());
+                owner.storage().validate_handle(&core).unwrap();
+                owner.storage().validate_handle(&vc).unwrap();
+            },
+        );
+    }
+}
+
+#[test]
+fn native_theorem_obligation_export_preserves_citation_bodies_and_stronger_request() {
+    let text = "theorem A: for X being set holds X = X proof let X be set; thus X = X; end; theorem B: for Y being set holds Y = Y proof let Y be set; thus Y = Y by A; end;";
+    with_obligation_export(
+        text,
+        usize::MAX,
+        "raw",
+        |_, inputs, input, owner, (ast, [core_ref, _, vc_ref])| {
+            let core_handle = owner
+                .storage()
+                .typed_handle::<mizar_core::core_ir::CoreIr>(&core_ref, core_ref.output_kind())
+                .unwrap();
+            let core = owner.storage().get(&core_handle).unwrap();
+            let vc_handle = owner
+                .storage()
+                .typed_handle::<mizar_vc::vc_ir::VcSet>(&vc_ref, vc_ref.output_kind())
+                .unwrap();
+            let vcs = owner.storage().get(&vc_handle).unwrap();
+            let export: serde_json::Value = serde_json::from_slice(
+                &inputs
+                    .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                export["content"]["core_semantic_bytes"],
+                serde_json::json!(
+                    mizar_driver::native_theorem_core_semantic_payload(
+                        ast,
+                        core.module_id(),
+                        &core
+                    )
+                    .unwrap()
+                    .unwrap()
+                )
+            );
+            let (arena, env) = mizar_resolve::symbols::source_theorem_module_original_inputs(
+                ast,
+                core.module_id(),
+            )
+            .unwrap()
+            .unwrap();
+            let scope =
+                mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
+                    mizar_resolve::names::SourceVariableScopeInput::new(
+                        ast,
+                        core.module_id(),
+                        &env,
+                    ),
+                )
+                .unwrap();
+            let metadata =
+                mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)
+                    .unwrap();
+            let (scope, labels, resolved) =
+                mizar_resolve::symbols::source_proof_inputs(&arena, &env).unwrap();
+            let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(&arena, &metadata.2, &scope, &env, &labels, &resolved, None).unwrap();
+            let roots = core
+                .obligation_seeds()
+                .iter()
+                .flat_map(|(_, seed)| seed.context.iter().copied().chain(seed.goal))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let formulas =
+                mizar_core::elaborator::source_theorem_formula_payloads(&check, &core, &roots)
+                    .unwrap();
+            for (id, bytes) in &formulas {
+                let row = export["content"]["formulas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == id.index())
+                    .unwrap();
+                assert_eq!(row["bytes"], serde_json::json!(bytes));
+            }
+            assert_eq!(export["content"]["vcs"].as_array().unwrap().len(), 2);
+            let semantic: Vec<u8> =
+                serde_json::from_value(export["content"]["core_semantic_bytes"].clone()).unwrap();
+            let mut semantic_items = semantic
+                .strip_prefix(b"mizar-core/source-theorem-core-semantics/module/v1\0")
+                .unwrap();
+            for (index, vc) in vcs.vcs().iter().enumerate() {
+                use mizar_core::core_ir::{CoreFormulaKind, CoreProofNodeKind};
+                let row = &export["content"]["vcs"][index];
+                let mizar_vc::vc_ir::SeedOriginRef::ExistingCore { seed: seed_id } =
+                    vcs.seed_accounting_for(vc.seed.handoff).unwrap().origin
+                else {
+                    panic!("Core seed")
+                };
+                let seed = core.obligation_seeds().get(seed_id).unwrap();
+                let (_, proof) = core
+                    .proofs()
+                    .iter()
+                    .find(|(_, proof)| proof.item == seed.owner)
+                    .unwrap();
+                let CoreProofNodeKind::IntroduceBinder { binder: local, .. } =
+                    &core.proof_nodes().get(proof.root).unwrap().kind
+                else {
+                    panic!("local binder")
+                };
+                let CoreFormulaKind::Forall { binders, body } =
+                    &core.formulas().get(proof.proposition).unwrap().kind
+                else {
+                    panic!("original binder")
+                };
+                let [original] = binders.as_slice() else {
+                    panic!("one original binder")
+                };
+                let variables = &row["variables"];
+                assert_ne!(original.var, local.var);
+                assert_eq!(variables["source_binder"]["id"], original.var.index());
+                assert_eq!(variables["local"]["id"], local.var.index());
+                assert_eq!(
+                    variables["source_binder"]["name"],
+                    serde_json::json!(original.source_name)
+                );
+                assert_eq!(
+                    variables["local"]["name"],
+                    serde_json::json!(local.source_name)
+                );
+                for binder in ["source_binder", "local"] {
+                    assert_eq!(
+                        variables[binder]["name"],
+                        if index == 0 { "X" } else { "Y" }
+                    );
+                }
+                assert_eq!(variables["source_binder"]["role"], original.role.as_str());
+                assert_eq!(variables["local"]["role"], local.role.as_str());
+                assert_eq!(variables["source_binder"]["slot"], 0);
+                assert_eq!(variables["local"]["free_slot"], 0);
+                assert_eq!(
+                    variables["source_binder"]["guard"]["core_formula_id"],
+                    original.ty_guard.unwrap().index()
+                );
+                assert_eq!(
+                    variables["source_binder"]["guard"]["path"],
+                    "proposition/Forall/binders/0/ty_guard"
+                );
+                assert_eq!(
+                    variables["source_binder"]["body"]["core_formula_id"],
+                    body.index()
+                );
+                assert_eq!(
+                    variables["source_binder"]["body"]["path"],
+                    "proposition/Forall/body"
+                );
+                assert_eq!(variables["local"]["guard"], local.ty_guard.unwrap().index());
+                assert_eq!(
+                    variables["binder_order"],
+                    serde_json::json!([original.var.index()])
+                );
+                assert_eq!(
+                    variables["assignment"],
+                    serde_json::json!({"kind": "forall_instantiation", "source_bound_slot": 0, "local_free_slot": 0, "request_variable": 0})
+                );
+                let proposition = &variables["source_binder"]["proposition"];
+                assert_eq!(proposition["core_formula_id"], proof.proposition.index());
+                assert_eq!(proposition["container"], "core_semantic_bytes");
+                assert_eq!(proposition["item_index"], seed.owner.index());
+                assert_eq!(proposition["framed_field_ordinal_1based"], 8);
+                assert_eq!(proposition["module_item_wrapped"], true);
+                let item_len =
+                    usize::try_from(u64::from_le_bytes(semantic_items[..8].try_into().unwrap()))
+                        .unwrap();
+                let (item_bytes, remaining) = semantic_items[8..].split_at(item_len);
+                semantic_items = remaining;
+                let mut fields = item_bytes
+                    .strip_prefix(b"mizar-core/source-theorem-core-semantics/v1\0")
+                    .unwrap();
+                for _ in 0..7 {
+                    let size = usize::try_from(u64::from_le_bytes(fields[..8].try_into().unwrap()))
+                        .unwrap();
+                    fields = &fields[8 + size..];
+                }
+                let size =
+                    usize::try_from(u64::from_le_bytes(fields[..8].try_into().unwrap())).unwrap();
+                assert_eq!(&fields[8..8 + size], b"\x07\0\0\0\x01\0\0\0\x0aquantifier\x01\x03\0\0\0\x03set\x01\0\0\0\0\x02\x01\0\0\0\0\x01\0\0\0\0");
+                assert_eq!(row["original"]["goal"], seed.goal.unwrap().index());
+                assert_eq!(row["original"]["polarity"], "AssertFalseForRefutation");
+                let premises = row["original"]["premises"].as_array().unwrap();
+                assert_eq!(premises.len(), vc.local_context.entries().len());
+                for (premise, entry) in premises.iter().zip(vc.local_context.entries()) {
+                    let Some(mizar_vc::vc_ir::VcFormulaRef::Core(id)) = entry.formula else {
+                        panic!("Core premise")
+                    };
+                    assert_eq!(premise["formula"], id.index());
+                    assert!(formulas.contains_key(&id));
+                }
+                let handoff = inputs
+                    .native_theorem_kernel_handoff_with_core_vc_parents(input, owner, vc.id)
+                    .unwrap()
+                    .unwrap();
+                let envelope = handoff.canonical_evidence();
+                for (field, manifest) in [
+                    ("symbol_manifest", envelope.symbol_manifest()),
+                    ("variable_manifest", envelope.variable_manifest()),
+                ] {
+                    assert_eq!(row["request"][field], serde_json::json!(manifest.iter().map(|entry| serde_json::json!({"id": entry.entry_id, "bytes": entry.payload})).collect::<Vec<_>>()));
+                }
+                assert_eq!(
+                    row["request"]["symbols"],
+                    serde_json::json!([{"id": 0, "meaning": "equality", "arity": 2}, {"id": 1, "meaning": "set_type_predicate", "arity": 1}])
+                );
+                assert_eq!(
+                    row["request"]["symbol_manifest"],
+                    serde_json::json!([{"id": 0, "bytes": [3, 0, 0, 0, 0]}, {"id": 1, "bytes": [4, 0, 0, 0, 1]}])
+                );
+                assert_eq!(
+                    row["request"]["variable_manifest"],
+                    serde_json::json!([{"id": 0, "bytes": [0, 0, 0, 0]}])
+                );
+                assert_eq!(row["request"]["requested_check_kind"], "ProofObligation");
+                assert_eq!(
+                    row["request"]["goal"]["polarity"],
+                    format!("{:?}", envelope.final_goal().polarity)
+                );
+                assert_eq!(
+                    row["request"]["formulas"].as_array().unwrap().len(),
+                    envelope.formula_evidence().len()
+                );
+                assert_eq!(
+                    row["request"]["goal"]["bytes"],
+                    serde_json::json!(envelope.final_goal().formula_bytes)
+                );
+                for (request, formula) in row["request"]["formulas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(envelope.formula_evidence())
+                {
+                    assert_eq!(request["bytes"], serde_json::json!(formula.formula_bytes()));
+                }
+                if index == 1 {
+                    assert_eq!(row["request"]["relation"], "stronger_guard_only_sequent");
+                    assert_eq!(
+                        row["request"]["dropped_original_formulas"]
+                            .as_array()
+                            .unwrap()
+                            .len(),
+                        1
+                    );
+                    assert_eq!(
+                        premises
+                            .iter()
+                            .filter(|row| row["role"] == "earlier_theorem_citation")
+                            .count(),
+                        1
+                    );
+                    assert_eq!(row["prerequisites"]["direct"], serde_json::json!([0]));
+                    assert_eq!(row["prerequisites"]["transitive"], serde_json::json!([0]));
+                    assert_eq!(row["request"]["formulas"].as_array().unwrap().len(), 1);
+                }
+            }
+            assert!(semantic_items.is_empty());
+        },
+    );
+}
+
+#[test]
+fn native_theorem_obligation_export_rejects_raw_logical_mutations() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for case in [
+        "missing-premise",
+        "extra-premise",
+        "wrong-origin",
+        "goal",
+        "guard",
+        "context",
+        "polarity-kind",
+    ] {
+        with_obligation_export(text, usize::MAX, case, |_, inputs, input, owner, _| {
+            assert_eq!(
+                inputs
+                    .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                    .unwrap_err(),
+                "theorem.handoff.invalid_projection",
+                "{case}"
+            );
+        });
+    }
+}
+
+#[test]
+fn native_theorem_obligation_export_rejects_missing_inventory_and_wrong_binding() {
+    let text = "theorem A: for X being set holds X = X proof let X be set; thus X = X; end; theorem B: for Y being set holds Y = Y proof let Y be set; thus Y = Y by A; end;";
+    for case in ["dropped-vc-seed", "source", "parent"] {
+        with_obligation_export(text, usize::MAX, case, |_, inputs, input, owner, _| {
+            let error = inputs
+                .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                .unwrap_err();
+            assert_eq!(
+                error,
+                match case {
+                    "parent" =>
+                        "native theorem kernel handoff requires Core and Preparation ancestry",
+                    "dropped-vc-seed" =>
+                        "native theorem obligation export requires authentic bounded material",
+                    _ => "theorem.handoff.invalid_projection",
+                },
+                "{case}"
+            );
+        });
+    }
+}
+
+#[test]
+fn native_theorem_obligation_export_separates_observations_and_names_incompleteness() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    with_obligation_export(text, usize::MAX, "raw", |_, inputs, input, owner, _| {
+        let export: serde_json::Value = serde_json::from_slice(
+            &inputs
+                .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(export["schema_version"], 1);
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"mizar-driver/obligation-export/content/v1\0");
+        hash.update(&serde_json::to_vec(&export["content"]).unwrap());
+        assert_eq!(export["content_id"], hash.finalize().to_hex().to_string());
+        assert_eq!(export["observations"]["content_id"], export["content_id"]);
+        assert_eq!(export["observations"]["stage"], "raw");
+        assert_eq!(export["observations"]["checks"], serde_json::json!([]));
+        assert_eq!(export["observations"]["vcs"][0]["status"], "Open");
+        assert_eq!(export["observations"]["seeds"][0]["status"], "Active");
+        let mut pending = vec![&export["content"]];
+        while let Some(value) = pending.pop() {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    for (key, child) in fields {
+                        assert!(
+                            ![
+                                "status",
+                                "intake_status",
+                                "request_target",
+                                "checks",
+                                "evidence",
+                                "result"
+                            ]
+                            .contains(&key.as_str()),
+                            "operational field {key}"
+                        );
+                        pending.push(child);
+                    }
+                }
+                serde_json::Value::Array(rows) => pending.extend(rows),
+                _ => {}
+            }
+        }
+        let completeness = &export["content"]["completeness"];
+        assert_eq!(completeness["bounded_inventory"], true);
+        for field in [
+            "source_obligation_closure",
+            "stage_admission",
+            "actual_check_association",
+            "independent_staged_fol",
+        ] {
+            assert_eq!(completeness[field], false, "{field}");
+        }
+        let gaps = export["content"]["gaps"].as_array().unwrap();
+        for field in [
+            "other_and_request_only_producers",
+            "declaration_events_environments_signatures",
+            "admitted_backgrounds_and_introduction_licenses",
+            "actual_check_backend_evidence_cache_associations",
+            "native_to_fol_and_terminal_signature_coverage",
+        ] {
+            let gap = gaps.iter().find(|gap| gap["field"] == field).unwrap();
+            assert!(!gap["owner"].as_str().unwrap().is_empty());
+            assert!(!gap["reason"].as_str().unwrap().is_empty());
+        }
+    });
+    with_obligation_export(text, usize::MAX, "status", |_, inputs, input, owner, _| {
+        assert!(
+            inputs
+                .native_theorem_obligation_export_with_core_vc_parents(input, owner)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn native_theorem_obligation_export_fails_closed_without_authentic_material() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    with_obligation_export(
+        text,
+        usize::MAX,
+        "raw",
+        |_, inputs, input, owner, (_, [core, _, vc])| {
+            for parents in [vec![], vec![core], vec![vc]] {
+                let incomplete = obligation_export_input(input, owner, parents);
+                assert!(
+                    inputs
+                        .native_theorem_obligation_export_with_core_vc_parents(&incomplete, owner)
+                        .is_err()
+                );
+            }
+            let absent = SourceLoadInputs {
+                captured: None,
+                ..inputs
+            };
+            assert!(!matches!(
+                absent.native_theorem_obligation_export_with_core_vc_parents(input, owner),
+                Ok(Some(_))
+            ));
+        },
+    );
+}

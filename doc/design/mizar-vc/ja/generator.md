@@ -883,7 +883,7 @@ raw slice が元要求との対応を保持する。この API は Proof identit
 
 ## Production obligation export boundary
 
-これは owner 確認用の境界設計であり、実装済み exporter や確定 wire schema ではない。初期静的監査を `5743abecf` の production 経路の棚卸しで置き換える。既存の [前提許容境界](../en/generator.md#premise-admission-boundary)、[定義導入境界](../../mizar-checker/en/source_mode_definition.md#inhabitation-request-and-initial-obligation-boundary)、[Kernel の論理/native 区分](../../mizar-kernel/en/soundness_argument.md#conditional-logical-boundary)が許容性と受理を引き続き所有し、今回の射影はそれらを変更しない。出力は独立 Translation Validation の未信頼入力であり、構文解析、source 変換、P=>R、Kernel 健全性の証明ではない。
+承認済みの本境界は下記 bounded profile を規定するが、汎用 wire schema を確定するものではない。初期静的監査を `5743abecf` の production 経路の棚卸しで置き換える。既存の [前提許容境界](../en/generator.md#premise-admission-boundary)、[定義導入境界](../../mizar-checker/en/source_mode_definition.md#inhabitation-request-and-initial-obligation-boundary)、[Kernel の論理/native 区分](../../mizar-kernel/en/soundness_argument.md#conditional-logical-boundary)が許容性と受理を引き続き所有し、今回の射影はそれらを変更しない。出力は独立 Translation Validation の未信頼入力であり、構文解析、source 変換、P=>R、Kernel 健全性の証明ではない。
 
 ### 現行 production の棚卸し
 
@@ -917,5 +917,10 @@ inventory completeness、具体化した論理内容の completeness、stage/adm
 
 ### 限定 follow-up と比較 fixture
 
-最初の実装可能 profile は source→Checker/Core→raw VC の真正な set 型 declarative reflexivity。`crates/mizar-driver/` の既存 `tests/source_load/native_theorem_vcs.rs`、`native_theorem_discharge.rs`、`native_theorem_kernel.rs`、`native_theorem_candidate.rs`、`scheduled_theorem_candidate.rs` と、元/handoff/witness を比較する `mizar-test/src/runner/proof_verification/term_proof_tests/source_theorem_reflexivity.rs` を用いる。他の mutation case の前に、この共通 source fixture を実 export setup で成立させる。既存テストは接点の根拠であり、実装済み export や一般 source closure を保証しない。
+最初の実装可能 profile は source→Checker/Core→raw VC の真正な set 型 declarative reflexivity。`crates/mizar-driver/` の既存 `tests/source_load/native_theorem_vcs.rs`、`native_theorem_discharge.rs`、`native_theorem_kernel.rs`、`native_theorem_candidate.rs`、`scheduled_theorem_candidate.rs` と、元/handoff/witness を比較する `mizar-test/src/runner/proof_verification/term_proof_tests/source_theorem_reflexivity.rs` を用いる。他の mutation case の前に、この共通 source fixture を実 export setup で成立させる。既存テストは producer seam の根拠であり、一般 source closure を保証しない。
 後続テストは pre-ATP/設定 ATP の元本文と実検査本文を比較し、missing/extra/wrong-origin premise、guard/goal/polarity/symbol/context、義務/seed/prerequisite の欠落、assumed と checked observation を変異させる。合法な scoped contradiction を維持し、汎用 Kernel fixture で真正な source-scoped admission を代用しない。staged definition は真正 producer がある時に future symbol/background、早すぎる公理、誤 stage、先行宣言への後発 registration、request/evidence 不一致を検査し、未供給なら gap に残す。既存 `native_algorithm.rs` と `native_disk.rs` は真正 native storage/currentness と cache rehydration を扱うが、宣言 stage や native-to-FOL semantics の欠落を補わない。今回 source fixture、受理期待値、trace credit、audit owner を変更しない。
+
+### Implemented raw reflexivity profile
+
+[Driver](../../../../crates/mizar-driver/src/frontend_adapter/vc.rs) の `SourceLoadInputs::native_theorem_obligation_export_with_core_vc_parents` は、捕捉済み source と raw Core/VC graph 全体の認証後、opt-in JSON bytes を返す。schema 1 は `content_id`、不変 `content`、独立した raw `observations` を持つ。ID は `mizar-driver/obligation-export/content/v1\0` と serialized content の連結の BLAKE3 である。数値 byte 配列で既存 canonical Core/formula codec と Kernel request codec を保持し、ID、origin、guard、変数、依存辺を明示する。対象は先行引用を含む set 反射律 producer であり、元の引用本体と、より強い guard-only request を併記する。この request は実際の Kernel 呼出しを記録しない。
+envelope は bounded inventory/logical material と source closure、stage/admission、actual-check association を区別する。未提供の producer/stage/background/license/native justification、check/backend/evidence/cache association には owner と理由を付す。未対応・改変 graph は bundle を公開せず失敗する。通常 Build、受理、schedule は本操作を呼ばない。[実ソース export テスト](../../../../crates/mizar-driver/tests/source_load/native_theorem_vcs.rs)が interface を検証し、上記の広い比較 fixture は将来 profile に残る。
