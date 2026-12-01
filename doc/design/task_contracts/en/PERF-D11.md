@@ -1,0 +1,24 @@
+# Task PERF-D11: Algorithm-based programmable proof automation design
+Canonical language: English; [Japanese pointer](../ja/PERF-D11.md).
+Status: frozen, design-only full tier. Owner: [Proof plan](../../mizar-proof/en/00.crate_plan.md).
+Consumers: Checker, Core, VC, ATP, Kernel, Artifact, Cache, Driver, Test.
+Dependencies: landed [A08](PERF-A08.md) evidence and [D08](PERF-D08.md) design; genuine Algorithm/reflection/MVM and accepted-evidence producers before executable work.
+Authority: [roadmap PERF-D11](../../performance_optimization_roadmap.md), [justifications §15.8](../../../spec/en/15.statements.md#158-justification-forms), [Template algorithms §18.8.4](../../../spec/en/18.templates.md#1884-algorithm-templates), [reflection §20.5.3](../../../spec/en/20.algorithm_and_verification.md#2053-reflected-syntax), [computation §20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step), [certified import §20.13.7](../../../spec/en/20.algorithm_and_verification.md#20137-certified-computation-import-t1t8).
+
+## Scope and ownership
+
+Assess existing Algorithm/Template/reflected syntax for guided inference and reusable algorithms. Compare explicit target-bound checked evidence with verified reflection, including trust, termination, runtime budgets, context binding and replay costs. Assess whether any minimal justification/interface extension is necessary without choosing new language behavior. Record the comparison in the existing paired [Proof policy owner](../../mizar-proof/en/policy.md#automatic-and-guided-inference-proposal); this contract pair and paired Proof-plan backlinks are the only other changes.
+
+Gap: `design_gap`; the proof-facing comparison is absent. Producer gaps are dependencies, not authorization to implement them. Use the current [bounded five-role acceptance](../../mizar-core/en/mvm_correspondence.md#bounded-accepted-definition-boundary), [MVM readiness](../../mizar-vc/en/mvm_readiness.md#source-to-runtime-edge-inventory) and [certified import owner](../../mizar-proof/en/mvm_computation_import.md#authority-and-stage-boundary) to distinguish native proof checking from executable reflection. No audit, traceability, acceptance or semantic coverage change.
+
+Internal design: extend the existing policy proposal rather than add a runtime, representation or authority. Keep input goal/premises read-only and within the original allowed context; outputs use existing independently checked evidence or the separately specified computation admission path. Preserve ordinary declarative inference, dependency taint and strict/replay policy. Template instantiation does not transfer proof acceptance to new actuals; D06 retains reuse ownership.
+
+Forbidden: Rust/tests/expectation changes, new syntax, tactic language/runtime, privileged proof-state mutation, arbitrary external effects, new status, policy/default changes, owner-gated implementation or invented producer/evidence. Language-specification intent and major architecture decisions remain human-owned. If executable follow-up needs an absent producer, stop that follow-up and escalate; do not substitute synthetic positive cases. This unit delivers only the comparison and readiness gates, not that follow-up.
+
+## Validation and exit
+
+Existing evidence: A08 native theorem and algorithm-state benchmark plus source fixtures indexed by its contract; direct evidence checking is not general discovery or MVM execution. Also inspect bounded aggregate acceptance controls; no test is relabeled runnable.
+
+Candidate matrix for separately frozen implementation, cap five families: (1) genuine supported goal and identical allowed premises: independently checked candidate, malformed/wrong-context output refused; (2) explicit verified computation and reflected symbolic input: complete converted contract only with independent prerequisites, unsupported/residual AST refused; (3) Template actual/dependency/context changes: fresh validation, stale/cross-instantiation evidence refused; (4) termination versus execution budget: exhausted/failed calls publish no fact; (5) replay/strict policy and ordinary `by`: no weaker-mode fallback or computed-taint laundering, unchanged declarative behavior. Establish a genuine positive fixture before expanding any family; absent producers block execution, not this design comparison.
+
+Reviews: intent before freeze; matrix sufficiency, design precision, removable volume, EN/JA/source consistency and scoped final quality. Both `cargo test -p mizar-checker --test lint_policy` and `cargo test -p mizar-test --test lint_policy` include links/fragments; run before each commit. Documentation-only: fmt/Clippy, owner executable tests and end-to-end runs are inapplicable; full tests only on a cadence trigger. Exit: reviewed paired comparison, explicit producer gates and specification-owned extension questions; no architecture or syntax activation.
