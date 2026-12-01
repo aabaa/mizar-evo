@@ -11,6 +11,7 @@
 ## モジュール実装
 
 - [STEP6-FP](../../task_contracts/ja/STEP6-FP.md).
+- [STEP7-REUSE](../../task_contracts/ja/STEP7-REUSE.md).
 
 モジュール仕様は、それを引用する実装タスクより前に、専用の仕様タスクが
 （英語と日本語を同じ変更で）執筆した。モジュール名は

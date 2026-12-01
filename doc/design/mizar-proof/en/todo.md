@@ -11,6 +11,7 @@
 ## Module Implementation
 
 - [STEP6-FP accepted-module semantic footprints](../../task_contracts/en/STEP6-FP.md).
+- [STEP7-REUSE](../../task_contracts/en/STEP7-REUSE.md).
 
 Module specs were written by their own spec tasks (English and Japanese in the
 same change) before the implementation tasks that cite them. Module names
