@@ -738,3 +738,5 @@ Check the task off here once tests pass.
 - [Performance roadmap](../../performance_optimization_roadmap.md): PERF-B01, PERF-C03. Pending owner-contract freeze and dependency readiness; no completion credit.
 - Declarative inference follow-up: PERF-D08/D10/D12 (consumer; routing integration and C03 reuse). A08 baseline and D08 review precede candidate implementation.
 - Persistent storage/retrieval follow-up: PERF-B07, PERF-E03, PERF-C06 (consumer; B01/C03 retain integration).
+
+- [STEP6-COMPAT](../../task_contracts/en/STEP6-COMPAT.md): current source/snapshot/configuration input producer for PERF-C03.
