@@ -14,7 +14,7 @@ fn readable_constructor_heads_reach_genuine_frontend_patterns_and_later_uses() {
             let text = if ordinary { text.replace(name, "Ordinary") } else { text.to_owned() };
             let name = if ordinary { "Ordinary" } else { name };
             let frontend = task257c4c1_frontend_output(&text, 170 + ordinal);
-            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v6");
+            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v7");
             let mut prior_tokens = frontend.cache_keys.tokens.clone();
             prior_tokens.version = std::sync::Arc::from("mizar-frontend/token-stream-cache-key/v5");
             assert_ne!(frontend.cache_keys.tokens.stable_hash(), prior_tokens.stable_hash());

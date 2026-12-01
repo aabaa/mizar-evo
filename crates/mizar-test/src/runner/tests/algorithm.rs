@@ -12992,7 +12992,7 @@ fn algorithm_boolean_operands_preserve_references_predicates_and_declaration_tai
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let token_key = &frontend.cache_keys.tokens;
-    assert_eq!(token_key.version.as_ref(), "mizar-frontend/token-stream-cache-key/v6");
+    assert_eq!(token_key.version.as_ref(), "mizar-frontend/token-stream-cache-key/v7");
     let mut retained_token = token_key.clone();
     retained_token.version = "mizar-frontend/token-stream-cache-key/v4".into();
     assert_eq!(token_key.lexical_hash, retained_token.lexical_hash);

@@ -1312,7 +1312,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
     ], [274, 274, 274, 260, 274, 274]);
     assert_eq!(
         (plan.cases.len(), plan.manifest.requirements.len()),
-        (639, 547)
+        (641, 547)
     );
     assert_eq!(
         plan.cases.iter().fold((0, 0), |(pass, fail), case| {

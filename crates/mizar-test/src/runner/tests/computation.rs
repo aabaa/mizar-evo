@@ -635,7 +635,7 @@ fn computation_contextual_inputs_preserve_real_source_shapes_order_and_identity(
     assert_eq!(frontend.ast.as_ref().unwrap().snapshot_text_with_trivia(), ast.snapshot_text_with_trivia());
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
-    assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v6");
+    assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v7");
     let current = frontend.cache_keys.ast.as_ref().unwrap();
     assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
     let mut retained = current.clone();

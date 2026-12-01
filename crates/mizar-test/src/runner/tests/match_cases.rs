@@ -536,7 +536,7 @@ fn match_boolean_operands_preserve_reference_children_and_existing_pattern_roots
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let token_key = &frontend.cache_keys.tokens;
-    assert_eq!(token_key.version.as_ref(), "mizar-frontend/token-stream-cache-key/v6");
+    assert_eq!(token_key.version.as_ref(), "mizar-frontend/token-stream-cache-key/v7");
     let mut old_token_key = token_key.clone();
     old_token_key.version = "mizar-frontend/token-stream-cache-key/v3".into();
     assert_eq!(token_key.lexical_hash, old_token_key.lexical_hash);
