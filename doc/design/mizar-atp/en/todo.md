@@ -687,6 +687,7 @@ candidate evidence through the kernel-owned schema and must not weaken it.
 37. **[Structured local ranking](../../task_contracts/en/ATP-STRUCTURED-LOCAL-RANKING.md).** [x] — Complete candidate ordering only; full task31 integration remains open.
 
 38. **[Explicit sequential execution](../../task_contracts/en/ATP-SEQUENTIAL-PROCESS-DISPATCH.md).** [x] — Generic process dispatch only; full extraction/parallel integration remain open.
+    - [STEP7-BACKEND](../../task_contracts/en/STEP7-BACKEND.md) connects guarded extraction to explicit portfolio execution; broader integration remains open.
 
 39. **[Observed ground terms](../../task_contracts/en/ATP-OBSERVED-GROUND-TERMS.md).** [x] — Finite borrowed input terms only; ATP30 search, policy limits and acceptance remain open.
 
