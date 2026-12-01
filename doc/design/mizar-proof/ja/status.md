@@ -383,6 +383,12 @@ orchestration 内で producer を使い、任意の public database を証明権
 各 association は各自の registration・parent・独立 nonempty seed・両 leaf・実定義依存・handoff hash・source/module/snapshot を結ぶ。callback・呼出側 receipt・別登録の受理で代替しない。
 単一登録の挙動と database の非譲渡性を維持する。この prerequisite は C13 overload/属性付き consumer、C3 widening、汎用 Task274/import、cluster closure、publication を実行しない。
 
+## Accepted-module semantic footprints
+
+`source_theorem_module_footprint(source, check, symbols, snapshot, policy)` は不変の `AcceptedModuleFootprint` を返す。既存 Resolver の全 module projection で閉じた theorem profile と完全な環境を認証し、全 owner の各 obligation に既存 Checker・Kernel・policy による fresh な reflexivity 受理を要求する。
+`is_complete` はこの有界 semantic-owner 操作だけを表す。contract dependency は正規化 owner、visibility、検証済み集合反射律の全称命題と受理保証を束縛する。definition と runtime execution の dependency は当該 profile に限り明示的に空であり、証明構文・policy・同じ check の正規化 evidence は別の implementation hash に含める。不完全理由があれば全 dependency class と hash を返さず、未対応宣言を inventory から脱落させない。
+既存 raw VC slice の完全化、lexical/parser・edition・configuration/lock・toolchain・live source の合成は行わない。cache/reuse、publication、status promotion と一般 module profile は [architecture 22](../../architecture/ja/22.incremental_verification_contract.md#dependency-slice-完全性) の既存境界を保持する。
+
 ## Source theorem original obligation identity
 
 `source_theorem_obligation_identity(source: &mizar_resolve::resolved_ast::SurfaceResolvedArena, check: &mizar_checker::type_checker::SourceTheoremCheck<'_>, symbols: &mizar_resolve::env::SymbolEnv, snapshot: mizar_session::BuildSnapshotId, vc_id: VcId) -> Result<(ProofObligationIdentity, mizar_vc::dependency_slice::DependencySlice), String>` を `crates/mizar-proof/src/status.rs` に一つの inline function として追加する。

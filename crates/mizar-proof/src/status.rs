@@ -10014,6 +10014,260 @@ pub fn check_source_theorem_reflexivity_with_status(
     Ok((core, vcs, result, decision, projection, slice))
 }
 
+/// Immutable semantic-owner result; completeness does not authorize cache reuse.
+#[derive(Debug)]
+pub struct AcceptedModuleFootprint {
+    incomplete_reasons: Vec<String>,
+    contracts: Vec<Hash>,
+    implementation: Option<Hash>,
+}
+
+impl AcceptedModuleFootprint {
+    pub const fn is_complete(&self) -> bool {
+        self.implementation.is_some()
+    }
+
+    pub fn incomplete_reasons(&self) -> &[String] {
+        &self.incomplete_reasons
+    }
+
+    pub fn contract_dependencies(&self) -> Option<&[Hash]> {
+        self.is_complete().then_some(self.contracts.as_slice())
+    }
+
+    pub fn definition_dependencies(&self) -> Option<&[Hash]> {
+        self.is_complete().then_some(&[])
+    }
+
+    pub fn execution_dependencies(&self) -> Option<&[Hash]> {
+        self.is_complete().then_some(&[])
+    }
+
+    pub const fn implementation_hash(&self) -> Option<Hash> {
+        self.implementation
+    }
+}
+
+/// Accepts every owner of the closed builtin-set reflexivity module profile.
+/// Source freshness and the composed frontend/build/cache footprint remain caller-owned.
+pub fn source_theorem_module_footprint(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+) -> Result<AcceptedModuleFootprint, String> {
+    use mizar_artifact::store::{CanonicalHashDomain, CanonicalJson as J, HashClass};
+    use mizar_checker::source_statement::{
+        SourceStatementRecovery, SourceTheoremRole, SourceTheoremStatus,
+    };
+    use mizar_vc::{
+        kernel_evidence_handoff::{
+            KernelClauseTautologyPolicy, KernelEvidenceFingerprint, KernelEvidenceProfile,
+            KernelFormulaSource, KernelGoalPolarity,
+        },
+        vc_ir::{AnchorOwner, GenerationSchemaVersion, VcSchemaVersion},
+    };
+
+    let incomplete = |reason: &str| {
+        Ok(AcceptedModuleFootprint {
+            incomplete_reasons: vec![reason.to_owned()],
+            contracts: Vec::new(),
+            implementation: None,
+        })
+    };
+    let ast = mizar_resolve::symbols::validated_source_symbol_ast(source, symbols)?;
+    if mizar_resolve::symbols::source_theorem_module_semantic_payload(&ast, source.module())?
+        .is_none()
+    {
+        return incomplete("theorem.footprint.unsupported_closed_profile");
+    };
+    let fresh =
+        mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+            source,
+            check.typed_ast(),
+            check.scope(),
+            symbols,
+            check.labels(),
+            check.resolved_labels(),
+            None,
+        )?;
+    if fresh.owners() != check.owners() {
+        return Err("theorem.footprint.mismatched_check".to_owned());
+    }
+    if fresh.owners().iter().any(|(owner, visibility)| {
+        owner.role != SourceTheoremRole::Theorem
+            || owner.status != SourceTheoremStatus::Unmodified
+            || owner.recovery != SourceStatementRecovery::Normal
+            || !matches!(*visibility, "public" | "private")
+    }) {
+        return incomplete("theorem.footprint.unsupported_owner");
+    }
+    let core = mizar_core::elaborator::lower_source_theorem_skeletons(&fresh, None)?;
+    let roots = core
+        .obligation_seeds()
+        .iter()
+        .flat_map(|(_, seed)| seed.context.iter().copied().chain(seed.goal))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    // This validates the original quantified statement and every local guard/goal,
+    // including formulas not requested as roots, before the fixed statement below.
+    mizar_core::elaborator::source_theorem_formula_payloads(&fresh, &core, &roots)?;
+    let vcs = mizar_vc::generator::generate_source_theorem_vcs(
+        &core,
+        snapshot,
+        &GenerationSchemaVersion::new("source-theorem-local-v1"),
+        &VcSchemaVersion::new("vc-v1"),
+    )?;
+    let syntax =
+        mizar_resolve::symbols::source_theorem_syntax_payloads_from_arena(source, symbols)?;
+    let owners = fresh
+        .owners()
+        .iter()
+        .map(|(owner, _)| &owner.symbol)
+        .collect::<std::collections::BTreeSet<_>>();
+    if owners.is_empty()
+        || owners.len() != fresh.owners().len()
+        || owners.len()
+            != fresh
+                .owners()
+                .iter()
+                .map(|(owner, _)| owner.spelling.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        || owners.len() != core.items().len()
+        || owners.len() != vcs.vcs().len()
+        || owners != syntax.keys().collect()
+    {
+        return incomplete("theorem.footprint.missing_coverage");
+    }
+    let hex = |bytes: &[u8]| J::string(source_discharge_hex(bytes));
+    let fingerprint = |value: &KernelEvidenceFingerprint| {
+        J::array([
+            J::string(value.algorithm_id.to_string()),
+            hex(&value.digest),
+        ])
+    };
+    let mut covered = std::collections::BTreeSet::new();
+    let mut contracts = Vec::new();
+    let mut evidence = Vec::new();
+    for vc in vcs.vcs() {
+        let AnchorOwner::Theorem(item_id) = &vc.anchor.owner else {
+            return incomplete("theorem.footprint.missing_coverage");
+        };
+        let item = core
+            .items()
+            .get(*item_id)
+            .ok_or_else(|| "theorem.footprint.invalid_owner".to_owned())?;
+        let Some((owner, visibility)) = fresh
+            .owners()
+            .iter()
+            .find(|(owner, _)| owner.symbol == item.symbol)
+        else {
+            return incomplete("theorem.footprint.missing_coverage");
+        };
+        if !covered.insert(&owner.symbol) {
+            return incomplete("theorem.footprint.missing_coverage");
+        }
+        let contract = J::object([
+            ("package", J::string(source.module().package().as_str())),
+            ("module", J::string(source.module().path().as_str())),
+            ("owner", J::string(&owner.spelling)),
+            ("visibility", J::string(*visibility)),
+            (
+                "statement",
+                J::string("forall-set(bound-0,equals(bound-0,bound-0))"),
+            ),
+            (
+                "guarantee",
+                J::string("kernel-accepted-untainted-builtin-refutation"),
+            ),
+        ])
+        .map_err(|error| error.to_string())?;
+        let contract = CanonicalHashDomain::new(
+            HashClass::Interface,
+            "mizar-proof/accepted-module-contract",
+            SchemaVersion::new(1, 0),
+        )
+        .hash(&contract, &[]);
+        let (result, _, handoff, _, metadata, checked_core, checked_vcs) =
+            match check_source_theorem_reflexivity_payload(
+                source, &fresh, symbols, snapshot, vc.id, policy, true,
+            ) {
+                Ok(value) => value,
+                Err(error) => return incomplete(&format!("theorem.footprint.acceptance:{error}")),
+            };
+        if checked_core != core || checked_vcs != vcs {
+            return Err("theorem.footprint.mismatched_check".to_owned());
+        }
+        if metadata.is_none() || !result.used_axioms().is_empty() {
+            return incomplete("theorem.footprint.acceptance");
+        }
+        let envelope = handoff.canonical_evidence();
+        if envelope.kernel_profile()
+            != KernelEvidenceProfile::v1(1, KernelClauseTautologyPolicy::Reject)
+            || !envelope.substitutions().is_empty()
+            || envelope.final_goal().polarity != KernelGoalPolarity::AssertFalseForRefutation
+        {
+            return incomplete("theorem.footprint.unsupported_evidence");
+        }
+        let mut hypotheses = Vec::new();
+        for formula in envelope.formula_evidence() {
+            let KernelFormulaSource::LocalHypothesis { local_context_id } = formula.source() else {
+                return incomplete("theorem.footprint.unsupported_evidence");
+            };
+            hypotheses.push(J::array([
+                J::string(local_context_id.to_string()),
+                fingerprint(formula.formula_fingerprint()),
+                hex(formula.formula_bytes()),
+            ]));
+        }
+        // Normalize the actual accepted handoff, replacing source/snapshot/range/debug
+        // provenance and allocation-dependent owner ids with authenticated owner syntax.
+        // Reflexivity equality instances are derived from these formula bytes by
+        // the existing payload checker; this profile has no substitution/import input.
+        evidence.push(J::array([
+            hex(contract.as_bytes()),
+            hex(&syntax[&owner.symbol]),
+            J::string(envelope.schema_version().to_string()),
+            J::string(envelope.encoding_version().to_string()),
+            J::array(envelope.symbol_manifest().iter().map(|entry| {
+                J::array([J::string(entry.entry_id.to_string()), hex(&entry.payload)])
+            })),
+            J::array(envelope.variable_manifest().iter().map(|entry| {
+                J::array([J::string(entry.entry_id.to_string()), hex(&entry.payload)])
+            })),
+            J::array(hypotheses),
+            fingerprint(&envelope.final_goal().formula_fingerprint),
+            hex(&envelope.final_goal().formula_bytes),
+        ]));
+        contracts.push(contract);
+    }
+    if covered != owners {
+        return incomplete("theorem.footprint.missing_coverage");
+    }
+    contracts.sort_by_key(|hash| *hash.as_bytes());
+    evidence.sort_by_key(mizar_artifact::store::canonical_json_bytes);
+    let implementation = J::object([
+        ("policy", hex(policy.policy_fingerprint().hash().as_bytes())),
+        ("accepted_evidence", J::array(evidence)),
+    ])
+    .map_err(|error| error.to_string())?;
+    Ok(AcceptedModuleFootprint {
+        incomplete_reasons: Vec::new(),
+        contracts,
+        implementation: Some(
+            CanonicalHashDomain::new(
+                HashClass::Implementation,
+                "mizar-proof/accepted-module-implementation",
+                SchemaVersion::new(1, 0),
+            )
+            .hash(&implementation, &[]),
+        ),
+    })
+}
+
 /// Binds original theorem identity to the caller's exact generation and VC schemas.
 pub fn source_theorem_obligation_identity_with_schemas(
     source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,

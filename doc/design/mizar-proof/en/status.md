@@ -401,6 +401,12 @@ All six ordinary Formula-v2 leaf checks must succeed under the current policy be
 Each association binds its own registration, parent, independent nonempty seed, both leaves, actual definition dependencies, handoff hashes and source/module/snapshot. No callback, caller receipt or another registration's acceptance substitutes.
 Retain the single-registration behavior and all non-transferable-database restrictions. This prerequisite provides no C13 overload/inhabitation-consumer credit, C3 widening, general Task274/import, cluster closure or publication.
 
+## Accepted-module semantic footprints
+
+`source_theorem_module_footprint(source, check, symbols, snapshot, policy)` returns an immutable `AcceptedModuleFootprint`. The existing Resolver whole-module projection authenticates the closed theorem profile and complete environment; every owner must have exactly one freshly accepted reflexivity obligation under the existing Checker, Kernel and policy rules.
+`is_complete` describes this bounded semantic-owner operation only. Contract dependencies bind normalized owners, visibility, the validated universal set-reflexivity statement and accepted guarantee. Definition and runtime execution dependencies are explicitly empty only for that closed profile. Proof syntax, policy and normalized same-check evidence belong to the separate implementation hash. Incomplete reasons withhold every dependency class and hash; unsupported declarations cannot disappear from the inventory.
+This does not complete existing raw VC slices or compose lexical/parser, edition, configuration/lock, toolchain or live-source bindings. Cache/reuse, publication, status promotion and broader module profiles retain their existing boundaries under [architecture 22](../../architecture/en/22.incremental_verification_contract.md#dependency-slice-completeness).
+
 ## Source theorem original obligation identity
 
 `source_theorem_obligation_identity(source: &mizar_resolve::resolved_ast::SurfaceResolvedArena, check: &mizar_checker::type_checker::SourceTheoremCheck<'_>, symbols: &mizar_resolve::env::SymbolEnv, snapshot: mizar_session::BuildSnapshotId, vc_id: VcId) -> Result<(ProofObligationIdentity, mizar_vc::dependency_slice::DependencySlice), String>` is one additive inline function in `crates/mizar-proof/src/status.rs`.

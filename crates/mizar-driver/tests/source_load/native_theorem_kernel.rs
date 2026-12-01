@@ -1,5 +1,467 @@
 use super::*;
 
+fn with_module_footprint_source<R>(
+    text: &str,
+    source_offset: usize,
+    inspect: impl FnOnce(
+        &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        &mizar_resolve::env::SymbolEnv,
+        BuildSnapshotId,
+    ) -> R,
+) -> R {
+    use mizar_frontend::{
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, source_unit_from_loaded},
+    };
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let source_ids = InMemorySessionIdAllocator::new();
+    for _ in 0..source_offset {
+        source_ids.next_source_id(snapshot_id(0xfe)).unwrap();
+    }
+    let snapshots = SnapshotRegistry::with_allocator(source_ids);
+    let (_, submission, _, _, _) =
+        native_disk_record_submission(&fixture, &ids, &snapshots, usize::MAX);
+    let (inputs, input) = native_disk_lookup_context(&submission, &ids);
+    let (_, loaded, _) = &inputs.captured.unwrap().native_sources().unwrap()[0];
+    let source = source_unit_from_loaded(
+        loaded.clone(),
+        std::path::PathBuf::from(loaded.normalized_path.as_str()),
+    );
+    let frontend = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(fixture.root.join("alpha"))),
+        inputs.dependency_lexical_provider(&[]),
+        MizarParserSeam,
+    )
+    .run_loaded(source)
+    .unwrap();
+    let ast = frontend
+        .ast
+        .as_ref()
+        .expect("fixture parses to a source arena");
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let (arena, env) = mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)
+        .unwrap()
+        .unwrap_or_else(|| {
+            (
+                mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(ast, &module).unwrap(),
+                mizar_resolve::env::SymbolEnv::new(module, Default::default()),
+            )
+        });
+    inspect(&arena, &env, input.snapshot)
+}
+
+fn with_module_footprint_check<R>(
+    text: &str,
+    source_offset: usize,
+    inspect: impl FnOnce(
+        &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        &mizar_resolve::env::SymbolEnv,
+        BuildSnapshotId,
+        &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    ) -> R,
+) -> R {
+    with_module_footprint_source(text, source_offset, |arena, env, snapshot| {
+        let (scope, labels, resolved) =
+            mizar_resolve::symbols::source_proof_inputs(arena, env).unwrap();
+        let metadata =
+            mizar_checker::type_checker::check_source_theorem_metadata(arena, env, &scope)
+                .expect("genuine source metadata");
+        let check =
+            mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                arena,
+                &metadata.2,
+                &scope,
+                env,
+                &labels,
+                &resolved,
+                None,
+            )
+            .expect("genuine source theorem checker receipt");
+        inspect(arena, env, snapshot, &check)
+    })
+}
+
+#[test]
+fn native_theorem_module_footprint_complete_supported_owners() {
+    let single = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for (text, count) in [
+        (single.to_owned(), 1),
+        (
+            format!("{single} {}", single.replace("theorem T:", "theorem U:")),
+            2,
+        ),
+    ] {
+        with_module_footprint_check(&text, 0, |arena, env, snapshot, check| {
+            let policy = mizar_proof::policy::VerifierPolicy::release();
+            let core = mizar_core::elaborator::lower_source_theorem_skeletons(check, None).unwrap();
+            let vcs = mizar_vc::generator::generate_source_theorem_vcs(
+                &core,
+                snapshot,
+                &mizar_vc::vc_ir::GenerationSchemaVersion::new("source-theorem-local-v1"),
+                &mizar_vc::vc_ir::VcSchemaVersion::new("vc-v1"),
+            )
+            .unwrap();
+            assert_eq!(vcs.vcs().len(), count);
+            for vc in vcs.vcs() {
+                let independently_checked =
+                    mizar_proof::status::check_source_theorem_reflexivity_with_status(
+                        arena, check, env, snapshot, vc.id, &policy,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    (&independently_checked.0, &independently_checked.1),
+                    (&core, &vcs)
+                );
+                assert_eq!(
+                    independently_checked.2.status(),
+                    mizar_kernel::checker::KernelCheckStatus::Accepted
+                );
+                assert_eq!(
+                    independently_checked.3.class,
+                    mizar_proof::policy::CandidatePolicyClass::DischargedBuiltin
+                );
+                assert!(!independently_checked.5.is_complete());
+                assert!(independently_checked.5.requires_cache_miss());
+            }
+            let footprint = mizar_proof::status::source_theorem_module_footprint(
+                arena, check, env, snapshot, &policy,
+            )
+            .unwrap();
+            assert!(
+                footprint.is_complete(),
+                "{:?}",
+                footprint.incomplete_reasons()
+            );
+            assert!(footprint.incomplete_reasons().is_empty());
+            assert_eq!(footprint.contract_dependencies().unwrap().len(), count);
+            assert_eq!(footprint.definition_dependencies(), Some([].as_slice()));
+            assert_eq!(footprint.execution_dependencies(), Some([].as_slice()));
+            assert!(footprint.implementation_hash().is_some());
+        });
+    }
+}
+
+fn module_footprint(
+    text: &str,
+    source_offset: usize,
+) -> Result<mizar_proof::status::AcceptedModuleFootprint, String> {
+    with_module_footprint_check(text, source_offset, |arena, env, snapshot, check| {
+        mizar_proof::status::source_theorem_module_footprint(
+            arena,
+            check,
+            env,
+            snapshot,
+            &mizar_proof::policy::VerifierPolicy::release(),
+        )
+    })
+}
+
+fn assert_module_footprint_refused(
+    result: Result<mizar_proof::status::AcceptedModuleFootprint, String>,
+) {
+    match result {
+        Err(reason) => assert!(!reason.is_empty()),
+        Ok(footprint) => {
+            assert!(!footprint.is_complete());
+            assert!(!footprint.incomplete_reasons().is_empty());
+            assert!(footprint.contract_dependencies().is_none());
+            assert!(footprint.definition_dependencies().is_none());
+            assert!(footprint.execution_dependencies().is_none());
+            assert!(footprint.implementation_hash().is_none());
+        }
+    }
+}
+
+#[test]
+fn native_theorem_module_footprint_deterministic_capture_and_owner_order() {
+    let first = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let second = first.replace("theorem T:", "theorem U:");
+    let (source_id, baseline) =
+        with_module_footprint_check(first, 0, |arena, env, snapshot, check| {
+            (
+                arena.source_id(),
+                mizar_proof::status::source_theorem_module_footprint(
+                    arena,
+                    check,
+                    env,
+                    snapshot,
+                    &mizar_proof::policy::VerifierPolicy::release(),
+                )
+                .unwrap(),
+            )
+        });
+    with_module_footprint_check(
+        &format!("\n:: captured trivia\n{first}\n"),
+        7,
+        |arena, env, snapshot, check| {
+            assert_ne!(source_id, arena.source_id());
+            let replay = mizar_proof::status::source_theorem_module_footprint(
+                arena,
+                check,
+                env,
+                snapshot,
+                &mizar_proof::policy::VerifierPolicy::release(),
+            )
+            .unwrap();
+            assert_eq!(
+                baseline.contract_dependencies(),
+                replay.contract_dependencies()
+            );
+            assert_eq!(baseline.implementation_hash(), replay.implementation_hash());
+        },
+    );
+    let ordered = module_footprint(&format!("{first} {second}"), 0).unwrap();
+    let reversed = module_footprint(&format!("{second} {first}"), 2).unwrap();
+    assert!(ordered.is_complete() && reversed.is_complete());
+    assert_eq!(ordered.contract_dependencies().unwrap().len(), 2);
+    assert_eq!(
+        ordered.contract_dependencies(),
+        reversed.contract_dependencies()
+    );
+    assert_eq!(
+        ordered.implementation_hash(),
+        reversed.implementation_hash()
+    );
+}
+
+#[test]
+fn native_theorem_module_footprint_separates_contract_and_proof_inputs() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let baseline = module_footprint(text, 0).unwrap();
+    for changed in [
+        text.replace("theorem T:", "theorem Renamed:"),
+        format!("private {text}"),
+    ] {
+        let changed = module_footprint(&changed, 0).unwrap();
+        assert!(changed.is_complete());
+        assert_ne!(
+            baseline.contract_dependencies(),
+            changed.contract_dependencies()
+        );
+        assert_ne!(
+            baseline.implementation_hash(),
+            changed.implementation_hash()
+        );
+    }
+    let proof_only = module_footprint(
+        &text.replace(
+            "proof let X be set; thus X = X",
+            "proof let Y be set; thus Y = Y",
+        ),
+        0,
+    )
+    .unwrap();
+    assert!(proof_only.is_complete());
+    assert_eq!(
+        baseline.contract_dependencies(),
+        proof_only.contract_dependencies()
+    );
+    assert_ne!(
+        baseline.implementation_hash(),
+        proof_only.implementation_hash()
+    );
+    with_module_footprint_check(text, 0, |arena, env, snapshot, check| {
+        with_module_footprint_source(
+            &text.replace("X = X", "X = {}"),
+            0,
+            |changed, symbols, _| {
+                let result = mizar_proof::status::source_theorem_module_footprint(
+                    changed,
+                    check,
+                    symbols,
+                    snapshot,
+                    &mizar_proof::policy::VerifierPolicy::release(),
+                );
+                let result = result.unwrap();
+                assert_eq!(
+                    result.incomplete_reasons(),
+                    ["theorem.footprint.unsupported_closed_profile"]
+                );
+                assert_module_footprint_refused(Ok(result));
+            },
+        );
+        let raw = || {
+            let core = mizar_core::elaborator::lower_source_theorem_skeletons(check, None).unwrap();
+            let vcs = mizar_vc::generator::generate_source_theorem_vcs(
+                &core,
+                snapshot,
+                &mizar_vc::vc_ir::GenerationSchemaVersion::new("source-theorem-local-v1"),
+                &mizar_vc::vc_ir::VcSchemaVersion::new("vc-v1"),
+            )
+            .unwrap();
+            let slice = mizar_proof::status::source_theorem_obligation_identity(
+                arena,
+                check,
+                env,
+                snapshot,
+                vcs.vcs()[0].id,
+            )
+            .unwrap()
+            .1;
+            assert!(!slice.is_complete());
+            (core, vcs, slice)
+        };
+        let before = raw();
+        let development = mizar_proof::status::source_theorem_module_footprint(
+            arena,
+            check,
+            env,
+            snapshot,
+            &mizar_proof::policy::VerifierPolicy::development(),
+        )
+        .unwrap();
+        assert!(development.is_complete());
+        assert_eq!(
+            baseline.contract_dependencies(),
+            development.contract_dependencies()
+        );
+        assert_ne!(
+            baseline.implementation_hash(),
+            development.implementation_hash()
+        );
+        assert_eq!(before, raw());
+    });
+}
+
+#[test]
+fn native_theorem_module_footprint_rejects_every_unused_unsupported_class() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    with_module_footprint_check(text, 0, |_, _, snapshot, check| {
+        for unsupported in [
+            format!("import other; {text}"),
+            format!(
+                "{text} definition let X be set; func Unused: unused X -> set equals X; coherence; end;"
+            ),
+            format!(
+                "{text} {}",
+                include_str!(
+                    "../../../../tests/miz/pass/clusters/pass_advanced_semantics_reduce_registration_001.miz"
+                )
+            ),
+            format!(
+                "{text} {}",
+                include_str!(
+                    "../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz"
+                )
+            ),
+            format!("{text} theorem Comp: 0 = 0 by computation(steps: 8);"),
+        ] {
+            with_module_footprint_source(&unsupported, 0, |arena, env, _| {
+                let result = mizar_proof::status::source_theorem_module_footprint(
+                    arena,
+                    check,
+                    env,
+                    snapshot,
+                    &mizar_proof::policy::VerifierPolicy::release(),
+                )
+                .unwrap();
+                assert_eq!(
+                    result.incomplete_reasons(),
+                    ["theorem.footprint.unsupported_closed_profile"],
+                    "{unsupported}"
+                );
+                assert_module_footprint_refused(Ok(result));
+            });
+        }
+    });
+}
+
+#[test]
+fn native_theorem_module_footprint_rejects_recovery_environment_and_owner_mismatch() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    with_module_footprint_check(text, 0, |arena, env, snapshot, check| {
+        let policy = mizar_proof::policy::VerifierPolicy::release();
+        for changed in [
+            format!("{text} theorem Broken: ;"),
+            format!("{text} theorem Broken: for X being set holds"),
+            text.replace("theorem T:", "theorem Other:"),
+            format!("{text} {}", text.replace("theorem T:", "theorem U:")),
+        ] {
+            with_module_footprint_source(&changed, 3, |other_arena, other_env, _| {
+                assert_module_footprint_refused(
+                    mizar_proof::status::source_theorem_module_footprint(
+                        other_arena,
+                        check,
+                        other_env,
+                        snapshot,
+                        &policy,
+                    ),
+                );
+            });
+        }
+        with_module_footprint_source(
+            &text.replace("theorem T:", "theorem Extra:"),
+            4,
+            |_, foreign, _| {
+                assert_module_footprint_refused(
+                    mizar_proof::status::source_theorem_module_footprint(
+                        arena, check, foreign, snapshot, &policy,
+                    ),
+                );
+                let mut symbols = env.symbols().clone();
+                symbols.insert(foreign.symbols().iter().next().unwrap().clone());
+                let augmented = mizar_resolve::env::SymbolEnv::new(
+                    env.module_id().clone(),
+                    mizar_resolve::env::SymbolEnvIndexes {
+                        symbols,
+                        imports: env.imports().clone(),
+                        exports: env.exports().clone(),
+                        labels: env.labels().clone(),
+                        definitions: env.definitions().clone(),
+                        overloads: env.overloads().clone(),
+                        registrations: env.registrations().clone(),
+                        lexical_summaries: env.lexical_summaries().clone(),
+                        namespace_graph: env.namespace_graph().clone(),
+                        declaration_dependencies: env.declaration_dependencies().clone(),
+                        contributions: env.contributions().clone(),
+                        module_summaries: env.module_summaries().clone(),
+                    },
+                );
+                assert_module_footprint_refused(
+                    mizar_proof::status::source_theorem_module_footprint(
+                        arena, check, &augmented, snapshot, &policy,
+                    ),
+                );
+            },
+        );
+    });
+}
+
+#[test]
+fn native_theorem_module_footprint_rejects_policy_and_partial_acceptance() {
+    let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for source in [
+        text.to_owned(),
+        format!("{text} {}", text.replace("theorem T:", "theorem U:")),
+    ] {
+        with_module_footprint_check(&source, 0, |arena, env, snapshot, check| {
+            let policy = mizar_proof::policy::VerifierPolicy::release()
+                .with_kernel_evidence_formats([] as [mizar_proof::policy::KernelEvidenceFormat; 0]);
+            assert_module_footprint_refused(mizar_proof::status::source_theorem_module_footprint(
+                arena, check, env, snapshot, &policy,
+            ));
+        });
+    }
+    with_module_footprint_check(text, 0, |_, _, snapshot, check| {
+        with_module_footprint_source(
+            &format!("{text} open theorem U: for X being set holds X = X;"),
+            0,
+            |arena, env, _| {
+                let result = mizar_proof::status::source_theorem_module_footprint(
+                    arena,
+                    check,
+                    env,
+                    snapshot,
+                    &mizar_proof::policy::VerifierPolicy::release(),
+                );
+                assert_eq!(result.unwrap_err(), "theorems.source.invalid");
+            },
+        );
+    });
+}
+
 fn run_reflexivity_module(
     text: &str,
     module_name: &str,
