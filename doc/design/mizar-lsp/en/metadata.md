@@ -44,3 +44,5 @@ Reads use already-published inputs and the snapshot owner's established associat
 ## Test design
 
 Artifact fixtures cover rendered optional metadata, expression selection and original raw-source mapping. Genuine coherent publications cover request serving, stale marking and replacement. This reader does not complete §23.6 or the SCA-003 annotation projection audit.
+
+Definition navigation uses a regenerable Cache segment under the retained publication root, bound to the complete manifest, artifact and summary projections plus its query policy. It retrieves original export/summary positions by origin only; exact records, duplicate refusal, import visibility, source/publication bindings and current OpenBuffer checks remain mandatory. Corrupt, stale or unwritable derived files use owner candidates; disk rows never supply metadata.

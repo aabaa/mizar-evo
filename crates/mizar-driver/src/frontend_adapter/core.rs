@@ -7,6 +7,144 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         input: &PhaseInput,
         publisher: &mizar_ir::publisher::PhaseOutputPublisher,
     ) -> Result<Option<mizar_core::core_ir::CoreIr>, String> {
+        Ok(self
+            .native_theorem_core_retrieval_inputs(input, publisher, false)?
+            .map(|(core, _, _, _)| core))
+    }
+
+    /// Retrieves owner-rechecked terms from the current authenticated theorem products.
+    /// Returns `None` when complete supported typing is unavailable. IDs belong only
+    /// to this replayed owner; exact candidates are persisted, other relations scan.
+    pub fn native_theorem_term_candidates_with_metadata_parent(
+        self,
+        input: &PhaseInput,
+        publisher: &mizar_ir::publisher::PhaseOutputPublisher,
+        query: mizar_core::core_ir::CoreTermId,
+        relation: mizar_core::binder_normalization::TermRelation,
+        visible: &std::collections::BTreeSet<mizar_core::core_ir::CoreTermId>,
+    ) -> Result<Option<Vec<mizar_core::core_ir::CoreTermId>>, String> {
+        use mizar_artifact::store::{CanonicalJson, PublishedArtifactPath};
+        use mizar_cache::library_index::{LibraryIndexRow, LibraryIndexSegment, LibraryKey};
+        use mizar_core::{
+            binder_normalization::{TermBank, TermRelation},
+            core_ir::{CoreTermId, CoreTermKind},
+        };
+        let Some((core, Some(context), types, term_types)) =
+            self.native_theorem_core_retrieval_inputs(input, publisher, true)?
+        else {
+            return Ok(None);
+        };
+        let Some((_, term)) = core.terms().iter().next() else {
+            return Ok(None);
+        };
+        let bank = match TermBank::new(&core, &context, &types, &term_types, &term.source) {
+            Ok(bank) => bank,
+            Err(_) => return Ok(None),
+        };
+        // Validate every requested root before allowing the index to narrow it.
+        if relation != TermRelation::Exact {
+            return bank
+                .query(query, relation, visible)
+                .map(Some)
+                .map_err(|error| format!("{error:?}"));
+        }
+        let representative = bank
+            .representative(query)
+            .map_err(|error| format!("{error:?}"))?;
+        for root in visible {
+            bank.representative(*root)
+                .map_err(|error| format!("{error:?}"))?;
+        }
+        let origin = format!("{:?}", core.module_id());
+        let rows = core
+            .terms()
+            .iter()
+            .map(|(id, term)| {
+                let mut keys = vec![
+                    LibraryKey::Structure(
+                        bank.representative(id)
+                            .map_err(|error| format!("{error:?}"))?
+                            .index()
+                            .to_string(),
+                    ),
+                    LibraryKey::Type(term_types[&id].index().to_string()),
+                ];
+                let symbol = match &term.kind {
+                    CoreTermKind::Const(symbol)
+                    | CoreTermKind::Apply {
+                        functor: symbol, ..
+                    }
+                    | CoreTermKind::Select {
+                        selector: symbol, ..
+                    } => Some(symbol),
+                    _ => None,
+                };
+                if let Some(symbol) = symbol {
+                    keys.push(LibraryKey::Symbol(symbol.fqn().as_str().to_owned()));
+                }
+                Ok(LibraryIndexRow {
+                    origin: origin.clone(),
+                    occurrence: id.index() as u64,
+                    keys,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // Local IDs are meaningful only under this full, freshly replayed owner binding.
+        let binding = CanonicalJson::string(
+            mizar_session::hash_text(&format!(
+                "theorem-term-bank-v1/{:?}/{:?}/{:?}/{:?}/{:?}",
+                self.snapshot, core, context, types, term_types
+            ))
+            .to_lower_hex(),
+        );
+        let path = PublishedArtifactPath::new(format!(
+            ".mizar-cache/library/typed-terms-{}.bin",
+            input.identities().input_hash().to_lower_hex()
+        ))
+        .map_err(|error| format!("{error:?}"))?;
+        let (index, _) = LibraryIndexSegment::read_or_build(
+            std::path::Path::new(self.snapshot.workspace_root.as_str()),
+            &path,
+            binding,
+            rows,
+        );
+        let candidates = index
+            .query(
+                &LibraryKey::Structure(representative.index().to_string()),
+                &std::collections::BTreeSet::from([origin]),
+            )
+            .into_iter()
+            .filter_map(|row| {
+                let id = CoreTermId::new(usize::try_from(row.occurrence).ok()?);
+                visible.contains(&id).then_some(id)
+            })
+            .collect();
+        bank.query(query, relation, &candidates)
+            .map(Some)
+            .map_err(|error| format!("{error:?}"))
+    }
+
+    #[expect(
+        clippy::type_complexity,
+        reason = "Returns authenticated owner products without a single-use holder"
+    )]
+    fn native_theorem_core_retrieval_inputs(
+        self,
+        input: &PhaseInput,
+        publisher: &mizar_ir::publisher::PhaseOutputPublisher,
+        with_types: bool,
+    ) -> Result<
+        Option<(
+            mizar_core::core_ir::CoreIr,
+            Option<mizar_core::binder_normalization::BinderContext>,
+            mizar_checker::type_checker::NormalizedTypeTable,
+            std::collections::BTreeMap<
+                mizar_core::core_ir::CoreTermId,
+                mizar_checker::typed_ast::NormalizedTypeId,
+            >,
+        )>,
+        String,
+    > {
         if input.snapshot != self.snapshot.id {
             return Err("native theorem metadata Core snapshot mismatch".to_owned());
         }
@@ -141,14 +279,31 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 &resolved,
                 None,
             )?;
-        let core = mizar_core::elaborator::lower_source_theorem_skeletons(&check, None)?;
+        let (core, context, term_types) = if with_types {
+            mizar_core::elaborator::lower_source_theorem_skeletons_with_types(&check, &retained.1)?
+        } else {
+            (
+                mizar_core::elaborator::lower_source_theorem_skeletons(&check, None)?,
+                None,
+                std::collections::BTreeMap::new(),
+            )
+        };
         storage
             .validate_handle(parent)
             .map_err(|error| error.to_string())?;
         publisher
             .validate_output(input.snapshot, parent, OutputAuthorization::Published)
             .map_err(|error| error.to_string())?;
-        Ok(Some(core))
+        Ok(Some((
+            core,
+            context,
+            if with_types {
+                retained.1.normalized_types().clone()
+            } else {
+                mizar_checker::type_checker::NormalizedTypeTable::new()
+            },
+            term_types,
+        )))
     }
 
     /// Seals genuine bounded Core after authenticating its Metadata parent.

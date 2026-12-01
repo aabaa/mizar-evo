@@ -20,6 +20,7 @@ path = "src/main.rs"
 blake3 = "1"
 mizar-artifact = { path = "../mizar-artifact" }
 mizar-build = { path = "../mizar-build" }
+mizar-cache = { path = "../mizar-cache" }
 mizar-diagnostics = { path = "../mizar-diagnostics" }
 mizar-driver = { path = "../mizar-driver" }
 mizar-ir = { path = "../mizar-ir" }

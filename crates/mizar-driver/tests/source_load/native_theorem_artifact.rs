@@ -5364,6 +5364,104 @@ fn genuine_native_selected_roots_revalidate_original_publication() {
                 (path, bytes)
             })
             .collect::<Vec<_>>();
+        for (selected, original) in request.publications.iter().zip(publication.manifests()) {
+            let expected_exports = original
+                .manifest
+                .modules
+                .iter()
+                .map(|entry| {
+                    let artifact = publication
+                        .artifacts()
+                        .iter()
+                        .find(|artifact| artifact.module == entry.module)
+                        .unwrap();
+                    let mut exports = artifact.exports.clone();
+                    exports.sort_by(|a, b| {
+                        a.fully_qualified_name
+                            .cmp(&b.fully_qualified_name)
+                            .then_with(|| a.origin_id.cmp(&b.origin_id))
+                    });
+                    (artifact.module.clone(), exports)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let expected_summaries = publication
+                .source_metadata()
+                .iter()
+                .flatten()
+                .map(|metadata| metadata.summary())
+                .filter(|summary| expected_exports.contains_key(&summary.module))
+                .map(|summary| (summary.module.clone(), Some(summary.clone())))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(expected_exports.len(), expected_summaries.len());
+            assert_eq!(
+                read_published_module_summary_index(
+                    &selected.artifact_root,
+                    selected.expected_manifest_hash,
+                )
+                .unwrap(),
+                (original.clone(), expected_summaries.clone())
+            );
+            let cache_paths = original
+                .manifest
+                .modules
+                .iter()
+                .map(|entry| {
+                    selected.artifact_root.join(format!(
+                        ".library-index/doc-exports/{}.bin",
+                        entry.artifact_file
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let prepare_cache = |state| {
+                for path in &cache_paths {
+                    if state == "corrupt" {
+                        fs::write(path, b"corrupt derived Doc export index").unwrap();
+                    } else if state != "warm" && path.exists() {
+                        fs::remove_file(path).unwrap();
+                    }
+                }
+            };
+            for state in ["cold", "warm", "corrupt", "deleted"] {
+                prepare_cache(state);
+                assert_eq!(
+                    read_published_export_index(
+                        &selected.artifact_root,
+                        selected.expected_manifest_hash,
+                    )
+                    .unwrap(),
+                    (original.clone(), expected_exports.clone()),
+                    "{state} genuine export index"
+                );
+                assert!(cache_paths.iter().all(|path| path.is_file()));
+                for (module, summary) in &expected_summaries {
+                    let labels = &summary.as_ref().unwrap().exported_labels;
+                    assert!(!labels.is_empty());
+                    for label in labels {
+                        let expected = expected_exports[module]
+                            .iter()
+                            .filter(|export| {
+                                export.fully_qualified_name == label.owner_fully_qualified_name
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        assert!(!expected.is_empty());
+                        prepare_cache(state);
+                        assert_eq!(
+                            read_published_label_export_candidates(
+                                &selected.artifact_root,
+                                selected.expected_manifest_hash,
+                                module,
+                                label,
+                            )
+                            .unwrap(),
+                            (original.clone(), Some(expected)),
+                            "{state} genuine label candidates"
+                        );
+                        assert!(cache_paths.iter().all(|path| path.is_file()));
+                    }
+                }
+            }
+        }
         // G2 consumes genuine native G1 products without changing publication inputs.
         let allocation_root = fixture.root.join("native-doc-output");
         let auxiliary = mizar_doc::allocations::DocAllocationTable {

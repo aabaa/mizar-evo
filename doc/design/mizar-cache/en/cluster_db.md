@@ -125,6 +125,7 @@ contributions visible.
 | `ClusterIndexEntryKind` | `#[non_exhaustive]`; unknown index rows are not visible to importers. |
 | `ClusterDbViewMiss` | `#[non_exhaustive]`; new miss reasons are diagnostic-only and fail closed. |
 | `ClusterDbWriteRejection` | `#[non_exhaustive]`; new rejection reasons must not mutate visible indexes. |
+| `LibraryKey` | `#[non_exhaustive]`; unsupported on-disk kinds regenerate from owner input. |
 
 ## Store Layout
 
@@ -410,3 +411,13 @@ integration, artifact publication-token integration, proof status projection,
 proof winner selection, kernel checking, or `ResolutionTrace` construction.
 Task 14 also does not materialize durable `views/` files; persistent storage
 remains a later cluster-db storage task.
+
+## Library index segments
+
+`library_index` stores payload-free origin/occurrence keys in shared immutable segments.
+Exact queries cover origin/FQN/label/type/symbol/owner-bound structure; prefixes cover FQN/label.
+Queries filter visible origins. Binary reload validates complete authenticated
+owner rows/binding and posting completeness; corruption or IO failure regenerates.
+Derived files cannot supply publication/acceptance inputs. `LibraryIndex` keeps an immutable
+baseline and generation-local replacements/tombstones that invalidate transitive dependencies,
+including prior misses. `reset` drops all overlays in a newer generation; stale writes fail. Owners authenticate baseline currentness before creating/resetting views.

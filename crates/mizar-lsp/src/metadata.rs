@@ -1,6 +1,6 @@
 //! Hover projection from published expressions and their retained original source maps.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use mizar_artifact::verified_artifact::VerifiedArtifact;
 use mizar_driver::{driver::CompilerDriver, request::CapturedSnapshot};
@@ -315,6 +315,13 @@ fn artifact_definition(
         Some(imports)
     };
     definition_export(
+        publication
+            .manifests()
+            .iter()
+            .zip(publication.artifact_roots())
+            .find_map(|(manifest, root)| {
+                (manifest.artifact_hash == target_hash).then_some((root.as_path(), manifest))
+            }),
         target,
         target_metadata.summary(),
         target_hash,
@@ -349,6 +356,10 @@ fn artifact_definition(
 }
 
 fn definition_export<'a>(
+    cache_context: Option<(
+        &std::path::Path,
+        &mizar_artifact::manifest::PublishedManifestRead,
+    )>,
     artifact: &VerifiedArtifact,
     summary: &'a mizar_artifact::module_summary::ModuleSummary,
     publication_hash: mizar_session::Hash,
@@ -357,16 +368,84 @@ fn definition_export<'a>(
 ) -> Option<&'a mizar_artifact::module_summary::ExportedSymbolSummary> {
     use mizar_artifact::{
         module_summary::ProofStatusSummary,
+        store::{CanonicalJson, PublishedArtifactPath, SchemaVersion},
         verified_artifact::{ExportProofStatus, ExportVisibility},
     };
+    use mizar_cache::library_index::{LibraryIndexRow, LibraryIndexSegment, LibraryKey};
     let export = &endpoint.export;
-    let mut exports = artifact
-        .exports
-        .iter()
+    let selected = cache_context.and_then(|(root, manifest)| {
+        let artifact_json = if artifact.schema_version == SchemaVersion::new(2, 0) {
+            mizar_artifact::verified_artifact::builtin_verified_artifact_json(artifact)
+        } else {
+            mizar_artifact::verified_artifact::verified_artifact_json(artifact)
+        }
+        .ok()?;
+        let binding = CanonicalJson::object([
+            (
+                "manifest",
+                CanonicalJson::string(manifest.artifact_hash.to_lower_hex()),
+            ),
+            ("artifact", artifact_json),
+            (
+                "summary",
+                mizar_artifact::module_summary::module_summary_json(summary).ok()?,
+            ),
+            ("policy", CanonicalJson::string("lsp-definition-v1")),
+        ])
+        .ok()?;
+        let binding = CanonicalJson::string(
+            mizar_session::hash_text(&mizar_artifact::store::canonical_json_string(&binding))
+                .to_lower_hex(),
+        );
+        let rows = artifact
+            .exports
+            .iter()
+            .map(|row| &row.origin_id)
+            .chain(summary.exported_symbols.iter().map(|row| &row.origin_id))
+            .enumerate()
+            .map(|(occurrence, origin)| LibraryIndexRow {
+                origin: origin.clone(),
+                occurrence: occurrence as u64,
+                keys: vec![],
+            })
+            .collect();
+        let path = PublishedArtifactPath::new(format!(
+            ".library-index/lsp-definition/{}.bin",
+            artifact.module.module_path
+        ))
+        .ok()?;
+        let (segment, _) = LibraryIndexSegment::read_or_build(root, &path, binding, rows);
+        Some(
+            segment
+                .query(
+                    &LibraryKey::Origin(export.origin_id.clone()),
+                    &BTreeSet::from([export.origin_id.clone()]),
+                )
+                .into_iter()
+                .map(|row| row.occurrence as usize)
+                .collect::<BTreeSet<_>>(),
+        )
+    });
+    let export_positions = selected.as_ref().map_or_else(
+        || (0..artifact.exports.len()).collect::<Vec<_>>(),
+        |selected| selected.range(..artifact.exports.len()).copied().collect(),
+    );
+    let summary_positions = selected.as_ref().map_or_else(
+        || (0..summary.exported_symbols.len()).collect::<Vec<_>>(),
+        |selected| {
+            selected
+                .range(artifact.exports.len()..)
+                .map(|position| position - artifact.exports.len())
+                .collect()
+        },
+    );
+    let mut exports = export_positions
+        .into_iter()
+        .filter_map(|position| artifact.exports.get(position))
         .filter(|row| row.origin_id == export.origin_id);
-    let mut rows = summary
-        .exported_symbols
-        .iter()
+    let mut rows = summary_positions
+        .into_iter()
+        .filter_map(|position| summary.exported_symbols.get(position))
         .filter(|row| row.origin_id == export.origin_id);
     let row = rows.next()?;
     if endpoint.module != artifact.module

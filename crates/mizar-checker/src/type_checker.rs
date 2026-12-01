@@ -7085,6 +7085,35 @@ impl TermFormulaInferenceOutput {
         &self.diagnostics
     }
 
+    /// Rechecks requested node candidates against this invocation's term/type facts.
+    pub fn known_term_types(
+        &self,
+        nodes: &BTreeSet<TypedNodeId>,
+    ) -> Option<BTreeMap<TypedNodeId, NormalizedTypeId>> {
+        let mut types = BTreeMap::new();
+        for (_, term) in self
+            .terms
+            .iter()
+            .filter(|(_, term)| nodes.contains(&term.site.node()))
+        {
+            if term.status != TermStatus::Inferred {
+                return None;
+            }
+            let entry = self.type_entries.get(term.type_entry)?;
+            let TypeEntryActual::Known(ty) = entry.actual else {
+                return None;
+            };
+            if entry.owner != term.site
+                || entry.status != TypeStatus::Known
+                || self.normalized_types.get(ty)?.status != NormalizedTypeStatus::Known
+                || types.insert(term.site.node(), ty).is_some()
+            {
+                return None;
+            }
+        }
+        (types.len() == nodes.len()).then_some(types)
+    }
+
     pub fn debug_text(&self) -> String {
         let mut output = String::from("term-formula-inference-debug-v1\n");
         write_normalized_types(&mut output, &self.normalized_types);

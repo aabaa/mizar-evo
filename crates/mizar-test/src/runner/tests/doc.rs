@@ -1477,6 +1477,42 @@ fn doc_label_export_candidates_exact_records_all_owners_identity_and_purity() {
             );
         }
     }
+    let cache = root.join(format!(
+        ".library-index/doc-exports/{}.bin",
+        manifest.modules[0].artifact_file
+    ));
+    let cold_bytes =
+        std::fs::read(&cache).expect("published label route persists candidate positions");
+    for damaged in [Some(&b"corrupt postings"[..]), None] {
+        if let Some(bytes) = damaged {
+            std::fs::write(&cache, bytes).unwrap();
+        } else {
+            std::fs::remove_file(&cache).unwrap();
+        }
+        assert_eq!(
+            read(
+                &root,
+                hash,
+                &summaries[0].module,
+                &summaries[0].exported_labels[1]
+            )
+            .unwrap(),
+            (selected.clone(), Some(vec![first.clone(), last.clone()]))
+        );
+        assert_eq!(std::fs::read(&cache).unwrap(), cold_bytes);
+    }
+    std::fs::remove_file(&cache).unwrap();
+    std::fs::create_dir(&cache).unwrap();
+    assert_eq!(
+        read(
+            &root,
+            hash,
+            &summaries[0].module,
+            &summaries[0].exported_labels[1]
+        )
+        .unwrap(),
+        (selected.clone(), Some(vec![first.clone(), last.clone()]))
+    );
     for field in 0..6 {
         let mut forged = summaries[0].exported_labels[0].clone();
         match field {

@@ -1,12 +1,16 @@
 //! Raw published metadata for later documentation build and index planning.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use mizar_artifact::{
     manifest::{ManifestError, PublishedManifestRead},
     module_summary::ModuleSummaryIdentity,
     verified_artifact::VerifiedExport,
 };
+use mizar_cache::library_index::{LibraryIndexRow, LibraryIndexSegment, LibraryKey};
 use mizar_session::Hash;
 
 use crate::artifact_reader::read_published_artifacts;
@@ -24,7 +28,8 @@ pub fn read_published_export_index(
     ),
     ManifestError,
 > {
-    let (manifest, modules) = read_published_artifacts(artifact_root, expected_manifest_hash)?;
+    let root = artifact_root.as_ref();
+    let (manifest, modules) = read_published_artifacts(root, expected_manifest_hash)?;
     let index = modules
         .into_iter()
         .map(|mut module| {
@@ -33,10 +38,81 @@ pub fn read_published_export_index(
                     .cmp(&b.fully_qualified_name)
                     .then_with(|| a.origin_id.cmp(&b.origin_id))
             });
+            let positions = export_positions(
+                &module.exports,
+                None,
+                Some((root, &manifest, &module.module)),
+            );
+            let mut exports = module.exports.into_iter().map(Some).collect::<Vec<_>>();
+            module.exports = positions
+                .into_iter()
+                .filter_map(|position| exports.get_mut(position)?.take())
+                .collect();
             (module.module, module.exports)
         })
         .collect();
     Ok((manifest, index))
+}
+
+// The three export/label routes share only candidate positions, never stored metadata.
+fn export_positions(
+    exports: &[VerifiedExport],
+    key: Option<LibraryKey>,
+    cache_context: Option<(&Path, &PublishedManifestRead, &ModuleSummaryIdentity)>,
+) -> Vec<usize> {
+    let rows = exports
+        .iter()
+        .enumerate()
+        .map(|(occurrence, export)| LibraryIndexRow {
+            origin: export.origin_id.clone(),
+            occurrence: occurrence as u64,
+            keys: vec![LibraryKey::Fqn(export.fully_qualified_name.clone())],
+        })
+        .collect();
+    let persistent = cache_context.and_then(|(root, manifest, module)| {
+        let entry = manifest
+            .manifest
+            .modules
+            .iter()
+            .find(|entry| &entry.module == module)?;
+        let binding = CanonicalJson::object([
+            (
+                "manifest",
+                CanonicalJson::string(manifest.artifact_hash.to_lower_hex()),
+            ),
+            (
+                "module-artifact",
+                CanonicalJson::string(&entry.artifact_file),
+            ),
+            ("policy", CanonicalJson::string("doc-exports-v1")),
+        ])
+        .ok()?;
+        let path = mizar_artifact::store::PublishedArtifactPath::new(format!(
+            ".library-index/doc-exports/{}.bin",
+            entry.artifact_file
+        ))
+        .ok()?;
+        Some((root, path, binding))
+    });
+    let segment = if let Some((root, path, binding)) = persistent {
+        LibraryIndexSegment::read_or_build(root, &path, binding, rows).0
+    } else {
+        LibraryIndexSegment::new(CanonicalJson::Null, rows)
+    };
+    let visible: BTreeSet<_> = exports
+        .iter()
+        .map(|export| export.origin_id.clone())
+        .collect();
+    let matches = match key {
+        Some(key) => segment.query(&key, &visible),
+        None => segment.prefix("", &visible),
+    };
+    let mut positions: Vec<_> = matches
+        .into_iter()
+        .map(|row| row.occurrence as usize)
+        .collect();
+    positions.sort_unstable();
+    positions
 }
 
 /// Reads complete optional summaries from a caller-selected validated publication.
@@ -119,9 +195,15 @@ pub fn read_published_label_export_candidates(
         .filter(|summary| summary.exported_labels.contains(label))
         .and_then(|_| exports.remove(module))
         .map(|exports| {
-            exports
+            let positions = export_positions(
+                &exports,
+                Some(LibraryKey::Fqn(label.owner_fully_qualified_name.clone())),
+                Some((root, &manifest, module)),
+            );
+            let mut exports = exports.into_iter().map(Some).collect::<Vec<_>>();
+            positions
                 .into_iter()
-                .filter(|export| export.fully_qualified_name == label.owner_fully_qualified_name)
+                .filter_map(|position| exports.get_mut(position)?.take())
                 .collect()
         });
     Ok((manifest, candidates))
@@ -228,13 +310,14 @@ impl DocIndex {
             .exported_labels
             .contains(label)
             .then(|| {
-                input
-                    .exports
-                    .iter()
-                    .filter(|export| {
-                        export.fully_qualified_name == label.owner_fully_qualified_name
-                    })
-                    .collect()
+                export_positions(
+                    &input.exports,
+                    Some(LibraryKey::Fqn(label.owner_fully_qualified_name.clone())),
+                    None,
+                )
+                .into_iter()
+                .filter_map(|position| input.exports.get(position))
+                .collect()
             })
     }
 }

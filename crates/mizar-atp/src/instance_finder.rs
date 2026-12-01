@@ -455,6 +455,13 @@ pub fn find_instance_evidence(
         }
     }
     let observed_atoms = ground_atoms.clone();
+    let mut atom_postings = BTreeMap::<_, Vec<_>>::new();
+    for atom in &observed_atoms {
+        atom_postings
+            .entry((&atom.symbol, atom.arguments.len()))
+            .or_default()
+            .push(atom);
+    }
     let checked_additions = Cell::new(None);
     let query = |sections: &WireSections, force: bool| -> Result<Option<Vec<u8>>, String> {
         let additions = sections[3].len() + sections[6].len();
@@ -513,7 +520,13 @@ pub fn find_instance_evidence(
                 collect_atoms(&entry.formula, &mut patterns);
                 let matches = patterns
                     .iter()
-                    .flat_map(|pattern| observed_atoms.iter().map(move |atom| (pattern, atom)))
+                    .flat_map(|pattern| {
+                        atom_postings
+                            .get(&(&pattern.symbol, pattern.arguments.len()))
+                            .into_iter()
+                            .flatten()
+                            .map(move |atom| (pattern, *atom))
+                    })
                     .filter_map(|(pattern, atom)| {
                         let mut replacements = BTreeMap::new();
                         (pattern.symbol == atom.symbol

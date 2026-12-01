@@ -2,7 +2,7 @@
 正本は英語: [English companion](../en/doc_build.md)。
 ## Published Export Metadata
 `read_published_export_index(artifact_root: impl AsRef<Path>, expected_manifest_hash: Hash) -> Result<(PublishedManifestRead, BTreeMap<ModuleSummaryIdentity, Vec<VerifiedExport>>), ManifestError>` は後続 build/index planning のための raw 公開 metadata を既存型だけで返す。
-必須の expected publication hash を既存 [published reader](./artifact_reader.md#published-input-loading) に渡し、manifest/path/hash 全体を変更せず保持する。既存検証・error layer を部分結果なしで伝播し、追加 read/codec/hash domain/cache/callback/production helper を作らない。
+必須の expected publication hash を既存 [published reader](./artifact_reader.md#published-input-loading) に渡し、manifest/path/hash 全体を変更せず保持する。既存検証・error layer を部分結果なしで伝播し、再生成可能な Cache segment は完全検証済み manifest と正確な module artifact path に束縛した候補位置だけを保持し、元の export row を正本とする。破損・不一致・書込不能ならメモリ内で再構築する。
 各 VerifiedExport 全体を元の完全な ModuleSummaryIdentity を key とする map に移す。既存 Ord の package id・optional version・optional lock identity・module path・edition 順を使い、module path だけや version 解析順にしない。既存 Manifest 検証が完全 key の一意性を保証し、export が空の module も保持する。
 module 内では保存された fully_qualified_name、origin_id の正確な文字列順に並べる。Artifact の元の origin 優先順とは異なり、module ごとの origin 一意性で全順序となる。重複 FQN、Public/Reexported visibility、全 typed field/optional value を保持し、重複除去・勝者選択・name/signature 解析・label 導出・欠落 metadata 合成を行わない。
 外側 Manifest package と各 entry の package tuple の一致は別途保証されていない。元の identity を保持し、所有 package 一致・source 来歴・現在性・受理・link resolution の権限を作らない。保存済み proof status はデータのままとする。
@@ -16,11 +16,12 @@ module 内では保存された fully_qualified_name、origin_id の正確な文
 公開データ整合性だけを扱い、source/package/current-workspace 認証・証明受理・link resolution・source 隣接性・trusted reuse・完全 DocIndex/rendering の権限を与えない。label 対応/衝突・page/anchor・import 順序と後続統合は未完了。
 ## Published Label Export Candidates
 `read_published_label_export_candidates(artifact_root: impl AsRef<Path>, expected_manifest_hash: Hash, module: &ModuleSummaryIdentity, label: &ExportedLabelSummary) -> Result<(PublishedManifestRead, Option<Vec<VerifiedExport>>), ManifestError>` は実際の公開 label record 一件の owner 候補を既存型だけで問い合わせる。
-同じ root と必須 expected publication hash で read_published_export_index、その後 read_published_module_summary_index を呼ぶ。query record が不在・偽造でも完全検証と元の error を lookup より先に行う。最初の manifest/path/hash 全体を保持し、部分結果・追加 read/codec/hash/default/cache/helper・下位変更を作らない。両 reader が検証した完全 module 集合は同じ選択 publication に属する。
+同じ root と必須 expected publication hash で read_published_export_index、その後 read_published_module_summary_index を呼ぶ。query record が不在・偽造でも完全検証と元の error を lookup より先に行う。最初の manifest/path/hash 全体を保持し、部分結果・追加 publication read/codec/hash/default・下位変更を作らない。両 reader が検証した完全 module 集合は同じ選択 publication に属する。
 完全な ModuleSummaryIdentity が同じで、元の exported_labels record の全 field が supplied label と等しいことを要求する。module 不在・summary 不在・label 空・完全一致 record なしは None。この record query は不在理由を区別せず、完全 metadata は既存 summary reader が保持する。
 実 record では、その module の保存 fully_qualified_name が保存 owner_fully_qualified_name と等しい export 全件だけを Some で返す。全 field と既存 FQN/origin 順を保持し、owner 対応なしは Some(empty)、重複 owner FQN は全候補とする。module identity を跨ぐ結合・勝者選択・反復 label/export の除去・name/signature からの label 導出・label field からの export origin/range/kind/visibility 推定は行わない。
-production 関数一つだけを末尾追加し、元 Rust/Cargo/fixture/expectation/trace/ledger byte は保持する。doc_label_export_candidates_* の構造的公開物テストを二系列だけ追加し、新 helper は作らず既存 Doc publication fixture と Artifact writer を使う。unique/multiple/unmatched 候補、全 typed field/順序/replay/読取前後 byte、module path が同じで完全 identity が異なる場合、同じ label text、全 record の偽造、不在 record、lookup 前の代表的な元 error layer を扱う。下位 matrix 全体は再実行しない。
-正確な保存 metadata 候補だけであり、visible reference の解決・anchor/page/link・warning・source attachment・semantic export producer・完全 DocIndex ではない。保存 proof status はデータのままとし、source/package/current-workspace/受理/witness/reuse/cache 権限、import 順/dependency index、完全 tasks4/5/rendering・Steps6–8 は別課題に保つ。
+publication/fixture/expectation/trace/ledger byte は保持する。doc_label_export_candidates_* の構造的公開物テストを二系列だけ追加し、新 helper は作らず既存 Doc publication fixture と Artifact writer を使う。unique/multiple/unmatched 候補、全 typed field/順序/replay/読取前後 byte、module path が同じで完全 identity が異なる場合、同じ label text、全 record の偽造、不在 record、lookup 前の代表的な元 error layer を扱う。下位 matrix 全体は再実行しない。
+正確な保存 metadata 候補だけであり、visible reference の解決・anchor/page/link・warning・source attachment・semantic export producer・完全 DocIndex ではない。保存 proof status はデータのままとし、source/package/current-workspace/受理/witness/reuse 権限、import 順/dependency index、完全 tasks4/5/rendering・Steps6–8 は別課題に保つ。
+export/label reader は manifest 参照外の `.library-index/` で認証済み候補位置 index を共有する。label lookup は元 summary record の完全一致を先に確認し、重複 owner と FQN/origin 順を保持する。`DocIndex::label_export_candidates` は保持済み元 export に対するメモリ内 segment を使い、disk row は metadata・source freshness・受理の根拠にならない。
 ## Full Build And Index Inputs
 上記 reader は `build_doc_plans` と未解決 `DocIndex` 入力の前提である。Doc4 提案は以下の Q1–Q3 の①で承認済み、Q4 は Doc6 に残す。この API は rendering や広い Doc4/5 統合の完了を意味しない。
 

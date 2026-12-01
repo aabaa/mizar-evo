@@ -624,6 +624,8 @@ canonicalization、diagnostic category を下流 crate の exhaustive match を�
 
 `TermBank` は単一の不変 `CoreIr`、`BinderContext`、Checker の `NormalizedTypeTable` と完全な `CoreTermId`–`NormalizedTypeId` 対応を借用する。対応自体は型付けの証拠ではない。全参照、Known 型と推移的型参照、変数型の一貫性、class/role/sort を検査し、循環・未対応項・不正束縛を既存 binder 診断で拒否する。構築失敗時は bank を公開しない。
 
+限定された source theorem lowering は seed と Checker node の厳密な対応を任意に保持し、検査済み変数型を同じ Core 変数の occurrence（生成された guard を含む）だけへ伝播する。未対応・不完全な対応では検索を無効化する。[Checker fact](../../mizar-checker/ja/type_checker.md) と [Driver query](../../mizar-driver/ja/frontend_adapter.md#スコープ付き定理項検索) は各 owner の境界を維持する。
+
 既存 occurrence arena を再利用し、内部キーは既存項 kind、順序付き canonical child 代表、正規化型 identity、generated の意味的 origin から成る。出典は元行に残し、代表は元 Core 行を参照する。子から親への構築と完全な tuple 比較で共有し、hash・pointer・別項 payload arena を使わない。キーは借用 context と canonicalization version 内に限定され、永続 ID・編集間 ordinal・公開 byte encoding を定義しない。
 
 `TermRelation` は Exact、Variant、Generalization（保存側置換）、Instance（query 側置換）、Unification を区別する。ambient binder 外の schematic Term 変数位置だけを置換可能とし、bound/free/generated 変数と origin parameter は固定する。Variant は全単射、matching は反復変数一致、unification は保存側/query 側の別名前空間・occurs check・各 node の厳密な正規化型一致を要求する。型推論・coercion・依存置換・高階完全性を主張しない。

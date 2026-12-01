@@ -17904,6 +17904,44 @@ pub fn lower_source_theorem_skeletons(
     check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
     algorithm: Option<&mizar_checker::type_checker::SourceAlgorithmCheck<'_>>,
 ) -> Result<CoreIr, String> {
+    lower_source_theorem_skeletons_impl(check, algorithm, None).map(|(core, _, _)| core)
+}
+
+/// Preserves exact Checker node associations for optional owner-local retrieval.
+#[expect(
+    clippy::type_complexity,
+    reason = "Returns existing owner products without a single-use public holder"
+)]
+pub fn lower_source_theorem_skeletons_with_types(
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    inference: &mizar_checker::type_checker::TermFormulaInferenceOutput,
+) -> Result<
+    (
+        CoreIr,
+        Option<BinderContext>,
+        BTreeMap<CoreTermId, mizar_checker::typed_ast::NormalizedTypeId>,
+    ),
+    String,
+> {
+    lower_source_theorem_skeletons_impl(check, None, Some(inference))
+}
+
+#[expect(
+    clippy::type_complexity,
+    reason = "Shares the unchanged lowering and optional owner products"
+)]
+fn lower_source_theorem_skeletons_impl(
+    check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+    algorithm: Option<&mizar_checker::type_checker::SourceAlgorithmCheck<'_>>,
+    inference: Option<&mizar_checker::type_checker::TermFormulaInferenceOutput>,
+) -> Result<
+    (
+        CoreIr,
+        Option<BinderContext>,
+        BTreeMap<CoreTermId, mizar_checker::typed_ast::NormalizedTypeId>,
+    ),
+    String,
+> {
     let typed = check.typed_ast();
     let scope = check.scope();
     let labels = check.labels();
@@ -18331,6 +18369,7 @@ pub fn lower_source_theorem_skeletons(
         format!("checker/theorem/{}/{}", owner.symbol.fqn().as_str(), suffix)
     };
 
+    let term_nodes = std::cell::RefCell::new(BTreeMap::new());
     let mut term_seeds = Vec::new();
     let mut formula_seeds = Vec::new();
     let append_equality = |term_seeds: &mut Vec<CoreTermSeed>,
@@ -18388,12 +18427,23 @@ pub fn lower_source_theorem_skeletons(
                         mizar_checker::source_atomic_formula::SourceAtomicTermTarget::Primary(term),
                     )
                     .ok_or_else(invalid)?;
+                    if inference.is_some() {
+                        term_nodes
+                            .borrow_mut()
+                            .insert(CoreTermSeedId::new(term_seeds.len()), row.site().node());
+                    }
                     args.push(CoreTermSeedId::new(term_seeds.len()));
                     term_seeds.push(CoreTermSeed::new(
                         CoreTermSeedKind::Var(var),
                         CoreSourceRef::direct(row.source_range()),
                         provenance("argument"),
                     ));
+                }
+                if inference.is_some() {
+                    term_nodes.borrow_mut().insert(
+                        CoreTermSeedId::new(term_seeds.len()),
+                        application.site().node(),
+                    );
                 }
                 terms.push(CoreTermSeedId::new(term_seeds.len()));
                 term_seeds.push(CoreTermSeed::new(
@@ -18421,6 +18471,11 @@ pub fn lower_source_theorem_skeletons(
             } else {
                 CoreTermSeedKind::Var(binding_for_target(edge.target()).ok_or_else(invalid)?)
             };
+            if inference.is_some() {
+                term_nodes
+                    .borrow_mut()
+                    .insert(CoreTermSeedId::new(term_seeds.len()), row.site().node());
+            }
             term_seeds.push(CoreTermSeed::new(
                 term_kind,
                 CoreSourceRef::direct(source),
@@ -19325,6 +19380,33 @@ pub fn lower_source_theorem_skeletons(
         },
     )
     .map_err(|error| error.to_string())?;
+    let projection = inference.and_then(|inference| {
+        if inference.source_id() != typed.source_id() || inference.module_id() != typed.module_id()
+        {
+            return None;
+        }
+        let node_types =
+            inference.known_term_types(&term_nodes.borrow().values().copied().collect())?;
+        let mut term_types = BTreeMap::new();
+        let mut variable_types = BTreeMap::new();
+        for (seed, node) in term_nodes.into_inner() {
+            let id = *term_formula.term_map.get(&seed)?;
+            let ty = *node_types.get(&node)?;
+            term_types.insert(id, ty);
+            if let CoreTermKind::Var(var) = term_formula.terms.get(id)?.kind
+                && variable_types.insert(var, ty).is_some_and(|old| old != ty)
+            {
+                return None;
+            }
+        }
+        for (id, term) in term_formula.terms.iter() {
+            if let CoreTermKind::Var(var) = term.kind {
+                term_types.insert(id, *variable_types.get(&var)?);
+            }
+        }
+        (term_types.len() == term_formula.terms.len())
+            .then(|| (context.binder_context().clone(), term_types))
+    });
     let mut definition_input = DefinitionLoweringInput::new();
     if let Some((definition, symbol, _, formals)) = &phrase {
         let params = formals
@@ -19711,7 +19793,7 @@ pub fn lower_source_theorem_skeletons(
                 .insert(id, seed.source.clone());
         }
     }
-    CoreIr::try_new(CoreIrParts {
+    let core = CoreIr::try_new(CoreIrParts {
         source_id: context.source_id(),
         module_id: context.module_id().clone(),
         items: context.item_registry().items().clone(),
@@ -19727,7 +19809,12 @@ pub fn lower_source_theorem_skeletons(
         source_map: algorithms.source_map,
         diagnostics: algorithms.diagnostics,
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    let (context, term_types) = match projection {
+        Some((context, term_types)) => (Some(context), term_types),
+        None => (None, BTreeMap::new()),
+    };
+    Ok((core, context, term_types))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

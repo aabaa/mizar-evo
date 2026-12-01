@@ -425,6 +425,13 @@ reserve/citation None・unbound candidate error・private metadata error・metad
 local importと未変更の実helperでnative_theorem_core_metadata_publication_seals_genuine_payload_and_streamsとnative_theorem_core_metadata_publication_preserves_refusalsだけを末尾追加する。実signature/Type/Registration/metadataを公開し、Metadataだけのparent inputを作る。公開前にcaptured元Resolver/metadata/proof inputs/opaque check/Core、Core owner意味bytesと可逆bytesを独立導出する。Core全体とsource/module/Pending/Active、正確なpublisher content/blob/side hash/side table、Metadata parent lineage/source named input、resident/blobとDisk/OpenBuffer origin/targetを比較する。同owner alpha/trivia変種の実意味bytesは同じでstorageは異なり、実owner renameでcontentが変わる。source/parent変更時の公開hash不変は主張しない。
 反復公開、disk編集/削除、OpenBuffer下の不正diskでもcapture/input/parent/保持tuple/返るCoreを保持する。代表的missing/wrong/hash/obsolete/回収済みparentや実empty-proof errorは割当前にraw80の正確な結果を比較する。実Lemma/citationではraw Coreを得てから既存意味拒否をstorage/割当前に保持する。権限/currentnessは実publisher errorと正確なsealed/abandoned回収件数で確認する。下位codec/profile/affinity/祖先matrixを再利用し、正例stage捏造/不可能race/size・profile強制はしない。既存service/query/NoKey/spec/trace/coverage/proof方針を保持する。
 
+### スコープ付き定理項検索
+
+`native_theorem_term_candidates_with_metadata_parent` は同じ認証済み metadata 祖先を
+再生し、任意の Core/Checker 対応を使う。完全な capture/snapshot/owner context に
+束縛した再生成可能な位置索引から exact 候補を取り、B08 が再検査する。他の関係は
+B08 の全探索を使う。完全性がなければ利用不可となり、source 対応や前提集合は広げない。
+
 ## Native Theorem Core Publication
 
 ### Native Core publication tests

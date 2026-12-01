@@ -44,3 +44,5 @@ read は公開済み入力と snapshot owner の既存 association を使う。�
 ## Test design
 
 artifact fixture は任意 metadata の表示、式の選択、元の raw source の mapping を検証する。実際の coherent publication は request 配信、stale 表示、置換を検証する。この reader は §23.6 や SCA-003 の annotation projection audit を完了させない。
+
+definition navigation は保持 publication root の再生成可能な Cache segment を使い、完全な manifest・artifact・summary projection と query policy に束縛する。origin から元 export/summary の候補位置だけを取得し、完全 record・重複拒否・import visibility・source/publication binding・現在の OpenBuffer 検査を維持する。破損・不一致・書込不能の派生 file は owner 候補へ戻り、disk row が metadata を供給することはない。

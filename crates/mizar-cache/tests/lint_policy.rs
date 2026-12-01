@@ -145,10 +145,11 @@ fn cache_lib_states_boundary_and_cache_key_module() {
             "pub mod dependency_fingerprint;",
             "pub mod cache_store;",
             "pub mod proof_reuse;",
-            "pub mod cluster_db;"
+            "pub mod cluster_db;",
+            "pub mod library_index;"
         ],
-        "{} must expose only the task-13 cache_key, dependency_fingerprint, \
-         cache_store, proof_reuse, and cluster_db APIs",
+        "{} must expose only cache_key, dependency_fingerprint, cache_store, \
+         proof_reuse, cluster_db, and PERF-C06 library_index APIs",
         lib_path.display()
     );
 }
@@ -539,6 +540,8 @@ fn cache_crate_tree_contains_only_task_twenty_two_files() {
             "src/dependency_fingerprint.rs",
             "src/dependency_fingerprint/tests.rs",
             "src/lib.rs",
+            "src/library_index.rs",
+            "src/library_index/tests.rs",
             "src/proof_reuse.rs",
             "src/proof_reuse/tests.rs",
             "tests/determinism_suite.rs",
@@ -548,7 +551,7 @@ fn cache_crate_tree_contains_only_task_twenty_two_files() {
         "mizar-cache task 22 contains only the crate manifest, root module, \
          cache_key implementation, dependency_fingerprint implementation, \
          cache_store implementation, proof_reuse implementation, cluster_db \
-         implementation, private test submodules, determinism suite, \
+         and PERF-C06 library_index implementations, private test submodules, determinism suite, \
          incremental contract suite, and lint guard; other behavior modules, \
          build scripts, examples, benches, or extra tests require later \
          explicit tasks; found {files:?}"
@@ -560,6 +563,7 @@ fn cache_crate_tree_contains_only_task_twenty_two_files() {
         "cache_store",
         "proof_reuse",
         "cluster_db",
+        "library_index",
     ] {
         let parent_path = crate_root().join(format!("src/{module}.rs"));
         let parent = read_to_string(&parent_path);
@@ -1187,6 +1191,12 @@ const PUBLIC_ENUM_POLICY: &[PublicEnumPolicy] = &[
     cluster_db_enum("ClusterIndexEntryKind"),
     cluster_db_enum("ClusterDbViewMiss"),
     cluster_db_enum("ClusterDbWriteRejection"),
+    PublicEnumPolicy {
+        source: "src/library_index.rs",
+        name: "LibraryKey",
+        en_doc: "doc/design/mizar-cache/en/cluster_db.md",
+        ja_doc: "doc/design/mizar-cache/ja/cluster_db.md",
+    },
 ];
 
 const fn cache_key_enum(name: &'static str) -> PublicEnumPolicy {

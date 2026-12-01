@@ -2182,6 +2182,10 @@ table を最初に所有するのは task 9 の `type_checker` である。後�
 `ResolvedTypedAst` task は、その table を消費または投影し、candidate id だけを final overload
 decision として扱わない。
 
+`TermFormulaInferenceOutput::known_term_types` は同じ呼出しの要求 node に対応する
+完全で一意な Known 型のみを返す。欠落・重複・非 Known の term/type record があれば
+任意の検索を無効にする。この照会は新しい型付け証拠を与えない。
+
 formula の well-formedness は checked-formula status と linked fact に記録し、成功した
 term type を捏造しない。source-written `qua`、sethood check、non-emptiness check は task 9 で
 deferred diagnostic と open type view を記録してよいが、`CoercionTable` entry と

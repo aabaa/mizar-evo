@@ -597,6 +597,36 @@ fn genuine_definition_publication_has_a_compiler_bound_citation() {
             "outside half-open citation at {character}"
         );
     }
+    let (snapshot, _) = fixture
+        .server
+        .lsp_snapshot(&fixture.driver, &fixture.snapshots)
+        .unwrap();
+    let publication = snapshot.publication();
+    let path = publication.artifact_roots()[0].join(format!(
+        ".library-index/lsp-definition/{}.bin",
+        publication.artifacts()[0].module.module_path
+    ));
+    let cold_bytes = fs::read(&path).expect("genuine definition persists candidate positions");
+    for damaged in [Some(&b"truncated"[..]), None] {
+        if let Some(bytes) = damaged {
+            fs::write(&path, bytes).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(
+            fixture.server.snapshot_definition(
+                &fixture.driver,
+                &fixture.snapshots,
+                &uri,
+                LspPosition {
+                    line: 1,
+                    character: 76
+                }
+            ),
+            Some(expected.clone())
+        );
+        assert_eq!(fs::read(&path).unwrap(), cold_bytes);
+    }
     let response = fixture
         .server
         .handle_message_with_metadata(
@@ -778,7 +808,15 @@ fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
     };
     let summary = metadata.summary();
     let hash = endpoint.publication_hash;
-    assert!(definition_export(artifact, summary, hash, endpoint, None).is_some());
+    let context = Some((
+        publication.artifact_roots()[0].as_path(),
+        &publication.manifests()[0],
+    ));
+    assert_eq!(
+        definition_export(context, artifact, summary, hash, endpoint, None),
+        definition_export(None, artifact, summary, hash, endpoint, None)
+    );
+    assert!(definition_export(context, artifact, summary, hash, endpoint, None).is_some());
     for field in [
         "package", "module", "version", "lock", "edition", "hash", "export",
     ] {
@@ -797,7 +835,7 @@ fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
             _ => unreachable!(),
         }
         assert!(
-            definition_export(artifact, summary, hash, &changed, None).is_none(),
+            definition_export(context, artifact, summary, hash, &changed, None).is_none(),
             "{field}"
         );
     }
@@ -828,13 +866,13 @@ fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
             _ => unreachable!(),
         }
         assert!(
-            definition_export(artifact, &changed, hash, endpoint, None).is_none(),
+            definition_export(context, artifact, &changed, hash, endpoint, None).is_none(),
             "{field}"
         );
     }
     let mut duplicate = artifact.clone();
     duplicate.exports.push(endpoint.export.clone());
-    assert!(definition_export(&duplicate, summary, hash, endpoint, None).is_none());
+    assert!(definition_export(context, &duplicate, summary, hash, endpoint, None).is_none());
     let unrelated = MetadataFixture::new(DEFINITION_SOURCE);
     assert_eq!(
         artifact_definition(
@@ -909,14 +947,14 @@ fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
         std::slice::from_ref(&imported),
     );
     let visible = visible.expect("resolver visibility product");
-    assert!(definition_export(&target, &imported, hash, &bound, Some(&visible)).is_some());
+    assert!(definition_export(context, &target, &imported, hash, &bound, Some(&visible)).is_some());
     let (_, hidden) = crate::server::completion::tests::import_fixture(
         "definition\nend;",
         "client",
         std::slice::from_ref(&imported),
     );
     let hidden = hidden.expect("complete empty import surface");
-    assert!(definition_export(&target, &imported, hash, &bound, Some(&hidden)).is_none());
+    assert!(definition_export(context, &target, &imported, hash, &bound, Some(&hidden)).is_none());
     let mut changed = imported.clone();
     changed
         .exported_symbols
@@ -935,9 +973,20 @@ fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
         .push('!');
     let mut changed_bound = bound.clone();
     changed_bound.export.rendered_signature.push('!');
-    assert!(definition_export(&changed_target, &changed, hash, &changed_bound, None).is_some());
     assert!(
         definition_export(
+            context,
+            &changed_target,
+            &changed,
+            hash,
+            &changed_bound,
+            None
+        )
+        .is_some()
+    );
+    assert!(
+        definition_export(
+            context,
             &changed_target,
             &changed,
             hash,

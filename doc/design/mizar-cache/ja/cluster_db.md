@@ -120,6 +120,7 @@ fail closed しなければならない。
 | `ClusterIndexEntryKind` | `#[non_exhaustive]`; unknown index row は importer に visible ではない。 |
 | `ClusterDbViewMiss` | `#[non_exhaustive]`; 新しい miss reason は diagnostic-only で fail closed する。 |
 | `ClusterDbWriteRejection` | `#[non_exhaustive]`; 新しい rejection reason は visible index を mutate してはならない。 |
+| `LibraryKey` | `#[non_exhaustive]`; unsupported disk kind は owner input から再生成する。 |
 
 ## store layout
 
@@ -393,3 +394,13 @@ task 12-14 は scheduler integration、`mizar-ir` adapter integration、artifact
 publication-token integration、proof status projection、proof winner selection、kernel
 checking、`ResolutionTrace` construction を実装しない。task 14 は durable な `views/`
 file も materialize しない。persistent storage は後続の cluster-db storage task に残る。
+
+## Library index segments
+
+`library_index` は origin/occurrence key のみを immutable 共有 segment に保持する。
+exact query は origin/FQN/label/type/symbol/owner-bound structure、prefix は FQN/label
+を検索し、visible origin で filter する。binary reload は認証済み全 owner rows/binding
+と posting 完全性を検証し、破損・IO 失敗時は再生成する。publication/acceptance input
+にはならない。`LibraryIndex` の baseline は immutable で、generation-local
+replacement/tombstone は過去の miss を含む推移的依存を無効化する。`reset` は新しい
+generation で overlay を全破棄し、古い write は拒否する。owner が view 作成/reset 前に baseline currentness を認証する。

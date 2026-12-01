@@ -559,6 +559,7 @@ name = "mizar-doc"
 version = "0.1.0"
 dependencies = [
  "mizar-artifact",
+ "mizar-cache",
  "mizar-diagnostics",
  "mizar-driver",
  "mizar-lexer",
@@ -647,6 +648,7 @@ dependencies = [
  "mizar-artifact",
  "mizar-atp",
  "mizar-build",
+ "mizar-cache",
  "mizar-diagnostics",
  "mizar-driver",
  "mizar-frontend",

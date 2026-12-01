@@ -28,3 +28,6 @@ pub mod proof_reuse;
 
 /// Cache-side cluster-db origin and aggregate-index storage.
 pub mod cluster_db;
+
+/// Immutable library postings and generation-local import views.
+pub mod library_index;

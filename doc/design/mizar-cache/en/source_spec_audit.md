@@ -41,6 +41,7 @@ classified in the gap register below.
 - `cache_store`
 - `proof_reuse`
 - `cluster_db`
+- `library_index`
 
 The corresponding source paths are:
 
@@ -54,6 +55,8 @@ The corresponding source paths are:
 - `crates/mizar-cache/src/proof_reuse/tests.rs`
 - `crates/mizar-cache/src/cluster_db.rs`
 - `crates/mizar-cache/src/cluster_db/tests.rs`
+- `crates/mizar-cache/src/library_index.rs`
+- `crates/mizar-cache/src/library_index/tests.rs`
 
 Evidence: `crates/mizar-cache/tests/lint_policy.rs` checks the module export
 list, crate file allowlist, package dependencies, proof-authority boundary
@@ -351,3 +354,6 @@ fingerprints, proof-reuse validation metadata, backend diagnostics/logs,
 timing metadata, and cluster-db indexes do not become kernel-verified proof
 status or trusted `used_axioms`. Existing incomplete integration points are
 classified above as `deferred` or `external_dependency_gap`.
+
+`library_index`: `LibraryKey`, `LibraryIndexRow`, `LibraryIndexSegment`, `LibraryIndex`; [boundary](./cluster_db.md#library-index-segments).
+`LibraryIndexSegment::new`, `LibraryIndexSegment::read_or_build`, `LibraryIndexSegment::query`, `LibraryIndexSegment::prefix`. `LibraryIndex::new`, `LibraryIndex::replace`, `LibraryIndex::reset`, `LibraryIndex::segment`, `LibraryIndex::query`, `LibraryIndex::prefix`.

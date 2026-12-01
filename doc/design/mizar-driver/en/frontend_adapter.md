@@ -436,6 +436,14 @@ Old Frontend and new Metadata routes share the same phase/unit/kind/snapshot ide
 Append only native_theorem_core_metadata_publication_seals_genuine_payload_and_streams and native_theorem_core_metadata_publication_preserves_refusals with local imports and unchanged genuine helpers. Publish actual signature/Type/Registration/metadata and form sole Metadata-parent input. Before publication independently derive actual captured original Resolver/metadata/proof inputs/opaque check/Core plus Core-owner semantic bytes and lossless bytes. Compare whole Core, literal source/module/Pending/Active, exact publisher content/blob/side hashes and side tables, Metadata-parent lineage/source named input, resident/blob replay and Disk/OpenBuffer origin/target boundaries. Same-owner alpha/trivia variants retain actual semantic bytes while storage differs; genuine owner rename changes content. Do not infer publication hash invariance when source/parent changes.
 Repeat publication and frozen disk edits/removal or invalid disk below OpenBuffer preserve actual capture/input/parent/retained tuple and returned Core. Refusals compare exact raw80 results for representative missing/wrong/hash/obsolete/collected parents and genuine empty-proof errors before slots; genuine Lemma/citation obtains real raw Core then exact existing semantic refusal before storage/allocation. Missing rights/currentness use actual publisher errors and exact sealed/abandoned collection accounting. Reuse lower codec/profile/affinity/ancestor matrices, no fabricated positive stage, impossible race or forced size/profile branch. Existing services/query/NoKey/spec/trace/coverage/proof policy remain unchanged.
 
+### Scoped theorem term retrieval
+
+`native_theorem_term_candidates_with_metadata_parent` replays the same authenticated
+metadata ancestry and uses the optional Core/Checker association. Exact postings
+are regenerable cache positions bound to the complete captured snapshot and owner
+context; B08 rechecks every result. Other relations use exhaustive B08 queries.
+Missing completeness returns unavailable; no source support or premise pool expands.
+
 ## Native Theorem Core Publication
 
 ### Native Core publication tests

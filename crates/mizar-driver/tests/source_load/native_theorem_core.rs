@@ -25,6 +25,7 @@ fn native_theorem_core_storage_replay_preserves_genuine_outputs() {
                 native_disk_frontend_record_submission(&fixture, &ids, &snapshots, threshold),
             ];
             let mut baselines = Vec::new();
+            let mut previous_inference = None;
             for (_, submission, adapter, handle, _) in &captures {
                 let (inputs, _) = native_disk_lookup_context(submission, &ids);
                 let retained = adapter.publisher().storage().get(handle).unwrap();
@@ -62,6 +63,34 @@ fn native_theorem_core_storage_replay_preserves_genuine_outputs() {
                 assert!(!check.owners().is_empty());
                 let core =
                     mizar_core::elaborator::lower_source_theorem_skeletons(&check, None).unwrap();
+                let (typed_core, context, term_types) =
+                    mizar_core::elaborator::lower_source_theorem_skeletons_with_types(
+                        &check,
+                        &metadata.1,
+                    )
+                    .unwrap();
+                assert_eq!(typed_core, core);
+                if let Some(previous) = &previous_inference {
+                    let (same_core, unavailable, empty) =
+                        mizar_core::elaborator::lower_source_theorem_skeletons_with_types(
+                            &check, previous,
+                        )
+                        .unwrap();
+                    assert_eq!(same_core, core);
+                    assert!(unavailable.is_none());
+                    assert!(empty.is_empty());
+                }
+                previous_inference = Some(metadata.1.clone());
+                let context = context.expect("genuine typed owner projection");
+                let diagnostic = &core.terms().iter().next().unwrap().1.source;
+                mizar_core::binder_normalization::TermBank::new(
+                    &core,
+                    &context,
+                    metadata.1.normalized_types(),
+                    &term_types,
+                    diagnostic,
+                )
+                .unwrap();
                 assert_eq!(core.source_id(), loaded.source_id);
                 assert_eq!(core.module_id(), &module);
                 assert!(!core.proofs().is_empty());
@@ -709,6 +738,162 @@ fn native_theorem_core_metadata_caller_preserves_genuine_outputs() {
                     if text.starts_with("lemma") {
                         assert!(expected.proof_nodes().iter().any(|(_, node)| matches!(&node.kind, CoreProofNodeKind::TerminalGoal { citations, .. } if citations.iter().any(|citation| matches!(citation, CoreCitation::Symbol(_))))));
                     }
+                    use mizar_core::binder_normalization::{
+                        TermBank, TermRelation, normalize_core_term,
+                    };
+                    use mizar_core::core_ir::CoreTermId;
+                    let (typed_core, context, term_types) =
+                        mizar_core::elaborator::lower_source_theorem_skeletons_with_types(
+                            &check,
+                            &independent.1,
+                        )
+                        .unwrap();
+                    assert_eq!(typed_core, expected);
+                    let context = context.unwrap();
+                    let diagnostic = &expected.terms().iter().next().unwrap().1.source;
+                    let bank = TermBank::new(
+                        &expected,
+                        &context,
+                        independent.1.normalized_types(),
+                        &term_types,
+                        diagnostic,
+                    )
+                    .unwrap();
+                    let visible = expected
+                        .terms()
+                        .iter()
+                        .map(|(id, _)| id)
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let query = *visible.first().unwrap();
+                    let exact = visible
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            term_types[id] == term_types[&query]
+                                && normalize_core_term(&expected, *id, &context, diagnostic)
+                                    .unwrap()
+                                    == normalize_core_term(&expected, query, &context, diagnostic)
+                                        .unwrap()
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        bank.query(query, TermRelation::Exact, &visible).unwrap(),
+                        exact
+                    );
+                    for relation in [
+                        TermRelation::Exact,
+                        TermRelation::Variant,
+                        TermRelation::Generalization,
+                        TermRelation::Instance,
+                        TermRelation::Unification,
+                    ] {
+                        let oracle = bank.query(query, relation, &visible).unwrap();
+                        for _ in 0..2 {
+                            assert_eq!(
+                                inputs
+                                    .native_theorem_term_candidates_with_metadata_parent(
+                                        &input, owner, query, relation, &visible
+                                    )
+                                    .unwrap(),
+                                Some(oracle.clone())
+                            );
+                        }
+                        assert_eq!(
+                            bank.query_subterms(query, relation, &visible).unwrap(),
+                            oracle
+                                .into_iter()
+                                .map(|id| (id, vec![], id))
+                                .collect::<Vec<_>>()
+                        );
+                        assert_eq!(
+                            inputs
+                                .native_theorem_term_candidates_with_metadata_parent(
+                                    &input,
+                                    owner,
+                                    query,
+                                    relation,
+                                    &std::collections::BTreeSet::new()
+                                )
+                                .unwrap(),
+                            Some(vec![])
+                        );
+                    }
+                    let derived = fixture.root.join(format!(
+                        ".mizar-cache/library/typed-terms-{}.bin",
+                        input.identities().input_hash().to_lower_hex()
+                    ));
+                    let bytes = fs::read(&derived).unwrap();
+                    assert!(!bytes.is_empty());
+                    fs::write(&derived, b"truncated").unwrap();
+                    assert_eq!(
+                        inputs
+                            .native_theorem_term_candidates_with_metadata_parent(
+                                &input,
+                                owner,
+                                query,
+                                TermRelation::Exact,
+                                &visible
+                            )
+                            .unwrap(),
+                        Some(exact.clone())
+                    );
+                    assert_eq!(fs::read(&derived).unwrap(), bytes);
+                    fs::remove_file(&derived).unwrap();
+                    assert_eq!(
+                        inputs
+                            .native_theorem_term_candidates_with_metadata_parent(
+                                &input,
+                                owner,
+                                query,
+                                TermRelation::Exact,
+                                &visible
+                            )
+                            .unwrap(),
+                        Some(exact)
+                    );
+                    assert!(
+                        inputs
+                            .native_theorem_term_candidates_with_metadata_parent(
+                                &input,
+                                owner,
+                                CoreTermId::new(usize::MAX),
+                                TermRelation::Exact,
+                                &visible
+                            )
+                            .is_err()
+                    );
+                    let mut incomplete = term_types.clone();
+                    incomplete.remove(&query);
+                    assert!(
+                        TermBank::new(
+                            &expected,
+                            &context,
+                            independent.1.normalized_types(),
+                            &incomplete,
+                            diagnostic
+                        )
+                        .is_err()
+                    );
+                    let mut missing_context = context.clone();
+                    missing_context.variable_roles.clear();
+                    assert!(
+                        TermBank::new(
+                            &expected,
+                            &missing_context,
+                            independent.1.normalized_types(),
+                            &term_types,
+                            diagnostic
+                        )
+                        .is_err()
+                    );
+                    assert!(
+                        independent
+                            .1
+                            .known_term_types(&std::collections::BTreeSet::from([
+                                mizar_checker::typed_ast::TypedNodeId::new(usize::MAX)
+                            ]))
+                            .is_none()
+                    );
                     let before = (
                         input.clone(),
                         parent.clone(),
@@ -899,6 +1084,18 @@ fn native_theorem_core_metadata_caller_preserves_refusals() {
             let actual = inputs
                 .native_theorem_core_with_metadata_parent(&input, selected)
                 .unwrap_err();
+            assert_eq!(
+                inputs
+                    .native_theorem_term_candidates_with_metadata_parent(
+                        &input,
+                        selected,
+                        mizar_core::core_ir::CoreTermId::new(0),
+                        mizar_core::binder_normalization::TermRelation::Exact,
+                        &std::collections::BTreeSet::new()
+                    )
+                    .unwrap_err(),
+                actual
+            );
             if let Some(expected) = expected {
                 assert_eq!(actual, expected);
             }

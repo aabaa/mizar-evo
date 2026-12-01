@@ -41,6 +41,7 @@ work は下の gap register で明示的に分類する。
 - `cache_store`
 - `proof_reuse`
 - `cluster_db`
+- `library_index`
 
 対応する source path は次の通り。
 
@@ -54,6 +55,8 @@ work は下の gap register で明示的に分類する。
 - `crates/mizar-cache/src/proof_reuse/tests.rs`
 - `crates/mizar-cache/src/cluster_db.rs`
 - `crates/mizar-cache/src/cluster_db/tests.rs`
+- `crates/mizar-cache/src/library_index.rs`
+- `crates/mizar-cache/src/library_index/tests.rs`
 
 Evidence: `crates/mizar-cache/tests/lint_policy.rs` は module export list、crate
 file allowlist、package dependencies、proof-authority boundary term、
@@ -352,3 +355,7 @@ proof-reuse validation metadata、backend diagnostics/logs、timing metadata、
 cluster-db index は kernel-verified proof status や trusted `used_axioms` に
 昇格しない。未完成 integration point は上で `deferred` または
 `external_dependency_gap` として分類済みである。
+
+`library_index`: `LibraryKey`, `LibraryIndexRow`, `LibraryIndexSegment`, `LibraryIndex`; [boundary](./cluster_db.md#library-index-segments).
+`LibraryIndexSegment::new`, `LibraryIndexSegment::read_or_build`, `LibraryIndexSegment::query`, `LibraryIndexSegment::prefix`.
+`LibraryIndex::new`, `LibraryIndex::replace`, `LibraryIndex::reset`, `LibraryIndex::segment`, `LibraryIndex::query`, `LibraryIndex::prefix`.

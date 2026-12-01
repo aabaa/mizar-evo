@@ -2304,6 +2304,10 @@ candidate-set payload table in `type_checker`; later overload and
 `ResolvedTypedAst` tasks consume or project that table rather than treating the
 candidate id alone as a final overload decision.
 
+`TermFormulaInferenceOutput::known_term_types` returns only complete, unambiguous
+Known types for requested nodes in that invocation. Missing, duplicate or non-Known
+term/type records disable optional retrieval; this is no new typing evidence.
+
 Formula well-formedness is recorded in checked-formula status and linked facts,
 not as a fabricated successful term type. Source-written `qua`, sethood checks,
 and non-emptiness checks may record deferred diagnostics and open type views in
