@@ -1833,3 +1833,275 @@ fn required_status_tag(status: RequiredProofStatus) -> u8 {
 fn hash(seed: u8) -> Hash {
     Hash::from_bytes([seed; Hash::BYTE_LEN])
 }
+
+thread_local! {
+    pub(super) static THEOREM_NAME_GENERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+mod retained_theorem_names {
+    use super::*;
+    use mizar_frontend::{
+        lexical_env::{
+            FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
+            ResolvedImports,
+        },
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, SourceUnitRequest},
+    };
+    use mizar_resolve::{env::SymbolEnv, resolved_ast::SurfaceResolvedArena};
+    use mizar_session::{
+        BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath,
+        PackageId, SourceInput, SourceOriginInput, normalize_path,
+    };
+
+    struct NoImports;
+
+    impl LexicalSummaryProvider for NoImports {
+        fn resolve_imports(
+            &self,
+            request: &LexicalEnvironmentRequest<'_>,
+        ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+            assert!(request.import_stubs.is_empty());
+            Ok(ResolvedImports {
+                imports: vec![],
+                summaries: vec![],
+                diagnostics: vec![],
+            })
+        }
+    }
+
+    fn fixture(count: usize, snapshot: BuildSnapshotId) -> (SurfaceResolvedArena, SymbolEnv) {
+        let text = (0..count)
+            .map(|index| format!("theorem T{index}: for X being set holds X = X proof let X be set; thus X = X; end;"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let root = std::env::temp_dir().join(format!(
+            "mizar-proof-retained-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let path = root.join("src/main.miz");
+        std::fs::write(&path, &text).unwrap();
+        let output = Frontend::new(
+            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+            NoImports,
+            MizarParserSeam,
+        )
+        .run(
+            SourceUnitRequest {
+                snapshot,
+                input: SourceInput {
+                    package_id: PackageId::new("pkg"),
+                    module_path: ModulePath::new("main"),
+                    normalized_path: normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2025"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            &InMemorySessionIdAllocator::new(),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let module = mizar_resolve::resolved_ast::ModuleId::new(
+            PackageId::new("pkg"),
+            ModulePath::new("main"),
+        );
+        mizar_resolve::symbols::source_theorem_module_original_inputs(&output.ast.unwrap(), &module)
+            .unwrap()
+            .expect("supported genuine theorem source")
+    }
+
+    fn run(
+        source: &SurfaceResolvedArena,
+        symbols: &SymbolEnv,
+        snapshot: BuildSnapshotId,
+        previous: Option<&SourceTheoremModuleReuse>,
+    ) -> SourceTheoremModuleReuse {
+        let (scope, labels, resolved) =
+            mizar_resolve::symbols::source_proof_inputs(source, symbols).unwrap();
+        let (_, _, typed, _) =
+            mizar_checker::type_checker::check_source_theorem_metadata(source, symbols, &scope)
+                .unwrap();
+        let check =
+            mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                source, &typed, &scope, symbols, &labels, &resolved, None,
+            )
+            .unwrap();
+        source_theorem_module_reuse(
+            source,
+            &check,
+            symbols,
+            snapshot,
+            &VerifierPolicy::release(),
+            previous,
+        )
+        .unwrap()
+    }
+
+    fn snapshot(seed: u8) -> BuildSnapshotId {
+        BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            format!("{seed:02x}").repeat(Hash::BYTE_LEN)
+        ))
+        .unwrap()
+    }
+
+    fn assert_same_evidence(actual: &SourceTheoremModuleReuse, clean: &SourceTheoremModuleReuse) {
+        assert!(actual.footprint().is_complete());
+        assert!(actual.footprint().incomplete_reasons().is_empty());
+        assert_eq!(actual.projections(), clean.projections());
+        assert_eq!(actual.raw_slices(), clean.raw_slices());
+        assert_eq!(actual.retained, clean.retained);
+        assert_eq!(
+            actual.footprint().contract_dependencies(),
+            clean.footprint().contract_dependencies()
+        );
+        assert_eq!(
+            actual.footprint().definition_dependencies(),
+            clean.footprint().definition_dependencies()
+        );
+        assert_eq!(
+            actual.footprint().execution_dependencies(),
+            clean.footprint().execution_dependencies()
+        );
+        assert_eq!(
+            actual.footprint().implementation_hash(),
+            clean.footprint().implementation_hash()
+        );
+    }
+
+    #[test]
+    fn fresh_and_current_replay_generate_names_only_for_fresh_vcs() {
+        for count in [1, 2] {
+            let initial_snapshot = snapshot(0x41);
+            let (source, symbols) = fixture(count, initial_snapshot);
+            THEOREM_NAME_GENERATIONS.set(0);
+            let fresh = run(&source, &symbols, initial_snapshot, None);
+            assert!(fresh.footprint().is_complete());
+            assert_eq!(fresh.projections().len(), count);
+            assert!(
+                fresh
+                    .projections()
+                    .iter()
+                    .all(|projection| projection.projected_status()
+                        == ProjectedProofStatus::Accepted)
+            );
+            assert_eq!((fresh.fresh_count(), fresh.replayed_count()), (count, 0));
+            assert_eq!(THEOREM_NAME_GENERATIONS.get(), count);
+            for current_snapshot in [initial_snapshot, snapshot(0x42)] {
+                let (current_source, current_symbols) = fixture(count, current_snapshot);
+                let clean = run(&current_source, &current_symbols, current_snapshot, None);
+                THEOREM_NAME_GENERATIONS.set(0);
+                let replay = run(
+                    &current_source,
+                    &current_symbols,
+                    current_snapshot,
+                    Some(&fresh),
+                );
+                assert_eq!((replay.fresh_count(), replay.replayed_count()), (0, count));
+                assert_eq!(THEOREM_NAME_GENERATIONS.get(), 0);
+                assert_same_evidence(&replay, &clean);
+            }
+        }
+    }
+
+    #[test]
+    fn corrupt_retained_names_fall_back_and_repair_only_the_damaged_owner() {
+        let snapshot = snapshot(0x43);
+        let (source, symbols) = fixture(2, snapshot);
+        let clean = run(&source, &symbols, snapshot, None);
+        let mut symmetry = clean.retained[0].2[0].clone();
+        // Symmetry(X,X) is well formed but cannot establish reflexivity(X).
+        symmetry[4] = 2;
+        symmetry.extend_from_within(9..);
+        let (scope, labels, resolved) =
+            mizar_resolve::symbols::source_proof_inputs(&source, &symbols).unwrap();
+        let (_, _, typed, _) =
+            mizar_checker::type_checker::check_source_theorem_metadata(&source, &symbols, &scope)
+                .unwrap();
+        let check =
+            mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                &source, &typed, &scope, &symbols, &labels, &resolved, None,
+            )
+            .unwrap();
+        let core = mizar_core::elaborator::lower_source_theorem_skeletons(&check, None).unwrap();
+        let vcs = mizar_vc::generator::generate_source_theorem_vcs(
+            &core,
+            snapshot,
+            &mizar_vc::vc_ir::GenerationSchemaVersion::new("source-theorem-local-v1"),
+            &mizar_vc::vc_ir::VcSchemaVersion::new("vc-v1"),
+        )
+        .unwrap();
+        let handoff = mizar_vc::kernel_evidence_handoff::build_source_theorem_kernel_handoff(
+            &core,
+            &vcs,
+            clean.projections()[0].vc(),
+        )
+        .unwrap();
+        let target = handoff.canonical_evidence().target_vc();
+        let mut context = FormulaEvidenceParseContext::v1(
+            Fingerprint::new(target.algorithm_id, target.digest.clone()),
+            KernelProfileRecord::v1(1, ClauseTautologyPolicy::Reject),
+        );
+        context.accepted_schema_versions.insert(2);
+        let bytes = handoff
+            .encode_local_evidence(Some(&[symmetry.clone()]))
+            .unwrap();
+        let parsed = parse_formula_evidence(&bytes, &context).expect("valid symmetry encoding");
+        let (result, _) =
+            check_source_kernel_handoff(&handoff, &parsed, "invalid test evidence").unwrap();
+        assert_ne!(result.status(), KernelCheckStatus::Accepted);
+        for names in [vec![], vec![vec![0xff]], vec![symmetry]] {
+            let mut damaged = run(&source, &symbols, snapshot, Some(&clean));
+            damaged.retained[0].2 = names;
+            THEOREM_NAME_GENERATIONS.set(0);
+            let repaired = run(&source, &symbols, snapshot, Some(&damaged));
+            assert_eq!((repaired.fresh_count(), repaired.replayed_count()), (1, 1));
+            assert_eq!(THEOREM_NAME_GENERATIONS.get(), 1);
+            assert_same_evidence(&repaired, &clean);
+            THEOREM_NAME_GENERATIONS.set(0);
+            let replay = run(&source, &symbols, snapshot, Some(&repaired));
+            assert_eq!((replay.fresh_count(), replay.replayed_count()), (0, 2));
+            assert_eq!(THEOREM_NAME_GENERATIONS.get(), 0);
+            assert_same_evidence(&replay, &clean);
+        }
+    }
+
+    #[test]
+    fn private_retained_identity_policy_and_incomplete_footprint_fail_closed() {
+        let snapshot = snapshot(0x44);
+        let (source, symbols) = fixture(1, snapshot);
+        let clean = run(&source, &symbols, snapshot, None);
+        for mismatch in 0..9 {
+            let mut damaged = run(&source, &symbols, snapshot, Some(&clean));
+            let (identity, policy, _) = &mut damaged.retained[0];
+            match mismatch {
+                0 => identity.obligation_id.push_str("-foreign"),
+                1 => identity.obligation_anchor = ObligationAnchor::new("foreign").unwrap(),
+                2 => identity.obligation_fingerprint = hash(0xf1),
+                3 => identity.vc_fingerprint = hash(0xf2),
+                4 => identity.local_context_fingerprint = hash(0xf3),
+                5 => identity.dependency_slice_fingerprint = hash(0xf4),
+                6 => *policy = hash(0xf5),
+                7 => damaged.footprint.implementation = None,
+                8 => damaged.retained.clear(),
+                _ => unreachable!(),
+            }
+            THEOREM_NAME_GENERATIONS.set(0);
+            let fallback = run(&source, &symbols, snapshot, Some(&damaged));
+            assert_eq!(
+                (fallback.fresh_count(), fallback.replayed_count()),
+                (1, 0),
+                "case {mismatch}"
+            );
+            assert_eq!(THEOREM_NAME_GENERATIONS.get(), 1, "case {mismatch}");
+            assert_same_evidence(&fallback, &clean);
+        }
+    }
+}

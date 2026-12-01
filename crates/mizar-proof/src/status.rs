@@ -8997,6 +8997,8 @@ fn check_source_theorem_reflexivity_payload_with_names(
     } else {
         let parsed = parse_formula_evidence(&bytes, &parse_context)
             .map_err(|error| format!("theorem.proof.parse:{error:?}"))?;
+        #[cfg(test)]
+        tests::THEOREM_NAME_GENERATIONS.with(|count| count.set(count.get() + 1));
         mizar_atp::backend::encode_local_variable_reflexivity_names(&parsed)?
     };
     let bytes = handoff.encode_local_evidence(Some(&names))?;

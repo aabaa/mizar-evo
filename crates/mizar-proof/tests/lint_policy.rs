@@ -90,7 +90,16 @@ fn proof_manifest_keeps_task_one_package_metadata() {
 fn proof_manifest_dependency_boundary_is_task_one_minimal() {
     let manifest_path = crate_root().join("Cargo.toml");
     let manifest = read_to_string(&manifest_path);
-    let dependency_sections = dependency_sections(&manifest);
+    let mut dependency_sections = dependency_sections(&manifest);
+
+    assert_eq!(
+        dependency_sections.pop(),
+        Some((
+            "dev-dependencies".to_owned(),
+            vec!["mizar-frontend = { path = \"../mizar-frontend\" }"],
+        )),
+        "PERF-C03 permits only the frontend dev dependency for genuine parsed Proof fixtures",
+    );
 
     assert_eq!(
         dependency_sections,
@@ -110,7 +119,7 @@ fn proof_manifest_dependency_boundary_is_task_one_minimal() {
         "{} must keep task-1 production dependencies limited to mizar-session, \
          mizar-kernel, mizar-vc, mizar-atp, mizar-artifact, and the source-registration \
          owners mizar-resolve, mizar-checker, and mizar-core; \
-         dev/build/target dependency sections require a later explicit task",
+         other dev/build/target dependency sections require a later explicit task",
         manifest_path.display()
     );
 }

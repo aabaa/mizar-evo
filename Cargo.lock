@@ -674,6 +674,7 @@ dependencies = [
  "mizar-atp",
  "mizar-checker",
  "mizar-core",
+ "mizar-frontend",
  "mizar-kernel",
  "mizar-resolve",
  "mizar-session",
