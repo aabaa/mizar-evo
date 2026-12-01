@@ -1093,7 +1093,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
                 _ => (pass, fail),
             }
         }),
-        (363, 276)
+        (365, 276)
     );
     assert_eq!(
         (
@@ -1102,7 +1102,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
             active_type_elaboration_cases(&plan).count(),
             crate::active_proof_verification_cases(&plan).count(),
         ),
-        (173, 13, 274, 23)
+        (175, 13, 274, 23)
     );
     let type_stage = plan
         .coverage_report

@@ -225,7 +225,7 @@ fn task264_two_case_trace_selection_and_mixed_boundaries_are_exact() {
     assert_eq!((plan.cases.len(), plan.manifest.requirements.len()), (641, 547));
     assert_eq!(
         (plan.coverage_report.pass_fail_mix.pass, plan.coverage_report.pass_fail_mix.fail),
-        (363, 276)
+        (365, 276)
     );
     assert_eq!(
         (
@@ -234,7 +234,7 @@ fn task264_two_case_trace_selection_and_mixed_boundaries_are_exact() {
             active_type_elaboration_cases(&plan).count(),
             crate::active_proof_verification_cases(&plan).count(),
         ),
-        (173, 13, 274, 23)
+        (175, 13, 274, 23)
     );
     let type_stage = plan
         .coverage_report
