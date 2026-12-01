@@ -1608,4 +1608,432 @@ mod guarded_vampire_composition {
             PortfolioStopReason::AllRunsCollected
         );
     }
+
+    #[test]
+    fn bounded_genuine_caps_match_sequential_and_measure_supplied_pool() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["c", "a", "b"]);
+        let start = std::time::Instant::now();
+        let sequential =
+            execute_vampire_portfolio(input.clone(), &handoff, Some([1, 2, 0, 2])).unwrap();
+        println!("PERF-D05 sequential wall={:?}", start.elapsed());
+        for cap in [1, 2, 8] {
+            let mut shuffled = input.clone();
+            shuffled.backend_runs.reverse();
+            let start = std::time::Instant::now();
+            let bounded = execute_vampire_portfolio_bounded(
+                shuffled,
+                &handoff,
+                Some([1, 2, 0, 2]),
+                std::num::NonZeroUsize::new(cap).unwrap(),
+            )
+            .unwrap();
+            println!("PERF-D05 bounded cap={cap} wall={:?}", start.elapsed());
+            assert_eq!(bounded.plan_hash(), sequential.plan_hash());
+            assert_eq!(bounded.candidates(), sequential.candidates());
+            assert_eq!(bounded.stop_summary(), sequential.stop_summary());
+            assert_eq!(bounded.backend_results().len(), 3);
+            for (run, expected) in bounded
+                .backend_results()
+                .iter()
+                .zip(sequential.backend_results())
+            {
+                assert_eq!(run.run_id(), expected.run_id());
+                assert_eq!(run.status(), expected.status());
+                assert_eq!(run.observed_result(), expected.observed_result());
+                assert!(run.child_reaped());
+                crate::translator::assert_kernel_accepts_instance_candidate(
+                    run.candidate_evidence().unwrap(),
+                    &handoff,
+                );
+                println!(
+                    "PERF-D05 cap={cap} run={} runner_elapsed={:?} status={:?} independent_kernel=accepted",
+                    run.run_id().as_str(),
+                    run.elapsed(),
+                    run.status()
+                );
+            }
+        }
+        for run in sequential.backend_results() {
+            crate::translator::assert_kernel_accepts_instance_candidate(
+                run.candidate_evidence().unwrap(),
+                &handoff,
+            );
+        }
+        let (_, ranked) = input.atp_problem.rank_axioms().unwrap();
+        let ids = ranked
+            .iter()
+            .map(|formula| formula.id())
+            .collect::<Vec<_>>();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let (_, ranked) = std::hint::black_box(&input.atp_problem)
+                .rank_axioms()
+                .unwrap();
+            assert_eq!(
+                ranked
+                    .iter()
+                    .map(|formula| formula.id())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+        }
+        println!(
+            "PERF-D05 supplied_pool={} ranking_scans=1000 wall={:?}; probe/startup/search/extraction splits unavailable",
+            input.atp_problem.axioms().len(),
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn bounded_stopped_plans_and_total_run_budget_minimum() {
+        let (input, handoff) = input(&["b", "a"]);
+        let cap = std::num::NonZeroUsize::new(2).unwrap();
+        for reason in [
+            PortfolioStopReason::NoSchedulableProfile,
+            PortfolioStopReason::BudgetExhausted,
+            PortfolioStopReason::Cancelled,
+        ] {
+            let mut stopped = input.clone();
+            match reason {
+                PortfolioStopReason::NoSchedulableProfile => stopped.backend_runs.clear(),
+                PortfolioStopReason::BudgetExhausted => {
+                    stopped.scheduler_budget = PortfolioBudget::with_max_scheduled_runs(0);
+                }
+                PortfolioStopReason::Cancelled => {
+                    stopped.cancellation = BackendCancellationToken::new();
+                    stopped.cancellation.cancel();
+                }
+                _ => unreachable!(),
+            }
+            let evidence = execute_vampire_portfolio_bounded(stopped, &handoff, None, cap).unwrap();
+            assert_eq!(evidence.stop_summary().reason(), reason);
+            assert!(evidence.backend_results().is_empty());
+        }
+        for (obligation, scheduler) in [(0, 2), (1, 2), (2, 1)] {
+            let mut limited = input.clone();
+            limited.obligation_budget = PortfolioBudget::with_max_scheduled_runs(obligation);
+            limited.scheduler_budget = PortfolioBudget::with_max_scheduled_runs(scheduler);
+            let plan = plan_portfolio(limited.clone()).unwrap();
+            assert!(plan.scheduled_runs().is_empty());
+            let evidence = execute_vampire_portfolio_bounded(limited, &handoff, None, cap).unwrap();
+            assert_eq!(
+                evidence.stop_summary().reason(),
+                PortfolioStopReason::BudgetExhausted
+            );
+            assert!(evidence.backend_results().is_empty());
+        }
+    }
+
+    #[test]
+    fn bounded_guard_resource_finder_failures_continue_to_valid_work() {
+        let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (input, handoff) = input(&["a", "b"]);
+        let cap = std::num::NonZeroUsize::new(2).unwrap();
+        for resources in [false, true] {
+            let mut refused = input.clone();
+            let run = &refused.backend_runs[0];
+            refused.backend_runs[0] = BackendRunInput::new(
+                run.run_id().clone(),
+                run.encoded_problem().clone(),
+                run.profile().clone(),
+                if resources {
+                    run.command().clone()
+                } else {
+                    BackendCommand::new("/bin/false", vec![]).unwrap()
+                },
+                if resources {
+                    run.resource_limits()
+                        .clone()
+                        .with_unsupported_platform_limit(
+                            "perf-d05-required",
+                            BackendLimitRequirement::Required,
+                        )
+                        .unwrap()
+                } else {
+                    run.resource_limits().clone()
+                },
+                run.io_mode(),
+                BackendCancellationToken::new(),
+            );
+            let start = std::time::Instant::now();
+            let sequential =
+                execute_vampire_portfolio(refused.clone(), &handoff, Some([1, 2, 0, 2])).unwrap();
+            println!(
+                "PERF-D05 mixed sequential required_resources={resources} wall={:?} results={:?}",
+                start.elapsed(),
+                sequential
+                    .backend_results()
+                    .iter()
+                    .map(|run| (run.run_id().as_str(), run.status(), run.elapsed()))
+                    .collect::<Vec<_>>()
+            );
+            let start = std::time::Instant::now();
+            let evidence =
+                execute_vampire_portfolio_bounded(refused, &handoff, Some([1, 2, 0, 2]), cap)
+                    .unwrap();
+            let bounded_wall = start.elapsed();
+            assert_eq!(evidence.plan_hash(), sequential.plan_hash());
+            assert_eq!(evidence.candidates(), sequential.candidates());
+            assert_eq!(
+                evidence
+                    .backend_results()
+                    .iter()
+                    .map(|run| run.status())
+                    .collect::<Vec<_>>(),
+                sequential
+                    .backend_results()
+                    .iter()
+                    .map(|run| run.status())
+                    .collect::<Vec<_>>(),
+            );
+            crate::translator::assert_kernel_accepts_instance_candidate(
+                sequential.backend_results()[1]
+                    .candidate_evidence()
+                    .unwrap(),
+                &handoff,
+            );
+            let first = &evidence.backend_results()[0];
+            assert!(first.candidate_evidence().is_none());
+            assert!(!first.child_reaped());
+            assert_eq!(
+                evidence.backend_results()[1].status(),
+                BackendRunStatus::Proved
+            );
+            assert_eq!(evidence.candidates().len(), 1);
+            crate::translator::assert_kernel_accepts_instance_candidate(
+                evidence.backend_results()[1].candidate_evidence().unwrap(),
+                &handoff,
+            );
+            println!(
+                "PERF-D05 mixed refusal required_resources={resources} wall={:?} results={:?}",
+                bounded_wall,
+                evidence
+                    .backend_results()
+                    .iter()
+                    .map(|run| (run.run_id().as_str(), run.status(), run.elapsed()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let zero =
+            execute_vampire_portfolio_bounded(input.clone(), &handoff, Some([0; 4]), cap).unwrap();
+        assert!(zero.candidates().is_empty());
+        for run in zero.backend_results() {
+            assert_eq!(run.observed_result(), Some(BackendObservedResult::Unsat));
+            assert!(run.candidate_evidence().is_none());
+            assert!(run.child_reaped());
+        }
+        let mut cancelled = input;
+        let token = BackendCancellationToken::new();
+        token.cancel();
+        let run = &cancelled.backend_runs[0];
+        cancelled.backend_runs[0] = BackendRunInput::new(
+            run.run_id().clone(),
+            run.encoded_problem().clone(),
+            run.profile().clone(),
+            run.command().clone(),
+            run.resource_limits().clone(),
+            run.io_mode(),
+            token.clone(),
+        );
+        let evidence =
+            execute_vampire_portfolio_bounded(cancelled, &handoff, Some([1, 2, 0, 2]), cap)
+                .unwrap();
+        assert_eq!(
+            evidence.backend_results()[0].status(),
+            BackendRunStatus::Cancelled
+        );
+        assert_eq!(
+            evidence.backend_results()[1].status(),
+            BackendRunStatus::Proved
+        );
+        assert_eq!(evidence.candidates().len(), 1);
+        assert!(token.is_cancelled());
+        assert_eq!(
+            evidence.stop_summary().reason(),
+            PortfolioStopReason::AllRunsCollected
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_workers_overlap_refill_and_collect_after_local_error() {
+    let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    let mut fixture = Fixture::new();
+    let runs = ["c", "b", "a"].map(|id| {
+        process_run(
+            &mut fixture,
+            id,
+            BackendCommand::new(
+                if id == "b" {
+                    "/nonexistent/perf-d05-local-error"
+                } else {
+                    "/bin/false"
+                },
+                vec![],
+            )
+            .unwrap(),
+            Duration::from_secs(2),
+            &BackendCancellationToken::new(),
+        )
+    });
+    let plan = plan_portfolio(fixture.input(runs.to_vec())).unwrap();
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            execute_plan(plan, std::num::NonZeroUsize::new(2).unwrap(), |run, _| {
+                let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(count, Ordering::SeqCst);
+                started_tx.send(run.run_id().as_str().to_owned()).unwrap();
+                if run.run_id().as_str() == "a" {
+                    release_rx
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                }
+                let result = crate::backend::run_backend(run.clone());
+                active.fetch_sub(1, Ordering::SeqCst);
+                result
+            })
+            .unwrap()
+        });
+        let starts = (0..3)
+            .map(|_| started_rx.recv_timeout(Duration::from_secs(3)))
+            .collect::<Vec<_>>();
+        release_tx.send(()).unwrap();
+        let evidence = worker.join().unwrap();
+        let starts = starts.into_iter().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            BTreeSet::from_iter(starts),
+            BTreeSet::from(["a".into(), "b".into(), "c".into()])
+        );
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            evidence
+                .backend_results()
+                .iter()
+                .map(|run| run.run_id().as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            evidence.backend_results()[1].status(),
+            BackendRunStatus::Error
+        );
+        assert!(evidence.backend_results()[0].child_reaped());
+        assert!(evidence.backend_results()[2].child_reaped());
+        assert!(evidence.candidates().is_empty());
+        assert_eq!(
+            evidence.stop_summary().reason(),
+            PortfolioStopReason::AllRunsCollected
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_cancellation_reaps_active_children_and_preserves_original_tokens() {
+    let _guard = crate::backend::PRIVATE_TEMP_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for shared in [false, true] {
+        let mut fixture = Fixture::new();
+        let portfolio_token = BackendCancellationToken::new();
+        let run_token = if shared {
+            portfolio_token.clone()
+        } else {
+            BackendCancellationToken::new()
+        };
+        let markers = ["a", "b"].map(|id| {
+            std::env::temp_dir().join(format!(
+                "atp-bounded-cancel-{}-{shared}-{id}",
+                std::process::id()
+            ))
+        });
+        for marker in &markers {
+            let _ = std::fs::remove_file(marker);
+        }
+        let runs = ["a", "b", "c"].map(|id| {
+            let marker = if id == "a" { &markers[0] } else { &markers[1] };
+            process_run(
+                &mut fixture,
+                id,
+                BackendCommand::new(
+                    "/bin/sh",
+                    vec![
+                        "-c".into(),
+                        "printf ready > \"$1\"; while :; do :; done".into(),
+                        "--".into(),
+                        marker.to_string_lossy().into_owned(),
+                    ],
+                )
+                .unwrap(),
+                Duration::from_secs(5),
+                &run_token,
+            )
+        });
+        let plan =
+            plan_portfolio(fixture.input_with_cancellation(runs.to_vec(), portfolio_token.clone()))
+                .unwrap();
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let evidence = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                execute_plan(
+                    plan,
+                    std::num::NonZeroUsize::new(2).unwrap(),
+                    |run, token| {
+                        starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        crate::backend::run_backend(run.clone().with_portfolio_cancellation(token))
+                    },
+                )
+                .unwrap()
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !markers
+                .iter()
+                .all(|marker| std::fs::read(marker).is_ok_and(|bytes| bytes == b"ready"))
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let ready = markers.iter().all(|marker| marker.exists());
+            portfolio_token.cancel();
+            let evidence = worker.join().unwrap();
+            assert!(ready, "both active children must start before cancellation");
+            evidence
+        });
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(evidence.backend_results().len(), 2);
+        for run in evidence.backend_results() {
+            assert_eq!(run.status(), BackendRunStatus::Cancelled);
+            assert!(run.child_reaped());
+        }
+        assert!(evidence.candidates().is_empty());
+        assert_eq!(
+            evidence.stop_summary().reason(),
+            PortfolioStopReason::Cancelled
+        );
+        assert_eq!(run_token.is_cancelled(), shared);
+        for marker in markers {
+            std::fs::remove_file(marker).unwrap();
+        }
+    }
 }

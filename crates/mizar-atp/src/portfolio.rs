@@ -3,7 +3,7 @@
 //! This module implements no-early-stop planning, execution and collection specified in
 //! [portfolio.md](../../../doc/design/mizar-atp/en/portfolio.md). It builds
 //! deterministic plans from prebuilt backend runs and collects terminal backend
-//! results into untrusted evidence sets, with explicit sequential process execution.
+//! results into untrusted evidence sets, with explicit bounded process execution.
 //! It does not accept proofs, evaluate proof policy, select artifact winners, publish
 //! witnesses, update caches, or trust backend proof material.
 
@@ -23,6 +23,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt,
+    num::NonZeroUsize,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -571,14 +573,9 @@ pub fn plan_portfolio(input: PortfolioInput) -> Result<PortfolioPlan, PortfolioE
 }
 
 pub fn execute_portfolio(plan: PortfolioPlan) -> Result<PortfolioEvidenceSet, PortfolioError> {
-    let mut results = Vec::new();
-    for run in &plan.backend_runs {
-        if plan.cancellation.is_cancelled() {
-            break;
-        }
-        results.push(crate::backend::run_backend(run.clone()));
-    }
-    collect_portfolio_results(plan, results)
+    execute_plan(plan, NonZeroUsize::MIN, |run, _| {
+        crate::backend::run_backend(run.clone())
+    })
 }
 
 /// Executes explicit guarded Vampire runs, collecting untrusted finder candidates.
@@ -590,18 +587,73 @@ pub fn execute_vampire_portfolio(
 ) -> Result<PortfolioEvidenceSet, PortfolioError> {
     let problem = input.atp_problem.clone();
     let plan = plan_portfolio(input)?;
-    let mut results = Vec::new();
-    for run in &plan.backend_runs {
-        if plan.cancellation.is_cancelled() {
-            break;
-        }
-        results.push(crate::backend::run_vampire_backend(
-            run.clone(),
+    execute_plan(plan, NonZeroUsize::MIN, |run, _| {
+        crate::backend::run_vampire_backend(run.clone(), &problem, handoff, limits)
+    })
+}
+
+/// Executes guarded Vampire runs with a shared per-invocation worker cap.
+/// Caller cancellation also stops active runs; original run tokens are unchanged.
+pub fn execute_vampire_portfolio_bounded(
+    input: PortfolioInput,
+    handoff: &mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    limits: Option<[u64; 4]>,
+    max_concurrent: NonZeroUsize,
+) -> Result<PortfolioEvidenceSet, PortfolioError> {
+    let problem = input.atp_problem.clone();
+    let plan = plan_portfolio(input)?;
+    execute_plan(plan, max_concurrent, |run, cancellation| {
+        crate::backend::run_vampire_backend(
+            run.clone().with_portfolio_cancellation(cancellation),
             &problem,
             handoff,
             limits,
-        ));
-    }
+        )
+    })
+}
+
+fn execute_plan(
+    plan: PortfolioPlan,
+    max_concurrent: NonZeroUsize,
+    execute: impl Fn(&BackendRunInput, &BackendCancellationToken) -> BackendRunResult + Sync,
+) -> Result<PortfolioEvidenceSet, PortfolioError> {
+    let workers = max_concurrent.get().min(plan.backend_runs.len());
+    let results = if workers <= 1 {
+        plan.backend_runs
+            .iter()
+            .take_while(|_| !plan.cancellation.is_cancelled())
+            .map(|run| execute(run, &plan.cancellation))
+            .collect()
+    } else {
+        let queued = Mutex::new(plan.backend_runs.iter());
+        let results = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let run = {
+                            let mut queued = queued
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if plan.cancellation.is_cancelled() {
+                                break;
+                            }
+                            queued.next()
+                        };
+                        let Some(run) = run else { break };
+                        let result = execute(run, &plan.cancellation);
+                        results
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(result);
+                    }
+                });
+            }
+        });
+        results
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     collect_portfolio_results(plan, results)
 }
 

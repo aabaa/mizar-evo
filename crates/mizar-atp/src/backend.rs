@@ -1595,6 +1595,7 @@ impl Default for BackendResourceLimits {
 #[derive(Debug, Clone)]
 pub struct BackendCancellationToken {
     cancelled: Arc<AtomicBool>,
+    portfolio_cancelled: Option<Arc<AtomicBool>>,
 }
 
 impl BackendCancellationToken {
@@ -1608,6 +1609,10 @@ impl BackendCancellationToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+            || self
+                .portfolio_cancelled
+                .as_ref()
+                .is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
     }
 }
 
@@ -1615,6 +1620,7 @@ impl Default for BackendCancellationToken {
     fn default() -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
+            portfolio_cancelled: None,
         }
     }
 }
@@ -1632,6 +1638,14 @@ pub struct BackendRunInput {
 }
 
 impl BackendRunInput {
+    pub(crate) fn with_portfolio_cancellation(
+        mut self,
+        cancellation: &BackendCancellationToken,
+    ) -> Self {
+        self.cancellation.portfolio_cancelled = Some(cancellation.cancelled.clone());
+        self
+    }
+
     pub fn new(
         run_id: BackendRunId,
         encoded_problem: EncodedBackendProblem,

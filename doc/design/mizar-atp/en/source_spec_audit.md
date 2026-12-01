@@ -276,6 +276,7 @@ Public entry functions:
 - `collect_portfolio_results`
 - `execute_portfolio`
 - `execute_vampire_portfolio`
+- `execute_vampire_portfolio_bounded`
 
 | Spec promise | Source evidence | Test evidence | Status |
 |---|---|---|---|

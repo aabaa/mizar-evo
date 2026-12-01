@@ -408,3 +408,9 @@ artifact witness、proof-cache promotion、active `.miz` advanced-semantics exec
 
 `execute_portfolio(PortfolioPlan) -> Result<PortfolioEvidenceSet, PortfolioError>` は検証済み canonical 順の planned run の clone を既存 run_backend で逐次実行し、元の実結果と消費する plan を collect_portfolio_results に渡す。stdout 解釈、input/command/limit/seed/token の置換、架空 result/candidate、正常終了・timeout・局所 error による早期終了は禁止し、cancel がなければ全 terminal result を収集する。停止済み plan は起動せず、既存 collector の検証・identity・cancel 時の candidate 抑止を維持する。
 各起動前に portfolio token を確認し、cancel 観測後は後続を起動せず実際に返った結果だけを収集する。各 run の元 token を保持し、portfolio と共有なら既存の実行中 cancel が働き、別 token なら元の run cancel/timeout に従う。新しい即時 cross-token 伝播は保証しない。明示的な診断用実行であり profile 探索・solver:auto/並列 scheduler・output extractor・proof policy・kernel/witness/cache 操作・trusted status は追加しない。試験は実 concrete encoder bytes と実 local child を使い、決定的順序、非証明 output、error/timeout 後の継続、停止 plan、共有/別 token を検証し、対応 solver の成功とはしない。
+
+## Bounded guarded execution
+
+`execute_vampire_portfolio_bounded` は逐次 guarded 入力に `NonZeroUsize` worker 上限を加え、呼出し内で共有する。空いた worker は canonical queue の次の run を取り、全 terminal result を既存 collector に渡す。元 problem/handoff と encoded input は不変で、private file、probe、抽出 guard、finder limit は各 run で保持する。probe を含む active guarded run 数を制限し、既存 total-run admission と per-run resource limit は維持する。
+Portfolio cancellation は queued work を抑制し、元 token とともに active run に伝達する。worker を join し全 candidate を抑制するが、元 run token 自体は cancel しない。逐次 API の token 動作は維持する。成功による早期停止、policy/winner 決定、publication は追加しない。obligation 間 admission は Build/C01、Driver/profile 自動接続と persistent execution は別 owner のままとする。
+準備の再利用は不変 problem/handoff と既存 encoded input に限定し、executable probe と新しい private file は run ごとに分離する。prebuilt-run scheduler は premise を再 ranking しない。既存 [ranking](../en/problem.md#structured-local-ranking) は呼出しごとに symbol set と supplied-pool frequency を構築する。inverted index や保持 ranking state には反復 query workload と pool identity boundary が必要で、ranking/re-proving task は各 owner に残す。

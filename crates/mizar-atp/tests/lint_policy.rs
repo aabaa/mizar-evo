@@ -761,6 +761,7 @@ fn atp_portfolio_public_api_surface_is_task_eighteen_allowlist() {
             "collect_portfolio_results",
             "execute_portfolio",
             "execute_vampire_portfolio",
+            "execute_vampire_portfolio_bounded",
             "plan_portfolio",
         ],
         "{} public functions and methods must stay limited to task-18 \
