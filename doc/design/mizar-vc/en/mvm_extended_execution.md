@@ -6,6 +6,13 @@
 > `ALG-MVM-EVALUATION`
 > retain the evaluator owner; R6/R7 retain proof admission/publication.
 
+Apply the [memory and value model](mvm_memory_model.md) to every applicable
+R5 slice: value-preserving updates, call/return ownership, live iterator
+and capture lifetimes, cleanup on all exits, and numeric representation.
+Select GMP-backed exact arithmetic only when its supported operation
+producer is ready; neither floating-point support nor advanced static
+optimization is an R5 prerequisite. Preserve existing proof boundaries.
+
 ## Semantic contract and stage split
 
 [§20.1.3–4](../../../spec/en/20.algorithm_and_verification.md#2013-variable-declarations-var-const)
