@@ -70,17 +70,20 @@ time and reuse; theorem count alone is not a success metric.
 ## Existing Mizar Mathematical Library (MML)
 
 Treat MML as a valuable source of definitions, theorems and mathematical
-organization, not as a mandatory full migration before release. Inventory a
-small coherent subset, determine license/attribution requirements, map
-resolved definitions and assumptions, and compare source and destination
-statements. Preserve relevant hypotheses and reverify translated proofs or
-explicitly identify unproved assumptions. AI-assisted translation may propose
-candidates but cannot establish equivalence or proof acceptance.
+organization, not as a mandatory full migration before release.
+[mizar-evo-mml](https://github.com/aabaa/mizar-evo-mml) adopts native
+re-formalization using MML as a specification/coverage reference, with
+subject-oriented organization and a separate license policy for derivative
+material. Start with a coherent foundational subset, record source provenance,
+map mathematical definitions and assumptions, and verify native proofs under
+the actual processor. Preserve relevant hypotheses; AI-generated candidates
+do not establish correspondence or proof acceptance.
 
-Compare selective migration, re-formalization with modern abstractions and
-interoperability. Expand migration only when the pilot demonstrates useful
-coverage and manageable maintenance. Avoid maintaining duplicate versions
-of the same mathematical definition without an explicit correspondence.
+The [formal release criteria](release_criteria.md) define the minimum
+100-original-article-equivalent coverage, optimized native abstractions and
+verification requirements. Grow from the pilot in dependency order as actual
+capabilities permit. Avoid duplicate versions of the same mathematical
+definition without an explicit correspondence.
 
 ## Open questions
 
