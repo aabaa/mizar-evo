@@ -3,6 +3,10 @@
 > Canonical English; [Japanese companion](../ja/mvm_memory_model.md).
 > Internal architecture for [spec §20.9.5](../../../spec/en/20.algorithm_and_verification.md#2095-memory-and-value-model), [R4](mvm_executor.md) and [R5](mvm_extended_execution.md). Not an executable implementation contract; existing ALG-MVM-EVALUATION owns execution. Preserve the R2–R8 acceptance boundaries.
 
+The [Host interface design](mvm_host_interface.md) applies the same value and
+lifetime rules at external call boundaries and isolates all source-visible
+external effects (§20.9.6).
+
 ## 1. Invariants and initial implementation
 
 Semantically pass by value; physically borrow or move whenever safe. Avoid tracing GC, mandatory deep copies, and source ownership annotations. Use finite acyclic owning-reference graphs, with scalar inline values and heap-backed shared immutable values. Local variable slots may be reassigned; a shared object's mathematical value may not change. A mathematical cyclic graph is represented as data, not an owning-reference cycle. Reflected syntax retains its exact resolved identities, context and structural equality. Do not infer equality from equal addresses or hashes alone.
