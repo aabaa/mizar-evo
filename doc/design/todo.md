@@ -107,6 +107,13 @@ verification-focused pipeline subject to the gates above, and (3) the
 complete processor. Neither M1 nor Step 5 alpha completion grants broad
 source-proof acceptance or a complete-processor claim.
 
+**Formal 1.0 release.** The [release criteria](release_criteria.md) define a
+separate, stronger claim: complete and optimized processor, native library
+coverage of at least 100 original MML articles, and completed independent
+formalization and validation of the release corpus. These are release gates,
+not new dependencies for independent processor work. The existing completion
+claims and Sequential Execution Plan remain unchanged.
+
 If a future task discovers that a gate cannot be closed by the existing crate
 TODOs, update this roadmap in the same change that records the new gap.
 
