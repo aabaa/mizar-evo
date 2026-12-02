@@ -5,6 +5,12 @@
 > Design proposal only. The executor and its proof/runtime interfaces
 > are **not implemented** by this document.
 
+The [memory and value model](mvm_memory_model.md) applies to the private
+R4 frame and value boundary under spec §20.9.5. Establish borrowed
+immutable inputs, owned returns and safe cleanup for the actual minimal
+profile; do not require a deep copy at call boundaries, a full collection
+runtime, GMP linkage or advanced lifetime analysis for the pilot.
+
 ## Contract and initial scope
 
 [Spec §20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability)
