@@ -1,2 +1,4 @@
 # Task ALG-TUPLE-ASSIGNMENT: 不変引数とタプル分解代入
-英語正本: [ALG-TUPLE-ASSIGNMENT](../en/ALG-TUPLE-ASSIGNMENT.md)。仕様、実装境界、受入条件、検証は英語契約を参照。
+canonical English: [英語契約](../en/ALG-TUPLE-ASSIGNMENT.md)。
+所有者: [mizar-vc plan](../../mizar-vc/ja/00.crate_plan.md)。
+詳細は英語契約を参照する。
