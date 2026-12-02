@@ -856,7 +856,8 @@ var_binding        ::= identifier [ ":=" algorithm_rhs ] ;
 const_binding      ::= identifier ":=" algorithm_rhs ;
 algorithm_rhs      ::= term_expression | formula ;
 
-assignment         ::= lvalue ":=" algorithm_rhs ";" ;
+assignment         ::= lvalue ":=" algorithm_rhs ";"
+                   | "(" identifier "," identifier { "," identifier } ")" ":=" term_expression ";" ;
 ghost_assignment   ::= "ghost" lvalue ":=" algorithm_rhs ";" ;
 lvalue             ::= identifier { "." identifier } ;
 
