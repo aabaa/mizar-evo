@@ -252,6 +252,20 @@ meaning-preserving import deletion. Reuse PERF-C04/D01 for scoped views and
 invalidation, PERF-B03/B06 for indexing/sharing, and PERF-E04 for larger
 scaling experiments. No universal numeric ceiling, new package family or
 performance release gate is implied. Graph counts are not measured memory.
+## MVM memory and call-cost evaluation
+
+Once genuine R4/R5 runtime slices exist, extend the existing PERF-A06/BENCH-06
+and PERF-E04 measurement work with the [MVM memory and value design](./mizar-vc/en/mvm_memory_model.md).
+Compare geometric payload sizes for already materialized borrowed arguments,
+identity returns and owned return chains; measure allocation/free counts,
+payload bytes copied, retain/release counts, live/peak bytes and execution
+time separately from serialization, conversion and proof replay. Add
+supported unique/shared collection-update, bounded-live loop, recursion,
+small/large exact arithmetic and reflected DAG workloads as they become
+available. Record native arithmetic allocation coverage. Use actual
+measurements to prioritize liveness/RC elimination, region/escape analysis
+and layout tuning; no new work-package family, numeric gate or MVM
+implementation prerequisite is implied.
 
 ## Open questions
 
