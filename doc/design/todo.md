@@ -1409,6 +1409,10 @@ early because its result qualifies what the active corpus demonstrates.
 3. [x] Checker 281 — [exact-profile retirement](./task_contracts/en/QUALITY-EXACT-PROFILE-RETIREMENT.md);
    completed through Task 284 exit criterion 3.
 
+### Tuple destructuring assignment (specification amendment) [ ]
+
+- [ ] [ALG-TUPLE-ASSIGNMENT](./task_contracts/en/ALG-TUPLE-ASSIGNMENT.md) — implement the Chapter 20/Appendix A tuple-target assignment using the existing certified ordered-pair packing and simultaneous pre-state semantics. Parser/Syntax, Resolve/Checker, Core/VC, Test and MVM owners stage the real producers/consumers under existing dependencies; retain immutable parameters, no mutable argument or general tuple type. Integrate return-slot/last-use reuse and tuple allocation elision into existing MVM/PERF tasks, not a separate optimization dispatch. Formal reference correspondence follows the adopted syntax/semantics. No new global readiness gate.
+
 ### Registration specification consistency [ ]
 
 - [ ] [SPEC-REGISTRATION-CONSISTENCY](./task_contracts/en/SPEC-REGISTRATION-CONSISTENCY.md) — documentation-only reconciliation of Chapters 6/17 and Appendix A.17, English/Japanese grammar and examples; existing language semantics and dispatch gates unchanged.
