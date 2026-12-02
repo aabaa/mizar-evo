@@ -1298,6 +1298,21 @@ test-oracle rules.
 | **MVM-R7 [~ design]** — certified computation and replay | [Proof-owned design contract](./task_contracts/en/MVM-R7-CERTIFIED-IMPORT-DESIGN.md) and [EN/JA owner design](./mizar-proof/en/mvm_computation_import.md) drafted. R7-A E5/independent premises; B T1–T8 complete candidate translation; C whole residual inspection; D computed/replayed kernel trust and strict policy; E exact Artifact/Cache provenance. [AST-COMPUTE](./task_contracts/en/AST-COMPUTE.md) retains Proof implementation ownership; [AST-ARTIFACT](./task_contracts/en/AST-ARTIFACT.md) retains later publication. | **Docs-only; design review closed.** Real R4/R5 normal return, R6 accepted closure, AST-TYPE/LOWER/CONTRACT/formation, [BUILD-COMPUTATION-POLICY](./task_contracts/en/BUILD-COMPUTATION-POLICY.md) and genuine replay proof basis are prerequisites. No raw return/partial ensures/unchecked residual, weaker cache hit or strict-policy computed taint may become accepted proof. |
 | **MVM-R8 [~ design]** — stage-specific end-to-end corpus | [Test-owned design contract](./task_contracts/en/MVM-R8-CORPUS-DESIGN.md) and [EN/JA test matrix](./mizar-test/en/mvm_corpus_matrix.md) drafted. R8-A source/type, B Core/CFG/VC, C accepted body, D Artifact loader, E MVM execution/failure, F closure admission, G conversion/replay/cache, H true source-to-artifact integration. [AST-CORPUS](./task_contracts/en/AST-CORPUS.md) retains test ownership. | **Docs-only; design review closed.** Existing 7 stage IDs and `expected_phase` list have no MVM-specific runtime phase; its admission requires separate harness review. Future parser-only test-first work requires a frozen owner and real oracle. Every positive R8 case waits for its entire actual producer chain; R8-C/D require R2/R3, and R8-E–H require their applicable R2–R7 producers; no rebaseline, fake positive fixture or coverage credit. |
 
+**MVM memory/value model (owner specification amendment).** Apply
+[spec §20.9.5](../spec/en/20.algorithm_and_verification.md#2095-memory-and-value-model)
+and the [VC-owned internal design](./mizar-vc/en/mvm_memory_model.md)
+to the existing R4/R5 implementation contracts. R4 establishes the private
+value/handle/frame, borrowed-input/owned-return and cleanup boundary for
+its genuine minimal profile. R5 integrates value-preserving updates,
+collection/iteration lifetimes, recursive calls and exact arithmetic
+with the applicable real producers; GMP is preferred for large integers,
+not required by the R4 pilot. Measure allocation, payload copies,
+retain/release counts, peak/live memory and execution time before advanced
+static ownership/escape optimizations. Reuse existing performance tasks;
+no independent dispatch queue, new crate, compulsory float support, extra
+proof authority or blanket readiness gate is introduced. Exact layouts,
+bindings and applicable tests are frozen at the existing owner dispatch.
+
 MVM implementation sequencing follows the
 [R1 dependency inventory](./mizar-vc/en/mvm_readiness.md#dependency-dag-and-ordered-owner-freezes):
 definition-side export precedes execution; source-owned local R6-A/B
