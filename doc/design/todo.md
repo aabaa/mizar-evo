@@ -1313,6 +1313,8 @@ no independent dispatch queue, new crate, compulsory float support, extra
 proof authority or blanket readiness gate is introduced. Exact layouts,
 bindings and applicable tests are frozen at the existing owner dispatch.
 
+- [ ] [MVM-BACKEND-SPIKE — Direct native backend comparison](./task_contracts/en/MVM-BACKEND-SPIKE.md) (VC, with Core/Artifact): independent bounded experiment comparing minimal interpretation, direct LLVM ORC JIT/AOT and Cranelift on a common execution fragment/runtime; optional C control. Direct LLVM is the preferred candidate if implementation effort, latency, performance and trust/resource boundaries support it. May run at an available owner-approved boundary without waiting for complete R2–R8; preserve existing MVM and PERF sequencing. Results inform a separate owner decision; no production backend integration or new MVM readiness gate.
+
 MVM implementation sequencing follows the
 [R1 dependency inventory](./mizar-vc/en/mvm_readiness.md#dependency-dag-and-ordered-owner-freezes):
 definition-side export precedes execution; source-owned local R6-A/B
