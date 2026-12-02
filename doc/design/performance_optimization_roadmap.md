@@ -159,6 +159,21 @@ All 80 original audit rows are retained as 79 unique findings; the two PERF-06 r
 | BENCH-06 | Memory/structural sharing benchmarks | P1 | PERF-A06, PERF-B06, PERF-E04 |
 | DEV-01 | Quantify AI development efficiency | P2 | PERF-E04 |
 
+## MVM memory and call-cost evaluation
+
+Once genuine R4/R5 runtime slices exist, extend the existing PERF-A06/BENCH-06
+and PERF-E04 measurement work with the [MVM memory and value design](./mizar-vc/en/mvm_memory_model.md).
+Compare geometric payload sizes for already materialized borrowed arguments,
+identity returns and owned return chains; measure allocation/free counts,
+payload bytes copied, retain/release counts, live/peak bytes and execution
+time separately from serialization, conversion and proof replay. Add
+supported unique/shared collection-update, bounded-live loop, recursion,
+small/large exact arithmetic and reflected DAG workloads as they become
+available. Record native arithmetic allocation coverage. Use actual
+measurements to prioritize liveness/RC elimination, region/escape analysis
+and layout tuning; no new work-package family, numeric gate or MVM
+implementation prerequisite is implied.
+
 ## Open questions
 
 Actual local compilation/link/test durations, in-flight work, representative workloads and priorities after measurement. Untrusted persistent IR and proof reuse authority require separate review from in-process immutable sharing. Numeric memory budgets and backend scaling targets remain unset.
