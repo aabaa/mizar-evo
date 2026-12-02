@@ -238,6 +238,21 @@ All 80 original audit rows are retained as 79 unique findings; the two PERF-06 r
 | BENCH-06 | Memory/structural sharing benchmarks | P1 | PERF-A06, PERF-B06, PERF-E04 |
 | DEV-01 | Quantify AI development efficiency | P2 | PERF-E04 |
 
+## Library dependency scaling
+
+The dependency tools in spec §§23.11–23.12 provide graph and semantic-footprint
+reports, not performance guarantees. Reuse PERF-A06/BENCH-06 for geometric
+library-scaling measurements: vary total library size with the active module
+and its import/visible dependencies fixed, then vary actual dependency size
+separately. Record peak RSS, imported interface bytes, active registration
+footprint, load/resolve/check/ATP time, cold/warm/edit costs and parallel
+worker memory; distinguish a shared index's memory from per-module or worker
+copies. Compare equivalent verified workloads, including before/after
+meaning-preserving import deletion. Reuse PERF-C04/D01 for scoped views and
+invalidation, PERF-B03/B06 for indexing/sharing, and PERF-E04 for larger
+scaling experiments. No universal numeric ceiling, new package family or
+performance release gate is implied. Graph counts are not measured memory.
+
 ## Open questions
 
 Actual local compilation/link/test durations, in-flight work, representative workloads and priorities after measurement. Untrusted persistent IR and proof reuse authority require separate review from in-process immutable sharing. Numeric memory budgets and backend scaling targets remain unset. B07 must resolve candidate file encoding, sharing scope, retrieval relation/API, static index layout, partial integrity verification and migration strategy; A07 determines which alternatives merit implementation.
