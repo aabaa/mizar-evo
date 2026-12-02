@@ -1298,9 +1298,11 @@ test-oracle rules.
 | **MVM-R7 [~ design]** — certified computation and replay | [Proof-owned design contract](./task_contracts/en/MVM-R7-CERTIFIED-IMPORT-DESIGN.md) and [EN/JA owner design](./mizar-proof/en/mvm_computation_import.md) drafted. R7-A E5/independent premises; B T1–T8 complete candidate translation; C whole residual inspection; D computed/replayed kernel trust and strict policy; E exact Artifact/Cache provenance. [AST-COMPUTE](./task_contracts/en/AST-COMPUTE.md) retains Proof implementation ownership; [AST-ARTIFACT](./task_contracts/en/AST-ARTIFACT.md) retains later publication. | **Docs-only; design review closed.** Real R4/R5 normal return, R6 accepted closure, AST-TYPE/LOWER/CONTRACT/formation, [BUILD-COMPUTATION-POLICY](./task_contracts/en/BUILD-COMPUTATION-POLICY.md) and genuine replay proof basis are prerequisites. No raw return/partial ensures/unchecked residual, weaker cache hit or strict-policy computed taint may become accepted proof. |
 | **MVM-R8 [~ design]** — stage-specific end-to-end corpus | [Test-owned design contract](./task_contracts/en/MVM-R8-CORPUS-DESIGN.md) and [EN/JA test matrix](./mizar-test/en/mvm_corpus_matrix.md) drafted. R8-A source/type, B Core/CFG/VC, C accepted body, D Artifact loader, E MVM execution/failure, F closure admission, G conversion/replay/cache, H true source-to-artifact integration. [AST-CORPUS](./task_contracts/en/AST-CORPUS.md) retains test ownership. | **Docs-only; design review closed.** Existing 7 stage IDs and `expected_phase` list have no MVM-specific runtime phase; its admission requires separate harness review. Future parser-only test-first work requires a frozen owner and real oracle. Every positive R8 case waits for its entire actual producer chain; R8-C/D require R2/R3, and R8-E–H require their applicable R2–R7 producers; no rebaseline, fake positive fixture or coverage credit. |
 
-**MVM memory/value model (owner specification amendment).** Apply
-[spec §20.9.5](../spec/en/20.algorithm_and_verification.md#2095-memory-and-value-model)
-and the [VC-owned internal design](./mizar-vc/en/mvm_memory_model.md)
+**MVM memory/value model and Host boundary (owner specification amendment).** Apply
+[spec §20.9.5](../spec/en/20.algorithm_and_verification.md#2095-memory-and-value-model),
+[§20.9.6](../spec/en/20.algorithm_and_verification.md#2096-external-effects-and-host-boundary),
+and the VC-owned [memory model](./mizar-vc/en/mvm_memory_model.md) and
+[Host interface](./mizar-vc/en/mvm_host_interface.md)
 to the existing R4/R5 implementation contracts. R4 establishes the private
 value/handle/frame, borrowed-input/owned-return and cleanup boundary for
 its genuine minimal profile. R5 integrates value-preserving updates,
@@ -1312,6 +1314,8 @@ static ownership/escape optimizations. Reuse existing performance tasks;
 no independent dispatch queue, new crate, compulsory float support, extra
 proof authority or blanket readiness gate is introduced. Exact layouts,
 bindings and applicable tests are frozen at the existing owner dispatch.
+
+- [ ] **Host boundary — tracked under [ALG-MVM-EVALUATION](./task_contracts/en/ALG-MVM-EVALUATION.md), not a separate R4/R5 dispatch.** With each memory/value implementation slice, enforce local-only effects, explicit immutable inputs and owned returns, refusal of unsupported/ambient host operations and no proof credit for failed/incomplete execution. R5 calls/templates/imports extend the same boundary transitively as genuine producers arrive; native backend work also preserves it. Include applicable checks in the existing owner contract and close this item only when the supported execution routes enforce the boundary. External application invocation, exact versioned codec and host ABI/lifetime integration are a distinct deferred deliverable, to be contracted with the actual consumer (e.g. mizar-evo-formal #18); retain this outstanding obligation until a genuine consumer route exists, without making it an R4/R5 readiness gate or moving semantic work into the Host Wrapper.
 
 - [ ] [MVM-BACKEND-SPIKE — Direct native backend comparison](./task_contracts/en/MVM-BACKEND-SPIKE.md) (VC, with Core/Artifact): independent bounded experiment comparing minimal interpretation, direct LLVM ORC JIT/AOT and Cranelift on a common execution fragment/runtime; optional C control. Direct LLVM is the preferred candidate if implementation effort, latency, performance and trust/resource boundaries support it. May run at an available owner-approved boundary without waiting for complete R2–R8; preserve existing MVM and PERF sequencing. Results inform a separate owner decision; no production backend integration or new MVM readiness gate.
 
