@@ -33,6 +33,21 @@ Release owners on last use when known, otherwise on scope/frame exit, assignment
 
 ## 3. Updates and representation
 
+For `S := insert(S, x);`, the source still passes immutable values. Prioritize
+return-slot construction and ownership transfer; reuse the old destination's
+storage only after the complete inputs and their liveness/alias conditions
+permit it. A consumed handle is an internal implementation choice, never a
+source mutation. A same-variable RHS, last use, or destination slot alone is
+not proof of exclusive ownership. Use sharing/path-copy or fresh allocation
+when necessary. In a tuple destructuring assignment (§20.1.4), evaluate the
+single RHS once, capture all components before any target update, and preserve
+the verified ordered-pair correspondence even if intermediate pair allocation
+is eliminated (registers, result slots, or scalar replacement). Failed or
+incomplete execution publishes no post-state/evidence. Measure self-update
+chains, multi-component returns, shared/nested aliases and actual bytes copied
+under the existing R5 and PERF measurement work, not a separate optimization
+queue or a requirement to change the ABI for R4.
+
 Evaluate RHS and lvalue base in the pre-state. Prove that an in-place operation preserves all live observations, not just that the top-level handle has one owner. Account for borrowed views, snapshots, iteration state, self-containing RHS (e.g. replacing S by a singleton containing the old S), nested shared components and exact resolved lvalue paths. If a pre-state component must survive, preserve it before overwriting. An update must not introduce an owning cycle. Use unique-owner mutation and path-copy/copy-on-write when sharing requires it, with immutable children; if no efficient safe operation is available, construct a fresh result. Never mutate a verified input/artifact, AST identity, hash key or an existing cache entry. No implicit conversion of value equality into pointer equality. Preserve set extensionality, sequence order and duplicates, and the existing nondeterministic set/Pick admission rules. Reuse structural sharing only when equality and correspondence remain exact.
 
 Prefer compact native representations (tuples/records, finite sets, sequences, finite maps) only after their source type/operation semantics and logical conversion are established. Do not materialize ordinal integers as recursively nested sets, or construct an entire set-theoretic encoding at every arithmetic operation/call. Conversely do not treat a hash table, vector or machine word as an axiom for the corresponding mathematical object. When the source observes a set-theoretic representation, implement the exact corresponding operation or reject unsupported execution. Avoid eager tree expansion of a shared DAG during equality, hashing, conversion and output; exact external structural-value requirements still apply. Preserve existing artifact format and trust status; do not silently replace it with a runtime handle.
