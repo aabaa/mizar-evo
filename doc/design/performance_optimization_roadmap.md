@@ -262,7 +262,10 @@ payload bytes copied, retain/release counts, live/peak bytes and execution
 time separately from serialization, conversion and proof replay. Add
 supported unique/shared collection-update, bounded-live loop, recursion,
 small/large exact arithmetic and reflected DAG workloads as they become
-available. Record native arithmetic allocation coverage. Use actual
+available. Add matched self-update chains (`S := insert(S, x);`) and
+packed-result destructuring to measure return-slot construction, last-use
+ownership transfer, allocation elision and safe reuse versus shared fallback.
+Preserve the pre-state and all live observations. Record native arithmetic allocation coverage. Use actual
 measurements to prioritize liveness/RC elimination, region/escape analysis
 and layout tuning; no new work-package family, numeric gate or MVM
 implementation prerequisite is implied.
