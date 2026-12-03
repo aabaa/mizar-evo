@@ -67,6 +67,24 @@ Release owners on last use when known, otherwise on scope/frame exit, assignment
 
 Evaluate RHS and lvalue base in the pre-state. Prove that an in-place operation preserves all live observations, not just that the top-level handle has one owner. Account for borrowed views, snapshots, iteration state, self-containing RHS (e.g. replacing S by a singleton containing the old S), nested shared components and exact resolved lvalue paths. If a pre-state component must survive, preserve it before overwriting. An update must not introduce an owning cycle. Use unique-owner mutation and path-copy/copy-on-write when sharing requires it, with immutable children; if no efficient safe operation is available, construct a fresh result. Never mutate a verified input/artifact, AST identity, hash key or an existing cache entry. No implicit conversion of value equality into pointer equality. Preserve set extensionality, sequence order and duplicates, and the existing nondeterministic set/Pick admission rules. Reuse structural sharing only when equality and correspondence remain exact.
 
+A sufficient conservative update discipline avoids global cycle checks.
+Construct unpublished fresh nodes only from finalized values. Before
+reusing an existing root, retain or protect all RHS values and any
+observations needed by the result. Obtain exclusive access along the
+entire root-to-write path, top down: if an ancestor is shared, first
+shallow-copy it and account for its immediate owning edges before
+checking the next child. Exclusivity must include outstanding borrows
+and pending ownership edges; a count of one at a descendant alone is
+insufficient. Do not detach and reattach an edited child through an
+ancestor it may now own. In the simple safe fast path, a retained RHS
+cannot reach a writable node via a second owning path; otherwise fall
+back to fresh construction from finalized old values. Maintain this
+invariant for all stores, including foreign numeric operations and
+construction failure; validate the invariant against an abstract DAG
+model and genuine tests. No per-node depth relabeling or full-heap
+reachability scan is required for this conservative path. Do not rely
+on users to prevent a hidden physical ownership cycle.
+
 Prefer compact native representations (tuples/records, finite sets, sequences, finite maps) only after their source type/operation semantics and logical conversion are established. Do not materialize ordinal integers as recursively nested sets, or construct an entire set-theoretic encoding at every arithmetic operation/call. Conversely do not treat a hash table, vector or machine word as an axiom for the corresponding mathematical object. When the source observes a set-theoretic representation, implement the exact corresponding operation or reject unsupported execution. Avoid eager tree expansion of a shared DAG during equality, hashing, conversion and output; exact external structural-value requirements still apply. Preserve existing artifact format and trust status; do not silently replace it with a runtime handle.
 
 ## 4. Numeric backend
