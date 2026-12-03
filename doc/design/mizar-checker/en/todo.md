@@ -6,6 +6,8 @@
 
 - [ ] [DEF-INTRODUCTION-ORDER](../../task_contracts/en/DEF-INTRODUCTION-ORDER.md) — Declaration-site inhabitation and introduction ordering audit; reuse Checker 40/43/47 and existing Step 5C owners before corresponding generalization.
 
+- [ ] [STRUCT-RECURSIVE-FORMATION](../../task_contracts/en/STRUCT-RECURSIVE-FORMATION.md) — Justified recursive structure admission and non-circular inhabitation under existing definition-introduction rules; no global finite-depth or termination analysis.
+
 P14: [typed ground invocation](../../task_contracts/en/CHECKER-P14-GROUND-INVOCATION.md).
 
 P19 source correspondence: [RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE](../../task_contracts/en/RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE.md).
