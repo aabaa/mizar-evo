@@ -1,5 +1,7 @@
 # mizar-vc TODO
 
+**Owner hold (2026-12-04):** see [Rust-first owner gate](../../todo.md#owner-gate--rust-first-algorithm-transition-2026-12-04). Do not dispatch interpreter-specific R2–R8/ALG-MVM-EVALUATION/EXEC-01–03 or consumer work under old execution contracts; preserve backend-neutral Core/VC and evidence work. Existing entries are retained for reconciliation, not dispatch authority.
+
 - [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) / [EXEC-02](../../task_contracts/en/EXEC-02.md) / [EXEC-03](../../task_contracts/en/EXEC-03.md) — Consumer: coordinate existing R4/R5 execution, logical budgets and R6/R7 proof boundary; no native or optimization prerequisite for the pilot.
 
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Consumer of the Tracer capability inventory; coordinate VC49 and MVM-R4–R7 with existing verification/admission gates unchanged.
