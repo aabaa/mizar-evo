@@ -107,8 +107,8 @@ constructor names.
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
 case cases claim cluster coherence commutativity compatibility computation
-conditional connectedness const consider consistency continue contradiction
-decreasing deffunc definition defpred do does downto
+connectedness const consider consistency continue contradiction
+decreasing deffunc definition defpred do does downto draft
 else end ensures equals ex expr existence export extends
 fail field for from func
 ghost given
@@ -124,7 +124,7 @@ projectivity proof property public
 qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
-set sethood snapshot st step struct such suppose symmetry synonym
+set sethood snapshot sorry st step struct such suppose symmetry synonym
 take terminating that the then theorem thesis thus to transitivity type
 uniqueness
 var
