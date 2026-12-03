@@ -15,6 +15,38 @@ One invocation owns its execution state and frames. Begin with a simple safe Rus
 
 Allocation selection is automatic: small fixed-layout values and frame slots inline/stack (registers in compiled execution); dynamically sized or escaping values use owning heap storage. Only place data in a frame/region if its size and non-escape are established and bounded; otherwise use heap. Use arenas only for proven short-lived scratch data, reset at a safe lifetime boundary, never for all allocations across an unbounded loop. Returned, captured or stored values cannot retain references into reclaimed frames/regions. Promote/copy only the needed escaping payload when no owning transfer is possible. Do not require a whole-program escape analysis or a JIT for R4.
 
+### Initial representation and reference-count boundary
+
+Use a small tagged inline scalar or an owning handle as the ordinary value
+slot. Machine-sized exact integers and booleans may be inline; large exact
+numbers, structures, pairs, collections, byte/text values and reflected ASTs
+use owning handles when their respective semantics are supported. Structure
+records contain inline scalars or immediate owning handles to components,
+not an embedded recursively copied payload. The initial conservative
+composite representation is boxed; specialize small fixed-layout records,
+scalar arrays and pairs later when measured useful. The decision is not a
+source type distinction; no extra native type, floating-point profile or
+new executable operation is authorized by this table.
+
+Count direct owning edges per independently allocated node (root handles
+and immediate stored edges), not the number of paths from roots. Copying
+an owning handle retains only that node. Shallow-copying a record retains
+only the directly referenced nodes. Extracting a component obtains an owner
+if it escapes, or uses a lifetime-protected read-only borrow. An inline
+component is copied as a value or borrowed with its enclosing storage
+protected. Never recursively retain/release the descendants of a live
+shared node; on a transition to zero owners, release its immediate edges
+and reclaim the resulting zero-owner worklist. Distinguish that reclamation
+cost from call/assignment overhead.
+
+Logical graph/arena IDs are ordinary mathematical keys, not weak pointers
+into runtime storage. A graph may have cycles; an arena may contain
+unneeded but logically live entries until the program removes them.
+Physical weak links are confined to non-semantic internal mechanisms such
+as bounded caches. Do not expose allocation liveness, object identity,
+explicit free, user destructors, or a source Handle/arena syntax. No
+tracing GC or cycle collector is planned for the initial ownership DAG.
+
 ## 2. Private call and ownership convention
 
 | Value path | Initial convention |
