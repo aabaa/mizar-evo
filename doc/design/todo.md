@@ -1310,6 +1310,17 @@ static ownership/escape optimizations. Reuse existing performance tasks;
 no independent dispatch queue, new crate, compulsory float support, extra
 proof authority or blanket readiness gate is introduced. Exact layouts,
 bindings and applicable tests are frozen at the existing owner dispatch.
+The initial representation is inline scalars and RC-managed composite
+nodes with direct owning edges, shallow sharing, safe top-down path
+copy/reuse and iterative zero-owner reclamation. Preserve field value
+semantics and the physical DAG invariant even for nested sharing and
+self-containing RHS; logical graph/arena keys are library values, not
+source references. No tracing GC, user destructor or hidden liveness
+observation is planned. Measure native collection representation and
+shared-update costs under the same R5/PERF tasks. Recursive structure
+formation/inhabitation and native representation correspondence remain
+separate design questions; unsupported logical formation or execution
+must not mint evidence.
 
 - [ ] **Host boundary — tracked under [ALG-MVM-EVALUATION](./task_contracts/en/ALG-MVM-EVALUATION.md), not a separate R4/R5 dispatch.** With each memory/value implementation slice, enforce local-only effects, explicit immutable inputs and owned returns, refusal of unsupported/ambient host operations and no proof credit for failed/incomplete execution. R5 calls/templates/imports extend the same boundary transitively as genuine producers arrive; native backend work also preserves it. Include applicable checks in the existing owner contract and close this item only when the supported execution routes enforce the boundary.
 - [ ] **Host consumer integration — deferred, trigger: an actual external Algorithm consumer.** Freeze the applicable versioned value interface, exact codec for process transport or ABI/ownership for in-process calls, and complete matching outcome handling with the consumer (e.g. [mizar-evo-formal #18](https://github.com/aabaa/mizar-evo-formal/issues/18)). Reuse the Host interface design; no semantic work in the formal project's Host Wrapper. This is a separately tracked outstanding obligation, not an R4/R5 readiness gate or authorization to implement a general embedding framework.
