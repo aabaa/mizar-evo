@@ -658,7 +658,9 @@ standalone_statement ::= generalization
                        | diffuse_statement
                        | diffuse_conclusion
                        | exemplification
+                       | sorry_statement
                        | standalone_diagnostic_annotation ;
+sorry_statement ::= "sorry" ";" ;
 
 generalization               ::= "let" qualified_vars [ "such" conditions ] [ "by" references ] ";" ;
 constant_definition          ::= "set" equating_list ";" ;
@@ -741,7 +743,7 @@ Normative reference: [Chapter 16 (Theorems and Proofs)](./16.theorems_and_proofs
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" | "conditional" ;
+theorem_status   ::= "draft" | "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 
 correctness_conditions ::= { correctness_condition } ;
