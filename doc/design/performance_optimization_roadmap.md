@@ -262,7 +262,13 @@ payload bytes copied, retain/release counts, live/peak bytes and execution
 time separately from serialization, conversion and proof replay. Add
 supported unique/shared collection-update, bounded-live loop, recursion,
 small/large exact arithmetic and reflected DAG workloads as they become
-available. Record native arithmetic allocation coverage. Use actual
+available. Cover scalar/boxed representation, direct-edge RC and shallow
+copy, nested path-copy versus unique updates, last-use self-updates,
+retained descendants and self-containing RHS. Evaluate dense sequences
+with contiguous storage, finite maps/sets with exact-key operations,
+and shared updates using chunked/persistent representations only where
+measurements justify them. Include reclamation costs and live/peak
+memory separately from transfer. Record native arithmetic allocation coverage. Use actual
 measurements to prioritize liveness/RC elimination, region/escape analysis
 and layout tuning; no new work-package family, numeric gate or MVM
 implementation prerequisite is implied.
