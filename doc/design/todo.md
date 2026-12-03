@@ -1317,9 +1317,13 @@ semantics and the physical DAG invariant even for nested sharing and
 self-containing RHS; logical graph/arena keys are library values, not
 source references. No tracing GC, user destructor or hidden liveness
 observation is planned. Measure native collection representation and
-shared-update costs under the same R5/PERF tasks. Recursive structure
-formation/inhabitation and native representation correspondence remain
-separate design questions; unsupported logical formation or execution
+shared-update costs under the same R5/PERF tasks. Shallow copy and
+structural sharing are representation-only; every source operation
+preserves independent mathematical values. Recursive type dependencies
+are permitted when mathematically justified; finite/well-founded
+refinements and constructing-algorithm termination are user obligations,
+not a new compiler analysis. Native representation correspondence remains
+a separate design question; unsupported logical formation or execution
 must not mint evidence.
 
 - [ ] **Host boundary — tracked under [ALG-MVM-EVALUATION](./task_contracts/en/ALG-MVM-EVALUATION.md), not a separate R4/R5 dispatch.** With each memory/value implementation slice, enforce local-only effects, explicit immutable inputs and owned returns, refusal of unsupported/ambient host operations and no proof credit for failed/incomplete execution. R5 calls/templates/imports extend the same boundary transitively as genuine producers arrive; native backend work also preserves it. Include applicable checks in the existing owner contract and close this item only when the supported execution routes enforce the boundary.
@@ -1419,6 +1423,10 @@ early because its result qualifies what the active corpus demonstrates.
 2. [x] mizar-test 24 — [literal source-offset ratchet](./task_contracts/en/QUALITY-LITERAL-OFFSET-RATCHET.md).
 3. [x] Checker 281 — [exact-profile retirement](./task_contracts/en/QUALITY-EXACT-PROFILE-RETIREMENT.md);
    completed through Task 284 exit criterion 3.
+
+### Recursive Structure admission [ ]
+
+- [ ] [STRUCT-RECURSIVE-FORMATION](./task_contracts/en/STRUCT-RECURSIVE-FORMATION.md) — Checker-owned sound admission of recursive field-type dependencies under §§5.6 and 17.3.4; reuse DEF-INTRODUCTION-ORDER and existing structure/inhabitation owners. No mandatory type-wide finite-depth or termination analysis. Freeze actual name/type/witness routes at dispatch; unsupported recursion remains unaccepted. Existing MVM/PERF tasks own finite execution representations and value-preserving optimization. No global dispatch gate.
 
 ### Registration specification consistency [ ]
 
