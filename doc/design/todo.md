@@ -1317,6 +1317,21 @@ static ownership/escape optimizations. Reuse existing performance tasks;
 no independent dispatch queue, new crate, compulsory float support, extra
 proof authority or blanket readiness gate is introduced. Exact layouts,
 bindings and applicable tests are frozen at the existing owner dispatch.
+The initial representation is inline scalars and RC-managed composite
+nodes with direct owning edges, shallow sharing, safe top-down path
+copy/reuse and iterative zero-owner reclamation. Preserve field value
+semantics and the physical DAG invariant even for nested sharing and
+self-containing RHS; logical graph/arena keys are library values, not
+source references. No tracing GC, user destructor or hidden liveness
+observation is planned. Measure native collection representation and
+shared-update costs under the same R5/PERF tasks. Shallow copy and
+structural sharing are representation-only; every source operation
+preserves independent mathematical values. Recursive type dependencies
+are permitted when mathematically justified; finite/well-founded
+refinements and constructing-algorithm termination are user obligations,
+not a new compiler analysis. Native representation correspondence remains
+a separate design question; unsupported logical formation or execution
+must not mint evidence.
 
 - [ ] **Host boundary — tracked under [ALG-MVM-EVALUATION](./task_contracts/en/ALG-MVM-EVALUATION.md), not a separate R4/R5 dispatch.** With each memory/value implementation slice, enforce local-only effects, explicit immutable inputs and owned returns, refusal of unsupported/ambient host operations and no proof credit for failed/incomplete execution. R5 calls/templates/imports extend the same boundary transitively as genuine producers arrive; native backend work also preserves it. Include applicable checks in the existing owner contract and close this item only when the supported execution routes enforce the boundary.
 - [ ] **Host consumer integration — deferred, trigger: an actual external Algorithm consumer.** Freeze the applicable versioned value interface, exact codec for process transport or ABI/ownership for in-process calls, and complete matching outcome handling with the consumer (e.g. [mizar-evo-formal #18](https://github.com/aabaa/mizar-evo-formal/issues/18)). Reuse the Host interface design; no semantic work in the formal project's Host Wrapper. This is a separately tracked outstanding obligation, not an R4/R5 readiness gate or authorization to implement a general embedding framework.
@@ -1419,6 +1434,10 @@ early because its result qualifies what the active corpus demonstrates.
 ### Tuple destructuring assignment (specification amendment) [ ]
 
 - [ ] [ALG-TUPLE-ASSIGNMENT](./task_contracts/en/ALG-TUPLE-ASSIGNMENT.md) — implement the Chapter 20/Appendix A tuple-target assignment using the existing certified ordered-pair packing and simultaneous pre-state semantics. Parser/Syntax, Resolve/Checker, Core/VC, Test and MVM owners stage the real producers/consumers under existing dependencies; retain immutable parameters, no mutable argument or general tuple type. Integrate return-slot/last-use reuse and tuple allocation elision into existing MVM/PERF tasks, not a separate optimization dispatch. Formal reference correspondence follows the adopted syntax/semantics. No new global readiness gate.
+
+### Recursive Structure admission [ ]
+
+- [ ] [STRUCT-RECURSIVE-FORMATION](./task_contracts/en/STRUCT-RECURSIVE-FORMATION.md) — Checker-owned sound admission of recursive field-type dependencies under §§5.6 and 17.3.4; reuse DEF-INTRODUCTION-ORDER and existing structure/inhabitation owners. No mandatory type-wide finite-depth or termination analysis. Freeze actual name/type/witness routes at dispatch; unsupported recursion remains unaccepted. Existing MVM/PERF tasks own finite execution representations and value-preserving optimization. No global dispatch gate.
 
 ### Registration specification consistency [ ]
 

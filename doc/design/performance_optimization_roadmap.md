@@ -265,7 +265,13 @@ small/large exact arithmetic and reflected DAG workloads as they become
 available. Add matched self-update chains (`S := insert(S, x);`) and
 packed-result destructuring to measure return-slot construction, last-use
 ownership transfer, allocation elision and safe reuse versus shared fallback.
-Preserve the pre-state and all live observations. Record native arithmetic allocation coverage. Use actual
+Preserve the pre-state and all live observations. Cover scalar/boxed representation, direct-edge RC and shallow
+copy, nested path-copy versus unique updates, last-use self-updates,
+retained descendants and self-containing RHS. Evaluate dense sequences
+with contiguous storage, finite maps/sets with exact-key operations,
+and shared updates using chunked/persistent representations only where
+measurements justify them. Include reclamation costs and live/peak
+memory separately from transfer. Record native arithmetic allocation coverage. Use actual
 measurements to prioritize liveness/RC elimination, region/escape analysis
 and layout tuning; no new work-package family, numeric gate or MVM
 implementation prerequisite is implied.

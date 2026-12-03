@@ -9,11 +9,43 @@ external effects (§20.9.6).
 
 ## 1. Invariants and initial implementation
 
-Semantically pass by value; physically borrow or move whenever safe. Avoid tracing GC, mandatory deep copies, and source ownership annotations. Use finite acyclic owning-reference graphs, with scalar inline values and heap-backed shared immutable values. Local variable slots may be reassigned; a shared object's mathematical value may not change. A mathematical cyclic graph is represented as data, not an owning-reference cycle. Reflected syntax retains its exact resolved identities, context and structural equality. Do not infer equality from equal addresses or hashes alone.
+Semantically pass by value; physically borrow or move whenever safe. Shallow copying and structural sharing are representation-only, never a source-level mutable alias. Every assignment, argument, field and return preserves the mathematical value (§20.9.5). Recursive field-type formation and inhabitation are separate checker obligations (§§5.6, 17.3.4); finite/well-founded refinements and algorithm termination remain user proof obligations as applicable. No special static finite-depth or termination analysis belongs to the runtime. Avoid tracing GC, mandatory deep copies, and source ownership annotations. Use finite acyclic owning-reference graphs, with scalar inline values and heap-backed shared immutable values. Local variable slots may be reassigned; a shared object's mathematical value may not change. A mathematical cyclic graph is represented as data, not an owning-reference cycle. Reflected syntax retains its exact resolved identities, context and structural equality. Do not infer equality from equal addresses or hashes alone.
 
 One invocation owns its execution state and frames. Begin with a simple safe Rust representation: inline scalars and owning/borrowed handles, non-atomic reference counting for invocation-local shared heap nodes (e.g. Rc where suitable). Thread-shared immutable inputs/artifacts require a separately safe shared lifetime or atomic owner; do not send Rc across workers. No global mutable mathematical state, global strong intern table or unbounded cache. Weak links/cache entries are not owning edges; bound or evict caches. Do not create a second logical term/AST representation just to implement handles: reuse validated immutable syntax and canonical logical conversion boundaries. No new crate or public API is implied.
 
 Allocation selection is automatic: small fixed-layout values and frame slots inline/stack (registers in compiled execution); dynamically sized or escaping values use owning heap storage. Only place data in a frame/region if its size and non-escape are established and bounded; otherwise use heap. Use arenas only for proven short-lived scratch data, reset at a safe lifetime boundary, never for all allocations across an unbounded loop. Returned, captured or stored values cannot retain references into reclaimed frames/regions. Promote/copy only the needed escaping payload when no owning transfer is possible. Do not require a whole-program escape analysis or a JIT for R4.
+
+### Initial representation and reference-count boundary
+
+Use a small tagged inline scalar or an owning handle as the ordinary value
+slot. Machine-sized exact integers and booleans may be inline; large exact
+numbers, structures, pairs, collections, byte/text values and reflected ASTs
+use owning handles when their respective semantics are supported. Structure
+records contain inline scalars or immediate owning handles to components,
+not an embedded recursively copied payload. The initial conservative
+composite representation is boxed; specialize small fixed-layout records,
+scalar arrays and pairs later when measured useful. The decision is not a
+source type distinction; no extra native type, floating-point profile or
+new executable operation is authorized by this table.
+
+Count direct owning edges per independently allocated node (root handles
+and immediate stored edges), not the number of paths from roots. Copying
+an owning handle retains only that node. Shallow-copying a record retains
+only the directly referenced nodes. Extracting a component obtains an owner
+if it escapes, or uses a lifetime-protected read-only borrow. An inline
+component is copied as a value or borrowed with its enclosing storage
+protected. Never recursively retain/release the descendants of a live
+shared node; on a transition to zero owners, release its immediate edges
+and reclaim the resulting zero-owner worklist. Distinguish that reclamation
+cost from call/assignment overhead.
+
+Logical graph/arena IDs are ordinary mathematical keys, not weak pointers
+into runtime storage. A graph may have cycles; an arena may contain
+unneeded but logically live entries until the program removes them.
+Physical weak links are confined to non-semantic internal mechanisms such
+as bounded caches. Do not expose allocation liveness, object identity,
+explicit free, user destructors, or a source Handle/arena syntax. No
+tracing GC or cycle collector is planned for the initial ownership DAG.
 
 ## 2. Private call and ownership convention
 
@@ -49,6 +81,24 @@ under the existing R5 and PERF measurement work, not a separate optimization
 queue or a requirement to change the ABI for R4.
 
 Evaluate RHS and lvalue base in the pre-state. Prove that an in-place operation preserves all live observations, not just that the top-level handle has one owner. Account for borrowed views, snapshots, iteration state, self-containing RHS (e.g. replacing S by a singleton containing the old S), nested shared components and exact resolved lvalue paths. If a pre-state component must survive, preserve it before overwriting. An update must not introduce an owning cycle. Use unique-owner mutation and path-copy/copy-on-write when sharing requires it, with immutable children; if no efficient safe operation is available, construct a fresh result. Never mutate a verified input/artifact, AST identity, hash key or an existing cache entry. No implicit conversion of value equality into pointer equality. Preserve set extensionality, sequence order and duplicates, and the existing nondeterministic set/Pick admission rules. Reuse structural sharing only when equality and correspondence remain exact.
+
+A sufficient conservative update discipline avoids global cycle checks.
+Construct unpublished fresh nodes only from finalized values. Before
+reusing an existing root, retain or protect all RHS values and any
+observations needed by the result. Obtain exclusive access along the
+entire root-to-write path, top down: if an ancestor is shared, first
+shallow-copy it and account for its immediate owning edges before
+checking the next child. Exclusivity must include outstanding borrows
+and pending ownership edges; a count of one at a descendant alone is
+insufficient. Do not detach and reattach an edited child through an
+ancestor it may now own. In the simple safe fast path, a retained RHS
+cannot reach a writable node via a second owning path; otherwise fall
+back to fresh construction from finalized old values. Maintain this
+invariant for all stores, including foreign numeric operations and
+construction failure; validate the invariant against an abstract DAG
+model and genuine tests. No per-node depth relabeling or full-heap
+reachability scan is required for this conservative path. Do not rely
+on users to prevent a hidden physical ownership cycle.
 
 Prefer compact native representations (tuples/records, finite sets, sequences, finite maps) only after their source type/operation semantics and logical conversion are established. Do not materialize ordinal integers as recursively nested sets, or construct an entire set-theoretic encoding at every arithmetic operation/call. Conversely do not treat a hash table, vector or machine word as an axiom for the corresponding mathematical object. When the source observes a set-theoretic representation, implement the exact corresponding operation or reject unsupported execution. Avoid eager tree expansion of a shared DAG during equality, hashing, conversion and output; exact external structural-value requirements still apply. Preserve existing artifact format and trust status; do not silently replace it with a runtime handle.
 
