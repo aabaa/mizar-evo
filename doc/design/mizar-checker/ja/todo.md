@@ -6,6 +6,8 @@
 
 - [ ] [DEF-INTRODUCTION-ORDER](../../task_contracts/ja/DEF-INTRODUCTION-ORDER.md) — 宣言時Inhabitation・定義導入順序監査。Checker40/43/47・既存Step 5C所有タスクを再利用し、該当機能の一般化前に確認。
 
+- [ ] [STRUCT-RECURSIVE-FORMATION](../../task_contracts/ja/STRUCT-RECURSIVE-FORMATION.md) — 既存の定義導入規則に基づく再帰的 Structure の受理と非循環な inhabitation。全型の有限深さ・停止性解析は要求しない。
+
 P14: [typed ground invocation](../../task_contracts/ja/CHECKER-P14-GROUND-INVOCATION.md).
 
 P19 source correspondence: [RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE](../../task_contracts/ja/RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE.md).
