@@ -10,6 +10,8 @@
 
 ## Module Implementation
 
+- [ ] [PROOF-DRAFT-DEPENDENCIES](../../task_contracts/en/PROOF-DRAFT-DEPENDENCIES.md) — Draft/open/assumed origins, scoped sorry obligations and automatic transitive dependency admission.
+
 - [STEP6-FP accepted-module semantic footprints](../../task_contracts/en/STEP6-FP.md).
 - [STEP7-REUSE](../../task_contracts/en/STEP7-REUSE.md).
 

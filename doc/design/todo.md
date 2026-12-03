@@ -1413,6 +1413,10 @@ early because its result qualifies what the active corpus demonstrates.
 
 - [ ] [SPEC-REGISTRATION-CONSISTENCY](./task_contracts/en/SPEC-REGISTRATION-CONSISTENCY.md) — documentation-only reconciliation of Chapters 6/17 and Appendix A.17, English/Japanese grammar and examples; existing language semantics and dispatch gates unchanged.
 
+### Theorem proof-hole and dependency policy (specification amendment) [ ]
+
+- [ ] [PROOF-DRAFT-DEPENDENCIES](./task_contracts/en/PROOF-DRAFT-DEPENDENCIES.md) — Proof-owned draft/open/assumed origins, scoped sorry and automatic transitive dependency admission; synchronize Parser/Checker/Core/VC/Kernel/Artifact/Build/Doc and Formal consumers. No conditional modifier, no implicit holes, no relaxation of definition-introduction or algorithm admission. Freeze concrete source/evidence/policy slices before dispatch; no change to active sequencing.
+
 ### Conditional definiens coverage (specification amendment) [ ]
 
 - [ ] [DEF-OTHERWISE-REQUIRED](./task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — require an explicit otherwise in conditional term/formula definientia; keep ordinary definitions and consistency obligations unchanged. Synchronize specification/Parser and existing guarded-definition consumer contracts without changing active dispatch gates.
