@@ -1,5 +1,7 @@
 # mizar-vc TODO
 
+**オーナー保留（2026-12-04）：** [Rust-first オーナーゲート](../../todo.md#owner-gate--rust-first-algorithm-transition-2026-12-04)を参照。旧インタプリタを前提とする R2–R8/ALG-MVM-EVALUATION/EXEC-01–03 とその利用側を旧実行契約のまま dispatch しない。バックエンド非依存の Core/VC・証拠作業は維持する。既存項目は整合用に保存し、dispatch の根拠としない。
+
 - [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) / [EXEC-02](../../task_contracts/ja/EXEC-02.md) / [EXEC-03](../../task_contracts/ja/EXEC-03.md) — 連携先：R4/R5実行、論理budget、R6/R7受理境界と調整。nativeや最適化をpilotの必須条件にしない。
 
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Tracer実行要件調査の連携先。VC49・MVM-R4〜R7の既存検証/受理gateを維持。
