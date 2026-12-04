@@ -32,14 +32,15 @@ Names should make exported APIs easy to cite, document, and diagnose.
 
 | Area | Recommended Rule |
 |---|---|
-| Package names | Use lowercase `snake_case`, matching the package naming rule in Chapter 12. |
-| Module paths | Keep directory paths aligned with mathematical domains, for example `algebra.groups.basic` rather than implementation-oriented names. |
-| Definition labels | Use stable labels for exported definitions; changing a label is a public API change for citations and documentation links. |
-| Theorem and lemma labels | Use names that describe the statement, such as `Union_empty_right` or `Subgroup_card_nonzero`, rather than proof-local numbering for exported results. |
-| Local proof labels | Short labels such as `A1`, `A2`, or `Step1` are acceptable inside a small proof, but avoid exporting or documenting them as public references. |
-| Constructor names | Use ordinary identifiers for modes, structures, and attributes unless a readable hyphenated constructor name such as `1-sorted`, `R-module`, or `C-star-algebra` is clearer. Keep operator-like notation for functors and predicates. |
-| Namespace aliases | Use aliases to shorten long imports when they improve readability, but avoid aliases that hide the mathematical origin of a symbol. |
-| Qualified names | Use qualified names when two imports provide similar notation or when a proof depends on a specific library result. |
+| Structure, Mode and named type Templates | UpperCamelCase (PascalCase), e.g. `Group`, `Boolean`, `Seq`, `HashMap`. |
+| Type parameters | UpperCamelCase or conventional single letters, e.g. `Key`, `T`. |
+| Attributes, Algorithms, fields, properties and descriptive local variables | lowercase `snake_case`, e.g. `commutative`, `binary_search`, `zero_element`. Short mathematical variable names remain natural. |
+| Named program constants | `SCREAMING_SNAKE_CASE`, e.g. `MAX_SIZE`; conventional mathematical constants may retain their notation. |
+| Exported theorem, lemma and definition labels | Descriptive stable UpperCamelCase names, e.g. `AdditionCommutativity`. Renaming an exported label affects citations and links. |
+| Functors and predicates | Prefer conventional mathematical names and operator notation. |
+| Package and module paths | lowercase `snake_case` for Mizar namespace components, with paths organized by mathematical subject. Cargo package/import-name mapping is specified separately. |
+| Local proof labels | Short labels such as `A1` are acceptable locally; avoid using them as exported references. |
+| Namespace aliases and qualified names | Shorten imports when useful without hiding origin; qualify when necessary to resolve ambiguity. |
 
 Avoid reusing names that differ only by case, punctuation, or small abbreviation. Such names are legal but hard to search and easy to confuse in diagnostics.
 
