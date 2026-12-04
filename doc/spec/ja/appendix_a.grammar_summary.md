@@ -912,7 +912,6 @@ computation_option ::= "timeout" ":" nat_literal
                     | "replay" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
-pick_expr          ::= "the" type_expression ;
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
 ```
 
