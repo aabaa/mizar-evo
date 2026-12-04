@@ -18,7 +18,7 @@ optimization is an R5 prerequisite. Preserve existing proof boundaries.
 [§20.1.3–4](../../../spec/en/20.algorithm_and_verification.md#2013-variable-declarations-var-const)
 distinguishes mutable `var`, immutable `const`, and erased `ghost`;
 [§20.2](../../../spec/en/20.algorithm_and_verification.md#202-control-flow)
-defines flow; [§20.3](../../../spec/en/20.algorithm_and_verification.md#203-non-determinism-pick)
+defines flow; [§20.3](../../../spec/en/20.algorithm_and_verification.md#203-mathematical-choice-and-executable-selection)
 defines runtime Pick; [§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability)
 governs computability, trust and resources. A mathematical algorithm may be
 valid but unexecutable; runtime failure fails the computation proof step

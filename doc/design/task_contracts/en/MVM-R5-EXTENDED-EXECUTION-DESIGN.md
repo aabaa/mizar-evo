@@ -7,7 +7,7 @@ Sole owner: [mizar-vc plan](../../mizar-vc/en/00.crate_plan.md).
 Design: [VC owner document](../../mizar-vc/en/mvm_extended_execution.md).
 Authority: [spec §20.1.3–4](../../../spec/en/20.algorithm_and_verification.md#2013-variable-declarations-var-const),
 [§20.2](../../../spec/en/20.algorithm_and_verification.md#202-control-flow),
-[§20.3](../../../spec/en/20.algorithm_and_verification.md#203-non-determinism-pick),
+[§20.3](../../../spec/en/20.algorithm_and_verification.md#203-mathematical-choice-and-executable-selection),
 [§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability),
 [R4](MVM-R4-EXECUTOR-DESIGN.md),
 [ALG-MVM-EVALUATION](ALG-MVM-EVALUATION.md) and
