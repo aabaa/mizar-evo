@@ -140,7 +140,7 @@ scope-dependent な selector-versus-namespace classification を後で適用し�
 固定 annotation name と option name は文脈限定 spelling であり、その文法位置の
 外では予約識別子ではありません。現在の文脈限定 spelling は `auto`, `cvc5`,
 `e`, `max_axioms`, `solver`, `timeout`, `vampire`, `z3`, `result`,
-`expr_size`, `expr_children`, `val`, `val_at`, `valid_at` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
+`expr_size`, `expr_children`, `val` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
 `@` marker は annotation のために語彙的に予約されていますが、単独の予約記号
 token ではありません。
 
@@ -893,7 +893,7 @@ term_pattern ::= term_expression | formula ;
 return_stmt        ::= "return" [ algorithm_rhs [ justification ] ] ";" ;
 break_stmt         ::= "break" ";" ;
 continue_stmt      ::= "continue" ";" ;
-fail_stmt          ::= "fail" [ string_literal { "," term_expression } ] ";" ;
+fail_stmt          ::= "fail" "(" string_literal ")" ";" ;
 assert_stmt        ::= "assert" formula [ justification ] ";" ;
 snapshot_stmt      ::= "snapshot" identifier ";" ;
 

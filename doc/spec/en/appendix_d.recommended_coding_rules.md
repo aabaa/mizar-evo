@@ -93,9 +93,11 @@ Algorithm code should make its logical contract and execution assumptions explic
 
 Non-executable mathematical definitions are acceptable, but code intended for extraction should avoid operations that the MVM cannot evaluate.
 
-Begin an algorithm name with a verb that describes the procedure, for example `differentiate`, `check_occurs`, or `step_collatz`. Use the `try_` prefix when a `false` result means that a search was unsuccessful, not that the claim was refuted. Wrap internal structural helpers in an external entry whose `val` contract states the mathematical result. For contracts about functions, take function-valued trees; the first differentiation example uses `expr of Function of REAL,REAL` for both its input and its result (§20.12).
+Begin an algorithm name with a verb that describes the procedure, for example `expr_differentiate`, `expr_occurs`, or `step_collatz`. Use the `try_` prefix when a `false` result means that a search was unsuccessful, not that the claim was refuted. Wrap internal structural helpers in an external entry whose `val` contract states the mathematical result. For contracts about functions, take function-valued trees; the first differentiation example uses `expr of Function of REAL,REAL` for both its input and its result (§20.12).
 
 Before proposing a new Binder, first try to express the operation through the common function abstraction and ordinary mathematical operators. When a view of a whole Binder is ambiguous, make it explicit with parentheses and `qua`. Preserve the chosen domain, the capture context, and the all-input obligations. When migrating the old `n |-> a` notation to `(Seg n) --> a` (§13.10), preserve the finite-sequence domain.
+
+Use the `expr_` prefix for Algorithms whose result depends on syntax structure (for example `expr_size`, `expr_substitute`, `expr_occurs`, `expr_differentiate`). This is a naming recommendation, not a lexical rule or a prohibition on syntax-related theorems. For function transformations use function-valued expr inputs/results, `val` for mathematical meaning and `.` for function-value application. Use `fail("message");` for an explicit failure in a partial Algorithm.
 
 ## D.6 Annotations and Documentation
 
