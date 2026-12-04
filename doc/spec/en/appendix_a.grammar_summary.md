@@ -835,7 +835,7 @@ algorithm_def ::= ( "terminating" "algorithm" [ label_identifier ":" ] | "algori
                   "(" [ identifier_list ] ")"
                   [ "->" type_expression ]
                   [ "requires" formula ]
-                  [ "ensures" formula ]
+                  [ "ensures" formula [ computation_proof ] ]
                   [ "decreasing" term_list ]
                   algorithm_body ";" ;
 
