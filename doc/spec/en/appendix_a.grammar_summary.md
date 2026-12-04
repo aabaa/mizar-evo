@@ -166,7 +166,7 @@ globally reserved special symbol.
 
 Fixed annotation names and option names are contextual spellings, not reserved
 identifiers outside their grammar positions. Current contextual spellings are
-`auto`, `cvc5`, `e`, `max_axioms`, `solver`, `steps`, `timeout`, `vampire`,
+`auto`, `cvc5`, `e`, `max_axioms`, `solver`, `timeout`, `vampire`,
 `z3`, `result`, `expr_size`, `expr_children`, `val`, `val_at`, and `valid_at`,
 plus the fixed annotation-name spellings following `@` in A.21.
 The `@` marker is lexically reserved for annotations, but it is not a
@@ -927,8 +927,7 @@ annotated_theorem_item ::= { annotation } theorem_item ;
 computation_proof ::= "by" computation_reference ;
 computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
-computation_option ::= "steps" ":" nat_literal
-                     | "timeout" ":" nat_literal
+computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
                     | "replay" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
