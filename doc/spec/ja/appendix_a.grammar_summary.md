@@ -117,7 +117,7 @@ reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood snapshot st step struct such suppose symmetry synonym
 take terminating that the then theorem thesis thus to transitivity type
-uniqueness
+uniqueness unsafe
 var
 where while with
 ```
@@ -807,20 +807,21 @@ scheme_app      ::= "by" scheme_name template_args
 規範参照: [第 20 章 (algorithm と検証)](./20.algorithm_and_verification.md)。
 
 ```ebnf
-algorithm_def ::= ( "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
+algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
                   [ "[" schema_params "]" ]
                   "(" [ identifier_list ] ")"
                   [ "->" type_expression ]
                   [ "requires" formula ]
-                  [ "ensures" formula [ computation_proof ] ]
+                  { ensures_clause }
                   [ "decreasing" term_list ]
-                  algorithm_body ";" ;
+                  [ algorithm_body ] ";" ;
 
 algorithm_application ::= ( identifier | namespace_path "." identifier ) [ template_args ] "(" [ algorithm_inputs ] ")" ;
 algorithm_inputs ::= expr_input { "," expr_input } ;
 expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
+ensures_clause     ::= "ensures" formula [ computation_proof ] | "unsafe" "ensures" formula ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
