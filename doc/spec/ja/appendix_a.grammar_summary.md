@@ -97,7 +97,7 @@ doc_comment      ::= ":::" { character - newline } newline ;
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
-case cases claim cluster coherence commutativity compatibility computation
+case cases certifies claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
 decreasing deffunc definition defpred do does downto
 else end ensures equals ex expr existence export extends
@@ -813,6 +813,7 @@ algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":
                   [ "->" type_expression ]
                   [ "requires" formula ]
                   { ensures_clause }
+                  { certifies_clause }
                   [ "decreasing" term_list ]
                   [ algorithm_body ] ";" ;
 
@@ -822,6 +823,7 @@ expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
 ensures_clause     ::= "ensures" formula [ computation_proof ] | "unsafe" "ensures" formula ;
+certifies_clause ::= "certifies" algorithm_application ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
@@ -907,7 +909,8 @@ computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
 computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
-                    | "replay" ":" boolean_option ;
+                    | "replay" ":" boolean_option
+                    | "check"   ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
