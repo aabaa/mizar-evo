@@ -225,6 +225,24 @@ priority over all other tasks, including the M1 and adopted-wave queues.
   Run the full cargo test suite on the current main revision and record the
   result; no GitHub Issue for mizar-evo (todo-driven project).
 
+- [ ] **WEEKLY-REPAIR-20261207 — repair the two substantive failures of
+  WEEKLY-FULL-TEST-20261207; full tier.** The weekly run at main 6310e6f8b
+  failed 16 tests: 14 are the missing Vampire 4.9 prover provisioning
+  (environment hygiene, tracked separately; no weekly re-run), and two are
+  substantive consistency failures to repair here:
+  (1) `reflection_allocations_match_spec_and_construct_shared_records`
+  (crates/mizar-diagnostics/tests/registry.rs) — the E0104 diagnostic summary
+  differs between the canonical specification and the registry/test
+  expectations; align them on the specification side that is authoritative,
+  without changing diagnostic semantics.
+  (2) `repository_parser_reserved_words_are_covered_or_explicitly_deferred`
+  (crates/mizar-test/tests/metadata.rs) — the reserved words `draft`, `sorry`
+  and `unsafe` lack active parser-corpus coverage or explicit deferral;
+  resolve by coverage or by the explicit deferral already authorized for
+  these words (owner decision G-MIZAR-VC41-VIEW-FULLGATE-20261206), including
+  any corpus-total oracle updates. If either repair requires a
+  language-specification intent change, stop and escalate instead.
+
 ### M1 Dispatch Policy
 
 **Milestone: trusted source-to-artifact verification (open).** This policy is
