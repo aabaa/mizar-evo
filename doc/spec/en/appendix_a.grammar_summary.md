@@ -106,7 +106,7 @@ constructor names.
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
-case cases certified claim cluster coherence commutativity compatibility computation
+case cases checkable claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
 decreasing deffunc definition defpred do does downto draft
 else end ensures equals ex expr existence export extends
@@ -850,8 +850,7 @@ expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
 requires_clause  ::= "requires" formula ;
-ensures_clause   ::= "ensures" formula [ computation_proof | certification_clause ] | "unsafe" "ensures" formula ;
-certification_clause ::= "certified" "by" algorithm_application ;
+ensures_clause   ::= "ensures" formula [ computation_proof | "checkable" computation_proof ] | "unsafe" "ensures" formula ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
