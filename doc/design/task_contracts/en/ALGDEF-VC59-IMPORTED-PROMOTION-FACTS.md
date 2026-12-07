@@ -1,4 +1,11 @@
 # Task ALGDEF-VC59-IMPORTED-PROMOTION-FACTS: imported promotion axioms
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-VC59-IMPORTED-PROMOTION-FACTS.md).
 Status: blocked-reserved. Tier: full. Owner: [VC plan](../../mizar-vc/en/00.crate_plan.md); consumers: [proof plan](../../mizar-proof/en/00.crate_plan.md), [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: ALGDEF-VC57-PROMOTION-FACTS; ALGDEF-IMPORT-AUTHORITY reviewed boundary and implemented authenticated transferable applicable E1/E2/E4/group acceptance for an exported algorithm.

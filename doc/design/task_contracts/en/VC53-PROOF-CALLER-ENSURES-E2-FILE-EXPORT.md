@@ -3,7 +3,7 @@ Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-
 Status: frozen prerequisite. Tier: full; new public API fails pattern eligibility.
 Owner: [Proof](../../mizar-proof/en/00.crate_plan.md), witness_store; consumer: existing algorithm tests.
 Dependency: [E2 Draft](VC53-PROOF-CALLER-ENSURES-E2-WITNESS-DRAFT.md), [inhabitation export](VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-FILE-EXPORT.md). Genuine native capture, producer and Artifact transport exist.
-Authority: [§20.13.1 E2](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [canonical transport](../../mizar-artifact/en/store.md#canonical-utf-8-json), [Draft](../../mizar-proof/en/witness_store.md#state-machine).
+Authority: [§20.13.1 E2](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [canonical transport](../../mizar-artifact/en/store.md#canonical-utf-8-json), [Draft](../../mizar-proof/en/witness_store.md#state-machine).
 Gap: bounded source_drift/test_gap; E2 Draft preserves checked wire and metadata but has no FILE exporter. No language-intent gap, external prerequisite or audit coverage/owner/deferral change.
 
 ## Frozen scope and design

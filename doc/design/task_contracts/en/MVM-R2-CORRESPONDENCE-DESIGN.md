@@ -8,7 +8,7 @@ Design: [Core owner document](../../mizar-core/en/mvm_correspondence.md).
 Inputs: [MVM-R1 inventory](../../mizar-vc/en/mvm_readiness.md),
 [spec §20.1.1](../../../spec/en/20.algorithm_and_verification.md#2011-algorithm-definition-block),
 [§20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution),
-[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 [AST-LOWER](AST-LOWER.md), [AST-CONTRACT](AST-CONTRACT.md),
 [ALGDEF-VC53-NORMAL-RETURN](ALGDEF-VC53-NORMAL-RETURN.md).
 Readiness: design may be reviewed while R1 remains review-pending;

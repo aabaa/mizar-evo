@@ -1,4 +1,11 @@
 # Task ALGDEF-VC57-PROMOTION-FACTS: module-local promotion axioms as premises
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-VC57-PROMOTION-FACTS.md).
 Status: planned. Tier: full. Owners: [VC plan](../../mizar-vc/en/00.crate_plan.md) (premise exposure) and [proof plan](../../mizar-proof/en/00.crate_plan.md) (module-local acceptance); consumers: [resolve plan](../../mizar-resolve/en/00.crate_plan.md), [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: ALGDEF-CORE54-DEFINING-EQUATIONS; VC 52 decrease obligations and VC 53 independent normal-return evidence; E1/E2/E4 verification; ALGDEF-RESOLVE33-ALGORITHM-REFERENCES.

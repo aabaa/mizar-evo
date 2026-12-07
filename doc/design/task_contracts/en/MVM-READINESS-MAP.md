@@ -6,7 +6,7 @@ Sole owner: [mizar-vc](../../mizar-vc/en/00.crate_plan.md).
 Inventory: [mvm_readiness.md](../../mizar-vc/en/mvm_readiness.md).
 Tier: full documentation gates. No runtime or proof acceptance credit.
 Authority: [§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability),
-[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 [§20.13.7](../../../spec/en/20.algorithm_and_verification.md#20137-certified-computation-import-t1t8);
 existing AST-LOWER, AST-CONTRACT, AST-ARTIFACT, ALG-MVM-EVALUATION,
 AST-COMPUTE and ALGDEF-COMPUTATION-ADMISSION contracts.
