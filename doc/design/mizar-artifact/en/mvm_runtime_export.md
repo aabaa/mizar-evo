@@ -6,7 +6,7 @@
 
 ## Required boundary
 
-[Spec §20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-the-mizar-virtual-machine-mvm)
+[Spec §20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution)
 requires a verified runtime artifact for each public computable algorithm,
 including default-public items, with exact identity, signature, contracts,
 accepted verification and executable correspondence, transitive dependencies

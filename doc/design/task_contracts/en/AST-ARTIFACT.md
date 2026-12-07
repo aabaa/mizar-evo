@@ -6,7 +6,7 @@ Dependencies: verified algorithm/executable correspondence and execution
 dependency producer first; authentic AST-COMPUTE records for later provenance.
 Readiness: blocked on runtime producers; split runtime export production from
 computation-record consumption to avoid a circular fake prerequisite.
-Authority: [§20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-the-mizar-virtual-machine-mvm),
+Authority: [§20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution),
 [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step),
 and [Chapter 23](../../../spec/en/23.package_management_and_build_system.md).
 Gap: source_drift/test_gap for validated computational interfaces and provenance.

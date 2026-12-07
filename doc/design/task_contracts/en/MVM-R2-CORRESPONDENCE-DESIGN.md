@@ -7,7 +7,7 @@ Sole owner: [mizar-core](../../mizar-core/en/00.crate_plan.md).
 Design: [Core owner document](../../mizar-core/en/mvm_correspondence.md).
 Inputs: [MVM-R1 inventory](../../mizar-vc/en/mvm_readiness.md),
 [spec §20.1.1](../../../spec/en/20.algorithm_and_verification.md#2011-algorithm-definition-block),
-[§20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-the-mizar-virtual-machine-mvm),
+[§20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution),
 [§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
 [AST-LOWER](AST-LOWER.md), [AST-CONTRACT](AST-CONTRACT.md),
 [ALGDEF-VC53-NORMAL-RETURN](ALGDEF-VC53-NORMAL-RETURN.md).

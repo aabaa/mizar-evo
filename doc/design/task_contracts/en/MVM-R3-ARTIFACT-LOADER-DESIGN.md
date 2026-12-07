@@ -6,7 +6,7 @@ Status: documentation-only design review closed; implementation remains blocked.
 Sole owner: [mizar-artifact](../../mizar-artifact/en/00.crate_plan.md).
 Design: [Artifact owner document](../../mizar-artifact/en/mvm_runtime_export.md).
 Consumers: Build/Driver loader, VC-owned MVM, Proof computation import, Cache.
-Authority: [spec §20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-the-mizar-virtual-machine-mvm),
+Authority: [spec §20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution),
 [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step),
 [§23.4](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility);
 [AST-ARTIFACT](AST-ARTIFACT.md),
