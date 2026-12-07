@@ -106,11 +106,11 @@ constructor names.
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
-case cases certifies claim cluster coherence commutativity compatibility computation
+case cases certified claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
 decreasing deffunc definition defpred do does downto draft
 else end ensures equals ex expr existence export extends
-fail field for from func
+fail false field for from func
 ghost given
 hence hereby holds
 idempotence if iff implies import in infix_operator inherit invariant
@@ -125,7 +125,7 @@ qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood snapshot sorry st step struct such suppose symmetry synonym
-take terminating that the then theorem thesis thus to transitivity type
+take terminating that the then theorem thesis thus to transitivity true type
 uniqueness unsafe
 var
 where while with
@@ -531,6 +531,7 @@ postfix_expression   ::= term_primary { term_postfix } ;
 term_primary         ::= variable_identifier
                        | "it"
                        | numeral
+                       | boolean_literal
                        | "(" term_expression ")"
                        | struct_constructor
                        | set_expression
@@ -539,6 +540,8 @@ term_primary         ::= variable_identifier
                        | algorithm_application
                        | template_functor_application
                        | bracket_functor_application ;
+
+boolean_literal ::= "true" | "false" ;
 
 term_postfix         ::= "." field_name
                          [ "(" [ term_list ] ")" ]
@@ -836,9 +839,8 @@ algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":
                   [ "[" schema_params "]" ]
                   "(" [ identifier_list ] ")"
                   [ "->" type_expression ]
-                  [ "requires" formula ]
+                  { requires_clause }
                   { ensures_clause }
-                  { certifies_clause }
                   [ "decreasing" term_list ]
                   [ algorithm_body ] ";" ;
 
@@ -847,8 +849,9 @@ algorithm_inputs ::= expr_input { "," expr_input } ;
 expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
-ensures_clause     ::= "ensures" formula [ computation_proof ] | "unsafe" "ensures" formula ;
-certifies_clause ::= "certifies" algorithm_application ;
+requires_clause  ::= "requires" formula ;
+ensures_clause   ::= "ensures" formula [ computation_proof | certification_clause ] | "unsafe" "ensures" formula ;
+certification_clause ::= "certified" "by" algorithm_application ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
@@ -935,8 +938,7 @@ computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
 computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
-                    | "replay" ":" boolean_option
-                    | "check"   ":" boolean_option ;
+                    | "replay" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
