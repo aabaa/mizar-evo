@@ -20,6 +20,10 @@ This redesign will help Mizar evolve into a next-generation formal mathematics e
 
 This is the place to discuss future directions for the Mizar language / system / library specifications. We welcome your constructive opinions. Please feel free to participate in the discussion.
 
+## Formal release criteria
+
+Mizar Evolution 1.0 requires a complete and efficient processor, native mathematical library coverage equivalent to at least 100 original MML articles, and completed independent formalization/validation of the release corpus. See the [formal release criteria](doc/design/release_criteria.md). Feature-complete development builds are distinct from the formal release.
+
 ## Restore a development environment
 
 Use a Linux environment with Git, a native C compiler/linker, and Rust installed

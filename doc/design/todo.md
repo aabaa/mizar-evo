@@ -107,6 +107,13 @@ verification-focused pipeline subject to the gates above, and (3) the
 complete processor. Neither M1 nor Step 5 alpha completion grants broad
 source-proof acceptance or a complete-processor claim.
 
+**Formal 1.0 release.** The [release criteria](release_criteria.md) define a
+separate, stronger claim: complete and optimized processor, native library
+coverage of at least 100 original MML articles, and completed independent
+formalization and validation of the release corpus. These are release gates,
+not new dependencies for independent processor work. The existing completion
+claims and Sequential Execution Plan remain unchanged.
+
 If a future task discovers that a gate cannot be closed by the existing crate
 TODOs, update this roadmap in the same change that records the new gap.
 
@@ -238,6 +245,30 @@ priority over all other tasks, including the M1 and adopted-wave queues.
   full-test Issue per project on Mondays at 09:00 JST, verification local-only.
   Run the full cargo test suite on the current main revision and record the
   result; no GitHub Issue for mizar-evo (todo-driven project).
+
+- [ ] **WEEKLY-FULL-TEST-20261207 — local full-suite verification of main
+  (week of 2026-12-07); full tier.** Owner decision 2026-11-23: weekly
+  full-test Issue per project on Mondays at 09:00 JST, verification local-only.
+  Run the full cargo test suite on the current main revision and record the
+  result; no GitHub Issue for mizar-evo (todo-driven project).
+
+- [ ] **WEEKLY-REPAIR-20261207 — repair the two substantive failures of
+  WEEKLY-FULL-TEST-20261207; full tier.** The weekly run at main 6310e6f8b
+  failed 16 tests: 14 are the missing Vampire 4.9 prover provisioning
+  (environment hygiene, tracked separately; no weekly re-run), and two are
+  substantive consistency failures to repair here:
+  (1) `reflection_allocations_match_spec_and_construct_shared_records`
+  (crates/mizar-diagnostics/tests/registry.rs) — the E0104 diagnostic summary
+  differs between the canonical specification and the registry/test
+  expectations; align them on the specification side that is authoritative,
+  without changing diagnostic semantics.
+  (2) `repository_parser_reserved_words_are_covered_or_explicitly_deferred`
+  (crates/mizar-test/tests/metadata.rs) — the reserved words `draft`, `sorry`
+  and `unsafe` lack active parser-corpus coverage or explicit deferral;
+  resolve by coverage or by the explicit deferral already authorized for
+  these words (owner decision G-MIZAR-VC41-VIEW-FULLGATE-20261206), including
+  any corpus-total oracle updates. If either repair requires a
+  language-specification intent change, stop and escalate instead.
 
 ### M1 Dispatch Policy
 
@@ -1366,6 +1397,21 @@ static ownership/escape optimizations. Reuse existing performance tasks;
 no independent dispatch queue, new crate, compulsory float support, extra
 proof authority or blanket readiness gate is introduced. Exact layouts,
 bindings and applicable tests are frozen at the existing owner dispatch.
+The initial representation is inline scalars and RC-managed composite
+nodes with direct owning edges, shallow sharing, safe top-down path
+copy/reuse and iterative zero-owner reclamation. Preserve field value
+semantics and the physical DAG invariant even for nested sharing and
+self-containing RHS; logical graph/arena keys are library values, not
+source references. No tracing GC, user destructor or hidden liveness
+observation is planned. Measure native collection representation and
+shared-update costs under the same R5/PERF tasks. Shallow copy and
+structural sharing are representation-only; every source operation
+preserves independent mathematical values. Recursive type dependencies
+are permitted when mathematically justified; finite/well-founded
+refinements and constructing-algorithm termination are user obligations,
+not a new compiler analysis. Native representation correspondence remains
+a separate design question; unsupported logical formation or execution
+must not mint evidence.
 
 - [ ] **Host boundary — tracked under [ALG-MVM-EVALUATION](./task_contracts/en/ALG-MVM-EVALUATION.md), not a separate R4/R5 dispatch.** With each memory/value implementation slice, enforce local-only effects, explicit immutable inputs and owned returns, refusal of unsupported/ambient host operations and no proof credit for failed/incomplete execution. R5 calls/templates/imports extend the same boundary transitively as genuine producers arrive; native backend work also preserves it. Include applicable checks in the existing owner contract and close this item only when the supported execution routes enforce the boundary.
 - [ ] **Host consumer integration — deferred, trigger: an actual external Algorithm consumer.** Freeze the applicable versioned value interface, exact codec for process transport or ABI/ownership for in-process calls, and complete matching outcome handling with the consumer (e.g. [mizar-evo-formal #18](https://github.com/aabaa/mizar-evo-formal/issues/18)). Reuse the Host interface design; no semantic work in the formal project's Host Wrapper. This is a separately tracked outstanding obligation, not an R4/R5 readiness gate or authorization to implement a general embedding framework.
@@ -1465,9 +1511,21 @@ early because its result qualifies what the active corpus demonstrates.
 3. [x] Checker 281 — [exact-profile retirement](./task_contracts/en/QUALITY-EXACT-PROFILE-RETIREMENT.md);
    completed through Task 284 exit criterion 3.
 
+### Tuple destructuring assignment (specification amendment) [ ]
+
+- [ ] [ALG-TUPLE-ASSIGNMENT](./task_contracts/en/ALG-TUPLE-ASSIGNMENT.md) — implement the Chapter 20/Appendix A tuple-target assignment using the existing certified ordered-pair packing and simultaneous pre-state semantics. Parser/Syntax, Resolve/Checker, Core/VC, Test and MVM owners stage the real producers/consumers under existing dependencies; retain immutable parameters, no mutable argument or general tuple type. Integrate return-slot/last-use reuse and tuple allocation elision into existing MVM/PERF tasks, not a separate optimization dispatch. Formal reference correspondence follows the adopted syntax/semantics. No new global readiness gate.
+
+### Recursive Structure admission [ ]
+
+- [ ] [STRUCT-RECURSIVE-FORMATION](./task_contracts/en/STRUCT-RECURSIVE-FORMATION.md) — Checker-owned sound admission of recursive field-type dependencies under §§5.6 and 17.3.4; reuse DEF-INTRODUCTION-ORDER and existing structure/inhabitation owners. No mandatory type-wide finite-depth or termination analysis. Freeze actual name/type/witness routes at dispatch; unsupported recursion remains unaccepted. Existing MVM/PERF tasks own finite execution representations and value-preserving optimization. No global dispatch gate.
+
 ### Registration specification consistency [ ]
 
 - [ ] [SPEC-REGISTRATION-CONSISTENCY](./task_contracts/en/SPEC-REGISTRATION-CONSISTENCY.md) — documentation-only reconciliation of Chapters 6/17 and Appendix A.17, English/Japanese grammar and examples; existing language semantics and dispatch gates unchanged.
+
+### Theorem proof-hole and dependency policy (specification amendment) [ ]
+
+- [ ] [PROOF-DRAFT-DEPENDENCIES](./task_contracts/en/PROOF-DRAFT-DEPENDENCIES.md) — Proof-owned draft/open/assumed origins, scoped sorry and automatic transitive dependency admission; synchronize Parser/Checker/Core/VC/Kernel/Artifact/Build/Doc and Formal consumers. No conditional modifier, no implicit holes, no relaxation of definition-introduction or algorithm admission. Freeze concrete source/evidence/policy slices before dispatch; no change to active sequencing.
 
 ### Conditional definiens coverage (specification amendment) [ ]
 

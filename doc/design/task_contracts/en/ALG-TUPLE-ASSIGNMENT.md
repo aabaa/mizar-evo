@@ -1,0 +1,26 @@
+# Task ALG-TUPLE-ASSIGNMENT: Immutable-argument tuple destructuring
+
+Canonical language: English; [Japanese pointer](../ja/ALG-TUPLE-ASSIGNMENT.md).
+Status: proposed owner task; freeze each genuine implementation slice at dispatch.
+Owners: [VC plan](../../mizar-vc/en/00.crate_plan.md); Parser/Syntax, Resolve/Checker, Core/VC, Test, and MVM; imported execution and formal reference consumers.
+Authority: EN/JA Chapter 20 §§20.1.4, 20.9.5, 20.13.3; Appendix A; existing §13.10 ordered-pair packing.
+
+## Scope and boundary
+
+Implement `(x,y) := e;` and finite arity n >= 2 as assignment to distinct resolved local non-ghost var identities. RHS is one term returning one packed value, not multiple evaluations or mutable arguments. Keep ordinary assignments, immutable parameters, call-by-value, contracts and external-effect isolation unchanged. No general tuple type/expression syntax, references, parameter modes, pattern declarations, nested target patterns, fields, discard or ghost tuple targets. Target types must be established and independent of the assigned locations. Apply existing definite-assignment and dependent typing rules.
+
+Use the certified left-nested ordered-pair packing of §13.10; certify construction, decomposition, injectivity and required representation/typing correspondence for actual library identities before semantic acceptance. No name-based axiom, unchecked projection, fabricated certificate or assumption that the Binder certification obligation is already discharged. If certification is missing, keep the semantic consumer blocked, not independent parsing or unrelated work.
+
+## Owner slices and acceptance
+
+- Synchronize actual grammar and AST, preserving ordered target IDs and one RHS. Inventory maintained grammar copies and affected parser/architecture contracts at dispatch. Reject malformed/recovered nodes before semantic acceptance. Parse success alone earns no semantic or execution credit.
+- Resolve targets by declaration identity; reject immutable/parameter/ghost/field/repeated/undeclared targets and unsupported dependent target types. Verify RHS application, decomposition existence/uniqueness and component typing under the actual context. Retain exact pair/projection identities and proof prerequisites. A component may itself be an ordered pair. The target count determines left-nested unpacking.
+- Core/VC: capture one RHS normal-return value and all component values in the pre-state; commit a simultaneous assignment with the union of target write identities. Freshen/rename affected facts, preserve unaffected and old immutable facts, prove target and other applicable dependent typing invariants, and include every target in loop MayWrite. Preserve partial-call, termination, ghost and evidence conditions. No new Kernel primitive or artificial multiple-return call semantics. Do not mark a tuple assignment as part of the definitional fragment.
+- Execute/extract only using genuine checked body and certified value operations under existing MVM R5/R6/R7 boundaries. No successful post-state or evidence from a failed/incomplete RHS. Maintain exact correspondence for packed values across imports, returns and replay. Return-slot construction, last-use ownership transfer and pair allocation elision are optimizations under the existing [memory design](../../mizar-vc/en/mvm_memory_model.md), [MVM execution task](ALG-MVM-EVALUATION.md) and [performance roadmap](../../performance_optimization_roadmap.md); require equivalent observable values, preserve shared/nested/borrowed prior observations and fall back safely. No additional optimization queue or mandatory new R4 ABI.
+- Extend the independent reference source/AST and assignment/VC model in [mizar-evo-formal](https://github.com/aabaa/mizar-evo-formal) when the owner work is ready; preserve the current formal pin until its explicit update. Include the new feature in release assurance coverage. Do not treat production lowering as an independent oracle.
+
+## Verification matrix
+
+Use genuine source fixtures, normal and rejected paths at each owner stage. Positive: two-target swap, three-target rotation, nested pair as one component, single value-returning call, ordinary assignment regression, known-type uninitialized targets where legal, loop havoc and unaffected fact preservation. Negative: empty/singleton/trailing comma or field target syntax, duplicate resolved target, const/parameter/ghost/undeclared target, unknown type or target type depending on another changed location, wrong packing or missing correspondence, incompatible component type, ghost RHS, unsupported/failed call and false retained post-state assertion. Include proof of simultaneous post-state (not sequential swap), no duplicated call or Pick, and exact pre-state capture. Test self-update/return chains and shared/nested payload cases against a reference non-reuse path, measuring copies, allocations, time and peak memory under existing workloads. No arbitrary speedup threshold; record scope and defer unsupported routes honestly.
+
+Follow existing owner task order and freeze+implementation protocol. This task introduces no global stop, new crate, general effect system or new mandatory MVM readiness gate. Close only after applicable genuine producer/consumer and regression evidence; track dependencies rather than accepting parser-only completion.

@@ -12,6 +12,10 @@ directory exists. For language behavior, `doc/spec/en/` and executable `.miz`
 tests remain authoritative. Design documents refine that authority into crate
 boundaries, APIs, data structures, algorithms, and task plans.
 
+The [formal 1.0 release criteria](release_criteria.md) define the owner-directed
+release decision across the processor, mathematical library and independent
+formalization projects. They do not replace the implementation ordering.
+
 ## Research strategy (non-normative)
 
 The following English-canonical documents guide long-term research, not

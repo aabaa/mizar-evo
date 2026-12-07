@@ -6,3 +6,4 @@
 - [推論戦略：Hybrid Reasoning、専用理論、証拠と信頼境界。](./reasoning_strategy.md)
 - [数学ライブラリ戦略：基礎・抽象化・応用、MML活用。](./library_strategy.md)
 - [研究ロードマップ：研究仮説、比較評価、暫定的なマイルストーン。](./research_roadmap.md)
+- [正式リリース条件（英語正本）：処理系の機能・性能完成、旧MML 100 article相当以上のネイティブ再形式化と最適化、独立形式仕様・検証の完成と全対象コーパスの検証成功。](./release_criteria.md)

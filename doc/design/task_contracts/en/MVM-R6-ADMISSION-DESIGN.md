@@ -8,7 +8,7 @@ Design: [VC owner document](../../mizar-vc/en/mvm_computation_admission.md).
 Proof remains the separate acceptance/diagnostic owner under
 [ALGDEF-COMPUTATION-ADMISSION](ALGDEF-COMPUTATION-ADMISSION.md).
 Authority: [spec §20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step),
-[§20.3](../../../spec/en/20.algorithm_and_verification.md#203-non-determinism-pick),
+[§20.3](../../../spec/en/20.algorithm_and_verification.md#203-mathematical-choice-and-executable-selection),
 [§22.4.5](../../../spec/en/22.error_handling_and_diagnostics.md#2245-atp-timeout-and-computation-limit-handling),
 [VC58](ALGDEF-VC58-COMPUTATION-UNIQUENESS.md),
 [Resolver call edges](ALGDEF-RESOLVE-CALL-EDGES.md),

@@ -99,7 +99,7 @@ algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
 case cases checkable claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
-decreasing deffunc definition defpred do does downto
+decreasing deffunc definition defpred do does downto draft
 else end ensures equals ex expr existence export extends
 fail false field for from func
 ghost given
@@ -115,7 +115,7 @@ projectivity proof property public
 qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
-set sethood snapshot st step struct such suppose symmetry synonym
+set sethood snapshot sorry st step struct such suppose symmetry synonym
 take terminating that the then theorem thesis thus to transitivity true type
 uniqueness unsafe
 var
@@ -640,7 +640,9 @@ standalone_statement ::= generalization
                        | diffuse_statement
                        | diffuse_conclusion
                        | exemplification
+                       | sorry_statement
                        | standalone_diagnostic_annotation ;
+sorry_statement ::= "sorry" ";" ;
 
 generalization               ::= "let" qualified_vars [ "such" conditions ] [ "by" references ] ";" ;
 constant_definition          ::= "set" equating_list ";" ;
@@ -723,7 +725,7 @@ template_arg                 ::= type_expression
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" | "conditional" ;
+theorem_status   ::= "draft" | "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 
 correctness_conditions ::= { correctness_condition } ;
@@ -864,7 +866,8 @@ var_binding        ::= identifier [ ":=" algorithm_rhs ] ;
 const_binding      ::= identifier ":=" algorithm_rhs ;
 algorithm_rhs      ::= term_expression | formula ;
 
-assignment         ::= lvalue ":=" algorithm_rhs ";" ;
+assignment         ::= lvalue ":=" algorithm_rhs ";"
+                   | "(" identifier "," identifier { "," identifier } ")" ":=" term_expression ";" ;
 ghost_assignment   ::= "ghost" lvalue ":=" algorithm_rhs ";" ;
 lvalue             ::= identifier { "." identifier } ;
 

@@ -71,7 +71,7 @@ Proofs should be robust under library growth. A proof that relies on broad searc
 | Use intermediate lemmas | Split large goals when the ATP needs too many facts or when the proof argument has a natural mathematical subclaim. |
 | Prefer local assumptions over hidden context | When a proof depends on a condition, make the assumption or preceding labelled step visible near the use. |
 | Parenthesize complex formulas | In long formulas, add parentheses around the intended scope of `not`, `&`, `or`, `implies`, `iff`, `for`, and `ex`. |
-| Treat `open` and `assumed` items visibly | Use theorem statuses deliberately. Do not let ordinary theorems depend on unsettled material. |
+| Mark `draft`, `open`, and `assumed` origins | Use modifiers only at origins; inspect computed dependencies and apply the appropriate release policy. |
 | Keep automation hints advisory | Use `@proof_hint` to control resources or solver choice, not to encode mathematical content. |
 | Validate new statements before proving them | Especially for translated or generated statements, request a counterexample search on the open statement (§22.4.3). Heed W0104, which reports statements that hold only because their hypotheses are contradictory. |
 

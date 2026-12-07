@@ -10,6 +10,8 @@
 
 ## モジュール実装
 
+- [ ] [PROOF-DRAFT-DEPENDENCIES](../../task_contracts/ja/PROOF-DRAFT-DEPENDENCIES.md) — draft/open/assumed の発生源、sorry の局所義務、推移的依存とポリシー受理。
+
 - [STEP6-FP](../../task_contracts/ja/STEP6-FP.md).
 - [STEP7-REUSE](../../task_contracts/ja/STEP7-REUSE.md).
 

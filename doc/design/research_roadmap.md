@@ -33,6 +33,10 @@ The 2027 H1 goal is retained, not forecast from measured throughput. New SMT
 work is not automatically a release blocker. Do not reorder active
 VC53/MVM/PERF dependencies or expand the feature-completion contract here.
 Design and experimental preparation may proceed in parallel when appropriate.
+The [formal 1.0 release criteria](release_criteria.md) are a separate
+owner-directed milestone; the 2027 H1 target above is for feature completion,
+not a promise of a formal release. The three release gates require evidence
+from all three projects; competitive comparisons remain research objectives.
 
 ## Evaluation protocol
 

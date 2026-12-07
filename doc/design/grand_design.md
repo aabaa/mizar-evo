@@ -73,6 +73,8 @@ Avoid premature generalization, full MML migration as a release gate,
 unmeasured optimization, and new trusted machinery where existing evidence
 suffices. Research prototypes must label unsupported cases and trust levels;
 production acceptance must satisfy the existing specification and policy.
+The [formal release criteria](release_criteria.md) require a bounded native
+MML coverage target and independent corpus assurance, not full legacy migration.
 
 ## Open questions
 
