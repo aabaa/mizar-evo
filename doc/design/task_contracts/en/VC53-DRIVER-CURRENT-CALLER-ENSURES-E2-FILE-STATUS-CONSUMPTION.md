@@ -3,7 +3,7 @@ Canonical language: English; [Japanese pointer](../ja/VC53-DRIVER-CURRENT-CALLER
 Status: frozen bounded consumer. Tier: full; new public API fails pattern eligibility.
 Owner: [Driver](../../mizar-driver/en/00.crate_plan.md). Consumer: BuildSession callers.
 Dependencies: [inhabitation current status](VC53-DRIVER-CURRENT-CALLER-ENSURES-E1-INHABITATION-FILE-STATUS-CONSUMPTION.md), [Proof E2 status](VC53-PROOF-CALLER-ENSURES-E2-FILE-STATUS-CONSUMPTION.md). Genuine producers exist.
-Authority: [§20.13.1 E2](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§20.13.3](../../../spec/en/20.algorithm_and_verification.md#20133-verification-condition-schema), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Authority: [§20.13.1 E2](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§20.13.3](../../../spec/en/20.algorithm_and_verification.md#20133-verification-condition-schema), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
 Invariants: [capture guards/reconstruction](../../mizar-driver/en/request.md#current-captured-caller-ensures-check), [Proof E2 status](../../mizar-proof/en/status.md#caller-ensures-e2-witness-draft), [native fixture](../../../../crates/mizar-driver/tests/source_load/native_algorithm.rs).
 Gap: source_drift/test_gap; Proof E2 FILE status lacks current Driver capture association. No language-intent gap or external prerequisite; audit coverage/owner/deferral unchanged.
 

@@ -7,7 +7,7 @@ algorithm/CFG facts; AST-FORMATION-PROOFS accepted independent formation and pro
 Readiness: blocked on these handoffs; request transport is not normal return.
 Authority: [§20.4](../../../spec/en/20.algorithm_and_verification.md#204-contracts-requires-ensures-assert),
 [§20.7](../../../spec/en/20.algorithm_and_verification.md#207-termination-proofs),
-[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 and [architecture 15](../../architecture/en/15.kernel_certificate_format.md#reflection-rule-and-execution-boundary).
 Gap: source_drift/test_gap for E1 formation, M8-guarded partial correctness
 and verified normal-return/promotion connections.

@@ -6,7 +6,7 @@ Status: documentation-only design review closed; activation remains blocked.
 coverage credit. Sole owner: [mizar-test](../../mizar-test/en/00.crate_plan.md).
 Design: [test owner matrix](../../mizar-test/en/mvm_corpus_matrix.md).
 Authority: [spec §20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability),
-[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 [§20.13.7](../../../spec/en/20.algorithm_and_verification.md#20137-certified-computation-import-t1t8),
 [AST-CORPUS](AST-CORPUS.md), [staged model](../../mizar-test/en/staged_model.md),
 [expectations](../../mizar-test/en/expectation_schema.md),

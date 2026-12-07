@@ -1302,6 +1302,24 @@ Exit: the user-facing-projections completion gate holds.
 
 ### Algorithm definitional semantics (specification amendment) [ ]
 
+> **Hold — superseded in part by RELALG (PR #21, 2026-12-07).** The
+> definitional fragment, defining equations (old §20.13.6), computation
+> uniqueness obligation, promotion axioms, and E1/E3 that tasks in this
+> section assume were removed from the specification by the relational
+> Algorithm semantics. Do not dispatch tasks from this section under
+> those premises until RELALG-05 reconciles them. Implemented code
+> premised on the removed material (e.g. the VC53 E1 producer and
+> `accepted_defpred_template_functor_and_promoted_algorithm_actuals`)
+> is a RELALG-05 removal/migration target.
+> Held contracts in this section: ALGDEF-CORE54-DEFINING-EQUATIONS,
+> ALGDEF-VC56-INDUCTION-HYPOTHESIS, ALGDEF-VC58-COMPUTATION-UNIQUENESS,
+> ALGDEF-CHECKER280-DEFINITION-CYCLES,
+> ALGDEF-RESOLVE33-ALGORITHM-REFERENCES, ALGDEF-VC57-PROMOTION-FACTS,
+> ALGDEF-VC59-IMPORTED-PROMOTION-FACTS, ALGDEF-PARSER-FAIL,
+> ALGDEF-VC53-NORMAL-RETURN, ALGDEF-RESOLVE-CALL-EDGES,
+> ALGDEF-COMPUTATION-ADMISSION, DOC-RR-EQUATION-TESTS, and the
+> VC53-PROOF-CALLER-ENSURES-E1 series.
+
 The September 2026 amendment to specification chapters 10, 11, 16, 20, 22,
 and 23 adds definitional algorithms, measured `ensures` self-reference,
 algorithm synonyms and citations, the computation uniqueness obligation, and

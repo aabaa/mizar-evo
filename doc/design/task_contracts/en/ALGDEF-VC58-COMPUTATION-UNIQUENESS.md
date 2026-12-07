@@ -1,4 +1,11 @@
 # Task ALGDEF-VC58-COMPUTATION-UNIQUENESS: computation uniqueness obligation
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-VC58-COMPUTATION-UNIQUENESS.md).
 Status: planned. Tier: full. Owner: [VC plan](../../mizar-vc/en/00.crate_plan.md); consumers: [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: the existing [bounded computation request](../../mizar-vc/en/generator.md#bounded-computation-request-generation); Core 42, 44, and 46 (Pick sites, collection loops, resolved calls); VC 44 (call substitution); R3 validated computational exports.

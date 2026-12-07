@@ -534,7 +534,7 @@ normalized term symbols であり、kernel-side `qua` resolution によって導
 ## Algorithm return/inhabitation 規則
 
 以下の局所規則は `check_kernel_evidence` の外側にあり、成功は certificate 受理ではない。
-ここで **契約 E1** は [§20.13.1](../../../spec/ja/20.algorithm_and_verification.md#20131-契約公理)
+ここで **契約 E1** は [§20.13.1](../../../spec/ja/20.algorithm_and_verification.md#20131-正常返却関係と契約)
 を指し、上記の envelope 不変条件 E1 とは別である。限定された source 例は
 [`idalgo`](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz)。
 厳密な入力 profile は [checker API](./checker.md#bounded-varsole-return-local-validation)

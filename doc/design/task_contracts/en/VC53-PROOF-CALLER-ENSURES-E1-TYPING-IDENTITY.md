@@ -1,4 +1,11 @@
 # Task VC53-PROOF-CALLER-ENSURES-E1-TYPING-IDENTITY: passive clause-bearing caller typing identity
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-E1-TYPING-IDENTITY.md).
 Status: frozen bounded passive identity. Tier: full; new public canonical APIs fail pattern eligibility.
 Owner: [Proof](../../mizar-proof/en/00.crate_plan.md). Producer: [VC](../../mizar-vc/en/00.crate_plan.md). Consumer: mizar-test.

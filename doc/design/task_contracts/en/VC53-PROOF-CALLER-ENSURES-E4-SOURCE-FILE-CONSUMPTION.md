@@ -3,7 +3,7 @@ Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-
 Status: frozen bounded consumer. Tier: full; new public API fails pattern eligibility.
 Owner: [Proof](../../mizar-proof/en/00.crate_plan.md). Consumer: mizar-test.
 Dependencies: [Draft](VC53-PROOF-CALLER-ENSURES-E4-WITNESS-DRAFT.md), [FILE staging](VC53-PROOF-CALLER-ENSURES-E4-FILE-STAGING.md). Readiness: genuine producers and native fixture exist.
-Authority: [§20.13.1 E4 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Authority: [§20.13.1 E4 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
 Invariants: [Draft](../../mizar-proof/en/status.md#caller-ensures-e4-witness-draft), [staging](../../mizar-proof/en/witness_store.md#caller-ensures-e4-witness-file-staging), [runner](../../mizar-test/en/harness.md#algorithm--logic).
 Gap: source_drift/test_gap; structural staging accepts supplied Drafts without enforcing fresh source association. No language-intent gap or external prerequisite.
 

@@ -8,7 +8,7 @@ Dependencies: none for this freeze; implementation retains existing producer and
 
 ## Authority and evidence
 
-Authority: [§20.1.2](../../../spec/en/20.algorithm_and_verification.md#2012-parameters-and-return-type), [§20.2.6](../../../spec/en/20.algorithm_and_verification.md#2026-jump-statements-return-break-continue-fail), [§20.7.2](../../../spec/en/20.algorithm_and_verification.md#2072-terminating-algorithms-and-promotion-to-func), [E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms).
+Authority: [§20.1.2](../../../spec/en/20.algorithm_and_verification.md#2012-parameters-and-return-type), [§20.2.6](../../../spec/en/20.algorithm_and_verification.md#2026-jump-statements-return-break-continue-fail), [§20.7.2](../../../spec/en/20.algorithm_and_verification.md#2072-normal-return-guarantee), [E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts).
 Predecessor: [ALGDEF-VC53-NORMAL-RETURN](ALGDEF-VC53-NORMAL-RETURN.md), including typing/single-valuedness schema associations; these are prerequisites, not whole-definition acceptance.
 Existing oracle: [idalgo source](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz), [unchanged Open expectation](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.expect.toml), [source-return controls](../../../../crates/mizar-test/src/runner/proof_verification/term_proof_tests/source_algorithm_return.rs).
 Classification: design_drift in correspondence after E1 schema association and native adoption; aggregate acceptance remains unimplemented.
