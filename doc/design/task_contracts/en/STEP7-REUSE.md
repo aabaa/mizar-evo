@@ -2,7 +2,7 @@
 Canonical language: English; [Japanese pointer](../ja/STEP7-REUSE.md).
 Status: frozen. Tier: full. Owner: [Proof plan](../../mizar-proof/en/00.crate_plan.md), [Proof TODO](../../mizar-proof/en/todo.md); consumer: [PERF-C03](../../performance_optimization_roadmap.md).
 Purpose: hand already-projected Proof results to existing Cache validation without reconstructing private selections or promoting evidence classes.
-Authority: specification [20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-the-mizar-virtual-machine-mvm), [23.4](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility); architecture [22 completeness/witness rules](../../architecture/en/22.incremental_verification_contract.md#dependency-slice-completeness).
+Authority: specification [20.9.1](../../../spec/en/20.algorithm_and_verification.md#2091-compiled-execution), [23.4](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility); architecture [22 completeness/witness rules](../../architecture/en/22.incremental_verification_contract.md#dependency-slice-completeness).
 Dependencies: landed [STEP6-FP](./STEP6-FP.md) and [STEP6-COMPAT](./STEP6-COMPAT.md); existing accepted producers and Cache snapshot conversion are available.
 Owner invariants: [Proof metadata](../../mizar-proof/en/status.md#proof-reuse-metadata), [Cache validator](../../mizar-cache/en/proof_reuse.md#validation-predicate).
 

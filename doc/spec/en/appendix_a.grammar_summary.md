@@ -106,11 +106,11 @@ constructor names.
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
-case cases claim cluster coherence commutativity compatibility computation
+case cases checkable claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
 decreasing deffunc definition defpred do does downto
 else end ensures equals ex expr existence export extends
-fail field for from func
+fail false field for from func
 ghost given
 hence hereby holds
 idempotence if iff implies import in infix_operator inherit invariant
@@ -125,8 +125,8 @@ qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood snapshot st step struct such suppose symmetry synonym
-take terminating that the then theorem thesis thus to transitivity type
-uniqueness
+take terminating that the then theorem thesis thus to transitivity true type
+uniqueness unsafe
 var
 where while with
 ```
@@ -166,8 +166,8 @@ globally reserved special symbol.
 
 Fixed annotation names and option names are contextual spellings, not reserved
 identifiers outside their grammar positions. Current contextual spellings are
-`auto`, `cvc5`, `e`, `max_axioms`, `solver`, `steps`, `timeout`, `vampire`,
-`z3`, `result`, `expr_size`, `expr_children`, `val`, `val_at`, and `valid_at`,
+`auto`, `cvc5`, `e`, `max_axioms`, `solver`, `timeout`, `vampire`,
+`z3`, `result`, `expr_size`, `expr_children`, `val`,
 plus the fixed annotation-name spellings following `@` in A.21.
 The `@` marker is lexically reserved for annotations, but it is not a
 standalone reserved-symbol token.
@@ -531,6 +531,7 @@ postfix_expression   ::= term_primary { term_postfix } ;
 term_primary         ::= variable_identifier
                        | "it"
                        | numeral
+                       | boolean_literal
                        | "(" term_expression ")"
                        | struct_constructor
                        | set_expression
@@ -539,6 +540,8 @@ term_primary         ::= variable_identifier
                        | algorithm_application
                        | template_functor_application
                        | bracket_functor_application ;
+
+boolean_literal ::= "true" | "false" ;
 
 term_postfix         ::= "." field_name
                          [ "(" [ term_list ] ")" ]
@@ -830,20 +833,22 @@ scheme_app      ::= "by" scheme_name template_args
 Normative reference: [Chapter 20 (Algorithm and Verification)](./20.algorithm_and_verification.md).
 
 ```ebnf
-algorithm_def ::= ( "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
+algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
                   [ "[" schema_params "]" ]
                   "(" [ identifier_list ] ")"
                   [ "->" type_expression ]
-                  [ "requires" formula ]
-                  [ "ensures" formula ]
+                  { requires_clause }
+                  { ensures_clause }
                   [ "decreasing" term_list ]
-                  algorithm_body ";" ;
+                  [ algorithm_body ] ";" ;
 
 algorithm_application ::= ( identifier | namespace_path "." identifier ) [ template_args ] "(" [ algorithm_inputs ] ")" ;
 algorithm_inputs ::= expr_input { "," expr_input } ;
 expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
+requires_clause  ::= "requires" formula ;
+ensures_clause   ::= "ensures" formula [ computation_proof | "checkable" computation_proof ] | "unsafe" "ensures" formula ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
@@ -916,7 +921,7 @@ term_pattern ::= term_expression | formula ;
 return_stmt        ::= "return" [ algorithm_rhs [ justification ] ] ";" ;
 break_stmt         ::= "break" ";" ;
 continue_stmt      ::= "continue" ";" ;
-fail_stmt          ::= "fail" [ string_literal { "," term_expression } ] ";" ;
+fail_stmt          ::= "fail" "(" string_literal ")" ";" ;
 assert_stmt        ::= "assert" formula [ justification ] ";" ;
 snapshot_stmt      ::= "snapshot" identifier ";" ;
 
@@ -927,13 +932,11 @@ annotated_theorem_item ::= { annotation } theorem_item ;
 computation_proof ::= "by" computation_reference ;
 computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
-computation_option ::= "steps" ":" nat_literal
-                     | "timeout" ":" nat_literal
+computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
-                    | "replay" ":" boolean_option ;
+                    | "check" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
-pick_expr          ::= "the" type_expression ;
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
 ```
 

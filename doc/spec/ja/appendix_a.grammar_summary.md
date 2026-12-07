@@ -97,11 +97,11 @@ doc_comment      ::= ":::" { character - newline } newline ;
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
-case cases claim cluster coherence commutativity compatibility computation
+case cases checkable claim cluster coherence commutativity compatibility computation
 conditional connectedness const consider consistency continue contradiction
 decreasing deffunc definition defpred do does downto
 else end ensures equals ex expr existence export extends
-fail field for from func
+fail false field for from func
 ghost given
 hence hereby holds
 idempotence if iff implies import in infix_operator inherit invariant
@@ -116,8 +116,8 @@ qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood snapshot st step struct such suppose symmetry synonym
-take terminating that the then theorem thesis thus to transitivity type
-uniqueness
+take terminating that the then theorem thesis thus to transitivity true type
+uniqueness unsafe
 var
 where while with
 ```
@@ -139,8 +139,8 @@ scope-dependent な selector-versus-namespace classification を後で適用し�
 
 固定 annotation name と option name は文脈限定 spelling であり、その文法位置の
 外では予約識別子ではありません。現在の文脈限定 spelling は `auto`, `cvc5`,
-`e`, `max_axioms`, `solver`, `steps`, `timeout`, `vampire`, `z3`, `result`,
-`expr_size`, `expr_children`, `val`, `val_at`, `valid_at` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
+`e`, `max_axioms`, `solver`, `timeout`, `vampire`, `z3`, `result`,
+`expr_size`, `expr_children`, `val` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
 `@` marker は annotation のために語彙的に予約されていますが、単独の予約記号
 token ではありません。
 
@@ -513,6 +513,7 @@ postfix_expression   ::= term_primary { term_postfix } ;
 term_primary         ::= variable_identifier
                        | "it"
                        | numeral
+                       | boolean_literal
                        | "(" term_expression ")"
                        | struct_constructor
                        | set_expression
@@ -521,6 +522,8 @@ term_primary         ::= variable_identifier
                        | algorithm_application
                        | template_functor_application
                        | bracket_functor_application ;
+
+boolean_literal ::= "true" | "false" ;
 
 term_postfix         ::= "." field_name
                          [ "(" [ term_list ] ")" ]
@@ -807,20 +810,22 @@ scheme_app      ::= "by" scheme_name template_args
 規範参照: [第 20 章 (algorithm と検証)](./20.algorithm_and_verification.md)。
 
 ```ebnf
-algorithm_def ::= ( "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
+algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" ) identifier
                   [ "[" schema_params "]" ]
                   "(" [ identifier_list ] ")"
                   [ "->" type_expression ]
-                  [ "requires" formula ]
-                  [ "ensures" formula ]
+                  { requires_clause }
+                  { ensures_clause }
                   [ "decreasing" term_list ]
-                  algorithm_body ";" ;
+                  [ algorithm_body ] ";" ;
 
 algorithm_application ::= ( identifier | namespace_path "." identifier ) [ template_args ] "(" [ algorithm_inputs ] ")" ;
 algorithm_inputs ::= expr_input { "," expr_input } ;
 expr_input ::= term_expression | formula | label_identifier | "thesis" ;
 
 schema_params      ::= identifier { "," identifier } ;
+requires_clause  ::= "requires" formula ;
+ensures_clause   ::= "ensures" formula [ computation_proof | "checkable" computation_proof ] | "unsafe" "ensures" formula ;
 algorithm_body     ::= "do" algo_statement_list "end" ;
 algo_statement_list ::= { annotated_algo_statement } ;
 
@@ -893,7 +898,7 @@ term_pattern ::= term_expression | formula ;
 return_stmt        ::= "return" [ algorithm_rhs [ justification ] ] ";" ;
 break_stmt         ::= "break" ";" ;
 continue_stmt      ::= "continue" ";" ;
-fail_stmt          ::= "fail" [ string_literal { "," term_expression } ] ";" ;
+fail_stmt          ::= "fail" "(" string_literal ")" ";" ;
 assert_stmt        ::= "assert" formula [ justification ] ";" ;
 snapshot_stmt      ::= "snapshot" identifier ";" ;
 
@@ -904,13 +909,11 @@ annotated_theorem_item ::= { annotation } theorem_item ;
 computation_proof ::= "by" computation_reference ;
 computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
-computation_option ::= "steps" ":" nat_literal
-                     | "timeout" ":" nat_literal
+computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
-                    | "replay" ":" boolean_option ;
+                    | "check" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
-pick_expr          ::= "the" type_expression ;
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
 ```
 

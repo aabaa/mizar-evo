@@ -91,7 +91,7 @@ This appendix gives short, non-normative definitions of recurring terms in the M
 | Invariant | A formula that must hold at loop entry, after each iteration, and at specified control-flow exits. | Ch.20 |
 | Match | An algorithmic pattern-matching construct over term structure. Matching is syntactic, not semantic. | Ch.20 |
 | MVM | The Mizar Virtual Machine used to evaluate computable algorithm expressions during verification. | Ch.20 |
-| Pick | The algorithmic interpretation of `the` expressions that choose an arbitrary element from a non-empty type or set. | Ch.13, Ch.20 |
+| Mathematical choice (`the`) | A stable arbitrary object of a nonempty type, used in proofs and specifications. To obtain an actual value, use an executable algorithm. | Ch.13, Ch.20 |
 | Snapshot | A specification-only record of local algorithm state at a program point. | Ch.20 |
 | Terminating algorithm | An algorithm whose termination has been proved and which may be promoted for proof-level use as a functor. | Ch.20 |
 | Verification condition | A proof obligation generated from contracts, loop rules, termination rules, calls, or return statements. | Ch.20 |
