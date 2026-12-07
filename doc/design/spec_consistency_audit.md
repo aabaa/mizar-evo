@@ -6,7 +6,7 @@ Date: 2026-12-07. Non-normative working record. Remove or archive after the fina
 
 - PR #22 head e38aad1e8d3d7076bbb569338c9e86bc60ae4c24, stacked on PR #21 head 1314ae85 at creation. PR #21 subsequently advanced to 7593ff95; compare shows design/contract changes only, no spec files. Reconcile both reviewed PRs before final freeze. This audit branch is stacked on #22 and must not be merged into its review branch; retarget after prerequisites merge.
 - Audit for retired semantics, grammar/prose consistency, examples, references, bilingual correspondence and normative/implementation boundary. Resolve clear drift from already approved rules; record genuine choices for owner review. Preserve chapter numbering; defer extensive readability rewrites.
-- Status: batches 1–2 initial audit and fixes; later batches not yet audited. No parser, local build, full link lint, proof execution or independent review performed. Examples are not certified as executable. Bilingual EBNF check ignores comments and whitespace; it does not prove correctness.
+- Status: batches 1–3 initial audit and fixes; later batches not yet audited. No parser, local build, full link lint, proof execution or independent review performed. Examples are not certified as executable. Bilingual EBNF check ignores comments and whitespace; it does not prove correctness.
 
 ## Batch 1 — Chapters 1–4
 
@@ -80,3 +80,36 @@ Baseline: audit PR #23 head 6a2c4212d46d39ddc65b7e762fc5b3d845bc1d25. PR #21 and
 - X13: Chapter 12 namespace migration affects existing implementation contracts and examples; record in later task/contract reconciliation, not dispatch-ready now.
 
 No new reserved words or source-level feature. No new implementation dispatch. Local parser/build/proof/link tests, source implementation conformance and independent review are not performed. This pass includes narrow cross-batch edits in Chapters 2–3 and Appendix A; the full appendices audit remains B7.
+
+
+## Batch 3 — Chapters 13–17
+
+Baseline: audit PR #23 head cbf05f13779219cff42c86309c05c298688c9f04. PRs #21 and #22 were open at inspection. Initial normalized EN/JA EBNF comparison: 11+5+20+7+6=49 blocks match. Inspected chapter rules, cross-chapter authorities and examples; no formal soundness or complete example-verification claim.
+
+| ID | Location | Finding and disposition |
+|---|---|---|
+| B3-01 | 13.3.3 | Field update example used an invalid standalone algorithm header and conflated mathematical update with physical in-place mutation. Mark body fragment and preserve old values/alias observations (§20.9.5). |
+| B3-02 | 13.5 | Stable mathematical choice requires inhabitation evidence, not necessarily an existential registration for every type; refer to §17.3.4. Executable choice remains prohibited. |
+| B3-03 | 13.6, 13.8.7, 8.4.4 | Old assertion of unchanged term for all views and simplified FOL reachability/closure rules contradicted path-specific reduct encoding, dependent arguments, target type conditions, guarded multi-antecedent clusters and static resolution. Replace these descriptions with cross-references to the accepted rules, retaining the existing no-additional-user-proof policy. Distinct views do not automatically inherit each other's facts. Do not claim a complete formalization of static resolution. |
+| B3-04 | 13.6.4 | Template qua_arg is identifier plus radix-only targets, not unrestricted term-level qua. Clarify the distinction, following Ch.3/18 and B2. |
+| B3-05 | 14.1, 16.5.1 | Formula is not a Boolean-valued term; align expr of Boolean spelling. Reflecting a formula or label is contextual, not general formula-to-term conversion. |
+| B3-06 | 14.7.5 | Mixed explicit/reserved quantifier encoding omitted the reserved variable's guard. Restore both guards and note dependent earlier bindings. |
+| B3-07 | 15.3, 15.6, 15.11 | Replace misleading unqualified Skolem-constant description with fresh scoped local existential witnesses; preserve non-escape (§16.3.3). Fix predicate application and hence implicit premise explanation. |
+| B3-08 | 16.5.1 | Restriction on thesis placement was written as general, contradicting assume not thesis. Restrict the statement to reflected inputs, preserve contradiction rule. Review detailed computation placement in B5. |
+| B3-09 | 16.6–7 | Correct mandatory functor/cluster labels and predicate application in illustrative examples; restore missing Japanese existence/uniqueness formulas. Result-type redefinition obligations must be guarded, and alone do not justify redefinition. Align pending/failed refinement behavior with §10.12.7; do not silently omit depended-on refinements. |
+| B3-10 | 16.9 | Correct annotation spelling to @show_thesis. |
+| B3-11 | 17.3.4 | Limit blanket inhabitation statement to the specified value-introducing/assuming positions; a mere type test is not an inhabitation assertion. |
+| B3-12 | 17.7.3 | Opposite consequents under different guards are not intrinsically inconsistent; a local contradictory context is not proof of global unsoundness. Preserve existing fatal cluster diagnostic, explicitly record unresolved interaction with contradiction proofs. |
+
+### Follow-up queue updates
+
+- X01/X03/X12: clarified term-level qua, template qua_arg and path-specific encoding in Ch.8/13. Detailed formal validation of set inheritance (from it), dependent view correspondence, same-radix closure, mode RHS expr admissibility and parameterized cluster substitutions still needed. Check against Ch.18–19 in B4 and Appendix A in B7. Do not infer equality or inequality of view values merely from different core term identities.
+- X04/X06: Boolean spelling and choice/exec distinction in Ch.13–16 corrected; Chapter 20 contains old Boolean spellings, return-formula and reflection-placement descriptions to review in B5.
+- X05: witness scope explanation aligned with Ch.4/16. Many examples rely on schematic or unverified library declarations and proof placeholders; parser/proof corpus validation remains B7/editorial work.
+- X07/X11: Ch.16 policy-admitted dependencies, holes and refinement acceptance must be carried through imports, computation, artifacts and proof cache; B5/B6.
+- X14 (design question): Ch.17 fatal cluster conflict on a subject may arise from a legitimate inconsistent local proof context (e.g. contradiction reasoning), not only malformed registration or invalid accepted evidence. Determine intended distinction between global registration rejection and local proof checking, including diagnostics and proof scope, before freeze; preserve existing diagnostic until owner decision.
+- X15 (formal review): Ch.13.4/13.8.6 comprehension introduction must preserve set bounds, captured dependent parameters, mapper definedness and proof guards. Check exact generated axiom admission and multiple/nested generators against existing formal model rather than invent a new rule. Binder formation and reflection correspondence also need B5 review.
+- X16: Inhabitation for expr radix, exact coverage of value-introducing/assuming positions, and interaction with empty domains/quantifier guards should be reconciled with Ch.3/7/18/20 and Formal. No new inhabitation axiom introduced in this audit.
+- X17: B4 must check qualified/parameterized theorem syntax, overload resolution and refinement join against B3; B5 must reconcile Chapter 20 example saying reflected thesis only under thus with §16.5.1 (thus or hence); no expansion of accepted syntax here.
+
+No new implementation tasks activated; no changes to ledger/DAG. Local parser/proof execution, full link lint and independent soundness review remain outstanding. 
