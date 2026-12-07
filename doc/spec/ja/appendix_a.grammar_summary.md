@@ -911,7 +911,7 @@ computation_argument ::= algorithm_application | computation_option ;
 computation_reference ::= "computation" [ "(" computation_argument { "," computation_argument } ")" ] ;
 computation_option ::= "timeout" ":" nat_literal
                      | "nest" ":" nat_literal
-                    | "replay" ":" boolean_option ;
+                    | "check" ":" boolean_option ;
 boolean_option ::= "true" | "false" ;
 
 expr_size_expr     ::= "expr_size" "(" term_expression ")" ;
