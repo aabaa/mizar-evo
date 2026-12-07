@@ -93,7 +93,7 @@ This appendix gives short, non-normative definitions of recurring terms in the M
 | MVM | The Mizar Virtual Machine used to evaluate computable algorithm expressions during verification. | Ch.20 |
 | Mathematical choice (`the`) | A stable arbitrary object of a nonempty type, used in proofs and specifications. To obtain an actual value, use an executable algorithm. | Ch.13, Ch.20 |
 | Snapshot | A specification-only record of local algorithm state at a program point. | Ch.20 |
-| Terminating algorithm | An algorithm whose termination has been proved and which may be promoted for proof-level use as a functor. | Ch.20 |
+| Terminating algorithm | An Algorithm with an established normal-return guarantee on every admitted execution satisfying its precondition; yields a contract theorem, not a mathematical function. | Ch.20 |
 | Verification condition | A proof obligation generated from contracts, loop rules, termination rules, calls, or return statements. | Ch.20 |
 
 ## C.6 Packages, Tooling, and Output
