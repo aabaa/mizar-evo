@@ -317,8 +317,10 @@ Normative reference: [Chapter 7 (Modes)](./07.modes.md).
 
 ```ebnf
 mode_def       ::= "mode" label ":" mode_def_name [ type_params ] "is"
-                   attribute_chain radix_type ";"
+                   attribute_chain mode_base ";"
                    [ mode_property ] ;
+mode_base      ::= builtin_type | mode_ref_name [ type_args ]
+                 | struct_ref_name [ type_args ] ;
 mode_property  ::= "sethood" justification ";" ;
 
 property_impl        ::= "definition"
