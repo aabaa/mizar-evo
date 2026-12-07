@@ -6,7 +6,7 @@ Purpose: produce genuine runtime-context inputs after G14 approval of Q1–Q3; n
 
 ## Authority and boundaries
 
-Authority: spec23 [configuration](../../../spec/en/23.package_management_and_build_system.md#231-manifest-file-format-mizarpkg), [reproducibility](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility), [LSP](../../../spec/en/23.package_management_and_build_system.md#236-lsp-integration-and-ide-support); architecture22 [equivalence](../../architecture/en/22.incremental_verification_contract.md#clean-build-equivalence).
+Authority: spec23 [configuration](../../../spec/en/23.package_management_and_build_system.md#231-manifest-file-format-cargotoml), [reproducibility](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility), [LSP](../../../spec/en/23.package_management_and_build_system.md#236-lsp-integration-and-ide-support); architecture22 [equivalence](../../architecture/en/22.incremental_verification_contract.md#clean-build-equivalence).
 Definition: [P25](P25-NATIVE-RUNTIME-CONTEXT.md); owner invariants: Driver [runtime context](../../mizar-driver/en/request.md#native-runtime-context-definition), Build [workspace projection](../../mizar-build/en/planner.md#native-workspace-only-context-inputs).
 Gap: `design_gap`/`test_gap` for producing native inputs; later host remains an `external_dependency_gap`.
 Write scope: Driver request.rs and source_load tests; paired request.md/planner.md boundary wording, this contract pair and paired owner-plan index links. Reuse existing Build acquisition, planning, layout/index and hash APIs; no new Build semantics.
