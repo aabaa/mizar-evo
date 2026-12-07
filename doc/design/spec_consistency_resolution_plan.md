@@ -1,6 +1,6 @@
 # Specification consistency resolution plan (Batch 8)
 
-**Non-normative working decision index — 2026-12-08.** Companion to [the detailed audit record](spec_consistency_audit.md). The inventory is complete for the planned first pass, not a frozen specification or a proof of soundness. Owner review is required. None of the proposals below is a new language rule, an approved implementation task, or permission to resume Codex. Preserve the existing owner hold and accepted work. This file and the audit memo can be archived after all dispositions are recorded.
+**Non-normative working decision index — 2026-12-08.** Companion to [the detailed audit record](spec_consistency_audit.md). The inventory is complete for the planned first pass, not a frozen specification or a proof of soundness. Owner review is required. Unless explicitly marked owner-accepted, proposals below remain unapproved. Recorded owner decisions guide the later normative specification amendment; none of this record is an approved implementation task or permission to resume Codex. Preserve the existing owner hold and accepted work. This file and the audit memo can be archived after all dispositions are recorded.
 
 ## 1. Summary and scope
 
@@ -19,7 +19,7 @@ Assign each X item **one primary next-action track**. Mixed items can have secon
 | C | Deterministic consistency correction, example or editorial work | X01, X05, X06, X07, X08, X09, X10, X17, X23, X32, X40, X48, X50, X62, X69, X70, X71, X72 | 18 |
 | Total | Complete primary partition | X01–X72 | 72 |
 
-The D items form seven discussion packages. Only genuinely undecided aspects need owner decisions; the rest of their content is correction, formalization or implementation. Do not require approval of a new algorithm for every proof rule or data structure. P7 is a collection of small integration/policy questions, not a redesign of Rust/Cargo. In particular, the 15 F items must not be mistaken for 15 new features.
+The D items form seven discussion packages (P1 owner-accepted; P2–P7 pending). Only genuinely undecided aspects need owner decisions; the rest of their content is correction, formalization or implementation. Do not require approval of a new algorithm for every proof rule or data structure. P7 is a collection of small integration/policy questions, not a redesign of Rust/Cargo. In particular, the 15 F items must not be mistaken for 15 new features.
 
 ## 2. Design invariants (do not reopen by default)
 
@@ -38,11 +38,28 @@ Each entry gives the minimum questions to settle and a suggested direction for d
 ### P1 — Types, inheritance views and inference
 Primary D: X14, X20. Related F: X03, X12, X15, X16, X19, X45, X65. Related C: X01, X10, X70.
 
-- **Local contradiction versus type resolution.** Preserve ordinary proof by contradiction. Decide whether contradictory locally assumed attributes are recorded as a local inconsistency fact (available to proof checking) or cause a restricted type-resolution diagnostic, and exactly when. Do not use explosion to choose arbitrary overloads/views or publish a global inconsistency merely from local assumptions. Global malformed/conflicting registration and legitimate local contradiction must have distinct handling. Suggested: keep a contradiction fact in its proof scope and prohibit inference of arbitrary type/overload facts from it; fail resolution where a usable unambiguous type cannot be established.
-- **Specificity versus conversion.** Specify actual-argument viability separately from candidate ranking; unique implicit path may be nontransitive (D→B→A and D→C→A). Suggested: compare normalized guarded declared signatures in their resolved views; do not impose an order between inequivalent/incomparable views, and keep ambiguous cases explicit. Resolve root/refinement joins and result-guard application. The exact proof and finite closure algorithm belong to F/I, not owner selection of a BFS design.
-- Existing type/inhabitation/sethood and comprehension correctness rules should be formalized, not strengthened indiscriminately. In particular, the pinned Element of {} correspondence prevents inferring empty Element type from empty carrier. Empty Binder domain still has no members. Confirm exact mathematical correspondence (X19/X45) before settling bounded Templates. Do not introduce arbitrary new type syntax to solve a formalization gap.
+**Owner decision accepted (2026-12-08): both P1 proposals approved.** This records the agreed design direction; the normative EN/JA amendments and formal/implementation validation are pending. X14 and X20 are decision-resolved, not implementation-closed.
 
-Acceptance: scope-aware type guards and reduct identities; rejection or admissibility of explicit diamond cases; no leakage between additive/multiplicative views; local contradiction proof example plus genuine conflict reject control; finite cluster closure proof/case preserving existing prefix constraints; reference enumeration agrees with optimized index/DAG.
+#### P1-1 (X14): Local contradiction versus type resolution
+
+- Retain classical first-order logic, including ordinary proof by contradiction and implication introduction in a contradictory local context. An authenticated contradiction from scoped assumptions and accepted cluster facts is permitted in that context and can be used in logical proof checking.
+- Type inference remains a restricted automatic inference mechanism: apply the existing accepted type, inheritance and finite guarded cluster rules. Do not use the principle of explosion to generate arbitrary type facts, conversions, overload candidates or registrations. A local contradiction does not itself cause the former unconditional fatal cluster diagnostic.
+- If incompatible local attributes make multiple ordinary roots applicable, apply the ordinary selection and ambiguity rules; do not select an arbitrary root or suppress a required typing obligation. When a usable unambiguous type cannot be established, report the relevant type/resolution error. Contradiction is not a bypass of syntactic, scope or typing admission.
+- Reject a registration whose required correctness proof is not accepted. Distinguish a genuine inconsistency of the admitted global mathematical context (serious diagnostic, requiring actual evidence) from inconsistent local assumptions. Opposite consequents under guards, without evidence that those guards can hold together, do not establish global inconsistency. No new syntax or nonclassical object logic.
+
+#### P1-2 (X20): Viability versus specificity
+
+- Separate actual-argument viability, specificity among viable ordinary roots, and same-root refinement join. The implicit conversion relation with its unique-path requirement is not assumed transitive.
+- For implicit structural conversion, require an unambiguous resolved inheritance path and established target type conditions, including dependent arguments and attributes on the selected view. Multiple paths require explicit disambiguation via existing `qua` qualification. Retain distinct reduct identities and do not move facts between unrelated views.
+- Compare normalized declared signatures, using accepted type/cluster guarantees and the corresponding resolved views. For the same resolved radix, actual type arguments and view, compare attribute closures by inclusion. For distinct structures, compare only where an established inheritance/view correspondence and target guards justify the comparison. Otherwise treat the candidates as incomparable. Ranking is not based on incidental call-site facts, inheritance distance, import order or arbitrary FOL proof search.
+- Select the unique most-specific ordinary root under the existing allowed tie rules; incomparable or equally specific distinct maximal roots remain ambiguous. Apply the existing coherent same-root refinement join only after selecting the root, subject to all refinement applicability and acceptance conditions. For the diamond D→B→A and D→C→A, a D argument cannot be implicitly passed to A; viable B and C overloads are ambiguous if incomparable. `d qua B` and `d qua C` provide explicit view choice.
+- Treat the registration subsumption DAG and cluster index solely as acceleration of these language rules. Optimized selection and closure must agree with the reference semantics.
+
+#### Remaining validation and correction
+
+Existing type/inhabitation/sethood and comprehension correctness rules should be formalized, not strengthened indiscriminately. In particular, the stated Element of {} correspondence prevents inferring empty Element type from empty carrier. Empty Binder domain still has no members. Confirm exact mathematical correspondence (X19/X45) before settling bounded Templates. Do not introduce arbitrary new type syntax to solve a formalization gap.
+
+Acceptance: scope-aware type guards and reduct identities; rejection or admissibility of explicit diamond cases; no leakage between additive/multiplicative views; legitimate local contradiction proof plus genuine conflict reject control; finite cluster closure preserving existing prefix constraints; reference enumeration agrees with optimized index/DAG. The exact path-aware ranking relation, guard entailment, proof of ordering properties, local-context closure and diagnostic details require F/I review. Do not infer a globally transitive specificity preorder merely from approved separation. Reconcile Chapters 3, 5, 8, 13, 16–19, 22–23 and Appendix A/B at the coordinated correction pass.
 
 ### P2 — Templates and reference/header syntax
 Primary D: X18, X21. Related F: X19, X22; C: X17, X23, X69; dependencies P1, P3/P4 contract signatures.
@@ -157,4 +174,4 @@ Full primary X coverage checked programmatically: 72/72, no duplicates or omissi
 
 Explicit remaining same-file anchor targets: EN `8-type-inference-and-conversion`, `128-example`, `1652-grouped-citation`, `1653-bulk-citation`, `e2-statement-and-item-annotations`; JA `1033-非再帰の定義レイヤー`, `2025-ast-パターン-マッチ-match`, `20134-再帰的アルゴリズムのエンコーディング`, `e2-ステートメントと項目の注釈`. Verify rendering after editing. Full cross-file anchor and source implementation conformance tests still pending. The scan confirms Ch.13 EN and JA contain the obsolete logical-function-symbol sentence; JA Ch.12 still mentions MVM evaluation while EN uses compiled execution. Record under X06/X71 rather than new X IDs.
 
-No external library or legacy Mizar verification, local parser/build/proof/runtime test, formal repository review, or independent soundness certification performed. No new implementation work or task/ledger/dependency change. No specification text changed in Batch 8. All proposed defaults in section 3 and the classification/sequence are subject to owner review.
+No external library or legacy Mizar verification, local parser/build/proof/runtime test, formal repository review, or independent soundness certification performed. No new implementation work or task/ledger/dependency change. No specification text changed in Batch 8. Proposed defaults in section 3 remain subject to owner review except where explicitly marked owner-accepted. The classification/sequence remains a working plan.
