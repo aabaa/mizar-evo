@@ -6,7 +6,7 @@ Date: 2026-12-07. Non-normative working record. Remove or archive after the fina
 
 - PR #22 head e38aad1e8d3d7076bbb569338c9e86bc60ae4c24, stacked on PR #21 head 1314ae85 at creation. PR #21 subsequently advanced to 7593ff95; compare shows design/contract changes only, no spec files. Reconcile both reviewed PRs before final freeze. This audit branch is stacked on #22 and must not be merged into its review branch; retarget after prerequisites merge.
 - Audit for retired semantics, grammar/prose consistency, examples, references, bilingual correspondence and normative/implementation boundary. Resolve clear drift from already approved rules; record genuine choices for owner review. Preserve chapter numbering; defer extensive readability rewrites.
-- Status: batch 1 initial audit and fixes; later batches not yet audited. No parser, local build, full link lint, proof execution or independent review performed. Examples are not certified as executable. Bilingual EBNF check ignores comments and whitespace; it does not prove correctness.
+- Status: batches 1–2 initial audit and fixes; later batches not yet audited. No parser, local build, full link lint, proof execution or independent review performed. Examples are not certified as executable. Bilingual EBNF check ignores comments and whitespace; it does not prove correctness.
 
 ## Batch 1 — Chapters 1–4
 
@@ -49,3 +49,34 @@ Date: 2026-12-07. Non-normative working record. Remove or archive after the fina
 - B8: global search, cross-reference and bilingual checks, final open issue inventory, rebase against reviewed PRs. Then editorial policy/representative chapters and implementation contract/dependency reconciliation.
 
 No release, implementation or proof-soundness completion claim.
+
+
+## Batch 2 — Chapters 5–12
+
+Baseline: audit PR #23 head 6a2c4212d46d39ddc65b7e762fc5b3d845bc1d25. PR #21 and #22 remain open at inspection. Read EN/JA chapter material and compared normalized EBNF blocks in Chapters 5–12 (5+2+4+2+4+5+4+4=30, matching at baseline). This pass focuses on cross-specification drift, not proof of every example or complete formal soundness.
+
+| ID | Location | Finding and disposition |
+|---|---|---|
+| B2-01 | 5.7 | Selector example used undeclared x/y and described nested ring.carrier as a parent inheritance selector. Declare x/y; label nested access as requiring that member. Examples still depend on library declarations. |
+| B2-02 | 3.4, 5.3.1, 5.8.3 | Blanket statement that structures cannot be sets conflicted with explicit inherit extends set. Clarify that struct declaration alone does not establish set subtyping; refer to existing inheritance rules. Detailed set-view encoding needs B3 check; do not infer unrestricted subsumption. |
+| B2-03 | 6 | No change made in this pass: parameterized attributes and cluster activation are already described. Cross-check attribute-use resolution, accepted redefinitions and registration proofs in B3/B4; no claim of proof completeness. |
+| B2-04 | 7.2, 7.8, 7.10, A.7 | Mandatory cluster label missing. Chapter 7 local radix_type included mode heads, contradicting canonical Chapter 3 and radix-only qua_arg; preserve the existing mode RHS alternatives under mode_base, reference canonical radix_type for qua_arg, and align Appendix A mode_def. Include optional mode_property in the introductory production, already present in complete syntax. No new source syntax. Whether expr heads are permitted as mode RHS remains to be checked, not silently expanded. |
+| B2-05 | 8.2, 8.5 | Widening example redeclared m in same scope. Remove preceding declaration. Drop stale duplicate type_expression grammar; reference §3.8, preserving parameterized attribute application, expr and mode/radix distinction. |
+| B2-06 | 9.1–2, 9.5, 10.2–3 | Predicates are formulas, not Boolean-returning functions. Attribute has one subject plus optional parameters. Functors denote mathematical values; explicit equals does not imply executability or exempt typing/definedness. Remove stale duplicate type_expression grammar in Chapter 10. |
+| B2-07 | 11.1.2, 11.5.1 | Retired rule allowing Algorithm synonyms contradicted relational semantics and the existing explicit prohibition in §11.5.1. Remove it; use a separately declared mathematical func with a contract correspondence. Algorithm visibility is public by default as in Chapter 12/20; update summary. |
+| B2-08 | 2.5.2, 11.2.4 | EN blanket ban on identical imported spelling differed from JA and incompatible-conflict rule. Align EN: compatible overloads not rejected merely because of spelling. Actual qualification/alias/overload admission needs detailed B4 review. |
+| B2-09 | 12.1–3, 12.8 | Legacy five root categories, central registry, scope-registration requirements and std_root paths conflicted with Cargo-first and Chapter 2/23. Replace with manifest package-name root and src-relative paths; names such as mml/pub are illustrative, not reserved or trust markers. Change example paths and wrap a private func fragment in definition with a label. Do not introduce a new package-alias resolution rule. |
+| B2-10 | 12.6.2 | ATP symbols must distinguish resolved package/module/declaration identity, not FQN spelling alone. Existing illustrative mangling examples omit version/source/overload identity explicitly. |
+
+### Follow-up queue updates
+
+- X01: incompatible same-spelling wording aligned; contextual tokens, lexical-dot priorities, annotation grammar and overload/name lookup still need B3/B4/B6/B7.
+- X02: fixed Chapter 12 mandatory registry/root drift; Chapter 23 feature/export wording and Cargo alias vs intra-package path precedence remain to be checked. Search other chapters, index and samples for legacy pkg/dev/ext roots. Do not treat all former root spellings as invalid identifiers; resolve real package/module identity.
+- X03: set inheritance wording aligned; exact set-view logical encoding and proof rules (especially from it) remain B3. Check mode_base vs expr RHS, proof obligations, subtype/reduct views and formula/Boolean distinctions across B3/B4/B5/B7. 
+- X05: several schematic snippets still depend on non-authenticated library declarations or undeclared surrounding variables; mark or test examples during B3/B7 and editorial pass. In particular Ch.7 property proof implicit x binders and Ch.8 proof references, Ch.10 set comprehension over sethood and conditional equals, Ch.12 facade sample theorem. 
+- X10: distinguish abbreviated chapter grammar from complete Appendix A grammar for correctness blocks, visibility, predicate/functor notation; avoid silently expanding source grammar. Check mode property and inheritance, field/default constructor, parameterized attribute names and qualified grammar globally in B7.
+- X11: Chapter 12 import artifact trust, re-export, assumed/draft/computed policy and invalidation must agree with Chapter 16/20/21/23; opaque imports do not themselves establish verification acceptance. Check B3/B5/B6. 
+- X12: Chapter 8 qua view, coercion and redefinition compatibility; Chapters 9–10 domain/guard and definedness rules, correctness of conditional definitions; compare Chapters 13–19 in B3/B4. 
+- X13: Chapter 12 namespace migration affects existing implementation contracts and examples; record in later task/contract reconciliation, not dispatch-ready now.
+
+No new reserved words or source-level feature. No new implementation dispatch. Local parser/build/proof/link tests, source implementation conformance and independent review are not performed. This pass includes narrow cross-batch edits in Chapters 2–3 and Appendix A; the full appendices audit remains B7.
