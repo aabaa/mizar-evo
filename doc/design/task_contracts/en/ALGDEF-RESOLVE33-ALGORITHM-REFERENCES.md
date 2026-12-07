@@ -1,4 +1,11 @@
 # Task ALGDEF-RESOLVE33-ALGORITHM-REFERENCES: algorithm synonyms and citations
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-RESOLVE33-ALGORITHM-REFERENCES.md).
 Status: frozen for definition-label identity projection; later synonym/citation adoption remains deferred. Tier: full. Owner: [resolve plan](../../mizar-resolve/en/00.crate_plan.md); consumers: [checker plan](../../mizar-checker/en/00.crate_plan.md), [VC plan](../../mizar-vc/en/00.crate_plan.md), [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: authenticated Algorithm declaration shells and preserved optional label tokens ([symbols](../../mizar-resolve/en/symbols.md#terminating-algorithm-label-boundary)); [label owner](../../mizar-resolve/en/labels.md#purpose).

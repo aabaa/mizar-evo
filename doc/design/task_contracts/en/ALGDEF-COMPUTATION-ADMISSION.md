@@ -1,4 +1,11 @@
 # Task ALGDEF-COMPUTATION-ADMISSION: full-closure deterministic computation admission
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-COMPUTATION-ADMISSION.md).
 Status: dependency-blocked. Tier: full gates. Owners: VC (closure/goals), Proof (acceptance); consumers: MVM evaluation, Artifact and test.
 Authority: [§20.9.1–2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step), [§22.4.5 E0330](../../../spec/en/22.error_handling_and_diagnostics.md#2245-atp-timeout-and-computation-limit-handling).

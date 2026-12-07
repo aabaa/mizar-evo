@@ -16,7 +16,7 @@ runtime, GMP linkage or advanced lifetime analysis for the pilot.
 [Spec §20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability)
 defines verification-time call-by-value evaluation, only local mutable
 state, ground/direct or explicit calls, and runtime failure/exhaustion.
-[§20.13.1 E5](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms)
+[§20.13.1 E5](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts)
 allows an internal `returns_f(c,v)` fact **only from a real finite normal
 MVM return** bound to the verified body and complete input. The current
 `ALG-MVM-EVALUATION`

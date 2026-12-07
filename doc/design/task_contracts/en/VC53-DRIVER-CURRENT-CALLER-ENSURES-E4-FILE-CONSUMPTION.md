@@ -3,7 +3,7 @@ Canonical language: English; [Japanese pointer](../ja/VC53-DRIVER-CURRENT-CALLER
 Status: frozen bounded consumer. Tier: full; new public API fails pattern eligibility.
 Owner: [Driver](../../mizar-driver/en/00.crate_plan.md). Consumers: BuildSession callers.
 Dependencies: [current capture](VC53-DRIVER-CURRENT-CALLER-ENSURES-CHECK.md), [fresh FILE consumer](VC53-PROOF-CALLER-ENSURES-E4-SOURCE-FILE-CONSUMPTION.md). Genuine captures and lower producers exist.
-Authority: [§20.13.1 E4 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Authority: [§20.13.1 E4 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
 Invariants: [native capture](../../mizar-driver/en/request.md#native-source-capture), [current check](../../mizar-driver/en/request.md#current-captured-caller-ensures-check), [FILE staging](../../mizar-proof/en/witness_store.md#caller-ensures-e4-witness-file-staging); [existing fixture](../../../../crates/mizar-driver/tests/source_load/native_algorithm.rs).
 Gap: source_drift/test_gap; current capture reconstruction and fresh FILE consumption exist separately. No language-intent gap or external prerequisite.
 

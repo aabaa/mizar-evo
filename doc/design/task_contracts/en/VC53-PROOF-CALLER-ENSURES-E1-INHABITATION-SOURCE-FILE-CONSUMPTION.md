@@ -1,9 +1,16 @@
 # Task VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-SOURCE-FILE-CONSUMPTION: fresh source FILE association
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-SOURCE-FILE-CONSUMPTION.md).
 Status: frozen bounded consumer. Tier: full; new public API fails pattern eligibility.
 Owner: [Proof](../../mizar-proof/en/00.crate_plan.md). Consumer: mizar-test.
 Dependencies: [Draft](VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-WITNESS-DRAFT.md), [staging](VC53-PROOF-CALLER-ENSURES-E1-INHABITATION-FILE-STAGING.md). Readiness: genuine producers and native fixture exist.
-Authority: [§20.13.1 E1 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Authority: [§20.13.1 E1 and §20.13.3](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
 Invariants: [Draft](../../mizar-proof/en/status.md#caller-ensures-e1-inhabitation-witness-draft), [staging](../../mizar-proof/en/witness_store.md#caller-ensures-e1-inhabitation-witness-file-staging), [runner](../../mizar-test/en/harness.md#algorithm--logic).
 Gap: source_drift/test_gap; supplied-Draft staging does not enforce fresh source association. No language-intent gap or external prerequisite.
 

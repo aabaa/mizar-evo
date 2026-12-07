@@ -1,4 +1,11 @@
 # Task DOC-RR-EQUATION-TESTS: equation and induction test preparation
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/DOC-RR-EQUATION-TESTS.md).
 Status: complete (documentation preparation only). Tier: full gates. Owner: [Core plan](../../mizar-core/en/00.crate_plan.md); consumers: [VC plan](../../mizar-vc/en/00.crate_plan.md), [Proof plan](../../mizar-proof/en/00.crate_plan.md).
 Dependencies: existing Core54/VC56 scope, source producers and formal binding rules.

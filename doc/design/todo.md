@@ -179,9 +179,9 @@ Trust Model and optional certification owner decision (2026-12-06; documentation
 
 Replacement implementation sequence (pending owner-contract freeze; these are planning identifiers, not dispatch-ready tasks):
 - [ ] TRUST-01 — reconcile Rust method binding (receiver first; read/move; adapters for incompatible signatures), the integrated EN/JA specs, parser grammar, old R6/R7/VC58 and native/checked-postcondition contracts; register reviewed contracts in the actual ledger/DAG. Preserve all existing owner holds and completed work.
-- [ ] TRUST-02 — repeatable requires clauses, Boolean literal reservation/typing, resolved `checkable by computation` suffix syntax, type/scope/call admission, Boolean/termination/effect and precondition rules, reuse computation_proof (at least one explicit Boolean checker, all listed checkers accept; nested data-only calls and options), static checker-acceptance implication for the entire attached Q; independent static proof and promotion unchanged. Depends on TRUST-01 and resolved algorithm/VC producers.
+- [ ] TRUST-02 — repeatable requires clauses, Boolean literal reservation/typing, resolved `checkable by computation` suffix syntax, type/scope/call admission, Boolean/termination/effect and precondition rules, reuse computation_proof (at least one explicit Boolean checker, all listed checkers accept; nested data-only calls and options), static checker-acceptance implication for the entire attached Q; independent static proof and relational contract theorem unchanged. Depends on TRUST-01 and resolved algorithm/VC producers.
 - [ ] TRUST-03 — Kernel acceptance rules for source-authenticated step propositions, correct instantiation, state continuity, CFG/call/return, primitive GMP/MPFR/IEEE semantics, reuse of static evidence. Freeze before trace generation; coordinate with existing SAT checker, Core/VC producers and independent Formal project. Depends on TRUST-01.
-- [ ] TRUST-04 — evidence-scoped certificate coverage (including nested calls, partial guarantees, direct proof, E1–E5/T1–T8 and non-cyclic evidence); do not infer return equations from a relational contract. Depends on TRUST-02/03 and admitted conversion.
+- [ ] TRUST-04 — evidence-scoped certificate coverage (including nested calls, partial guarantees, direct proof, E2/E4/E5 and T1–T8 and non-cyclic evidence); do not infer return equations from a relational contract. Depends on TRUST-02/03 and admitted conversion.
 - [ ] TRUST-05 — Rust compiled runner/trace producer and independent admission, including isolation, validated artifact and actual result identity; optional runtime certificate validation distinct from mandatory checks. Depends on TRUST-03/04 and Rust backend/native admission contracts.
 - [ ] TRUST-06 — project/source strict check OR policy (Boolean `check: true/false`, TOML `computation_check`; reject retired `replay`/`computation_replay` spellings, migrate existing parser/config/cache interfaces and tests, including BUILD-COMPUTATION-POLICY; preserve replay as an internal evidence-checking mechanism), no fallback, release policy, cache/evidence identity and mixed trace/certificate evidence; depends on TRUST-05 and Cargo integration.
 - [ ] TRUST-07 — per-guarantee transitive logical provenance, computation modes and explicit dependency report (no default warning solely for assumptions); reuse existing proof/provenance infrastructure; depends on TRUST-01/04/06. Record dependencies of optimized facts; validate assumption-based optimization against language/Native memory model (no assumption-authorized UB). Coordinate with Formal verification of Kernel/translation rules, without requiring a new implementation before owner contracts are ready.
@@ -192,7 +192,7 @@ Cargo Integration / Rust API Export and Algorithm Template owner decision (2026-
 
 Planning units (freeze reviewed contracts and reconcile existing tasks before dispatch):
 - [ ] CARGO-01 — Template grammar, scope, declaration identity, exact signature/precondition and partial/terminating admission, symbolic substitution and recursion; migrate func/pred algorithm examples/tests including map/filter/iterate/Fold/Collatz; retain theorem schemas and expr semantics.
-- [ ] CARGO-02 — Boolean pred promotion, formula/term/runtime context, domain guards, FOL bridge, overload/visibility and trust; coordinate Formal consumers. Depends on CARGO-01 where parameterized.
+- [ ] CARGO-02 — superseded by RELALG-02 (contract theorem and relational encoding); no promotion implementation. Preserve dependency coordination with CARGO-01 and Formal.
 - [ ] CARGO-03 — Cargo manifest/lock/workspace and module layout, Cargo graph versus mathematical import graph, metadata and legacy migration; retain policy, semver, artifacts and aliases; review target/build lifecycle.
 - [ ] CARGO-04 — binding/export selectors, name collision/visibility, read/move wrappers, specialization and Rustdoc; depends on CARGO-01/02/03 and native representation contracts.
 - [ ] CARGO-05 — bounded Generic Export, explicit trait interface and operation adapters, selected views and value parameters, reject unsupported bounds; no arbitrary callback; depends on CARGO-04.
@@ -200,6 +200,10 @@ Planning units (freeze reviewed contracts and reconcile existing tasks before di
 - [ ] CARGO-07 — prototype Cargo staging for by computation without recursive Cargo deadlock, distinct caches and LSP compiled closure reuse, export source/generated crates with provenance and test Cargo-only consumer. Depends on CARGO-03/04/06 and native runner/evidence contracts.
 
 Before dispatch audit parser/AST, checker, resolver, Core/VC, module artifacts, existing build/CLI contracts and Formal; add tests for forbidden func/pred actuals, partial callable in terminating context, restrictive preconditions, recursive cycles, pred promotion/unsafe provenance, overload exactness, multiple export names, generic bounds and view selection, invalid host input safety, panic versus normal Err, proof-only edit reuse and stale native artifact rejection. No completion claim or task activation.
+
+Relational Algorithm semantics and contracted Template owner decision (2026-12-07; documentation only): supersede conflicting promotion, E1/E3, general determinism, theorem-only func/pred and unrestricted function-value import requirements in prior owner decisions/contracts. Every normal return satisfies typed E2; E4 guarantees normal return on all admitted abstract executions, E5 identifies actual call/result evidence. No Algorithm mathematical symbol, automatic defining equations, definitional fragment, func/pred promotion or implicit proof-time calls. Pure multivalued selection is allowed; no ambient effects/entropy, executable mathematical choice or arbitrary host callbacks. processed remains optional ghost set; ghost sequence records order if needed. Explicit computation applies the complete contract to an admitted result; no equality of separate calls or unique-value cache. Preserve strict independent evidence, T1–T8, certificate checking and scoped unsafe. Terminating labels cite a guarded existential of the conjunction of all postconditions (void implication). Template func/pred are logical-only; formal Algorithm signatures admit named inputs and repeatable requires/ensures with contravariant precondition/covariant postcondition implications and normal-return guarantee. Erase logical parameters from runtime, not evidence identity.
+
+Planning (not dispatch-ready): RELALG-01 — freeze grammar and resolve contexts, contract matching, symbolic verification and forwarding; reconcile CARGO-01. RELALG-02 — replace promotion and E1/E3 with relation-based typed E2/E4/E5, occurrence identities, recursion, terminating-label theorem export and citation; replace CARGO-02. RELALG-03 — revise set-loop VC, reachable failure, arbitrary permitted visits and ghost histories, selection tests; no new choice operator. RELALG-04 — revise computation evidence, cache, checker and native admission (TRUST-03–07/CARGO-04–07); no replay requirement for data-only generators, no equality or E5 from relational certificates alone. RELALG-05 — reconcile existing parser, resolver, Core/CFG, VC, Kernel, proof/artifact/CLI, diagnostics, docs and Formal consumers; audit all old promotion/determinism contracts before dispatch. Preserve owner holds, existing completed work, ledger and DAG; no implementation activation. Regression cases: multiple valid witnesses on equal inputs; typed independent call occurrences; universal normal return vs one successful path; failure/timeout; contract conjunction one witness; void implication; invalid logical Algorithm term; erased func/pred vs executable use; actual stronger precondition/weaker postcondition rejection; assumed contracts and provenance; recursion/circular evidence; explicit computation with checker; stale proof/cache; Rust boundary safety.
 
 Owner design sequence (not executable dispatches): (1) representation mapping including finite zero-origin sequence and numeric profiles; (2) Native Binding syntax and resolved identities; (3) native ownership/value/effect model; (4) unsafe trust/admission and evidence; (5) compiled computation runner, artifact/cache, independent checker/replay and resource accounting; (6) Cargo integration, Rust crate API export and configuration; (7) shared foundation/stdlib scope and Rust bindings. Reconcile EN/JA specs, grammar/diagnostics/examples and formal-model consumer impacts before freezing the relevant implementation contracts. Register reviewed replacement owner contracts and dependencies in the normal roadmap/ledger; no speculative implementation or deletion of existing checker code.
 
@@ -1297,6 +1301,24 @@ outputs; do not fabricate metadata to unblock these consumers.
 Exit: the user-facing-projections completion gate holds.
 
 ### Algorithm definitional semantics (specification amendment) [ ]
+
+> **Hold — superseded in part by RELALG (PR #21, 2026-12-07).** The
+> definitional fragment, defining equations (old §20.13.6), computation
+> uniqueness obligation, promotion axioms, and E1/E3 that tasks in this
+> section assume were removed from the specification by the relational
+> Algorithm semantics. Do not dispatch tasks from this section under
+> those premises until RELALG-05 reconciles them. Implemented code
+> premised on the removed material (e.g. the VC53 E1 producer and
+> `accepted_defpred_template_functor_and_promoted_algorithm_actuals`)
+> is a RELALG-05 removal/migration target.
+> Held contracts in this section: ALGDEF-CORE54-DEFINING-EQUATIONS,
+> ALGDEF-VC56-INDUCTION-HYPOTHESIS, ALGDEF-VC58-COMPUTATION-UNIQUENESS,
+> ALGDEF-CHECKER280-DEFINITION-CYCLES,
+> ALGDEF-RESOLVE33-ALGORITHM-REFERENCES, ALGDEF-VC57-PROMOTION-FACTS,
+> ALGDEF-VC59-IMPORTED-PROMOTION-FACTS, ALGDEF-PARSER-FAIL,
+> ALGDEF-VC53-NORMAL-RETURN, ALGDEF-RESOLVE-CALL-EDGES,
+> ALGDEF-COMPUTATION-ADMISSION, DOC-RR-EQUATION-TESTS, and the
+> VC53-PROOF-CALLER-ENSURES-E1 series.
 
 The September 2026 amendment to specification chapters 10, 11, 16, 20, 22,
 and 23 adds definitional algorithms, measured `ensures` self-reference,

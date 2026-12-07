@@ -559,7 +559,7 @@ Task 35 therefore records the following boundary:
 
 These local rules are outside `check_kernel_evidence`; their success is not a
 certificate acceptance. Here **contract E1** means
-[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 not envelope invariant E1 above. The bounded source example is
 [`idalgo`](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz).
 The [checker API](./checker.md#bounded-varsole-return-local-validation) owns

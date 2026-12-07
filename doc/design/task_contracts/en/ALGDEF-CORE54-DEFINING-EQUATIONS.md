@@ -1,4 +1,11 @@
 # Task ALGDEF-CORE54-DEFINING-EQUATIONS: definitional-algorithm defining equations
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-CORE54-DEFINING-EQUATIONS.md).
 Status: planned. Tier: full. Owner: [Core plan](../../mizar-core/en/00.crate_plan.md); consumers: [VC plan](../../mizar-vc/en/00.crate_plan.md), [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: Core 42, 43, and 46 in the [algorithm task graph](../../mizar-core/en/source_family_decomposition.md#accepted-algorithm-coreir-task-graph). The fragment has no loops, so this task checks exhaustiveness on the statement tree itself; Core 48 keeps the general missing-`return` diagnostic for other bodies.

@@ -1,4 +1,11 @@
 # Task ALGDEF-RESOLVE-CALL-EDGES: source algorithm calls and definition dependencies
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-RESOLVE-CALL-EDGES.md).
 Status: frozen for complete source recursive-group membership. Tier: full gates. Owner: Resolver; consumers: Checker280, Core46 and VC call/group owners.
 Authority: [direct/mutual recursion and partial algorithms](../../../spec/en/20.algorithm_and_verification.md#208-recursive-definitions), [group induction](../../../spec/en/20.algorithm_and_verification.md#20134-recursive-algorithm-encoding), [VC components](../../architecture/en/07.vc_generation.md), [definition-block/application grammar](../../../spec/en/appendix_a.grammar_summary.md), [recursion confinement](../../../spec/en/10.functors.md#1033-non-recursive-definitional-layer), [algorithm synonyms](../../../spec/en/11.symbol_management.md#1112-functor-synonyms), [cycle boundary](ALGDEF-CHECKER280-DEFINITION-CYCLES.md#scope).

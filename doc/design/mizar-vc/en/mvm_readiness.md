@@ -8,7 +8,7 @@
 
 - Language authority: [§20.1](../../../spec/en/20.algorithm_and_verification.md#201-algorithm-syntax),
   [§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability),
-  [§20.13.1 E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+  [§20.13.1 E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
   and [§20.13.7 T1–T8](../../../spec/en/20.algorithm_and_verification.md#20137-certified-computation-import-t1t8).
   Existing AST-LOWER,
   AST-CONTRACT,

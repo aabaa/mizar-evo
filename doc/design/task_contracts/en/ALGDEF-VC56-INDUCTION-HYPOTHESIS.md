@@ -1,4 +1,11 @@
 # Task ALGDEF-VC56-INDUCTION-HYPOTHESIS: algorithm induction-hypothesis context
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/ALGDEF-VC56-INDUCTION-HYPOTHESIS.md).
 Status: planned. Tier: full. Owner: [VC plan](../../mizar-vc/en/00.crate_plan.md); consumers: [Proof plan](../../mizar-proof/en/00.crate_plan.md) (future E2 adoption), [test plan](../../mizar-test/en/00.crate_plan.md).
 Dependencies: Core 46 and 52 (terminating intent, header measure, recursive-group membership); VC 43, 47, 51, and 52 (postcondition, invariant, and measure formulas) and VC 44 (call substitution) in the [algorithm VC graph](../../mizar-vc/en/source_vc_decomposition.md#accepted-algorithm-vc-task-graph).
