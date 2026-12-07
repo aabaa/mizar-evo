@@ -824,7 +824,11 @@ pred_param      ::= identifier "be" "pred" "(" type_list ")" ;
 func_param      ::= identifier "be" "func" "(" type_list ")" "->"
                     type_expression ;
 algorithm_param ::= identifier "be" [ "terminating" ] "algorithm"
-                    "(" [ type_list ] ")" "->" type_expression ;
+                    "(" [ algorithm_param_signature ] ")" "->" type_expression
+                    { requires_clause } { algorithm_param_ensures } ;
+algorithm_param_signature ::= type_list | named_algorithm_param { "," named_algorithm_param } ;
+named_algorithm_param ::= identifier ":" type_expression ;
+algorithm_param_ensures ::= "ensures" formula ;
 type_list       ::= type_expression { "," type_expression } ;
 
 param_name      ::= qualified_symbol [ template_args ] ;
