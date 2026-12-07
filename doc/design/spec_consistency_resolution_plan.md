@@ -19,7 +19,7 @@ Assign each X item **one primary next-action track**. Mixed items can have secon
 | C | Deterministic consistency correction, example or editorial work | X01, X05, X06, X07, X08, X09, X10, X17, X23, X32, X40, X48, X50, X62, X69, X70, X71, X72 | 18 |
 | Total | Complete primary partition | X01–X72 | 72 |
 
-The D items form seven discussion packages (P1 owner-accepted; P2–P7 pending). Only genuinely undecided aspects need owner decisions; the rest of their content is correction, formalization or implementation. Do not require approval of a new algorithm for every proof rule or data structure. P7 is a collection of small integration/policy questions, not a redesign of Rust/Cargo. In particular, the 15 F items must not be mistaken for 15 new features.
+The D items form seven discussion packages (P1–P2 owner-accepted; P3–P7 pending). Only genuinely undecided aspects need owner decisions; the rest of their content is correction, formalization or implementation. Do not require approval of a new algorithm for every proof rule or data structure. P7 is a collection of small integration/policy questions, not a redesign of Rust/Cargo. In particular, the 15 F items must not be mistaken for 15 new features.
 
 ## 2. Design invariants (do not reopen by default)
 
@@ -64,11 +64,55 @@ Acceptance: scope-aware type guards and reduct identities; rejection or admissib
 ### P2 — Templates and reference/header syntax
 Primary D: X18, X21. Related F: X19, X22; C: X17, X23, X69; dependencies P1, P3/P4 contract signatures.
 
-- Decide the theorem declaration header, bare `theorem L:` versus optional/required explicit `L[T,...]:`, and whether formal lists select/order all dependencies or only an independently justified subset. Resolve dependent prior parameters, named type vs value roles, `bound_type` Mode normalization and restricted qua_arg, and parenthesized type expressions. Prefer one canonical declaration/reference scheme and fewer redundant spellings; inspect existing accepted/rejected corpus before choosing. No silent choice from old examples.
-- Preserve explicit Algorithm actuals, exact declared signature and formal/actual contract implication. Distinguish syntax/type viability, inferred type actuals and proof obligations. Suggested: select based on the specified syntactic/typed viability and specificity; a failed arbitrary proof obligation is an error for the selected instance, not a search for a more permissive overload. Establish any statically decidable bound mismatch in the viability stage under the declared policy. Clarify forwarding and opaque proof/erased-parameter provenance. 
-- Domain/definedness of logical func/pred actuals, dependent substitution, contract variance and bounded-domain correspondence are F items; keep them explicit but do not force a new higher-order type system.
+**Owner decision accepted (2026-12-08): all three P2 proposals approved.** This records the agreed design direction; the normative EN/JA amendments and formal/implementation validation are pending. X18 and X21 are decision-resolved as to the three proposals below, not implementation-closed. Remaining syntax details and formal obligations are identified separately.
 
-Acceptance: one formal parameter order with dependency closure, example for ordinary values/types/logical symbols/Algorithms, declared-only inference and explicit actuals, missing/incompatible/ambiguous actual controls, no proof-failure fallback and no automatic promotion. Validate by citation and executable template calls independently.
+#### P2-1 (X18): Explicit theorem template parameter lists
+
+- Declare template parameters using the existing leading `let` declarations of a `definition` block. A parameterized theorem explicitly lists its formal parameters after the label, as in `theorem ClosedUnderCompose[A,F,P]:`. The ordinary non-parameterized theorem form `theorem Label:` remains available.
+- The explicit list follows the declaration order of the formal parameters. It includes all required dependencies, including earlier formals on which a listed formal's type, signature or applicable constraints depend. It need not include unrelated block parameters. An omitted parameter must genuinely be independent of the admitted theorem instance; no free schema parameter, required guard or dependency may escape its declared scope.
+- The list is an explicit public interface, not a list that the elaborator silently changes when a proof body is edited. Check dependency closure and admission; do not repair an invalid header by silently inserting, reordering or dropping formals.
+- The use-site form remains `by Label[actuals]`, with actuals in the declared formal-list order. Theorem schema actuals are explicit; do not introduce inference of omitted schema actuals by this decision. Prefer ordinary universally quantified theorems when only mathematical value generalization is needed.
+- Preserve the distinct roles of type, value, logical functor/predicate and Algorithm formals. Algorithm formals remain Algorithm-only under §18.8.4; the theorem-header change does not make Algorithms mathematical symbols or introduce runtime callables.
+
+Illustration (schematic, not verified source):
+```mizar
+definition
+  let A be type;
+  let F be func(A) -> A;
+  let P be pred(A);
+  theorem ClosedUnderCompose[A,F,P]:
+    (for x being A st P(x) holds P(F(x)))
+    implies
+    for x being A st P(x) holds P(F(F(x)))
+  proof
+    ...
+  end;
+end;
+```
+A citation such as `by ClosedUnderCompose[Nat, Succ, EvenPred];` presupposes actual admitted logical declarations with the required signatures and guards. The names are illustrative, not claims about library availability.
+
+#### P2-2 (X21): Separate instantiation, viability, ranking and proof admission
+
+- Retain the existing restricted omitted-type-actual inference for func/pred templates: mode-unfolded declared argument types, unique inference, no search through widened types or cluster closure, and no inferred explicit qua view. Ambiguous inference requires explicit actuals under the existing rule. Algorithm actuals are always explicit.
+- Determine the formal/actual correspondence and expand the template candidate signatures; check structural and statically decidable type/signature applicability, including the resolved inheritance view and the existing bound/inference distinctions. Distinguish a statically inapplicable candidate from an unproved arbitrary logical obligation. A name or type hierarchy alone is not evidence of a required semantic guard.
+- Rank viable candidates by the P1 specificity decision and preserve the existing non-template priority only in its specified equal-specificity case. Ordinary overload roots compete; coherent refinements are joined under their own accepted rules. No new ranking by proof-search success, cost, or arbitrary logical constraint strength.
+- For the selected instance, establish all applicable inhabitation, explicit constraints, domain/definedness, logical-symbol signature/domain compatibility, Algorithm formal/actual contract implications and other required admission conditions, under the active trust policy. Preserve dependency and evidence identities, including erased logical parameters and forwarded formals. Never publish an admitted instance based on an unresolved obligation.
+- Failure, incompleteness or timeout of a proof obligation for the selected instance is a verification failure, not a reason to fall back to a less-specific overload or infer different actuals. Do not make overload resolution depend on ATP search success. This does not prevent ordinary candidate rejection for a statically established type or signature mismatch. Precisely distinguish the decidable applicability checks from proof admission when reconciling Chapters 18–19.
+- Retain the approved relational Algorithm contract matching rules: explicit actual declaration identity, exact declared input/result types with aligned binders, formal precondition implies actual precondition, formal precondition plus actual postcondition imply formal postcondition, and a terminating actual for a terminating formal. Preserve trust dependencies and no mathematical promotion.
+
+#### P2-3 (X18): Mode bounds
+
+- Permit a Mode as a bounded-type-parameter bound where normalization establishes the corresponding structural bound, resolved inheritance view, dependent arguments and required attributes; for example `let T be type extends Group;` or `let T be type extends VectorSpace[K];`, subject to the actual accepted declarations.
+- Align `bound_type` with this intended surface syntax in the later grammar revision. Do not interpret this approval as unrestricted bounds over arbitrary type expressions with no corresponding structural view. Preserve the P1 rule for unambiguous implicit paths and explicit qua disambiguation.
+- Inhabitation and sethood obligations concern the actual domain represented by the bounded parameter, not merely the existence of a structure object or the spelling of a Mode. The existing stated Element of {} correspondence and the distinction between empty carrier membership and type inhabitation require the X19/X45 formal check. No new existence axiom or claim of certified library semantics is made here.
+
+#### Remaining validation and correction
+
+Reconcile Chapters 3, 12, 16, 18–20 and Appendix A, including the declaration grammar, reference/formal-list correspondence, dependency closure and the previously inconsistent theorem examples. Exact treatment of restricted qua_arg, its zero-step identifier alternative, parenthesized type expressions, and the formal-list/header syntax in other declaration kinds remains to be checked against the approved principles; this decision does not independently extend those grammars. The exact classification of static bound applicability versus required proof, especially for inferred versus explicitly supplied type actuals, must preserve the prior inference restriction and no-fallback rule. Do not widen inference or make ATP a ranking oracle.
+
+Domain/definedness for logical func/pred actuals, dependent substitution, contract variance, bounded-domain encoding and exact proof/evidence admission remain F items X19/X22 (and related X15/X16/X45). Check the prior corpus against the approved header rule; migrate obsolete examples/tests through reviewed contracts, not by treating their current presence as proof of parser admission. No new higher-order type system.
+
+Acceptance: explicit dependency-closed theorem interface in declaration order, correct ordinary and schema citations, rejected missing/reordered/dependency-omitting lists, valid and invalid normalized Mode bounds with selected views, declared-only inference and explicit Algorithm actuals, statically inapplicable candidate versus failed selected obligation, no proof-failure fallback and no automatic promotion. Validate by citation and executable template calls independently; no tests executed here.
 
 ### P3 — Algorithm surface and operational semantics
 Primary D: X24, X25, X26, X28, X29. Related F: X31, X34, X35; L: X30, X55; P4/P5/P6 downstream.
