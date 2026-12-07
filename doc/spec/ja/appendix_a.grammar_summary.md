@@ -462,7 +462,8 @@ definition_parameter_decl ::= "let" definition_parameter_binding
                               [ definition_parameter_constraint ] ";" ;
 definition_parameter_binding ::= definition_qualified_vars
                                | pred_param
-                               | func_param ;
+                               | func_param
+                               | algorithm_param ;
 definition_qualified_vars ::= definition_explicit_vars [ "," definition_implicit_vars ]
                             | definition_implicit_vars ;
 definition_explicit_vars ::= definition_qualified_segment
@@ -797,6 +798,8 @@ template_item   ::= attr_def
 pred_param      ::= identifier "be" "pred" "(" type_list ")" ;
 func_param      ::= identifier "be" "func" "(" type_list ")" "->"
                     type_expression ;
+algorithm_param ::= identifier "be" [ "terminating" ] "algorithm"
+                    "(" [ type_list ] ")" "->" type_expression ;
 type_list       ::= type_expression { "," type_expression } ;
 
 param_name      ::= qualified_symbol [ template_args ] ;
