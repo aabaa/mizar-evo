@@ -219,6 +219,12 @@ priority over all other tasks, including the M1 and adopted-wave queues.
   Run the full cargo test suite on the current main revision and record the
   result; no GitHub Issue for mizar-evo (todo-driven project).
 
+- [ ] **WEEKLY-FULL-TEST-20261207 — local full-suite verification of main
+  (week of 2026-12-07); full tier.** Owner decision 2026-11-23: weekly
+  full-test Issue per project on Mondays at 09:00 JST, verification local-only.
+  Run the full cargo test suite on the current main revision and record the
+  result; no GitHub Issue for mizar-evo (todo-driven project).
+
 ### M1 Dispatch Policy
 
 **Milestone: trusted source-to-artifact verification (open).** This policy is
