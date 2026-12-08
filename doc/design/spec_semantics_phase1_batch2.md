@@ -1,6 +1,6 @@
 # Specification semantic precision — Phase 1, Batch 2: Templates, resolution and implementation registration
 
-**Status:** paper-level design analysis following the owner-approved Batch 1 directions and P1/P2/P7, including independent-review M1/M2/m2/m5/m4. This note distinguishes derived rules, remaining public choices and implementation work. It neither changes the normative language nor authorizes dispatch. The decision questions in section 8 require owner agreement.
+**Status:** paper-level design analysis following the owner-approved Batch 1 directions and P1/P2/P7, including independent-review M1/M2/m2/m5/m4. This note distinguishes derived rules, remaining public choices and implementation work. It neither changes the normative language nor authorizes dispatch. The owner has approved all B2-Q1–Q6 directions, including revised Q2/Q3/Q5. Sections 10–11 are the final decision authority and supersede conflicting initial proposals in sections 2–9. Mathematical details, normative amendments and independent review remain pending.
 
 ## 1. Authority and boundary
 
@@ -57,7 +57,7 @@ For a fixed role, notation, arity and visible scope, enumerate eligible ordinary
 
 Ordinary proof prerequisites may be supplied by named evidence or accepted automated derivations under the existing proof policy, never by type ranking. In particular, if two candidates have the same declared parameter vector but different arbitrary constraints, both remain ordinary competing roots; one cannot use proof failure to make the other unique. If the more-specific root has a requires/assume that fails, the expression is rejected, even if the broad root could have worked.
 
-The current §19.6.1 explicitly rejects a whole call when a considered template reports ambiguous inference before ranking. This differs from proven inapplicability. Preserve that behavior as the conservative starting point; Q3 asks whether to retain it for underdetermined/contradictory omitted-type inference after initial role/name/arity filtering or skip only the non-instantiable template and permit another ordinary root. Do not silently change this observable choice. Explicit actuals or qualification can resolve either kind of ambiguity. No ranking by proof failure under either alternative.
+The current §19.6.1 explicitly rejects a whole call when a considered template reports ambiguous inference before ranking. This old rule is superseded by accepted Q3 (§10): exclude only the candidate with failed static deduction (including underdetermined or conflicting omitted type actuals). If no viable candidate remains, issue the relevant deduction/no-viable diagnostic. Explicit actuals or qualification can resolve the deduction failure. Pending or failed proof admission for a selected candidate is not static deduction failure; no fallback.
 
 ### 4.1 Specificity as a witnessed comparison, not implicit-conversion transitivity
 
@@ -72,6 +72,8 @@ Reference selection: compute the finite eligible viable roots; retain those with
 Only accepted refinements of the selected root can contribute. Coherence must establish the same mathematical value/truth on the common admitted domain, after actual/view substitution. A type fact on a reduct is not a same-value result fact unless that correspondence is established. For the same normalized radix, arguments and value/view, retain the union of all signed facts, including both polarities if derived under contradictory local assumptions; this does not license an unrelated type or a globally inhabited attributed type. Recommend representing such a union only as a local fact set, with the root's already admitted exposed radix/type as the baseline and normal static guard checks on that value; not as a newly declared Mode or a fresh witness. If a unique compatible exposed view cannot be established, reject the join with its actual incompatibility. No arbitrary result-view fallback, no blanket contradiction error solely for the local signed pair, no loss of justified local facts. Q4 resolves the exact local exposed-type rule. E0204 remains for incompatible structural/metadata joins; E0122/E0430 distinguish mandatory existence and genuine global inconsistency as Batch 1 states. A result with locally contradictory facts is not automatically globally nonempty.
 
 ## 5. Logical schema actuals and Algorithm contract substitution (X22)
+
+**Scope correction:** the initial automatic reduct-conversion proposal below is superseded by §10 Q5. The general converted-application formulas illustrate the reason for rejecting implicit value-changing adapters, not an admitted conversion rule. Actual logical symbols require same-value static variance and no additional effective assume application restriction. The Algorithm contract analysis is unchanged.
 
 A logical func/pred formal is a schematic symbol, not an arbitrary first-order function object. For actual A and formal F, align all earlier Template values/types, input binders and result types. Let G_F(x) be the formal domain guard and D_A the actual's application/definedness guard. Construct fixed admitted input conversions c_i in dependent argument order. The paper-level obligations are:
 ```text
@@ -134,7 +136,7 @@ Complete the Batch 1 Q5 direction without adding a search engine: for a fixed re
 
 ## 8. Initial owner-visible questions
 
-Historical initial proposals; see §10 for the accepted revisions of Q2, Q3 and Q5. These supersede the conflicting earlier proposals.
+Historical initial proposals; see §10 for accepted revisions of Q2, Q3 and Q5, and §11 for acceptance of Q1, Q4 and Q6 and the final disposition. These supersede conflicting earlier proposals.
 
 The main directions P1/P2/P7 and Batch 1 are already agreed. The following narrow proposals resolve actual public-behavior gaps; no extra language features are assumed.
 
@@ -157,14 +159,14 @@ No independent redesign of namespace rules, theorem statuses, native generics or
 | Ordinary theorem with value G only; mixed schema with other bound values | Guarded universal closure; no hidden free variable or assumption. |
 | Same spelling via two Cargo versions; same declaration via two aliases | Distinct identities in first case; deduplicate identical candidate in second. |
 | Type family N with two structures having different carriers | No arbitrary structure value selected for an executable or term instance. |
-| Nonempty structure family, empty carrier of one admitted member | No element-domain admission for the whole family; structure-only interface unaffected. |
+| Nonempty structure family, empty carrier of one admitted member | Under accepted Q2, bounded type admission concerns the structure type; no extra carrier nonemptiness requirement. Explicit dependent element/membership uses need their own evidence. |
 | Inferred T differs at two formal occurrences; explicit common T provided | No widening-based inference; explicit actual may pass ordinary viability. |
 | More-specific candidate's arbitrary assume/requires not established | Selected proof fails; no broader candidate fallback. |
 | Two equivalent template-derived signatures and one equal non-template | Non-template wins existing tie; two distinct equivalent templates alone ambiguous. |
 | Diamond paths and dependent arguments | No implicit path guess or pooling of unrelated view facts. |
 | Same-root coherent refinements produce locally opposite attributes | Retain supported scoped facts; no automatic unrelated type or new existence. |
 | Logical actual narrower domain or non-total definedness on formal domain | Reject; guard check is universal, not a sample input check. |
-| Logical functor with renamed reduct input | Substitution preserves the actual reduct; direct symbol-only replacement invalid. |
+| Logical functor with renamed reduct input | Reject direct actual under accepted Q5; require an explicit admitted wrapper that performs the reduct. |
 | Algorithm actual weaker requires, stronger ensures, exact types | Compatible if proofs and required E4 admitted; partial actual cannot meet terminating formal. |
 | Forwarded formal has only E2; caller uses E4 | Reject missing normal-return guarantee; no cyclic evidence. |
 | impl candidate matching ensures without explicit registration | Not executable through that notation (unless admitted primitive). |
@@ -175,7 +177,7 @@ No independent redesign of namespace rules, theorem statuses, native generics or
 | Primitive plus user impl; equal-specificity different targets | Reject primitive conflict / ambiguous impl, not silent override. |
 | Unbound parameter prefix, later registration, or unproved subsumption edge | No generated term, retroactive activation or unsupported shortcut. |
 
-Affected normative sections: Ch.2 impl keyword; Ch.10–12 notation/visibility/declaration placement; Ch.16 header/reference grammar and guarded publication; Ch.17 parameter binding; Ch.18 bounded domain/formals/actuals/inference/compatibility; Ch.19 scope, selection/refinements; Ch.20 executable admission and SCC/contract rules; Ch.22 diagnostics; Ch.23 native/export/registration indexes; Appendix A/B and examples. Retain the existing chapter units and coordinated bilingual revision. No changes to normative source, parser, current implementation, task contracts, ledger/DAG or Formal repository. The formal arguments are conditional on accepted guards, interpretation and finite/path correspondence; no machine-checked theorem, local build/proof/parser/runtime tests or independent review has been performed. Batch 2 is an initial paper-level analysis pending the owner-visible choices above. Batch 3 can use the already approved decisions, and must not silently assume unresolved B2 choices.
+Affected normative sections: Ch.2 impl keyword; Ch.10–12 notation/visibility/declaration placement; Ch.16 header/reference grammar and guarded publication; Ch.17 parameter binding; Ch.18 bounded domain/formals/actuals/inference/compatibility; Ch.19 scope, selection/refinements; Ch.20 executable admission and SCC/contract rules; Ch.22 diagnostics; Ch.23 native/export/registration indexes; Appendix A/B and examples. Retain the existing chapter units and coordinated bilingual revision. No changes to normative source, parser, current implementation, task contracts, ledger/DAG or Formal repository. The formal arguments are conditional on accepted guards, interpretation and finite/path correspondence; no machine-checked theorem, local build/proof/parser/runtime tests or independent review has been performed. Batch 2 has completed its initial paper-level analysis and owner decision stage. Sections 10–11 contain the authoritative accepted directions. Batch 3 may rely on them, not on superseded proposals or on unproved mathematical details.
 
 
 ## 10. Owner discussion: Q2, Q3 and Q5
@@ -208,7 +210,7 @@ The owner's preference for candidate-local deduction failure was conditional on 
 
 The owner accepted explicit wrappers instead of automatic reduct conversions for logical func/pred actuals, and supported rejecting additional assume-domain restrictions to avoid repeated implication proof search. Adopt the conservative compatibility rule: static contravariant input and covariant result same-value widening, under exact aligned dependent guards and admitted declarations; no implicit value-changing view/reduct adapters. Where a reduct is required, use an explicitly verified deffunc/defpred or ordinary wrapper definition with the requested signature. For actual declarations with an additional effective assume application restriction, reject direct schema admission rather than attempt general implication proofs, including restrictions inherited through aliases or instantiated actuals. This is not a ban on assume statements inside a proof. Do not bypass any unresolved application/definedness or instance-admission condition: only use actuals already admitted on the entire declared domain under their established parameter guards. Wrapper definitions must establish their application obligations at definition verification. No general ATP implication search for signature matching; retain accepted declaration evidence and dependencies. For Algorithm formals, retain exact signature matching and required pre/postcondition implication and normal-return checks; the logical actual restriction does not remove those contract checks. This supersedes the initial automatic term-level conversion proposal in §5/§8 and its corresponding acceptance control.
 
-The owner subsequently explicitly approved the revised Q2 semantics and omission rule, noting the existing Mizar dependent-type omission practice. This note records the owner observation, not an independent audit of legacy Mizar. Q2, Q3 and Q5 are decision-resolved at the agreed direction level. Q1, Q4 and Q6 remain proposed pending explicit confirmation; no additional owner decisions are inferred. No normative edits, parser/proof tests, implementation or restart.
+The owner subsequently explicitly approved the revised Q2 semantics and omission rule, noting the existing Mizar dependent-type omission practice. This note records the owner observation, not an independent audit of legacy Mizar. Q2, Q3 and Q5 are decision-resolved at the agreed direction level. The owner subsequently approved Q1, Q4 and Q6 as well; see §11. No additional owner decisions are inferred. No normative edits, parser/proof tests, implementation or restart.
 
 ### Q2 — acceptance controls for the coordinated rewrite
 
@@ -220,3 +222,39 @@ The owner subsequently explicitly approved the revised Q2 semantics and omission
 - Reconcile the current Ch.18 bounded-type encoding, notation remapping and old `PermProduct`/Ch.19 examples, including the obsolete value/view actual for a type formal. Preserve explicit theorem schema dependencies and static Algorithm actuals; the new omission rule is scoped to func/pred declaration interfaces, not automatically every bracketed construct. Exact productions, tests and evidence remain follow-up work.
 
 These are design acceptance conditions, not claims that the examples currently parse or verify.
+
+## 11. Final owner agreement and Phase 1 handoff
+
+The owner explicitly accepted Q1, Q4 and all Q6 subproposals after accepting revised Q2, Q3 and Q5. All six Batch 2 public design directions are now accepted. Sections 10 and 11 supersede the initial alternatives and historical conditional language; this does not certify their implementation, exact grammar, general mathematical soundness or completion of the affected X items.
+
+### Q1 — theorem formal lists and value closure
+
+- A theorem schema exposes its required schematic type/func/pred formals and required value dependencies in declaration order. Check dependency closure, including signatures, bounds, constraints and proof dependencies. Other mathematical value parameters are universally closed with their corresponding dependent guards; do not leave an unbound parameter or assumption. Value-only ordinary theorems retain guarded universal closure and ordinary citation.
+- Keep Algorithm formals Algorithm-only. This decision does not introduce Algorithm-valued mathematical terms or theorem schema formals. A schema may not assume an unlisted schematic parameter without justified independence.
+- Q2's restricted reconstruction of omitted type formals from exposed value actuals is for func/pred declaration interfaces; it does not waive theorem schema interface dependency requirements. Reconcile Ch.16/18/A.16 and the existing Algorithm header independently, with no arbitrary partial actual-list syntax.
+
+### Q4 — same-root local refinement facts
+
+- Retain supported signed attribute facts about the same mathematical result under the same resolved value/view and local premises, including both polarities if the local context is contradictory. Use the already admitted exposed root type as the baseline in this contradictory local case; the usual compatible refinement join remains applicable in ordinary cases.
+- Do not introduce a new inhabited Mode, new witness, unrelated type fact, arbitrary alternate view or proof-explosion rule in automatic inference. Apply the accepted static guard/closure and overload ambiguity rules. If no usable unambiguous exposed type/view can be obtained, report the actual failure.
+- Reject genuinely incompatible structural/dependent views or metadata joins. A fact about a reduct is not automatically a fact about the original value. E0204 remains a genuine incompatible-join diagnostic; distinguish E0122 missing mandatory inhabitation and E0430 authenticated global inconsistency from a scoped signed contradiction. Maintain all selected refinement obligations and no proof-failure fallback.
+
+### Q6 — initial impl interface and binding
+
+- Q6-1: use the existing synonym-like declaration positions with the accepted new impl keyword. Both operands refer to existing resolved declarations; no new notation block or implicit promotion. Initial operand correspondence is a bijection of typed loci, allowing permutation, not repeated/dropped operands, constants as pattern conditions or computed arguments. Use an explicit wrapper Algorithm for more complex mappings. Evaluate original source operands once in left-to-right order before applying the permutation. Exact qualified-name/template-pattern grammar remains a normative follow-up.
+- Q6-2: keep typed specialization by declared operand signature. The selected Algorithm's requires, and other admitted restricted-domain conditions, are recorded execution-domain obligations rather than ranking criteria; no additional registration keyword is required. Establish applicable preconditions, all-execution normal return on that domain, admitted result equality, representation and effect boundaries with the required trust dependencies. Partial correctness alone is insufficient. If the selected implementation's obligation fails, do not choose a less-specific registration.
+- Q6-3: reject competing user impl registrations for an already admitted primitive in the initial design. Distinct equivalent competing implementation targets are ambiguous; importing the same resolved entry twice does not duplicate its identity. No implicit replacement, precedence by import order or direct mathematical Native Binding.
+- Q6-4: freeze executable registration selection in the definition-time activation context, including Template bodies. Specialize the already bound target and explicit formal actuals; never replace it by a later caller-visible registration. Use an explicitly supplied Algorithm formal where the generic interface needs a configurable execution dependency. Preserve mathematical/reflection identity and ordinary explicit by-computation semantics. Include lowered and substituted call edges in the relevant SCC, normal-return, trust and executable-closure checks; no delayed binding or circular evidence as in review M2.
+
+### Consolidated disposition
+
+| Decision | Status and governing rule |
+|---|---|
+| B2-Q1 | Accepted, above: explicit schema interface and ordinary value closure; Algorithm-only formal role. |
+| B2-Q2 | Accepted revised rule, §10: bounded T is a structure type, not an implicit Element or hidden structure value; named type actuals; limited inference from exposed value-formal declared types. Supersedes Batch 1 Q1 only in this respect. |
+| B2-Q3 | Accepted revised rule, §10: candidate-local static deduction failure; existing specificity and equal-specificity non-template tie priority; no proof-failure fallback. |
+| B2-Q4 | Accepted, above: retain scoped supported signed facts, not a new inhabited type or arbitrary view. |
+| B2-Q5 | Accepted revised rule, §10: same-value static variance, explicit reduct wrappers, reject additional effective assume domain restrictions for logical actuals; retain exact Algorithm signature and contract checks. |
+| B2-Q6 | Accepted, above: initial restricted mapping, typed specialization and requires obligation, primitive conflict rejection, definition-time binding including Templates. |
+
+Phase 1 Batch 3 may proceed with these decisions and the accepted Batch 1 directions (as revised by B2-Q2). Its dependent obligations include operational evaluation order and permutation, dependent type/value substitution, normal-return and termination guarantees, hidden recursive edges through static instantiation/impl, and ghost and state rules. Batch 4 owns reflection/meaning and Batch 5 owns independent evidence/native execution. Carry forward the exact path/guard correspondence, finite admissible matching and remaining proof obligations, without treating them as established theorems. All acceptance controls are schematic, not executed tests. No normative EN/JA/EBNF edit, parser/proof/build/runtime test, independent review, implementation or task/ledger/DAG change, merge or implementation restart is authorized by this record.
