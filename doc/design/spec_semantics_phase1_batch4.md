@@ -1,6 +1,6 @@
 # Specification semantic precision — Phase 1, Batch 4: reflection, Binder and meaning admission
 
-**Status:** paper-level semantic design note. Batches 1–3 and P5/M3 are binding design directions; the six narrow proposals B4-Q1–Q6 below are submitted for owner decision, not silently adopted. This note does not amend normative EN/JA prose or EBNF, establish actual parser support, freeze an AST ABI, prove the model mechanically, or authorize implementation dispatch.
+**Status:** paper-level semantic design note. Batches 1–3 and P5/M3 are binding design directions; B4-Q1–Q3 and Q5–Q6 are owner-approved; Q4 is open with a revised proposal in §12, superseding its initial recommendation in §§5/10. This note does not amend normative EN/JA prose or EBNF, establish actual parser support, freeze an AST ABI, prove the model mechanically, or authorize implementation dispatch.
 
 ## 1. Authority and scope
 
@@ -144,3 +144,23 @@ The translation traverses finite supported syntax (T2/T3 emit finite original fo
 | X56 | Preserve mathematical reflection identity and static execution-only impl. |
 
 Correction targets Ch.3 expr typing, Ch.13 §§13.9–10, Ch.14/16 proof contexts, Ch.17 inhabitation, Ch.18–19 resolution, Ch.20 §§20.1/2.5/5.3/9.2/12/13.1/13.7, Ch.22 diagnostics, Appendix A/B/D and examples. Need independent review of identity/congruence, activation correspondence and frame, typed open formation, substitution (including opaque), multi-head T4, match, erasure and sound finite meaning admission. These are paper-level rules/proof sketches, not completed soundness proofs. Exact public set-theoretic encoding, certified type predicates and pinned library obligations remain unfrozen. No parser/build/proof/runtime tests, new Formal proof, independent review or MML verification performed. No normative bilingual amendment, source implementation/task/ledger/DAG change, merge or restart authorization. Batch 5 must carry the complete-input/context/valuation interface but not assume the six owner proposals approved. 
+
+
+
+## 12. Partial owner agreement and revised Q4 discussion (2026-12-08)
+
+The owner accepted B4-Q1–Q3 and Q5–Q6. The owner questioned Q4's shadowing rule and asked whether a previously declared non-expr p in case p + q must be rejected, and whether expr equality tests the identity of the corresponding nodes without considering descendants. The original Q4 proposal in §§5/10 is withdrawn as a recommendation; the following revised proposal remains open, not inferred approved.
+
+### Revised pattern identifier rule (proposal)
+
+In an ordinary subexpression/capture slot, resolve lexical value bindings visible at the match before introducing pattern-local names. A previously declared expr-typed value is a value pattern: compare its syntax value with the entire corresponding subtree using structural equality. A previously declared non-expr value is a static type error, not a fresh capture, implicit reflection, or ordinary failed match. Check compatible pattern/scrutinee types and executable availability; no ghost-dependent ordinary match. A genuinely unbound name in a capture role introduces an immutable branch-local capture on first occurrence, and later occurrences compare the same captured syntax value structurally. Fixed resolved symbol-head roles remain distinct from capture roles, with unresolved ambiguity rejected. This proposal does not permit outer values to be implicitly shadowed. Existing first-match, otherwise, opaque-projection and repeated-capture C rules remain. An existing expr value pattern is not assigned the matched subtree's context or C. Binder head positions still need an explicit compatible rule preserving Var identity, full ordered capture group and reconstruction context; do not infer a new C for an already bound value just because a head matches. A fresh capture followed by explicit comparison remains available where the current capture context is needed.
+
+Examples: with predeclared p:expr of Nat, case p + q compares the left child to p and captures previously unbound q on success; with predeclared p:Nat reject statically even if p could be reflected. With p unbound, case p+p captures the first subtree and compares the second structurally. These are schematic, not parser tests.
+
+### Node matching versus equality and implementation
+
+Current Ch.20 §20.5.3 explicitly defines structural equality using node kind, resolved definition/instance, payload, saved opaque syntax, ordered substructure and UIDs (including Abs arity and ordered heads); §20.2.5 uses structural equality for repeated captures. Distinguish a pattern's fixed head test (e.g. same resolved addition symbol, with child patterns subsequently matched) from equality of two expr values (the entire subtree key). Comparing only a root tag/head symbol would equate the trees x+1 and x+2; comparing a variable node includes its declaration UID. Separate alpha-equivalence, semantic equality, contextual C and activation/state from structural equality as in accepted Q2/Q3.
+
+Recommend exact structural interning/hash-consing as an implementation optimization: a canonical immutable node key includes the full local structural payload and the canonical IDs of its ordered children, including a certified exact key for saved opaque syntax. Once canonicalized in the same interning domain, equality can use one ID comparison without recursively visiting descendants at comparison time. Hash collisions must be resolved by exact structural keys; a hash alone, pointer identity of uninterned objects, or process-local ID across different arenas/artifacts is not mathematical equality. Cross-domain comparison requires exact re-interning or structural comparison. Context/formation proof sidecars and C must not be lost when structural keys are shared. No mandatory particular data structure, ABI, or claimed implementation/benchmark. If the owner intends a different observable equality (e.g. identity of allocations or a root-only predicate), that would require a separate explicit semantic decision; no such change is inferred.
+
+Q4 remains pending owner confirmation of the revised rules. Q1–Q3/Q5–Q6 are accepted. No normative EN/JA/EBNF change, tests, implementation dispatch, task/ledger/DAG change, merge or restart authorization.
