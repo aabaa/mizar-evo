@@ -1,6 +1,6 @@
 # Specification semantic precision — Phase 1, Batch 4: reflection, Binder and meaning admission
 
-**Status:** paper-level semantic design note. Batches 1–3 and P5/M3 are binding design directions; B4-Q1–Q3 and Q5–Q6 are owner-approved; Q4 is open with a revised proposal in §12, superseding its initial recommendation in §§5/10; Q1's revised preferred construction direction and remaining owner decisions R1–R3 are recorded in §15, superseding §14's proposed mandatory val splice. Q2/Q3/Q5/Q6 remain accepted; final Q1/Q4 elaboration decisions are pending. This note does not amend normative EN/JA prose or EBNF, establish actual parser support, freeze an AST ABI, prove the model mechanically, or authorize implementation dispatch.
+**Status:** paper-level semantic design note. All Batch 4 owner design decisions are complete: B4-Q2/Q3/Q5/Q6 and the revised Q1/Q4 decisions R1–R3 in §15.2 were explicitly approved by the owner on 2026-12-08. Section 16 records the final agreement and takes precedence over historical alternatives and pending-status statements in earlier sections, including the proposed mandatory val splice in §14. Batches 1–3 and P5/M3 remain binding design directions, as refined here. Exact normative EN/JA prose and EBNF, deterministic elaboration and validation, certified library/formal correspondence and implementation contracts remain follow-up work. No claim of parser support, frozen AST ABI, mechanical proof, or implementation dispatch.
 
 ## 1. Authority and scope
 
@@ -318,3 +318,21 @@ The owner identified Herbrand's theorem and resolution as promising benchmarks. 
 ### 15.4 Handoff
 
 Q2/Q3/Q5/Q6 remain approved. Revised Q1 construction direction has favorable owner feedback; R1/R2 and revised Q4/R3 remain for explicit confirmation. Earlier mandatory val-splice proposal is superseded as the recommendation, not a normative rule. Settle these small observable choices, then Batch 5 (trust, independent execution evidence, certificate checking, native/primitive boundary and provenance). Defer complete raw AST data/API, symbol/sequence transport, full meta-theory formalization and benchmarks to reviewed subsequent contracts/research, not Phase 1 owner decisions. No normative EN/JA/EBNF amendments, parser/verification/runtime tests, independent review, frozen API, Formal proof, implementation/task/ledger/DAG changes, merge or restart authorization. 
+
+
+
+## 16. Final owner agreement and Batch 5 handoff (2026-12-08)
+
+The owner explicitly approved all three remaining decisions R1–R3 in §15.2. These are the final Batch 4 public design directions, superseding the alternative proposals and pending statuses in §§3, 5, 10, 12–15. The labels R1–R3 in §15.2 name the three owner decisions; they should not be confused with the existing Reflection construction rule names R1–R3 in §20.5.3.
+
+| Decision | Agreed direction |
+|---|---|
+| R1 (revised Q1): construction context | Introduce inferred `as expr` in the Algorithm declaration annotation position, retain `as expr of T` and the already admitted expected `expr of T` slots. Scope construction to the corresponding RHS/actual. Require unique represented-type inference and certified formation. No unrestricted cast or fallback. |
+| R2 (revised Q1): operand roles | In syntax construction only, admit one-layer represented-type resolution and structural embedding of syntax operands. Ordinary contexts use actual types, no implicit evaluation. Preserve nested expr and explicit syntax-value roles; separate or reject unresolved mixed-role expressions. `val` remains ghost-only mathematical meaning access, not a splice. |
+| R3 (revised Q4): patterns | An existing expr binding is a structural value pattern, an existing non-expr value binding in that role is a static error, and a fresh capture name is a new immutable binding. Repeated capture names compare the full structural key. A pre-existing Binder head tests identity without acquiring new reconstruction context C. All-fresh ordered captures provide reconstruction correspondence; equality alone does not transfer C. |
+
+All earlier approved Q2/Q3/Q5/Q6 principles remain in force: structural equality distinct from valuation and context, activation/state-sensitive meaning, syntax data may escape without implicit rebinding, certified typed witnesses and the separate raw/typed/meaning boundary, and certified T1–T8 import with no unrestricted evaluator. The expr_ naming convention remains a library/style convention, not a type-resolution rule. Structural equality includes descendants; hash-consing is an optional exact implementation optimization, not an equality of storage identities.
+
+The sample controls and research benchmark direction in §§15.1/15.3 are preserved. In particular, typed quantifier-free NNF/CNF transformations can be used as design controls, while the Herbrand theorem, substitution, unification, Skolemization and resolution research requires the later raw AST, model semantics and signature contracts. No benchmark implementation or formal proof is claimed. These are not restart gates.
+
+Batch 4 is complete **at the owner design-decision level**. Batch 5 may proceed with the trust model, independent execution evidence, certificate checking, native/primitive boundaries and provenance. The exact grammar and contextual acceptance rules, nested/mixed operand cases, first-order encoding/meaning and proof obligations, fixed library correspondence, API choices, normative bilingual rewrite, and independent review remain for the scheduled later work. No normative EN/JA/EBNF amendment, parser/proof/build/runtime test, Formal repository change, implementation/task/ledger/DAG change, merge or restart authorization was made.
