@@ -1,6 +1,6 @@
 # Specification semantic precision — Phase 1, Batch 5: trust, Kernel and executable evidence
 
-Status: paper-level design review, 2026-12-08. Recommendations B5-Q1–Q6 below are not owner-approved. This is not normative grammar, implementation support, a machine-checked proof, or dispatch authorization.
+Status: final owner design agreement, 2026-12-09. All B5-Q1–Q6 directions are accepted. §12 is authoritative and supersedes earlier proposals, particularly the old postcondition forms and three trust settings in §§1/4/7/10. This is not normative grammar, implementation support, a machine-checked proof, or dispatch authorization.
 
 ## 1. Authority and scope
 
@@ -39,7 +39,7 @@ m8: logical completeness of a witness, not physical step-log length. Allow exact
 
 A child certificate proving Q alone cannot substitute for R_A(x,r). Counterexample: A always returns 0 and has ensures result is Nat; r=1 satisfies its contract but is not a normal return. A general sufficient derived rule (subject to exact admission) is independent proof of existence of an admitted normal return and that every normal return equals r; together these entail R_A(x,r). Proof of E4 and a uniquely determining E2 can supply these premises (using exact x and all guards). Uniqueness of the public ensures alone without existence is insufficient. This rule need not be implemented in the initial checker; unsupported evidence is rejected. Native opaque leaves have the same rule, not a separate privilege. For a native interface whose abstract execution relation is explicitly assumed, that assumption remains in Delta; independent checking does not prove the native implementation realizes it.
 
-## 4. Checked postconditions and policy scope
+## 4. Checked postconditions and policy scope (initial proposal; see §12)
 
 Retain:
 - ensures Q: static proof, no runtime test required.
@@ -73,7 +73,7 @@ An admitted primitive is identified by resolved mathematical declaration/instanc
 
 SAT: Ch.21.7.5 states the current trusted in-process SAT re-search after Kernel derives instantiated formulas/CNF; audit B5D-01 identifies BatSat in the existing documented TCB and target independent checking. Do not claim current implementation independently verifies UNSAT. Target acceptance: authenticate premise/substitution/source authority and derive exact CNF and polarity in Kernel (or verify transformation under reviewed rules); independently check an UNSAT witness for that CNF. Search engine and witness generator need not be trusted. Satisfiability of some other CNF or an external UNSAT report proves nothing about this goal. No production format chosen (LRAT etc remain experiments). Unknown/incomplete SAT or invalid certificate is no proof; do not infer negation. Existing logical assumptions, translation, Kernel/checker, admitted primitives, representation/input boundary and execution platform remain trust basis as applicable. Trusted computation additionally trusts producer compilation/execution/report; independent checked propositions need not trust producer mathematical correctness if it cannot corrupt the boundary. No blanket trust in Rust crates. M5 paper-level review, not implementation soundness.
 
-## 7. Provenance and effective policy (X57)
+## 7. Provenance and effective policy (X57; setting names and profile scope superseded by §12)
 
 Distinguish local evidence method (kernel_verified relative to authenticated premises, computed, externally_attested etc.) from the actual transitive trust closure, from foundational TCB and from runtime provenance. Do not invent a new artifact status enum. Let D(c) be the guarantee-specific dependency set of an accepted claim, union of the actual proof premises, implicit typing/registration/meaning premises, admitted contract/termination assumptions and evidence authority, recursively. Keep dependency identities/paths including imported and lowered occurrences; if exact usage unknown take conservative superset. Admit cyclic recursion only through closed, justified induction rules, not mutually asserted proof artifacts. Track unresolved draft/open obligations, deliberate assumed statements, unsafe ensures/terminating, trusted computation, external attestation, unverified representation/native correspondence separately; an actual unresolved dependency, not simply a source modifier, matters. Record execution provenance independently; mere data-only generation does not create a mathematical premise. A proof using unsafe ensures may be locally checked but remains conditional. An independently accepted proof of the exact same claim with weaker dependencies may replace its evidence; merely rechecking a conclusion against the same unverified premise does not discharge it.
 
@@ -112,7 +112,7 @@ Accepted X67 supersedes old Ch.23.2 machine-checked whole relation equivalence r
 | New generator, independently proved unchanged mathematical proposition | May reuse proof after actual dependency/policy check |
 | Timeout in verified terminating Algorithm | Incomplete resource outcome; no counterexample to E4 |
 
-## 10. Owner-visible proposals (not approved)
+## 10. Initial owner-visible proposals (historical; final agreement in §12)
 
 B5-Q1 — Claim-specific import: independently admit each complete instantiated ensures clause actually used; require all for a conjunction. No conjunct extraction to pretend whole-clause evidence, no implicit contract import from nested data-only generators, no E5 claim from direct math proof. Preserve ordinary proof of subformula by separate route. No new proof syntax.
 
@@ -141,4 +141,113 @@ B5-Q6 — Evidence reuse and reproducibility: distinguish exact abstract witness
 
 Load-bearing independent review: exact authenticated source transition and composition soundness, ghost erasure link, checker claim and T1–T8 input correspondence, admissible native/primitive interpretation and safety boundary, no cyclic proof authority or policy downgrade, SAT CNF correspondence. Formal project proof and compiler verification are separate research per M5. For Phase 4 Batch 18H benchmark trusted baseline versus explicit full-step evidence, compact exact evidence where supported and certificate-only claims; measure execution, evidence generation/size/peak memory/checking, end-to-end and failure; compare equivalent claimed guarantees with Rust baseline, not raw runtime against stronger checks. No performance numbers or format assumed; verifier scalability is separate 18G.
 
-No normative EN/JA/EBNF edits, local parser/proof/build/runtime tests, independent soundness review, frozen artifact format, library numeric specification, Formal repository edits, implementation/task/ledger/DAG changes, merge or restart. Resolve Q1–Q6 before treating Phase 1 owner decisions complete. Next scheduled step Batch 6 pilot reader-oriented EN/JA rewrite Ch.3 and Ch.16, following accepted phase plan and independent review requirements; preserve implementation hold.
+No normative EN/JA/EBNF edits, local parser/proof/build/runtime tests, independent soundness review, frozen artifact format, library numeric specification, Formal repository edits, implementation/task/ledger/DAG changes, merge or restart. The initial recommendation was to resolve Q1–Q6 before treating Phase 1 owner decisions complete. That condition is now met as recorded in §12. Next scheduled step Batch 6 pilot reader-oriented EN/JA rewrite Ch.3 and Ch.16, following accepted phase plan and independent review requirements; preserve implementation hold.
+
+## 12. Final owner agreement — unified computation syntax and trust settings (2026-12-09)
+
+The owner explicitly agreed to all remaining Batch 5 directions after discussion of Q2, Q4 and Q5. This section is the authoritative decision record; the earlier four-form taxonomy, checkable suffix, check:true/false option, three TOML settings and pending status above are superseded. Preserve the mathematical claim boundaries in §§2–3, native laws in §5, TCB and current/target distinction in §6, actual transitive dependency tracking in §7, and failure/cache/compatibility in §8. All examples here are schematic and untested. The changed source notation and metadata are decisions for Mizar-evo, not descriptions of legacy Mizar or claims of implemented parser support.
+
+### 12.1 Q1, Q3 and Q6 — accepted without change of principle
+
+- Q1: require evidence for each complete instantiated ensures clause actually used (or a separately established ordinary mathematical proposition); a conjunction of clauses requires evidence for all its components on the same complete input/result. Do not truncate a clause to represent an incomplete certificate as whole-clause evidence. Data-only nested calls confer no implicit E2/E5. Direct mathematical proof does not establish the producer's normal return.
+- Q3: exact abstract E5 judgments and authenticated transitions remain required where claimed. Admit independently checked compact exact summaries, exact return lemmas and supported independent abstract re-evaluation under reviewed rules. Mere E2, invariants or another trusted Rust run are not sufficient. The existence plus uniqueness-of-normal-return derivation in §3 is a possible exact rule, not an assertion that all Algorithms are unique or all native contracts are proved. No physical attestation, mandatory physical trace log, or revived general MVM. Start with exact steps/admitted primitives; evaluate advanced summaries in later implementation/benchmark work.
+- Q6: distinguish execution reuse, exact abstract-return evidence reuse and independent mathematical proof reuse. Reproducibility of canonical artifacts is conditional on the same admitted witnesses/evidence and relevant semantic inputs; no result uniqueness. Retain X67 contract-based SemVer and exact evidence identity, not blanket machine-checked implementation equivalence or cache reuse based on version alone.
+
+### 12.2 Q2 — one computation application notation, contextual options
+
+Remove the dedicated source keyword checkable and the separate checkable by computation suffix. Retain by computation, the existing explicit Algorithm application list, and timeout/nest. No special certify: call syntax, no separate certifies clause, no implicit selection of Algorithms, no public replay option. Every computation recipe lists ordinary Algorithm applications, including permitted nested applications, followed by options in the illustrated canonical style. The precise EBNF/Lark productions, option placement/duplicate diagnostics, and contextual treatment of names are for the coordinated normative rewrite. mode is already a language keyword for type definitions; its option use is context-specific and does not change those definitions.
+
+Accepted options:
+
+| Option | Values | Default | Scope |
+|---|---|---|---|
+| mode | mandatory, optional, certificate_only | mandatory | Attached ensures recipe only |
+| evidence | true, false | false | Ordinary computation proof and attached recipe, as a minimum for proof-time evidence |
+| timeout | Nat literal | 0 (unlimited) | Existing runner resource control |
+| nest | Nat literal | 0 (unlimited) | Existing runner call-depth control |
+
+The old proof-time check:true/false option is replaced by evidence:true/false; the latter is Boolean, not a trusted/independent enumeration. evidence:true requires obtaining/generating and independently checking adequate evidence for the claim, not necessarily generating a trace if adequate independent evidence already exists. evidence:false does not require fresh independent evidence and permits trusted computation under the applicable policy; it neither forbids using already admitted independent evidence nor cancels a stricter requirement. In an attached recipe it is a proof-time minimum when relying on that recipe, not an ordinary-runtime activation switch or a requirement to embed the Kernel in a Rust application. mode is invalid in a standalone by computation proof/reference; the default mandatory applies only to attachments, not arbitrary theorem computations. Bare/options-only proof computations retain the admitted primitive-only route.
+
+Source-like examples:
+
+```mizar
+theorem GcdExample: Gcd(48,18) = 6
+  by computation(euclid_gcd(48,18), evidence: true);
+```
+
+```mizar
+ensures Q
+ensures Q by computation(check_q(result))
+ensures Q by computation(check_q(result), mode: mandatory)
+ensures Q by computation(check_q(result), mode: optional)
+ensures Q by computation(check_q(result), mode: certificate_only)
+unsafe ensures Q
+unsafe ensures Q by computation(check_q(result), mode: optional)
+unsafe ensures Q by computation(check_q(result), mode: certificate_only)
+```
+
+These lines illustrate alternative clauses, not one complete Algorithm. Q and check_q are schematic. The accepted forms are summarized by:
+
+| Clause | General mathematical guarantee | Ordinary-runtime validation | Certificate route for a concrete mathematical claim |
+|---|---|---|---|
+| ensures Q | Static proof | None attached | Other admitted evidence |
+| ensures Q by computation(...), mode mandatory or omitted | Sound successful required checker at every abstract normal return | Required | Available |
+| ensures Q by computation(..., mode: optional) | Static proof | Controlled by optional_checks | Available |
+| ensures Q by computation(..., mode: certificate_only) | Static proof | Never run merely as a return-boundary check | Available |
+| unsafe ensures Q | Explicit assumption | None attached | Other admitted evidence |
+| unsafe ensures Q by computation(..., mode: optional) | Explicit assumption | Controlled by optional_checks | Available |
+| unsafe ensures Q by computation(..., mode: certificate_only) | Explicit assumption | Never run merely as a return-boundary check | Available |
+
+Do not combine unsafe ensures with mandatory (including omitted mode), which would conflate a required checked guarantee with an assumed guarantee. A certificate_only attachment is not an alternative spell for optional: enabling every optional runtime check does not run certificate_only recipes merely to return a result. In proof-time independent evidence selection all three modes can supply a checker for the same precise mathematical claim; the mode controls the ordinary execution/contract obligation, not the evidence strength or an exemption from the Kernel. Allow one checker implementation to serve both purposes; no separate declaration/recipe mechanism required. No general requirement that every attached checker be invoked on each proof attempt if other independent evidence proves the exact claim.
+
+All attached top-level checker calls must be explicitly named admitted terminating Boolean Algorithms, and all must accept (return true) in declaration/recipe order when the recipe is used. The recipe's acceptance implication for the whole clause is established independently of its target, including in unsafe ensures attachments; deliberate other assumptions remain visible. The same typed candidate is preserved. Checker preconditions and actual complete inputs must be independently justified, using only already established applicable facts, not the target or future acceptance. Nested data-only calls need not be Boolean or terminating, but must be admitted; the outer Algorithm's E4 requires successful completion of all reached mandatory calls/checks on its admitted domain. Mandatory checks remain part of abstract normal return. Optional/certificate_only checks do not add obligations to abstract E4. A false optional check rejects the enabled runtime profile's result, not a refutation of Q or E4. Certificate-only rejection provides no proof on that route. Do not require checker completeness, but mandatory normal-return proofs must justify actual success. Ordinary proof by computation remains general and may name non-Boolean Algorithms.
+
+An independently accepted certificate may establish Q for one concrete input/result without verifying the producer's execution or relying on its unsafe ensures. Recompute or reuse existing adequate evidence as applicable; a failed route may be replaced by a genuinely independent proof, not a silent trusted downgrade. Checking a finite set of concrete results before publication is not a proof of the universal unsafe contract or termination. Keep unresolved unsafe dependencies for all other claims that rely on them. An exact E5 claim still needs a proof of the specific permitted abstract normal return including mandatory checks; neither optional nor certificate-only success, nor a direct proof of Q, is sufficient alone. This preserves Q1/Q3 and Batch 3/4 rules.
+
+### 12.3 Q4 — Adapter responsibility and safe API boundary
+
+The owner agrees to keep the responsibility division simple: state the mathematical precondition in Mizar-evo requires; the Rust Host/caller is responsible for satisfying it, and the Adapter author is responsible for the corresponding Rust implementation and any checks necessary for safe execution. Do not generate runtime checking of all mathematical preconditions or try to prove arbitrary native Rust implementations. Native code may use safe indexing/operations or ensure safety-critical conditions in its own types/adapters; an invalid mathematical input may cause failure/panic, but cannot license undefined behavior in a safe Rust API. Even assumed mathematical contracts may not justify unsound memory optimizations. Retain §5 mapping, read/move, Clone, borrowed stability, effect isolation, and lifetime rules, with provider responsibility for transitively invoked Rust operations. No new FFI or user-memory mechanism. Distinguish mathematical precondition/contract satisfaction from representation validity and memory safety. Keep native/representation trust dependencies where relied on; a certificate does not remove the safety boundary.
+
+### 12.4 Q5 — two Boolean TOML settings and verification profiles
+
+Replace the three legacy fields computation_check, certificate_check and require_kernel_certificates with two Boolean settings, and use a publication verification profile for the formerly separate strict release evidence requirement. The agreed TOML style is:
+
+```toml
+[package.metadata.mizar]
+proof_evidence = false
+optional_checks = false
+
+[package.metadata.mizar.profile.publish]
+proof_evidence = true
+```
+
+| Setting | false | true |
+|---|---|---|
+| proof_evidence | Admit trusted evidence where permitted; independent evidence remains usable | Require independently accepted proof evidence |
+| optional_checks | Skip optional-mode return checks | Enable optional-mode return checks in ordinary execution |
+
+Preserve trusted-by-default development and optional-checks-off defaults; publication uses the strict evidence profile, preserving the prior strict-by-default release intent. The publication profile is a Mizar-evo verification profile, not the Cargo optimization profile. No third release-specific trust field and no separate ATP/computation evidence switches in this revision: proof_evidence applies to proof evidence generally, including trusted computation and external attestation, not just computation. The local evidence option applies to computation evidence. Ordinary logical proof checking is never disabled by false. The existing documented trusted BatSat route and the target independent SAT certificate route must still be distinguished honestly (X50); this setting is not a claim that the latter is implemented. Exact profile selection/override, metadata validation and CLI syntax belong to the normative/implementation contracts; the example specifies the accepted profile arrangement, not an implementation claim.
+
+Apply the effective independent-evidence minimum by OR over applicable source evidence:true, resolved active package/workspace verification requirements and consumer requirements along actual transitive proof evidence dependencies, including imports/caches and checker helpers. First determine the active profile's effective settings; false at a callee or source reference does not cancel an applicable true. No fallback to trusted results when required evidence cannot be obtained. Re-establish the exact relied-on proposition independently or reject, reporting the unresolved dependency path. Unused imported declarations and merely data-only generator computations are not automatically logical dependencies. Track runtime provenance separately, and keep boundary conformance obligations. The ordinary-runtime optional_checks switch only enables optional recipes; mandatory checks remain required, certificate_only recipes remain inactive for ordinary return, and no setting changes mathematical contracts. Publication evidence strictness does not automatically execute all optional checks; they may be enabled separately for testing. Deliberate assumptions and unfinished obligations remain distinguished; preserve explicit assumption/development/publication policy, including rejection of unfinished obligations in strict publication, rather than treating a proof evidence toggle as an axiom-free policy. No new allowlist setting frozen.
+
+### 12.5 Added acceptance controls (paper-level, not executed)
+
+| Case | Required result |
+|---|---|
+| Ordinary by computation(a(...), evidence:true), a non-Boolean | Admitted if ordinary computation rules/evidence hold |
+| Standalone by computation(..., mode:optional) | Reject contextual option |
+| Attached recipe mode omitted | mandatory; same semantics as explicit mandatory |
+| unsafe ensures with omitted or mandatory mode | Reject combination |
+| unsafe ensures with optional or certificate_only | Admit as assumed general contract, independently justify checker implication |
+| optional_checks=false / true | Mandatory always required; optional toggled; certificate_only not run as ordinary check |
+| evidence:false with proof_evidence=true | Independent evidence still required |
+| Existing independent proof satisfies evidence:true | Reuse if claim/dependencies/policy match, no compulsory trace regeneration |
+| Publication depends on trusted computation or externally attested premise | Obtain adequate independent evidence or reject in strict profile |
+| Concrete unsafe result independently certified | Exact mathematical claim can lose that assumption dependency; universal unsafe guarantee unchanged |
+| certificate_only succeeds but E5 for producer is asserted | Require additional exact normal-return evidence |
+| Runtime optional check accepts without independent evidence | No automatic promotion to independently proved fact |
+| Native host violates mathematical requires | No blanket generated precondition tests; Adapter/provider must preserve safe API memory safety |
+
+### 12.6 Handoff and authority
+
+All B5-Q1–Q6 and Phase 1 Batches 1–5 are complete at the owner design-decision level. The next scheduled work is Batch 6, pilot EN/JA rewrite of Chapters 3 and 16, consistent with the agreed Phase 1–4 plan and independent review of load-bearing rules. The normative revision must update Ch.20, Ch.23, Ch.16/21, Appendix A, keyword inventory, index/glossary, examples and related references, reconcile older P4/P6 and Batch 3/4 terminology with this final decision, and remove obsolete checkable and check:true/false / legacy TOML fields from normative examples. Retain the distinction between accepted design and existing behavior; no migration aliases or deprecated compatibility spellings are authorized here. Exact grammar, metadata schema/profile selection and diagnostics, primitive library laws, source-to-evidence soundness, and implementation validation remain follow-up obligations. No normative EN/JA/EBNF edits, local parser/proof/build/runtime tests, independent review, Formal repository changes, implementation/task/ledger/DAG changes, merge or restart authorization.
