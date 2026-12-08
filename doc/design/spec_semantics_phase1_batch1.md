@@ -141,7 +141,9 @@ Paper-level acceptance cases (schematic judgments, not executed source fixtures)
 
 These are mathematical reject/positive controls for the normative and future implementation tests, not new test contracts or a claim that the current verifier accepts/rejects them.
 
-## 9. Owner-visible decisions remaining
+## 9. Initial owner-visible decision proposals
+
+Historical proposals; see §11 for the subsequent partial owner agreement. The original Q2-1 special-case recommendation is not accepted.
 
 The following are narrow choices or contradictions in the existing specification, not requests to reopen P1–P7.
 
@@ -172,3 +174,20 @@ The following are narrow choices or contradictions in the existing specification
 Normative correction targets include Ch.3 §3.4/3.7, Ch.5 §§5.3/5.8, Ch.6 §6.5/6.7, Ch.7 §7.8/7.9, Ch.8, Ch.13 §§13.4–13.6/13.8/13.10, Ch.14 §14.3/14.7, Ch.17 §§17.3/17.5/17.7/17.9, Ch.18 §18.10, Ch.19 §§19.2/19.5, Ch.20 choice/certification, Ch.22 E0122/E0204/E0430, Ch.23 §§23.7–8 and Appendix A. Preserve chapter units, bilingual parity, and actual evidence boundaries. Formalize precise definition-introduction/constructor/reduct interpretation obligations rather than assert global model existence; independent review before normative finalization.
 
 No current parser, verifier, Kernel, library proof, build, timing or independent review was executed for this note. No production specification or grammar changed, no task/ledger/DAG or Formal repository edit, no implementation dispatch. Batch 1 has produced its initial paper-level analysis and explicit decision questions; it is not semantically closed until remaining owner decisions and affected load-bearing arguments are reconciled. Subsequent batches may work on independent aspects but must not silently assume an answer to Q1–Q5.
+
+## 11. Partial owner agreement and revised Q2-1 proposal
+
+The owner agreed to the Batch 1 proposals except Q2-1 (Element-of-set comprehension). The owner noted that Element of S is a library Mode in MML and that its existence obligation precludes interpreting it uniformly as membership over arbitrary, possibly empty S. This agrees with the distinction between inhabited types and possibly empty sets.
+
+Accepted directions (remaining mathematical/grammar details are still to be reconciled):
+- Q1: when a structure-bounded parameter is used as an element type, require a certified set view and nonempty selected carrier on every admitted actual instance; no unnecessary carrier-nonemptiness gate for a structure-only interface. Preserve the explicit public guards and view correspondence; Batch 2 settles the symbolic interface.
+- Q2-2: mathematical choice has the same inhabitation admission in ordinary proof and ghost/specification contexts. An actual membership claim requires appropriate membership evidence, in particular nonemptiness for the Element correspondence. Executable choice remains prohibited.
+- Q3: distinguish logical guarded binders and actual witness introduction; establish expr inhabitation via certified typed syntax evidence, not merely inhabitation of the represented type. Defer exact expr witness rules and any extension of the mode RHS grammar pending Batch 4.
+- Q4: preserve distinct inheritance path identities and mathematical value equality only when justified, including coherent diamonds; no retroactive change of accepted edges. The explicit from-it set view denotes the mapped set field, not the whole aggregate. Detailed compositional reduct/identity rules remain to be settled.
+- Q5: finite parameter binding from resolved actuals, existing bindings/facts and permitted finite candidates; no implicit witness/term generation or ATP search as part of saturation. Detailed finite matching rules remain Batch 2 work.
+
+Revised Q2-1 proposal (awaiting owner agreement): withdraw the special-case membership interpretation for Element of S in typed comprehension. Use the full normalized type guard for **every** typed generator, including Element. No special compiler semantics based on that library Mode's identity or spelling; no change to the general Mode existence condition, no requirement to redefine Element of an empty set as an empty type. Under the documented SUBSET_1:def 1 correspondence, the unrestricted identity comprehension over Element of the empty set is the singleton containing the empty set, not the empty set. For actual set membership, use the already available explicit filter, e.g. `{ x where x is Element of S : x in S }`, or the existing independently set-bounded single-generator form `{ x where x is object : x in S }`. These yield the set S under the stated correspondence and have empty output when S is empty. Examples are schematic; no parser or library proof run. The first form uses a general typed generator and a filter, not a new domain-specific syntax. Preserve existing certification requirements for inferred Binder carriers and do not infer a Binder input for an empty domain. In the normative rewrite reconcile the membership-only encoding in §13.8.6, the prose in §13.4.2 and the unguarded Element equivalence in §14.3.4 with the chosen general rule.
+
+The public current MML SUBSET_1 definition and its sethood proof were checked: nonempty X uses membership; empty X uses the empty-set value and its set bound is the singleton of the empty set. Source: https://mizar.uwb.edu.pl/version/current/esx_html/subset_1.html (Def1 and sethood proof). This verifies the published current definition, not the exact pinned library revision or its integration in Mizar-evo. No claim of an executed Fraenkel example in Mizar or Mizar-evo.
+
+Only Q2-1 remains for owner agreement at this stage; the accepted directions do not discharge the underlying semantic and independent-review obligations. No normative specification, implementation, task or dispatch change.
