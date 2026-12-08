@@ -164,3 +164,93 @@ Current Ch.20 §20.5.3 explicitly defines structural equality using node kind, r
 Recommend exact structural interning/hash-consing as an implementation optimization: a canonical immutable node key includes the full local structural payload and the canonical IDs of its ordered children, including a certified exact key for saved opaque syntax. Once canonicalized in the same interning domain, equality can use one ID comparison without recursively visiting descendants at comparison time. Hash collisions must be resolved by exact structural keys; a hash alone, pointer identity of uninterned objects, or process-local ID across different arenas/artifacts is not mathematical equality. Cross-domain comparison requires exact re-interning or structural comparison. Context/formation proof sidecars and C must not be lost when structural keys are shared. No mandatory particular data structure, ABI, or claimed implementation/benchmark. If the owner intends a different observable equality (e.g. identity of allocations or a root-only predicate), that would require a separate explicit semantic decision; no such change is inferred.
 
 Q4 remains pending owner confirmation of the revised rules. Q1–Q3/Q5–Q6 are accepted. No normative EN/JA/EBNF change, tests, implementation dispatch, task/ledger/DAG change, merge or restart authorization.
+
+
+
+## 13. Symbolic differentiation as a Q4 design control (2026-12-08)
+
+The owner requested checking the revised match rules against symbolic differentiation and suggested reconsidering use of val in the example. This is a worked design control and sample-revision proposal, not final Q4 approval. Inspected the English and Japanese Ch.20 §20.12 examples, Ch.13 §13.10/13.10.1, Ch.20 §20.2.5/20.4/20.5.3. No parser or library execution.
+
+### 13.1 Separate structure construction and semantic proof
+
+Retain the distinction between structural equality of expr values and equality of meanings at a compatible valuation. The identity derivative branch must test the captured Var UID/structural key, not val body = val head. The latter is not a sound identity test (x*x equals x at x=0, but their derivatives there differ); the captured head of an open body has no current mathematical value in the first place. With the revised Q4 rule, a nested case head directly tests the already captured head syntax. The outer Binder pattern's new head/body names and ordinary operator operand captures must actually be fresh in their lexical value scopes; a reserve-only type hint does not itself provide a runtime value pattern. Reusing a bound name in an ordinary pattern slot means structural equality, not implicit shadowing or reflection of an ordinary value.
+
+val remains ghost and is not a generic reflectable symbol. In a normal return or initializer that constructs syntax, write R2/R3 construction (or a structural library Algorithm). Do not change dp.head into (val dp).(val head) in executable construction: it would require unavailable values, violate ghost erasure or introduce a new special reflection of val. No implicit evaluator or new quote/unquote rule is proposed. In a proof/contract, use val on the *complete reconstructed function tree*, and apply that mathematical function to a quantified Real input; do not claim a current value of the captured open head. Meaning formulas are scoped over compatible outer valuations and all actual Binder inputs.
+
+### 13.2 Proposed replacement sample (source-like, proof obligations omitted)
+
+Assume the required resolved Real operations, Binder and differentiation library correspondences, capture views and structural occurrence algorithm are certified; none of these assumptions is an executed test. Use the ordinary definition/let header style rather than the old schematic colon-typed algorithm parameters. The initial test on the actual input domain and appropriate all-input Real body/head views follows Ch.13.10 (may be static admission rather than new runtime tests). Names head, body, lhs, rhs, arg are assumed not to bind existing values when first used as captures. The Algorithm is partial; unsupported forms fail. The mathematical names is_differentiable_in and diff are the existing example's illustrative notation, not a new verified MML API assertion.
+
+```mizar
+definition
+  let f be expr of Function of REAL,REAL;
+
+  algorithm expr_differentiate(f) -> expr of Function of REAL,REAL
+    ensures for u being Real holds
+      (val f) is_differentiable_in u
+      & diff(val f,u) = (val result).u
+  do
+    match f do
+      case head |-> body do
+        if expr_occurs(head,body) = false do
+          return head |-> 0;
+        end;
+        match body do
+          case head do
+            return head |-> 1;
+          end;
+          case lhs + rhs do
+            const fp := (head |-> lhs) as expr of Function of REAL,REAL;
+            const fq := (head |-> rhs) as expr of Function of REAL,REAL;
+            const dp := expr_differentiate(fp);
+            const dq := expr_differentiate(fq);
+            return head |-> (dp.head + dq.head);
+          end;
+          case lhs * rhs do
+            const fp := (head |-> lhs) as expr of Function of REAL,REAL;
+            const fq := (head |-> rhs) as expr of Function of REAL,REAL;
+            const dp := expr_differentiate(fp);
+            const dq := expr_differentiate(fq);
+            const r := (head |-> (dp.head * rhs + lhs * dq.head))
+              as expr of Function of REAL,REAL;
+
+            :: Static proof checkpoints, not runtime evaluations.
+            assert for u being Real holds
+              (val f).u = (val fp).u * (val fq).u;
+            assert for u being Real holds
+              (val r).u =
+                (val dp).u * (val fq).u + (val fp).u * (val dq).u;
+            return r;
+          end;
+          case sin arg do
+            const fp := (head |-> arg) as expr of Function of REAL,REAL;
+            const dp := expr_differentiate(fp);
+            return head |-> ((cos arg) * dp.head);
+          end;
+          case cos arg do
+            const fp := (head |-> arg) as expr of Function of REAL,REAL;
+            const dp := expr_differentiate(fp);
+            return head |-> (-(sin arg) * dp.head);
+          end;
+          otherwise fail("Unsupported expression"); end;
+        end;
+      end;
+      otherwise fail("Expected a unary function binder"); end;
+    end;
+  end;
+end;
+```
+
+The assert clauses and return proof obligations require actual justifications; the sample deliberately does not claim that automatic proof search discharges them. For the product, use the two asserted pointwise identities, the recursive normal-return postconditions for fp and fq, extensional equality of functions on the actual domain, and the mathematical product differentiation theorem. All claims are over compatible outer valuations, not a selected current head value. For the constant branch use absence of semantic FV and the compatible-environment frame lemma to prove constancy for all actual inputs; the identity case's structural match certifies the identity function through Binder meaning. The trig and sum cases analogously use certified derivative laws. No optional or mandatory runtime checker is needed by this sketch; all shown val uses are proof-only.
+
+The dot expressions dp.head and dq.head are R3 constructions at an expected represented expr role: embed the function AST and captured variable AST, and create the certified ordinary function-application AST, not the application of a runtime mathematical function. Preserve the original head UID as free in the application argument until the outer reconstructed Binder closes it. Embedded inner Binder head UIDs are locally alpha-renamed if necessary to avoid colliding with the outer scope, without changing their free dependencies. Do not reflect the local names dp/dq or the mathematical value of head. Explicitly explain this in the future user-facing example, as the dot notation otherwise looks like ordinary function execution.
+
+Alternatively, if explicit library notation is clearer, replace a dp.head occurrence by a non-ghost syntax construction, e.g. bind const dpx := expr_apply(dp,head); and embed dpx in the returned Binder. expr_apply is already an illustrative library interface in §20.5.3/§20.12, not a frozen/implemented signature. It would construct an application node or perform certified capture-safe beta reduction; its conditional meaning law is Val(result,rho)=Val(dp,rho).Val(head,rho) for every compatible valuation satisfying the actual-domain/application conditions, not a requirement to evaluate the captured head at runtime. The helper may consume the open syntax and its required context at the construction point without manufacturing a compatible concrete head value. Use explicit all-input/symbolic context proof obligations for Binder formation. No new public valuation API. This helper is optional, not a prerequisite if the existing R3 spelling is unambiguous; no new builtin is adopted. Avoid putting val in a non-ghost initializer merely to make this construction explicit.
+
+### 13.3 Binder-head value pattern and reconstruction context
+
+The example's outer Binder capture uses fresh head/body names, so the full current capture group C is available for reconstruction. Its inner case head uses a pre-existing expr value pattern, confirming that the new Q4 rule is useful. For the separate pattern case head |-> derivative_body against a returned function tree, propose testing the existing head's structural Var identity, not rebinding it to the new capture. A prebound non-expr head is a static error; an admitted expr head pattern of a compatible type whose structure is not the matched Var is a definite non-match. Preserve complete ordered group and context on genuinely fresh captures; an existing value test must not replace its saved C or supply a new reconstruction capability. In a mixed/new capture group use only an admitted complete matching capture correspondence for reconstruction; use all-fresh head capture and explicit equality if new C is required. No automatic context merging because of equal k. Exact typed head pattern formation remains pending Q4 decision.
+
+Importantly, the derivative contract establishes only meaning, not that the returned Binder has the same structural head UID (or even a particular syntactic normal form). Do not rely on matching case head |-> derivative_body to extract a recursive derivative body under that contract alone; it may fail for an alpha-equivalent result. R3 application or the optional expr_apply avoids this extra structural postcondition. A stronger structural contract or independently verified transformation could be used if extracting a particular returned Binder representation is intended.
+
+Acceptance controls: (1) fresh outer capture plus prebound head test matches only the same variable subtree; (2) an outer non-expr head or ordinary operand is a static error; (3) equality of meanings at one input never controls a structural derivative branch; (4) val in an ordinary return, condition, or syntax constructor is not admitted; (5) the product identity is proved for all compatible inputs from actual recursive normal returns, without private invocation values; (6) alpha-renamed recursive function result can still be applied structurally, with capture-safe embedding; (7) same Var k with different C does not confer new C; (8) no unsupported form or failed recursive call supplies a derivative theorem; (9) strict structural decrease of child body if used as a measure, not an unproved total-normal-return claim. Keep Q4 pending owner confirmation; no normative bilingual sample or grammar change until the coordinated rewrite, no implementation/task/ledger/DAG changes, tests, independent review, merge or restart.
