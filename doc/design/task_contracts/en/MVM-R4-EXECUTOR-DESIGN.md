@@ -6,7 +6,7 @@ Status: documentation-only design review closed; implementation remains blocked.
 Sole owner: [mizar-vc](../../mizar-vc/en/00.crate_plan.md).
 Design: [VC owner document](../../mizar-vc/en/mvm_executor.md).
 Authority: [spec §20.9.1–4](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability),
-[§20.13.1 E5](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms),
+[§20.13.1 E5](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts),
 [ALG-MVM-EVALUATION](ALG-MVM-EVALUATION.md),
 [R2](MVM-R2-CORRESPONDENCE-DESIGN.md),
 [R3](MVM-R3-ARTIFACT-LOADER-DESIGN.md),

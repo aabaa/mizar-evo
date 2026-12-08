@@ -1,9 +1,16 @@
 # Task VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-READER: caller E1 typing FILE reader
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English. Japanese companion: [../ja/VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-READER.md](../ja/VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-READER.md).
 
 Status: frozen prerequisite for implementation. Primary owner: mizar-proof witness_store; consumer: existing algorithm tests. Dependency: [E1 typing FILE export](VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-EXPORT.md). Ready from genuine native transport and existing Artifact codecs. Gate tier: full; a new public reader API fails pattern eligibility.
 Owner plan: [Proof](../../mizar-proof/en/00.crate_plan.md).
-Authority: [§20.13 E1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [Builtin codec](../../mizar-artifact/en/proof_witness.md#built-in-reference-profile), [canonical transport](../../mizar-artifact/en/store.md#canonical-utf-8-json), [caller FILE profile](../../mizar-proof/en/witness_store.md#caller-ensures-e1-typing-witness-file-reader).
+Authority: [§20.13 E1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [Builtin codec](../../mizar-artifact/en/proof_witness.md#built-in-reference-profile), [canonical transport](../../mizar-artifact/en/store.md#canonical-utf-8-json), [caller FILE profile](../../mizar-proof/en/witness_store.md#caller-ensures-e1-typing-witness-file-reader).
 Gap: bounded source_drift/test_gap; caller FILE export/transport exists but no structural reader. No language-intent gap, external prerequisite or audit coverage/owner change.
 
 ## Frozen scope and design

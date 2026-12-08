@@ -1,9 +1,16 @@
 # Task VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-STATUS-CONSUMPTION: E1 typing publication eligibility
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-STATUS-CONSUMPTION.md).
 Status: frozen bounded facade. Tier: full; new semantic-authority public API fails pattern eligibility.
 Owner: [Proof](../../mizar-proof/en/00.crate_plan.md). Consumer: existing mizar-test algorithm regressions.
 Dependencies: [fresh FILE consumer](VC53-PROOF-CALLER-ENSURES-E1-TYPING-SOURCE-FILE-CONSUMPTION.md), [Draft](VC53-PROOF-CALLER-ENSURES-E1-TYPING-WITNESS-DRAFT.md), [staging](VC53-PROOF-CALLER-ENSURES-E1-TYPING-FILE-STAGING.md). All genuine inputs/producers exist.
-Authority: [§20.13.1 E1 typing](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§20.13.3](../../../spec/en/20.algorithm_and_verification.md#20133-verification-condition-schema), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
+Authority: [§20.13.1 E1 typing](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§20.13.3](../../../spec/en/20.algorithm_and_verification.md#20133-verification-condition-schema), [§16.7.3](../../../spec/en/16.theorems_and_proofs.md#1673-skeleton-encoding), [§23.5](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output).
 Invariants: [Draft](../../mizar-proof/en/status.md#caller-ensures-e1-typing-witness-draft), [staging](../../mizar-proof/en/witness_store.md#caller-ensures-e1-typing-witness-file-staging), [runner](../../mizar-test/en/harness.md#algorithm--logic).
 Gap: source_drift/test_gap; fresh FILE association exists without retaining its genuine projection and making E1 typing publication eligible. No language-intent gap; audit coverage/owner/deferral unchanged.
 

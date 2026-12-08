@@ -11,7 +11,7 @@ uses expected parameter types: ordinary parameters take terms; formulas,
 labels and `thesis` are restricted to `expr of boolean` parameters.
 [§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability)
 requires call-by-value, local state, a computable verified body and validating
-runtime artifacts for ground execution. [E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms)
+runtime artifacts for ground execution. [E1–E5](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts)
 separates acceptance from actual evaluation.
 
 **Decision: retain the existing dependency gates.** A term argument alone

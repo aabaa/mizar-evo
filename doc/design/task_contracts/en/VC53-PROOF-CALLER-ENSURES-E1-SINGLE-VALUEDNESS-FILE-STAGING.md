@@ -1,8 +1,15 @@
 # Task VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-FILE-STAGING: caller E1 single-valuedness FILE staging
+
+> **Superseded / hold (PR #21 RELALG, 2026-12-07):** parts of this
+> contract are premised on specification material removed by the
+> relational Algorithm semantics (definitional fragment, defining
+> equations, computation uniqueness, promotion, E1/E3, contract
+> axioms). Do not dispatch further work under those premises until
+> RELALG-05 reconciles this contract.
 Canonical language: English; [Japanese pointer](../ja/VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-FILE-STAGING.md).
 Status: frozen prerequisite for implementation. Primary owner: mizar-proof witness_store; consumer: existing algorithm tests. Gate tier: full; a new public API fails pattern eligibility.
 Owner plan: [Proof](../../mizar-proof/en/00.crate_plan.md). Dependencies: [Draft](VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-WITNESS-DRAFT.md), [FILE export](VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-FILE-EXPORT.md), [reader](VC53-PROOF-CALLER-ENSURES-E1-SINGLE-VALUEDNESS-FILE-READER.md).
-Authority: [§20.13 E1](../../../spec/en/20.algorithm_and_verification.md#20131-contract-axioms), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [Builtin codec](../../mizar-artifact/en/proof_witness.md#built-in-reference-profile), [staging owner](../../mizar-proof/en/witness_store.md#caller-ensures-e1-single-valuedness-witness-file-staging).
+Authority: [§20.13 E1](../../../spec/en/20.algorithm_and_verification.md#20131-normal-return-relation-and-contracts), [§23.5 artifacts](../../../spec/en/23.package_management_and_build_system.md#235-verifier-artifacts-and-build-output), [Artifact metadata](../../mizar-artifact/en/proof_witness.md#conceptual-shape), [Builtin codec](../../mizar-artifact/en/proof_witness.md#built-in-reference-profile), [staging owner](../../mizar-proof/en/witness_store.md#caller-ensures-e1-single-valuedness-witness-file-staging).
 Gap: bounded source_drift/test_gap; genuine caller Draft, FILE read, whole hash and complete Ref exist without a consuming association. No language-intent gap or audit coverage/owner/deferral change.
 
 ## Frozen scope and design
