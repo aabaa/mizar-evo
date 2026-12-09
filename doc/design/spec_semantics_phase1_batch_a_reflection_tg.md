@@ -1,0 +1,291 @@
+# Mizar-evo reflection and conservativity over Tarski–Grothendieck set theory
+
+**Date:** 2026-12-09  
+**Status:** research/design note for later transfer to `mizar-evo-formal`; not a normative language specification, an owner-approved set of final decisions, or a mechanized proof.  
+**Context:** `aabaa/mizar-evo` PR #24, Batch 4 and independent review items C-1, M-2, M-3, m-6 and m-9. Review baseline: `011c05fddc1f162d229dab4de1d158eff84a4e3e`.
+
+## 1. Objective and design principles
+
+Mizar-evo should make set-theoretically expressible mathematics, including metamathematics, natural to write. Raw syntax, proof objects, substitution, diagonalization, model theory, and the syntax of other logical systems should be ordinary mathematical objects. Neither self-reference nor finite nesting of syntax values is intrinsically prohibited. The introduction of syntax as data must not silently strengthen the foundational logic.
+
+Keep classical first-order logic and TG set theory. Do not introduce a general truth predicate for the ambient language, unrestricted reflection from provability to truth, or a new logical universe hierarchy merely to support syntax manipulation. Distinguish an object language represented as data from the host language interpreting that data. A dependency restriction on a particular evaluator is not a hierarchy of host-language types or universes.
+
+Let T be the base theory (TG, with the precise non-reflective Core IR translation and mathematical definitions fixed). Let R be the safe reflection extension. The desired theorem is that for every sentence φ of the base language, T+R ⊢ φ implies T ⊢ φ. Explicit additional assumptions, unchecked native contracts, and trusted computations without sufficient base-theory evidence are outside this unconditional theorem; a relative version should preserve their assumption dependencies. It is not the goal to prove the absolute consistency of T inside T.
+
+A sufficient method is an elimination translation: all new predicates and operations have explicit definitions in the same base language; total functors have provable existence and uniqueness, partial operations have their specified domains, and every extra proof rule translates to a derivation of its translated conclusion from its translated premises. The translation is identity on the base language (up to ordinary definitional expansions). It must also cover substitutions, dependent types, definitions, schemes and comprehension, and the introduction and elimination of proof/context evidence. Induction on a derivation then establishes conservativity. It is not enough that every operation has some separately chosen model.
+
+## 2. Origin of the defect (C-1)
+
+The review distinguishes raw structure from certified typing but notes that the existing public guard `expr of T` may reveal truth. Let F denote `Function of {0},{true}`. Let mk(t) be a raw Binder with singleton domain {0}, codomain {true}, and a Boolean body t independent of the bound variable. Define G(t) := Expr_F(mk(t)), equivalently existence of a typed expression equal to that raw tree, assuming the public equality and representation laws.
+
+If a formula P can be reflected into t and interpreted as its ambient truth, the proposed semantics of typed Binder formation and elimination give both:
+
+- P ⇒ G(t): prove the range condition and construct the typed Binder;
+- G(t) ⇒ P: the interpreted function has range contained in {true}, so its body is true at the singleton input.
+
+If this equivalence is available for arbitrary P including formulas that refer to G, diagonalization gives a sentence or appropriately contextualized expression P equivalent to ¬G(t), with t its representation. The result is G(t) ↔ ¬G(t). No direct source occurrence of `val` is required. Hiding G under a user predicate or in an opaque node does not remove the semantic dependency.
+
+This is a conditional incompatibility of the specified capabilities, not an executed counterexample. The review's particular construction uses free-variable UIDs, substitution and a compatible valuation, and presupposes the corresponding raw constructors and semantic introduction/elimination rules. Those concrete obligations remain to be checked against the revised encoding. A failure of that particular encoding would not justify a general self-applicable truth predicate: Tarski's theorem supplies the general obstruction when the usual diagonalization and truth equivalences are admitted.
+
+The defect is not that finite combinations of genuinely set-theoretically justified operations become unsound. It is that the ambient interpretation required by these rules has not been defined, and the unrestricted truth equivalences cannot all hold in a consistent base theory.
+
+## 3. Stage 1 — Finite raw syntax and primitive set operations
+
+### 3.1 Representation
+
+Choose a set of syntactic tags, finite identifiers/UID descriptors, and finite ordered rooted trees with labelled nodes. Each tree is a set, using tagged tuples, finite sequences or an equivalent injective encoding. For a fixed set alphabet, the set of finite trees exists (e.g. code finite trees by finite sequences of tags and arities); if a later extension admits arbitrary set-valued payloads, individual trees are still sets but the collection of all such trees need not be a set. Do not assume a set of all objects.
+
+An initial proof fragment has the following abstract term constructors (not surface grammar):
+
+```
+Var(d) | Empty | Pair(p,q) | Union(p) | Power(p)
+```
+
+`Union(p)` means the union of a set of sets; binary union is a derived operation `Union(Pair(p,q))`. An environment ρ is a finite function from free variable identifiers to sets. A valuation may contain any sets; it is not confined to a common fixed universe of values.
+
+Structural equality is equality of canonical encodings. Constructing/decomposing trees, size, free-variable extraction, alpha-equivalence, and capture-avoiding substitution have ordinary set-theoretic definitions. The chosen encoding must preserve exact resolved identities, ordered arguments, scope, and the distinction between alpha-equivalence and structural equality. These statements establish feasibility, not certification of the existing raw API or UID scheme.
+
+### 3.2 Explicit evaluation relation
+
+Define a *fixed* local predicate `TraceOK(t,ρ,h,v)` in the base language. Here h is a canonical evaluation trace (a set encoding the tree of subevaluations and their results). It records exactly the children required by the corresponding constructor. The local checks use ordinary set-theoretic formulas for:
+
+```
+Var(d):      v = ρ(d)
+Empty:       v = ∅
+Pair(p,q):   v = {v_p,v_q}
+Union(p):    v = ⋃v_p
+Power(p):    v = P(v_p)
+```
+
+All intermediate records are sets. `TraceOK` checks the root and all records using set quantification and a finite disjunction of these fixed local clauses. In particular it does not call an ambient truth predicate or evaluate an arbitrary formula supplied as data. Define
+
+`Eval(t,ρ,v) :⇔ ∃h TraceOK(t,ρ,h,v)`.
+
+For well-formed t and ρ covering its free variables, a structural induction proves existence of a canonical trace and uniqueness of the value: variables and constants have unique values; for each constructor apply the induction hypotheses and the existence/uniqueness of the corresponding set operation. Conversely any admitted trace satisfies those same clauses. The finite records can be combined using elementary set constructions.
+
+This gives an informal derivation of a uniform evaluator for this restricted language, without choosing a set containing all possible outputs of all possible inputs. It is not an effective evaluation procedure for arbitrary sets. A mathematical evaluation relation is different from an executable algorithm. Use of actual Mizar-evo functions requires separately checked correspondences with their resolved definitions.
+
+## 4. Stage 2 — Equality, membership and Boolean connectives
+
+Extend the fixed grammar with formula constructors `Eq(p,q)`, `Mem(p,q)`, `Not(p)`, `And(p,q)`, and optionally derived connectives. Distinguish term and formula sorts in raw data. One can use two distinct set codes as Boolean results; their correspondence to Mizar-evo's Boolean library is a separate obligation.
+
+Add local trace conditions: `Eq` is true exactly when its evaluated terms are equal; `Mem` is true exactly when membership holds; `Not` and `And` implement their fixed Boolean tables. The same induction proves existence and uniqueness of the truth value on well-formed inputs. There is no arbitrary `True(code)` primitive: this evaluator covers the explicitly given constructors only.
+
+For each *fixed* formula p in this grammar, an induction outside the object theory constructs a base-theory proof of its compositional correspondence with `Eval(p,ρ,true)`. No single rule asserting that every ambient formula is in this grammar is supplied.
+
+## 5. Stage 3 — Set-bounded quantifiers and Binder
+
+### 5.1 Set-bounded quantification
+
+Extend with `ForallIn(d,A,p)`, `ExistsIn(d,A,p)` where A is a term in the outer scope and p is a formula with d bound. Let S = Eval(A,ρ). The local semantic clause is
+
+`Eval(ForallIn(d,A,p),ρ,true) ↔ ∀a∈S Eval(p,ρ[d↦a],true)`
+
+on the admitted total fragment; the existential clause is analogous.
+
+A finite syntax tree need not have a finite evaluation trace: a quantifier over an infinite set has infinitely many branch valuations. This does not invalidate the set construction. Represent the trace at this node by the domain trace together with a function indexed by S, mapping each a to the canonical subtrace of p under the extended valuation. A trace verifier is a single fixed base-theory formula checking the set-coded records, child links, ranks decreasing with syntax size, branch coverage, and local truth clauses. For the initial grammar one can impose canonical records (no irrelevant extra nodes). By the induction hypothesis, for every a∈S a unique canonical child trace exists; apply Replacement to the fixed trace predicate to collect them into a set, form the function, and compute the Boolean result by an ordinary bounded quantifier. This proves existence and uniqueness inductively, with no evaluation over a proper class of branches. The empty-domain cases are true for `ForallIn` and false for `ExistsIn`.
+
+This argument is an informal proof construction that must be formalized with the chosen encoding. It is related to the familiar definable satisfaction for bounded formulas of set theory, but our added term constructors and Binder require their own proof. It does not require the evaluation to terminate on a computer; arbitrary domains may be infinite or noncomputable.
+
+### 5.2 Binder
+
+For a unary `Abs(d,A,B,p)`, evaluate A and B in the outer environment to sets S and K. Require a well-scoped supported body, and for every a∈S require a unique body value v(a) with v(a)∈K under ρ[d↦a]. Replacement constructs the graph
+
+`g = { ⟨a,v(a)⟩ | a∈S }`.
+
+It is a function with domain S and range contained in K, unique by extensionality. If S is empty the graph is empty, independently of K; this does not excuse malformed syntax or invent a bound value. If S is nonempty and K is empty the required condition is impossible. If a body value is absent or the range condition fails, no successful evaluation is defined for this typed construction; no arbitrary default result is inferred. This is a partial semantic relation, not a total functor on arbitrary raw trees.
+
+The existing multi-head packed-domain convention can be treated with the corresponding finite products and simultaneous coordinate extension. Its exact encoding and product-library correspondence remain obligations.
+
+Do not conflate set membership with a Mizar mode. In particular the legacy `Element of {}` behavior in the Batch 1 design is not the same as a quantifier over the empty set; any lowering must preserve the actual mode guard, not silently substitute membership.
+
+### 5.3 Why this Binder is not a truth oracle
+
+For the restricted evaluator, the singleton-domain/codomain test really is equivalent to the evaluated body's truth for an admitted body. But that truth is `Eval` in a fixed grammar, not arbitrary host truth. If the raw body mentions a new predicate not provided with an interpretation, evaluation is undefined/not admitted. Raw construction remains possible. A complete typed-formation rule cannot assert membership merely from a proof of an unsupported host formula. Adding the same evaluator's derived guard as an unrestricted new reflective primitive without an independent definition would reintroduce C-1.
+
+## 6. Stage 4 — Dependent types and contextual guards (M-2)
+
+### 6.1 A definition family, not universal type-code evaluation
+
+For a *fixed* TG-definable type predicate τ(v,ρ), and a *fixed* TG-definable context admissibility predicate Adm_Γ(ρ), propose the following family of predicates on raw trees:
+
+```
+Expr[τ,Γ](t) :⇔ SupportedWF(t,Γ)
+  ∧ ∀ρ (Adm_Γ(ρ) ⇒ ∃v (Eval(t,ρ,v) ∧ τ(v,ρ))).
+```
+
+Evaluation functionality has to be proved separately. If the predicate is exposed for public witness existence, a non-vacuity policy is also needed: a context with no admissible valuation cannot supply an unconditional denotation merely from this implication. A candidate stronger public guard adds `∃ρ Adm_Γ(ρ)`; whether to use this or separate context-existence evidence is not settled. Syntactic well-formedness is separate even for an empty hypothetical Binder domain.
+
+This is an abbreviation/schema indexed by fixed host formulas or explicit set interpretations, not a claim that a single evaluator can decide/evaluate any Mizar type represented by a code. A fixed type predicate may contain unbounded host quantifiers; using that particular formula in a definition does not evaluate arbitrary coded formulas. For example `prime Nat`, or a group condition, is an ordinary guard on v if its definition has already been translated. If Γ is supplied as *data* containing arbitrary type/condition formulas, it also needs a restricted evaluator, explicit set interpretations, or a fixed formula family; do not hide unrestricted truth in `SupportedWF` or `Adm`.
+
+With the above conditions, same-value covariance follows from a proof of pointwise inclusion of guards under the *same* compatible context and evaluator. It is not valid for a conversion that changes the represented value. A witness such as `(the T) as expr of T` is justified only if the choice expression itself is admitted and its semantics and witness obligations are proved. Inhabitation of T alone does not add unsupported syntax to the evaluated fragment.
+
+### 6.2 Free variables and declaration-time captures
+
+Preserve the Batch 4 structural identity k: static UIDs and resolved symbol identities, not runtime values, proof IDs, store addresses or activation IDs. An immutable hidden capture receives its own static UID. For a declaration `var x := a as Element of S`, use an internal declaration-time capture `S_cap` and a symbolic guard `Element of S_cap`. The runtime instance correspondence β and state s determine ρ from the original logical bindings.
+
+For two invocations h({0},0) and h({1},1), `Var(d)` may have identical structural encoding, while ρ1(d)=0 and ρ2(d)=1, and the corresponding capture values differ. There is no context-free inference from equal k to equal values. Neither may a guard about one context/valuation be reused in a different one without a correspondence proof.
+
+A mathematical type guard that needs Γ, τ, interpretation or concrete captures must include those as actual parameters (or use a scoped judgment). Existentially forgetting the context does not justify subsequent evaluation in an arbitrary context. Data may escape an activation; semantic use needs original compatible context or an explicit closing/substitution operation. State changes preserve old equations only at the old state unless a frame theorem applies. Do not change public structural equality to fix semantic context issues.
+
+The exact logical/public ABI remains open: type parameters and context-indexed quantification must not be resolved from hidden metadata in a way that violates congruence. A single ordinary logical function on k cannot return different results for identical complete arguments. Decide how fixed contexts, symbolic context families, caller-supplied interpretations and closed syntax are represented before freezing the source type syntax.
+
+## 7. Stage 5 — User-defined symbols and the actual semantic boundary
+
+Three mechanisms must be separated.
+
+1. **Fixed definable primitive palette.** A fixed finite number of operations/relations can be interpreted by a finite disjunction of already established TG formulas. The individual formulas may themselves contain unbounded quantifiers. Their fixed meanings, not their syntax codes, occur in the evaluator definition. Prove functionality/definedness as required and extend the trace proof. A conservative extension can add a new, separately defined evaluator after earlier definitions have been established; do not make an already defined evaluator retroactively acquire its own semantics.
+2. **Set-coded interpretations.** For an arbitrary set-coded signature, use explicit sets and relations/function graphs to interpret its symbols. A finite syntax tree can use those interpretations uniformly. Require suitable domains, arity and definedness. This accommodates arbitrary user-defined functions on set-bounded domains once their graphs and their correspondence with the host definitions have been proved. It also supplies ordinary model theory (including unbounded quantifiers *of the object language* over a specified set carrier). It does not provide a set graph for every class function on the whole host universe.
+3. **Concrete source translation.** A known finite syntax tree with a resolved user-defined symbol or arbitrary ambient quantifier can be translated syntactically into an ordinary first-order formula/term, with hygiene and typing checks. No proof of that formula is obtained by translation alone. An independently checked derivation, or a base-theory-proved correspondence for the supported evaluator, is needed. A dynamic value cannot become a uniformly evaluable host formula merely because its raw shape is known at runtime.
+
+A fixed palette may contain a previously defined evaluator or type guard as a primitive of a *different* definition, provided the complete dependency graph is acyclic (or an independently justified well-founded recursive definition exists) and the interpretation is explicit. This is the same requirement as for ordinary mathematical definitions. It is not an arbitrary host-language ban on mentioning syntax or a user-facing type hierarchy. A blanket promise to interpret any future user symbol, including the evaluator that interprets it, is not a definition.
+
+Open: choose between a small fixed primitive palette, explicit mathematical interpretation parameters, and generated finite interpretation families; decide their source ergonomics and whether common interpretations can be inferred without ambiguity. Avoid claiming that every MML symbol is already supported.
+
+## 8. Stage 6 — Nested expressions and metatheory
+
+If p is a raw syntax value for `1+2`, then the tree `Var(d_p)` has a value ρ(d_p)=p, itself a set. No implicit recursive evaluation is required to represent that fact. For a fixed inner guard Expr[Real,Γ], the outer guard can use this already defined predicate in place of τ. Hence finite nested syntax types are feasible in the definitional setting; their depth does not imply a new logical universe. An outer `val` yields a syntax value; a separate inner evaluation, with its own compatible context, is required for a numerical result.
+
+This observation does not establish arbitrary reflective occurrences of type tests, `val`, or user-defined predicates that themselves depend on the same evaluator. The type predicate used in the result condition and the interpretation of syntax nodes are different. For a nested expression whose node directly represents an evaluator-dependent predicate, require an independently justified interpretation. Do not infer a general self-applicable evaluator from finite nesting.
+
+Second-order logic is a different issue. Native reflection of Mizar-evo source follows the host grammar; an object-language AST with predicate/function binders can instead be defined as ordinary data. In standard set-based second-order semantics over D, n-ary relation variables range over P(D^n), and function variables range over the appropriate function sets. Such structures, substitution and satisfaction can be studied using TG without making the host proof logic second-order. Neither `expr of expr` nor arbitrary host truth is needed. Similar reasoning applies to raw syntaxes of other formal systems; their exact semantics and metatheorems require their own definitions and proofs.
+
+Proof codes and provability of a sufficiently specified effective formal system can likewise be represented as mathematical objects, including the base theory's proof system. Do not infer an unconditional ambient reflection principle from that fact. The goal of improving readability of metamathematics includes diagonalization and capture-safe substitution, not bypassing incompleteness.
+
+## 9. Stage 7 — Unbounded quantification and the bridge to host proofs (M-3)
+
+Tarski's undefinability result excludes a single host-definable truth predicate satisfying every ambient truth equivalence in a consistent sufficiently expressive theory. It does not exclude finite source expansion, satisfaction in set structures, or restricted definable truth predicates. In particular, fixed unbounded-quantifier formulas can occur in ordinary TG definitions. Unrestricted interpretation of their arbitrary *codes* across the entire host universe is different. Fixed complexity partial truth predicates are another possible restricted extension, not needed for the initial proof fragment.
+
+A Grothendieck universe U, if appropriately defined and available, is a set. Satisfaction for the structure (U,∈) is definable. The assertion U ⊨ P must not silently be identified with ambient P: an absoluteness/elementarity result for the exact formula/structure is required. Tarski's axiom does not grant unrestricted ambient truth.
+
+### 9.1 Proposed meaning interfaces
+
+- Raw syntax: ordinary data, including unsupported formulas; no truth guarantee.
+- Evaluated syntax: `Eval` with fixed palette or explicit interpretation and context; a successful `val` use is eliminable into its base-theory graph and a proof of existence and uniqueness. `val` is proof/ghost notation, not a runtime oracle. Under compatible semantics the graph can support quantified contracts on unknown trees.
+- Concrete expansion: metalevel syntactic lowering of a known resolved tree, without asserting truth. Do not manufacture a public semantic type guard from arbitrary concrete syntax as a fallback. A concrete expansion of an unsupported formula is not evidence that it has a value under `Eval`.
+
+For ordinary host statements, retain T1–T8 only to the extent that their proof rules can be validated. The finite-translation path and the symbolic-evaluation path must not be treated as interchangeable without a proved correspondence on their common domain. If a single public spelling is retained, specify when it denotes each mechanism and reject ambiguous or unsupported uses; surface decisions are open.
+
+### 9.2 Contracts and proof import
+
+For a verified transformation on interpreted syntax, a contract can assert a relationship between the input/output graphs under explicitly compatible valuations. E.g. CNF conversion may prove equivalence for every assignment of abstract Boolean atoms; each concrete substitution into host propositions is justified by the corresponding propositional derivation, not by an ambient truth oracle. Symbolic differentiation can interpret its signature using real functions/relations and prove pointwise mathematical derivative laws; include only admitted operators, with normal-return conditions and required domains/correspondence. General differentiation of arbitrary reflected host symbols is not promised.
+
+For `by computation`, distinguish a proof of the exact host proposition from a semantic assertion about an interpreted AST and from evidence that a program returned a result. A checker may receive arbitrary raw syntax and produce a concrete base-logic derivation (or supported certificate validated by sound rules). The kernel can check the actual derivation; it need not assert a universal theorem `Provable(code(P)) ⇒ P`. A verified semantic checker for a restricted interpretation also needs the concrete correspondence and its exact acceptance evidence. Runtime trust, external attestation, unsafe contracts and assumed theorems remain explicit dependencies. The full Batch 5 bridge is not certified here.
+
+## 10. Status, counterexample controls and research tasks
+
+| Item | Status of this note |
+|---|---|
+| Set-coded raw trees and fixed basic constructors | Standard set constructions; informal feasibility argument |
+| Fixed evaluator, terms and Boolean formulas | Explicit trace-relation proof sketch of existence/uniqueness |
+| Set-bounded quantifiers | Replacement-based trace construction proof sketch |
+| Binder | Conditional graph existence/uniqueness proof sketch |
+| Fixed type predicates, contexts, finite nesting | Candidate definitional schema; context ABI and vacuity unresolved |
+| Arbitrary user definitions | Set interpretations or fixed definable families are possible; full host coverage not established |
+| Arbitrary ambient truth | Excluded by Tarski obstruction under its assumptions |
+| C-1 closure | Candidate safe boundary identified; all source rules and alternative paths must be checked |
+| M-2 closure | Capture/valuation approach proposed; public guard and escape contracts open |
+| M-3 closure | Two proof paths distinguished; full translation/conservativity not proved |
+
+Future `mizar-evo-formal` milestones (research tasks, not assigned implementation work):
+
+- R0: fix the foundational theory, host translation boundary, raw encodings, and exact public operations. Establish representation injectivity, well-formedness, structural recursion and substitution/hygiene lemmas.
+- R1: implement the fixed trace predicate in the formalization and prove existence/functionality for well-formed terms and formulas (Stages 1–2).
+- R2: prove the set-branch trace construction with Replacement, bounded quantifier correspondence, and conditional Binder graph/empty-domain laws.
+- R3: give fixed guard-family definitions, exact context parameters and capture correspondence; prove covariance, frame and substitution theorems and decide inhabitation/non-vacuity.
+- R4: prove sound extension of interpreted signatures and finite nesting, including dependency closure across types, templates, opaque payloads and implicit arguments. Verify explicit set interpretation of arbitrary object signatures; prove no hidden ambient truth is needed.
+- R5: verify concrete source lowering and certificate/proof import rules. Establish normal return/evidence distinctions and premise-dependency preservation with the Trust Model.
+- R6: prove the elimination translation for all admitted reflection rules and base-theory schemes; re-run independent review. This is a relative conservativity theorem, not an absolute consistency assertion or a claim about every existing implementation component.
+
+Minimum positive controls: (a) evaluate arbitrary finite Pair/Union/Power trees; (b) set-bounded quantification with empty and infinite domains; (c) singleton Binder with a supported true body; (d) ordinary raw self-reference and diagonalization; (e) same raw Var across two activations; (f) nested syntax variable evaluated to syntax data; (g) interpreted real differentiation and propositional CNF; (h) explicit first-/second-order set model satisfaction.
+
+Minimum negative controls: (a) C-1 through the singleton Binder guard; (b) same guard hidden in user predicate, opaque payload, type alias, implicit argument or template substitution; (c) unsupported concrete formula cannot acquire a public semantic guard by source expansion; (d) escaped syntax cannot silently rebind a capture; (e) identical raw tree under different context cannot yield unconditional same value; (f) no ambient truth from `U ⊨ P`; (g) proof checker cannot return host truth merely from the predicate `Provable`; (h) no forward/recursive dependency admitted solely because each declaration individually looks plausible. These are design controls, not executed tests.
+
+## 11. Scope and references
+
+This note is a proposed mathematical foundation for the reflection fragment, not a redesign of the entire language. The formalization may start with a small definable fragment and grow only with verified correspondence. Preserve user-facing `as expr`, structural embedding, pattern matching and `val` where the proof obligations can be met; grammar and complete API remain to be decided. The initial discussion and note involved no parser, prover, or tests. This version is tracked on PR #24 as a research note; no normative or implementation files are changed by this note.
+
+Primary project sources:
+
+- [PR #24](https://github.com/aabaa/mizar-evo/pull/24), [Batch 4 at review baseline](https://github.com/aabaa/mizar-evo/blob/011c05fddc1f162d229dab4de1d158eff84a4e3e/doc/design/spec_semantics_phase1_batch4.md), especially §§2, 4, 6–8, 13.2 and 16.
+- Fable, *PR #24 independent review — Phase 1: semantic precision of the language specification*, 2026-12-09, shared file `mizar-pr24-fable-review-2026-12-09.md`, C-1, M-2, M-3, m-6 and m-9; scope and limitations in §9. The supplied report is not a mechanical proof.
+
+External foundations consulted:
+
+- Andrzej Trybulec, [TARSKI_0](https://mizar.uwb.edu.pl/version/current/esx_html/tarski_0.html), especially the Replacement scheme; [TARSKI_A](https://mizar.uwb.edu.pl/version/current/esx_html/tarski_a.html), Tarski's axiom A. These are current public MML references, not verification of the repository's pinned MML version.
+- [Tarski’s Truth Definitions](https://plato.stanford.edu/entries/tarski-truth/), Stanford Encyclopedia of Philosophy (consulted for truth definitions, set-theoretic satisfaction, and restricted truth; see §§1–3). 
+- [Gödel’s Incompleteness Theorems](https://plato.stanford.edu/entries/goedel-incompleteness/index.html), Stanford Encyclopedia of Philosophy, §4.1 (Tarski's undefinability and diagonalization).
+
+The concrete trace encoding, guard schema, controls and milestone plan in this note are design proposals derived in the present discussion, not existing Mizar features or claims attributed to these external references.
+
+## 12. Continuation — restricting fixed host functors and predicates to sets (2026-12-09)
+
+**Status.** The owner supports deriving operations from TG definitions before freezing surface rules, preserving raw syntax/metatheory and finite nesting in principle. This section develops the unresolved Stage 5 of §7 and sharpens the proposed boundary of §§6–9. It is a paper-level proposal, not final approval of a semantic ABI, syntax, or implementation restart. It also records the user's question about bounded quantification of functor/predicate meanings.
+
+### 12.1 Distinguish three forms of quantification
+
+1. Individual variables range over a set, or a host-definable class (the latter is not necessarily a set). In the interpreted fragment, the quantifier's complete domain must be justified as a set, unless a separately established evaluator clause covers the case. Host quantifiers in ordinary formulas remain unrestricted. Do not confuse actual set membership with the empty-set convention of the MML mode Element; the approved Batch 1 guard semantics must be preserved.
+2. Set-valued function and relation variables can be quantified over existing sets of graphs, e.g. B^A and P(A^n). This is ordinary first-order set theory; it suffices for standard second-order semantics over a set carrier. A variable denoting a graph is not a host functor/predicate symbol.
+3. A variable ranging over raw codes of host functor/predicate definitions is a syntax-data variable. It is not an automatically interpreted host symbol. Template/scheme instantiation with a fixed resolved symbol is metalevel substitution, not object-level quantification over all definable classes.
+
+### 12.2 Restriction lemmas (paper-level derivations)
+
+Let Q(x,c) be a fixed translated TG formula, with complete parameters c, and let A be a set. Separation gives the unique set
+
+    R_Q(A,c) = { x in A | Q(x,c) }.
+
+For x in A, x in R_Q(A,c) iff Q(x,c). Q may contain unbounded host quantifiers; there is no uniform evaluation of formula codes here. For n arguments use a set of admissible tuples D, e.g. a subset of the product of fixed set domains. With a fixed ambient family of parameters, the lemma applies pointwise in those parameters.
+
+Let F(x,y,c) be a fixed translated relation defining a functor on a set D. Assume forall x in D exists exactly one y F(x,y,c). Replacement applied to the functional relation sending x to the ordered pair (x,y) gives the unique graph
+
+    G_F(D,c) = { (x,y) | x in D and F(x,y,c) }.
+
+It has domain D and is functional. Its range is a set; no prior global output bound is needed. For a partial functor with a fixed applicable guard, first form D' by Separation and prove functionality and existence on D'. Lookup outside D' is not an admitted application. A particular partial function may also have an explicit codomain contract; prove that contract separately. For dependent argument types, prove sethood of the actual admissible tuple family (e.g. collect each set-valued dependent fiber by Replacement and take unions). An unbounded class parameter is not silently included in a set product.
+
+These lemmas are schemas indexed by fixed formulas, not by arbitrary formula codes. They can be proved with ordinary TG Separation, Replacement and Extensionality. In particular, for a finite list of known resolved symbols one can construct their restrictions one by one and assemble a finite interpretation table. This does NOT imply a uniform construction of the host meaning of every symbol in an arbitrary set of definition codes, nor a set containing the whole ambient universe. Graph construction is mathematical; there is no requirement to materialize infinite relations or compute the truth of the defining formula at runtime.
+
+Examples:
+- Q(x) iff exists y (x = Power(y)) is a fixed host predicate containing an unbounded quantifier. Its restriction to A is a set by Separation; evaluating an application through that set does not execute the existential search.
+- F(x) = Power(x) is a globally definable class function. Its graph restricted to A is a set by Replacement. No set containing every possible input or output of F is required.
+- Real arithmetic, sin/cos and a fixed user function on REAL admit restrictions to their proved argument domains. Their precise pinned MML correspondences and domains still need certification.
+- The full function space B^A and relation set P(A^n) are sets; applying a graph-valued variable is ordinary set lookup. Quantifying over such data does not make the host logic second-order.
+
+### 12.3 A common evaluator with explicit interpretation data
+
+Recommend investigating the following common mathematical core rather than generating a distinct interpreter for every user function as the only mechanism:
+
+- A fixed, justified primitive term/formula palette (Stages 1–3), including the basic class operations where the trace relation is already definable.
+- Resolved symbol applications interpreted by a set-coded table I mapping stable symbol/instance identities to arity, argument domain D, and graph G or relation R. Include all semantic actual arguments, including implicit actuals and dependent parameters, or index I explicitly by those parameters. A predicate lookup requires that the tuple is in D; absence from R outside D is not evidence of falsity. A functor lookup requires a unique value on the admitted domain.
+- The context-indexed evaluation relation Eval(I,t,rho,v) uses only fixed local clauses and table lookups. For bounded quantifiers and Binder, carry the same interpretation through the subevaluations. Domain adequacy for all required actuals and compatible valuations is a proof obligation, not guaranteed merely by AST shape or the name of its represented type. Unsupported symbols, arity mismatches and missing domain coverage fail closed for semantic use; raw manipulation remains available.
+- Prove the trace existence/uniqueness theorem on the adequate fragment. Use the restriction lemmas plus per-symbol correspondence theorems to relate a concrete host application to the lookup. In particular, the Boolean result is defined by relation membership only within its admitted domain. Arbitrary explicitly interpreted object-language signatures can use the same evaluator; they need not correspond to any host definitions.
+- The table I is a mathematical parameter. It can be an explicit set-valued argument or be uniquely reconstructed by elaboration from fixed certified definitions and domain parameters. It is not a physical runtime pointer, an oracle or a certificate that asserts its own correctness. Quantified contracts on unknown trees need a fixed supported signature/interpretation, or explicitly quantified I with appropriate adequacy/correspondence premises. A dynamically encountered symbol cannot install its own ambient meaning.
+- A fixed finite definable class-operation palette is a complementary mechanism (§7.1), not a need to bound every expression by a single carrier. Different fixed evaluator definitions can be introduced by ordinary noncircular definitions; no old predicate or type guard is reinterpreted after later declarations. Any recursive semantic dependency needs an independent well-founded definition and proof. The exact selection, propagation and public representation of I remain open.
+
+For example, use graph entries for real multiplication and sin, and evaluate a term Mul(Sin(Var(x)),Var(x)) for x in REAL. The graph/relations allow symbolic evaluation and contracts for arbitrary adequate trees over the selected real signature. The correspondence theorem for the concrete tree is an ordinary proof applying the fixed graph laws to the resolved applications. The original symbolic differentiation design can then be tested against the actual admitted fragment. Binder evaluation uses all-input range proof and a Replacement-constructed function graph; no numerical execution on all real inputs is involved.
+
+Not all terms can be interpreted with a single fixed set-bound graph. There is no set containing every set, and a particular fixed graph need not cover all possible inputs. A concrete example of an impossible full closure condition is P(U) subseteq U for any set U, by Cantor; do not confuse this with closure of a set under the unary operation x -> Power(x), which can hold (e.g. at a suitable limit rank). For an expression family with an unbounded host input domain, use a justified fixed definable primitive/class evaluator clause, a pointwise parameterized family of restrictions where adequate, or concrete lowering. Do not silently postulate a global graph. Even a set of potential trees does not by itself supply set-bounded evaluation domains or host symbol correspondence.
+
+### 12.4 Consequence for typed syntax and C-1
+
+For fixed host formulas tau(v,rho,...) and Adm_Gamma(rho,...), define the candidate public guard using the common evaluator with its complete interpretation and context inputs:
+
+    Expr[I,tau,Gamma](t) iff SupportedWF(I,t,Gamma)
+       and forall rho (Adm_Gamma(rho) implies
+           exists v (Eval(I,t,rho,v) and tau(v,rho,...))).
+
+Require separately the non-vacuity/context-existence policy when claiming a public inhabited witness or an actual meaning. This is still a family of fixed definitional predicates, not a generic truth evaluator for tau and Gamma codes. If they are passed as data instead, they need an explicit supported interpretation. The interface must represent fixed or quantified I and all context parameters without violating congruence and structural equality (M-2); a context-free existential over interpretations cannot imply an arbitrary later val. A result predicate may mention a previously defined guard without implying that this guard is an interpreted AST head. Finite nesting is therefore not intrinsically excluded.
+
+For Fable's singleton Binder construction, the interpreted type guard implies that its body is true **in the specified interpretation**, for compatible valuation and applicable formation. It does not identify that result with ambient truth for arbitrary host formula codes. A host predicate Q that mentions a previously defined evaluator may itself be restricted to a set and interpreted as a graph in a later, independently justified definition; that fact is not permission for the table to assert a circular correspondence to the same ambient typed guard it is used to define. The two directions P iff G(code(P)) require independently proved exact correspondences for the same complete interpretation/context; arbitrary self-applicable equivalences cannot be admitted. This replaces a keyword blacklist with explicit mathematical definitions and proof obligations. It does not establish that the current source rules satisfy these obligations.
+
+### 12.5 Implications for source usability and next decisions
+
+Retain as expr, structural embedding and pattern matching where possible. Aim for automatic elaboration of the ordinary set-interpretation arguments when unambiguous, especially standard Real/Nat/Boolean signatures; do not require the user to materialize a graph. The meaning of a fixed known user-defined symbol may be justified by a restriction lemma without an executable impl. Conversely a runtime implementation is not proof of the graph correspondence. For unknown trees an interpretation and adequacy contract must be fixed before asserting semantic val facts. Concrete source expansion for an unsupported formula is still separate, and never manufactures a general semantic type witness or proof of truth.
+
+Remaining owner-visible work before normative specification:
+- Decide the exact default interpretation for expr of T; how declared variable domains, implicit symbol/Template actuals, partial domains, and open return/capture contexts determine it. A type T alone generally does not determine the symbol signature.
+- Decide whether expression values can carry unsupported raw syntax through a typed data view distinct from the semantic guarantee; what raw/semantic guard each operation consumes; how to express a restricted signature/domain in public Algorithm contracts. Avoid changing equality or letting the same unindexed type denote different predicates at different uses.
+- Decide how to compose/extend compatible interpretations, including overlapping resolved symbols and different domain restrictions; prove agreement on needed applications and frame/substitution properties. Proofs for a fixed symbol are not a universal correspondence theorem over arbitrary codes.
+- Define the actual finite primitive palette and bridge between restricted symbolic Eval and concrete source lowering, Binder and opaque forms, by computation and evidence. Do not assume arbitrary source formula interpretation or a general decision procedure.
+- Carry the restriction and adequacy lemmas, as well as positive/negative controls below, to formalization milestone R4. No mechanical proof or implementation test has been performed.
+
+Positive controls: fixed predicate with unbounded quantifier restricted to a set; fixed total class functor with no preselected output bound restricted to a set; partial domain and dependent tuple family; user-defined graph interpreted in symbolic differentiation; graph-valued quantification over B^A; nested syntax as a set value. Negative controls: missing table entry; out-of-domain predicate must not be false by default; conflicting symbol interpretation without proof of agreement; same raw tree under two distinct interpretations; arbitrary host symbol codes do not yield their graphs automatically; unsupported source formula concrete expansion does not imply semantic admission; C-1 and wrapper/opaque/template variants with exact same guard/interpretation. These are paper-level controls, not executed tests.
