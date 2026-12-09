@@ -2,6 +2,8 @@
 
 **Status:** working mathematical design note for the coordinated EN/JA revision, based on the merged specification audit and owner-approved P1/P2 and independent-review decisions. The proposed rules below are paper-level derivations and candidate precisifications, not new axioms, accepted proofs, normative source grammar, an implementation contract, or authorization to dispatch work. Section 9 identifies remaining owner-visible choices. The implementation hold remains in force.
 
+**Later owner agreement (2026-12-09, response Batch B):** The independent-review [response Batch B](spec_semantics_phase1_batch_b_structures_templates.md) §§2–6 is authoritative over the earlier structural view, from-it/set projection, local proof-fact seeds, specificity and reconstruction choices in this note. In particular, fixed per-edge views and separately defined forgetting/storage replace path-count-dependent semantics; set inheritance is removed; assume is not a static typing fact, and greatest-root selection replaces maximal-root selection. The Batch 2 revision of bounded-type meaning and the uniform Element/comprehension rules remain except for the explicit library-defined carrier interface. Do not use the historical Q4 alternatives or §7–8 local-assumption examples to specify the revised language.
+
 ## 1. Authority and coverage
 
 The [resolution plan](spec_consistency_resolution_plan.md) governs the decision scope; the [audit record](spec_consistency_audit.md) preserves findings. Primary work: X03, X12, X15, X16, X19, X45, X65 and accepted X14/X20; related X01/X10/X70 and review m4/m7. X18/X21 full Template elaboration and root selection continue in Batch 2; X43/X44/T4/meaning certification in Batch 4. Primitive/library ownership is unchanged.
