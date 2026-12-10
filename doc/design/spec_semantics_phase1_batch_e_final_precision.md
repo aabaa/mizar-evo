@@ -4,7 +4,7 @@
 
 ## 1. Reflection: complete, statically bound semantic interfaces
 
-### 1.1 Hidden arguments and context (E1a)
+### 1.1 Hidden arguments and context (E-D1a)
 
 Keep bare `expr` raw and `expr of T` semantic; `as expr` remains the accepted semantic construction annotation. Model the latter as a type family (library Template mode/definitional schema) with complete type parameter T and mathematical value dependencies I and G. Reuse B §5's dependency-closed declared-type reconstruction and identity rules. T is a static type formal, not a first-order value denoting an arbitrary host formula. Hidden parameters are not fresh existential witnesses or a universal truth predicate. No explicit expr[T,I,G] surface syntax. Expand the family into the fixed elaborated type guard of A §16.2; maintain raw structural identity and independent semantic indices.
 
@@ -14,7 +14,7 @@ Use a deterministic sufficient interpretation, not a minimum-table search. Fixed
 
 For unchanged T, fixed relevant guard and interpretation, a justified restriction to a nonempty compatible G' subset of G preserves Typed, provided WF_supported is preserved. This is a separate same-value view lemma, not arbitrary context transfer. Interpretation extension is subject to A §13.2, including fixed guard and monotone support; no implicit weakening across different captures or inner guards.
 
-### 1.2 Algorithm signatures and logical declarations (E1b)
+### 1.2 Algorithm signatures and logical declarations (E-D1b)
 
 Determine a dependency-closed semantic interface before body/contract verification. An input semantic slot can bind an abstract I,G group reconstructed from its supplied argument's complete declared type. A related output can share that group or use a declaration-fixed, justified extension computed from the bound inputs and fixed operations. No runtime dispatch or selection by expected call result or proof success. Reconstruct ordinary Template slots by B §5/C §5 without relaxing their exact-identity requirement. Multiple independent semantic inputs may have separately bound groups; a declaration-fixed common-view construction may use compatible union/extension and justified context alignment, before binding the shared view. Distinguish that proved same-value view operation from Template actual reconstruction: do not guess common actuals, silently equate distinct declared actuals, or retry a different group after a proof failure. If an interface, role, group or extension is not statically determined, reject implicit use or use explicit mathematical parameters and library predicates. No arbitrary inference of all possible semantic contracts.
 
@@ -29,7 +29,7 @@ Determine a dependency-closed semantic interface before body/contract verificati
 
 The square/add/derivative contracts must justify new symbols, their coverage and correspondence before verifying the contract. The output group is part of the declaration's interface, not inferred from a particular return path or proof search. Expose complete effective indices and unresolved obligations in diagnostics, elaborated signatures, theorem/proof reports and exported interfaces. Generic interpreted syntax and concrete host lowering are distinct routes. A proof-only index cannot select a different runtime AST or executable dispatch; ordinary raw traversal has no semantic admission cost.
 
-### 1.3 Kernel, local Binder formation and raw encoding (E1c)
+### 1.3 Kernel, local Binder formation and raw encoding (E-D1c)
 
 Reflection adds no axioms or dedicated Kernel inference rules. Eval, Typed, raw encoding, graph restrictions and correspondence lemmas are ordinary TG definitions/theorems (or fixed definitional schemas). Elaborate supported source forms to ordinary terms/formulas and generate ordinary proofs checked by the existing logical rules under the applicable evidence policy. Concrete lowering does not assert truth or manufacture semantic admission. Keep proof import exact-claim and dependency-aware. Establish definition admissibility, existence/functionality, substitution/coverage and source-to-formula fidelity; a proof of the translated formula alone does not verify the elaborator's fidelity to the source. Keep formal conservativity/translation work as research and validation, not a new trusted inference mechanism.
 
@@ -37,7 +37,7 @@ Distinguish local Binder formation from an independent semantic witness. Local b
 
 Use a set-sized alphabet of finite encodings of tags, UIDs, resolved symbol IDs and supported literals, and finite raw trees; no arbitrary set-valued literal payload in the initial raw encoding. Represent such values through variables/captures and their context. Establish sethood, structural recursion, injectivity and scope-safe substitution. A raw code is not by itself an admissible semantic value.
 
-### 1.4 Construction and pattern roles (E1d)
+### 1.4 Construction and pattern roles (E-D1d)
 
 Retain A §16/D §4, no new quotation/splice keyword, no proof-failure fallback. Resolve roles and heads statically:
 
@@ -57,7 +57,7 @@ Stage normative/implementation validation in order: (1) raw expr, public structu
 
 ## 2. Storage, dependent signatures and transparent aliases
 
-### 2.1 Storage boundaries (E2a)
+### 2.1 Storage boundaries (E-D2a)
 
 Retain B-D2/D3/D4 and B-Q1/Q2. At Algorithm storage/transfer boundaries, perform the resolved S_T in dependency order after static selection; no new implicit conversion search or overload fallback. Maintain implicit slicing on admitted paths, including recursive struct/Seq/Array/Tuple storage; Set/Map cross-type conversion remains explicit. Provide conversion details in elaborated/diagnostic views and optional lint for potentially value-changing conversions, not mandatory warnings or explicit forgetting at every call. Invalid target guard or contract is an error. Preserve be/being as exact declaration-type synonyms and diagnose migration from ordinary as T; do not change as expr or mathematical reconsider.
 
@@ -67,7 +67,7 @@ Provide ordinary library predicate/attribute definitions (working notation Norma
 
 The forgetful term x.T or the T of x is a value, not an lvalue or reference. Reject R.MulMagma := some_isomorphism(R); an isomorphic replacement of the multiplication alone need not preserve the Ring guard (e.g. distributivity). To update R, construct a whole Ring and establish its complete guards and update obligations. Preserve ordinary owning field writes with full post-update guards; no detached-reduct write.
 
-### 2.2 Transparent type aliases (E2b)
+### 2.2 Transparent type aliases (E-D2b)
 
 Adopt the existing keyword type for a new Mizar-evo type-alias declaration, schematic syntax `type Name = TypeExpression;`. Support module-level and scoped local aliases (including definition-local dependent aliases; exact proof/Algorithm declaration sites and scope productions in coordinated rewrite), and Template aliases with existing type/value parameter binding and reconstruction rules. Examples:
 
@@ -95,7 +95,7 @@ This is a transparent type-expression abbreviation, not a new Mode, Struct, Attr
 
 The previously considered bare value-formal return notation `algorithm f(M: MulMagma) -> M` is **withdrawn**. Do not interpret a value identifier as its declared type, carrier type or singleton merely because it occurs after ->. Ordinary type formals remain legal in type positions. Use explicit type expressions, a type alias or existing bounded Template as appropriate. Exact EBNF, name/role/scope, public/private/import and Template integration and tests are Phase 2/3 obligations.
 
-## 3. Evidence scope and independent SAT (E3)
+## 3. Evidence scope and independent SAT (E-D3)
 
 Retain dev/publish/release as separate named verification profiles; publish/release share the initial strict policy, not deployed execution settings. No interim weaker standard profile, no trusted BatSat exception. Until independent UNSAT acceptance (or another adequate independent proof path) exists, SAT-dependent claims lacking it fail strict verification, including standard publish/release; this is not a gate on ordinary dev or unrelated implementation. A strict consumer checks the actual relied-on dependency closure and reuses only policy-adequate exact evidence. Retain C §2.3 solver-independent exact-CNF witness validation, LRAT checker before standard strict practical use, CaDiCaL candidate and isolation qualification. Distinguish a Kernel-accepted derivation relying on a trusted SAT answer from an independently validated one; a label such as kernel_verified alone cannot imply strict compliance.
 
@@ -107,7 +107,7 @@ Retain dev/publish/release as separate named verification profiles; publish/rele
 
 OR the applicable minimums within their stated scopes. A local false cannot weaken an applicable true; a locally checked computation relative to premises is not a claim that the whole theorem or imported closure has independent evidence. Do not disguise an unchecked local step as an external premise or drop inherited dependencies. Separate proof and ordinary runtime optional_checks. Retain all seven admitted ensures forms and explicit run rules; no default or legacy spelling. Initial assumption allowance identity can use exact resolved package/declaration/guarantee identity plus content/meaning and dependency-sensitive fingerprint, rather than a separate approval/version workflow; changes that alter meaning invalidate approval. Preserve consumer control, explicit disclosure, no waiver of unfinished obligations or evidence, and no weakening of native/safety obligations.
 
-## 4. Finite static Cluster episodes and selection (E4)
+## 4. Finite static Cluster episodes and selection (E-D4)
 
 Refine D §3 and B §6: determine each static episode per occurrence from resolved strict subterms and their completed static facts, fixed in-scope declaration/registration facts and admissible dependencies/views/actual spines, not unrelated siblings or arbitrary locals. Use a finite acyclic static dependency order (normally subterm depth, including dependent actual/view prerequisites). For an application, complete child resolution and closure, select the greatest viable root once under B §6, then close facts for that resolved application with the child facts frozen as inputs. Parent closure cannot create new static facts on already resolved children, reselect a root, or depend on an unrelated sibling's addition/removal. For the parent application itself, relevant facts of its actual arguments are available. A future explicit type introduction/state version is a new episode. Disallow registration uses that would require reverse flow; a mathematically valid implication can still be used in ordinary proof inference. Define the subject vs ordered locus/argument roles explicitly, including multi-place Attribute registrations; preserve guards, matched-source-only substitutions, no new terms, seeded benign cycles and finite-key worklist semantics. Prove finite admission and dependency stratification for the actual grammar; report unsupported cases rather than truncate or broaden. Preserve proof-time equality-class work as optional research, no feedback into frozen static typing.
 

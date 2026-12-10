@@ -90,15 +90,14 @@ B1–B5 = original Phase 1 batches; A–E = response decision batches. C-1/M-1�
 | D-Q5 | Static unique head, ignore same-root refinement only in fixed-head test | [D §4](spec_semantics_phase1_batch_d_final_review.md) | 20; structure/context |
 | D-Q6 | Exposed baseline and separate local signed facts | [D §5](spec_semantics_phase1_batch_d_final_review.md) | 17,19; diagnostics |
 | D-Q7 | Review, migration and benchmark plan | [D §§6–7](spec_semantics_phase1_batch_d_final_review.md), [plan §§5,8–9](spec_consistency_resolution_plan.md) | all; combined re-review |
-
-| E1a | Complete semantic Template-family dependencies; deterministic sufficient I and declaration/capture G, no arbitrary local hypotheses | [E §1.1](spec_semantics_phase1_batch_e_final_precision.md); refine A-D2/D3/D5 | 3,13,18,20; formation/coverage |
-| E1b | Signature-bound groups, declared extensions/common views distinct from exact Template inference; explicit generic mathematical parameters | [E §1.2](spec_semantics_phase1_batch_e_final_precision.md); refine A-D5/B-D6 | 13,18,20; interfaces |
-| E1c | Ordinary TG definitions/proofs, no new Kernel rule; local Binder vs nonempty public witness; set-sized finite raw encoding | [E §1.3](spec_semantics_phase1_batch_e_final_precision.md); refine A-D1/D3/D6/D8 | 3,13,20,21; correspondence |
-| E1d | Static construction roles, fixed signature/head resolution, staged Reflection validation | [E §1.4](spec_semantics_phase1_batch_e_final_precision.md); refine A-D4/D-Q4/D-Q5 | 13,20,A; grammar/controls |
-| E2a | Normalized dependent bindings/results; proved selector normalization and fixed-point predicate; preserve implicit slicing, no reduct lvalue | [E §2.1](spec_semantics_phase1_batch_e_final_precision.md); refine B-D2/D3/D4 | 3–5,18–20,23; guards |
-| E2b | Transparent type alias with local/Template forms; no value-name return-type shorthand | [E §2.2](spec_semantics_phase1_batch_e_final_precision.md); extends original design | 3,4,7,11,18–20,A; grammar/identity |
-| E3 | Local exact-claim evidence versus strict dependency closure; no interim profile; exact assumption identity | [E §3](spec_semantics_phase1_batch_e_final_precision.md); refine C-Q1/Q2 | 16,20,21,23; policy |
-| E4 | Occurrence-local finite episodes; dependency stratification, no reverse flow; authenticated substitution and safe greatest-root optimization | [E §4](spec_semantics_phase1_batch_e_final_precision.md); refine B-D8/D9/D-Q3 | 17,19,21; finite closure/trace |
+| E-D1a | Complete semantic Template-family dependencies; deterministic sufficient I and declaration/capture G, no arbitrary local hypotheses | [E §1.1](spec_semantics_phase1_batch_e_final_precision.md); refine A-D2/D3/D5 | 3,13,18,20; formation/coverage |
+| E-D1b | Signature-bound groups, declared extensions/common views distinct from exact Template inference; explicit generic mathematical parameters | [E §1.2](spec_semantics_phase1_batch_e_final_precision.md); refine A-D5/B-D6 | 13,18,20; interfaces |
+| E-D1c | Ordinary TG definitions/proofs, no new Kernel rule; local Binder vs nonempty public witness; set-sized finite raw encoding | [E §1.3](spec_semantics_phase1_batch_e_final_precision.md); refine A-D1/D3/D6/D8 | 3,13,20,21; correspondence |
+| E-D1d | Static construction roles, fixed signature/head resolution, staged Reflection validation | [E §1.4](spec_semantics_phase1_batch_e_final_precision.md); refine A-D4/D-Q4/D-Q5 | 13,20,A; grammar/controls |
+| E-D2a | Normalized dependent bindings/results; proved selector normalization and fixed-point predicate; preserve implicit slicing, no reduct lvalue | [E §2.1](spec_semantics_phase1_batch_e_final_precision.md); refine B-D2/D3/D4 | 3–5,18–20,23; guards |
+| E-D2b | Transparent type alias with local/Template forms; no value-name return-type shorthand | [E §2.2](spec_semantics_phase1_batch_e_final_precision.md); extends original design | 3,4,7,11,18–20,A; grammar/identity |
+| E-D3 | Local exact-claim evidence versus strict dependency closure; no interim profile; exact assumption identity | [E §3](spec_semantics_phase1_batch_e_final_precision.md); refine C-Q1/Q2 | 16,20,21,23; policy |
+| E-D4 | Occurrence-local finite episodes; dependency stratification, no reverse flow; authenticated substitution and safe greatest-root optimization | [E §4](spec_semantics_phase1_batch_e_final_precision.md); refine B-D8/D9/D-Q3 | 17,19,21; finite closure/trace |
 
 ## 4. Cross-cutting original plan decisions
 
@@ -126,7 +125,7 @@ These are mathematical metanotations, not new source syntax. Qualify overloaded 
 | Normalized_T | Defined S_T and full T guard with S_T(x)=x; E §2.1 |
 | E_episode, S_subjects, W_actuals, A_attrs, K_keys, F_0 | Cluster episode, finite admitted subjects/views, available actuals, active attributes, signed fact keys, initial facts; [D §3](spec_semantics_phase1_batch_d_final_review.md), E §4. These qualified names distinguish D's S/A/K from storage, batches and Template actuals. |
 | K (Template example), T | Ordinary value actual (e.g. field) and static type formal, respectively; B §5; no implicit first-order quantification over type predicates |
-| E2/E4/E5 | Algorithm abstract safety/completion/exact-return evidence notions; B3/B5 and [C §§4–5](spec_semantics_phase1_batch_c_algorithm_trust.md), E §3 |
+| E2/E4/E5 | Algorithm partial correctness, universal normal return and exact particular-return evidence, respectively; B3/B5 and [C §§4–5](spec_semantics_phase1_batch_c_algorithm_trust.md), E §3 |
 
 ## 6. Superseded legacy directions — do not implement
 
