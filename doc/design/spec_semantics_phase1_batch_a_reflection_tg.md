@@ -1,5 +1,7 @@
 # Mizar-evo reflection and conservativity over Tarski–Grothendieck set theory
 
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [response Batch D](spec_semantics_phase1_batch_d_final_review.md). All response A–D owner directions are agreed; earlier alternatives, pending statuses and handoffs below are historical where superseded. Combined independent re-review is next before merge or Phase 2. No normative or implementation restart authorization. [Batch D §§2,4,6–7](spec_semantics_phase1_batch_d_final_review.md) records the witness and static fixed-head decisions, remaining grammar/meaning obligations, benchmarks and combined review. C-1/M-2/M-3 are not verified closure.
+
 **Date:** 2026-12-09  
 **Status:** owner-approved Batch A design directions (2026-12-09), recorded in §16 after the final simplification discussion. §§1–15 retain the mathematical research and development of the proposals; §16 is authoritative for the accepted public interface and supersedes incompatible earlier wording. This is a non-normative research/design note for later transfer to `mizar-evo-formal`, not a mechanized proof, implemented grammar/API, or authorization to resume implementation. C-1, M-2 and M-3 remain subject to exact rule derivation and independent review.  
 **Context:** `aabaa/mizar-evo` PR #24, Batch 4 and independent review items C-1, M-2, M-3, m-6 and m-9. Review baseline: `011c05fddc1f162d229dab4de1d158eff84a4e3e`.
