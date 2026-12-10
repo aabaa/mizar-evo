@@ -1,6 +1,6 @@
 # Mizar-evo reflection and conservativity over Tarski–Grothendieck set theory
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization. [Batch D §§2,4,6–7](spec_semantics_phase1_batch_d_final_review.md) records the witness and static fixed-head decisions, remaining grammar/meaning obligations, benchmarks and combined review. C-1/M-2/M-3 are not verified closure.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. No normative or implementation restart authorization. [Batch D §§2,4,6–7](spec_semantics_phase1_batch_d_final_review.md) records the witness and static fixed-head decisions, remaining grammar/meaning obligations, benchmarks and combined review. C-1/M-2/M-3 are not verified closure.
 
 **Date:** 2026-12-09  
 **Status:** owner-approved Batch A design directions (2026-12-09), recorded in §16 after the final simplification discussion. §§1–15 retain the mathematical research and development of the proposals; §16 is authoritative for the accepted public interface and supersedes incompatible earlier wording. This is a non-normative research/design note for later transfer to `mizar-evo-formal`, not a mechanized proof, implemented grammar/API, or authorization to resume implementation. C-1, M-2 and M-3 remain subject to exact rule derivation and independent review.  
@@ -124,7 +124,7 @@ With the above conditions, same-value covariance follows from a proof of pointwi
 
 ### 6.2 Free variables and declaration-time captures
 
-Preserve the Batch 4 structural identity k: static UIDs and resolved symbol identities, not runtime values, proof IDs, store addresses or activation IDs. An immutable hidden capture receives its own static UID. For a declaration `var x := a as Element of S`, use an internal declaration-time capture `S_cap` and a symbolic guard `Element of S_cap`. The runtime instance correspondence β and state s determine ρ from the original logical bindings.
+Preserve the Batch 4 structural identity k: static UIDs and resolved symbol identities, not runtime values, proof IDs, store addresses or activation IDs. An immutable hidden capture receives its own static UID. For a declaration `var x := a be Element of S`, use an internal declaration-time capture `S_cap` and a symbolic guard `Element of S_cap`. The runtime instance correspondence β and state s determine ρ from the original logical bindings.
 
 For two invocations h({0},0) and h({1},1), `Var(d)` may have identical structural encoding, while ρ1(d)=0 and ρ2(d)=1, and the corresponding capture values differ. There is no context-free inference from equal k to equal values. Neither may a guard about one context/valuation be reused in a different one without a correspondence proof.
 
@@ -438,7 +438,7 @@ B5 interaction: the exact proposition Q, all relevant concrete inputs/outputs an
 
 ### 14.4 A-13 — same-interpretation C-1 obstruction
 
-Use the review's singleton Binder, with domain {0} and codomain {true}. Fix the complete I and context/valuation (or carry their precise parameters throughout). Write G_I(t)=Expr[I,F,Gamma](mk(t)), with the intended compatible context for the Binder. Under the exact admissibility, range and context premises required in the review, the proposed semantic guard and Binder evaluation support the implication from G_I(t) to body truth in I; the reverse requires the actual typed formation/coverage obligations, not merely a proof of a host proposition. In the special adequate singleton case these directions may give the expected biconditional.
+Use the review's singleton Binder, with domain {0} and codomain {true}. Fix the complete I and context/valuation (or carry their precise parameters throughout). Write `G_I(t)=Expr[I,F,Gamma](mk(t))`, with the intended compatible context for the Binder. Under the exact admissibility, range and context premises required in the review, the proposed semantic guard and Binder evaluation support the implication from G_I(t) to body truth in I; the reverse requires the actual typed formation/coverage obligations, not merely a proof of a host proposition. In the special adequate singleton case these directions may give the expected biconditional.
 
 For the raw diagonal code t of the host statement not G_I(t), suppose the compiler could establish both
 

@@ -1,6 +1,6 @@
 # Specification consistency resolution plan (Batch 8)
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. No normative or implementation restart authorization.
 
 **Non-normative working decision index — 2026-12-08.** Companion to [the detailed audit record](spec_consistency_audit.md). The inventory is complete for the planned first pass, not a frozen specification or a proof of soundness. Owner review is required. Unless explicitly marked owner-accepted, proposals below remain unapproved. Recorded owner decisions guide the later normative specification amendment; none of this record is an approved implementation task or permission to resume implementation. Preserve the existing owner hold and accepted work. This file and the audit memo can be archived after all dispositions are recorded.
 
@@ -392,7 +392,7 @@ No separate implementation task per review finding. The X01–X72 primary routin
 
 ## 8. Accepted follow-up batch plan (provisional subdivision)
 
-**Phase 1 handoff updated:** Original Batches 1–5 are followed by response A–D and combined independent re-review before Phase 2 Batch 6. See §9 and the final index. The later chapter ordering remains the accepted starting plan.
+**Phase 1 handoff updated:** Original Batches 1–5 and response A–E establish the design directions for Phase 2 Batch 6. See §9, the chapter handoff in §10 and the final index. The later chapter ordering remains the accepted starting plan.
 
 Separate semantic dependencies from chapter editing. Complete load-bearing paper-level rules and counterexamples first; then combine normative correction and reader-oriented bilingual rewriting in one pass. Preserve chapter numbers and grammar units; write for mathematically/programmatically experienced readers new to theorem proving. Start with purpose and minimal use, then syntax/semantics, necessary examples and canonical grammar references, and implementation notes/open questions where relevant. Do not require the same template mechanically in every chapter. Keep architecture-only algorithms separate. Use high or extra-high reasoning effort as appropriate to the work; not a contractual tool/model requirement.
 
@@ -453,7 +453,7 @@ Provisional ordinary-execution performance discussion: near parity with Rust is 
 
 ## 9. Phase 1 successor authority and final owner handoff (2026-12-10)
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. No normative or implementation restart authorization.
 
 | Plan package | Superseding authority (conflicting scope only) |
 |---|---|
@@ -464,4 +464,22 @@ Provisional ordinary-execution performance discussion: near parity with Rust is 
 | P6 | [Batch C §§2,4–5](spec_semantics_phase1_batch_c_algorithm_trust.md): explicit assumption allowlist, strict independent SAT evidence, CaDiCaL/LRAT first evaluation candidate, two Booleans and separate verification/runtime policy; preserve exact E2/E4/E5 and foundational TCB. |
 | P7 | [B2 §11](spec_semantics_phase1_batch2.md), [Batch B §3.4](spec_semantics_phase1_batch_b_structures_templates.md), [Batch C §5](spec_semantics_phase1_batch_c_algorithm_trust.md): static impl with actual normalized inputs and complete correspondence. Retain remaining Cargo, tooling and contract SemVer decisions. |
 
-Original Batches 1–5 and response A–E owner design directions agreed, not proved sound or implemented. [Batch E](spec_semantics_phase1_batch_e_final_precision.md) controls final Reflection/Kernel, dependent storage/alias, evidence-scope and finite episode refinements. D §3 and E §4 govern future matching/activation/closure semantics. D §§6–7 records m-10 evaluation additions, remaining M-7 details, independent review and gate. Keep X01–X72 inventory and F/L/I/C tracks; reconcile actual task statuses only in Phase 4. No normative EN/JA/EBNF, implementation, task/ledger/DAG change, tests, merge or restart authorization.
+Original Batches 1–5 and response A–E owner design directions agreed, not proved sound or implemented. [Batch E](spec_semantics_phase1_batch_e_final_precision.md) controls final Reflection/Kernel, dependent storage/alias, evidence-scope and finite episode refinements. D §3 and E §4 govern future matching/activation/closure semantics. D §§6–7 record m-10 evaluation additions, remaining M-7 details and validation boundaries. Keep X01–X72 inventory and F/L/I/C tracks; reconcile actual task statuses only in Phase 4. No normative EN/JA/EBNF, implementation, task/ledger/DAG change, tests, merge or restart authorization.
+
+## 10. Phase 2 chapter handoff
+
+Use the [residual obligations in the final decision index §8](spec_semantics_phase1_decision_index.md) as the single detailed list; the rows below route the work without repeating the rules. Resolve them at the entrance to the relevant section, preserve the agreed directions, and record the choice and acceptance/rejection controls in that chapter's rewrite and the index. No further Phase 1 design batch or implementation dispatch.
+
+| Phase 2 batch | Chapter scope and handoff |
+|---|---|
+| 6 | Ch.3/16 pilot. f-1–f-4 type-alias rules and staging, f-8 terminology (definitional family, not a Mode); coordinate later semantic/capture and public-signature refinements; Ch.16 can proceed independently. Preserve independent inhabitation gates. |
+| 7 | Ch.1–2,4–8. f-3 frozen dependencies, f-4 roles and mode/alias distinction, f-9 normalized-storage predicate schema; align the actual declared storage and selector rules. |
+| 8 | Ch.9–12. f-4 visibility and notation/synonym distinction, expanded external interfaces; settle impl grammar within the agreed direction. |
+| 9 | Ch.13–15. Raw Reflection first; f-5–f-7 before semantic-stage clauses; f-4 proof-local scope and f-13 proof-let rationale. Validate exact Eval, WF_supported and correspondence, not ambient truth. |
+| 10 | Ch.17–19. Prove actual grammar/locus stratification and finite static episodes; f-2 canonical alias/Template reconstruction, f-6 interface grouping as applicable; retain full guards and exact identities. |
+| 11 | Ch.20 front. f-3, f-4, f-9 local/captured alias and storage rules, normalized dependencies and full result guard. |
+| 12 | Ch.20 middle. f-1, f-5–f-7 in Reflection stage order; fixed heads, scope, Binder, indexed val and exact ordinary proof import, retaining rejection of unsupported cases. |
+| 13 | Ch.20 back/21–24. Preserve Batch E evidence scopes, exact SAT evidence/TCB and native boundaries; no new general policy decision required. |
+| 14 | Appendices A–E, index, sample code and Getting Started. Reconcile all alias/Reflection productions, visibility, type roles and chosen stage support; f-13 cross-references and explanatory controls; preserve coordinated EN/JA parity. |
+
+Stages for aliases are a chapter-level choice, not an implementation gate for unrelated features. Maintain the Reflection stages agreed in Batch E and resolve its semantic defaults before those sections. Phase 3 checks grammar and all supported positive/reject examples and records remaining unsupported cases; Phase 4 reconciles actual code/tasks. The implementation hold remains in force.

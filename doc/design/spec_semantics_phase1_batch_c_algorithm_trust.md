@@ -1,6 +1,6 @@
 # Specification semantic precision — independent-review response Batch C: Algorithm and Trust Model
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization. [Batch D §§3–7](spec_semantics_phase1_batch_d_final_review.md) records finite Cluster matching, remaining grammar/semantic controls, benchmarks and final independent review gate. C decisions remain authoritative in their scope.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. No normative or implementation restart authorization. [Batch D §§3–7](spec_semantics_phase1_batch_d_final_review.md) records finite Cluster matching, remaining grammar/semantic controls, benchmarks and final independent review gate. C decisions remain authoritative in their scope.
 
 **Date:** 2026-12-10 (JST)  
 **Status:** owner-approved design directions; not normative grammar, an implementation contract, a verified soundness result, or restart authorization. The owner explicitly accepted the revised C-Q1–C-Q6 directions, including separation of pre-release verification from deployed execution, after the follow-up discussion.  
@@ -203,7 +203,7 @@ Measure generic power, matrix/polynomial operations, sorting, graph operations a
 | terminating outer Algorithm with mandatory checker that can reject a reachable candidate | E4 obligation not discharged merely by checker termination |
 | Optional checker enabled but rejects true Q | Runtime profile rejects result, not logical refutation |
 | reverse(s) with uniquely recoverable T vs conflicting declared types | Admit static reconstruction or exclude candidate; no arbitrary widening |
-| sort[less](s) under declared hidden T vs an explicit two-slot interface | Admit first when uniquely recoverable; reject wrong arity of second |
+| `sort[less](s)` under declared hidden T vs an explicit two-slot interface | Admit first when uniquely recoverable; reject wrong arity of second |
 | Omitted Algorithm declaration actual, or type-matched but incompatible explicit actual | Reject; no impl search/proof-failure fallback |
 | Sliced subtype input / captured value / exact trace | Verify actual normalized bindings, full dependent guards and storage/evidence correspondence |
 
