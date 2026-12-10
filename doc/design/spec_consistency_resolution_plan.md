@@ -1,8 +1,8 @@
 # Specification consistency resolution plan (Batch 8)
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [response Batch D](spec_semantics_phase1_batch_d_final_review.md). All response A–D owner directions are agreed; historical proposals and prior handoffs below do not override them. Combined independent re-review is next before merge or Phase 2. No normative or implementation restart authorization.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization.
 
-**Non-normative working decision index — 2026-12-08.** Companion to [the detailed audit record](spec_consistency_audit.md). The inventory is complete for the planned first pass, not a frozen specification or a proof of soundness. Owner review is required. Unless explicitly marked owner-accepted, proposals below remain unapproved. Recorded owner decisions guide the later normative specification amendment; none of this record is an approved implementation task or permission to resume Codex. Preserve the existing owner hold and accepted work. This file and the audit memo can be archived after all dispositions are recorded.
+**Non-normative working decision index — 2026-12-08.** Companion to [the detailed audit record](spec_consistency_audit.md). The inventory is complete for the planned first pass, not a frozen specification or a proof of soundness. Owner review is required. Unless explicitly marked owner-accepted, proposals below remain unapproved. Recorded owner decisions guide the later normative specification amendment; none of this record is an approved implementation task or permission to resume implementation. Preserve the existing owner hold and accepted work. This file and the audit memo can be archived after all dispositions are recorded.
 
 ## 1. Summary and scope
 
@@ -453,7 +453,7 @@ Provisional ordinary-execution performance discussion: near parity with Rust is 
 
 ## 9. Phase 1 successor authority and final owner handoff (2026-12-10)
 
-**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [response Batch D](spec_semantics_phase1_batch_d_final_review.md). All response A–D owner directions are agreed; historical proposals and prior handoffs below do not override them. Combined independent re-review is next before merge or Phase 2. No normative or implementation restart authorization.
+**Phase 1 final authority (2026-12-10):** Start from [the final decision index](spec_semantics_phase1_decision_index.md) and [Batch E](spec_semantics_phase1_batch_e_final_precision.md). Response A–E owner design directions are agreed; historical alternatives, statuses and handoffs below do not override the index or E's refinements. Final independent delta review precedes merge/Phase 2. No normative or implementation restart authorization.
 
 | Plan package | Superseding authority (conflicting scope only) |
 |---|---|
@@ -464,4 +464,4 @@ Provisional ordinary-execution performance discussion: near parity with Rust is 
 | P6 | [Batch C §§2,4–5](spec_semantics_phase1_batch_c_algorithm_trust.md): explicit assumption allowlist, strict independent SAT evidence, CaDiCaL/LRAT first evaluation candidate, two Booleans and separate verification/runtime policy; preserve exact E2/E4/E5 and foundational TCB. |
 | P7 | [B2 §11](spec_semantics_phase1_batch2.md), [Batch B §3.4](spec_semantics_phase1_batch_b_structures_templates.md), [Batch C §5](spec_semantics_phase1_batch_c_algorithm_trust.md): static impl with actual normalized inputs and complete correspondence. Retain remaining Cargo, tooling and contract SemVer decisions. |
 
-Original Batches 1–5 and response A–D owner design directions agreed, not proved sound or implemented. D §3 records the bounded Cluster source survey and future matching/activation/closure semantics. D §§6–7 records m-10 evaluation additions, remaining M-7 details, independent review and gate. Keep X01–X72 inventory and F/L/I/C tracks; reconcile actual task statuses only in Phase 4. No normative EN/JA/EBNF, implementation, task/ledger/DAG change, tests, merge or restart authorization.
+Original Batches 1–5 and response A–E owner design directions agreed, not proved sound or implemented. [Batch E](spec_semantics_phase1_batch_e_final_precision.md) controls final Reflection/Kernel, dependent storage/alias, evidence-scope and finite episode refinements. D §3 and E §4 govern future matching/activation/closure semantics. D §§6–7 records m-10 evaluation additions, remaining M-7 details, independent review and gate. Keep X01–X72 inventory and F/L/I/C tracks; reconcile actual task statuses only in Phase 4. No normative EN/JA/EBNF, implementation, task/ledger/DAG change, tests, merge or restart authorization.
