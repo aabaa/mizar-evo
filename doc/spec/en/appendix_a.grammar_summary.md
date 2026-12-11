@@ -276,13 +276,14 @@ Normative reference: [Chapter 6 (Attributes)](./06.attributes.md).
 ```ebnf
 (* Definition-site names are unqualified; use-site attribute_name is resolved. *)
 attribute_def_name ::= constructor_name ;
-attr_def ::= "attr" label ":" subject "is" attr_pattern "means" formula_definiens ";" ;
+attr_def ::= "attr" label ":" subject "is" attr_pattern "means" formula_definiens ";"
+             [ { annotation } consistency_block ] ;
 subject ::= identifier ;
 attr_pattern ::= [ param_prefix ] attribute_def_name ;
 parameter_list ::= parameter { "," parameter } ;
 parameter ::= identifier | numeral ;
 redefine_attr ::= "redefine" "attr" label ":" subject "is" attr_pattern "means" formula_definiens ";"
-                   "coherence" [ "with" label ] justification ";" ;
+                  redefinition_coherence [ { annotation } consistency_block ] ;
 ```
 
 Attribute use inside type expressions is summarized in A.3.
@@ -298,7 +299,7 @@ Normative reference: [Chapter 7 (Modes)](./07.modes.md).
 (* Mode RHS expansion must satisfy the admitted mode-base restriction. *)
 mode_def_name ::= constructor_name ;
 mode_def ::= "mode" label ":" mode_def_name [ type_params ] "is" attribute_chain mode_base ";"
-                   [ mode_property ] ;
+             [ { annotation } mode_property ] ;
 mode_base ::= builtin_type
                  | mode_ref_name [ type_args ]
                  | struct_ref_name [ type_args ]
@@ -324,7 +325,8 @@ struct_ref_name ::= qualified_constructor_name ;
 Normative reference: [Chapter 9 (Predicates)](./09.predicates.md).
 
 ```ebnf
-pred_def ::= "pred" label ":" pred_pattern "means" formula_definiens ";" ;
+pred_def ::= "pred" label ":" pred_pattern "means" formula_definiens ";"
+             [ { annotation } consistency_block ] { { annotation } pred_property } ;
 pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
 loci ::= locus_list | "(" locus_list ")" ;
 locus_list ::= locus { "," locus } ;
@@ -333,7 +335,8 @@ template_loci ::= "[" locus_list "]" ;
 def_predicate_symbol ::= identifier | user_symbol ;
 predicate_symbol ::= def_predicate_symbol ;
 redefine_pred ::= "redefine" "pred" label ":" pred_pattern "means" formula_definiens ";"
-                     "coherence" [ "with" label ] justification ";" ;
+                  redefinition_coherence [ { annotation } consistency_block ]
+                  { { annotation } pred_property } ;
 pred_property ::= ( "symmetry" | "asymmetry" | "connectedness"
                    | "reflexivity" | "irreflexivity" ) justification ";" ;
 user_predicate_application ::= predicate_segment { predicate_chain_segment } ;
@@ -353,15 +356,16 @@ Normative reference: [Chapter 10 (Functors)](./10.functors.md).
 
 ```ebnf
 func_def ::= "func" label ":" func_pattern "->" type_expression
-                     ( "means" formula_definiens | "equals" term_definiens ) ";"
-                     correctness_conditions ;
+             ( "means" formula_definiens | "equals" term_definiens ) ";"
+             correctness_conditions { { annotation } func_property } ;
 func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
 functor_symbol ::= identifier | user_symbol ;
 func_property ::= ( "commutativity" | "idempotence"
                    | "involutiveness" | "projectivity" ) justification ";" ;
 redefine_func ::= "redefine" "func" label ":" func_pattern "->" type_expression
-                     ( "means" formula_definiens | "equals" term_definiens ) ";"
-                     "coherence" [ "with" label ] justification ";" ;
+                  ( "means" formula_definiens | "equals" term_definiens ) ";"
+                  redefinition_coherence [ { annotation } consistency_block ]
+                  { { annotation } func_property } ;
 bracket_functor_application ::= user_symbol term_list user_symbol
                               | "[" term_list "]" ;
 functor_loci ::= term_expression | "(" term_list ")" ;
@@ -436,8 +440,6 @@ definition_block ::= "definition" { definition_content } "end" ";" ;
 definition_content ::= { annotation }
                        ( definition_parameter_decl 
                        | assumption               
-                       | correctness_condition
-                       | property_item
                        | [ visibility ] definitional_item
                        | [ "public" ] type_alias_decl
                        | [ visibility ] theorem_item
@@ -462,8 +464,9 @@ definition_parameter_constraint ::= "such" conditions
 definitional_item ::= func_def | pred_def | mode_def | attr_def | struct_def
                      | inherit_def | redefine_attr | redefine_pred | redefine_func
                      | algorithm_def | notation_decl ;
-property_item ::= pred_property | func_property | mode_property ;
 ```
+
+Correctness and property clauses are consecutive suffixes of their owning declaration, not independent definition-content items. The owning chapters restrict applicable clauses; Chapter 12 controls attachment and admission order. Existing nested inheritance, property implementation and registration blocks retain their owners.
 
 ## A.13 Term Expressions
 
@@ -664,7 +667,7 @@ Normative reference: [Chapter 16 (Theorems and Proofs)](./16.theorems_and_proofs
 coherence_block ::= "coherence" justification ";" ;
 existence_block ::= "existence" justification ";" ;
 uniqueness_block ::= "uniqueness" justification ";" ;
-correctness_conditions ::= { correctness_condition } ;
+correctness_conditions ::= { { annotation } correctness_condition } ;
 justification ::= [ simple_justification ] | proof ;
 simple_justification ::= "by" references ;
 proof ::= "proof" reasoning "end" ;
@@ -686,6 +689,7 @@ theorem_formals ::= "[" identifier { "," identifier } "]" ;
 theorem_status ::= "draft" | "open" | "assumed" ;
 theorem_role ::= "theorem" | "lemma" ;
 reasoning ::= { annotated_statement } ;
+redefinition_coherence ::= { annotation } "coherence" [ "with" label ] justification ;
 correctness_condition ::= existence_block
                          | uniqueness_block
                          | coherence_block
