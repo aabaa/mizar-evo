@@ -468,7 +468,7 @@ Original Batches 1–5 and response A–E owner design directions agreed, not pr
 
 ## 10. Phase 2 chapter handoff
 
-Use the [residual obligations in the final decision index §8](spec_semantics_phase1_decision_index.md) as the single detailed list; the rows below route the work without repeating the rules. Resolve them at the entrance to the relevant section, preserve the agreed directions, and record the choice and acceptance/rejection controls in that chapter's rewrite and the index. No further Phase 1 design batch or implementation dispatch.
+Use the [residual obligations in the final decision index §8](spec_semantics_phase1_decision_index.md) as the single detailed list; the rows below route the work without repeating the rules. Resolve them at the entrance to the relevant section, preserve the agreed directions, and record the choice and acceptance/rejection controls in that chapter's rewrite and the index. No further Phase 1 design batch or implementation dispatch. The owner-approved [Batch E §2.3 (2026-12-11 owner clarification)](spec_semantics_phase1_batch_e_final_precision.md#23-notation-ownership-and-type-alias-visibility-owner-clarification-2026-12-11) refines E-D2b and B2 §2.1: apply the synonym declaring-module ownership rule and explicit dependency-closed public type-alias interface before Batch 10, and reconcile previously drafted chapters during the coordinated rewrite.
 
 | Phase 2 batch | Chapter scope and handoff |
 |---|---|
@@ -476,7 +476,7 @@ Use the [residual obligations in the final decision index §8](spec_semantics_ph
 | 7 | Ch.1–2,4–8. f-3 frozen dependencies, f-4 roles and mode/alias distinction, f-9 normalized-storage predicate schema; align the actual declared storage and selector rules. |
 | 8 | Ch.9–12. f-4 visibility and notation/synonym distinction, expanded external interfaces; settle impl grammar within the agreed direction. |
 | 9 | Ch.13–15. Raw Reflection first; f-5–f-7 before semantic-stage clauses; f-4 proof-local scope and f-13 proof-let rationale. Validate exact Eval, WF_supported and correspondence, not ambient truth. |
-| 10 | Ch.17–19. Prove actual grammar/locus stratification and finite static episodes; f-2 canonical alias/Template reconstruction, f-6 interface grouping as applicable; retain full guards and exact identities. |
+| 10 | Ch.17–19. Prove actual grammar/locus stratification and finite static episodes; f-2 canonical alias/Template reconstruction, f-6 interface grouping as applicable; apply Batch E §2.3 to explicit dependency-closed public alias interfaces, declaring-module notation ownership and preservation of resolved operand correspondence; retain full guards and exact identities. |
 | 11 | Ch.20 front. f-3, f-4, f-9 local/captured alias and storage rules, normalized dependencies and full result guard. |
 | 12 | Ch.20 middle. f-1, f-5–f-7 in Reflection stage order; fixed heads, scope, Binder, indexed val and exact ordinary proof import, retaining rejection of unsupported cases. |
 | 13 | Ch.20 back/21–24. Preserve Batch E evidence scopes, exact SAT evidence/TCB and native boundaries; no new general policy decision required. |

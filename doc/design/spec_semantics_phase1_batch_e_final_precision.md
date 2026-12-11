@@ -1,6 +1,6 @@
 # Phase 1 — Batch E: final semantic precision and type aliases
 
-**Date:** 2026-12-10 (JST). **Authority:** owner-approved design directions following A–D. Start from the [final decision index](spec_semantics_phase1_decision_index.md). This is not normative grammar, a soundness proof, implementation completion or merge/restart authorization. Preserve all earlier nonconflicting decisions; only the refinements below supersede them. Examples are schematic.
+**Date:** 2026-12-10 (JST); owner clarification added 2026-12-11 (JST), §2.3. **Authority:** owner-approved design directions following A–D. Start from the [final decision index](spec_semantics_phase1_decision_index.md). This is not normative grammar, a soundness proof, implementation completion or merge/restart authorization. Preserve all earlier nonconflicting decisions; only the refinements below supersede them. Examples are schematic.
 
 ## 1. Reflection: complete, statically bound semantic interfaces
 
@@ -69,6 +69,8 @@ The forgetful term x.T or the T of x is a value, not an lvalue or reference. Rej
 
 ### 2.2 Transparent type aliases (E-D2b)
 
+**Later clarification (2026-12-11):** §2.3 controls the scope and publication of aliases and the namespace ownership of mathematical synonyms. In particular a definition-block alias is local unless explicitly published with a dependency-closed formal interface. The examples below are read under that rule.
+
 Adopt the existing keyword type for a new Mizar-evo type-alias declaration, schematic syntax `type Name = TypeExpression;`. Support module-level and scoped local aliases (including definition-local dependent aliases; exact proof/Algorithm declaration sites and scope productions in coordinated rewrite), and Template aliases with existing type/value parameter binding and reconstruction rules. Examples:
 
 ```mizar
@@ -87,13 +89,125 @@ end;
 definition
   let T be type;
   let N be Nat;
-  type Matrix[T,N] = Array[Array[T,N],N];
+  public type Matrix[T,N] = Array[Array[T,N],N];
 end;
 ```
 
 This is a transparent type-expression abbreviation, not a new Mode, Struct, Attribute, nominal identity or logical predicate; do not change existing mode or synonym semantics. Resolve the RHS and dependencies lexically at declaration with capture-safe expansion under its bound parameters, retain complete type/Template/value/context/view actuals; same expanded type has same static identity, overload viability and representation mapping. No new registration, independent inhabitation obligation merely for declaring an alias, runtime operation or dedicated Kernel rule. Ordinary well-formedness applies to RHS and ordinary use-site inhabitation, guard, storage and representation obligations still apply. Local dependent values use the established frozen dependency semantics, not rebinding after assignment or shadowing. For expr aliases preserve complete semantic inputs or their explicitly bound dependency schema; do not existentially forget them or select them per use. Reject recursive/cyclic alias expansion, unresolved dependencies and invalid roles; no proof search to find aliases. Alias spelling may be retained for display only; expansion is not arbitrary mathematical guard equivalence or cross-instance equality. For example type R=Real does not distinguish overloads f(R) and f(Real). No alias-specific native mapping. Template aliases instantiate/expand before comparing canonical target identity; no independent nominal specialization. No new alias or typedef keyword.
 
 The previously considered bare value-formal return notation `algorithm f(M: MulMagma) -> M` is **withdrawn**. Do not interpret a value identifier as its declared type, carrier type or singleton merely because it occurs after ->. Ordinary type formals remain legal in type positions. Use explicit type expressions, a type alias or existing bounded Template as appropriate. Exact EBNF, name/role/scope, public/private/import and Template integration and tests are Phase 2/3 obligations.
+
+### 2.3 Notation ownership and type-alias visibility (owner clarification, 2026-12-11)
+
+**Status:** Owner-approved clarification after Phase 2 Batch 9 and before Batch 10. This refines E-D2b, the notation/name-resolution rules of B2 §2.1 and the f-4 scope/visibility obligation. Where the earlier examples or draft chapter wording do not specify the distinction below, this section controls. Preserve all nonconflicting Phase 1 decisions. This is a decision record, not a new Phase 1 batch, normative grammar, verified implementation, or restart/merge authorization. Source examples are schematic.
+
+#### 2.3.1 Mathematical notation and transparent type abbreviations
+
+Retain both mechanisms rather than generalizing synonym to arbitrary type expressions or eliminating Mode synonyms. Their intended roles differ:
+
+| Mechanism | Target and meaning | Scope |
+|---|---|---|
+| `synonym` | Alternative mathematical notation for an existing resolved declaration (Mode, functor, predicate or attribute), with the admitted locus/argument correspondence; may change spelling and argument order | Module notation, public by default; existing private visibility remains module-local |
+| `type` | Capture-avoiding abbreviation of an admitted type expression, including attributed, dependent and composite types | Primarily lexical/local; a closed, explicit interface may also be published |
+
+A mathematical synonym adds no independent logical root, while a type alias adds neither a Mode nor a new nominal type, logical predicate, independent existence registration or representation mapping. The overlap for simple Mode names is intentional. No proof-local or Algorithm-local synonym, arbitrary type-expression RHS for synonym, or synonym-specific local capture mechanism is introduced. Keep existing synonym categories, applicability/guard conditions, and notation grammar subject to coordinated reconciliation. Do not turn an ordinary type alias into a constructor, Attribute, Mode-synonym target or forgetful-selector head. Both mechanisms resolve their targets/RHS at declaration; neither performs name resolution again in the caller's environment.
+
+#### 2.3.2 Ownership of a synonym spelling versus mathematical identity
+
+The qualified name of an alternative notation belongs to the module declaring that notation, not to the module declaring the mathematical root. Its unqualified visibility follows the existing import, re-export, activation, role and scope rules. A declaration in one module cannot add a name to a different module's namespace merely by naming its existing functor, predicate, Mode or attribute. An explicit re-export follows the ordinary module interface rules and does not create a new mathematical root or change the original declaration's identity. Keep the distinction between resolved package identity (name/version/source), module ownership and source spelling; a Cargo dependency alias or a source module alias is a reference path, not a fresh identity.
+
+For example, suppose `math.arithmetic` declares the mathematical functor subtract, and `math.notation` imports it and declares a synonym:
+
+```mizar
+import math.arithmetic;
+
+definition
+  let x, y be Real;
+  synonym minus(x,y) for subtract(x,y);
+end;
+```
+
+Under the applicable imports, `math.notation.minus(x,y)` is the qualified alternative spelling; `math.arithmetic.subtract(x,y)` is the original spelling. `math.arithmetic.minus(x,y)` is not provided by that synonym (absent a separate declaration or admitted re-export). Resolve minus to the previously resolved root of subtract and its complete argument/actual correspondence. A synonym which reverses its operands, e.g. `synonym rminus(x,y) for subtract(y,x);`, instead denotes the original application with those operands reversed.
+
+Maintain separately (i) the notation declaration's own resolved identity and defining-module visibility, (ii) the underlying mathematical root and instance identity, and (iii) the admitted ordered operand/Template correspondence and application interface. Resolution and ordinary candidate comparison must preserve the latter two; do not deduplicate by root identity or displayed spelling alone. Multiple import/re-export paths to the same admitted candidate with the same root/instance, operand correspondence and applicability interface must not create a spurious ambiguity. Distinct operand mappings are not identical candidates merely because they target the same root, nor may a proof of a mathematical symmetry serve as a name-resolution tiebreaker. Apply existing overload, tie, static guard and no-proof-fallback rules; no new ranking rule. Once an application is resolved, encode the original mathematical application under its recorded correspondence (and use that identity for any applicable impl lookup). The exact qualified symbolic-pattern and notation-metadata grammar remains a Phase 2/3 task; check the corresponding ownership treatment for antonym while preserving its existing negation semantics.
+
+#### 2.3.3 Lexical scope and publication of type aliases
+
+Use the following scope distinction. A local alias is not a module-qualified name, even when its declaration occurs in a module-level definition block.
+
+| Declaration site and form | Scope / visibility |
+|---|---|
+| Module-level `type A = T;` | Public module interface by default |
+| Module-level `private type A = T;` | Defining module only |
+| Unqualified `type A = T;` inside a definition block | Local to that definition block |
+| `public type A[... ] = T;` inside a definition block (formal list omitted if no external formal dependencies) | Explicit publication to the defining module's interface, subject to the closed-interface rule below |
+| `type A = T;` inside a proof or Algorithm lexical block | Local to that block; no publication |
+
+Only completed declarations are active; use the existing lexical shadowing rules, reject competing declarations of the same type name within the same scope (not a new alias overloading mechanism), and use module qualification to resolve distinct module-level names. Local aliases cannot be accessed through a module path. A definition-local alias may capture its enclosing type/value bindings, including actual frozen declaration dependencies, without publishing them as a separate alias interface. Later assignment, shadowing or repeated activation must not retarget a previously captured binding. Exact syntax for eligible modifiers/declaration sites and lexical shadowing is to be reconciled; in particular do not silently promote a definition-local alias to module scope through a modifier whose placement has not been specified.
+
+```mizar
+definition
+  let G be Group;
+  type E = Element of G;
+
+  algorithm multiply(x: E, y: E) -> E
+  do
+    return x * y;
+  end;
+end;
+```
+
+Here E is local. If the Algorithm is published, its external signature contains the canonical expanded type Element of G with all necessary bound/admitted dependencies. The Algorithm's own formal-interface rules (including explicit required declaration actuals) govern G; an alias cannot hide or add a free parameter, waive its guard, or turn a private/local name into a public name. The example illustrates alias scope, not completion of the Algorithm's full formal interface or a checked program.
+
+#### 2.3.4 Public alias interfaces are explicit and dependency-closed
+
+Every externally supplied type/value formal on which a public alias depends must occur in its declared formal list; include transitive dependencies of parameter types, bounds, constraints and the expanded RHS. An inferred/reconstructible dependency still belongs in the declared public interface; declaration-time omission is not use-site actual inference. Retain the existing admissible Template formal kinds, ordering, formation and actual-reconstruction rules. Fixed global mathematical declarations/values are resolved dependencies, not caller-supplied formal parameters; retain their identity, required guards, visibility/interface and trust dependencies. Do not silently capture enclosing local/formal bindings in a published alias, or export a free local witness. This does not disallow bound variables internal to an admissible type expression. A nonparameterized closed public alias remains valid.
+
+```mizar
+definition
+  let G be Group;
+  public type E[G] = Element of G;
+end;
+
+definition
+  let T be type;
+  let N be Nat;
+  public type Matrix[T,N] = Array[Array[T,N],N];
+end;
+
+type Point2D = Tuple[Real,Real];
+type Polygon = Seq[Point2D];
+```
+
+Here the public E exposes G explicitly, and Matrix exposes T and N. At an admitted use, E[G] denotes the expansion with that actual G; no independent Mode is defined. By contrast:
+
+```mizar
+definition
+  let G be Group;
+  public type E = Element of G;  :: REJECT: missing public dependency G
+end;
+```
+
+Reject the declaration rather than capture G, introduce an implicit universal/existential parameter, or infer G from a later use. If G were itself dependent on an earlier formal, the public interface would also have to name that dependency. Ordinary Template actual omission at the use site is permitted only where existing deterministic reconstruction from the declared interface and canonical expansion establishes the exact missing actuals; no relaxation of f-2, no proof-driven inference, no implicit value-to-type shorthand. Do not require a separate existence proof merely for alias formation; use-site inhabitation/guards and complete actual formation remain mandatory. Cyclic expansion and escaping dependencies remain errors. Complete Reflection I/G indices and semantic alias schemas follow E-D1 and f-1/f-6; this clarification grants no permission for hidden arbitrary local captures, erased indices, or per-use choice of semantic context.
+
+#### 2.3.5 Integration and validation controls
+
+Update paired normative Ch.2–5, 7, 10–13, 15–16, 18–20 and Appendix A where affected, with Ch.23 interface/artifact identity reconciliation as needed; distinguish a public notation's declaring module from its logical root and an alias's scope from the public interface of its consumers. Batch 10 must apply this decision to Template and overload rules; reconcile already drafted chapters before final specification review. Preserve all staged alias/Reflection and proof/evidence validation gates.
+
+| Schematic control | Required disposition |
+|---|---|
+| Notation in module B referring to root in A | B owns the alias spelling; A is unchanged; normalized term uses A's root and mapped operands |
+| Same root/instance and identical admitted correspondence via multiple paths | No spurious duplicate candidate |
+| Same root with different operand permutations | Not deduplicated by root identity; apply ordinary resolution |
+| Private module notation; local E in two definition blocks | Notation not exported; each local E remains lexical and does not conflict with the other |
+| Definition-local E captures G; public consumer uses E | Expand its public signature, explicitly bind/admit G under the consumer's own interface |
+| `public type E[G] = Element of G;` versus `public type E = Element of G;` with enclosing formal G | First can be admitted subject to formation; second rejected for omitted dependency |
+| Public Matrix with explicit type/value formals; closed module Polygon | Eligible for public interface, with transparent identity |
+| Public alias omits a transitive required formal; escaping witness or cyclic alias | Reject |
+| Caller omits a deterministically reconstructible actual versus declaration omits its required formal | Only the former may be admitted under the existing reconstruction rules |
+| Alias expansion equals existing type | No new overload root or native mapping |
+
+These are acceptance/rejection targets, not executed tests. Do not change Algorithm formal visibility, theorem closure, impl semantics, ordinary overload ranking, or Reflection's unresolved interface policies through this clarification.
 
 ## 3. Evidence scope and independent SAT (E-D3)
 
