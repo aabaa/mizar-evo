@@ -287,15 +287,14 @@ mode_base ::= builtin_type
                  | struct_ref_name [ type_args ]
                  | alias_type ;
 mode_property ::= "sethood" justification ";" ;
-property_impl ::= "definition"
-                           "let" identifier "be" mode_application ";"
-                           ( property_means_impl | property_equals_impl )
-                         "end" ";" ;
+property_impl ::= property_means_impl | property_equals_impl ;
 property_means_impl ::= "property" identifier "." identifier "means" formula_definiens ";"
                          existence_block
                          uniqueness_block
+                         [ consistency_block ]
                          [ coherence_block ] ;
 property_equals_impl ::= "property" identifier "." identifier "equals" term_definiens ";"
+                         [ consistency_block ]
                          [ coherence_block ] ;
 mode_application ::= mode_name [ type_args ] ;
 mode_ref_name ::= qualified_constructor_name ;
@@ -421,7 +420,6 @@ module_identifier ::= identifier ;
 annotated_declaration ::= { annotation } declaration
                         | standalone_diagnostic_annotation ;
 declaration ::= definition_block         
-                     | property_impl
                      | reserve_decl
                      | [ visibility ] type_alias_decl
 
@@ -456,7 +454,7 @@ definition_parameter_constraint ::= "such" conditions
                                   | "by" references ;
 definitional_item ::= func_def | pred_def | mode_def | attr_def | struct_def
                      | inherit_def | redefine_attr | redefine_pred | redefine_func
-                     | algorithm_def | notation_decl ;
+                     | algorithm_def | notation_decl | property_impl ;
 ```
 
 正当性条件と性質の各節は対応する宣言に連続する末尾要素であり，定義ブロックの独立した要素ではない．該当する節は所属先の章が制限し，所属と受理順序は第12章に従う．継承，プロパティ実装，登録に内包される既存の節の所属先を変更しない．
@@ -678,7 +676,7 @@ theorem_formals ::= "[" identifier { "," identifier } "]" ;
 theorem_status ::= "draft" | "open" | "assumed" ;
 theorem_role ::= "theorem" | "lemma" ;
 reasoning ::= { annotated_statement } ;
-redefinition_coherence ::= { annotation } "coherence" [ "with" label ] justification ;
+redefinition_coherence ::= { annotation } "coherence" [ "with" label ] justification ";" ;
 correctness_condition ::= existence_block
                          | uniqueness_block
                          | coherence_block
