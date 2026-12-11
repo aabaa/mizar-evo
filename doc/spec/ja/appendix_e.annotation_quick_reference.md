@@ -2,11 +2,11 @@
 
 > Canonical language: English. English canonical version: [../en/appendix_e.annotation_quick_reference.md](../en/appendix_e.annotation_quick_reference.md).
 
-この付録は、Mizar Evolution source fileで使用される注釈フォームに関する非標準のクイック リファレンスです。標準的な構文と意味論は、[第 2 章、§2.9](./02.lexical_structure.md#29-コメントと注釈)、[第21章](./21.source_code_annotation_and_atp.md)、[第22章](./22.error_handling_and_diagnostics.md)、および [第 24 章、§24.1](./24.documentation_generation.md#241-ドキュメントのコメント構文) で定義されています。
+本付録は Mizar Evolution ソースファイルで用いる注釈形式についての非規範的なクイックリファレンスである．規範的な構文と意味論は，[第 2 章、§2.9](./02.lexical_structure.md#29-コメントと注釈)、[第21章](./21.source_code_annotation_and_atp.md)、[第22章](./22.error_handling_and_diagnostics.md)、および [第 24 章、§24.1](./24.documentation_generation.md#241-ドキュメントのコメント構文) で定義されています。
 
 * [E. 注釈のクイックリファレンス](#付録-e-注釈クイックリファレンス)
   * [E.1 注釈コンテキスト](#e1-注釈コンテキスト)
-  * [E.2 ステートメントと項目の注釈](#e2-ステートメントと項目の注釈)
+  * [E.2 ステートメント、項目、診断形式](#e2-ステートメント項目診断形式)
   * [E.3 ライブラリの注釈](#e3-library-の注釈)
   * [E.4 ドキュメントタグ](#e4-ドキュメントタグ)
   * [E.5 開発ガイダンス](#e5-開発ガイダンス)
@@ -28,11 +28,11 @@
 |---|---|---|---|
 | LaTeX レンダリング | `@latex("...")` | `func`、`pred`、`mode`、または `attr` 定義の直前 |ドキュメントおよび IDE 表示に推奨される数学的レンダリングを提供します。 |
 |証明のヒント | `@proof_hint(...)` | `by` ステップ、`thus` ステートメント、または `proof ... end` ブロックの直前 |次の証明義務の ATP 証明検索を制限または構成します。 |
-|論文を表示 | `@show_thesis` |証明位置 |現在の理論を情報診断として出力します。 |
-|解像度を表示 | `@show_resolution` |式の直前 |次の式のoverload解決の詳細を出力します。 |
+| 証明目標を表示 | `@show_thesis` | 証明位置 | 現在の証明目標を情報診断として出力する． |
+| 解決結果を表示 | `@show_resolution` | 受理済み項目・文の直前 | 全適格解決済み出現の位置と解決詳細をソース順に報告する． |
 |型を表示 | `@show_type(expr)` |単独診断 item | `expr` の推論された型をバインドせずに出力します。 |
-|式を評価する | `@eval(expr)` |トップレベル、証明ブロック、またはアルゴリズム本体の単独診断 item |検証時の評価を実行し、可能な場合は計算結果を出力します。 |
-|警告を抑制 | `@suppress(Wnnnn)` |項目またはサポートされている最小の警告範囲 |注釈付きスコープに対する `W0102` などの警告を抑制します。 |
+| 式評価 | `@eval(expr)` | 受理文脈での単独診断 | 具体評価可能なら結果，それ以外は型・利用不能を報告．証明証拠ではない． |
+| 警告抑制 | `@suppress(Wnnnn)` | 対応警告範囲 | 診断のみを抑制し，証明・方針義務を免除しない． |
 
 `@show_type(expr)` と `@eval(expr)` は単独診断形式です。後続の宣言や文に
 annotation として付与されることはありません。
@@ -42,7 +42,7 @@ annotation として付与されることはありません。
 |オプション |例 |意味 |
 |---|---|---|
 | `max_axioms` | `@proof_hint(max_axioms: 32)` |注釈付きステップの ATP に送信される公理の数を制限します。 |
-| `timeout` | `@proof_hint(timeout: 60)` |ステップごとの ATP 時間制限を秒単位で設定します。 |
+| `timeout` | `@proof_hint(timeout: 60)` |指定義務の各 ATP backend の時間上限（秒）を設定する．計算 timeout（ms）とは別． |
 | `solver` | `@proof_hint(solver: vampire)` |ステップのbackend ソルバーを選択します。 `auto` はデフォルトのポートフォリオ ポリシーを使用します。 |
 
 例:
@@ -104,18 +104,17 @@ end;
 例：
 
 ```mizar
-::: Divides `a` by `b` and returns the quotient.
-:::
-::: @param a  the dividend
-::: @param b  the divisor; must be non-zero
-::: @returns  the real number `a / b`
-::: @requires `b <> 0`
-::: @see mml.real.Real_div_mul
-algorithm divide(a, b) -> Real
-  requires b <> 0
-  ensures result * b = a
-do
-  return a / b;
+definition
+  let a be Nat;
+  ::: Returns its input.
+  ::: @param a  the input
+  ::: @returns  the same natural number
+  ::: @ensures result = a
+  terminating algorithm identity_nat(a) -> Nat
+    ensures result = a
+  do
+    return a;
+  end;
 end;
 ```
 
@@ -132,3 +131,5 @@ end;
 |ノイズの多い診断をサイレントにする | `@suppress`、範囲が狭く、できれば一時的なもの。 |
 
 注釈は意味的に中立です。注釈を削除すると、診断、レンダリング、証明探索のパフォーマンス、または文書化に影響する可能性がありますが、source の論理的な意味を変更してはなりません。
+
+証明証拠・信頼方針は注釈ではなく，第20章の計算オプション・第23章の検証設定に従う．抑制・ヒント・診断結果・散文タグは未解決・単なる外部報告を受理証明に変えない．例は概略であり利用前に実スコープ・metadata を検証する．

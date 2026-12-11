@@ -2,381 +2,241 @@
 
 > Canonical language: English. Japanese companion: [../ja/sample_codes.md](../ja/sample_codes.md).
 
-These examples are illustrative library sketches. They are intended to show how
-the surface syntax from the specification fits together; omitted proofs are
-written as `...`. A bare correctness name such as `coherence;` uses the legal
-empty-justification form: it leaves the obligation unchanged and hands it to
-no-hint verification. It is not an assertion that the obligation is
-automatically true.
+The following are schematic examples, not tested library modules. Each assumes the named types, mathematical operations, representations and required lemmas have been admitted and imported. Omitted proof obligations remain obligations; no implicit proof is claimed. For the learning sequence see [Getting Started](./getting_started.md).
 
-## Directory structure
+## 1. Mathematical definition and proof
+A mathematical functor is not an executable procedure. The equality follows from the admitted definition and arithmetic facts.
 
-```bash
-mml/
-    function/
-    algebra/
-        structure/
-    number/
-        structure/
-```
-
-## /mml/function
-
-- function.miz
-
-    ```mizar
-    definition
-      let X,Y be set;
-      mode FunctionDef: Function of X,Y is quasi_total PartFunc of X,Y;
-    end;
-    ```
-
-- binop.miz
-
-    ```mizar
-    import .function;
-    import mml.algebra.structure.sorted;
-
-    definition
-      let S be 1-sorted;
-      mode BinOpDef: BinOp of S is Function of [: S.carrier, S.carrier :], S.carrier;
-    end;
-    ```
-
-## /mml/algebra/structure
-
-- sorted.miz
-
-    ```mizar
-    import mml.function.function;
-
-    definition
-      :: This grammar rule is specialized for set.
-      struct 1-sorted where
-        field carrier -> set;
-      end;
-
-      :: Inherit all functors and attributes from set.
-      :: `it` means `set` itself.
-      :: Sometimes a `field ... from ...` syntax requires type conversion.
-      :: In that case, prove the consistency of the type conversion
-      :: with a `coherence` block.
-      :: `cluster` statements might be useful.
-      inherit 1-sorted extends set where
-        field carrier from it;
-      end;
-    end;
-
-    definition
-      struct UnitStr where
-        field carrier -> set;
-        property unit -> Element of carrier;
-      end;
-
-      :: If some fields or properties of the base structure are not inherited,
-      :: the Mizar analyzer will give an error message.
-      inherit UnitStr extends 1-sorted;
-    end;
-
-    definition
-      struct ZeroStr where
-        field carrier -> set;
-        property zero -> Element of carrier;
-      end;
-
-      inherit ZeroStr extends UnitStr where
-        field carrier from carrier;
-        property zero from unit;    :: renamed
-      end;
-    end;
-
-    definition
-      struct OneStr where
-        field carrier -> set;
-        property one -> Element of carrier;
-      end;
-
-      inherit OneStr extends UnitStr where
-        field carrier from carrier;
-        property one from unit;     :: renamed
-      end;
-    end;
-
-    definition
-      struct ZeroOneStr where
-        field carrier -> set;
-        property zero -> Element of carrier;
-        property one -> Element of carrier;
-      end;
-
-      inherit ZeroOneStr extends ZeroStr;
-      inherit ZeroOneStr extends OneStr;
-    end;
-
-    definition
-      struct 2-sorted where
-        field carrier -> set;
-        field carrier' -> set;
-      end;
-
-      inherit 2-sorted extends 1-sorted;
-    end;
-    ```
-
-- magma.miz
-
-    ```mizar
-    import .sorted;
-
-    definition
-      struct Magma where
-        field carrier -> set;
-        field binop -> BinOp of carrier;
-      end;
-
-      inherit Magma extends 1-sorted;
-    end;
-
-    definition
-      struct AddMagma where
-        field carrier -> set;
-        field add -> BinOp of carrier;
-      end;
-
-      inherit AddMagma extends Magma where
-        field carrier from carrier;
-        field add from binop;       :: renamed
-      end;
-    end;
-
-    definition
-      struct MulMagma where
-        field carrier -> set;
-        field mul -> BinOp of carrier;
-      end;
-
-      inherit MulMagma extends Magma where
-        field carrier from carrier;
-        field mul from binop;       :: renamed
-      end;
-    end;
-
-    ```
-
-- loopstr.miz
-
-    ```mizar
-    import .magma;
-
-    definition
-      struct LoopStr where
-        field carrier -> set;
-        field binop -> BinOp of carrier;
-        property unit -> Element of carrier;
-      end;
-
-      inherit LoopStr extends Magma;
-      
-      ::=
-        The Mizar analyzer must check the consistency for diamond inheritance.
-        It means the both following paths introduce the same fields or properties:
-        Path 1: AddLoopStr.add -> LoopStr.binop -> Magma.binop
-        Path 2: AddLoopStr.add -> AddMagma.add -> Magma.binop
-      =::
-      struct AddLoopStr where
-        field carrier -> set;
-        field add -> BinOp of carrier;
-        property zero -> Element of carrier;
-      end;
-
-      inherit AddLoopStr extends LoopStr where
-        field carrier from carrier;
-        field add from binop;       :: renamed
-        property zero from unit;    :: renamed
-      end;
-
-      inherit AddLoopStr extends AddMagma;
-
-      struct MulLoopStr where
-        field carrier -> set;
-        field mul -> BinOp of carrier;
-        property one -> Element of carrier;
-      end;
-
-      inherit MulLoopStr extends LoopStr where
-        field carrier from carrier;
-        field mul from binop;       :: renamed
-        property one from unit;     :: renamed
-      end;
-
-      inherit MulLoopStr extends MulMagma;
-
-      struct DoubleLoopStr where
-        field carrier -> set;
-        field add -> BinOp of carrier;
-        field mul -> BinOp of carrier;
-        property zero -> Element of carrier;
-        property one -> Element of carrier;
-      end;
-
-      inherit DoubleLoopStr extends AddLoopStr;
-      inherit DoubleLoopStr extends MulLoopStr;
-    end;
-
-    definition
-      let A be AddLoopStr;
-      let x,y be Element of A.carrier;
-
-      @latex("x+y")
-      func AddDef: x + y -> Element of A.carrier equals A.add(x,y);
-    end;
-
-    infix_operator("+", left, 80);
-
-    definition
-      let M be MulLoopStr;
-      let x,y be Element of M.carrier;
-
-      @latex("x\\cdot y")
-      func MulDef: x * y -> Element of M.carrier equals M.mul(x,y);
-    end;
-
-    infix_operator("*", left, 90);
-
-    ```
-
-- group.miz
-
-    ```mizar
-    import .loopstr;
-
-    definition
-      let M be Magma;
-
-      attr AssociativeDef: M is associative means
-        for x,y,z being Element of M holds
-        M.binop(M.binop(x,y),z) = M.binop(x,M.binop(y,z));
-
-      attr UnitalDef: M is unital means
-        ex e being Element of M st
-        for x being Element of M holds
-        M.binop(x,e) = x & M.binop(e,x) = x;
-
-      attr CommutativeDef: M is commutative means
-        for x,y being Element of M holds
-        M.binop(x,y) = M.binop(y,x);
-    end;
-
-    definition
-      let M be unital Magma;
-
-      func IdentityDef: id. M -> Element of M means
-        for x being Element of M holds
-        M.binop(x, it) = x & M.binop(it, x) = x;
-      existence;
-      uniqueness;
-    end;
-
-    definition
-      let M be LoopStr;
-
-      redefine attr LoopUnitalDef: M is unital means
-        (M qua Magma) is unital & M.unit = id. M;
-      coherence;
-
-      attr InvertibleDef: M is invertible means
-        for x being Element of M
-        ex y being Element of M
-        st M.binop(x,y) = M.unit
-         & M.binop(y,x) = M.unit;
-
-      mode GroupDef: Group is non empty associative invertible unital LoopStr;
-    end;
-    ```
-
-- ring.miz
-
-    ```mizar
-    import .group;
-
-    definition
-      let R be DoubleLoopStr;
-
-      attr RingLikeDef: R is ring_like means
-        (R qua AddLoopStr) is commutative Group &
-        (R qua MulLoopStr) is associative unital &
-        R.zero <> R.one &
-        for x,y,z being Element of R holds
-        x * (y+z) = x*y + x*z;
-
-      mode RingDef: Ring is ring_like DoubleLoopStr;
-    end;
-
-    definition
-      let R be Ring;
-
-      ::=
-        If `R is commutative` is stated without declaring the following `attr`,
-        the analyzer returns an error because it cannot determine
-        whether the `commutative` is associated with `AddLoopStr` or `MulLoopStr`.
-      =::
-      attr RingCommutativeDef: R is commutative means
-      (R qua MulLoopStr) is commutative;
-    end;
-    ```
-
-- field.miz
-- module.miz
-- vector.miz
-
-## /mml/number/structure
-
-- natural.miz
-- integer.miz
-- rational.miz
-- real.miz
-- complex.miz
-
-## Annotation and proof-development snippets
-
-The following snippets illustrate the annotation forms summarized in
-[Appendix E](./appendix_e.annotation_quick_reference.md).
 
 ```mizar
 definition
-  let a,b be Nat;
+  let n be Nat;
+  func DoubleDef: Double(n) -> Nat equals n+n;
+end;
 
-  @latex("\\gcd(a,b)")
-  func GcdDef: Gcd(a,b) -> Nat means ...;
+theorem DoubleZero:
+  Double(0) = 0 by DoubleDef;
+```
 
-  ::: Computes the greatest common divisor of two positive natural numbers.
-  :::
-  ::: @param a  the first input
-  ::: @param b  the second input
-  ::: @returns  the greatest common divisor of `a` and `b`
-  ::: @requires `a > 0 & b > 0`
-  terminating algorithm euclid_gcd(a, b) -> Nat
-    requires a > 0 & b > 0
-    ensures result = Gcd(a, b)
-    decreasing a + b
+## 2. Structures and dependent type aliases
+
+
+```mizar
+definition
+  struct Point where
+    field x -> Integer;
+    field y -> Integer;
+  end;
+
+  struct ColoredPoint where
+    field x -> Integer;
+    field y -> Integer;
+    field color -> Nat;
+  end;
+  inherit ColoredPoint extends Point;
+end;
+```
+
+The inheritance correspondence must be established; do not infer same-value identity from the shared field names. For an admitted ColoredPoint c, c qua Point selects the admitted view; c.Point or the Point of c explicitly constructs the reduct. A typed Algorithm binding uses the actual normalized stored aggregate (§20.1.2).
+
+
+```mizar
+definition
+  let G be Group;
+  public type Elem[G] = Element of G;
+  type E = Element of G;
+  let x be E;
+
+  func IdentityDef: identity_value(x) -> E equals x;
+end;
+```
+
+Group and its Element correspondence are illustrative library declarations. A definition-local alias is lexical; an explicit public alias must name every externally supplied dependency. Public type Bad = Element of G without G in its declared interface is rejected. No separate existence proof merely for the alias.
+## 3. Algorithm and exact computation evidence
+
+
+```mizar
+definition
+  let n be Nat;
+  terminating algorithm double_nat(n) -> Nat
+    ensures result = Double(n)
   do
-    ...
+    return n+n;
   end;
 end;
 
-theorem Gcd_commutes:
-  for a,b being Nat st a > 0 & b > 0 holds
-    Gcd(a,b) = Gcd(b,a)
-proof
-  @show_thesis
-  @proof_hint(max_axioms: 32, solver: vampire)
-  thus thesis by Gcd_def, Euclid_step;
-end;
-
-@show_type(euclid_gcd(48, 18))
-@eval(euclid_gcd(48, 18))
+theorem DoubleThree: Double(3) = 6
+  by computation(double_nat(3), evidence: true);
 ```
 
-## Structural algorithm examples
+The contract needs a static proof. The theorem uses the concrete result with adequate independent evidence, or a direct ordinary proof of the exact target. It does not define Double by executing double_nat.
 
-The order-chain, occurrence-check, and full-real-domain differentiation examples, together with their proof obligations, live in [§20.12](./20.algorithm_and_verification.md#structural-proof-search-and-differentiation). The iteration and Collatz examples live in [§18.8.4](./18.templates.md#1884-algorithm-templates) and [§20.13.4](./20.algorithm_and_verification.md#20134-recursive-algorithm-encoding). For a legacy constant finite sequence, replace `n |-> a` by `(Seg n) --> a` (§13.10); this preserves the finite domain instead of constructing a Binder over the Nat domain.
+
+```mizar
+definition
+  let n be Nat;
+  terminating algorithm count_to(n) -> Nat
+    ensures result = n
+  do
+    var cnt := 0 be Nat;
+    for i = 1 to n do
+      invariant cnt <= n;
+      invariant i >= 1;
+      invariant cnt = i - 1;
+      cnt := cnt+1;
+    end;
+    return cnt;
+  end;
+end;
+```
+
+The first invariant concerns boundary state; the i-dependent ones concern actual entries. For n=0 there is no loop index. No synthetic exhausted i is used.
+## 4. Generic Algorithm
+
+
+```mizar
+definition
+  let T be type;
+  let x be T;
+  terminating algorithm identity[T](x) -> T
+    ensures result = x
+  do
+    return x;
+  end;
+end;
+```
+
+The exact admitted type, representation and storage laws determine what may be executed. Do not infer an arbitrary type's inhabitation or executable representation from the type formal alone. Algorithm actuals supplied as Template parameters are explicit declaration references (§18.8.4).
+## 5. Guarded logical quantification
+
+
+```mizar
+theorem Guarded:
+  for x being object st x is T holds P(x)
+proof
+  let x be object;
+  assume A1: x is T;
+  reconsider y = x as T by A1;
+  thus thesis by ...;
+end;
+```
+
+This is a proof skeleton, with schematic T, P and omitted final proof. The object-level binding can be admitted without an inhabitant of T; the justified reconsider uses the actual x and its guard. No vacuous premise supplies a detached typed witness.
+## 6. Reflection
+
+
+```mizar
+definition
+  let p, q be expr;
+  algorithm expr_or(p,q) -> expr
+  do
+    return p or q;
+  end;
+end;
+```
+
+The raw logical head constructs data; a raw operand need not be a formula. A schematic raw NNF branch:
+
+
+```mizar
+case not (p & q) do
+  return (not p) or (not q);
+end;
+```
+
+For CNF/NNF prove syntax well-formedness and equivalence under atom assignments; first-order transformations require their own model/signature conditions. For an admitted semantic group:
+
+
+```mizar
+definition
+  let p, q be expr of Real;
+  algorithm expr_add(p,q) -> expr of Real
+  do
+    return p+q;
+  end;
+end;
+```
+
+The result uses the declared common G (one parameter-declaring let) and compatible extension I, with fixed real addition correspondence and exact result guard. Different G requires explicit prior correspondence. The following schematic declarations instead allow independently bound G values, which need not be unequal:
+
+```mizar
+let p be expr of Real;
+let q be expr of Real;
+```
+
+A structural comparison may use independently indexed values (or raw expr); a semantic combination requires the applicable shared context or explicit correspondence. With `type E = expr of Real;`, the open group is bound like the expanded RHS: `let p,q be E;` shares G, while separate let statements do not require equality. Already fixed dependencies are preserved. For the corresponding `for` quantifiers and proof introductions, see Chapters 14–16. These are schematic binding controls, not tested complete modules.
+
+The symbolic derivative product branch inside the admitted Binder match is:
+
+
+```mizar
+case p * q do
+  const fp := (x |-> p) as expr;
+  const fq := (x |-> q) as expr;
+  const dp := expr_differentiate(fp);
+  const dq := expr_differentiate(fq);
+  return x |-> (dp.x * q + p * dq.x);
+end;
+```
+
+Here x is the captured complete Binder head and p,q are fresh captures; reconstruction retains C and the actual domain. All recursive inputs, output meaning, and the product law must be proved. See §20.12 for details. These are staged Reflection design examples.
+## 7. Proof and runtime policy
+
+Ordinary proof references can be mixed, for example `thus P by A1, computation(f(x)), A2;` (all names schematic). Every explicit computation must be admitted; if it fails, is incomplete or lacks required evidence, the justification is rejected even if A1 and A2 suffice. An admitted but unused computation is allowed.
+
+The following clauses are independent alternatives, not one Algorithm:
+
+
+```mizar
+ensures Q
+ensures Q by computation(check_q(result), run: mandatory)
+ensures Q by computation(check_q(result), run: optional)
+ensures Q by computation(check_q(result), run: certificate_only)
+unsafe ensures Q
+unsafe ensures Q by computation(check_q(result), run: optional)
+unsafe ensures Q by computation(check_q(result), run: certificate_only)
+```
+
+Q and check_q are schematic. The whole-clause acceptance proof is mandatory for an attached recipe, while run determines the runtime check; evidence determines the minimum independent proof evidence. Invalid contexts include absent run on an attachment, duplicate options, unsafe mandatory and run in an ordinary proof.
+
+
+```toml
+[package.metadata.mizar]
+proof_evidence = false
+optional_checks = false
+
+[package.metadata.mizar.profile.publish]
+proof_evidence = true
+
+[package.metadata.mizar.profile.release]
+proof_evidence = true
+```
+
+This is the agreed configuration direction; exact profile selection and metadata validation are implementation contracts. A strict consumer checks actual dependencies, including independent SAT evidence, not a local proof status label.
+## 8. Rust mapping and diagnostics
+
+
+```toml
+[[package.metadata.mizar.representation]]
+type = "geometry.Point"
+rust = "geometry::Point"
+new = "crate::adapters::new_point"
+
+[package.metadata.mizar.representation.get]
+x = "crate::adapters::get_x"
+y = "crate::adapters::get_y"
+
+[package.metadata.mizar.representation.set]
+x = "crate::adapters::set_x"
+y = "crate::adapters::set_y"
+```
+
+Adapter paths and Rust types are illustrative. Establish new/get/set correspondence and the complete guard, stable read lifetimes and value-preserving move/Clone; do not infer mathematical correctness from Rust types. Mathematical requires is the caller's responsibility; safe API safety remains the provider's obligation.
+
+
+```mizar
+@show_type(double_nat(3))
+@eval(double_nat(3))
+```
+
+Diagnostics do not establish proof facts. See [Appendix E](./appendix_e.annotation_quick_reference.md). All snippets require parser, proof and executable/library validation before publication as tested examples.
