@@ -2,11 +2,11 @@
 
 > Canonical language: English. English canonical version: [../en/appendix_e.annotation_quick_reference.md](../en/appendix_e.annotation_quick_reference.md).
 
-この付録は、Mizar Evolution source fileで使用される注釈フォームに関する非標準のクイック リファレンスです。標準的な構文と意味論は、[第 2 章、§2.9](./02.lexical_structure.md#29-コメントと注釈)、[第21章](./21.source_code_annotation_and_atp.md)、[第22章](./22.error_handling_and_diagnostics.md)、および [第 24 章、§24.1](./24.documentation_generation.md#241-ドキュメントのコメント構文) で定義されています。
+本付録は Mizar Evolution ソースファイルで用いる注釈形式についての非規範的なクイックリファレンスである．規範的な構文と意味論は，[第 2 章、§2.9](./02.lexical_structure.md#29-コメントと注釈)、[第21章](./21.source_code_annotation_and_atp.md)、[第22章](./22.error_handling_and_diagnostics.md)、および [第 24 章、§24.1](./24.documentation_generation.md#241-ドキュメントのコメント構文) で定義されています。
 
 * [E. 注釈のクイックリファレンス](#付録-e-注釈クイックリファレンス)
   * [E.1 注釈コンテキスト](#e1-注釈コンテキスト)
-  * [E.2 ステートメントと項目の注釈](#e2-ステートメントと項目の注釈)
+  * [E.2 ステートメント、項目、診断形式](#e2-ステートメント項目診断形式)
   * [E.3 ライブラリの注釈](#e3-library-の注釈)
   * [E.4 ドキュメントタグ](#e4-ドキュメントタグ)
   * [E.5 開発ガイダンス](#e5-開発ガイダンス)
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | LaTeX レンダリング | `@latex("...")` | `func`、`pred`、`mode`、または `attr` 定義の直前 |ドキュメントおよび IDE 表示に推奨される数学的レンダリングを提供します。 |
 |証明のヒント | `@proof_hint(...)` | `by` ステップ、`thus` ステートメント、または `proof ... end` ブロックの直前 |次の証明義務の ATP 証明検索を制限または構成します。 |
-|論文を表示 | `@show_thesis` |証明位置 |現在の理論を情報診断として出力します。 |
+| 証明目標を表示 | `@show_thesis` | 証明位置 | 現在の証明目標を情報診断として出力する． |
 | 解決結果を表示 | `@show_resolution` | 受理済み項目・文の直前 | 全適格解決済み出現の位置と解決詳細をソース順に報告する． |
 |型を表示 | `@show_type(expr)` |単独診断 item | `expr` の推論された型をバインドせずに出力します。 |
 | 式評価 | `@eval(expr)` | 受理文脈での単独診断 | 具体評価可能なら結果，それ以外は型・利用不能を報告．証明証拠ではない． |

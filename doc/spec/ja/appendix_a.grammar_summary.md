@@ -396,7 +396,7 @@ original_attr_pattern ::= [ param_prefix ] attribute_ref_name ;
 attribute_ref_name ::= qualified_constructor_name ;
 ```
 
-import 構文は A.12 で正規化します。この付録では可視性を `visibility ::= "private" | "public"` として表します。可視性を省略可能な `"private"` として扱う古い章内表現は互換用の説明です。
+インポート構文と可視性の指定位置は A.12 に従う．定義ブロック内の型エイリアスは，完全な依存閉インターフェースとともに明示的に `public` と指定しない限り字句スコープに属する．モジュールレベルの型エイリアスには通常の可視性規則を適用する．旧来の可視性・宣言に関する別記法を認めるものではない．
 
 ## A.12 モジュールと namespace
 

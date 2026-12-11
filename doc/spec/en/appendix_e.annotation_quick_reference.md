@@ -6,7 +6,7 @@ This appendix is a non-normative quick reference for annotation forms used in Mi
 
 * [E. Annotation Quick Reference](#appendix-e-annotation-quick-reference)
   * [E.1 Annotation Contexts](#e1-annotation-contexts)
-  * [E.2 Statement and Item Annotations](#e2-statement-and-item-annotations)
+  * [E.2 Statement, Item, and Diagnostic Forms](#e2-statement-item-and-diagnostic-forms)
   * [E.3 Library Annotations](#e3-library-annotations)
   * [E.4 Documentation Tags](#e4-documentation-tags)
   * [E.5 Development Guidance](#e5-development-guidance)
