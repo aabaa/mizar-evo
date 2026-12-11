@@ -67,3 +67,7 @@ Appendix A permits by A, computation(f(x)), B. Separate each computation referen
 ## 6. Owner resolution (2026-12-11 JST)
 
 Q1–Q5 approved, Q2 revised to bind otherwise-unbound outer G per quantifier or parameter-declaring let and inherit the target's group structure in proof let, not a single declaration-wide group. See [Batch E §6 (owner-approved Batch 3B decisions)](spec_semantics_phase1_batch_e_final_precision.md#6-owner-approved-batch-3b-semantic-decisions-2026-12-11-jst) for the controlling decision; it supersedes the open design status in §§4–5 for Q1–Q5 only. Normative reconciliation and full validation remain separate. No merge/restart authorization.
+
+## 7. Normative reconciliation
+
+Q1–Q5 owner decisions reflected in paired Chapters 3, 4, 13–16, 18, 20–23, Appendices A/B/E, Sample Codes and Getting Started. Commits `f3f2d742881aa5ab507924926e0fc6b64f71b58e`, `7dbade03aee69405433bffdfab74e6c521e4981d` and the commit containing this record. No grammar production changes or implementation work. The preceding Q1–Q5 recommendations remain historical; §6 and Batch E §6 control. The design decisions and document integration are complete; full integrated validation, including elaborated hidden binder correspondence, proof-let inhabitation, negative controls, all examples/pinned library, complete parser, bilingual parity and independent review, is not claimed. No merge or restart authorization.

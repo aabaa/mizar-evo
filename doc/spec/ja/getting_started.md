@@ -42,6 +42,8 @@ end;
 ## 4. 計算証明と信頼
 by computation は明示呼出しと任意の evidence:true を用い，付随 ensures 手順には run を要求する．検査器は生成器の実返却経路を証明せず命題を確立できる．証明証拠・仮定・通常実行検査を分離する．
 
+通常引用と計算参照を混在できるが，明示要求した計算が失敗・未完了なら他の引用で十分でも当該正当化を拒否する．受理された未使用計算は許す（第16・20章）．
+
 
 ```toml
 [package.metadata.mizar]
@@ -59,6 +61,8 @@ Cargo は Native ビルド・依存解決，検証器は数学 module 解決・�
 
 ## 5. Reflection と Rust 相互運用
 生 expr は意味主張なしの構造操作を許し，意味付き expr of T は完全解釈・文脈添字を付加する．val は証明・ghost 専用であり，生等号を意味等号の証明に用いない．Reflection の対応は段階的であり例は設計検証例である．Rust は Cargo metadata の受理 Native Binding・Representation Mapping を使い，外部副作用は host が担う．[第13章](./13.term_expression.md)，[第20章](./20.algorithm_and_verification.md)，[第23章](./23.package_management_and_build_system.md) を参照する．
+
+未束縛の意味付き入力について `let p,q be expr of Real;` は一つの環境グループ G を共有し，別の二つの let 文は独立グループを許す．論理的 for/ex も量化子単位の規則に従い，証明 let は量化されたグループを継承する．解釈表の同一視や異なる固定文脈の暗黙併合は行わない．複合オペランドは `val (p.x)`，意味値からの選択は `(val p).x` と書く．第13–16章と §20.5.3 を参照する．
 
 ## 次に読む資料
 [章索引](./00.index.md)，[統合文法](./appendix_a.grammar_summary.md)，[優先順位](./appendix_b.operator_precedence.md)，[用語集](./appendix_c.glossary.md)，[コーディング規則](./appendix_d.recommended_coding_rules.md)，[注釈一覧](./appendix_e.annotation_quick_reference.md) を参照する．ガイド・例・統合文法は Phase 3 の検証を要し，パーサ検査・独立証明済みプログラムとはしない．

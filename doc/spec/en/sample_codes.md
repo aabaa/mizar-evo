@@ -157,7 +157,16 @@ definition
 end;
 ```
 
-The result uses the declared common G and compatible extension I, with fixed real addition correspondence and exact result guard. Different G requires explicit prior correspondence. The symbolic derivative product branch inside the admitted Binder match is:
+The result uses the declared common G (one parameter-declaring let) and compatible extension I, with fixed real addition correspondence and exact result guard. Different G requires explicit prior correspondence. The following schematic declarations instead allow independently bound G values, which need not be unequal:
+
+```mizar
+let p be expr of Real;
+let q be expr of Real;
+```
+
+A structural comparison may use independently indexed values (or raw expr); a semantic combination requires the applicable shared context or explicit correspondence. With `type E = expr of Real;`, the open group is bound like the expanded RHS: `let p,q be E;` shares G, while separate let statements do not require equality. Already fixed dependencies are preserved. For the corresponding `for` quantifiers and proof introductions, see Chapters 14–16. These are schematic binding controls, not tested complete modules.
+
+The symbolic derivative product branch inside the admitted Binder match is:
 
 
 ```mizar
@@ -172,6 +181,9 @@ end;
 
 Here x is the captured complete Binder head and p,q are fresh captures; reconstruction retains C and the actual domain. All recursive inputs, output meaning, and the product law must be proved. See §20.12 for details. These are staged Reflection design examples.
 ## 7. Proof and runtime policy
+
+Ordinary proof references can be mixed, for example `thus P by A1, computation(f(x)), A2;` (all names schematic). Every explicit computation must be admitted; if it fails, is incomplete or lacks required evidence, the justification is rejected even if A1 and A2 suffice. An admitted but unused computation is allowed.
+
 The following clauses are independent alternatives, not one Algorithm:
 
 

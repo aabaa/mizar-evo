@@ -42,6 +42,8 @@ Execution requires admitted arithmetic/types and representation and implementati
 ## 4. Computation proofs and trust
 Use by computation with explicit calls and optional evidence:true; attached ensures recipes require run. A checker can establish a proposition without certifying the generator's actual return path. Proof evidence, assumptions and runtime checks are separate.
 
+You may combine ordinary citations and computation references, but an explicitly requested failed or incomplete computation rejects that justification even if other cited facts suffice. A successful admitted but unused computation is allowed (Chapters 16, 20).
+
 
 ```toml
 [package.metadata.mizar]
@@ -59,6 +61,8 @@ Cargo handles native build and dependency resolution; the verifier handles mathe
 
 ## 5. Reflection and Rust interoperability
 Raw expr supports structural manipulation without a meaning assertion. Semantic expr of T adds complete interpretation/context indices; val is proof/ghost-only. Do not use raw equality as a proof of denotation equality. Reflection support is staged; examples remain design controls. For Rust, use admitted Native Binding and Representation Mapping through Cargo metadata; external effects belong to the host. See [Chapter 13](./13.term_expression.md), [Chapter 20](./20.algorithm_and_verification.md), [Chapter 23](./23.package_management_and_build_system.md).
+
+For otherwise-unbound semantic inputs, `let p,q be expr of Real;` shares one environment group G; two separate let statements allow independent groups. Logical `for`/`ex` use the same quantifier-unit rule, and proof let inherits the quantified group. This does not equate interpretation tables or implicitly merge distinct fixed contexts. Use `val (p.x)` for a compound operand, `(val p).x` to select from the denotation. See Chapters 13–16 and §20.5.3.
 
 ## Where to read next
 Use the [chapter index](./00.index.md), [grammar summary](./appendix_a.grammar_summary.md), [precedence guide](./appendix_b.operator_precedence.md), [glossary](./appendix_c.glossary.md), [coding recommendations](./appendix_d.recommended_coding_rules.md) and [annotation reference](./appendix_e.annotation_quick_reference.md). The guide, examples and combined grammar require Phase 3 validation; do not treat them as parser-tested or independently proved programs.

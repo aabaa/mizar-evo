@@ -29,7 +29,7 @@ Annotation names are fixed by the language registry for statement and item annot
 | LaTeX rendering | `@latex("...")` | Immediately before a `func`, `pred`, `mode`, or `attr` definition | Supplies preferred mathematical rendering for documentation and IDE display. |
 | Proof hint | `@proof_hint(...)` | Immediately before a `by` step, `thus` statement, or `proof ... end` block | Restricts or configures ATP proof search for the following proof obligation. |
 | Show thesis | `@show_thesis` | Proof position | Emits the current thesis as an informational diagnostic. |
-| Show resolution | `@show_resolution` | Immediately before an expression | Emits overload-resolution details for the following expression. |
+| Show resolution | `@show_resolution` | Before an admitted item or statement | Reports all eligible resolved occurrences in source order with locations and resolution details. |
 | Show type | `@show_type(expr)` | Standalone diagnostic item | Emits the inferred type of `expr` without binding it. |
 | Evaluate expression | `@eval(expr)` | Standalone diagnostic in admitted context | Reports concrete evaluation if available, otherwise type/unavailable; never proof evidence. |
 | Suppress warning | `@suppress(Wnnnn)` | Supported warning scope | Suppresses a diagnostic, not a proof or policy obligation. |
