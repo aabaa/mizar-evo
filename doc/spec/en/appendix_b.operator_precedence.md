@@ -155,7 +155,7 @@ Recommended implementation outline:
 2. Collect current-module declaration and operator-metadata activation events,
    then expose range-aware queries for the candidates active at a token span.
 3. Tokenize using the longest-match rule from Chapter 2. String-literal recognition remains enabled only in grammar positions that require a string argument.
-4. Parse primary term forms: variables, numerals, parenthesized terms, structure constructors, set expressions, and `the` expressions.
+4. Parse primary term forms: variables, numerals, parenthesized terms, structure constructors, set expressions, `the` expressions, and bracket applications with their matching closing delimiters and optional suffix Template lists.
 5. Parse term-level prefix and postfix operators using their declared binding powers active at the operator token span.
 6. Parse term-level infix operators by comparing the next operator's active left binding power against the current minimum binding power.
 7. Parse a right-associative Binder with one identifier or parenthesized ordered head below qua; qua remains left-associative below ordinary operators.

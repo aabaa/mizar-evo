@@ -160,11 +160,7 @@ plus the fixed annotation-name spellings following `@` in A.21.
 The `@` marker is lexically reserved for annotations, but it is not a
 standalone reserved-symbol token.
 
-The reserved bracket tokens `[` and `]` are not user symbols, but they are
-admitted by the grammar as a built-in bracket-functor delimiter pair when a
-term primary is expected. After a template-capable type, functor, algorithm,
-definition, or reference name, the same tokens start template arguments. The
-compound token `@[` starts a library annotation.
+The reserved bracket tokens `[` and `]` are not user symbols. They form an explicit delimiter pair in term-primary applications and bracket declaration/reference patterns. After an ordinary template-capable name or the matching closing delimiter of a template-capable bracket notation, they delimit Template actuals. The compound token `@[` starts a library annotation.
 
 ## A.3 Type Expressions
 

@@ -135,11 +135,7 @@ scope-dependent な selector-versus-namespace classification を後で適用し�
 `@` marker は annotation のために語彙的に予約されていますが、単独の予約記号
 token ではありません。
 
-予約 bracket token `[` と `]` は user symbol ではありませんが、term primary が
-期待される位置では、組み込み bracket functor の区切り対として文法上認められます。
-template-capable な type、functor、algorithm、definition、reference 名の後では、
-同じ token は template 引数を開始します。複合 token `@[` は library annotation を
-開始します。
+予約ブラケットトークン `[` と `]` はユーザー記号ではなく，項の primary およびブラケット型の宣言・参照パターンで明示的な区切りの組として受理する．テンプレート可能な通常の名前またはブラケット型記法の対応する終了区切りの後では，テンプレート実引数列を区切る．複合トークン `@[` は library annotation を開始する．
 
 `n-dimensional` や `(m,n)-ary` のような parameterized attribute spelling
 に現れるハイフンは、予約 special symbol ではなく、文脈依存の
