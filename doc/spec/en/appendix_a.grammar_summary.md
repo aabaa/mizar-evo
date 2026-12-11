@@ -354,7 +354,7 @@ Normative reference: [Chapter 10 (Functors)](./10.functors.md).
 ```ebnf
 func_def ::= "func" label ":" func_pattern "->" type_expression
                      ( "means" formula_definiens | "equals" term_definiens ) ";"
-                     [ correctness_conditions ] ;
+                     correctness_conditions ;
 func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
 functor_symbol ::= identifier | user_symbol ;
 func_property ::= ( "commutativity" | "idempotence"
@@ -665,7 +665,7 @@ coherence_block ::= "coherence" justification ";" ;
 existence_block ::= "existence" justification ";" ;
 uniqueness_block ::= "uniqueness" justification ";" ;
 correctness_conditions ::= { correctness_condition } ;
-justification ::= [ simple_justification ] | proof | computation_proof ;
+justification ::= [ simple_justification ] | proof ;
 simple_justification ::= "by" references ;
 proof ::= "proof" reasoning "end" ;
 references ::= reference { "," reference } ;
@@ -681,7 +681,7 @@ template_arg ::= type_expression
                        | defpred_identifier
                        | deffunc_identifier
                        | algorithm_actual_ref ;
-theorem_item ::= [ theorem_status ] theorem_role label_identifier [ theorem_formals ] ":" formula [ justification ] ";" ;
+theorem_item ::= [ theorem_status ] theorem_role label_identifier [ theorem_formals ] ":" formula justification ";" ;
 theorem_formals ::= "[" identifier { "," identifier } "]" ;
 theorem_status ::= "draft" | "open" | "assumed" ;
 theorem_role ::= "theorem" | "lemma" ;
@@ -697,6 +697,9 @@ consistency_block ::= "consistency" justification ";" ;
 reducibility_block ::= "reducibility" justification ";" ;
 algorithm_actual_ref ::= [ namespace_path "." ] identifier [ template_args ] ;
 ```
+
+
+`justification` and `correctness_conditions` are nullable, so their callers do not wrap them in a second optional group. A standalone `by computation` is parsed as a one-element reference list; `computation_proof` is an expository helper. This does not change evidence admission or computation options.
 
 ## A.17 Clusters and Registrations
 
@@ -776,6 +779,7 @@ Normative reference: [Chapter 20 (Algorithm and Verification)](./20.algorithm_an
 (* Attached computation requires exactly one run; reject duplicate keys.
    Applications precede options; option order otherwise free.
    Check unsafe/mandatory, return/type, Boolean, Reflection and ghost roles in Chapter 20. *)
+(* Single-computation shorthand; parsed through simple_justification. *)
 computation_proof ::= "by" computation_reference ;
 algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ label_identifier ":" ] | "algorithm" )
                   identifier [ "[" schema_params "]" ] "(" [ identifier_list ] ")" "->" type_expression
@@ -802,7 +806,7 @@ const_decl ::= "const" const_binding { "," const_binding } [ storage_type_annota
 ghost_const_decl ::= "ghost" "const" const_binding { "," const_binding } [ storage_type_annotation ] ";" ;
 var_binding ::= identifier ":=" algorithm_rhs ;
 const_binding ::= identifier ":=" algorithm_rhs ;
-storage_type_annotation ::= ( "be" | "being" ) type_expression [ justification ] ;
+storage_type_annotation ::= ( "be" | "being" ) type_expression justification ;
 algorithm_rhs ::= term_expression | formula | executable_formula | reflected_rhs ;
 reflected_rhs ::= ( term_expression | formula ) "as" "expr" [ "of" type_expression ] ;
 local_type_alias_decl ::= "type" constructor_name "=" type_expression ";" ;
@@ -830,23 +834,23 @@ exec_not ::= "not" ( exec_not | quantified_formula )
            | "contradiction" ;
 while_stmt ::= "while" executable_condition "do"
                  { while_annotation ";" } algo_statement_list "end" ";" ;
-while_annotation ::= "invariant" formula [ justification ]
-                   | "decreasing" term_list [ justification ] ;
+while_annotation ::= "invariant" formula justification
+                   | "decreasing" term_list justification ;
 for_range_stmt ::= "for" identifier "=" term_expression ( "to" | "downto" ) term_expression
                    [ "step" term_expression ]
                    "do" { for_annotation ";" } algo_statement_list "end" ";" ;
-for_annotation ::= "invariant" formula [ justification ] ;
+for_annotation ::= "invariant" formula justification ;
 for_collection_stmt ::= "for" identifier "in" term_expression [ "processed" identifier ]
                         "do" { for_annotation ";" } algo_statement_list "end" ";" ;
 match_stmt ::= "match" term_expression "do" match_case { match_case }
                [ "otherwise" algo_statement_list "end" ";" ] "end" ";" ;
 match_case ::= "case" term_pattern "do" algo_statement_list "end" ";" ;
 term_pattern ::= term_expression | formula ;
-return_stmt ::= "return" algorithm_rhs [ justification ] ";" ;
+return_stmt ::= "return" algorithm_rhs justification ";" ;
 break_stmt ::= "break" ";" ;
 continue_stmt ::= "continue" ";" ;
 fail_stmt ::= "fail" "(" string_literal ")" ";" ;
-assert_stmt ::= "assert" formula [ justification ] ";" ;
+assert_stmt ::= "assert" formula justification ";" ;
 computation_reference ::= "computation" [ "(" computation_payload ")" ] ;
 computation_payload ::= algorithm_application { "," algorithm_application }
                         [ "," proof_option { "," proof_option } ]
