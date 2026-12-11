@@ -31,8 +31,8 @@ Annotation names are fixed by the language registry for statement and item annot
 | Show thesis | `@show_thesis` | Proof position | Emits the current thesis as an informational diagnostic. |
 | Show resolution | `@show_resolution` | Immediately before an expression | Emits overload-resolution details for the following expression. |
 | Show type | `@show_type(expr)` | Standalone diagnostic item | Emits the inferred type of `expr` without binding it. |
-| Evaluate expression | `@eval(expr)` | Standalone diagnostic item at top level, proof block, or algorithm body | Runs verification-time evaluation and emits the computed result when possible. |
-| Suppress warning | `@suppress(Wnnnn)` | Item or smallest supported warning scope | Suppresses a warning such as `W0102` for the annotated scope. |
+| Evaluate expression | `@eval(expr)` | Standalone diagnostic in admitted context | Reports concrete evaluation if available, otherwise type/unavailable; never proof evidence. |
+| Suppress warning | `@suppress(Wnnnn)` | Supported warning scope | Suppresses a diagnostic, not a proof or policy obligation. |
 
 `@show_type(expr)` and `@eval(expr)` are standalone diagnostic forms; they do
 not annotate a following declaration or statement.
@@ -42,7 +42,7 @@ not annotate a following declaration or statement.
 | Option | Example | Meaning |
 |---|---|---|
 | `max_axioms` | `@proof_hint(max_axioms: 32)` | Caps the number of axioms sent to the ATP for the annotated step. |
-| `timeout` | `@proof_hint(timeout: 60)` | Sets the per-step ATP time limit in seconds. |
+| `timeout` | `@proof_hint(timeout: 60)` | Sets the per-backend ATP time limit in seconds for the annotated obligation (not computation timeout in ms). |
 | `solver` | `@proof_hint(solver: vampire)` | Selects a backend solver for the step. `auto` uses the default portfolio policy. |
 
 Examples:
@@ -104,18 +104,17 @@ Documentation tags appear inside `:::` documentation comments. They are interpre
 Example:
 
 ```mizar
-::: Divides `a` by `b` and returns the quotient.
-:::
-::: @param a  the dividend
-::: @param b  the divisor; must be non-zero
-::: @returns  the real number `a / b`
-::: @requires `b <> 0`
-::: @see mml.real.Real_div_mul
-algorithm divide(a, b) -> Real
-  requires b <> 0
-  ensures result * b = a
-do
-  return a / b;
+definition
+  let a be Nat;
+  ::: Returns its input.
+  ::: @param a  the input
+  ::: @returns  the same natural number
+  ::: @ensures result = a
+  terminating algorithm identity_nat(a) -> Nat
+    ensures result = a
+  do
+    return a;
+  end;
 end;
 ```
 
@@ -132,3 +131,5 @@ end;
 | Silence noisy diagnostics | `@suppress`, narrowly scoped and preferably temporary. |
 
 Annotations are semantically neutral: removing them may affect diagnostics, rendering, proof-search performance, or documentation, but it must not change the logical meaning of the source.
+
+Proof evidence and trust policy are not annotations: use Chapter 20's computation options and Chapter 23's verification settings. Suppression, hints, diagnostic results and prose tags cannot turn an unresolved or merely attested claim into an admitted proof. The examples are schematic; verify actual scope and metadata before use.

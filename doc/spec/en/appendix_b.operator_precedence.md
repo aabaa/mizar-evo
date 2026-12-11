@@ -68,6 +68,10 @@ a ^ b ^ c       :: a ^ (b ^ c), if ^ is right-associative
 a %% b %% c     :: error, if %% is a non-associative term operator
 ```
 
+A dependent term inside a type argument binds within that argument first: `x qua Element of S qua Magma` qualifies x by Element of (S qua Magma). Write `(x qua Element of S) qua Magma` for the other grouping. Binder is the weakest term form and associates to the right; a multi-identifier head is parenthesized. Whole-Binder application and qualification require parentheses (§13.10).
+
+The initial Appendix A draft treats contextual `val` as a primary taking a primary operand. Write `val (p.x)` for the meaning of a compound operand and `(val p).x` for application/selection from the denotation. This is a draft precedence convention for Phase 3 review, not executable evaluation or unrestricted meaning access. Resolve `the`, dot, aliases and qualified notation by their declared roles (Chapter 13), not capitalization or proof success.
+
 ## B.3 Atomic Formula Boundary
 
 Atomic formulas are the bridge between term parsing and formula parsing. The parser first consumes the term expressions required by a predicate, type assertion, attribute assertion, equality, inequality, or membership test; the resulting atomic formula then becomes one operand in the formula parser.
@@ -133,6 +137,8 @@ for x being Nat holds x > 0 implies x >= 1
 :: for x being Nat holds (x > 0 implies x >= 1)
 ```
 
+**Contextual extensions.** In designated executable contexts Boolean-valued terms are admitted as atoms of executable formulas (Chapter 20). This does not convert every ordinary term into a proof formula. In expected Reflection construction or match positions use the resolved raw/semantic operand roles; a fixed logical head may construct or match syntax, not evaluate truth. In an Algorithm RHS, `as expr` or `as expr of T` annotates the complete construction, not an unrestricted term cast. Retain complete indices and reject unresolved competing roles; never disambiguate by proof failure.
+
 ## B.5 Recommended Parsing Algorithm
 
 A Pratt parser, also called precedence climbing with null and left denotations,
@@ -150,7 +156,7 @@ Recommended implementation outline:
 4. Parse primary term forms: variables, numerals, parenthesized terms, structure constructors, set expressions, and `the` expressions.
 5. Parse term-level prefix and postfix operators using their declared binding powers active at the operator token span.
 6. Parse term-level infix operators by comparing the next operator's active left binding power against the current minimum binding power.
-7. Parse right-associative Identifier |-> Term below qua; qua remains left-associative below ordinary operators.
+7. Parse a right-associative Binder with one identifier or parenthesized ordered head below qua; qua remains left-associative below ordinary operators.
 8. Complete an atomic formula by parsing predicate notation, equality, membership, type assertions, or attribute assertions around the parsed term operands. If a parenthesized group at this point contains formula-only syntax, classify it as a parenthesized formula instead of a parenthesized term.
 9. Parse formula-level prefix, infix, and quantifier forms using a separate fixed binding-power table.
 

@@ -86,18 +86,20 @@ Algorithm code should make its logical contract and execution assumptions explic
 | State contracts first | Use `requires` and `ensures` to describe the externally visible behavior before relying on body details. |
 | Keep invariants semantic | Write loop invariants in terms of mathematical state, not incidental iteration order, unless the algorithm is explicitly order-dependent. |
 | Use unordered set loops when any permitted order satisfies the contract | Ordered finite sequences also support `for ... in`; when a particular order is required, use the sequence order or `for ... to`. |
-| Introduce proof-only state for clarity | Use `ghost var` and `ghost const` for proof-only values, and use `snapshot` to name program states at important points without changing runtime behavior. |
+| Introduce proof-only state for clarity | Use initialized `ghost var` or `ghost const` for proof-only values; capture previous state explicitly and preserve erasure independence. |
 | Give termination measures meaningful names | A `decreasing` expression should be easy to relate to the recursive call or loop progress. |
 | Prefer explicit search for existential computation | For executable witnesses, implement a search algorithm with clear failure behavior rather than relying on non-executable arbitrary choice. |
 | Use `by computation` for concrete facts | Reserve computation proof steps for ground or effectively computable goals, and use ordinary proof for symbolic properties. |
 
-Non-executable mathematical definitions are acceptable, but code intended for extraction should avoid operations that the MVM cannot evaluate.
+Mathematical definitions need not be executable. Code intended for Rust generation must have admitted representations and executable operations.
 
-Begin an algorithm name with a verb that describes the procedure, for example `expr_differentiate`, `expr_occurs`, or `step_collatz`. Use the `try_` prefix when a `false` result means that a search was unsuccessful, not that the claim was refuted. Wrap internal structural helpers in an external entry whose `val` contract states the mathematical result. For contracts about functions, take function-valued trees; the first differentiation example uses `expr of Function of REAL,REAL` for both its input and its result (§20.12).
+Prefer procedure names and `try_` where false denotes unsuccessful search, not refutation. Fix complete indices in semantic contracts and keep val out of execution control. See §20.12 for the derivative design control.
 
 Before proposing a new Binder, first try to express the operation through the common function abstraction and ordinary mathematical operators. When a view of a whole Binder is ambiguous, make it explicit with parentheses and `qua`. Preserve the chosen domain, the capture context, and the all-input obligations. When migrating the old `n |-> a` notation to `(Seg n) --> a` (§13.10), preserve the finite-sequence domain.
 
 Use the `expr_` prefix for Algorithms whose result depends on syntax structure (for example `expr_size`, `expr_substitute`, `expr_occurs`, `expr_differentiate`). This is a naming recommendation, not a lexical rule or a prohibition on syntax-related theorems. For function transformations use function-valued expr inputs/results, `val` for mathematical meaning and `.` for function-value application. Use `fail("message");` for an explicit failure in a partial Algorithm.
+
+Prefer raw expr for structural transformations and use semantic views only when needed. Keep complete interpretation/environment dependencies and captured Binder identities; do not equate contexts by raw equality. Use explicit same-value guard proof for raw admission. At storage boundaries use the actual normalized values and immutable parameter bindings; update locals, not parameters. Distinguish mandatory normal-return checks, optional validation and certificate-only recipes. Use evidence:true for local independent evidence, and the appropriate verification profile for the target/dependency closure. Data-only generators do not need proofs of their search path; verify the exact relied-on checker or result. Do not use unsafe assumptions to justify memory unsafety. For possibly empty guards use an object-level proof binding followed by assumption and justified reconsider, rather than manufacturing a typed witness (§15.2.1).
 
 ## D.6 Annotations and Documentation
 
