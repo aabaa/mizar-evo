@@ -39,3 +39,20 @@ Read back all 18 changed EN/JA specification pairs (17 chapters and Appendix A) 
 6. Grammar/determinism: positive/reject parser cases for ordinary property prefix and correctness slots, redefinition semicolon (including all justification variants), comments in strings/EOF, contextual collision, raw formula pattern/quotation. Compare full reference overload and reduction decisions, test diagnostic registry emission; verify changed cross references and examples.
 
 Keep concrete TG/library definitions and source-to-TG/VC correspondence, exact supported numeric/recursive/Reflection fragments, artifact schemas/serialization and implementation/task reconciliation open until independently validated. Performance tuning and advanced tooling may follow later. No changes to implementation, issues, execution ledger, or release state.
+
+## Phase 3E-4 — final six-finding reconciliation (2026-12-11 JST)
+
+Authority: [owner-approved final disposition §8](spec_phase3e_review_resolution.md#8-phase-3e-4--owner-approved-final-re-review-disposition-2026-12-11-jst). Independent Phase 3E-3 baseline: `3859ea78d4cce6875368d5ae06dda55fcfdb4c1e`. Decision commit: `b4e92e117acd0aa6a49b0c17128983f8e88bb0e1`. This delta addresses R-MAJ-01–03 and R-MIN-01–03; independent closure is pending.
+
+| Finding | Normative delta (paired EN/JA) |
+| --- | --- |
+| R-MAJ-01 | Ch.16 §16.6.2 and both obligation tables: same resolved implementation identity only; preserve Ch.5 concrete correspondence and Ch.7 owner closure. |
+| R-MAJ-02 | Ch.3 §3.0 and Ch.23 initial library scope: exact Nat/Integer required, Rational target, contract-gated optional numeric types; roadmap mappings and nonnumeric scope retained; reject unsupported execution/evidence. |
+| R-MAJ-03 | Ch.13 §§13.11.3–4, Ch.14 §14.8, Ch.20 condition/match/Reflection and complete grammar sections, Appendix A: recursive exec_quantified_formula/exec_universal_formula/exec_existential_formula; all contextual connective edges use that family. Preserve ordinary proposition grammar. Quantified raw structure, pattern-local binder correspondence, child codes, scope/capture rules, and static truth-test/semantic roles specified. No deferral of raw quantified Reflection. |
+| R-MIN-01 | Ch.2 local EBNF and prose: no :: substring; single colon remains permitted. |
+| R-MIN-02 | Ch.23 LSP I-series display hints reference §21.5. |
+| R-MIN-03 | Ch.22 registry: E0504–E0508 remain in Algorithm, Source loading starts at E0600. |
+
+Pre-commit textual checks: all 9 edited specification pairs have identical corresponding fenced EBNF/Lark blocks (46 per language) and balanced fences. Appendix A contains 408 LHS rules (405 before), no duplicate LHS or undefined nonterminal references by a simple lexical scan. Both Ch.20 copies of the contextual formula production family match Appendix A. Ch.22 registry retains 128 matching code/name pairs. These are structural checks, not parser or semantic validation. No integrated parser, proof checker, native execution, CI or benchmark executed.
+
+Request a targeted Codex review of the complete delta from the reviewed baseline. Give particular attention to the quantified contextual grammar (nested quantifiers after every connective, restrictions, ordinary formula preservation and possible parser ambiguity), raw binder-group/UID correspondence and scope, raw expected slots versus as expr and executable Boolean, same-identity overlap and unsupported numeric guarantee publication. Include mechanical corrections and distinguish paper-level checks from executed tests. Do not reopen the general design or conduct another full-specification audit without a new material issue. No merge, implementation restart, task/ledger changes or independent validation are claimed here.

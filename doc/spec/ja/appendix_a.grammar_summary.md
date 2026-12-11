@@ -809,20 +809,24 @@ if_tail ::= "end" ";"
           | "else" if_stmt
           | "else" algo_statement_list "end" ";" ;
 executable_condition ::= executable_formula ;
-executable_formula ::= exec_iff | quantified_formula ;
-exec_iff ::= exec_implies [ "iff" ( exec_implies | quantified_formula ) ] ;
-exec_implies ::= exec_or [ "implies" ( exec_implies | quantified_formula ) ] ;
+executable_formula ::= exec_iff | exec_quantified_formula ;
+exec_iff ::= exec_implies [ "iff" ( exec_implies | exec_quantified_formula ) ] ;
+exec_implies ::= exec_or [ "implies" ( exec_implies | exec_quantified_formula ) ] ;
 exec_or ::= exec_and
-             { "or" ( exec_and | quantified_formula )
-             | "or" "..." "or" ( exec_and | quantified_formula ) } ;
+             { "or" ( exec_and | exec_quantified_formula )
+             | "or" "..." "or" ( exec_and | exec_quantified_formula ) } ;
 exec_and ::= exec_not
-              { "&" ( exec_not | quantified_formula )
-              | "&" "..." "&" ( exec_not | quantified_formula ) } ;
-exec_not ::= "not" ( exec_not | quantified_formula )
+              { "&" ( exec_not | exec_quantified_formula )
+              | "&" "..." "&" ( exec_not | exec_quantified_formula ) } ;
+exec_not ::= "not" ( exec_not | exec_quantified_formula )
            | atomic_formula
            | term_expression
            | "(" executable_formula ")"
            | "contradiction" ;
+exec_quantified_formula ::= exec_universal_formula | exec_existential_formula ;
+exec_universal_formula ::= "for" quantified_vars [ "st" executable_formula ]
+                           ( "holds" executable_formula | exec_quantified_formula ) ;
+exec_existential_formula ::= "ex" quantified_vars "st" executable_formula ;
 while_stmt ::= "while" executable_condition "do"
                  { while_annotation ";" } algo_statement_list "end" ";" ;
 while_annotation ::= "invariant" formula justification
