@@ -2,7 +2,7 @@
 
 > Canonical language: English. Japanese companion: [../ja/getting_started.md](../ja/getting_started.md).
 
-This guide introduces the language specification under revision, not a claim that the current implementation supports the entire design. For installation and current development commands use the repository [README](../../../README.md); those commands build the development system, not every example below.
+This guide introduces the basic use of Mizar-evo. The examples are schematic and do not establish implementation support. For installation and build commands, see the repository [README](../../../README.md).
 
 ## 1. Mathematical declarations
 Start with typed bindings, mathematical definitions and proof statements. A functor denotes a mathematical object; a predicate forms a formula. Use explicit types and actual proof references. The following simple reflexivity statement is a schematic first example.
@@ -65,4 +65,4 @@ Raw expr supports structural manipulation without a meaning assertion. Semantic 
 For otherwise-unbound semantic inputs, `let p,q be expr of Real;` shares one environment group G; two separate let statements allow independent groups. Logical `for`/`ex` use the same quantifier-unit rule, and proof let inherits the quantified group. This does not equate interpretation tables or implicitly merge distinct fixed contexts. Use `val (p.x)` for a compound operand, `(val p).x` to select from the denotation. See Chapters 13–16 and §20.5.3.
 
 ## Where to read next
-Use the [chapter index](./00.index.md), [grammar summary](./appendix_a.grammar_summary.md), [precedence guide](./appendix_b.operator_precedence.md), [glossary](./appendix_c.glossary.md), [coding recommendations](./appendix_d.recommended_coding_rules.md) and [annotation reference](./appendix_e.annotation_quick_reference.md). The guide, examples and combined grammar require Phase 3 validation; do not treat them as parser-tested or independently proved programs.
+Use the [chapter index](./00.index.md), [grammar summary](./appendix_a.grammar_summary.md), [precedence guide](./appendix_b.operator_precedence.md), [glossary](./appendix_c.glossary.md), [coding recommendations](./appendix_d.recommended_coding_rules.md) and [annotation reference](./appendix_e.annotation_quick_reference.md). The guide, examples and combined grammar require validation; do not treat them as parser-tested or independently proved programs.

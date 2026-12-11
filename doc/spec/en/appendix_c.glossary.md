@@ -114,7 +114,7 @@ This appendix gives short, non-normative definitions of recurring terms in the M
 | Documentation comment | A `:::` comment block extracted by `mizar doc` as user-facing API documentation. | Ch.24 |
 | LSP | The Language Server Protocol interface used for hover, diagnostics, code actions, and editor integration. | Ch.23 |
 | Minimum kernel | The small trusted checker responsible for validating kernel evidence and critical logical artifacts. | Ch.21 |
-| Proof trace | A recorded derivation or replay sequence used for diagnostics, migration audits, or cluster-resolution replay; backend traces are not trusted acceptance material by themselves. | Ch.21, Ch.23 |
+| Proof trace | A recorded derivation or replay sequence used for diagnostics, audits, or cluster-resolution replay; backend traces are not trusted acceptance material by themselves. | Ch.21, Ch.23 |
 | Statement / item annotation | A source-level `@name` or `@name(...)` annotation attached to the immediately following statement or item, such as `@proof_hint`, `@show_thesis`, `@latex`, or `@suppress`. This is distinct from documentation tags, standalone diagnostic annotations, and bracket-form library annotations. | Ch.2, Ch.21 |
 | Standalone diagnostic annotation | A fixed source-level diagnostic item such as `@show_type(expr)` or `@eval(expr)` that reports information without attaching to a following statement or item. | Ch.21 |
 | Verifier | The implementation component that parses, type-checks, resolves symbols, generates obligations, dispatches provers, and accepts or rejects source files. | Ch.8, Ch.16, Ch.20-Ch.23 |

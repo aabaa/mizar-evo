@@ -2,7 +2,7 @@
 
 > Canonical language: English. Japanese companion: [../ja/sample_codes.md](../ja/sample_codes.md).
 
-The following are specification design controls, not tested library modules. Each assumes the named types, mathematical operations, representations and required lemmas have been admitted and imported. Omitted proof obligations remain obligations; no implicit proof is claimed. For the learning sequence see [Getting Started](./getting_started.md). The [previous algebra/library sketches](https://github.com/aabaa/mizar-evo/blob/f227197a59c81bd0f31488962e2e4dc6ff0c6541/doc/spec/en/sample_codes.md) are retained in Git history as migration material, not current examples.
+The following are schematic examples, not tested library modules. Each assumes the named types, mathematical operations, representations and required lemmas have been admitted and imported. Omitted proof obligations remain obligations; no implicit proof is claimed. For the learning sequence see [Getting Started](./getting_started.md).
 
 ## 1. Mathematical definition and proof
 A mathematical functor is not an executable procedure. The equality follows from the admitted definition and arithmetic facts.
