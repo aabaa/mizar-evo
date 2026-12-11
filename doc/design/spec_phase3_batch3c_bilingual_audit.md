@@ -42,3 +42,7 @@ Ch.19 §19.4 uses a justified greatest viable ordinary candidate, with full-set 
 ## 4. Handoff
 
 Mechanical bilingual/navigation corrections completed and recorded. Q1–Q3 remain owner-review proposals, not normative decisions; no change to Ch.23 or W0103/W0303 policy in this batch. No claim of full bilingual semantic equivalence, exhaustively verified links/anchors, integrated parser, proof, library, TG or Rust correspondence, lint/CI, benchmarks, formal soundness or implementation conformance. Retain Phase 3A/B integrated validation obligations and independent review (3D), then resolve remaining findings (3E) before Phase 4. Do not merge, freeze or restart implementation.
+
+## 5. Owner resolution (2026-12-11 JST)
+
+All Q1–Q3 approved after discussion, with Q1 changed to permit deletion of redundant side-effect-free computation references, Q2.1 refined to a resource-relative complete single-deletion pass, Q2.2 normal verification after evidence-based refine, and Q3 scope limited to covered call sites. See [Batch E §7](spec_semantics_phase1_batch_e_final_precision.md#7-owner-approved-batch-3c-tooling-decisions-2026-12-11-jst) for the controlling decision. This supersedes the recommendations/open status in §§3–4, not the validation gates. Normative reconciliation is a separate step.
