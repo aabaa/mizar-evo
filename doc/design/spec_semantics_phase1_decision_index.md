@@ -243,3 +243,7 @@ Phase 3 acceptance gates:
 3. Independently review load-bearing semantics and trust boundaries, with the unresolved formal/implementation obligations in Phase 1 index retained. No declaration of verified conservativity, source correspondence, independent checker, library API or implementation coverage from this rewrite. Reconcile all reviewer findings and record approvals before merge or implementation planning.
 
 Phase 2 first-pass rewrite complete; Phase 3 integrated validation and independent review not performed. Phase 4 implementation/task/contract/ledger reconciliation is still pending and the implementation hold remains. No parser/proof/build/lint/CI/benchmark, implementation dispatch, merge or restart authorization.
+
+### Phase 3 Batch 3A handoff (2026-12-11 JST)
+
+See [cross-chapter grammar audit](spec_phase3_batch3a_grammar_audit.md). Mechanical EN/JA reconciliation, nullable/reference route normalization and structural inventory performed; reduced Lark ambiguity controls executed, full parser gate not passed. Two concrete open grammar issues are correctness/property attachment and bracket declaration/reference patterns; preserve contextual role and f-1/f-6 review/validation obligations. No implementation restart, merge or normative freeze authorization. Continue Phase 3B semantic audit without assuming these issues are closed.
