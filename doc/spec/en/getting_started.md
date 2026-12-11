@@ -2,7 +2,7 @@
 
 > Canonical language: English. Japanese companion: [../ja/getting_started.md](../ja/getting_started.md).
 
-This guide introduces the language specification under revision, not a claim that the current implementation supports the entire design. For installation and current development commands use the repository [README](../../../README.md); those commands build the development system, not every example below.
+This guide introduces the basic use of Mizar-evo. The examples are schematic and do not establish implementation support. For installation and build commands, see the repository [README](../../../README.md).
 
 ## 1. Mathematical declarations
 Start with typed bindings, mathematical definitions and proof statements. A functor denotes a mathematical object; a predicate forms a formula. Use explicit types and actual proof references. The following simple reflexivity statement is a schematic first example.
