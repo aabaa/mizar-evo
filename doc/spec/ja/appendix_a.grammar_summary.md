@@ -44,8 +44,7 @@ term_case ::= term_expression "if" formula ;
 
 条件付き term/formula definiens は明示的な `otherwise` を必須とします。この規則は、
 この生成規則を使う属性・述語・functor・property implementation および再定義に適用します。
-無条件形式は変更しません。これは legacy Mizar に対する意図的な制限であり、
-Algorithm の `if`/`match` 構文は変更しません。共通の guard 付き意味論は第10章 §10.12.3 に従います。
+`otherwise` の要件は条件付き定義式に適用する．Algorithm の `if` と `match` は第20章に従う．共通のガード付き意味論は第10章 §10.12.3 に従う．
 
 `term_expression` と `formula` は優先順位に基づく文法です。以下の生成規則では可能な範囲で直接左再帰を除いています。term レベルのユーザー演算子と template functor application は parser-facing な表層形式であり、その結合の振る舞いは付録 B と第 10 章・第 13 章で定義される active operator table によって解決されます。
 
@@ -396,7 +395,7 @@ original_attr_pattern ::= [ param_prefix ] attribute_ref_name ;
 attribute_ref_name ::= qualified_constructor_name ;
 ```
 
-インポート構文と可視性の指定位置は A.12 に従う．定義ブロック内の型エイリアスは，完全な依存閉インターフェースとともに明示的に `public` と指定しない限り字句スコープに属する．モジュールレベルの型エイリアスには通常の可視性規則を適用する．旧来の可視性・宣言に関する別記法を認めるものではない．
+インポート構文と可視性の指定位置は A.12 に従う．定義ブロック内の型エイリアスは，完全な依存閉インターフェースとともに明示的に `public` と指定しない限り字句スコープに属する．モジュールレベルの型エイリアスには通常の可視性規則を適用する．
 
 ## A.12 モジュールと namespace
 

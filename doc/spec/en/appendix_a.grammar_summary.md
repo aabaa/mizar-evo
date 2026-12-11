@@ -44,9 +44,7 @@ term_case ::= term_expression "if" formula ;
 
 Conditional term/formula definientia require an explicit `otherwise`, including
 attribute, predicate, functor and property implementations and redefinitions
-that use these productions. Unconditional forms are unchanged. This is an
-intentional restriction relative to legacy Mizar; Algorithm `if`/`match` syntax
-is unchanged. Shared guarded semantics follow Chapter 10, §10.12.3.
+that use these productions. The `otherwise` requirement applies to conditional definientia; Algorithm `if` and `match` follow Chapter 20. Shared guarded semantics follow Chapter 10, §10.12.3.
 
 `term_expression` and `formula` are precedence-driven grammars. The productions
 below remove direct left recursion where possible. Term-level user operators
@@ -409,7 +407,7 @@ original_attr_pattern ::= [ param_prefix ] attribute_ref_name ;
 attribute_ref_name ::= qualified_constructor_name ;
 ```
 
-Import syntax and visibility sites follow A.12. A definition-local type alias is lexical unless explicitly public with a complete dependency-closed interface; module aliases use ordinary visibility. No legacy visibility or declaration aliases are implied.
+Import syntax and visibility sites follow A.12. A definition-local type alias is lexical unless explicitly public with a complete dependency-closed interface; module aliases use ordinary visibility.
 
 ## A.12 Modules and Namespaces
 

@@ -65,4 +65,4 @@ Cargo は Native ビルド・依存解決，検証器は数学 module 解決・�
 未束縛の意味付き入力について `let p,q be expr of Real;` は一つの環境グループ G を共有し，別の二つの let 文は独立グループを許す．論理的 for/ex も量化子単位の規則に従い，証明 let は量化されたグループを継承する．解釈表の同一視や異なる固定文脈の暗黙併合は行わない．複合オペランドは `val (p.x)`，意味値からの選択は `(val p).x` と書く．第13–16章と §20.5.3 を参照する．
 
 ## 次に読む資料
-[章索引](./00.index.md)，[統合文法](./appendix_a.grammar_summary.md)，[優先順位](./appendix_b.operator_precedence.md)，[用語集](./appendix_c.glossary.md)，[コーディング規則](./appendix_d.recommended_coding_rules.md)，[注釈一覧](./appendix_e.annotation_quick_reference.md) を参照する．ガイド・例・統合文法は Phase 3 の検証を要し，パーサ検査・独立証明済みプログラムとはしない．
+[章索引](./00.index.md)，[統合文法](./appendix_a.grammar_summary.md)，[優先順位](./appendix_b.operator_precedence.md)，[用語集](./appendix_c.glossary.md)，[コーディング規則](./appendix_d.recommended_coding_rules.md)，[注釈一覧](./appendix_e.annotation_quick_reference.md) を参照する．ガイド・例・統合文法は検証を要し，パーサ検査・独立証明済みプログラムとはしない．

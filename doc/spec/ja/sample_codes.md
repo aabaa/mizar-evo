@@ -2,7 +2,7 @@
 
 > Canonical language: English. English canonical version: [../en/sample_codes.md](../en/sample_codes.md).
 
-以下は仕様の設計検証例であり，テスト済みライブラリ module ではない．名前のある型・数学演算・表現・必要補題を受理して import したと仮定する．省略した証明義務は残り，暗黙の証明済みを主張しない．学習順序は [Getting Started](./getting_started.md) を参照する．[従来の代数・ライブラリ概略](https://github.com/aabaa/mizar-evo/blob/f227197a59c81bd0f31488962e2e4dc6ff0c6541/doc/spec/ja/sample_codes.md) は Git 履歴に移行資料として保持し，現行例とはしない．
+以下は概略例であり，テスト済みライブラリモジュールではない．名前のある型・数学演算・表現・必要補題を受理して import したと仮定する．省略した証明義務は残り，暗黙の証明済みを主張しない．学習順序は [Getting Started](./getting_started.md) を参照する．
 
 ## 1. 数学定義と証明
 数学 functor は実行手続きではない．等式は受理定義と算術事実から従う．

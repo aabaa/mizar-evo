@@ -114,7 +114,7 @@
 |ドキュメントのコメント |ユーザー向け API ドキュメントとして `mizar doc` によって抽出された `:::` コメント ブロック。 |第24章 |
 | LSP |ホバー、診断、コード アクション、およびエディターの統合に使用される言語サーバー protocol インターフェイス。 |第23章 |
 |最小kernel |kernel evidence と重要な論理成果物の検証を担当する小規模な信頼できるチェッカー。 |第21章 |
-|証拠トレース |diagnostic、migration audit、または cluster-resolution replay のために使われる、記録された導出または再生シーケンス。Backend trace はそれ自体では trusted acceptance material ではない。 |第21章、第23章 |
+|証拠トレース |診断，監査，またはクラスター解決の再現に用いる導出または再生の記録．Backend trace はそれ自体では trusted acceptance material ではない。 |第21章、第23章 |
 |ステートメント/項目の注釈 |直後のステートメントまたは項目に付加されるsource レベルの `@name` または `@name(...)` 注釈 (`@proof_hint`、`@show_thesis`、`@latex`、`@suppress` など)。これは、ドキュメント タグ、単独診断 annotation、括弧形式のlibrary アノテーションとは異なります。 |第2章、第21章 |
 |単独診断 annotation |後続のステートメントまたは項目に付加されずに情報を報告する、`@show_type(expr)` や `@eval(expr)` のような固定 source-level 診断項目。 |第21章 |
 |検証器 |解析、型チェック、シンボルの解決、義務の生成、証明器のディスパッチ、およびsource fileの受け入れまたは拒否を行う実装コンポーネント。 |第8章、第16章、第20章～第23章 |

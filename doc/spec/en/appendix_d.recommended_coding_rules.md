@@ -95,7 +95,7 @@ Mathematical definitions need not be executable. Code intended for Rust generati
 
 Prefer procedure names and `try_` where false denotes unsuccessful search, not refutation. Fix complete indices in semantic contracts and keep val out of execution control. See §20.12 for the derivative design control.
 
-Before proposing a new Binder, first try to express the operation through the common function abstraction and ordinary mathematical operators. When a view of a whole Binder is ambiguous, make it explicit with parentheses and `qua`. Preserve the chosen domain, the capture context, and the all-input obligations. When migrating the old `n |-> a` notation to `(Seg n) --> a` (§13.10), preserve the finite-sequence domain.
+Before proposing a new Binder, first try to express the operation through the common function abstraction and ordinary mathematical operators. When a view of a whole Binder is ambiguous, make it explicit with parentheses and `qua`. Preserve the chosen domain, the capture context, and the all-input obligations. Use `(Seg n) --> a` (§13.10) to construct the constant finite sequence with domain `Seg n`.
 
 Use the `expr_` prefix for Algorithms whose result depends on syntax structure (for example `expr_size`, `expr_substitute`, `expr_occurs`, `expr_differentiate`). This is a naming recommendation, not a lexical rule or a prohibition on syntax-related theorems. For function transformations use function-valued expr inputs/results, `val` for mathematical meaning and `.` for function-value application. Use `fail("message");` for an explicit failure in a partial Algorithm.
 
