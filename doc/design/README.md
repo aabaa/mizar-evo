@@ -5,6 +5,8 @@
 > [autonomous_crate_development.md](./autonomous_crate_development.md).
 > Outer-orchestrator dispatch form:
 > [codex_dispatch_template.md](./codex_dispatch_template.md).
+> Phase 4 planning handoff (implementation remains on hold):
+> [spec_phase4_handoff.md](./spec_phase4_handoff.md).
 
 This directory contains implementation-facing design documents. English
 documents are canonical; Japanese companions are provided where a language-pair
