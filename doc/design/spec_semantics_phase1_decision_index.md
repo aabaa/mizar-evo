@@ -271,3 +271,7 @@ See [bilingual specification and cross-reference audit](spec_phase3_batch3c_bili
 ### Phase 3 Batch 3C owner resolution (2026-12-11 JST)
 
 The owner approved all Q1–Q3, with computation-reference deletion permitted (side-effect-free proof computations), a complete resource-relative single-deletion pass rather than a mathematical minimality claim, separate normal verification after refine, and Chapter 19 compatibility criteria scoped to covered sites. See [Batch E §7](spec_semantics_phase1_batch_e_final_precision.md#7-owner-approved-batch-3c-tooling-decisions-2026-12-11-jst). Preserve Batch E §6.4 and existing trust policy. This decision precedes normative EN/JA reconciliation. All integrated validation and independent review gates and implementation hold remain.
+
+### Phase 3 Batch 3C normative reconciliation (2026-12-11 JST)
+
+[Batch E §7](spec_semantics_phase1_batch_e_final_precision.md#7-owner-approved-batch-3c-tooling-decisions-2026-12-11-jst) owner decisions recorded at `b44afbc6cbfd8da440ab7995ebc9d6ba7e66a080` and reflected in paired Chapters 22–23 at `99a43808d30572e793d7e327db581be58c7cf0f8`. See [Batch 3C audit §6](spec_phase3_batch3c_bilingual_audit.md#6-normative-reconciliation-and-read-back). Read-back confirmed headings, all 85 paired fenced blocks unchanged and targeted local link checks. Q1–Q3 design and document integration complete, no new grammar or CLI. Continue independent review 3D and remaining integrated validation; implementation hold and no merge/restart authorization remain.
