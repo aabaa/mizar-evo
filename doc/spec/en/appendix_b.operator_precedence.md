@@ -72,6 +72,8 @@ A dependent term inside a type argument binds within that argument first: `x qua
 
 The initial Appendix A draft treats contextual `val` as a primary taking a primary operand. Write `val (p.x)` for the meaning of a compound operand and `(val p).x` for application/selection from the denotation. This is a draft precedence convention for Phase 3 review, not executable evaluation or unrestricted meaning access. Resolve `the`, dot, aliases and qualified notation by their declared roles (Chapter 13), not capitalization or proof success.
 
+A bracket functor application, including its optional namespace prefix and suffix Template actual list, is a term primary. Match the declared delimiter pair around the nonempty operand list; the contents are parsed as complete term operands and may contain nested bracket applications. The pair itself has no separately declared infix/prefix/postfix precedence. Infix/prefix/postfix declarations for an independently admitted ordinary notation with the same spelling retain their ordinary roles. A suffix `[T]` on the matched bracket application is its Template list, not general indexing. Reject unresolved competing parses under the existing active-notation rules; never use proof failure as a parser retry.
+
 ## B.3 Atomic Formula Boundary
 
 Atomic formulas are the bridge between term parsing and formula parsing. The parser first consumes the term expressions required by a predicate, type assertion, attribute assertion, equality, inequality, or membership test; the resulting atomic formula then becomes one operand in the formula parser.

@@ -345,16 +345,22 @@ builtin_pred ::= "in" | "=" | "<>" ;
 func_def ::= "func" label ":" func_pattern "->" type_expression
              ( "means" formula_definiens | "equals" term_definiens ) ";"
              correctness_conditions { { annotation } func_property } ;
-func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
+func_pattern ::= ordinary_func_pattern | bracket_func_pattern ;
+ordinary_func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
+bracket_func_pattern ::= ( user_symbol locus_list user_symbol | "[" locus_list "]" )
+                         [ template_loci ] ;
+functor_reference_pattern ::= [ loci ] functor_head [ template_loci ] [ loci ]
+                            | { namespace_segment "." } bracket_func_pattern ;
 functor_symbol ::= identifier | user_symbol ;
 func_property ::= ( "commutativity" | "idempotence"
                    | "involutiveness" | "projectivity" ) justification ";" ;
-redefine_func ::= "redefine" "func" label ":" func_pattern "->" type_expression
+redefine_func ::= "redefine" "func" label ":" functor_reference_pattern "->" type_expression
                   ( "means" formula_definiens | "equals" term_definiens ) ";"
                   redefinition_coherence [ { annotation } consistency_block ]
                   { { annotation } func_property } ;
-bracket_functor_application ::= user_symbol term_list user_symbol
-                              | "[" term_list "]" ;
+bracket_functor_application ::= { namespace_segment "." }
+                                ( user_symbol term_list user_symbol | "[" term_list "]" )
+                                [ template_args ] ;
 functor_loci ::= term_expression | "(" term_list ")" ;
 infix_operator_decl ::= "infix_operator"   "(" string_literal "," infix_assoc "," nat_literal ")" ";" ;
 prefix_operator_decl ::= "prefix_operator"  "(" string_literal "," nat_literal ")" ";" ;
@@ -365,6 +371,8 @@ operator_decl ::= infix_operator_decl | prefix_operator_decl | postfix_operator_
 
 functor application の構文は term expression とともに A.13 にまとめています。
 
+ブラケット型ファンクタは宣言された区切りの組（または明示的な予約済みブラケット形式）と空でない引数列を持つ．修飾は開始区切りの前，明示テンプレート loci・実引数は終了区切りの後に置く．組と順序付き引数全体を一つの記法として解決する．宣言・参照の役割，有効な記法，入れ子，優先順位は第10–13章，第18章，付録Bを参照する．論理宣言実引数としてブラケット型ファンクタを与えるには識別子形式の synonym を要求し，区切りのみの参照や一般の添字形式を追加しない．
+
 ## A.11 シンボル管理
 
 規範参照: [第 11 章 (シンボル管理)](./11.symbol_management.md)。
@@ -374,13 +382,16 @@ functor application の構文は term expression とともに A.13 にまとめ�
 synonym_def ::= "synonym" alt_pattern "for" original_pattern ";" ;
 antonym_def ::= "antonym" antonym_alt_pattern "for" antonym_original_pattern ";" ;
 alt_pattern ::= pred_pattern | func_pattern | alt_mode_pattern | alt_attr_pattern ;
-original_pattern ::= pred_pattern | func_pattern | original_mode_pattern | original_attr_pattern ;
+original_pattern ::= pred_pattern | functor_reference_pattern | original_mode_pattern | original_attr_pattern ;
 antonym_alt_pattern ::= pred_pattern | alt_attr_pattern ;
 antonym_original_pattern ::= pred_pattern | original_attr_pattern ;
 impl_def ::= "impl" impl_algorithm_pattern "for" impl_functor_pattern ";" ;
 impl_algorithm_pattern ::= impl_algorithm_ref [ template_args ] "(" [ locus_list ] ")" ;
 impl_algorithm_ref ::= { namespace_segment "." } identifier ;
-impl_functor_pattern ::= [ loci ] impl_functor_ref [ template_args ] [ loci ] ;
+impl_functor_pattern ::= [ loci ] impl_functor_ref [ template_args ] [ loci ]
+                       | { namespace_segment "." }
+                         ( user_symbol locus_list user_symbol | "[" locus_list "]" )
+                         [ template_args ] ;
 impl_functor_ref ::= { namespace_segment "." } functor_symbol ;
 alt_mode_pattern ::= mode_def_name [ type_params ] ;
 original_mode_pattern ::= mode_ref_name [ type_params ] ;
@@ -715,7 +726,7 @@ adjective_list ::= adjective { adjective } ;
 adjective ::= [ "non" ] [ param_prefix ] attribute_name ;
 antecedent_adjectives ::= adjective_list ;
 consequent_adjectives ::= adjective_list ;
-functor_term ::= functor_application ;
+functor_term ::= functor_application | bracket_functor_application ;
 ```
 
 annotation の形式は A.21、適用対象の制限は [第21章](./21.source_code_annotation_and_atp.md) に従います。`@show_type` と `@eval` は単独の診断形式であり、付加 annotation ではありません。

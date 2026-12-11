@@ -358,16 +358,22 @@ Normative reference: [Chapter 10 (Functors)](./10.functors.md).
 func_def ::= "func" label ":" func_pattern "->" type_expression
              ( "means" formula_definiens | "equals" term_definiens ) ";"
              correctness_conditions { { annotation } func_property } ;
-func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
+func_pattern ::= ordinary_func_pattern | bracket_func_pattern ;
+ordinary_func_pattern ::= [ loci ] functor_symbol [ template_loci ] [ loci ] ;
+bracket_func_pattern ::= ( user_symbol locus_list user_symbol | "[" locus_list "]" )
+                         [ template_loci ] ;
+functor_reference_pattern ::= [ loci ] functor_head [ template_loci ] [ loci ]
+                            | { namespace_segment "." } bracket_func_pattern ;
 functor_symbol ::= identifier | user_symbol ;
 func_property ::= ( "commutativity" | "idempotence"
                    | "involutiveness" | "projectivity" ) justification ";" ;
-redefine_func ::= "redefine" "func" label ":" func_pattern "->" type_expression
+redefine_func ::= "redefine" "func" label ":" functor_reference_pattern "->" type_expression
                   ( "means" formula_definiens | "equals" term_definiens ) ";"
                   redefinition_coherence [ { annotation } consistency_block ]
                   { { annotation } func_property } ;
-bracket_functor_application ::= user_symbol term_list user_symbol
-                              | "[" term_list "]" ;
+bracket_functor_application ::= { namespace_segment "." }
+                                ( user_symbol term_list user_symbol | "[" term_list "]" )
+                                [ template_args ] ;
 functor_loci ::= term_expression | "(" term_list ")" ;
 infix_operator_decl ::= "infix_operator"   "(" string_literal "," infix_assoc "," nat_literal ")" ";" ;
 prefix_operator_decl ::= "prefix_operator"  "(" string_literal "," nat_literal ")" ";" ;
@@ -378,6 +384,8 @@ operator_decl ::= infix_operator_decl | prefix_operator_decl | postfix_operator_
 
 Functor application syntax is summarized with term expressions in A.13.
 
+A bracket functor is a declared delimiter pair (or the explicit reserved bracket form) with a nonempty operand list. Qualification precedes the opening delimiter and explicit Template loci/actuals follow the closing delimiter. Resolve the whole pair and its ordered operands as one notation. See Chapters 10–13, 18 and Appendix B for declaration/reference roles, active notation, nesting and precedence. An identifier-form synonym is required when passing a bracket functor as a logical declaration actual; no bare-pair reference or general indexing form is added.
+
 ## A.11 Symbol Management
 
 Normative reference: [Chapter 11 (Symbol Management)](./11.symbol_management.md).
@@ -387,13 +395,16 @@ Normative reference: [Chapter 11 (Symbol Management)](./11.symbol_management.md)
 synonym_def ::= "synonym" alt_pattern "for" original_pattern ";" ;
 antonym_def ::= "antonym" antonym_alt_pattern "for" antonym_original_pattern ";" ;
 alt_pattern ::= pred_pattern | func_pattern | alt_mode_pattern | alt_attr_pattern ;
-original_pattern ::= pred_pattern | func_pattern | original_mode_pattern | original_attr_pattern ;
+original_pattern ::= pred_pattern | functor_reference_pattern | original_mode_pattern | original_attr_pattern ;
 antonym_alt_pattern ::= pred_pattern | alt_attr_pattern ;
 antonym_original_pattern ::= pred_pattern | original_attr_pattern ;
 impl_def ::= "impl" impl_algorithm_pattern "for" impl_functor_pattern ";" ;
 impl_algorithm_pattern ::= impl_algorithm_ref [ template_args ] "(" [ locus_list ] ")" ;
 impl_algorithm_ref ::= { namespace_segment "." } identifier ;
-impl_functor_pattern ::= [ loci ] impl_functor_ref [ template_args ] [ loci ] ;
+impl_functor_pattern ::= [ loci ] impl_functor_ref [ template_args ] [ loci ]
+                       | { namespace_segment "." }
+                         ( user_symbol locus_list user_symbol | "[" locus_list "]" )
+                         [ template_args ] ;
 impl_functor_ref ::= { namespace_segment "." } functor_symbol ;
 alt_mode_pattern ::= mode_def_name [ type_params ] ;
 original_mode_pattern ::= mode_ref_name [ type_params ] ;
@@ -732,7 +743,7 @@ adjective_list ::= adjective { adjective } ;
 adjective ::= [ "non" ] [ param_prefix ] attribute_name ;
 antecedent_adjectives ::= adjective_list ;
 consequent_adjectives ::= adjective_list ;
-functor_term ::= functor_application ;
+functor_term ::= functor_application | bracket_functor_application ;
 ```
 
 Annotation forms are defined in A.21; their target restrictions follow [Chapter 21](./21.source_code_annotation_and_atp.md). `@show_type` and `@eval` are standalone diagnostics, not attachment annotations.
