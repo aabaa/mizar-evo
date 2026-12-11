@@ -55,6 +55,18 @@ A fixed pattern head denotes a unique resolved ordinary root and complete Templa
 
 Stage normative/implementation validation in order: (1) raw expr, public structural operations, substitution/matching and explicit interpreted Eval; (2) semantic expr, complete parameter binding, as expr, one-layer embedding, indexed proof-only val and meaning contracts; (3) nested semantic views, more general contexts and Binder controls. This is sequencing, not removal of the accepted design targets or blanket permission to implement an unsound partial version. Mark unsupported cases explicitly.
 
+### 1.5 Semantic group adaptation (f-6; owner clarification, 2026-12-11)
+
+**Status.** Owner approved the following basic policy after Batch 10. This refines E-D1a/b for the semantic stage, not the raw stage, and does not reopen the earlier decisions.
+
+- Permit multiple independent complete semantic groups within a signature. A related result shares a bound group or uses a declaration-fixed, justified common view/extension of the bound inputs.
+- Use an identical interpretation I directly. Permit implicit adaptation to a compatible interpretation extension or union when the construction is determined by the declared interface, approved fixed Eval clauses and declared bounds/restrictions, with the full agreement, coverage and guard-preservation evidence required by §§1.1–1.2. Fix the construction before admitting its proof. No choice of interpretation by proof success, expected result, runtime tree inspection, or minimum-table search.
+- Use an identical environment G directly, including its complete UID, capture, guard and valuation correspondence. Initially require explicit justified context correspondence for different environments; do not infer a join merely from display names, result types, shared raw codes or some equal valuations. Preserve nonempty compatible environments, scope and frozen captures. Identical printed types alone do not establish identical semantic indices.
+- Common-view adaptation is a proved same-code semantic view operation, not equality of distinct ordinary Template actuals and not a change to the raw AST, ordinary overload ranking or runtime target. No automatic promotion from raw to semantic, no unrestricted context transfer, no hidden proof-dependent runtime input, and no new surface syntax expr[T,I,G].
+- If a required construction is not statically determined, or its proof cannot be admitted, reject the semantic use without retrying alternative groups. Ordinary explicit mathematical parameters and library relations/operations remain available.
+
+In Batch 12 specify the concrete dependency-closed interface and construction roles, including how a caller invokes a declared common-view extension and how explicit environment correspondence is expressed using admitted mathematical operations. Do not infer new public syntax or a general algorithm for merging contexts from this policy. Validate identity, square, addition, symbolic differentiation, polynomial manipulation and first-order raw CNF transformations as design controls; test conflicting interpretations, absent coverage, different UID/capture environments, nested syntax-valued inputs and unresolved groups. These are planned validation cases, not executed results or a soundness proof. f-1 open semantic aliases and other Reflection correspondence obligations remain.
+
 ## 2. Storage, dependent signatures and transparent aliases
 
 ### 2.1 Storage boundaries (E-D2a)
