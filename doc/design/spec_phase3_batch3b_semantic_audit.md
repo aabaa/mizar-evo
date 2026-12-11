@@ -63,3 +63,7 @@ Appendix A permits by A, computation(f(x)), B. Separate each computation referen
 - Independent checker and trust scope validation (including independent exact-CNF UNSAT), review (3D) and residual resolution/approval (3E) before Phase 4. No implementation restart or merge.
 
 **Status:** confirmed findings corrected; reduced reference controls passed after harness fix; design questions Q1–Q5 and remaining full integrated validation are open. The audit report does not supersede the normative chapters or confer authorization to proceed with implementation.
+
+## 6. Owner resolution (2026-12-11 JST)
+
+Q1–Q5 approved, Q2 revised to bind otherwise-unbound outer G per quantifier or parameter-declaring let and inherit the target's group structure in proof let, not a single declaration-wide group. See [Batch E §6 (owner-approved Batch 3B decisions)](spec_semantics_phase1_batch_e_final_precision.md#6-owner-approved-batch-3b-semantic-decisions-2026-12-11-jst) for the controlling decision; it supersedes the open design status in §§4–5 for Q1–Q5 only. Normative reconciliation and full validation remain separate. No merge/restart authorization.
