@@ -71,15 +71,16 @@ dq_char ::= ? any character except '"' or '\' ? ;
 sq_char ::= ? any character except "'" or '\' ? ;
 escape_seq ::= "\" ( '"' | "'" | "\" ) ;
 symbol_char ::= ? any ASCII graphic character except "@" and whitespace ? ;
-user_symbol ::= symbol_char { symbol_char } ;
+user_symbol ::= symbol_char { symbol_char } ; (* no "::" substring; see Ch.2 *)
 constructor_segment ::= ( letter | digit | "_" | "'" )
                         { letter | digit | "_" | "'" } ;
 readable_constructor_name ::= constructor_segment "-"
                               constructor_segment
                               { "-" constructor_segment } ;
-line_comment ::= "::"  { character - newline } newline ;
-block_comment ::= "::=" { character } "=::" ;
-doc_comment ::= ":::" { character - newline } newline ;
+line_comment ::= "::" { character - newline } ( newline | eof ) ;
+block_comment ::= "::=" ? characters up to the first "=::" ? "=::" ;
+doc_comment ::= ":::" { character - newline } ( newline | eof ) ;
+eof ::= ? end of input (zero-width) ? ;
 ```
 
 予約語は大文字小文字を区別し、識別子、ユーザーシンボル、コンストラクタ名として
@@ -107,7 +108,7 @@ qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood sorry st step struct such suppose symmetry synonym
-take terminating that the then theorem thesis thus to transitivity true type
+take terminating that the then theorem thesis thus to true type
 uniqueness unsafe
 var
 where while with
@@ -130,7 +131,7 @@ scope-dependent な selector-versus-namespace classification を後で適用し�
 固定 annotation name と option name は文脈限定 spelling であり、その文法位置の
 外では予約識別子ではありません。現在の文脈限定 spelling は `auto`, `cvc5`,
 `e`, `max_axioms`, `solver`, `timeout`, `vampire`, `z3`, `result`,
-`expr_size`, `expr_children`, `val`, `run`, `evidence`, `mandatory`, `optional`, `certificate_only` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
+`expr_size`, `val`, `run`, `evidence`, `nest`, `mandatory`, `optional`, `certificate_only` と、A.21 で `@` の後に現れる固定 annotation-name spelling です。
 `@` marker は annotation のために語彙的に予約されていますが、単独の予約記号
 token ではありません。
 

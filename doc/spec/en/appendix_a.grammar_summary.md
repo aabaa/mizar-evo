@@ -75,15 +75,16 @@ dq_char ::= ? any character except '"' or '\' ? ;
 sq_char ::= ? any character except "'" or '\' ? ;
 escape_seq ::= "\" ( '"' | "'" | "\" ) ;
 symbol_char ::= ? any ASCII graphic character except "@" and whitespace ? ;
-user_symbol ::= symbol_char { symbol_char } ;
+user_symbol ::= symbol_char { symbol_char } ; (* no "::" substring; see Ch.2 *)
 constructor_segment ::= ( letter | digit | "_" | "'" )
                         { letter | digit | "_" | "'" } ;
 readable_constructor_name ::= constructor_segment "-"
                               constructor_segment
                               { "-" constructor_segment } ;
-line_comment ::= "::"  { character - newline } newline ;
-block_comment ::= "::=" { character } "=::" ;
-doc_comment ::= ":::" { character - newline } newline ;
+line_comment ::= "::" { character - newline } ( newline | eof ) ;
+block_comment ::= "::=" ? characters up to the first "=::" ? "=::" ;
+doc_comment ::= ":::" { character - newline } ( newline | eof ) ;
+eof ::= ? end of input (zero-width) ? ;
 ```
 
 Reserved words are case-sensitive and cannot be identifiers, user symbols, or
@@ -111,7 +112,7 @@ qua
 reconsider reduce reducibility redefine reflexivity registration requires
 reserve return right
 set sethood sorry st step struct such suppose symmetry synonym
-take terminating that the then theorem thesis thus to transitivity true type
+take terminating that the then theorem thesis thus to true type
 uniqueness unsafe
 var
 where while with
@@ -152,7 +153,7 @@ globally reserved special symbol.
 Fixed annotation names and option names are contextual spellings, not reserved
 identifiers outside their grammar positions. Current contextual spellings are
 `auto`, `cvc5`, `e`, `max_axioms`, `solver`, `timeout`, `vampire`,
-`z3`, `result`, `expr_size`, `expr_children`, `val`, `run`, `evidence`,
+`z3`, `result`, `expr_size`, `val`, `run`, `evidence`, `nest`,
 `mandatory`, `optional`, `certificate_only`,
 plus the fixed annotation-name spellings following `@` in A.21.
 The `@` marker is lexically reserved for annotations, but it is not a
