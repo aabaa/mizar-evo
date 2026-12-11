@@ -798,7 +798,7 @@ var_binding ::= identifier ":=" algorithm_rhs ;
 const_binding ::= identifier ":=" algorithm_rhs ;
 storage_type_annotation ::= ( "be" | "being" ) type_expression justification ;
 algorithm_rhs ::= term_expression | formula | executable_formula | reflected_rhs ;
-reflected_rhs ::= ( term_expression | formula ) "as" "expr" [ "of" type_expression ] ;
+reflected_rhs ::= ( term_expression | executable_formula ) "as" "expr" [ "of" type_expression ] ;
 local_type_alias_decl ::= "type" constructor_name "=" type_expression ";" ;
 assignment ::= lvalue ":=" algorithm_rhs ";"
              | "(" identifier "," identifier { "," identifier } ")" ":=" term_expression ";" ;
@@ -835,7 +835,7 @@ for_collection_stmt ::= "for" identifier "in" term_expression [ "processed" iden
 match_stmt ::= "match" term_expression "do" match_case { match_case }
                [ "otherwise" algo_statement_list "end" ";" ] "end" ";" ;
 match_case ::= "case" term_pattern "do" algo_statement_list "end" ";" ;
-term_pattern ::= term_expression | formula ;
+term_pattern ::= term_expression | executable_formula ;
 return_stmt ::= "return" algorithm_rhs justification ";" ;
 break_stmt ::= "break" ";" ;
 continue_stmt ::= "continue" ";" ;
