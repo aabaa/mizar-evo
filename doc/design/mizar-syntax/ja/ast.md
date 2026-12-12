@@ -1,5 +1,7 @@
 # mizar-syntax: Surface AST
 
+> [#32](../../spec_32_tg_membership.md) Task 13 と 24 のノードは旧構文の記録。未解決の修飾付きまたは無修飾の記号とオペランドを保持する。旧 builtin タグから原始述語と判定しない。
+
 ## Parser Task 46: operator declaration node
 
 Parser Task 46は`SyntaxKind::OperatorDeclaration = 193`をappendし、以前のraw kindを

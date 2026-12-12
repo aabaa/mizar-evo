@@ -1,5 +1,7 @@
 # mizar-syntax Task 6: Grammar Consistency Audit
 
+> [#32](../../spec_32_tg_membership.md) G-AUD-001 and its negative fixture advice are historical for direct `pred` heads spelled `in`.
+
 ## Parser Task 46 Follow-Through
 
 Task 46 closes the syntax representation part of P-043-01/P-046 by adding one

@@ -59,7 +59,7 @@ discovery の fixture ではない。
 | Module structure | `PO-MOD-R01` | recovery-required | `definition theorem T: thesis;` | `recover`: 終端していない `definition_block` に対する `missing_end`。 | `definition_block`, `declaration` | `mizar-parser` | A.12 |
 | Module structure | `PO-MOD-R02` | recovery-required | `theorem T: thesis; import Late.Module; theorem U: thesis;` | `recover`: declaration 後に現れた import に対する `misplaced_item` または `unexpected_token`。次の declaration の前で同期する。 | `compilation_unit`, `import_prelude`, `annotated_declaration` | `mizar-parser` | A.12 |
 | Declarations | `PO-DECL-P01` | positive | `definition let x be set; pred P: x R x means thesis; end;` | `accept` | `definition_block`, `definition_parameter_decl`, `pred_def` | `mizar-test` | A.9, A.12 |
-| Declarations | `PO-DECL-N01` | negative | `definition pred P: x in y means thesis; end;` | `reject`: built-in の `in` は予約された predicate application token であり、`def_predicate_symbol` ではない。 | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
+| Declarations | `PO-DECL-N01` | 旧拒否例 | `definition pred P: x in y means thesis; end;` | #32 では構文のみ `accept`。未束縛の loci により意味的な受理は不可。 | `pred_def`, `in_pattern` | `mizar-parser` | A.2, A.9 |
 | Declarations | `PO-DECL-N02` | negative | `definition pred P: x = y means thesis; end;` | `reject`: built-in の `=` は予約された predicate application token であり、`def_predicate_symbol` ではない。 | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
 | Declarations | `PO-DECL-N03` | negative | `definition redefine pred L: x <> y means thesis; coherence by A; end;` | `reject`: built-in の `<>` は `redefine_pred` の predicate symbol として使えない。 | `redefine_pred`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9, A.12 |
 | Declarations | `PO-DECL-A01` | ambiguous | `definition let T be type; pred P: R[T] means thesis; end;` | `ambiguous-preserve-surface`: ordinary definition と template definition は `definition ... end;` を共有するため、まだ AST category を強制しない。 | `definition_block`, `definition_parameter_decl`, `template_definition` | `pure-spec` | A.12, A.18 |
@@ -78,7 +78,7 @@ discovery の fixture ではない。
 | Term expressions | `PO-TERM-A01` | ambiguous | `set x = A.B.c;` | `ambiguous-preserve-surface`: dotted surface は後で selector access、namespace qualification、active user-symbol shape のいずれにもなり得る。 | `qualified_symbol`, `field_access`, `term_postfix`, `namespace_path` | `pure-spec` | A.2, A.3, A.13, A.15 |
 | Term expressions | `PO-TERM-A02` | ambiguous | `set x = a . b;` | `ambiguous-preserve-surface`: active `.` user-symbol tokenization は、selector または namespace dot handling と区別できるままにする。 | `operator_expression`, `functor_application`, `term_postfix` | `pure-spec` | A.2, A.13 |
 | Term expressions | `PO-TERM-R01` | recovery-required | `set x = F(a, b;` | `recover`: 閉じていない argument list に対する `missing_delimiter`。 | `inline_functor_application`, `term_list` | `mizar-parser` | A.13, A.15 |
-| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `builtin_predicate_application`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
+| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `membership_application`, `builtin_predicate_application`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
 | Formulas | `PO-FORM-P02` | positive | `theorem T: x is divisible(2);` | `accept` | `theorem_item`, `is_assertion`, `attribute_test_chain`, `attribute_ref`, `argument_list` | `mizar-test` | A.3, A.14, A.16 |
 | Formulas | `PO-FORM-N01` | negative | `theorem T: P iff Q iff R;` | `reject`: parenthesis なしの `iff` chain は non-associative である。 | `iff_formula` | `mizar-parser` | A.14 |
 | Formulas | `PO-FORM-N02` | negative | `theorem T: x is non ;` | `reject`: `non` は `attribute_ref` または `type_expression` なしに `is_assertion_body` を終えられない。 | `is_assertion`, `is_assertion_body`, `attribute_test_chain`, `type_expression` | `mizar-parser` | A.3, A.14 |
@@ -124,9 +124,7 @@ discovery の fixture ではない。
 
 ## 横断的な fixture 要件
 
-- built-in predicate coverage は、`in`、`=`、`<>` の受理される application と、
-  それらの built-in を definition symbol として使う `pred` / `redefine pred` の
-  拒否例を含める。
+- 二項 `in` 定義と修飾付きまたは無修飾の単一の原子式を受理する。`=` と `<>` の定義、三記号の `redefine pred`、混合連鎖を拒否する。
 - annotation attachment coverage は、module level、`definition_block` 内、
   `registration_block` 内、proof 内、algorithm body 内、`claim_block` の theorem
   list 内に現れなければならない。上の matrix 行は代表 owner を選ぶだけであり、

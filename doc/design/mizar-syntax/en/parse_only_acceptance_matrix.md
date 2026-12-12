@@ -61,7 +61,7 @@ the owning parser task can parse the surrounding construct.
 | Module structure | `PO-MOD-R01` | recovery-required | `definition theorem T: thesis;` | `recover`: `missing_end` for the unterminated `definition_block`. | `definition_block`, `declaration` | `mizar-parser` | A.12 |
 | Module structure | `PO-MOD-R02` | recovery-required | `theorem T: thesis; import Late.Module; theorem U: thesis;` | `recover`: `misplaced_item` or `unexpected_token` for an import that appears after declarations, with synchronization before the next declaration. | `compilation_unit`, `import_prelude`, `annotated_declaration` | `mizar-parser` | A.12 |
 | Declarations | `PO-DECL-P01` | positive | `definition let x be set; pred P: x R x means thesis; end;` | `accept` | `definition_block`, `definition_parameter_decl`, `pred_def` | `mizar-test` | A.9, A.12 |
-| Declarations | `PO-DECL-N01` | negative | `definition pred P: x in y means thesis; end;` | `reject`: built-in `in` is a reserved predicate application token, not `def_predicate_symbol`. | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
+| Declarations | `PO-DECL-N01` | historical refusal | `definition pred P: x in y means thesis; end;` | #32 target `accept` at parse only. Unbound loci prevent admission. | `pred_def`, `in_pattern` | `mizar-parser` | A.2, A.9 |
 | Declarations | `PO-DECL-N02` | negative | `definition pred P: x = y means thesis; end;` | `reject`: built-in `=` is a reserved predicate application token, not `def_predicate_symbol`. | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
 | Declarations | `PO-DECL-N03` | negative | `definition redefine pred L: x <> y means thesis; coherence by A; end;` | `reject`: built-in `<>` cannot be used as the predicate symbol in `redefine_pred`. | `redefine_pred`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9, A.12 |
 | Declarations | `PO-DECL-A01` | ambiguous | `definition let T be type; pred P: R[T] means thesis; end;` | `ambiguous-preserve-surface`: ordinary definition and template definition share `definition ... end;` and must not force AST category yet. | `definition_block`, `definition_parameter_decl`, `template_definition` | `pure-spec` | A.12, A.18 |
@@ -80,7 +80,7 @@ the owning parser task can parse the surrounding construct.
 | Term expressions | `PO-TERM-A01` | ambiguous | `set x = A.B.c;` | `ambiguous-preserve-surface`: dotted surface may later be selector access, namespace qualification, or active user-symbol shape. | `qualified_symbol`, `field_access`, `term_postfix`, `namespace_path` | `pure-spec` | A.2, A.3, A.13, A.15 |
 | Term expressions | `PO-TERM-A02` | ambiguous | `set x = a . b;` | `ambiguous-preserve-surface`: active `.` user-symbol tokenization must remain distinguishable from selector or namespace dot handling. | `operator_expression`, `functor_application`, `term_postfix` | `pure-spec` | A.2, A.13 |
 | Term expressions | `PO-TERM-R01` | recovery-required | `set x = F(a, b;` | `recover`: `missing_delimiter` for the unclosed argument list. | `inline_functor_application`, `term_list` | `mizar-parser` | A.13, A.15 |
-| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `builtin_predicate_application`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
+| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `membership_application`, `builtin_predicate_application`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
 | Formulas | `PO-FORM-P02` | positive | `theorem T: x is divisible(2);` | `accept` | `theorem_item`, `is_assertion`, `attribute_test_chain`, `attribute_ref`, `argument_list` | `mizar-test` | A.3, A.14, A.16 |
 | Formulas | `PO-FORM-N01` | negative | `theorem T: P iff Q iff R;` | `reject`: unparenthesized `iff` chaining is non-associative. | `iff_formula` | `mizar-parser` | A.14 |
 | Formulas | `PO-FORM-N02` | negative | `theorem T: x is non ;` | `reject`: `non` cannot terminate `is_assertion_body` without an `attribute_ref` or `type_expression`. | `is_assertion`, `is_assertion_body`, `attribute_test_chain`, `type_expression` | `mizar-parser` | A.3, A.14 |
@@ -126,9 +126,7 @@ the owning parser task can parse the surrounding construct.
 
 ## Cross-Cutting Fixture Requirements
 
-- Built-in predicate coverage must include accepting applications for `in`,
-  `=`, and `<>`, plus rejecting `pred` or `redefine pred` attempts that use
-  those built-ins as definition symbols.
+- Accept a binary `in` definition and a single bare or qualified atom. Reject `=` and `<>` definitions, `redefine pred` with these three tokens and mixed chains.
 - Annotation attachment coverage must appear at module level, inside
   `definition_block`, inside `registration_block`, inside proofs, inside
   algorithm bodies, and inside `claim_block` theorem lists. The matrix rows

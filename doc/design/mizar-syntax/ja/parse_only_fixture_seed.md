@@ -1,5 +1,7 @@
 # mizar-syntax Task 8: initial parse-only fixture seed
 
+> [#32](../../spec_32_tg_membership.md) 以下の PO-DECL-N01 は以前の拒否案。新しい記号は構文解析を通る。fixture や trace の状態は変更しない。
+
 > 正本は英語です。英語版:
 > [../en/parse_only_fixture_seed.md](../en/parse_only_fixture_seed.md)。
 

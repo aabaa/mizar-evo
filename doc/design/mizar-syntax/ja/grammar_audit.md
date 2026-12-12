@@ -1,5 +1,7 @@
 # mizar-syntax Task 6: 正本文法の整合性監査
 
+> [#32](../../spec_32_tg_membership.md) 直接の `pred` 定義の `in` に関する G-AUD-001 と拒否例の推奨は過去の記録である。
+
 ## Parser Task 46 follow-through
 
 Task 46はAppendix-A operator grammar用dedicated `OperatorDeclaration` node 1種を

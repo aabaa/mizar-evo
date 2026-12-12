@@ -53,7 +53,7 @@ postfix_operator("!", 95);
 が完了した後に通常の overload 候補になります。同一の引数型シグネチャは、第19章に従って
 definition conflict のままです。
 
-`=`、`<>`、`in` などの組み込み述語シンボルは、暗黙的にインポートされたコア moduleで宣言されます。ユーザー宣言によってこれらをオーバーライドすることはできません。
+暗黙にインポートされるコアは `=`，`<>` と原始所属に固定の識別情報を与える．`in` だけは通常の述語定義も許す（§9.7）．定義は原始述語の識別情報や原子式の優先順位を変更しない．
 
 `qua` 型修飾演算子は、`infix_operator` によって宣言されるのではなく、言語によって固定されます。これはバインダより強く通常の項演算子より弱く、左結合であるため、`R qua AddGroup qua Magma` は `(R qua AddGroup) qua Magma` として解析されます。型限定を大きな項の部分項だけに適用する場合は，括弧を使用する．
 
@@ -104,7 +104,7 @@ Predicate-chain notation is resolved at the atomic-formula boundary, not as
 term-operator associativity. For example, after predicate resolution,
 `a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely
 because `<` would be non-associative as a term operator.
-組み込み述語 (`=`、`<>`、`in`) は user predicate chain には参加しません。
+`=`，`<>` およびすべての `in`（修飾・オーバーロードを含む）は述語の連鎖には参加しない．
 `a < b = c` や `a in B < c` のような混在 chain は、明示的な formula connective と
 完全な atomic formula を書かない限り構文エラーです。
 

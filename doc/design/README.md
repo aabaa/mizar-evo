@@ -1,5 +1,7 @@
 # Internal Design Specifications
 
+> [Owner amendment #32](spec_32_tg_membership.md) supersedes the conflicting M-04/M-05 foundation provisions and dependent instructions. Historical evidence remains unchanged.
+
 > Sole implementation ordering authority across crates:
 > [Sequential Execution Plan](./todo.md#sequential-execution-plan).
 > Crate-wide autonomous development protocol:

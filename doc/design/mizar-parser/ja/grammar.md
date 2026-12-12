@@ -575,7 +575,7 @@ active parse-only pass/fail corpus coverage を pin する。
 
 ## Task 13: Atomic Formulas
 
-Production inventory:
+[#32 の目標](../../../spec/ja/14.formulas.md)。両項、修飾、予約語を未解決のまま保持する。以下の Task 13 のノードとテストの記述は変更前の実装記録である。
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -584,7 +584,9 @@ atomic_formula       ::= predicate_application
                        | is_assertion ;
 
 predicate_application        ::= user_predicate_application
+                               | membership_application
                                | builtin_predicate_application ;
+membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
 user_predicate_application   ::= predicate_segment { predicate_chain_segment } ;
 predicate_segment            ::= [ term_list ] [ negation ] predicate_head
                                   [ term_list ] ;
@@ -599,7 +601,7 @@ is_assertion_body            ::= type_expression | attribute_test_chain ;
 attribute_test_chain         ::= [ "non" ] attribute_ref
                                   { [ "non" ] attribute_ref } ;
 negation                     ::= "does" "not" | "do" "not" ;
-builtin_pred                 ::= "in" | "=" | "<>" ;
+builtin_pred                 ::= "=" | "<>" ;
 ```
 
 Task 13 は atomic-formula boundary だけを実装する。formula connective、quantifier、
@@ -1376,6 +1378,8 @@ Chapter 20 §20.9.2 への traceability を固定する必要がある。
 
 ### Task 24: 述語定義
 
+[#32 の目標](../../../spec/ja/09.predicates.md)。独立した二項パターンを `pred_def` に限り受理する。`=` と `<>` の拒否は維持する。以下の `in` の旧パターン回復とテスト要件は過去の記録である。
+
 Task 24 は、task-23 の `DefinitionBlockItem` container 内に
 `pred ... means ...;` definition form を追加する。parser は syntax-only のままで、
 predicate symbol の導入、overload 解決、phrase-pattern role の決定、parameter typing、
@@ -1384,7 +1388,8 @@ predicate property の証明、template definition の分類は行わない。
 ```ebnf
 definition_content     ::= ... | pred_def | [ visibility ] pred_def ;
 
-pred_def               ::= "pred" label ":" pred_pattern
+in_pattern             ::= locus "in" locus ;
+pred_def               ::= "pred" label ":" ( pred_pattern | in_pattern )
                            "means" formula_definiens ";" ;
 pred_pattern           ::= [ loci ] def_predicate_symbol
                            [ template_loci ] [ loci ] ;

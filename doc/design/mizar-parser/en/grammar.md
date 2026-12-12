@@ -618,7 +618,7 @@ coverage traced to Chapter 13 and Appendix B by
 
 ## Task 13: Atomic Formulas
 
-Production inventory:
+[Target under #32](../../../spec/en/14.formulas.md#1453-set-membership). Keep both terms, qualification and reserved token unresolved. The Task 13 node and test descriptions below record the earlier implementation only.
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -627,7 +627,9 @@ atomic_formula       ::= predicate_application
                        | is_assertion ;
 
 predicate_application        ::= user_predicate_application
+                               | membership_application
                                | builtin_predicate_application ;
+membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
 user_predicate_application   ::= predicate_segment { predicate_chain_segment } ;
 predicate_segment            ::= [ term_list ] [ negation ] predicate_head
                                   [ term_list ] ;
@@ -642,7 +644,7 @@ is_assertion_body            ::= type_expression | attribute_test_chain ;
 attribute_test_chain         ::= [ "non" ] attribute_ref
                                   { [ "non" ] attribute_ref } ;
 negation                     ::= "does" "not" | "do" "not" ;
-builtin_pred                 ::= "in" | "=" | "<>" ;
+builtin_pred                 ::= "=" | "<>" ;
 ```
 
 Task 13 implements the atomic-formula boundary only. Formula connectives,
@@ -1479,6 +1481,8 @@ Chapter 20 §20.9.2.
 
 ### Task 24: Predicate Definitions
 
+[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). Accept the separate binary pattern only in `pred_def`. Keep `=` and `<>` refusals. The old pattern recovery and test requirements below are historical for `in`.
+
 Task 24 adds the `pred ... means ...;` definition form inside the task-23
 `DefinitionBlockItem` container. The parser stays syntax-only: it does not
 introduce predicate symbols, resolve overloads, decide phrase-pattern roles,
@@ -1488,7 +1492,8 @@ definitions.
 ```ebnf
 definition_content     ::= ... | pred_def | [ visibility ] pred_def ;
 
-pred_def               ::= "pred" label ":" pred_pattern
+in_pattern             ::= locus "in" locus ;
+pred_def               ::= "pred" label ":" ( pred_pattern | in_pattern )
                            "means" formula_definiens ";" ;
 pred_pattern           ::= [ loci ] def_predicate_symbol
                            [ template_loci ] [ loci ] ;

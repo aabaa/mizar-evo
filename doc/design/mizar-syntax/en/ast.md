@@ -1,5 +1,7 @@
 # mizar-syntax: Surface AST
 
+> [#32](../../spec_32_tg_membership.md) Task 13 and 24 nodes describe the previous surface. Retain the unresolved qualified or bare head and operands. A legacy builtin tag cannot establish primitive identity.
+
 ## Parser Task 46: Operator Declaration Node
 
 Parser Task 46 appends `SyntaxKind::OperatorDeclaration = 193`; no prior raw

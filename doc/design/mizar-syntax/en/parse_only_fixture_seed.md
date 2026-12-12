@@ -1,5 +1,7 @@
 # mizar-syntax Task 8: Initial Parse-Only Fixture Seed
 
+> [#32](../../spec_32_tg_membership.md) PO-DECL-N01 below records the former refusal proposal. The new head parses. No fixture or trace status changes here.
+
 > Canonical language: English. Japanese companion:
 > [../ja/parse_only_fixture_seed.md](../ja/parse_only_fixture_seed.md).
 

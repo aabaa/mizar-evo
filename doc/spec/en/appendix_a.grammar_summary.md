@@ -90,6 +90,8 @@ eof ::= ? end of input (zero-width) ? ;
 Reserved words are case-sensitive and cannot be identifiers, user symbols, or
 constructor names.
 
+Only `in_pattern` and `membership_application` use reserved `in` as a predicate head. The latter covers both primitive and ordinary roots. The collection-loop delimiter in A.20 is independent.
+
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
@@ -319,8 +321,9 @@ struct_ref_name ::= qualified_constructor_name ;
 Normative reference: [Chapter 9 (Predicates)](./09.predicates.md).
 
 ```ebnf
-pred_def ::= "pred" label ":" pred_pattern "means" formula_definiens ";"
+pred_def ::= "pred" label ":" ( pred_pattern | in_pattern ) "means" formula_definiens ";"
              [ { annotation } consistency_block ] { { annotation } pred_property } ;
+in_pattern ::= locus "in" locus ;
 pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
 loci ::= locus_list | "(" locus_list ")" ;
 locus_list ::= locus { "," locus } ;
@@ -338,7 +341,7 @@ predicate_segment ::= [ predicate_arguments ] [ negation ] predicate_head [ pred
 predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments ;
 predicate_arguments ::= term_list | "(" term_list ")" ;
 negation ::= "does" "not" | "do" "not" ;
-builtin_pred ::= "in" | "=" | "<>" ;
+builtin_pred ::= "=" | "<>" ;
 ```
 
 Application grouping and precedence follow [§14.2](./14.formulas.md#142-atomic-formulas),
@@ -550,7 +553,9 @@ atomic_formula ::= predicate_application
                        | inline_predicate_application
                        | is_assertion ;
 predicate_application ::= user_predicate_application
+                               | membership_application
                                | builtin_predicate_application ;
+membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
 builtin_predicate_application ::= term_expression builtin_pred term_expression ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion ::= term_expression "is" [ "not" ] is_assertion_body ;

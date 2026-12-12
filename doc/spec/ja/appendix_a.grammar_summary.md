@@ -86,6 +86,8 @@ eof ::= ? end of input (zero-width) ? ;
 予約語は大文字小文字を区別し、識別子、ユーザーシンボル、コンストラクタ名として
 使えません。
 
+予約語 `in` を述語記号に使うのは `in_pattern` と `membership_application` に限る．後者は原始述語と通常の根の両方を扱う．A.20 のコレクションループの区切りは独立である．
+
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
 be being break by
@@ -307,8 +309,9 @@ struct_ref_name ::= qualified_constructor_name ;
 規範参照: [第 9 章 (述語)](./09.predicates.md)。
 
 ```ebnf
-pred_def ::= "pred" label ":" pred_pattern "means" formula_definiens ";"
+pred_def ::= "pred" label ":" ( pred_pattern | in_pattern ) "means" formula_definiens ";"
              [ { annotation } consistency_block ] { { annotation } pred_property } ;
+in_pattern ::= locus "in" locus ;
 pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
 loci ::= locus_list | "(" locus_list ")" ;
 locus_list ::= locus { "," locus } ;
@@ -326,7 +329,7 @@ predicate_segment ::= [ predicate_arguments ] [ negation ] predicate_head [ pred
 predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments ;
 predicate_arguments ::= term_list | "(" term_list ")" ;
 negation ::= "does" "not" | "do" "not" ;
-builtin_pred ::= "in" | "=" | "<>" ;
+builtin_pred ::= "=" | "<>" ;
 ```
 
 適用の括弧と優先規則は [§14.2](./14.formulas.md#142-原子式) に従い、既存の
@@ -535,7 +538,9 @@ atomic_formula ::= predicate_application
                        | inline_predicate_application
                        | is_assertion ;
 predicate_application ::= user_predicate_application
+                               | membership_application
                                | builtin_predicate_application ;
+membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
 builtin_predicate_application ::= term_expression builtin_pred term_expression ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion ::= term_expression "is" [ "not" ] is_assertion_body ;
