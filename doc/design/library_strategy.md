@@ -13,7 +13,7 @@ surface for domain-specific verification.
 
 ## Library organization
 
-Batch 19A Q6-3 approves four repositories: `aabaa/mizar-evo` (processor), `aabaa/mizar-evo-base` (new, Foundation and executable Stdlib), `aabaa/mizar-evo-mml` (advanced mathematics), and `aabaa/mizar-evo-formal` (independent assurance). Base remains small, independently obtainable and versioned; Foundation and Stdlib are separate Cargo packages, Stdlib depends on Foundation, never the reverse. MML and Formal consume necessary Base packages with pinned identities. No Base dependency on MML or second mathematical domain for executable types. Base contains shared elementary definitions/results and initial executable scope (§§3.0/23.0), not advanced algebra/analysis/topology. Finer package names and splits remain library design work.
+Batch 19A Q6-3 approves four repositories: `aabaa/mizar-evo` (processor), [aabaa/mizar-evo-base](https://github.com/aabaa/mizar-evo-base) (Foundation and executable Stdlib), `aabaa/mizar-evo-mml` (advanced mathematics), and `aabaa/mizar-evo-formal` (independent assurance). Base remains small, independently obtainable and versioned; Foundation and Stdlib are separate Cargo packages, Stdlib depends on Foundation, never the reverse. MML and Formal consume necessary Base packages with pinned identities. No Base dependency on MML or second mathematical domain for executable types. Base contains shared elementary definitions/results and initial executable scope (§§3.0/23.0), not advanced algebra/analysis/topology. Finer package names and splits remain library design work.
 
 The following logical layers guide placement; finer splits are not fixed.
 
@@ -86,7 +86,7 @@ definition without an explicit correspondence.
 
 ## Repository setup and release coordination
 
-Base setup initially records documentation and ownership only; no Phase 4 implementation, admitted axioms, fabricated claims or completion credit. Preserve native-writing and source-provenance/license separation consistent with MML policy. Keep the first-100 inventory in MML and map Base contributions once; verify prerequisite closure with compatible pinned processor/Base/MML/Formal revisions. See [Batch 19A decisions](spec_phase4_19a_decisions.md#q6--delivery-and-quality) and [release criteria](release_criteria.md).
+Base has been created as a private repository and bootstrapped with MIT license, README and documentation-only Foundation/Stdlib boundaries (bootstrap revision [`65c5d3e`](https://github.com/aabaa/mizar-evo-base/commit/65c5d3ee4e222708cb98bb49598f79ff61a2abf6)). The package names, Cargo manifests, module layout, APIs and compatible release pins are not frozen. Base setup initially records documentation and ownership only; no Phase 4 implementation, admitted axioms, fabricated claims or completion credit. Preserve native-writing and source-provenance/license separation consistent with MML policy. Keep the first-100 inventory in MML and map Base contributions once; verify prerequisite closure with compatible pinned processor/Base/MML/Formal revisions. See [Batch 19A decisions](spec_phase4_19a_decisions.md#q6--delivery-and-quality) and [release criteria](release_criteria.md).
 
 ## Open questions
 
