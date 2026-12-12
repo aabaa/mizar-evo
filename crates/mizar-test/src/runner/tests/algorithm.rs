@@ -114,7 +114,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
     let base = "definition let a be object; algorithm child(a) -> object do return a; end; end; definition let b be object; algorithm caller(b) -> object ensures result = b do return child(b); end; end;";
     let registry = SnapshotRegistry::new();
     let ids = InMemorySessionIdAllocator::new();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development().with_profile_id("native-e1-typing-draft");
     let denied = policy.clone().with_kernel_evidence_formats([]);
     let mut genuine_inputs: Option<(mizar_checker::typed_ast::TypedAst, mizar_core::core_ir::CoreIr,
         mizar_core::elaborator::SourceUnaryChildCallRequest)> = None;
@@ -273,8 +273,8 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
                 &source, &typed, symbols, &core, &request).unwrap().obligation_identity_with_ensures(
                 &source, &typed, symbols, &core, &request).unwrap().unwrap();
             assert_eq!(original.1, canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap().3);
-            for current_policy in [policy.clone(), VerifierPolicy::release().with_require_kernel_certificates(true),
-                VerifierPolicy::development(), VerifierPolicy::interactive(),
+            assert!(produce_ensures_e2_trusted(&source, &typed, symbols, &core, &request, &VerifierPolicy::release()).is_err());
+            for current_policy in [policy.clone(), VerifierPolicy::development(), VerifierPolicy::interactive(),
                 policy.clone().with_kernel_evidence_formats([KernelEvidenceFormat::BuiltinKernelEvidence]),
                 policy.clone().with_schema_version(policy.schema_version() + 1),
                 policy.clone().with_profile_id("native-e1-typing-draft-variant")] {
@@ -3093,7 +3093,7 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
     let base = "definition let a be object; algorithm child(a) -> object do return a; end; end; definition let b be object; algorithm caller(b) -> object ensures result = b do return child(b); end; end;";
     let registry = SnapshotRegistry::new();
     let ids = InMemorySessionIdAllocator::new();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development().with_profile_id("native-e4-draft");
     let denied = policy.clone().with_kernel_evidence_formats([]);
     let mut first_association = None::<(ProofWitnessDraft, mizar_artifact::store::PublishedArtifactRead, ProofWitnessRef)>;
     let mut genuine_inputs: Option<(mizar_checker::typed_ast::TypedAst, mizar_core::core_ir::CoreIr,
@@ -3181,8 +3181,9 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
                 &source, &typed, symbols, &core, &request).unwrap().obligation_identity_with_ensures(
                 &source, &typed, symbols, &core, &request).unwrap().unwrap();
             assert_eq!(original.1, canonical_ensures_e4(&source, &typed, symbols, &core, &request).unwrap().3);
-            for current_policy in [policy.clone(), VerifierPolicy::release().with_require_kernel_certificates(true),
-                VerifierPolicy::development(), policy.clone().with_profile_id("native-e4-draft-variant")] {
+            assert!(produce_ensures_e4_trusted(&source, &typed, symbols, &core, &request, &VerifierPolicy::release()).is_err());
+            for current_policy in [policy.clone(), VerifierPolicy::development(),
+                policy.clone().with_profile_id("native-e4-draft-variant")] {
                 let legacy = project_ensures_e4(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
                 let checked = produce_ensures_e4(&source, &typed, symbols, &core, &request, &current_policy).unwrap();
                 let metadata = checked.3.as_ref().unwrap();
@@ -3882,7 +3883,7 @@ fn unary_caller_ensures_e4_evidence_checks_genuine_source() {
     let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
         &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
     ).unwrap();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
     let projected_roles = project_ensures(&source, &typed, symbols, &core, &request, &policy).unwrap();
     assert_eq!(projected_roles, (
@@ -4409,7 +4410,7 @@ fn unary_caller_ensures_e2_evidence_checks_genuine_source() {
     let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
         &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
     ).unwrap();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
     let raw = canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap();
     let association = SourceUnaryCallerE2Association::from_source(&source, &typed, symbols, &core, &request).unwrap();
@@ -4425,6 +4426,17 @@ fn unary_caller_ensures_e2_evidence_checks_genuine_source() {
     assert!(evidence.0.checked_imports().is_empty());
     assert!(evidence.0.rejections().is_empty());
     assert_eq!(evidence.1.class, CandidatePolicyClass::DischargedBuiltin);
+    assert_eq!(check_ensures_e2(
+        &source,
+        &typed,
+        symbols,
+        &core,
+        &request,
+        &VerifierPolicy::release(),
+    )
+    .unwrap()
+    .1
+    .class, CandidatePolicyClass::RejectedByPolicy);
     assert_eq!(check_ensures_e2(&source, &typed, symbols, &core, &request, &policy).unwrap(), evidence);
     assert_eq!(canonical_caller_e2(&source, &typed, symbols, &core, &request).unwrap(), raw);
     assert_eq!(association.descriptor(), &descriptor);
@@ -4704,7 +4716,7 @@ fn unary_caller_ensures_inhabitation_evidence_checks_genuine_source() {
     let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
         &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
     ).unwrap();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
     let raw = canonical_ensures_inhabitation(&source, &typed, symbols, &core, &request).unwrap();
     let association = SourceUnaryCallerE1InhabitationAssociation::from_source_with_ensures(&source, &typed, symbols, &core, &request).unwrap();
@@ -4994,7 +5006,7 @@ fn unary_caller_ensures_single_valuedness_evidence_checks_genuine_source() {
     let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
         &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
     ).unwrap();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
     let raw = canonical_ensures_single(&source, &typed, symbols, &core, &request).unwrap();
     let (association, fingerprint) = consume_ensures_single(&source, &typed, symbols, &core, &request, &policy).unwrap();
@@ -5301,7 +5313,7 @@ fn unary_caller_ensures_typing_evidence_checks_genuine_source() {
     let (core, request) = mizar_core::elaborator::lower_source_unary_child_call(
         &check_source_unary_child_call(&source, symbols, &typed).unwrap(),
     ).unwrap();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let before = (source.clone(), typed.clone(), symbols.clone(), core.clone(), request.clone(), policy.clone());
     let raw = canonical_ensures_typing(&source, &typed, symbols, &core, &request).unwrap();
     let (association, fingerprint) = consume_ensures_typing(&source, &typed, symbols, &core, &request, &policy).unwrap();
@@ -6538,7 +6550,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
         let expected_components = expected_handoff.local_evidence_component_hashes().unwrap();
         let expected_accepted = mizar_proof::policy::KernelPolicyInput::from_kernel_result(&expected_checked,
             mizar_proof::policy::KernelEvidenceOrigin::BuiltinDischarge).accepted_evidence_hash().unwrap();
-        let policy = Policy::default();
+        let policy = Policy::development().with_profile_id("caller-ensures");
         let checked_e4 = check_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         let produced_e4 = produce_ensures_e4(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
         let handoff_e4 = produce_ensures_e4_handoff(&source, &typed, collected.env(), &core, &request, &policy).unwrap();
@@ -7289,8 +7301,9 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                 assert_eq!(product.obligation_identity_with_ensures(
                     &source, &typed, collected.env(), &core, &request, &policy).unwrap().unwrap(), single_identity);
             }
+            let structural = Policy::default();
             let (recovered_single, recovered_fingerprint) = consume_ensures_single(
-                &source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                &source, &typed, collected.env(), &core, &request, &structural).unwrap();
             assert_eq!(recovered_fingerprint, single_fingerprint);
             for retained in [&consumed_single, &recovered_single] {
                 assert_eq!(retained.request(), &request);
@@ -7299,7 +7312,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                     &source, &typed, collected.env(), &core, &request).unwrap());
             }
             let (recovered_typing, recovered_fingerprint) = consume_ensures_typing(
-                &source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                &source, &typed, collected.env(), &core, &request, &structural).unwrap();
             assert_eq!(recovered_fingerprint, typing_fingerprint);
             for retained in [&consumed_typing, &recovered_typing] {
                 assert_eq!(retained.request(), &request);
@@ -7308,7 +7321,7 @@ fn unary_caller_ensures_genuine_source_preserves_result_and_parameter() {
                     &source, &typed, collected.env(), &core, &request).unwrap());
             }
             let (recovered_e4, recovered_fingerprint) = consume_ensures_e4(
-                &source, &typed, collected.env(), &core, &request, &policy).unwrap();
+                &source, &typed, collected.env(), &core, &request, &structural).unwrap();
             assert_eq!(recovered_fingerprint, e4_fingerprint);
             for retained in [&consumed_e4, &recovered_e4] {
                 assert_eq!(retained.request(), &request);
@@ -7629,7 +7642,7 @@ fn unary_caller_e2_refuses_request_core_and_authentication_drift_atomically() {
     let (typing_association, typing_schema) = TypingAssociation::from_source_with_ensures_and_schema(&source, &typed, symbols, &core, &request).unwrap();
     assert_eq!((typing_association.descriptor().clone(), typing_schema),
         check_typing_schema(&source, &typed, symbols, &core, &request).unwrap());
-    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let (consumed_single, single_fingerprint) = consume_ensures_single(
         &source, &typed, symbols, &core, &request, &policy).unwrap();
     assert_eq!(single_fingerprint, policy.policy_fingerprint());

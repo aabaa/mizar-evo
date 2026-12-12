@@ -37,3 +37,17 @@ implementation and final reviews under the [workflow](../../autonomous_crate_dev
 Check links, the Phase 4 DAG and both lint_policy suites. Record identities,
 logs, timings, tokens and unresolved holds outside the checkout. Reproduction
 grants no publication or admission credit. Keep repairs in separate dispatches.
+
+## Phase 5a worker pin correction after reproduction
+
+For issue 30 follow-up checks use the static Vampire 4.9 build marked
+`mizar timer fix 1` at the same guarded path. Build from upstream
+`5ad494e781908ce0661b28c9ca39d8c1e7f0918c` with its Z3 gitlink
+`79bbbf76d0c123481c8ca05cd3a98939270074d3`. Before and after each run,
+verify the ELF SHA-256 recorded in the commit introducing this section.
+Keep the 1 ms clock running during global construction. Enable limit
+checks at main entry before parsing arguments. Require independent pin
+review, forced startup alarm delivery on probe and solve, internal timeout
+enforcement and serial and parallel controls. Retain CVC5 1.1.2, all
+refusals and the original reproduction evidence. This worker pin grants
+no [custody activation](../../ci_receipt_model.md#activation-boundary).

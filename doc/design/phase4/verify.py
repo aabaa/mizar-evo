@@ -109,7 +109,8 @@ def validate_graph(rows):
     for t in ("M-SEQ", "A-BOOL"):
         require({"S-LOCAL", "X-BASE"} <= impl[t], f"missing local or Base source: {t}")
     for t, needs in {
-        "AUTH": "PLAN", "X-BASE": "R0", "R-ENV": "AUTH", "R0": "R-ENV R-TRUST R-WORD R-DIAG",
+        "AUTH": "PLAN", "X-BASE": "R0", "R-ENV": "AUTH",
+        "R0": "R-ENV R-TRUST R-WORD R-DIAG R-ATP", "R-ATP": "R-ENV",
         "M1a": "M-SEQ S-CLAIM S-PKG", "M1b": "M1a S-IMPORT",
         "M-EXPORT": "M1a", "M1c": "M-EXPORT",
         "X-REL": "X-BASE", "X-NUM": "X-BASE", "X-DATA": "X-REL X-NUM",
@@ -248,6 +249,8 @@ def main():
         print("PASS accepted plan extension")
         for t, field, value, label in [
                 ("PLAN", 5, "M1b", "cycle"), ("A1a", 6, "Z0", "missing endpoint"),
+                ("R-ATP", 6, "AUTH", "missing producer for R-ATP"),
+                ("R0", 6, "R-WORD R-DIAG R-TRUST", "repair not gated: R-ATP"),
                 ("S-LOCAL", 5, "-", "missing identity contract"),
                 ("M-SEQ", 6, "S-LOCAL", "missing local or Base source"),
                 ("A-BOOL", 6, "S-LOCAL", "missing local or Base source"),

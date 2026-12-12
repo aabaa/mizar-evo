@@ -1,5 +1,7 @@
 # Internal Design Specifications
 
+> [Owner amendment #32](spec_32_tg_membership.md) supersedes the conflicting M-04/M-05 foundation provisions and dependent instructions. Historical evidence remains unchanged.
+
 > Sole implementation ordering authority across crates:
 > [Sequential Execution Plan](./todo.md#sequential-execution-plan).
 > Crate-wide autonomous development protocol:
@@ -29,6 +31,7 @@ language semantics, proof acceptance or task dispatch:
 - [Hybrid reasoning strategy](reasoning_strategy.md) — proof search and evidence.
 - [Mathematical library strategy](library_strategy.md) — foundations and extension.
 - [Research roadmap](research_roadmap.md) — hypotheses, evaluation and milestones.
+- [Independent SAT evidence](sat_evaluation.md) — SAT-EVAL comparison and SAT-CHECK acceptance tests.
 - [Japanese reference](strategy_ja.md).
 
 ## 1. Architecture Specifications (`architecture/`)

@@ -480,6 +480,8 @@ fn import_allocations_match_spec_and_construct_shared_records() {
 
 #[test]
 fn reflection_allocations_match_spec_and_construct_shared_records() {
+    use PhaseFamily::{Proof, Resolution, Type};
+
     let spec = include_str!("../../../doc/spec/en/22.error_handling_and_diagnostics.md");
     let rows = spec
         .lines()
@@ -489,17 +491,18 @@ fn reflection_allocations_match_spec_and_construct_shared_records() {
             (columns[1], columns[2].trim_matches('`'), columns[4])
         })
         .collect::<Vec<_>>();
+    let ghost_flow = "Ghost value or mathematical choice used as an executable value; registry/emission deferred.";
+    let reflection = "Reflection diagnostic; specified, registry/emission deferred.";
     let expected = [
-        ("E0104", "type.ghost_runtime_flow", PhaseFamily::Type),
-        ("E0111", "type.binder_formation", PhaseFamily::Type),
-        ("E0112", "type.valuation_formation", PhaseFamily::Type),
-        ("E0206", "resolve.ast_scope", PhaseFamily::Resolution),
+        (("E0104", "type.ghost_runtime_flow", ghost_flow), Type),
+        (("E0111", "type.binder_formation", reflection), Type),
+        (("E0112", "type.valuation_formation", reflection), Type),
+        (("E0206", "resolve.ast_scope", reflection), Resolution),
         (
-            "E0332",
-            "proof.computation.invalid_import",
-            PhaseFamily::Proof,
+            ("E0332", "proof.computation.invalid_import", reflection),
+            Proof,
         ),
-        ("E0333", "proof.computation.incomplete", PhaseFamily::Proof),
+        (("E0333", "proof.computation.incomplete", reflection), Proof),
     ];
     assert_eq!(rows.len(), expected.len());
     let registry = DiagnosticRegistry::builtin();
@@ -511,14 +514,9 @@ fn reflection_allocations_match_spec_and_construct_shared_records() {
     let source_id = InMemorySessionIdAllocator::new()
         .next_source_id(snapshot)
         .unwrap();
-    for (index, ((code_text, name, summary), (expected_code, expected_name, family))) in
-        rows.into_iter().zip(expected).enumerate()
-    {
-        assert_eq!((code_text, name), (expected_code, expected_name));
-        assert_eq!(
-            summary,
-            "Reflection diagnostic; specified, registry/emission deferred."
-        );
+    for (index, (row, (expected_row, family))) in rows.into_iter().zip(expected).enumerate() {
+        assert_eq!(row, expected_row);
+        let (code_text, name, summary) = row;
         let code = DiagnosticCode::from_str(code_text).unwrap();
         let descriptor = registry
             .lookup(code)

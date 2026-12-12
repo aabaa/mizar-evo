@@ -1231,24 +1231,27 @@ fn source_algorithm_return_reflexivity_checks_genuine_targets() {
         let core = lower_source_algorithms(&check).unwrap();
         let cases = if variant == 0 {
             vec![
-                (0, VerifierPolicy::default()),
-                (1, VerifierPolicy::default()),
                 (0, VerifierPolicy::development()),
+                (1, VerifierPolicy::development()),
+                (
+                    0,
+                    VerifierPolicy::development().with_instance_search_limits(Some([1; 4])),
+                ),
                 (0, VerifierPolicy::interactive()),
                 (
                     0,
-                    VerifierPolicy::default().with_kernel_evidence_formats([
+                    VerifierPolicy::development().with_kernel_evidence_formats([
                         KernelEvidenceFormat::BuiltinKernelEvidence,
                     ]),
                 ),
                 (
                     0,
-                    VerifierPolicy::default().with_profile_id("changed-e2-policy"),
+                    VerifierPolicy::development().with_profile_id("changed-e2-policy"),
                 ),
-                (0, VerifierPolicy::default().with_schema_version(2)),
+                (0, VerifierPolicy::development().with_schema_version(2)),
             ]
         } else {
-            vec![(0, VerifierPolicy::default())]
+            vec![(0, VerifierPolicy::development())]
         };
         for (snapshot, policy) in cases {
             let snapshot = snapshot_id(snapshot);
@@ -1507,7 +1510,7 @@ fn source_algorithm_return_reflexivity_checks_genuine_targets() {
                 &core,
                 snapshot,
                 vc.id,
-                &VerifierPolicy::default(),
+                &VerifierPolicy::development(),
             )
             .unwrap();
             for _ in 0..2 {
@@ -1525,13 +1528,18 @@ fn source_algorithm_return_reflexivity_checks_genuine_targets() {
                     );
                 }
             }
-            if policy != VerifierPolicy::default() {
-                assert_ne!(consumed.4, VerifierPolicy::default().policy_fingerprint());
+            if policy != VerifierPolicy::development() {
+                assert_ne!(
+                    consumed.4,
+                    VerifierPolicy::development().policy_fingerprint()
+                );
             }
-            if variant == 0 && snapshot == snapshot_id(0) && policy == VerifierPolicy::default() {
+            if variant == 0 && snapshot == snapshot_id(0) && policy == VerifierPolicy::development()
+            {
                 assert_eq!(consumed.3, 1);
                 assert_ne!(consumed.3, parsed.schema_version());
                 for refused_policy in [
+                    VerifierPolicy::release(),
                     policy.clone().with_kernel_evidence_formats([]),
                     policy
                         .clone()
@@ -2491,9 +2499,12 @@ fn source_algorithm_return_status_matches_genuine_projection() {
                 let before = format!("{source:?}{typed:?}{symbols:?}{check:?}");
                 let core = mizar_core::elaborator::lower_source_algorithms(check).unwrap();
                 for (policy_case, (snapshot, policy)) in [
-                    (snapshot_id(0), VerifierPolicy::default()),
-                    (snapshot_id(1), VerifierPolicy::default()),
                     (snapshot_id(0), VerifierPolicy::development()),
+                    (snapshot_id(1), VerifierPolicy::development()),
+                    (
+                        snapshot_id(0),
+                        VerifierPolicy::development().with_schema_version(2),
+                    ),
                 ]
                 .into_iter()
                 .take(if index == 0 { 3 } else { 1 })
@@ -11481,8 +11492,8 @@ fn source_algorithm_native_e2_refuses_selected_return_outside_direct_profile() {
             .unwrap_err();
             assert_eq!(expected, "algorithms.direct_return.unsupported_source");
             for policy in [
-                VerifierPolicy::default(),
-                VerifierPolicy::default().with_profile_id("changed-e2-policy"),
+                VerifierPolicy::development(),
+                VerifierPolicy::development().with_profile_id("changed-e2-policy"),
             ] {
                 assert!(
                     consume(source, check, symbols, &core, snapshot, selected, &policy).is_ok()
@@ -11521,7 +11532,7 @@ fn source_algorithm_native_e2_refuses_changed_identity_snapshot_and_distinct_equ
         0,
         |source, _, symbols, check| {
             let core = lower_source_algorithms(check).unwrap();
-            let policy = VerifierPolicy::default();
+            let policy = VerifierPolicy::development();
             let denied = policy.clone().with_kernel_evidence_formats([]);
             let native = NativeE2BodyCorrectness::from_source(
                 source,
@@ -11533,6 +11544,20 @@ fn source_algorithm_native_e2_refuses_changed_identity_snapshot_and_distinct_equ
                 &policy,
             )
             .unwrap();
+            assert_eq!(
+                native
+                    .adopt_original_request(
+                        source,
+                        check,
+                        symbols,
+                        &core,
+                        snapshot_id(0),
+                        VcId::new(0),
+                        &VerifierPolicy::release()
+                    )
+                    .unwrap_err(),
+                "algorithm.proof.e2_policy_rejected"
+            );
             let baseline = identity(source, check, symbols, snapshot_id(0), VcId::new(0)).unwrap();
             with_source_algorithm_identity_inputs(
                 &text.replace("ensures result = a", "ensures a = result"),
@@ -11733,7 +11758,7 @@ fn source_algorithm_e2_result_refuses_changed_source_check_and_symbols() {
             let core = lower_source_algorithms(check).unwrap();
             let baseline =
                 associate(source, check, symbols, &core, snapshot_id(0), VcId::new(0)).unwrap();
-            let policy = VerifierPolicy::default();
+            let policy = VerifierPolicy::development();
             let denied = policy.clone().with_kernel_evidence_formats([]);
             let native = NativeE2BodyCorrectness::from_source(
                 source,
@@ -11765,10 +11790,10 @@ fn source_algorithm_e2_result_refuses_changed_source_check_and_symbols() {
                                     .unwrap_err(),
                                 expected
                             );
-                            let policy = VerifierPolicy::default()
+                            let policy = VerifierPolicy::development()
                                 .with_kernel_evidence_formats([])
                                 .with_checker_schema_version(0);
-                            for policy in [&VerifierPolicy::default(), &policy] {
+                            for policy in [&VerifierPolicy::development(), &policy] {
                                 assert_eq!(
                                     NativeE2BodyCorrectness::from_source(
                                         source,
@@ -12020,7 +12045,7 @@ fn source_algorithm_direct_return_aggregate_preserves_native_success_and_raw_out
         vc_ir::{VcKind, VcStatus},
     };
     with_direct_return_request_fixture(|source, check, symbols, core, vcs| {
-        let policy = VerifierPolicy::default();
+        let policy = VerifierPolicy::development();
         let before = format!("{source:?}{check:?}{symbols:?}{core:?}{vcs:?}{policy:?}");
         let [typing, single, inhabitation, e4] = [
             VcKind::AlgorithmE1Typing,
@@ -12047,6 +12072,18 @@ fn source_algorithm_direct_return_aggregate_preserves_native_success_and_raw_out
             .filter(|vc| vc.kind == VcKind::AlgorithmPostcondition);
         let e2 = matching.next().unwrap().id;
         assert!(matching.next().is_none());
+        assert_eq!(
+            accept(
+                source,
+                check,
+                symbols,
+                core,
+                vcs.snapshot(),
+                &VerifierPolicy::release(),
+            )
+            .unwrap_err(),
+            "algorithm.proof.e2_policy_rejected"
+        );
         let native = NativeE1Typing::from_source(
             source,
             check,
@@ -12191,7 +12228,7 @@ fn source_algorithm_direct_return_aggregate_refuses_unsupported_source_and_core(
     };
     use mizar_vc::generator::generate_source_algorithm_direct_return_requests as generate;
     with_direct_return_request_fixture(|source, check, symbols, core, vcs| {
-        let policy = VerifierPolicy::default();
+        let policy = VerifierPolicy::development();
         let generation = GenerationSchemaVersion::new("mizar-vc-generation-vc53-direct-return-v1");
         let schema = VcSchemaVersion::new("mizar-vc-vcset-vc53-direct-return-v1");
         let original = fs::read_to_string(config().workspace_root.join(
@@ -12285,7 +12322,7 @@ fn source_algorithm_direct_return_aggregate_checks_current_format_and_checker_sc
     };
     use mizar_vc::vc_ir::VcKind;
     with_direct_return_request_fixture(|source, check, symbols, core, vcs| {
-        let policy = VerifierPolicy::default();
+        let policy = VerifierPolicy::development();
         let typing = vcs
             .vcs()
             .iter()
@@ -12363,8 +12400,9 @@ fn source_algorithm_direct_return_aggregate_preserves_upstream_errors() {
                     let expected =
                         check_source_algorithm_types(source, check.typed(), symbols).unwrap_err();
                     for policy in [
-                        VerifierPolicy::default(),
-                        VerifierPolicy::default()
+                        VerifierPolicy::development(),
+                        VerifierPolicy::development()
+                            .with_profile_id("return-aggregate-secondary")
                             .with_kernel_evidence_formats([])
                             .with_checker_schema_version(0),
                     ] {
@@ -12407,7 +12445,7 @@ fn source_algorithm_direct_return_aggregate_accepts_definition_variants_at_fresh
             0,
             |source, _, symbols, check| {
                 let core = lower_source_algorithms(check).unwrap();
-                let policy = VerifierPolicy::default();
+                let policy = VerifierPolicy::development();
                 let before = format!("{source:?}{check:?}{symbols:?}{core:?}{policy:?}");
                 // Each call freshly authenticates this definition; snapshot labels
                 // are supplied provenance, not proof of caller-owned currentness.

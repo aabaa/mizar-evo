@@ -1,5 +1,7 @@
 # mizar-syntax Task 6: 正本文法の整合性監査
 
+> [#32](../../spec_32_tg_membership.md) により G-AUD-001 の分離，定義・連鎖の旧制限を置き換える．以下の所見と修正記録は監査当時のものとし，今後の例は[改訂表](parse_only_acceptance_matrix.md)に従う．
+
 ## Parser Task 46 follow-through
 
 Task 46はAppendix-A operator grammar用dedicated `OperatorDeclaration` node 1種を
@@ -102,10 +104,7 @@ parser は source shape を保ち、次の判断を抱え込まない。
 
 AST snapshot を設計する前に、Task 7 で次を parse-only acceptance matrix の行にする。
 
-- built-in predicate の positive / negative fixture。`in`、`=`、`<>` を使う
-  `pred` / `redefine pred` 試行の negative fixture、および後で type assertion
-  または attribute assertion に解決される generic `is_assertion` form の
-  positive / negative fixture を含める。attribute argument も含める。
+- 通常の `in` の定義・再定義，別名対象，混合連鎖，固定 `=` / `<>` の定義拒否，属性引数を含む汎用 `is_assertion` の対照例を扱う．
 - module level、definition 内、registration 内、proof 内、algorithm 内、claim block
   内の annotation attachment fixture。
 - definition/template ambiguity fixture。predicate / functor template parameter を含む。

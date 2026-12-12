@@ -183,7 +183,7 @@ fn current_caller_file(
             env,
             core,
             request,
-            &Default::default(),
+            &mizar_proof::policy::VerifierPolicy::development(),
             session.captured().snapshot(),
             "proof-witnesses/caller.json",
         )
@@ -248,6 +248,7 @@ fn current_caller_file(
 #[test]
 fn current_caller_file_genuine_disk_open_staging_is_pure() {
     use mizar_proof::status::{ArtifactStatusPublication, CurrentArtifactObligationStatus};
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     for role in [0, 1, 2, 3, 4] {
         let produce: fn(&_, &_, &_, &_, &_, &_, &_, &_) -> _ = if role == 4 {
             mizar_proof::status::produce_source_unary_caller_ensures_e2_witness_draft
@@ -300,7 +301,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
                         env,
                         core,
                         request,
-                        &Default::default(),
+                        &policy,
                         session.captured().snapshot(),
                         read.path.as_str(),
                     )
@@ -331,7 +332,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
                     &session,
                     &snapshots,
                     output.source.source_id,
-                    &Default::default(),
+                    &policy,
                     &read,
                     &reference,
                 )
@@ -375,7 +376,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
                         .consume_current_source_unary_caller_ensures_e4_witness_file(
                             &snapshots,
                             output.source.source_id,
-                            &Default::default(),
+                            &policy,
                             &read,
                             &reference,
                         )
@@ -386,7 +387,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
                     session.check_current_source_unary_caller_ensures(
                         &snapshots,
                         output.source.source_id,
-                        &Default::default(),
+                        &policy,
                     ),
                     Ok(true)
                 );
@@ -400,6 +401,7 @@ fn current_caller_file_genuine_disk_open_staging_is_pure() {
 fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
     use mizar_artifact::store::{SchemaVersion, artifact_hash_domain};
     use mizar_proof::witness_store::ProofWitnessDraft;
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     for role in [0, 1, 2, 3, 4] {
         let consume: fn(&_, &_, _, &_, &_, &_) -> _ = if role == 4 {
             mizar_driver::request::BuildSession::consume_current_source_unary_caller_ensures_e2_witness_file_status
@@ -493,11 +495,11 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
                 env,
                 core,
                 request,
-                &Default::default(),
+                &policy,
                 session.captured().snapshot(),
                 draft.witness_path(),
             )?;
-            let (trusted, _) = trusted(source, typed, env, core, request, &Default::default())?;
+            let (trusted, _) = trusted(source, typed, env, core, request, &policy)?;
             ProofWitnessDraft::new(
                 draft.obligation_id(),
                 draft.obligation_anchor().clone(),
@@ -538,7 +540,7 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
                 &session,
                 &snapshots,
                 output.source.source_id,
-                &Default::default(),
+                &policy,
                 &arbitrary,
                 &expected,
             )
@@ -550,7 +552,7 @@ fn current_caller_file_rejects_coherently_rehashed_arbitrary_wire() {
                 &session,
                 &snapshots,
                 output.source.source_id,
-                &Default::default(),
+                &policy,
                 &read,
                 &reference,
             )
@@ -604,7 +606,7 @@ fn current_caller_file_preserves_fresh_policy_file_ref_path_precedence() {
         let output = output.unwrap();
         let (draft, read, reference) =
             current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let staged = stage(draft, &read, &reference).unwrap();
         let mut malformed = read.clone();
         malformed.value = CanonicalJson::Null;
@@ -725,7 +727,7 @@ fn driver_current_caller_ensures_stored_captures_are_pure() {
     .into_iter()
     .zip(0u8..)
     {
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         for open in [false, true] {
             let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
             let ids = InMemorySessionIdAllocator::new();
@@ -856,7 +858,7 @@ fn driver_current_caller_ensures_selects_only_stored_sessions() {
             current_caller_file(&fixture, &session, output.ast.as_ref().unwrap(), role);
         let mut malformed = read.clone();
         malformed.value = CanonicalJson::Null;
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let denied = policy.clone().with_kernel_evidence_formats([]);
         let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
         let (_, submit) = fixture.submit_request(vec![], vec![]);
@@ -980,7 +982,7 @@ fn driver_current_caller_ensures_refuses_older_lane_generations() {
     .into_iter()
     .zip(0u8..)
     {
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         for same_snapshot in [false, true] {
             let fixture = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
             let ids = InMemorySessionIdAllocator::new();
@@ -1163,7 +1165,7 @@ fn driver_current_caller_ensures_preserves_policy_and_registry_precedence() {
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, true);
         let output = output.unwrap();
         let source = output.source.source_id;
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
         let (_, submit) = fixture.submit_request(vec![], vec![]);
         driver
@@ -1339,7 +1341,7 @@ fn driver_current_caller_ensures_preserves_current_source_error() {
         let snapshots = SnapshotRegistry::new();
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
         let output = output.unwrap();
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
         assert!(expected.is_err());
         let mut driver = CompilerDriver::new(PhaseRegistryBuilder::new().build().unwrap());
@@ -1387,7 +1389,7 @@ fn driver_current_caller_ensures_preserves_current_source_error() {
 
 #[test]
 fn current_caller_ensures_captured_variants_are_pure_and_do_not_reload() {
-    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     for text in [
         CURRENT_CALLER_SOURCE.to_owned(),
         CURRENT_CALLER_SOURCE.replace("definition let b", ":: capture trivia\ndefinition let b"),
@@ -1458,7 +1460,7 @@ fn current_caller_ensures_requires_original_native_capture_and_recovers() {
         let snapshots = SnapshotRegistry::new();
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, true);
         let output = output.unwrap();
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let source = output.source.source_id;
         let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
         let (draft_file, read, reference) =
@@ -1603,7 +1605,7 @@ fn current_caller_ensures_checks_complete_snapshot_and_lifecycle() {
         let snapshots = SnapshotRegistry::new();
         let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
         let output = output.unwrap();
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let source = output.source.source_id;
         let expected = current_caller_lower(output.ast.as_ref().unwrap(), &policy);
         let (draft, read, reference) =
@@ -1718,7 +1720,7 @@ fn current_caller_ensures_preserves_policy_errors_and_stale_precedence() {
     let snapshots = SnapshotRegistry::new();
     let (session, output) = current_caller_capture(&fixture, &ids, &snapshots, false);
     let output = output.unwrap();
-    let policy = mizar_proof::policy::VerifierPolicy::default();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let source = output.source.source_id;
     let ast = output.ast.as_ref().unwrap();
     for denied in [
@@ -1780,7 +1782,7 @@ fn current_caller_ensures_preserves_source_refusals_and_rejects_imports() {
         } else {
             mizar_proof::witness_store::ProofWitnessDraft::stage_source_unary_caller_ensures_e4_file
         };
-        let policy = mizar_proof::policy::VerifierPolicy::default();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let original = Fixture::new(CURRENT_CALLER_SOURCE.as_bytes());
         let ids = InMemorySessionIdAllocator::new();
         let snapshots = SnapshotRegistry::new();

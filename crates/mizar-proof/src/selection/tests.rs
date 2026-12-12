@@ -142,7 +142,7 @@ fn winner_order_exercises_adjacent_boundaries() {
 
 #[test]
 fn shuffled_candidate_arrival_never_changes_the_winner() {
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let left = trusted_candidate(
         "preferred",
         CandidatePolicyClass::KernelVerified,
@@ -237,7 +237,7 @@ fn tie_break_covers_format_hash_provenance_and_source_id() {
     )
     .with_backend_profile_priority(0);
     assert_selected(
-        &base_set(VerifierPolicy::release()).with_candidates([missing_format, explicit_format]),
+        &base_set(VerifierPolicy::development()).with_candidates([missing_format, explicit_format]),
         ProofWinnerClass::KernelVerified,
         "explicit-format",
     );
@@ -593,7 +593,8 @@ fn discharged_builtin_trust_and_witness_gap_are_explicit() {
     .with_deterministic_discharge_hash(hash(91))
     .with_selected_proof_witness_hash(hash(92));
 
-    let selection = select_winner(&base_set(VerifierPolicy::release()).with_candidates([builtin]));
+    let selection =
+        select_winner(&base_set(VerifierPolicy::development()).with_candidates([builtin]));
 
     assert_eq!(
         selection.selected_class(),
@@ -921,7 +922,7 @@ fn base_set(policy: VerifierPolicy) -> ProofEvidenceSet {
 
 fn selection_for_kernel(id: &str) -> ProofSelection {
     select_winner(
-        &base_set(VerifierPolicy::release()).with_candidates([trusted_candidate(
+        &base_set(VerifierPolicy::development()).with_candidates([trusted_candidate(
             id,
             CandidatePolicyClass::KernelVerified,
             KernelEvidenceOrigin::AtpFormulaSubstitution,
@@ -932,7 +933,7 @@ fn selection_for_kernel(id: &str) -> ProofSelection {
 
 fn selection_for_builtin(id: &str) -> ProofSelection {
     select_winner(
-        &base_set(VerifierPolicy::release()).with_candidates([trusted_candidate(
+        &base_set(VerifierPolicy::development()).with_candidates([trusted_candidate(
             id,
             CandidatePolicyClass::DischargedBuiltin,
             KernelEvidenceOrigin::BuiltinDischarge,

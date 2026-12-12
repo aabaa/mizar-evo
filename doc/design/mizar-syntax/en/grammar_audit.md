@@ -1,5 +1,7 @@
 # mizar-syntax Task 6: Grammar Consistency Audit
 
+> [#32](../../spec_32_tg_membership.md) supersedes the G-AUD-001 split and the earlier definition and chain exclusions. Findings and previous fixes below retain their audit-era meaning. Use the [updated matrix](parse_only_acceptance_matrix.md) for future cases.
+
 ## Parser Task 46 Follow-Through
 
 Task 46 closes the syntax representation part of P-043-01/P-046 by adding one
@@ -107,10 +109,7 @@ The parser should preserve source shape and avoid deciding these issues:
 Task 7 should turn the following into parse-only acceptance matrix rows before
 AST snapshots are designed:
 
-- Positive and negative fixtures for built-in predicates, including negative
-  `pred`/`redefine pred` attempts for `in`, `=`, and `<>`; positive and
-  negative fixtures for generic `is_assertion` forms that later resolve as type
-  or attribute assertions, including attribute arguments.
+- Exercise ordinary `in` definitions and redefinitions, alias targets, mixed chains, fixed `=`/`<>` definition refusals and generic `is_assertion` controls including attribute arguments.
 - Annotation attachment fixtures at module level, inside definitions,
   registrations, proofs, algorithms, and claim blocks.
 - Definition/template ambiguity fixtures, including predicate and functor

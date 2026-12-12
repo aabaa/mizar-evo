@@ -442,7 +442,7 @@ pub const BUILTIN_DESCRIPTORS: &[DiagnosticDescriptor] = &[
         104,
         "type.ghost_runtime_flow",
         Type,
-        "Reflection diagnostic; specified, registry/emission deferred."
+        "Ghost value or mathematical choice used as an executable value; registry/emission deferred."
     ),
     builtin_descriptor!(
         Error,

@@ -1,5 +1,7 @@
 # mizar-syntax: Surface AST
 
+> [#32 target](../../spec_32_tg_membership.md) for SurfaceAst. Keep each written term once in segment order, with its span, list delimiters, negation, qualifier, actuals and ordinary or fixed head. A continuation refers to the previous last ordinary term by adjacency. Preserve unresolved new versus reference patterns, Template loci and the independent loop token. Round-trip all distinctions through the wire and caches. Resolve roots, permutations and signs later. Tasks 13 and 24 below describe historical nodes only. No tag migration or test credit here.
+
 ## Parser Task 46: Operator Declaration Node
 
 Parser Task 46 appends `SyntaxKind::OperatorDeclaration = 193`; no prior raw
@@ -925,10 +927,7 @@ syntax-only user predicate applications and chains. Each `PredicateSegment`
 may own left term operands, optional `does not` / `do not` negation tokens, one
 `PredicateHead`, and right term operands. `PredicateHead` wraps the predicate
 symbol token, qualified symbol, or template-local identifier, and may own
-optional task-31 `TemplateArguments`. Built-in predicates are represented only by a single
-`BuiltinPredicateApplication` node and must not be mixed into
-`PredicateApplication` chains, preserving Appendix A's `a < b = c` syntax-error
-boundary. `InlinePredicateApplication` owns an identifier head, parentheses,
+optional task-31 `TemplateArguments`. Task 13 kept `BuiltinPredicateApplication` separate and rejected `a < b = c`. The revised chain retains both heads. `InlinePredicateApplication` owns an identifier head, parentheses,
 and source-ordered term arguments. These formula nodes preserve predicate
 spelling and argument shape only; predicate overload resolution, chain
 adjacency validity, theorem validity, proof facts, and truth evaluation remain
@@ -1198,9 +1197,7 @@ The parser validates that the raw span can match
 `[ loci ] def_predicate_symbol [ template_loci ] [ loci ]` under at least one
 syntactic split, but the AST does not record which identifier is the predicate
 symbol. This keeps phrase-pattern ambiguity, such as prefix-like and
-postfix-like two-identifier patterns, resolver-owned. Primitive built-in
-predicate tokens `in`, `=`, and `<>` cannot satisfy `def_predicate_symbol` and
-are represented as malformed predicate patterns with `MissingTerm` recovery.
+postfix-like two-identifier patterns, resolver-owned. Task 24 used `MissingTerm` recovery for `in`, `=` and `<>`. The new predicate pattern admits `in`.
 Bracketed `template_loci` tokens may be preserved inside `PredicatePattern`,
 but task 24 does not add template-specific nodes or classify
 `definition ... end;` blocks as template definitions; G-AUD-006 remains open
