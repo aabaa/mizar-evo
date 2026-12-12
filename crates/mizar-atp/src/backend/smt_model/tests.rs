@@ -1,3 +1,4 @@
+use super::super::tests::write_mock_script;
 use super::*;
 use crate::problem::*;
 use std::collections::BTreeSet;
@@ -319,9 +320,11 @@ fn malformed_values_truncated_capture_and_wrong_version_fail_closed() {
     )
     .unwrap_err();
     assert!(error.contains("complete output"), "{error}");
-    let wrong_version = dir.executable(
-        "wrong-version",
-        "if [ \"$1\" = --version ]; then printf 'This is cvc5 version 1.2.0\\n'; else exit 99; fi",
+    let wrong_version = dir.0.join("wrong-version");
+    write_mock_script(
+        &wrong_version,
+        "#!/bin/sh\n[ \"$1\" = --version ] || exit 99\nprintf 'This is cvc5 version 1.2.0\\n' | /usr/bin/tee \"$0.reply\"\n",
+        0o700,
     );
     assert!(
         produce_cvc5_model(
@@ -332,6 +335,10 @@ fn malformed_values_truncated_capture_and_wrong_version_fail_closed() {
         )
         .unwrap_err()
         .contains("1.1.2 probe")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("wrong-version.reply")).expect("probe must run"),
+        "This is cvc5 version 1.2.0\n"
     );
 }
 
@@ -958,17 +965,15 @@ impl ScriptDir {
     }
 
     fn executable(&self, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = self.0.join(name);
-        std::fs::write(
+        write_mock_script(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\n/usr/bin/touch '{}'/executed\n{body}\n",
                 self.0.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
         path
     }
 }
