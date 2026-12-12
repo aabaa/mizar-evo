@@ -77,7 +77,7 @@ def validate_graph(rows):
             g[r[0]] = set(deps)
     f, i, v = graphs
     all_edges = {k: f[k] | i[k] | v[k] for k in pos}
-    closure(all_edges)
+    ordered = closure(all_edges)
     impl = closure(i)
     final = closure({k: i[k] | v[k] for k in pos})
     for t, parents in all_edges.items():
@@ -101,12 +101,19 @@ def validate_graph(rows):
                 f"unconsumed task: {t}")
     for t in ("S-LOCAL", "S-POL", "X-BASE"):
         require("S-PKG" in f[t], f"missing identity contract: {t}")
-    require("M1c" in f["X-FORMAL"], "missing export contract")
+    for t, pin in {"M-SEQ": "X-BASE", "A-BOOL": "X-BASE", "M-DEF": "X-REL",
+                   "A-NUM": "X-NUM", "A-DATA": "X-DATA"}.items():
+        require(pin in f[t], f"missing Base freeze pin: {t}")
+    require("M-EXPORT" in f["X-FORMAL"] and "M1c" not in f["X-FORMAL"], "missing export contract")
+    require(not ordered["G1"] & {"M1c", "X-FORMAL"}, "Formal barrier")
     for t in ("M-SEQ", "A-BOOL"):
         require({"S-LOCAL", "X-BASE"} <= impl[t], f"missing local or Base source: {t}")
     for t, needs in {
         "AUTH": "PLAN", "X-BASE": "R0", "R-ENV": "AUTH", "R0": "R-ENV R-TRUST R-WORD R-DIAG",
         "M1a": "M-SEQ S-CLAIM S-PKG", "M1b": "M1a S-IMPORT",
+        "M-EXPORT": "M1a", "M1c": "M-EXPORT",
+        "X-REL": "X-BASE", "X-NUM": "X-BASE", "X-DATA": "X-REL X-NUM",
+        "M-DEF": "X-REL", "A-NUM": "X-NUM", "A-DATA": "X-DATA", "X-STD": "A-DATA",
         "SAT-CHECK": "SAT-EVAL", "S-CLAIM": "S-POL",
         "A1a": "A-BOOL S-PKG S-POL", "A1b": "A1a S-CLAIM",
         "M-ALIAS": "M-ACT S-IMPORT", "M-ROOT": "M-VIEW M-REG M-TPL",
@@ -115,9 +122,11 @@ def validate_graph(rows):
     }.items():
         require(set(needs.split()) <= impl[t], f"missing producer for {t}")
     for t in ("M1a", "A1a", "A1b"):
+        require(not ordered[t] & {"X-REL", "X-NUM", "X-DATA", "X-STD"}, f"late Base barrier: {t}")
         require(not impl[t] & {"M-ALIAS", "M-TPL", "M-VIEW", "SAT-CHECK", "S-IMPORT",
                               "S-INDEX", "S-CACHE", "S-SCHED"}, f"early barrier: {t}")
-    for t, deps in {"M1b": "SAT-CHECK", "M1c": "M1b", "A-LOOP": "A-DATA", "A-EVID": "M-MEAN A-NATIVE",
+    for t, deps in {"M1b": "SAT-CHECK", "M-EXPORT": "M1b", "S-TRACE": "M-EXPORT",
+                    "A-LOOP": "A-DATA", "A-EVID": "M-MEAN A-NATIVE",
                     "X-STD": "M1b M-DEF", "X-FORMAL": "M1c A-PACK",
                     "G1": "S-SCALE S-TRACE", "G2": "X-MML", "G3": "X-FORMAL G2"}.items():
         require(set(deps.split()) <= final[t] - impl[t], f"verification boundary: {t}")
@@ -242,6 +251,18 @@ def main():
                 ("S-LOCAL", 5, "-", "missing identity contract"),
                 ("M-SEQ", 6, "S-LOCAL", "missing local or Base source"),
                 ("A-BOOL", 6, "S-LOCAL", "missing local or Base source"),
+                ("M-SEQ", 5, "-", "missing Base freeze pin: M-SEQ"),
+                ("A-BOOL", 5, "-", "missing Base freeze pin: A-BOOL"),
+                ("M-DEF", 5, "-", "missing Base freeze pin: M-DEF"),
+                ("A-NUM", 5, "-", "missing Base freeze pin: A-NUM"),
+                ("A-DATA", 5, "-", "missing Base freeze pin: A-DATA"),
+                ("X-FORMAL", 5, "M1c", "missing export contract"),
+                ("M1c", 6, "M1b", "missing producer for M1c"),
+                ("M-EXPORT", 7, "M1c", "cycle"),
+                ("S-TRACE", 7, "M1c M-ALIAS S-SCHED S-UX", "Formal barrier"),
+                ("M-DEF", 6, "M-ACT M1a", "missing producer for M-DEF"),
+                ("A-NUM", 6, "A-MAP", "missing producer for A-NUM"),
+                ("A-DATA", 6, "A-NUM A-STATE", "unconsumed task: X-DATA"),
                 ("A1a", 9, "-", "missing owner"),
                 ("M1b", 7, "-", "outside G1 verification"),
                 ("A1a", 4, "boolean-e5", "duplicate output"),

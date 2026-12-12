@@ -22,7 +22,7 @@ gap_id	audit	confidence	disposition	cause	responsibility	successor	verify_at	pre
 B18B-FND-001	KEEP	PARTIAL	reuse	asset	type-index	M-ACT	-	Tasks249–264,271,273,278,279	110	Keep type/fact tables and existing registrations, traces and candidate indexes.
 B18B-TYPE-001	ADD	CONFIRMED	merge	new	transparent-alias	M-ALIAS	-	Task249/277 dependencies	111	Check capture avoidance and equality after expansion with the parser owner.
 B18B-TYPE-002	REVISE	CONFIRMED	revise	changed	normalized-actuals	M-ACT	-	Tasks249–251,262–264,277	112	Retain role, dependent order, value and qua correspondence in stable keys.
-B18B-TYPE-003	ADD	PARTIAL	merge	backlog	admission-tests	M-DEF	M-PROP	Tasks251,262–264,273–277	113	Separate position-specific gates through constructor and user-site proof consumers.
+B18B-TYPE-003	ADD	PARTIAL	merge	backlog	admission-tests	M-DEF	M-PROP	Tasks251,262–264,273–277	113	Separate position-specific gates through constructor and user-site proof consumers, including X-REL declarations.
 B18B-STRUCT-001	REMOVE	CONFIRMED	merge	changed	old-inheritance	M-VIEW	-	STEP5C2; Tasks254/263	114	Remove legacy inheritance admission at the same source cutover.
 B18B-STRUCT-002	ADD	CONFIRMED	merge	changed	fixed-view	M-VIEW	A-VIEW	Tasks254/263/271; STEP5C2	115	Preserve view distinctions through nested storage and mapped use.
 B18B-STRUCT-003	ADD	CONFIRMED	merge	backlog	property-completion	M-PROP	-	Tasks263/264; STEP5C2/5C4	116	Gate constructor usability on admitted completions and checked correspondence.
@@ -41,7 +41,7 @@ B18B-OVERLOAD-003	REVISE	CONFIRMED	merge	backlog	greatest-root	M-ROOT	-	Tasks274
 B18B-DOC-001	REVISE	CONFIRMED	merge	process	roadmap	PLAN	-	Step5C2/4/11/12/13; Tasks274–279	129	Replace horizontal Checker dispatch and preserve owner history.
 C18C-001	KEEP	CONFIRMED	reuse	asset	fol-substrate	M-SEQ	-	Core10; Core33–37 substrate	135	Reuse ordinary binders, FOL normalization and source provenance.
 C18C-002	ADD	CONFIRMED	merge	backlog	proof-lowering	M-SEQ	M-PROOF	Core33–37	136	Produce genuine theorem Core from source and extend to structured contexts.
-C18C-003	ADD	CONFIRMED	merge	backlog	vc-export	M-SEQ	M1c,M-PROOF	VC32–60; FOL-OBLIGATION-EXPORT	137	Carry complete VC seeds through production FOL export and broader proof forms.
+C18C-003	ADD	CONFIRMED	merge	backlog	vc-export	M-SEQ	M-EXPORT,M1c,M-PROOF	VC32–60; FOL-OBLIGATION-EXPORT	137	Carry complete VC seeds through production FOL export, independent subset correspondence and broader proof forms.
 C18C-004	ADD	CONFIRMED	merge	new	reflection-model	M-RAW	M-MEAN	AST-TYPE/LOWER; Core Reflection tasks	138	Keep raw identity distinct from semantic indices and guards.
 C18C-005	ADD	CONFIRMED	merge	new	quantified-match	A-RAW	A-EVID	Core45/50; VC46; AST-CONTRACT/COMPUTE	139	Check ordered quantified captures, definite nonmatch and certified transfer.
 C18C-006	REVISE	CONFIRMED	revise	changed	reflection-boundary	M-MEAN	A-EVID	AST-* family	140	Require raw and basic meaning with admitted foundations, never defer the pair.
@@ -78,9 +78,9 @@ C18C-019	ADD	UNVERIFIED	revise	quality	sat-selection	SAT-EVAL	-	PERF-D07 frozen 
 18E-PICK-01	REMOVE	CONFIRMED	retire	changed	runtime-pick	A-BOOL	-	Core42; VC50/58; P15; RELALG-03/05	181	Remove executable choice from IR and VC readers, retaining proof obligations.
 18E-REL-01	REMOVE	CONFIRMED	retire	changed	no-general-e1	A-BOOL	A-LOOP	ALGDEF-VC53/VC58; E1 task群; RELALG-02/04/05	182	Reject legacy global uniqueness gates and test equal inputs with distinct outcomes.
 18E-RUST-01	ADD	CONFIRMED	merge	new	rust-emission	A1a	A-PACK	CARGO-04/06/07; TRUST-05; MVM-R2/3/6/7/8 design	183	Replace backend-specific plans with compiled Rust, host API and staged packaging.
-18E-MAP-01	ADD	CONFIRMED	new	new	representation	A-MAP	A-VIEW	partial CARGO-03/04/05; TRUST-01	184	Establish full owner mapping beyond the Boolean subset with availability checks.
+18E-MAP-01	ADD	CONFIRMED	new	new	representation	A-MAP	A-NUM,A-DATA,A-VIEW	partial CARGO-03/04/05; TRUST-01	184	Establish full owner mapping beyond the Boolean subset and check availability on X-NUM and X-DATA identities.
 18E-NATIVE-01	ADD	CONFIRMED	new	new	native-binding	A-NATIVE	A-EVID	partial CARGO-04/06; TRUST-01/07; RELALG-04/05	185	Establish bodyless-only binding and per-guarantee correspondence.
-18E-STDLIB-01	ADD	CONFIRMED	new	new	executable-stdlib	X-STD	-	TRACER-COMPUTABILITY-REQUIREMENTS; partial CARGO-05/06	186	Bind initial executable types and representative Algorithms to Base definitions.
+18E-STDLIB-01	ADD	CONFIRMED	new	new	executable-stdlib	X-STD	-	TRACER-COMPUTABILITY-REQUIREMENTS; partial CARGO-05/06	186	Verify executable types and representative Algorithms against the combined X-DATA Foundation pin.
 18E-COMP-SYNTAX-01	REPLACE	CONFIRMED	revise	changed	public-options	A1b	A-CHECK	AST-COMPUTE; BUILD-COMPUTATION-POLICY; TRUST-06	187	Carry applications then scoped options through parser, Goal, VC and cache.
 18E-CERT-01	REVISE	CONFIRMED	merge	new	checked-clauses	A-CHECK	A-EVID	VC43/53; AST-COMPUTE; TRUST-02–05; RELALG-04/05	188	Bind attached modes to whole-clause acceptance and exact result evidence.
 18E-E5-01	ADD	PARTIAL	merge	new	exact-return	A1b	A-EVID	TRUST-03–05/07; AST-COMPUTE/ARTIFACT; MVM-R2/6/7	189	Own the first independent exact return and require the composite follow-up.

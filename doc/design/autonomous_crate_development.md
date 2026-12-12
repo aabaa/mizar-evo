@@ -41,6 +41,20 @@ then retain its explicit fallback here or in the owning document.
    [independent final review](#final-review). Commit and report under
    [AGENTS.md](../../AGENTS.md#commits-and-push).
 
+### Deferred tooling
+
+Use the [delivery plan](todo.md#ready-order) for timing. Each change needs
+its own independent verification before activation. Keep the fallbacks below
+on missing or inconclusive evidence. Historical IDs confer no dispatch rights.
+
+| Owner and earliest input | Change and activation check | Fallback |
+|---|---|---|
+| mizar-test, S-TRACE after R0 | Ship the [JA renderer and lint](#canonical-task-contracts) together after byte, link and drift tests. | Maintain paired files and check links manually. |
+| Muse, external orchestration after R0 | Compare commit-derived reports and next dispatches with [checkpoints](../../AGENTS.md#commits-and-push) and actual landing, failure and publication records. | Assemble both manually. |
+| Muse, external custody after R0 using R-ENV pins | Verify [solver preflight](ci_receipt_model.md#solver-preflight) automation against genuine jobs, missing tools and self-skips in sealed and weekly environments. | Check manually from R-ENV onward. No credit on failure. |
+| Muse, external custody after R0 | Prove [signed-log lint equivalence](ci_receipt_model.md#reusing-a-signed-full-run) on authenticated matching and mismatched runs, including ambiguous target names. | Run both standalone lints. |
+| mizar-test, S-PERF after R0 | Use [matched experiments](performance_optimization_roadmap.md#development-test-costs) for library and lint costs. Require measured gain and unchanged coverage and failure detection. | Keep current tests and costs. |
+
 ## Dispatch Boundary
 
 An outer orchestrator (Muse, or the user acting in that role) dispatches one
