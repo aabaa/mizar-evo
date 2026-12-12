@@ -41,6 +41,8 @@ Tests preserve existing encoded-path tuple and diagnostic identities, including 
 
 ## Winner Classes
 
+Recheck the [active evidence requirement](policy.md#candidate-policy-classes) even for directly constructed candidates. Under strict policy reject solver-trusted markers regardless of origin or witness hash, without falling back to external, assumed or open winners.
+
 Selection compares candidates by winner class before applying tie-break keys.
 
 | Winner class | Eligible candidate | Trusted? | Notes |

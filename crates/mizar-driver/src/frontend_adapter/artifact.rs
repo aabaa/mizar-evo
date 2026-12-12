@@ -3801,7 +3801,7 @@ mod snapshot_test_support {
             [ConcreteFormat::Tptp].into_iter().collect(),
         )
         .unwrap();
-        let verifier = VerifierPolicy::default();
+        let verifier = VerifierPolicy::development();
         let mut builder = PhaseRegistryBuilder::new();
         builder
             .register_source_load()
@@ -4090,7 +4090,7 @@ mod snapshot_payload_tests {
                     max_steps: 64,
                 },
             };
-            let verifier = VerifierPolicy::default();
+            let verifier = VerifierPolicy::development();
             let q1_phase = PhaseInput::new(
                 phase.work_unit.clone(),
                 PhaseDispatchInputBundle::new(
@@ -5248,9 +5248,9 @@ mod snapshot_publication_tests {
             .register_source_theorem_algorithm_preparation()
             .register_source_theorem_vc_generation("source-theorem-local-v1".into(), "vc-v1".into())
             .register_source_theorem_vc_discharge(mizar_vc::discharge::DischargePolicy::default())
-            .register_source_theorem_reflexivity_kernel_check(VerifierPolicy::release())
+            .register_source_theorem_reflexivity_kernel_check(VerifierPolicy::development())
             .register_source_theorem_reflexivity_artifact_commit(
-                VerifierPolicy::release(),
+                VerifierPolicy::development(),
                 (
                     "proof-witnesses".into(),
                     "main.mizir.json".into(),

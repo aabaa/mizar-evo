@@ -2520,9 +2520,8 @@ fn native_theorem_candidate_check_four_parent_caller_matches_genuine_check() {
                 fixture.write(&[0xff]);
                 fs::remove_file(fixture.root.join("alpha/src/main.miz")).unwrap();
                 for verifier in [
-                    VerifierPolicy::default(),
-                    VerifierPolicy::release()
-                        .with_require_kernel_certificates(true)
+                    VerifierPolicy::development(),
+                    VerifierPolicy::development()
                         .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
                 ] {
                     let expected = fresh(
@@ -3601,9 +3600,8 @@ fn native_theorem_candidate_check_storage_replays_genuine_inputs() {
                 fixture.write(&[0xff]);
                 fs::remove_file(fixture.root.join("alpha/src/main.miz")).unwrap();
                 for verifier in [
-                    VerifierPolicy::default(),
-                    VerifierPolicy::release()
-                        .with_require_kernel_certificates(true)
+                    VerifierPolicy::development(),
+                    VerifierPolicy::development()
                         .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
                 ] {
                     let expected = fresh(
@@ -4705,9 +4703,9 @@ fn native_theorem_candidate_check_publication_seals_genuine_payload() {
                         current_policy.computation_limit.policy = PolicyKey::new("current計算\0");
                     }
                     let verifier = if variant == 2 {
-                        VerifierPolicy::default().with_profile_id("unused核\0")
+                        VerifierPolicy::development().with_profile_id("unused核\0")
                     } else {
-                        VerifierPolicy::default()
+                        VerifierPolicy::development()
                     };
                     let expected = fresh(
                         &arena,
@@ -5674,7 +5672,7 @@ fn native_theorem_candidate_selection_matches_genuine_check() {
                         max_steps: u32::MAX,
                     },
                 };
-                let verifier = VerifierPolicy::release();
+                let verifier = VerifierPolicy::development();
                 let WorkUnit::Module { module } = &old.work_unit else {
                     panic!()
                 };
@@ -6907,9 +6905,9 @@ fn native_theorem_candidate_witness_file_matches_current_kernel() {
                     },
                 };
                 let verifier = if open {
-                    VerifierPolicy::default().with_profile_id("current λ\0")
+                    VerifierPolicy::development().with_profile_id("current λ\0")
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "witness-data",
@@ -7244,7 +7242,7 @@ fn native_theorem_candidate_witness_file_preserves_refusals() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default();
+                let verifier = VerifierPolicy::development();
                 let profile = LogicProfile::try_new(
                     "witness-data",
                     LogicFragment::Fof,

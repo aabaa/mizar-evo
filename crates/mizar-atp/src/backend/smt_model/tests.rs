@@ -370,30 +370,19 @@ fn wrong_target_refuses_execution_and_pruned_sat_keeps_distinct_identity() {
         .unwrap(),
         SmtModelOutcome::Unsat
     );
-    let hint = mizar_vc::vc_ir::ProofHint {
-        citations: vec![],
-        unfold_requests: vec![],
-        premise_restrictions: vec![],
-        solver: None,
-        max_axioms: Some(0),
-        timeout: None,
-        computation: None,
-        provenance: vec![],
-    };
-    let (_, pruned, _) = original
-        .prune_axioms(&hint, "symbol-overlap-v1", None)
-        .unwrap();
-    assert_ne!(pruned.problem_id(), original.problem_id());
+    // A separate complete input, never a budget-driven retry of the UNSAT job.
+    let alternative = AtpProblem::try_new(fixture()).unwrap();
+    assert_ne!(alternative.problem_id(), original.problem_id());
     let SmtModelOutcome::Sat(model) = produce_cvc5_model(
         &path,
-        &pruned,
-        pruned.target_binding(),
+        &alternative,
+        alternative.target_binding(),
         BackendResourceLimits::new(),
     )
     .unwrap() else {
-        panic!("expected pruned SAT");
+        panic!("expected alternative SAT");
     };
-    assert_eq!(model.problem().problem_id(), pruned.problem_id());
+    assert_eq!(model.problem().problem_id(), alternative.problem_id());
     assert_eq!(model.problem().target_binding(), original.target_binding());
     assert_eq!(model.validation(), SmtModelValidation::Unvalidated);
 }

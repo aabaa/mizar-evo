@@ -42,8 +42,8 @@ case $scope:$cost in
     verifier:standard)
         cargo test -p mizar-checker -p mizar-kernel -p mizar-proof -p mizar-vc
         cargo run -p mizar-test -- proof-verification
-        run_exact native_theorem_metadata::native_theorem_metadata_caller_preserves_genuine_outputs -p mizar-driver --test source_load
-        run_exact native_theorem_metadata::native_theorem_metadata_caller_preserves_refusals -p mizar-driver --test source_load
+        run_exact native_theorem_metadata::native_theorem_metadata_type_registration_caller_preserves_genuine_outputs -p mizar-driver --test source_load
+        run_exact native_theorem_metadata::native_theorem_metadata_type_registration_caller_preserves_refusals -p mizar-driver --test source_load
         ;;
     resolver:quick)
         cargo test -p mizar-resolve --lib

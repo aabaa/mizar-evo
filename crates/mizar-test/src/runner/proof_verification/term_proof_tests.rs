@@ -272,7 +272,7 @@ where
         "let X be set; thus X = X",
         "let Local be set; thus Local = Local",
     );
-    let policy = Policy::default();
+    let policy = Policy::development();
     let cases = [
         (
             original,

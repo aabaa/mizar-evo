@@ -115,7 +115,7 @@ fn source_theorem_reflexivity_checks_genuine_original_targets() {
                 let original_handoff = project(&core, &expected, vc.id)?;
                 let target = original_handoff.canonical_evidence().target_vc();
                 let target = TargetVcFingerprint::new(target.algorithm_id, target.digest.clone());
-                let policy = VerifierPolicy::default();
+                let policy = VerifierPolicy::development();
                 let old = canonical(check, snapshot, vc.id)?;
                 let old_identity = identity(&source, check, symbols, snapshot, vc.id)?;
                 assert_eq!(old_identity.1, old.3);
@@ -201,7 +201,14 @@ fn source_theorem_reflexivity_enforces_actual_builtin_policy_formats() {
             {
                 let (result, decision) = actual?;
                 assert_eq!(result.status(), KernelCheckStatus::Accepted);
-                assert_eq!(decision.class, CandidatePolicyClass::DischargedBuiltin);
+                assert_eq!(
+                    decision.class,
+                    if policy.require_kernel_certificates() {
+                        CandidatePolicyClass::RejectedByPolicy
+                    } else {
+                        CandidatePolicyClass::DischargedBuiltin
+                    }
+                );
             } else {
                 assert_eq!(actual.unwrap_err(), "theorem.proof.kernel_policy_rejected");
             }
@@ -401,12 +408,12 @@ fn source_theorem_reflexivity_selection_matches_fresh_actual_evidence() {
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &s, env, |check| {
             let check_before = format!("{check:?}");
             for (policy_index, policy) in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-selection"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-selection"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -635,12 +642,12 @@ fn source_theorem_reflexivity_status_matches_existing_projection_and_full_slice(
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for (policy_index, policy) in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-status"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-status"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -933,12 +940,12 @@ fn source_theorem_reflexivity_metadata_matches_actual_wire_and_fields() {
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for policy in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-metadata"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-metadata"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -1280,12 +1287,12 @@ fn source_theorem_reflexivity_witness_matches_original_identity_and_checked_wire
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &s, e, |c| {
             let check_before = format!("{c:?}");
             for p in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-metadata"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-metadata"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -1554,7 +1561,7 @@ fn source_theorem_reflexivity_witness_hashes_bind_all_participants() {
     with_source_theorem_check(frontend.ast.as_ref().unwrap(), &s, collected.env(), |c| {
         let sn = snapshot_id(777);
         let vc = VcId::new(0);
-        let p = VerifierPolicy::default();
+        let p = VerifierPolicy::development();
         let id = identity(&s, c, collected.env(), sn, vc)?;
         let old = metadata(&s, c, collected.env(), sn, vc, &p)?;
         let accepted = old.2.as_ref().unwrap();
@@ -1725,7 +1732,7 @@ fn source_theorem_reflexivity_witness_preserves_identity_first_errors() {
     let snap = snapshot_id(777);
     let absent = VcId::new(usize::MAX);
     let policies = [
-        Policy::default(),
+        Policy::development(),
         Policy::default().with_kernel_evidence_formats([]),
         Policy::release().with_kernel_evidence_formats([Format::FormulaSubstitution]),
     ];
@@ -1898,12 +1905,12 @@ fn source_theorem_reflexivity_used_axioms_status_matches_real_kernel_and_origina
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for policy in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-used-axioms"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-used-axioms"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -2054,7 +2061,7 @@ fn source_theorem_reflexivity_used_axioms_status_preserves_identity_first_errors
     let snap = snapshot_id(777);
     let absent = VcId::new(usize::MAX);
     let policies = [
-        Policy::default(),
+        Policy::development(),
         Policy::default().with_kernel_evidence_formats([]),
         Policy::release().with_kernel_evidence_formats([Format::FormulaSubstitution]),
     ];
@@ -2247,12 +2254,12 @@ fn source_theorem_reflexivity_trusted_witness_metadata_matches_fresh_kernel() {
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for policy in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-trusted-metadata"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-trusted-metadata"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -2320,7 +2327,7 @@ fn source_theorem_reflexivity_trusted_witness_metadata_preserves_upstream_errors
     let vc = VcId::new(0);
     let absent = VcId::new(usize::MAX);
     let policies = [
-        Policy::default(),
+        Policy::development(),
         Policy::default().with_kernel_evidence_formats([]),
         Policy::release().with_kernel_evidence_formats([Format::FormulaSubstitution]),
     ];
@@ -2490,12 +2497,12 @@ fn source_theorem_reflexivity_trusted_witness_metadata_with_wire_matches_same_ch
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for policy in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("theorem-trusted-metadata"),
-                Policy::default().with_schema_version(2),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("theorem-trusted-metadata"),
+                Policy::development().with_schema_version(2),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 6 } else { 1 })
@@ -2587,7 +2594,7 @@ fn source_theorem_reflexivity_trusted_witness_metadata_with_wire_preserves_error
     let vc = VcId::new(0);
     let absent = VcId::new(usize::MAX);
     let policies = [
-        Policy::default(),
+        Policy::development(),
         Policy::default().with_kernel_evidence_formats([]),
         Policy::release().with_kernel_evidence_formats([Format::FormulaSubstitution]),
     ];
@@ -2866,11 +2873,11 @@ fn source_theorem_reflexivity_witness_draft_matches_captured_inputs() {
         with_source_theorem_check(ast, &source, env, |check| {
             let check_before = format!("{check:?}");
             for policy in [
-                Policy::default(),
-                Policy::release().with_require_kernel_certificates(true),
+                Policy::development(),
+                Policy::interactive(),
                 Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-                Policy::default().with_profile_id("draft-policy-variation"),
-                Policy::default().with_checker_schema_version(2),
+                Policy::development().with_profile_id("draft-policy-variation"),
+                Policy::development().with_checker_schema_version(2),
             ]
             .into_iter()
             .take(if index == 0 { 5 } else { 1 })
@@ -3133,7 +3140,7 @@ fn source_theorem_reflexivity_witness_draft_preserves_errors() {
         "../../../../../../tests/miz/pass/theorems/pass_proof_verification_lemma_reference_001.miz"
     );
     let policies = [
-        Policy::default(),
+        Policy::development(),
         Policy::default().with_kernel_evidence_formats([]),
         Policy::release().with_kernel_evidence_formats([Format::FormulaSubstitution]),
     ];
@@ -3417,11 +3424,8 @@ fn source_theorem_reflexivity_original_graph_matches_genuine_check() {
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for (ordinal, policy) in [
-                (777, VerifierPolicy::default()),
-                (
-                    778,
-                    VerifierPolicy::release().with_require_kernel_certificates(true),
-                ),
+                (777, VerifierPolicy::development()),
+                (778, VerifierPolicy::interactive()),
             ] {
                 let snapshot = snapshot_id(ordinal);
                 let selected = VcId::new(0);
@@ -3646,11 +3650,8 @@ fn source_theorem_reflexivity_same_result_matches_genuine_producers() {
         with_source_theorem_check(frontend.ast.as_ref().unwrap(), &source, env, |check| {
             let check_before = format!("{check:?}");
             for (ordinal, policy) in [
-                (777, VerifierPolicy::default()),
-                (
-                    778,
-                    VerifierPolicy::release().with_require_kernel_certificates(true),
-                ),
+                (777, VerifierPolicy::development()),
+                (778, VerifierPolicy::interactive()),
             ] {
                 let snapshot = snapshot_id(ordinal);
                 let vc = VcId::new(0);
@@ -3776,7 +3777,7 @@ fn source_theorem_reflexivity_same_result_preserves_identity_first_errors() {
     let original = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     let absent = VcId::new(usize::MAX);
     let policies = [
-        VerifierPolicy::default(),
+        VerifierPolicy::development(),
         VerifierPolicy::default().with_kernel_evidence_formats([]),
     ];
     let policies_before = policies.clone();
@@ -3869,7 +3870,7 @@ fn source_theorem_reflexivity_same_result_preserves_identity_first_errors() {
     let foreign_before = (foreign_source.clone(), foreign.env().clone());
     let snapshot = snapshot_id(777);
     let vc = VcId::new(0);
-    let normal = VerifierPolicy::default();
+    let normal = VerifierPolicy::development();
     for (ast, checked_source, checked_env, other_source, other_env) in [
         (
             frontend.ast.as_ref().unwrap(),
