@@ -27,6 +27,7 @@ language semantics, proof acceptance or task dispatch:
 - [Hybrid reasoning strategy](reasoning_strategy.md) — proof search and evidence.
 - [Mathematical library strategy](library_strategy.md) — foundations and extension.
 - [Research roadmap](research_roadmap.md) — hypotheses, evaluation and milestones.
+- [Independent SAT evidence](sat_evaluation.md) — SAT-EVAL comparison and SAT-CHECK acceptance tests.
 - [Japanese reference](strategy_ja.md).
 
 ## 1. Architecture Specifications (`architecture/`)
