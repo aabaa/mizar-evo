@@ -9,11 +9,15 @@ records the source investigation. Solver selection, patch, wire format, limits
 and implementation contracts remain open. This plan grants no proof or coverage credit.
 
 The [English specification][spec] at `092f6fc3c688420c1fa8e80d789cb806d91ab37f`
-(§§21.4, 21.7, 23) and [Batch 19A](spec_phase4_19a_decisions.md) govern trust.
+(§§20.9.2, 21.4, 21.7, 23) and [Batch 19A](spec_phase4_19a_decisions.md) govern trust.
+That baseline predates the [owner correction][correction] to Phase 3E M-04/M-05.
+[Issue #29][coordination] retains the independent SAT strategy. Pin the reviewed
+specification and encoding inputs at evaluation. Coordinate any change to the
+recovery base or scope with Muse for separate review and approval under [#30][repair].
 The [reviewed TODO][plan] at `7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f`
 sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
-[Phase 5a repairs](https://github.com/aabaa/mizar-evo/issues/30) take priority,
+[Phase 5a repairs][repair] take priority,
 including R-TRUST and the separate R-ATP reliability work. Keep experiments off
 recovery resources. R0 still requires independently reviewed repairs, unfiltered
 success with genuine solver runs, fresh signed custody admission of the exact
@@ -73,6 +77,20 @@ schema actuals. Reject missing coverage or self-justifying builtins even if ever
 submitted row matches. The Kernel constructs the instances and negates the goal
 for proof obligations. A consistency check cannot establish a theorem.
 
+**Membership under #32.** Every TG object is mathematically a set. Keep distinct
+static `object` and `set` identities and directed widening. A sethood proof alone
+neither supplies a static registration nor ranks overloads. Use ordinary visible,
+statically applicable candidates and greatest-root selection before proof search.
+Bind ordinary TG membership only to the designated `object × set` root.
+An overload written `in` unfolds to carrier membership only if its admitted
+definition says so. No implicit projection, singleton-image encoding or retry
+after proof failure.
+
+Preserve the resolved root, instantiated actuals, operand correspondence,
+static evidence and definition dependencies from source through Core, VC and
+ATP to the Kernel atom mapping and evidence record. Check any unfolding against
+that origin. Never infer the root from spelling or reconstruct it from DIMACS.
+
 Branch after [Kernel encoding][kernel] and **before** `check_sat_problem`.
 Only ATP/Driver runs the producer. The Kernel checker cannot invoke search.
 Retain the immutable canonical problem with versions, atom and auxiliary mapping,
@@ -90,19 +108,27 @@ when the exact claim, relevant resolved dependencies and semantics match, the
 evidence and checker/rule versions remain adequate, and current closure policy
 is satisfied. Ordinary import then needs neither fresh CNF reconstruction nor
 full LRAT replay. Reject stale, incomplete, weaker or status-only records.
-Recheck affected evidence after relevant changes.
+Recheck affected claims when guard semantics, selected roots, definitions or
+encoding dependencies change, even if the propositional bytes match.
 
 Check the actual transitive guarantee closure, including implicit dependencies,
 assumptions, consumer approvals and unfinished obligations, using a complete
 conservative superset only when necessary. Applicable minima combine by OR.
-Local `evidence:true` covers that computation and its steps, preserving the
-tracked status of external premises. Effective `proof_evidence=true`, including
-publish/release, covers the relied-on closure. Optional checks cannot weaken it.
+[Local `evidence:true`][local] requires independent evidence for the exact
+computation, relied-on nested computations and newly required SAT/evidence
+steps. Previously admitted external premises retain their tracked status.
+Effective `proof_evidence=true`, including publish/release, covers the relied-on
+closure. Optional checks cannot weaken it.
 Record producer provenance separately. Changing solver, seed or timeout alone
 need not invalidate an independent proof. Required executions still depend on
 actual code, inputs, runtime context and resource policy. Report their failures.
 
 ## SAT-EVAL comparison after R0
+
+The linked registrations use set attributes defined by `X = X`. They do not
+exercise overloaded membership. Regenerate guards, VCs, atom maps and CNFs
+under the pinned inputs before pairing runs. Keep the following comparison
+separate from the proposed membership controls below.
 
 1. **Prove setup first.** Follow [WMarkedExists][single] through Checker, Core,
    VC, discharge and `NeedsAtp` to a genuine registration candidate. Reconcile
@@ -145,12 +171,16 @@ that reaches the intended check. A skip or unrelated parse failure proves nothin
 | Boundary | Required observation |
 | --- | --- |
 | Independent replay | A fresh process reconstructs the genuine problem and checks the saved proof with zero ATP, producer or BatSat calls. Exercise auxiliary variables, multi-step propagation and valid deletions. |
-| RUP | For each fresh increasing addition ID beyond m, falsify its clause in a fresh assignment. Follow positive active hints in order, forcing only unsatisfied units until conflict. Delete only active IDs. Require a checked empty addition and complete parsing through EOF, even on contradictory input. |
+| Clauses | Reject implicit or producer-supplied originals. Each addition needs a fresh increasing ID above m and existing variables only. Reject duplicate or complementary literals within an addition. |
+| RUP | Falsify the addition in a fresh assignment. Follow positive active hints in order, forcing only unsatisfied units until conflict. Only then activate it. Require a checked empty addition and complete parsing through EOF, even on contradictory input. |
+| Deletion | Require the latest addition ID (initially m) as anchor, remove only active IDs and leave the anchor unchanged. Reject stale or future anchors, repeated deletion and reuse of deleted IDs. Deletion supplies no proof. |
 | Refusal | Reject absent or truncated proofs, missing terminators, trailing garbage, overflow, unknown, future, reused or deleted IDs, invalid deletion, satisfied or non-unit hints, missing conflict or hints after conflict. Refuse binary, negative hints, RAT, extension variables, unproved simplification or renumbering. No automatic rule expansion. |
 | Origin and coverage | Test the premise limit and one above. Reject omitted or extra premises, scope escape, captured binders, changed equality actuals, tainted imports and reversed polarity. |
+| Membership | For a Structure `R` without static set typing, refuse primitive-only `x in R` before ATP. Compare a visible overload defined by `x in R.carrier` with primitive `x in S` after proving `reconsider S = R as set` (same value). Refuse ambiguous selection. Reject a swapped root even with identical CNF. |
 | Foreign evidence | Keep the trusted VC and a proof that replays. Substitute a record bound to another VC, atom map or provenance with identical DIMACS. Separately change clause order, signs or auxiliary mapping and recompute outer hashes. Reject each mismatch against the reconstructed input. |
 | Supervision | ATP/Driver isolates the untrusted producer from checker memory, inputs, storage, network and signing authority. Use read-only input, bounded concurrent output capture and immutable parent-held proof bytes. Bound wall/CPU, memory, descendants, descriptors, disk and logs. Verify termination, reaping and cleanup of the whole process tree. Refuse unsupported isolation. |
 | Limits and faults | Bound bytes, tokens, IDs, clauses, literals, hints, work and live/cumulative storage before consumption or allocation. Test below, at and above limits, sparse IDs, cancellation, timeout, OOM, crash, I/O failure, stale or replaced output and surviving children. Refuse every fault, SAT, unknown or incomplete result even with plausible output. |
+| Local evidence | With only `evidence:true` in force, reject a newly required SAT step supported only by BatSat. Accept adequate independent evidence for that step without upgrading external premises. Check those premises separately under strict closure. |
 | Strict integration | An early BatSat-only result cannot stop the portfolio or win over eligible independent evidence. At M1b verify atomic export → contract-only import → citation first with adequate non-SAT evidence, then with independently checked SAT evidence. Test valid reuse. Changed dependencies, incompatible rules, weaker caches and interrupted publication cannot grant acceptance. |
 
 Source correspondence, encoding soundness, checker correctness, policy, platform
@@ -172,6 +202,10 @@ case. Recalibrate after SAT-EVAL using actual compatibility, isolation, checker
 and review work. The figures predict neither elapsed delivery time nor speedup.
 
 [decision]: https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7648568323
+[coordination]: https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7649613322
+[correction]: https://github.com/aabaa/mizar-evo/issues/32
+[repair]: https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7649613722
+[local]: ../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step
 [study]: https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7648170803
 [spec]: https://github.com/aabaa/mizar-evo/tree/092f6fc3c688420c1fa8e80d789cb806d91ab37f/doc/spec/en
 [plan]: https://github.com/aabaa/mizar-evo/blob/7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f/doc/design/todo.md#ready-order
