@@ -7,7 +7,7 @@ R-DIAG	R	diagnostics	22 Q6-6	e0104	-	R-ENV	-
 R-TRUST	R	proof	21 Q2-2	strict-refusal	-	R-ENV	-
 R0	G	Muse	H6 Q6-6	feature-permission	-	R-WORD R-DIAG R-TRUST	-
 S-PKG	S	build	12 23 Q5-1	cargo-identity	-	R0	-
-X-BASE	X	Base	LS Q6-3	foundation-pin	S-PKG	R0	-
+X-BASE	X	Base	3 9 13 LS Q6-3	foundation-pin	S-PKG	R0	-
 S-LOCAL	S	resolve	11 12 Q1-1	local-resolution	S-PKG	R0	-
 S-POL	S	build	20 23 Q2-5	effective-policy	S-PKG	R0	-
 M-SEQ	M	vc	9 14 16 21 Q2-1	subset-sequent	X-BASE	S-LOCAL X-BASE	-
@@ -22,7 +22,7 @@ SAT-CHECK	S	kernel	21 Q2-3	independent-unsat	-	SAT-EVAL	-
 M1b	M	artifact	12 21 23 Q6-1	strict-citation	-	M1a S-IMPORT	SAT-CHECK
 M-EXPORT	M	vc	16 21 Q2-7 Q6-1	formal-export	-	M1a	M1b
 M1c	X	Formal	RC Q2-7 Q6-1	subset-correspondence	-	M-EXPORT	-
-S-FRONT	S	frontend	2 13 20 Q5-5	surface-cutover	-	R0	-
+S-FRONT	S	frontend	2 9 11 12 13 14 16 18 20 Q5-5	surface-cutover	-	R0	-
 S-CLI	S	driver	22 23 Q5-7	cargo-command	-	S-PKG S-POL	M1a A1a
 A-STATE	A	core	20 Q4-3	state-outcome	-	A1a S-FRONT	-
 A-CALL	A	checker	20 Q2-6 Q4-5	nested-call	-	A-STATE S-IMPORT	-
@@ -30,15 +30,15 @@ A-CHECK	A	proof	16 20 Q2-6	checked-clause	-	A-CALL A1b	-
 M-ACT	M	checker	3 4 8 Q1-1 Q1-2	actual-spine	-	S-LOCAL	-
 M-ALIAS	M	checker	3 18 Q1-1	alias-expansion	-	M-ACT S-IMPORT	-
 X-REL	X	Base	3 23 LS Q6-3	relation-pin	-	X-BASE	-
-M-DEF	M	checker	3 6 7 9 10 Q1-3	definition-admission	X-REL	M-ACT M1a X-REL	-
+M-DEF	M	checker	3 6 7 9 10 11 16 19 Q1-3	definition-admission	X-REL	M-ACT M1a X-REL S-FRONT	-
 M-REG	M	checker	17 Q1-5	registration-closure	-	M-DEF	-
 M-REDUCE	M	checker	17 Q1-5	reduction	-	M-REG	-
 M-VIEW	M	checker	5 19 Q1-4	structure-view	-	M-ACT	-
 M-PROP	M	checker	5 11 Q1-4	property-admission	-	M-VIEW M-DEF S-IMPORT	-
 M-TREE	M	checker	5 Q1-4	finite-structure	-	M-VIEW M-DEF	-
 M-TPL	M	checker	16 18 Q1-2 Q1-5	template-actuals	-	M-ACT M1a	-
-M-ROOT	M	checker	8 19 Q1-5	root-selection	-	M-TPL M-REG M-VIEW	-
-M-RAW	M	core	13 14 20 Q1-6	raw-pattern	-	S-LOCAL	-
+M-ROOT	M	checker	3 8 9 11 12 14 18 19 Q1-5	root-selection	-	M-TPL M-REG M-VIEW S-IMPORT	-
+M-RAW	M	core	13 14 20 Q1-6	raw-pattern	-	S-LOCAL	M-ROOT
 M-MEAN	M	proof	13 14 20 Q1-6	semantic-reflection	-	M-RAW M-DEF	-
 A-MAP	A	checker	3 23 Q4-1 Q4-2	mapping-admission	-	A1a M-ACT	-
 A-NATIVE	A	checker	20 23 Q4-2	native-binding	-	A-MAP A-CALL	A-CHECK
@@ -55,9 +55,9 @@ M-IMPL	M	resolve	11 19 Q1-5	impl-activation	-	M-ROOT A-CALL	A-NATIVE A-SCC
 A-EXPORT	A	codegen	18 20 23 Q3-4	rust-exports	-	A-MAP M-TPL	A-VIEW M-IMPL
 A-EVID	A	kernel	16 20 Q2-6	composite-e5	-	A-CHECK A-LOOP A-SCC A-GHOST	A-RAW A-EXPORT
 A-PACK	A	driver	20 23 Q3-3 Q5-2	native-package	-	A1a S-CLI S-IMPORT	A-EVID
-M-PROOF	M	proof	14 15 16 21 Q2-1	proof-contexts	-	M1a	M-TPL M-DEF
+M-PROOF	M	proof	14 15 16 21 Q2-1	proof-contexts	-	M1a	M-ROOT
 S-INDEX	S	artifact	17 23 Q5-4	cluster-index	-	M-REG S-IMPORT	M-PROP M-REDUCE
-S-CACHE	S	cache	23 Q5-3	domain-reuse	-	S-CLAIM S-PKG	A-PACK M1b
+S-CACHE	S	cache	23 Q5-3	domain-reuse	-	S-CLAIM S-PKG	A-PACK M1b M-PROOF
 S-SCHED	S	build	23 Q5-6	parallel-build	-	S-CLI M1a S-IMPORT	S-CACHE
 S-DIAG	S	diagnostics	21 22 Q5-7	diagnostic-projection	-	S-CLI	M-PROOF A-CHECK M-MEAN
 S-LSP	S	lsp	22 23 Q5-7	editor-projection	-	S-CLI	S-DIAG S-INDEX
