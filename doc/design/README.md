@@ -1,11 +1,13 @@
 # Internal Design Specifications
 
-> Implementation order across crates: [todo.md](./todo.md).
+> Sole implementation ordering authority across crates:
+> [Sequential Execution Plan](./todo.md#sequential-execution-plan).
 > Crate-wide autonomous development protocol:
 > [autonomous_crate_development.md](./autonomous_crate_development.md).
 > Outer-orchestrator dispatch form:
 > [codex_dispatch_template.md](./codex_dispatch_template.md).
-> Phase 4 planning handoff (implementation remains on hold):
+> Phase 4 planning handoff (Phase 5a recovery requires independent review and
+> owner authorization; Phase 5b ordinary work requires R0):
 > [spec_phase4_handoff.md](./spec_phase4_handoff.md); approved design: [spec_phase4_19a_decisions.md](./spec_phase4_19a_decisions.md).
 
 This directory contains implementation-facing design documents. English
@@ -103,10 +105,9 @@ are companions when both are present.
   parsing, syntax recovery, and parse-only corpus execution; grammar coverage
   and parser-owned hardening are implemented through Tasks 1-48. Task 46 closes
   concrete operator-declaration syntax after its frontend trigger was found
-  already satisfied; the historical post-Task-46 milestone passed all nine hard
-  gates with a fresh independent read-only score of 99/100. The later bounded
-  `PARSER-RECOVERY-B1B1P-P1` fallback-recovery prerequisite is implemented
-  with independent test/implementation reviews reporting no findings. One nonblocking
+  already satisfied. See the [historical closeout](./mizar-parser/en/crate_exit_report.md).
+  The later bounded `PARSER-RECOVERY-B1B1P-P1`
+  fallback-recovery prerequisite is implemented. One nonblocking
   human-owned wording gap remains; the known overbroad frontend string-position
   heuristic is external to parser scope.
 - [mizar-frontend](./mizar-frontend/README.md) - source loading and phase 1-3
@@ -161,38 +162,16 @@ are companions when both are present.
   failure records, deterministic ordering, and rendering; current internal
   milestone and public E0220–E0224 import descriptors are implemented;
   broader public adoption remains planned.
-- [mizar-doc](./mizar-doc/en/todo.md) - documentation rendering and extraction.
+- [mizar-doc](./mizar-doc/en/todo.md) - documentation rendering. The [A1a plan](todo.md#ready-order) assigns Rust emission to the planned `mizar-codegen` crate.
 
 ## 4. Canonical Task Contracts (`task_contracts/`)
 
-New non-trivial autonomous tasks use one logically synchronized pair:
-
-```text
-doc/design/task_contracts/en/<task-id>.md
-doc/design/task_contracts/ja/<task-id>.md
-```
-
-The English contract is canonical. The pair records task orchestration and
-links the crate plan and owner-local design sections; it does not define
-language behavior or duplicate module API, runner, traceability, audit, or todo
-content. Those facts remain in their designated owner documents. Existing
-historical task appendices remain valid by default. A migration is a separate
-reviewed documentation task; an explicitly user-authorized batch may compact
-one coherent legacy duplication family only with an exact redirect inventory,
-paired per-task owners, preserved owner-local facts, local link/fragment
-validation, and no specification, test-intent, trace-status, coverage, source,
-or active-behavior change. Ordinary semantic tasks do not perform that cleanup.
-Completed exact whole-section migrations are indexed by the versioned
-[`legacy_compactions.tsv`](./task_contracts/legacy_compactions.tsv) ledger so
-repository lint remains data-driven. The ledger enforces approved redirects;
-it is not authority to delete mixed or owner-local content. Its schema-2
-`task_ref` keeps one canonical historical-task owner while allowing a later
-batch with a disjoint source-file set to reuse that owner; it does not permit a
-second same-task section in one source file or duplicate Task Index ownership.
-
-See
-[autonomous_crate_development.md](./autonomous_crate_development.md#canonical-task-contracts)
-for required fields, single-owner rules, review packets, and migration policy.
+Author one English contract; generate its tracked Japanese pointer only after
+generation and lint comparison are implemented and verified. Until then maintain
+the existing paired files.
+[Canonical Task Contracts](./autonomous_crate_development.md#canonical-task-contracts)
+defines both paths, limits, links and ownership. Preserve historical
+appendices and redirects under the [migration policy](./autonomous_crate_development.md#migration-policy).
 
 ## 5. Frozen Archives (`archive/`)
 
@@ -267,7 +246,6 @@ For ordinary focused changes:
 2. Update the relevant focused design or TODO when behavior, ownership, or task
    order changes.
 3. Implement the corresponding Rust source changes.
-4. Run focused tests first, then broader workspace verification when the change
-   crosses module or crate boundaries.
+4. Select checks under [Verification Cadence](./autonomous_crate_development.md#verification-cadence).
 5. Keep design docs, source behavior, tests, and traceability metadata in sync
    within the authority order above.

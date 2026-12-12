@@ -1,5 +1,7 @@
 # mizar-cache Task Ledger
 
+> [現行の順序](../../todo.md#ready-order) — 従来のメモリ内境界を保持する。PROOFREUSE-G001–005 は S-CACHE/S-SCHED、CLUSTERDB-G001–003 は M-REG 後の S-INDEX が担う。
+
 > 正本は英語です。英語版:
 > [../en/task_ledger.md](../en/task_ledger.md)。
 

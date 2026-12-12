@@ -1,5 +1,7 @@
 # Task Ledger: mizar-kernel
 
+> [現行の順序](../../todo.md#ready-order) — Task 32 の BatSat 条件を保持する。誤昇格は R-TRUST、独立証拠は SAT-EVAL/SAT-CHECK、戻り値検査は A1b/A-EVID が担う。
+
 > 正本は英語です。英語版:
 > [../en/task_ledger.md](../en/task_ledger.md)。
 

@@ -4,18 +4,17 @@ Muse is the outer orchestrator; Codex executes one dispatched task per run.
 This file is operational policy; the canonical protocol is
 [`doc/design/autonomous_crate_development.md`](doc/design/autonomous_crate_development.md).
 Where the two differ, the protocol wins, except on the Dispatch Boundary below.
-Read only the protocol sections a task needs; crate kickoff, exit, scoring, and
-migration sections apply only to those task kinds.
+Read the sections relevant to the task. Apply kickoff, exit and migration
+procedures only to those kinds of work.
 
 ## Dispatch Boundary
 
 A dispatch comes from Muse, or from the user acting in that role (including a
 request ending with "Codex agent を使い、AGENTS.md のワークフローに従って、
-完了まで進めてください。"). It invokes the full workflow, including sub-agent
-review and delegation, for one unit: a single task contract, which may bundle
-three to five identical-shape slices. A unit whose contract is not yet frozen
-covers both the freeze and the implementation: commit the freeze first, then
-the implementation; the pair is one changed task.
+完了まで進めてください。"). It covers one unit under the protocol's
+[Dispatch Boundary](doc/design/autonomous_crate_development.md#dispatch-boundary).
+Freeze before implementation. A unit including both counts once. Muse may
+integrate several completed units together without combining dispatches.
 
 A dispatch carries:
 
@@ -23,13 +22,15 @@ A dispatch carries:
   and its authority paths;
 - the gate tier, when already decided; a full tier for a further slice of a
   family with a full-tier predecessor names the pattern criterion it fails;
-- verification state: last full-success revision and outstanding changed-task
-  count;
+- the previous verification checkpoint (last full success and outstanding
+  changed-task count) and any full trigger,
 - `push: yes|no`;
 - the model and reasoning setting.
 
-Derive a missing field from the contract and `git log -5 --format=full`, and
-say so in the final response; a missing field alone is not a reason to stop.
+Derive missing fields from the contract and `git log -5 --format=full`.
+Name derived fields in the response. Never infer permission to push or
+assume a clean verification state. Apply the missing-state rule in
+[Verification Cadence](doc/design/autonomous_crate_development.md#verification-cadence).
 
 - Muse owns task selection, cross-task sequencing, continuation, and push
   timing. Codex owns the dispatched unit: workflow, sub-agents, integration,
@@ -54,9 +55,8 @@ say so in the final response; a missing field alone is not a reason to stop.
   use. Inline first; abstract only at three or more real call sites.
 - For changes exceeding 300 production lines or adding a public seam, present
   the plan first; this alone does not require approval.
-- Documentation records decisions and boundaries only; per-run evidence,
-  scores, digests, review outcomes, and model settings go in the commit body.
-  The `doc_volume_baseline.tsv` ratchet enforces this.
+- Record decisions and boundaries in design documents. Keep execution
+  evidence in the checkpoint below. Preserve the documentation ratchet.
 - Declare the gate tier (full, pattern, or light) before implementation. A
   further slice of a reviewed family is pattern tier unless it fails a named
   pattern criterion. A slice updates its family ledger row; module and harness
@@ -99,8 +99,8 @@ parent decides. Keep the parent context small:
   packet. If establishing it needs work outside the unit's scope, the
   protocol's stop conditions apply at that point: report it without writing
   the remaining cases.
-- A specification review that passed on the frozen contract is not repeated
-  before implementation unless the contract changed.
+- Follow [Task Workflow](doc/design/autonomous_crate_development.md#task-workflow)
+  for the review order, parallel read-only work and conditional checks.
 - Wait for sub-agents with `wait_agent` and a timeout of at least 300 seconds,
   and for a long command with one blocking wait on its process; never loop
   `sleep` and log `tail`.
@@ -132,18 +132,12 @@ builds here, because the `mizar-test` library test target dominates them.
 Parent and sub-agents share `target/`, where Cargo serializes builds; do not
 start a build whose result is not needed yet.
 
-Follow the protocol's [Verification Cadence](doc/design/autonomous_crate_development.md#verification-cadence).
-Every changed task runs fmt, Clippy, both `lint_policy` suites, the owner test
-group, and a short end-to-end check for executable changes; pattern slices run
-the narrower "Pattern gates" set. A documentation-only commit, including a
-contract freeze, runs both `lint_policy` suites and the link/fragment checks,
-not fmt or Clippy. Full `cargo test` runs only on a named
-cadence trigger (including any push and the tenth outstanding task); record
-the trigger. A full failure stops feature work until it is repaired.
-
-Reviewers reuse the parent's command, checked tree, exit status, and log
-location, rerunning only what changes or findings invalidate. Keep full logs
-outside `doc/`.
+Use [Verification Cadence](doc/design/autonomous_crate_development.md#verification-cadence)
+to select commands above, affected groups and E2E, apply the
+[solver preflight](doc/design/ci_receipt_model.md#solver-preflight) and
+determine whether existing evidence qualifies. Keep full logs outside `doc/`.
+A full failure stops feature work. Only the orchestrator can admit a
+[sealed publication](doc/design/ci_receipt_model.md#verification-stages).
 
 ## Documentation
 
@@ -152,8 +146,8 @@ outside `doc/`.
   existing paired trees keep their pairing; other `doc/design/` documents are
   English-only with pointer stubs. Details: `.claude/CLAUDE.md` and
   `doc/design/documentation_compaction_rules.md`.
-- Task contracts live at `doc/design/task_contracts/{en,ja}/<id>.md`; the
-  Japanese file is a pointer stub.
+- Author task contracts in English. Generate the tracked Japanese pointer
+  under [Canonical Task Contracts](doc/design/autonomous_crate_development.md#canonical-task-contracts).
 - Each derived fact has one live owner; other documents link to it. Historical
   task sections are frozen logs migrated only through
   `doc/design/task_contracts/legacy_compactions.tsv`.
@@ -161,31 +155,49 @@ outside `doc/`.
 ## Commits And Push
 
 Inspect the worktree; include only task-related changes and never revert
-unrelated user changes. Commit each dispatched unit locally with a
-Conventional Commits subject (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`)
-and a short body. The body is the durable checkpoint: it records verification
-state (last full-success revision, outstanding changed-task count, trigger)
-and ends with `volume: prod +N test +N doc +N` (added lines from
-`git diff --numstat`: non-test `crates/**/src`, tests and `.miz`/`.toml`
-fixtures, `doc/`).
+unrelated user changes. Use local Conventional Commits (`feat:`, `fix:`,
+`refactor:`, `docs:` or `test:`). Follow the protocol's
+[freeze rule](doc/design/autonomous_crate_development.md#dispatch-boundary).
 
-Push only when the dispatch says `push: yes`. Muse requests a push once per
-ten changed tasks, on the task whose full `cargo test` the cadence requires;
-the full run must pass on the pushed tree first.
-In two-lane operation Muse may run that full test and push the sealed
-revision itself; a lane-branch dispatch never carries `push: yes` or a
-cadence full-test trigger. If a requested push is
-blocked, report the reason and leave the task incomplete.
+Use one trailer block on the task commit. Resolve `self` as this commit
+only when a successful full run covered its exact tree before commit.
+Generate fields from the dispatch, review results, gate logs and diff.
+Reference long records by path. Never amend a sealed commit to add evidence.
+
+```text
+Task: <id, tier, reviewed EN blob or chat reference, predecessor/slices if applicable>
+Reviews: <roles, dispositions, removals or triggered exceptions, residual risk reference>
+Checks: <checked tree, command/result/log references, heavy decisions>
+Verification: <last full revision or self, outstanding count, trigger, full result or pending>
+Settings: <actual routing and next recommendation>
+volume: prod +N test +N doc +N
+```
+
+Count additions from `git diff --numstat` for production `crates/**/src`,
+tests including `.miz`/`.toml` fixtures, and `doc/`. Include both commits in
+task budgets when a separate freeze is required. For a lane, reference the
+inherited checkpoint and mark landing pending. Muse derives subsequent state
+from landed tasks and the latest covering full result in its existing log.
+
+Only `push: yes` authorizes publication through Muse's custody procedure.
+Lane dispatches carry neither push nor a batch cadence trigger. Report a
+blocked requested push as incomplete.
 
 ## Final Response
 
-Use this form, one line per field, and nothing else:
+Automated response and next-dispatch generation takes effect only after its
+implementation and verification. Until then compose the same fields manually
+from the checkpoint; retain all evidence and verification-state fields.
+
+Render this view from the checkpoint and publication outcome. For a stop
+without a commit, use the available run evidence and identify missing data.
+Use one line per field and nothing else.
 
 ```text
 result: done | stopped
 commit: <hash> (pushed | local)
 changed: <one sentence>
-reviews: <phases run; what the volume review removed>
+reviews: <phases, folded checks and material findings/removals>
 verification: <passed/unrun commands; trigger>; full success <rev>; outstanding <n>
 settings: parent <model/effort>; sub-agents <model/effort per role>
 derived: <dispatch fields Codex filled in, or none>
