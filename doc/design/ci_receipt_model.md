@@ -1,17 +1,64 @@
-# CI receipt-model adoption design
+# Local verification and signed receipts
 
 ## Status and authority
 
 Owner decisions `MIZAR-CI-ABOLISH` and `MIZAR-CI-FULLRUN-REMOVAL`
-(2026-11-23, including the weekly full-test amendment) replace all hosted CI
-with local verification. Repository Actions are disabled; no standing GitHub
-workflow remains. These decisions supersede earlier hosted routing and reconciliation.
-The signed local-full receipt remains the admission gate for every change.
-This design neither changes language intent nor settles Open Questions or G-class items.
+(2026-11-23, with the weekly amendment) require local verification.
+This document owns custody and publication for every change. GitHub
+Actions are disabled. Receipt acceptance grants no language or proof credit.
 The orchestrator owns custody, sealed integration and activation; workers own task feedback.
 References: [OEIS D9 receipt](https://github.com/aabaa/oeis-semantic-atlas/blob/39d91933161509fbe95312efd017bdcf38f39621/docs/D9_LOCAL_TEST_RECEIPT.md),
 [D9 sanity](https://github.com/aabaa/oeis-semantic-atlas/blob/39d91933161509fbe95312efd017bdcf38f39621/docs/D9_CI_RECEIPT_SANITY.md),
 [FCL D1](https://github.com/aabaa/formal-cad-language/blob/939342784b0efac84c51035c401029e32869be4a/docs/core-local-receipts.md).
+
+## Verification stages
+
+| Stage | Owner and required result | Limit |
+|---|---|---|
+| Task and local landing | Worker, then Muse. Apply [Verification Cadence](autonomous_crate_development.md#verification-cadence) including immediate triggers. | Focused success may leave regression pending. A worker log cannot admit a change. |
+| Sealed publication | Muse verifies a fresh signed full success for the exact final source, tree and comparison base under trusted prior-main controls. | One such run can also cover simultaneous full triggers on that revision under identical conditions. Never transfer it to a different commit, even with the same tree. |
+| Weekly reconciliation | Muse runs exhaustive local testing separately on current main and retains source identity, full logs and failures. | Run even after a recent publication. No receipt substitution in either direction. |
+
+### Solver preflight
+
+Automated preflight takes effect only after its implementation and independent
+verification. Until then check the same solver requirements manually and retain
+the evidence; absent tools or execution evidence keep the gate open.
+
+Before any full run (including weekly), require both pinned executables
+under `.tools/provers/`, `vampire-4.9/vampire` and `cvc5-1.1.2/cvc5`.
+Before focused solver work check each required backend. In the test environment
+verify the approved toolchain and each executable's path, hash and exact
+version with bounded probes. Reject unexpected overrides, including a
+`MIZAR_CVC5_1_1_2` resolving elsewhere. Check genuine invocation on a known
+input and retain probe results with the log. Bind these inputs to the
+reviewed environment and plan. Verify unchanged inputs after execution.
+
+Missing, mismatched or unresponsive tools, missing evidence of required
+backend execution or a self-skip block credit even with a green summary.
+Stop before expensive work if preflight fails. Preserve failures, restore
+the approved environment and rerun the required gate. Never change tests,
+ignored lists or expectations to accommodate a missing solver.
+
+### Reusing a signed full run
+
+This substitution takes effect only after authenticated target identification
+and condition comparison are implemented and independently verified. Until then
+run both standalone lint commands; documentation adoption grants no credit.
+
+Apply [evidence reuse](autonomous_crate_development.md#evidence-reuse)
+to a signed run only after enforcing verification of the complete receipt.
+For standalone lint credit, require the authenticated log and trusted
+inventory to identify **both** `mizar-checker` and `mizar-test`
+`lint_policy` binaries unambiguously, with matching effective build and
+runtime conditions, all expected cases, separate passing summaries and
+no skipped, filtered, ignored or failed cases in either. Aggregate counts,
+binary order or a shared target name alone are insufficient.
+
+If either target or equivalence is uncertain, run both standalone commands.
+Do not delay a due check hoping for a later receipt. A failed, partial,
+expired or invalid run grants no credit. Focused passes cannot cure a
+failed full run or authorize publication. Never add steps to a v1 manifest.
 
 ## Local gate and custody
 
@@ -25,7 +72,7 @@ The generator itself launches one unfiltered `cargo test`, captures complete std
 waits for its actual exit status and records test summaries, including ignored tests.
 No filters, extra arguments, skips, synthetic counts or worker-provided result files qualify.
 Failure, timeout, concurrent mutation or incomplete capture cannot produce a passing receipt.
-Existing focused task checks and full-test cadence remain. A failed or invalidated gate needs a new successful gate.
+A failed or invalidated gate needs a new successful gate.
 
 The plan binds exact commands, Rust/Cargo versions, host/target, relevant environment,
 dependency-lock identity and generator source identity. Expected environment and test-inventory
@@ -80,15 +127,22 @@ verify receipt signatures. Administrative compromise remains outside this assura
 Classify the entire prior-main-to-source delta with ancestry checked, never just its
 latest slice. The exact final integration commit/tree requires its own receipt;
 PR/head receipts cannot authorize a different merge tree. Moved refs invalidate admission.
-No event falls back to hosted tests. Weekly exhaustive local reconciliation is separate
-from per-publication receipts and retains its source identity, complete logs and failure.
+Follow the separate weekly schedule in [Verification stages](#verification-stages).
 
 ## Activation boundary
 
-The receipt activation canaries remain the prerequisite. The local-only transition
-requires reviewed custody admission, live protection readback and a local weekly
-registration. Fixtures cannot establish external controls. Rollback halts publication
-and repairs/reconciles locally; it does not re-enable GitHub CI.
+Keep the receipt activation canaries, independent custody review, live
+protection readback and local weekly registration. Fixtures cannot establish
+external controls. Rollback halts publication for local repair and reconciliation.
+
+Activate each tooling-dependent rule only after its own implementation,
+verification and independent review. Before relying on solver or lint evidence,
+independently review the generator, environment and weekly provisioning against
+these requirements. Other implemented rules need not wait for these tools.
+Reconcile changed pins or test inventories through the existing owner
+renewal process and successful local full testing. Until then leave
+unproved gates open.
+
 Receipts attest a trusted signer's observation, not proof certificates or independent
 execution; host/signer compromise and unobserved inputs remain outside their assurance.
 

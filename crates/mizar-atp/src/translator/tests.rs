@@ -1165,6 +1165,117 @@ fn generated_fact_premises_materialize_and_premise_order_is_canonical() {
 }
 
 #[test]
+fn complete_premise_budget_precedes_launch_and_ignores_order_and_restrictions() {
+    use crate::backend::*;
+    let mut launches = 0;
+    for (count, limit) in [
+        (2, Some(1)),
+        (2, Some(2)),
+        (2, Some(3)),
+        (129, None),
+        (128, None),
+    ] {
+        for reverse in [false, true] {
+            let base = fixture_set(VcStatus::NeedsAtp, "complete-budget");
+            let mut generated_formulas = base.generated_formulas().to_vec();
+            for index in 3..=count {
+                generated_formulas.push(VcGeneratedFormula {
+                    id: VcGeneratedFormulaId::new(index),
+                    kind: VcGeneratedFormulaKind::Conjunction,
+                    shape: VcGeneratedFormulaShape::True,
+                    provenance: vec![vc_provenance("budget-premise")],
+                });
+            }
+            let mut vc = base.vcs()[0].clone();
+            vc.premises
+                .extend((2..=count).map(|index| PremiseRef::GeneratedFact {
+                    formula: VcFormulaRef::Generated(VcGeneratedFormulaId::new(index)),
+                }));
+            if reverse {
+                vc.premises.reverse();
+            }
+            vc.proof_hint = Some(ProofHint {
+                citations: vec![],
+                unfold_requests: vec![],
+                premise_restrictions: vec![PremiseRestriction::Only(vec![])],
+                solver: None,
+                max_axioms: limit,
+                timeout: None,
+                computation: None,
+                provenance: vec![vc_provenance("budget-hint")],
+            });
+            let set = VcSet::try_new(VcSetParts {
+                schema_version: base.schema_version().clone(),
+                snapshot: base.snapshot(),
+                source: base.source(),
+                module: base.module().clone(),
+                generated_formulas,
+                vcs: vec![vc],
+                seed_accounting: base.seed_accounting().to_vec(),
+            })
+            .expect("complete resolved VC");
+            let handoff = handoff(&set);
+            let mut input = basic_problem_input(&set, &handoff);
+            input.formula_projections.extend(
+                (2..=count).map(|index| generated_formula_projection(index, AtpFormulaTree::True)),
+            );
+            let translated = translate_problem(input);
+            if count > limit.unwrap_or(128) as usize {
+                let result = translated.map(|problem| {
+                    launches += 1;
+                    run_backend(BackendRunInput::new(
+                        BackendRunId::new("unexpected-budget-launch").expect("run id"),
+                        EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)
+                            .expect("encode"),
+                        BackendProfile::new(
+                            BackendProfileId::new("budget-control").expect("profile id"),
+                            BackendKind::new("budget-control").expect("kind"),
+                            ConcreteFormat::Tptp,
+                        ),
+                        BackendCommand::new("/bin/sh", vec!["-c".to_owned(), "exit 1".to_owned()])
+                            .expect("command"),
+                        BackendResourceLimits::new(),
+                        BackendIoMode::Stdin,
+                        BackendCancellationToken::new(),
+                    ))
+                });
+                let error = result.expect_err("excess rejected before backend");
+                assert!(matches!(error, AtpTranslationError::Problem {
+                    source: AtpProblemError::AxiomBudgetExceeded { assembled, max_axioms }
+                } if assembled == count && max_axioms == limit.unwrap_or(128)));
+                assert!(error.to_string().starts_with("E0321:"));
+            } else {
+                let problem = translated.expect("complete set within budget");
+                assert_eq!(problem.axioms().len(), count);
+                let identities = problem
+                    .axioms()
+                    .iter()
+                    .map(|axiom| {
+                        problem
+                            .provenance()
+                            .iter()
+                            .find(|row| row.id() == axiom.provenance())
+                            .expect("provenance")
+                            .source()
+                            .clone()
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(identities.len(), count);
+                assert!(identities.contains(&AtpSourceRef::LocalHypothesis(
+                    AtpSourceBinding::new("local-context:1")
+                )));
+                for index in 2..=count {
+                    assert!(identities.contains(&AtpSourceRef::GeneratedVcFact(
+                        AtpSourceBinding::new(format!("generated:{}", index + 1))
+                    )));
+                }
+            }
+        }
+    }
+    assert_eq!(launches, 0);
+}
+
+#[test]
 fn proof_hint_restrictions_do_not_prune_premises() {
     let set = fixture_set_with(
         VcStatus::NeedsAtp,

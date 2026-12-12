@@ -38,7 +38,11 @@ fn source_algorithm_formula_payloads_preserve_actual_content() {
         ),
     ] {
         let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
-        let original = fs::read_to_string(&case.source_path).unwrap();
+        let original = if profile == "ghost" {
+            HISTORICAL_GHOST.to_owned()
+        } else {
+            fs::read_to_string(&case.source_path).unwrap()
+        };
         let mut baseline = None;
         for edit in 0..if profile == "state" { 7 } else { 4 } {
             let text = match edit {
@@ -56,7 +60,11 @@ fn source_algorithm_formula_payloads_preserve_actual_content() {
                 6 => original.replace("return x;", "return c;"),
                 _ => unreachable!(),
             };
-            let frontend = super::super::super::formula_statement::step5c8_test_frontend(&text);
+            let frontend = if profile == "ghost" {
+                pre_cutover_frontend(&text)
+            } else {
+                super::super::super::formula_statement::step5c8_test_frontend(&text)
+            };
             let (source, typed, symbols) = super::super::super::source_registration_inputs(
                 &config.workspace_root,
                 case,
@@ -439,13 +447,15 @@ fn source_algorithm_formula_payloads_preserve_refusals() {
         "pass_proof_verification_claim_block_theorem_001",
     ] {
         let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
-        let text = fs::read_to_string(&case.source_path).unwrap();
-        let (source, typed, symbols) = super::super::super::source_registration_inputs(
-            &config.workspace_root,
-            case,
-            super::super::super::formula_statement::step5c8_test_frontend(&text),
-        )
-        .unwrap();
+        let frontend = if id == "pass_proof_verification_claim_block_theorem_001" {
+            pre_cutover_frontend(HISTORICAL_CLAIM)
+        } else {
+            let text = fs::read_to_string(&case.source_path).unwrap();
+            super::super::super::formula_statement::step5c8_test_frontend(&text)
+        };
+        let (source, typed, symbols) =
+            super::super::super::source_registration_inputs(&config.workspace_root, case, frontend)
+                .unwrap();
         let check = check_source_algorithm_types(&source, &typed, &symbols).unwrap();
         if id == "pass_proof_verification_claim_block_theorem_001" {
             assert!(

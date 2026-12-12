@@ -1,5 +1,7 @@
 # mizar-syntax: Surface AST
 
+> [#32 target](../../spec_32_tg_membership.md) for SurfaceAst. Keep each written term once in segment order, with its span, list delimiters, negation, qualifier, actuals and ordinary or fixed head. A continuation refers to the previous last ordinary term by adjacency. Preserve unresolved new versus reference patterns, Template loci and the independent loop token. Round-trip all distinctions through the wire and caches. Resolve roots, permutations and signs later. Tasks 13 and 24 below describe historical nodes only. No tag migration or test credit here.
+
 ## Parser Task 46: Operator Declaration Node
 
 Parser Task 46 appends `SyntaxKind::OperatorDeclaration = 193`; no prior raw
@@ -379,7 +381,7 @@ The current raw discriminants are part of the rowan boundary for this phase:
 | 77 | `GroupedReferenceItem` | task-17 grouped citation item |
 | 78 | `BulkReference` | task-17 `namespace_path ".*"` bulk citation |
 | 79 | `ComputationJustification` | task-17 `by computation(...)` justification payload |
-| 80 | `ComputationOption` | task-17 `steps` / `timeout` / `nest` / contextual `replay` computation option |
+| 80 | `ComputationOption` | task-17 `steps` / `timeout` / `nest` / contextual `evidence` computation option |
 | 81 | `ConsiderStatement` | task-18 `consider ... such that ... by ...` choice statement |
 | 82 | `ReconsiderStatement` | task-18 `reconsider ... as ... by ...` type-changing statement |
 | 83 | `ReconsiderItem` | task-18 bare or equated reconsider item |
@@ -660,7 +662,7 @@ The current implemented surface node vocabulary is deliberately small:
 | `SurfaceNodeKind::GroupedReferenceItem` | none | `SyntaxKind::GroupedReferenceItem` | parser task-17 grouped citation member; owns one identifier token and optional task-31 `TemplateArguments` |
 | `SurfaceNodeKind::BulkReference` | none | `SyntaxKind::BulkReference` | parser task-17 bulk citation; owns `NamespacePath` plus the compound `.*` token |
 | `SurfaceNodeKind::ComputationJustification` | none | `SyntaxKind::ComputationJustification` | parser task-17 computation proof payload; owns the `computation` token and optional parenthesized ordered ComputationOption/ApplicationTerm list |
-| `SurfaceNodeKind::ComputationOption` | none | `SyntaxKind::ComputationOption` | parser task-17 computation option; owns a numeric option name or contextual `replay`, a colon token, and a numeral or boolean word, or `MissingProofStep` recovery |
+| `SurfaceNodeKind::ComputationOption` | none | `SyntaxKind::ComputationOption` | parser task-17 computation option; owns a numeric option name or contextual `evidence`, a colon token, and a numeral or boolean word, or `MissingProofStep` recovery |
 | `SurfaceNodeKind::SelectorAccess` | none | `SyntaxKind::SelectorAccess` | parser task-10 postfix selector access or selector-call surface; preserves syntax-only dot role |
 | `SurfaceNodeKind::StructureUpdate` | none | `SyntaxKind::StructureUpdate` | parser task-10 functional `term "with" "(" field_update_list ")"` update surface |
 | `SurfaceNodeKind::FieldUpdate` | none | `SyntaxKind::FieldUpdate` | parser task-10 `selector ":=" term_expression` field update inside `StructureUpdate` |
@@ -925,10 +927,7 @@ syntax-only user predicate applications and chains. Each `PredicateSegment`
 may own left term operands, optional `does not` / `do not` negation tokens, one
 `PredicateHead`, and right term operands. `PredicateHead` wraps the predicate
 symbol token, qualified symbol, or template-local identifier, and may own
-optional task-31 `TemplateArguments`. Built-in predicates are represented only by a single
-`BuiltinPredicateApplication` node and must not be mixed into
-`PredicateApplication` chains, preserving Appendix A's `a < b = c` syntax-error
-boundary. `InlinePredicateApplication` owns an identifier head, parentheses,
+optional task-31 `TemplateArguments`. Task 13 kept `BuiltinPredicateApplication` separate and rejected `a < b = c`. The revised chain retains both heads. `InlinePredicateApplication` owns an identifier head, parentheses,
 and source-ordered term arguments. These formula nodes preserve predicate
 spelling and argument shape only; predicate overload resolution, chain
 adjacency validity, theorem validity, proof facts, and truth evaluation remain
@@ -1042,7 +1041,7 @@ tokens, and the closing `}` token when present. `GroupedReferenceItem` owns one
 identifier token in this increment. A `BulkReference` owns a `NamespacePath`
 and the compound `.*` token. `ComputationJustification` owns the `computation`
 token and optional parenthesized `ComputationOption` or explicit `ApplicationTerm` children separated by
-comma tokens. Each `ComputationOption` owns `steps`/`timeout`/`nest` plus a numeral, or contextual `replay` plus `true`/`false`, with the intervening colon token.
+comma tokens. Each `ComputationOption` owns `steps`/`timeout`/`nest` plus a numeral, or contextual `evidence` plus reserved `true`/`false`, with the intervening colon token.
 
 Justification nodes preserve citation spelling only. They do not resolve
 labels, expand grouped or bulk citations, validate theorem visibility, select
@@ -1198,9 +1197,7 @@ The parser validates that the raw span can match
 `[ loci ] def_predicate_symbol [ template_loci ] [ loci ]` under at least one
 syntactic split, but the AST does not record which identifier is the predicate
 symbol. This keeps phrase-pattern ambiguity, such as prefix-like and
-postfix-like two-identifier patterns, resolver-owned. Primitive built-in
-predicate tokens `in`, `=`, and `<>` cannot satisfy `def_predicate_symbol` and
-are represented as malformed predicate patterns with `MissingTerm` recovery.
+postfix-like two-identifier patterns, resolver-owned. Task 24 used `MissingTerm` recovery for `in`, `=` and `<>`. The new predicate pattern admits `in`.
 Bracketed `template_loci` tokens may be preserved inside `PredicatePattern`,
 but task 24 does not add template-specific nodes or classify
 `definition ... end;` blocks as template definitions; G-AUD-006 remains open

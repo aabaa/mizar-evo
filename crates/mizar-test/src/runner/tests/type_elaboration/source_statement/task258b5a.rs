@@ -1151,7 +1151,7 @@ fn task258b5a_source_active_fixture_and_visibility_near_misses_stay_isolated() {
     for (ordinal, (relative_path, expected_hash)) in [
         (
             "tests/miz/pass/parser/pass_parser_theorems_proofs_001.miz",
-            "89ed43564651e30bfc07d864bce3d33af71e7a5b07f47634ee964b017787f593",
+            "7e8f077671c7a3e14ac98cafc21a350e51f755e410610d399b7eeb4147d5079d",
         ),
         (
             "tests/miz/fail/types/fail_type_elaboration_statement_proof_gap_001.miz",

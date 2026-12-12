@@ -1,5 +1,7 @@
 # mizar-checker TODO
 
+> [Current order](../../todo.md#ready-order) — Retain 272B. Route 273–276 to M-REG/M-REDUCE, 277 including 277B-L to M-TPL, 278–279 to M-ROOT/M-IMPL. Keep redefinition distinct from implementation.
+
 - [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) — Consumer: coordinate exact type, operation and computability correspondence; no new implicit runtime primitives.
 
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/en/TRACER-COMPUTABILITY-REQUIREMENTS.md) — Review finite predicate/functor typing, actual computability and correspondence requirements; no implied executable semantics from mathematical definitions.

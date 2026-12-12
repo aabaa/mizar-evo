@@ -123,11 +123,11 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
         let (source, symbols) = source_theorem_module_original_inputs(ast, &module)?.unwrap();
         let before = (source.clone(), symbols.clone(), snapshot.clone());
         for policy in [
-            Policy::default(),
-            Policy::release().with_require_kernel_certificates(true),
+            Policy::development(),
+            Policy::interactive(),
             Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-            Policy::default().with_profile_id("witness-file-policy"),
-            Policy::default().with_checker_schema_version(2),
+            Policy::development().with_profile_id("witness-file-policy"),
+            Policy::development().with_checker_schema_version(2),
         ]
         .into_iter()
         .take(if index == 0 { 5 } else { 1 })
@@ -635,7 +635,7 @@ fn source_theorem_witness_file_matches_genuine_artifact_transport() -> Result<()
                     let algorithm_text = include_str!("../../../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_var_const_assert_001.miz")
                         .replacen("    assert x = a;\n", "", 1);
                     let algorithm_policy =
-                        Policy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+                        Policy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
                     super::with_source_algorithm_state_draft_inputs(
                         &algorithm_text,
                         &algorithm_policy,
@@ -984,7 +984,7 @@ fn source_theorem_witness_file_rejects_invalid_schema_and_associations() -> Resu
     let lockfile_hash = hash_text(include_str!("../../../../../../Cargo.lock"));
     let registry = SnapshotRegistry::new();
     let ids = InMemorySessionIdAllocator::new();
-    let policy = Policy::default();
+    let policy = Policy::development();
     let (snapshot, lease, mut loaded) = registry
         .load_snapshot(
             ids.next_request_id().unwrap(),

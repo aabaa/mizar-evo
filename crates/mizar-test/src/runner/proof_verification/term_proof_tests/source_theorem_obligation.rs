@@ -820,7 +820,7 @@ fn source_theorem_citation_chain_and_fanout_bind_each_original_owner() {
                 assert_eq!(evidence.formula_evidence()[0].producer_formula_ref(), Some(VcFormulaRef::Core(guard)));
                 assert_eq!(handoff.context_identity().entries().len(), 1);
                 assert!(evidence.substitutions().is_empty());
-                let (checked_core, checked_vcs, result, decision, status, slice) = verify(&source, check, env, snapshot, vc.id, &VerifierPolicy::release())?;
+                let (checked_core, checked_vcs, result, decision, status, slice) = verify(&source, check, env, snapshot, vc.id, &VerifierPolicy::development())?;
                 assert_eq!((&checked_core, &checked_vcs), (&core, &vcs));
                 assert_eq!(result.status(), KernelCheckStatus::Accepted);
                 assert!(!result.policy_taint());

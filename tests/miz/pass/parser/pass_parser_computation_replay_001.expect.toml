@@ -9,4 +9,4 @@ expected_phase = "parse"
 diagnostic_codes = []
 tags = ["active_parse_only"]
 spec_refs = ["spec.en.20.computation_replay.parser"]
-notes = "Exact contextual replay boolean words, both option orders with numeric options, unchanged bare and numeric controls, and ordinary replay/true/false identifiers. Syntax admission carries no execution or effective-policy credit."
+notes = "Exact contextual evidence boolean words, timeout and nest options, unchanged bare and numeric controls, and ordinary replay/True/False identifiers. Syntax admission carries no execution or effective-policy credit."

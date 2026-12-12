@@ -11,4 +11,4 @@ diagnostic_codes = []
 spec_refs = [
   "spec.en.20.algorithms_claims.parser",
 ]
-notes = "Active task-32 parse-only coverage for non-contract algorithm definitions, identifier-only algorithm schema loci, comma-separated parameters, optional return type, public/private visibility, var/const and ghost declarations, assignments including ghost assignment, snapshots, returns with optional justification, and top-level claim blocks containing bare theorem and lemma items. Dotted lvalue preservation is covered by parser unit tests until active source-level dot-role disambiguation can carry it through the frontend parse-only corpus."
+notes = "Active parse-only coverage for non-contract algorithm definitions, identifier-only algorithm schema loci, comma-separated parameters, optional return type, public/private visibility, var/const and ghost declarations including ghost copies, assignments including ghost assignment, returns with optional justification, and ordinary top-level theorem and lemma declarations. Dotted lvalue preservation is covered by parser unit tests until active source-level dot-role disambiguation can carry it through the frontend parse-only corpus."

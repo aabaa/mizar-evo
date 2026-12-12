@@ -45,8 +45,8 @@ registration
   let x be set;
 end;
 
-@claim_block(claims)
-claim annotated do
-  @claim_note("init")
-  theorem ClaimAnnotated: thesis;
-end;
+@theorem_note("ordinary theorem")
+theorem AnnotatedTheorem: thesis;
+
+@lemma_note("ordinary lemma")
+lemma AnnotatedLemma: thesis;

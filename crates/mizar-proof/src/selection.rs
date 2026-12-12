@@ -860,6 +860,11 @@ fn selectable_class(
     policy: &VerifierPolicy,
     has_pending_kernel_checkable: bool,
 ) -> Option<ProofWinnerClass> {
+    // Candidates may have been built directly or classified under another policy.
+    // No current portfolio class supplies independent proof, even with a witness hash.
+    if policy.requires_independent_evidence() {
+        return None;
+    }
     match candidate.decision().class {
         CandidatePolicyClass::KernelVerified => {
             trusted_kernel_class(candidate, ProofWinnerClass::KernelVerified)
@@ -930,6 +935,16 @@ fn rejected_candidate_from_policy<'a>(
                 evidence_set,
                 RejectionSourceRank::InvalidSelectionInput,
                 "trusted_kernel_evidence_mismatch",
+            ))
+        }
+        CandidatePolicyClass::KernelVerified | CandidatePolicyClass::DischargedBuiltin
+            if evidence_set.policy().requires_independent_evidence() =>
+        {
+            Some(rejected_candidate(
+                candidate,
+                evidence_set,
+                RejectionSourceRank::PolicyRejection,
+                PolicyReasonCode::IndependentEvidenceRequired.as_str(),
             ))
         }
         CandidatePolicyClass::KernelRejected => Some(rejected_candidate(

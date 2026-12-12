@@ -3697,7 +3697,7 @@ fn with_native_theorem_witness_kernel(
                     policy,
                     profile,
                     format,
-                    mizar_proof::policy::VerifierPolicy::default(),
+                    mizar_proof::policy::VerifierPolicy::development(),
                 )
                 .unwrap();
             let WorkUnit::Module { module } = &old.work_unit else {
@@ -3921,11 +3921,11 @@ fn with_native_theorem_artifact_context(
         },
     };
     let verifier = if threshold == 0 {
-        VerifierPolicy::default()
+        VerifierPolicy::development()
             .with_profile_id("artifact λ\0")
             .with_checker_schema_version(7)
     } else {
-        VerifierPolicy::default()
+        VerifierPolicy::development()
     };
     let profile = LogicProfile::try_new(
         "artifact-source",

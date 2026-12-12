@@ -593,7 +593,7 @@ pub fn translate_source_theorem_sequent(
     })
     .collect();
     let variable = AtpTerm::Variable(AtpSymbolName::new("local:0"));
-    AtpProblem::try_new(AtpProblemParts {
+    let problem = AtpProblem::try_new(AtpProblemParts {
         vc_id,
         target_binding: target_binding(&handoff).map_err(|error| error.to_string())?,
         logic_profile,
@@ -644,7 +644,11 @@ pub fn translate_source_theorem_sequent(
         provenance,
         diagnostics: vec![],
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    problem
+        .check_axiom_budget(vc.proof_hint.as_ref())
+        .map_err(|error| error.to_string())?;
+    Ok(problem)
 }
 
 /// Builds structured ATP input only for the replayed source-registration discharge profile.
@@ -981,7 +985,7 @@ pub fn translate_problem(
     )?;
     provenance.push(conjecture_provenance);
 
-    AtpProblem::try_new(AtpProblemParts {
+    let problem = AtpProblem::try_new(AtpProblemParts {
         vc_id,
         target_binding: declaration_translation.target_binding,
         logic_profile: declaration_translation.logic_profile,
@@ -994,8 +998,9 @@ pub fn translate_problem(
         symbol_map: declaration_translation.symbol_map,
         provenance,
         diagnostics: declaration_translation.diagnostics,
-    })
-    .map_err(Into::into)
+    })?;
+    problem.check_axiom_budget(vc.proof_hint.as_ref())?;
+    Ok(problem)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

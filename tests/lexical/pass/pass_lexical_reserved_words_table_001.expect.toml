@@ -102,7 +102,7 @@ span_start = 85
 span_end = 90
 
 [[tokens]]
-kind = "reserved_word"
+kind = "identifier"
 lexeme = "claim"
 span_start = 91
 span_end = 96
@@ -138,7 +138,7 @@ span_start = 143
 span_end = 154
 
 [[tokens]]
-kind = "reserved_word"
+kind = "identifier"
 lexeme = "conditional"
 span_start = 155
 span_end = 166
@@ -648,7 +648,7 @@ span_start = 788
 span_end = 795
 
 [[tokens]]
-kind = "reserved_word"
+kind = "identifier"
 lexeme = "snapshot"
 span_start = 796
 span_end = 804
@@ -750,7 +750,7 @@ span_start = 901
 span_end = 903
 
 [[tokens]]
-kind = "reserved_word"
+kind = "identifier"
 lexeme = "transitivity"
 span_start = 904
 span_end = 916
@@ -790,3 +790,51 @@ kind = "reserved_word"
 lexeme = "with"
 span_start = 949
 span_end = 953
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "draft"
+span_start = 954
+span_end = 959
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "expr"
+span_start = 960
+span_end = 964
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "fail"
+span_start = 965
+span_end = 969
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "false"
+span_start = 970
+span_end = 975
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "impl"
+span_start = 976
+span_end = 980
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "sorry"
+span_start = 981
+span_end = 986
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "true"
+span_start = 987
+span_end = 991
+
+[[tokens]]
+kind = "reserved_word"
+lexeme = "unsafe"
+span_start = 992
+span_end = 998

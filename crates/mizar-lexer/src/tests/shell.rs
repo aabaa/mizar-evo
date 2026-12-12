@@ -75,6 +75,48 @@ fn reserved_words_are_case_sensitive() {
         lex("Theorem").expect("case-distinct spelling should lex"),
         vec![token(TokenKind::Identifier, "Theorem", 0, 7)]
     );
+    let env = build_lexical_environment(&[], &[]).unwrap();
+    for word in [
+        "draft",
+        "false",
+        "impl",
+        "sorry",
+        "true",
+        "unsafe",
+        "claim",
+        "conditional",
+        "snapshot",
+        "transitivity",
+    ] {
+        let source = format!("{word}, {word}X; :: {word}\n{word}");
+        let preprocessed = preprocess_source_for_lexing(&source);
+        assert_eq!(preprocessed.comments.len(), 1);
+        let raw = scan_raw(&preprocessed.lexical_text).unwrap();
+        let stream = disambiguate(
+            &raw,
+            &env,
+            &ParserLexContext::general(),
+            &build_scope_skeleton(&raw),
+        );
+        assert!(stream.diagnostics.is_empty());
+        let kind = match word {
+            "claim" | "conditional" | "snapshot" | "transitivity" => TokenKind::Identifier,
+            _ => TokenKind::ReservedWord,
+        };
+        let n = word.len();
+        let last = preprocessed.lexical_text.rfind(word).unwrap();
+        assert_eq!(
+            stream.tokens,
+            [
+                token(kind, word, 0, n),
+                token(TokenKind::ReservedSymbol, ",", n, n + 1),
+                token(TokenKind::Identifier, &format!("{word}X"), n + 2, 2 * n + 3),
+                token(TokenKind::ReservedSymbol, ";", 2 * n + 3, 2 * n + 4),
+                token(kind, word, last, last + n),
+            ]
+        );
+        assert!(is_identifier(&word.to_ascii_uppercase()));
+    }
 }
 
 #[test]

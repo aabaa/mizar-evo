@@ -2155,7 +2155,7 @@ fn task260_route_publishes_no_proof_fact_acceptance_or_vc() {
         .find(|stage| stage.stage == crate::staged_model::Stage::TypeElaboration)
         .expect("Task260 type-elaboration coverage stage");
     assert_eq!((type_stage.requirements, type_stage.covered), (308, 296));
-    assert_eq!((plan.warning_count(), plan.error_count()), (23, 0));
+    assert_eq!((plan.warning_count(), plan.error_count()), (22, 0));
 
     let (ast, module, shells, symbols) =
         task253_ast_from_source_text(SOURCE_FUNCTOR_DEFINITION_TEXT, 260_100);

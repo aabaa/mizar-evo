@@ -85,6 +85,12 @@ It still must not project open or external evidence as trusted proof status.
 
 ## Candidate Policy Classes
 
+All current accepted formula checks use solver-trusted BatSat re-search, including builtins.
+Release mode, a publish or release profile, or a kernel certificate requirement
+precludes relying on it. A clean local success then yields `IndependentEvidenceRequired`.
+No current portfolio class can establish independent evidence or justify strict early stop.
+Structural native checks retain their own admission rules. The table describes local classes.
+
 `CandidatePolicyClass` is the policy-facing class used before winner
 selection. Classes are ordered semantically by selection tasks, but policy
 classification itself must be deterministic and independent of arrival order.
@@ -95,7 +101,7 @@ classification itself must be deterministic and independent of arrival order.
 | `DischargedBuiltin` | Accepted proof-obligation kernel result for built-in discharge evidence, including kernel-owned primitive evidence accepted by the kernel. | yes | Projected separately from `KernelVerified`; must not be collapsed into ATP kernel verification. Accepted consistency checks are diagnostic-only and never enter this class. |
 | `KernelRejected` | Rejected kernel result. | no | Carries structured rejection reason for diagnostics. |
 | `KernelCheckable` | Unchecked formula/substitution candidate or built-in discharge evidence that policy may send to the kernel. | no | Schedulable evidence only; not a winner until the kernel accepts it. Built-in discharge evidence without a stable kernel representation is not in this class. |
-| `ExternallyAttested` | Policy-admitted external attestation. | no | May be recordable according to `ExternalEvidenceAdmission`; may be policy-selectable only when allowed and `require_kernel_certificates` is false. |
+| `ExternallyAttested` | Policy-admitted external attestation. | no | See [external admission](#externally-attested-evidence). Selection requires explicit permission and a policy that admits solver trust. |
 | `OpenAllowed` | Open obligation allowed by build mode. | no | Diagnostic/status projection only. |
 | `AssumedByPolicy` | Explicit assumption permitted by the active policy. | no | Non-trusted policy status only; cannot satisfy `require_kernel_certificates` or synthesize trusted dependencies. |
 | `RejectedByPolicy` | Evidence or open status rejected by active policy. | no | Stable policy rejection diagnostic required. |
@@ -196,10 +202,10 @@ Admission matrix:
 
 | Policy state | Record as development evidence | May win selection | Publication status |
 |---|---:|---:|---|
-| `require_kernel_certificates = true` | only if `external_evidence` permits recording | no | rejected-by-policy or open, never accepted |
+| Independent evidence required | only if `external_evidence` permits recording | no | rejected-by-policy or open, never accepted |
 | release mode without external permission | no | no | rejected-by-policy |
-| development mode with record permission | yes | no unless explicitly policy-permitted and kernel certificates are not required | externally attested / development evidence |
-| interactive mode with record permission | yes | no unless explicitly policy-permitted and kernel certificates are not required | externally attested / open diagnostic |
+| development mode with record permission | yes | only with explicit permission and no independent evidence requirement | externally attested / development evidence |
+| interactive mode with record permission | yes | only with explicit permission and no independent evidence requirement | externally attested / open diagnostic |
 
 `ExternalEvidenceAdmission` is the task-owned API surface for this matrix. It
 contains:
@@ -217,15 +223,15 @@ contains:
 - `ExternallyAttestedOpenDiagnostic`;
 - `ExternallyAttestedPolicyPermitted`.
 
-The exhaustive mapping is:
+Use the effective [independent evidence requirement](#candidate-policy-classes) in this mapping, including when a strict profile overrides a disabled certificate flag.
 
-| `external_evidence` | `require_kernel_certificates` | `build_mode` | Record? | May win? | Publication status | `PolicyDecision.class` | Diagnostic |
+| `external_evidence` | Independent evidence required | `build_mode` | Record? | May win? | Publication status | `PolicyDecision.class` | Diagnostic |
 |---|---:|---|---:|---:|---|---|---|
 | `Reject` | any | any | no | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_rejected` |
 | `RecordDevelopment` | true | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `RecordDevelopment` | true | `Release` or `Development` | yes | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_requires_kernel_certificate` |
 | `RecordDevelopment` | false | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
-| `RecordDevelopment` | false | `Release` or `Development` | yes | no | `ExternallyAttestedDevelopment` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
+| `RecordDevelopment` | false | `Development` | yes | no | `ExternallyAttestedDevelopment` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `PermitNonTrustedWinner` | true | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `PermitNonTrustedWinner` | true | `Release` or `Development` | yes | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_requires_kernel_certificate` |
 | `PermitNonTrustedWinner` | false | any | yes | yes | `ExternallyAttestedPolicyPermitted` | `ExternallyAttested` | `policy_open/external_evidence_policy_permitted` |
@@ -539,7 +545,7 @@ Recommended internal direction is to preserve phase-12 discharge, reuse immutabl
 
 ### Configuration, limits and cancellation
 
-Resolve existing solver/timeout settings from defaults, package manifest, then the applicable source `@proof_hint`; the local solver restricts all other backends and its timeout is per backend, never a shared portfolio deadline. Preserve existing `max_axioms` scope and pruning. Capture the effective settings and their origins with the immutable obligation plan; do not introduce module/block inheritance, CLI precedence or new manifest keys here. Release/trust policy and context validity constrain every plan and cannot be relaxed by a search hint.
+Resolve existing solver/timeout settings from defaults, package manifest, then the applicable source `@proof_hint`; the local solver restricts all other backends and its timeout is per backend, never a shared portfolio deadline. Apply the [complete premise budget](../../mizar-atp/en/problem.md#structured-local-ranking). Capture the effective settings and their origins with the immutable obligation plan; do not introduce module/block inheritance, CLI precedence or new manifest keys here. Release/trust policy and context validity constrain every plan and cannot be relaxed by a search hint.
 
 For comparison, distinguish automatic planning, explicit strict selection and explicitly requested fallback. Existing explicit solver selection is strict with respect to other backends. Unsupported, unknown, exhausted or crashed strict routes yield their existing nonaccepted/diagnostic outcomes; they never silently enable another solver. Future internal/SMT/Algorithm modes and ordered fallback lists are candidate configuration dimensions only. Any new surface, default, scope or change to specified auto/solver behavior requires separate specification approval before implementation. Fallback may change search only within the same premise pool and active policy; it cannot reopen terminal evidence-binding/Kernel rejection or weaken requested computation replay.
 
@@ -555,7 +561,7 @@ Validate planned-run/result correspondence and target/context bindings, classify
 
 Arrival order, worker id, elapsed time and resource races never break ties. Kernel-accepted evidence outranks external attestation; external/open/computation classes retain their separate existing policy semantics. Timeout or failure alone neither supplies evidence nor proves another candidate final. Determinism means fixed inputs, limits and terminal candidate set; wall-clock limits can change that set under load, as §23.4 already permits, and must not be advertised as unconditional replay reproducibility.
 
-Explanations should reuse existing owner diagnostic records: effective mode and configuration origin; planned/unsupported routes and reason; original versus pruned premise identities; per-route limits and terminal reason; candidate versus independent check outcome; selection/finality or cancellation reason. Expose missing bridge/extractor/checker, stale binding and resource exhaustion distinctly; a theory-shaped goal does not imply supported theory evidence. Record reproducibility inputs without making timing a selection input. This proposes explanatory content only, no new public diagnostic codes or status changes; successor integration must map it to existing diagnostics or obtain separate approval.
+Explanations should reuse existing owner diagnostic records: effective mode and configuration origin; planned/unsupported routes and reason; complete premise identities; per-route limits and terminal reason; candidate versus independent check outcome; selection/finality or cancellation reason. Expose missing bridge/extractor/checker, stale binding and resource exhaustion distinctly; a theory-shaped goal does not imply supported theory evidence. Record reproducibility inputs without making timing a selection input. This proposes explanatory content only, no new public diagnostic codes or status changes; successor integration must map it to existing diagnostics or obtain separate approval.
 
 ### Ranked candidate successor scopes and open decisions
 

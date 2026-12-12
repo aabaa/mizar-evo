@@ -101,6 +101,12 @@ impl VerifierPolicy {
         self.require_kernel_certificates
     }
 
+    pub(crate) fn requires_independent_evidence(&self) -> bool {
+        self.build_mode == BuildMode::Release
+            || matches!(self.profile_id(), "publish" | "release")
+            || self.require_kernel_certificates
+    }
+
     #[must_use]
     pub const fn external_evidence(&self) -> ExternalEvidenceMode {
         self.external_evidence
@@ -326,6 +332,9 @@ impl ProofPolicyEvaluator {
         &self,
         candidate: &PolicyCandidate,
     ) -> Option<PortfolioEarlyStopClass> {
+        if self.policy.requires_independent_evidence() {
+            return None;
+        }
         match candidate {
             PolicyCandidate::KernelResult(input)
                 if input.status() == KernelCheckStatus::Accepted
@@ -454,6 +463,11 @@ impl ProofPolicyEvaluator {
                 }
                 KernelCheckStatus::Accepted if input.policy_taint => {
                     self.externally_attested_decision()
+                }
+                // All accepted KernelCheckResults currently come from BatSat re-search,
+                // including builtin formula discharges. Origin is caller-supplied.
+                KernelCheckStatus::Accepted if self.policy.requires_independent_evidence() => {
+                    self.rejection(PolicyReasonCode::IndependentEvidenceRequired)
                 }
                 KernelCheckStatus::Accepted => match input.origin {
                     KernelEvidenceOrigin::AtpFormulaSubstitution => {
@@ -592,7 +606,7 @@ impl ProofPolicyEvaluator {
             ),
             ExternalEvidenceMode::RecordDevelopment => self.external_recording_admission(false),
             ExternalEvidenceMode::PermitNonTrustedWinner => {
-                if self.policy.require_kernel_certificates {
+                if self.policy.requires_independent_evidence() {
                     self.external_recording_admission(false)
                 } else {
                     ExternalEvidenceAdmission::new(
@@ -627,7 +641,7 @@ impl ProofPolicyEvaluator {
     }
 
     fn external_recording_admission(&self, may_win_selection: bool) -> ExternalEvidenceAdmission {
-        if self.policy.require_kernel_certificates {
+        if self.policy.requires_independent_evidence() {
             return match self.policy.build_mode {
                 BuildMode::Interactive => ExternalEvidenceAdmission::new(
                     true,
@@ -719,6 +733,9 @@ impl ProofPolicyEvaluator {
     }
 
     fn early_stop_class_is_selectable(&self, class: PortfolioEarlyStopClass) -> bool {
+        if self.policy.requires_independent_evidence() {
+            return false;
+        }
         match class {
             PortfolioEarlyStopClass::KernelVerified
             | PortfolioEarlyStopClass::DischargedBuiltin => true,
@@ -1303,6 +1320,7 @@ impl PolicyDiagnosticCategory {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, std::hash::Hash)]
 #[non_exhaustive]
 pub enum PolicyReasonCode {
+    IndependentEvidenceRequired,
     ExternalEvidenceRejected,
     ExternalEvidenceRequiresKernelCertificate,
     ExternalEvidenceRecorded,
@@ -1323,6 +1341,7 @@ impl PolicyReasonCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::IndependentEvidenceRequired => "independent_evidence_required",
             Self::ExternalEvidenceRejected => "external_evidence_rejected",
             Self::ExternalEvidenceRequiresKernelCertificate => {
                 "external_evidence_requires_kernel_certificate"

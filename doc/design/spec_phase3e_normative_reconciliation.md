@@ -4,6 +4,8 @@ Date: 2026-12-11 JST. Branch: PR #25. Authority: [owner-approved Phase 3E dispos
 
 ## Status
 
+> [Owner amendment #32](spec_32_tg_membership.md) supersedes the conflicting M-04/M-05 foundation provisions and dependent instructions. Historical evidence remains unchanged.
+
 The paired EN/JA normative text and integrated Appendix A have been revised for all 38 C11 dispositions. This is an editorial/semantic specification revision, **not** closure of the findings, parser acceptance, a formal soundness result, implementation conformance, release approval, merge, or implementation restart. Unestablished operations and evidence paths must reject. The concrete TG/library definitions and proof obligations below are not treated as proved.
 
 | Work group / findings | Main normative locations | Revision commits |

@@ -9,23 +9,15 @@ fields and the final-response form live in
 
 ## Before Dispatching
 
-1. Tier. A further slice of a family with a full-tier predecessor is pattern
-   tier by default. Declare full tier only by naming the pattern criterion
-   the slice fails (new owner module, consumer, refusal class, public seam,
-   semantic credit, or protected surface).
-2. Bundle. Compare the next open ledger candidates and bundle three to five
-   identical-shape slices into one dispatch.
-3. Freeze. A slice whose contract is not yet frozen is dispatched once for
-   freeze and implementation. Dispatch a freeze alone only when it needs an
-   orchestrator or user decision, and name that decision.
-4. Test matrix. The contract fixes each case's input shape, expected outcome,
-   and a case cap. For an unfrozen slice, the unit text states the intended
-   matrix so the freeze can record it.
-5. Verification state. A freeze and implementation pair counts as one changed
-   task. Name the full `cargo test` trigger when one applies and set `push`.
-6. Concurrency. Run one dispatch per worktree at a time and do not edit that
-   worktree while a run is active; land process changes between runs or
-   through a separate worktree.
+1. Select one unit under [Gate Tiering](autonomous_crate_development.md#gate-tiering).
+   Identify any failed pattern criterion, eligible family bundle and
+   decision that needs a separate freeze.
+2. Use isolated worktrees, one writer per worktree. Identify dependencies
+   and ready commits for [batch integration](autonomous_crate_development.md#batch-integration)
+   from existing checkpoints. Lane workers never publish.
+3. Carry forward the last covering result and count. Apply
+   [Verification Cadence](autonomous_crate_development.md#verification-cadence)
+   before dispatch. A batch never postpones an immediate trigger.
 
 ## Form
 
@@ -35,13 +27,13 @@ fields and the final-response form live in
 This is a dispatch under the AGENTS.md Dispatch Boundary. Execute exactly this
 one unit, then write the fixed-form final response and end the run.
 
-- Unit: <freeze and implement | implement> <contract id> (<contract path>;
-  JA pair alongside): <one-sentence scope>. <Bundled slices, if any.>
-- Authority paths: <contract>; <family ledger row>; <checkpoint commits>.
+- Unit: <freeze and implement | implement | decision freeze> <id and scope>
+  <bundled slices or decision if applicable>.
+- Authority paths: <canonical EN contract or chat scope, ledger, dependencies>.
 - Gate tier: <pattern | full: failed criterion | light>.
 - Test matrix: <"fixed in the contract" | intended cases and cap>.
-- Verification state: last full success <rev>; outstanding <n> -> <n+1>;
-  full trigger <none | name>.
+- Verification state: <checkpoint reference or last full success and outstanding count>.
+- Full trigger: <none | name>.
 - push: <yes | no>
 - Model and reasoning setting: <model>/<effort> (set by the launcher).
 

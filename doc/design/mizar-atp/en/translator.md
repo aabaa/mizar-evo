@@ -200,7 +200,7 @@ translation outcome, but it must not mutate the premise set.
 
 ## Planned Premise Selection Boundary
 
-Budget selection is assembled under the [VC-owned boundary](../../mizar-vc/en/vc_ir.md#planned-pretranslation-selection-assembly). The translator consumes the supplied immutable input and cannot add, drop or prune source premises.
+Count all [assembled premises](../../mizar-vc/en/vc_ir.md#planned-pretranslation-selection-assembly) under the [problem budget](problem.md#structured-local-ranking), including a theorem guard encoded inside the conjecture. Generic translation checks every materialized axiom after validating the complete projection.
 
 ## Goal And Polarity
 

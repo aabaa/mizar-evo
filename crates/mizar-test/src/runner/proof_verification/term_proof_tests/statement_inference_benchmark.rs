@@ -1300,9 +1300,9 @@ fn checked_evidence_replay_benchmark() {
                 .collect::<String>()
         );
         let policy = if route == "changed_policy" {
-            VerifierPolicy::release().with_kernel_evidence_formats([])
+            VerifierPolicy::development().with_kernel_evidence_formats([])
         } else {
-            VerifierPolicy::release()
+            VerifierPolicy::development()
         };
         row["policy"] = json!(format!("{policy:?}"));
         let evaluator = ProofPolicyEvaluator::new(policy);
@@ -1574,6 +1574,7 @@ fn checked_evidence_replay_benchmark() {
         let run = |text: &str, route: &str, previous| {
             let total = Instant::now();
             let mut row = row(text, "c03_module_reuse", "base", route, iteration);
+            row["policy"] = json!(format!("{:?}", VerifierPolicy::development()));
             let (frontend, source, _) = inputs(text, "owner-test", "owners", 0);
             assert!(frontend.diagnostics.is_empty());
             let (source, symbols) = mizar_resolve::symbols::source_theorem_module_original_inputs(
@@ -1595,7 +1596,7 @@ fn checked_evidence_replay_benchmark() {
                         check,
                         &symbols,
                         snapshot_id(777),
-                        &VerifierPolicy::release(),
+                        &VerifierPolicy::development(),
                         previous,
                     )?;
                     row["phase_ns"]["module_reuse_inclusive"] = json!(phase.elapsed().as_nanos());

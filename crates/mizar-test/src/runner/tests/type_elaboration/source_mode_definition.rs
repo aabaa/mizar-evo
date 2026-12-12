@@ -1342,7 +1342,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
     assert_eq!((type_stage.requirements, type_stage.covered), (308, 296));
     assert_eq!(
         (plan.warning_count(), plan.error_count()),
-        (23, 0),
+        (22, 0),
         "{:#?}",
         plan.diagnostics
     );

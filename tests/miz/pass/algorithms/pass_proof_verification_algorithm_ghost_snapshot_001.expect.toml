@@ -13,4 +13,4 @@ spec_refs = [
   "spec.en.20.algorithms.ghost.snapshot",
   "spec.en.mizar_vc.vc_ir.algorithm_ghost_snapshot",
 ]
-notes = "The flat snapshot captures visible parameter and initialized ghost storage identities at its actual program context. The complete Open return VcSet preserves ghost-erasure and unresolved termination accounting; state claims, proof and algorithm acceptance remain deferred."
+notes = "The scoped ghost variable and constant preserve the two actual initializer bindings. Expect an Open return VC, two ghost-erasure rows and unresolved termination."

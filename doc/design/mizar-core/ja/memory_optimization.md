@@ -4,7 +4,7 @@ Canonical English: [Memory model and optimization](../en/memory_optimization.md)
 
 ## 根拠と保存境界
 
-[§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability) の値渡し、局所変更、認証済み実行、正確な正常returnと失敗・未完了の区別を守る。[snapshot](../../../spec/en/20.algorithm_and_verification.md#2061-snapshots) とghostはruntime効果を持たない。[Core IR](../en/core_ir.md) は不変な記号的コンパイラデータでruntime heapではない。既存の[identityソース](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz) はOpen VC候補であり、[ghost/snapshotソース](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ghost_snapshot_001.miz) も実行oracleではない。
+[§20.9](../../../spec/en/20.algorithm_and_verification.md#209-execution-model-and-computability) の値渡し、局所変更、認証済み実行、正確な正常returnと失敗・未完了の区別を守る。[局所状態の保存](../../../spec/en/20.algorithm_and_verification.md#2061-local-state-capture) とghostはruntime効果を持たない。[Core IR](../en/core_ir.md) は不変な記号的コンパイラデータでruntime heapではない。既存の[identityソース](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz) はOpen VC候補であり、[ghost/snapshotソース](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ghost_snapshot_001.miz) も実行oracleではない。
 
 未着地のEXEC-01入力は整形式runtime表現から数学的値への部分抽象を与える。通常値の等値は外延的で、反映構文は宣言/UID、binder/context、opaque原本、順序付き子の同一性を保つ。共有で展開後の構文サイズを変えない。未着地のEXEC-05入力はTest既存corpus matrixに対応 workload・段階別計測計画を与える。いずれも真正な実行を成立させない。EXEC-02形式選択はArtifactの担当であり、ここで表現やcodecを凍結しない。
 

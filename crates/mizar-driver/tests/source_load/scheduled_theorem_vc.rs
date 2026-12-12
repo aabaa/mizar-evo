@@ -2074,7 +2074,7 @@ fn scheduled_reflexivity_kernel_profile_is_exact_and_edit_clean() {
                     IrWorkUnit::new("\"alpha\":\"main\""),
                 ));
             }
-            let verifier_policy = VerifierPolicy::release();
+            let verifier_policy = VerifierPolicy::development();
             let mut builder = PhaseRegistryBuilder::new();
             builder
                 .register_source_load()
@@ -2456,9 +2456,9 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
         fs::create_dir_all(fixture.root.join("alpha/reflexivity-artifacts")).unwrap();
         let owner = publisher(snapshot, 0, &unit);
         allow_reflexivity_artifact_outputs(&owner, &unit, false);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         let consumer_policy = if wrong_policy {
-            VerifierPolicy::development()
+            VerifierPolicy::release()
         } else {
             policy.clone()
         };
@@ -2667,7 +2667,7 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
                         &arena,
                         &env,
                         session.captured().snapshot(),
-                        &VerifierPolicy::release(),
+                        &VerifierPolicy::development(),
                         "proof-witnesses",
                     )
                     .unwrap_err(),
@@ -2855,7 +2855,7 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
                 &env,
                 snapshot,
                 vc_id,
-                &VerifierPolicy::release(),
+                &VerifierPolicy::development(),
             )
             .unwrap();
         let expected_evidence = mizar_proof::selection::TrustedKernelEvidence::from_policy_input(
@@ -2882,7 +2882,7 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
                     &arena,
                     &env,
                     session.captured().snapshot(),
-                    &VerifierPolicy::release(),
+                    &VerifierPolicy::development(),
                     &witness.witness_path,
                 )
                 .unwrap();
@@ -2951,8 +2951,8 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
         let clean_owner = publisher(snapshot, 0, &unit);
         allow_reflexivity_artifact_outputs(&clean_owner, &unit, false);
         let clean_registry = reflexivity_artifact_registry(
-            VerifierPolicy::release(),
-            VerifierPolicy::release(),
+            VerifierPolicy::development(),
+            VerifierPolicy::development(),
             clean_parent,
             false,
         );
@@ -3173,7 +3173,7 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
         fs::create_dir_all(fixture.root.join("alpha").join(swapped_parent)).unwrap();
         let swapped_owner = publisher(snapshot, 0, &unit);
         allow_reflexivity_artifact_outputs(&swapped_owner, &unit, false);
-        let swapped_policy = VerifierPolicy::release().with_require_kernel_certificates(false);
+        let swapped_policy = VerifierPolicy::interactive();
         let swapped_registry = reflexivity_artifact_registry(
             swapped_policy.clone(),
             swapped_policy,
@@ -3360,7 +3360,9 @@ fn scheduled_reflexivity_kernel_profile_rejects_nonexact_candidates() {
                         VcSchemaVersion::new("vc-v1"),
                     );
                 }
-                builder.register_source_theorem_reflexivity_kernel_check(VerifierPolicy::release());
+                builder.register_source_theorem_reflexivity_kernel_check(
+                    VerifierPolicy::development(),
+                );
                 let registry = builder.build().unwrap();
                 let (_, mut submit) = fixture.submit_request(vec![], vec![]);
                 if case != "missing" {
@@ -3508,8 +3510,8 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
         let owner = publisher(snapshot, 0, &unit);
         allow_reflexivity_artifact_outputs(&owner, &unit, include_discharge);
         let registry = reflexivity_artifact_registry(
-            VerifierPolicy::release(),
-            VerifierPolicy::release(),
+            VerifierPolicy::development(),
+            VerifierPolicy::development(),
             output_parent,
             include_discharge,
         );
@@ -3933,7 +3935,7 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
                     &arena,
                     &env,
                     submission.session.captured().snapshot(),
-                    &VerifierPolicy::release(),
+                    &VerifierPolicy::development(),
                     &witness.witness_path,
                 )
                 .unwrap();
@@ -3958,7 +3960,7 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
                     &env,
                     canonical_snapshot,
                     sealed.1.vcs()[0].id,
-                    &VerifierPolicy::release(),
+                    &VerifierPolicy::development(),
                 )
                 .unwrap();
             let discharge = if include_discharge {
@@ -4473,8 +4475,8 @@ fn scheduled_mapped_citation_publishes_genuine_base_main() {
             vec![EvidenceCandidateId::new("mapped-reflexivity")],
         )];
         let mut driver = CompilerDriver::new(reflexivity_artifact_registry(
-            VerifierPolicy::release(),
-            VerifierPolicy::release(),
+            VerifierPolicy::development(),
+            VerifierPolicy::development(),
             "mapped-artifacts",
             true,
         ))
