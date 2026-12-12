@@ -20,6 +20,17 @@ This redesign will help Mizar evolve into a next-generation formal mathematics e
 
 This is the place to discuss future directions for the Mizar language / system / library specifications. We welcome your constructive opinions. Please feel free to participate in the discussion.
 
+## Project repositories
+
+The adopted architecture separates the processor from its libraries and independent assurance project:
+
+- **mizar-evo** — the language processor, proof verification, planned Rust code generation and tools.
+- [mizar-evo-base](https://github.com/aabaa/mizar-evo-base) — small shared Foundation and executable Stdlib, independent of the large mathematics library. Documentation-only bootstrap; packages and implementation remain planned.
+- [mizar-evo-mml](https://github.com/aabaa/mizar-evo-mml) — advanced native mathematical library and release coverage inventory.
+- [mizar-evo-formal](https://github.com/aabaa/mizar-evo-formal) — independent formalization and translation validation.
+
+Base is shared by downstream projects; it does not depend on MML. See the [library strategy](doc/design/library_strategy.md). The four repositories retain the three formal release gates below.
+
 ## Formal release criteria
 
 Mizar Evolution 1.0 requires a complete and efficient processor, native mathematical library coverage equivalent to at least 100 original MML articles, and completed independent formalization/validation of the release corpus. See the [formal release criteria](doc/design/release_criteria.md). Feature-complete development builds are distinct from the formal release.
