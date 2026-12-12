@@ -2394,7 +2394,7 @@ Tests cover nested expr roles, Binder weakest/right association/whole qua, formu
 
 ## General Constructor Actual Boundary
 
-**Predicate actuals under #32.** Task 31 and the type/term choice below describe existing payload handling. For generic `TemplateArgument` also retain a complete `predicate_head` candidate through its delimiter, including `MizarCore.in` and explicit instances. Preserve overlapping identifier roles until the formal slot is known. Admit a declaration reference only for a logical predicate slot (§§15, 16, 18). No proof-driven reparse and no extension to `TypeArguments`.
+**Predicate actuals under #32.** Task 31 and the type/term choice below describe existing payload handling. For generic `TemplateArgument` also retain a complete `predicate_head` candidate through its delimiter, including `miz_core.in` and explicit instances. Preserve overlapping identifier roles until the formal slot is known. Admit a declaration reference only for a logical predicate slot (§§15, 16, 18). No proof-driven reparse and no extension to `TypeArguments`.
 
 The outer constructor field opener bounds ordinary qua target arguments, including recursive expr of targets. Preserve the existing stop context through unbracketed of/over and required-type policies. Explicit bracket actuals pass false to the existing Binder-aware term parser so nested constructor fields stay inside their actual.
 

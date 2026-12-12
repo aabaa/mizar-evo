@@ -124,7 +124,7 @@ discovery の fixture ではない。
 
 ## 横断的な fixture 要件
 
-- #32 の未実行案．通常の `in` 宣言，再定義の構文，別名の両側，`Schema[MizarCore.in]` を受理し，前置，後置，列，極性，修飾，有効な接尾辞を保持する．宣言と別名パターンの `=` と `<>` は拒否する．
+- #32 の未実行案．通常の `in` 宣言，再定義の構文，別名の両側，`Schema[miz_core.in]` を受理し，前置，後置，列，極性，修飾，有効な接尾辞を保持する．宣言と別名パターンの `=` と `<>` は拒否する．
 - `x divides y = z`，`a <> b = c`，`x in A in B` と §14.2.1 の括弧付き連鎖を受理する．`a = b =` と列だけの `a = (b,c)` は拒否し，次の定理に回復する．PO-FORM-N01 と反復，セレクタ，ブラケット，後置テンプレート，ファンクタの各対照例を保つ．
 - annotation attachment coverage は、module level、`definition_block` 内、
   `registration_block` 内、proof 内、algorithm body 内、`claim_block` の theorem

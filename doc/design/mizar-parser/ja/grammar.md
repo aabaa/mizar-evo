@@ -2236,7 +2236,7 @@ lexer/frontend/syntax の語彙を拡張し、terminating の任意ラベルと 
 
 ## General Constructor Actual Boundary
 
-**#32 の述語実引数．** Task 31 と以下の型・項の選択は従来の処理である．汎用 `TemplateArgument` では区切りまで完結する `predicate_head` の候補も保持し，`MizarCore.in` や明示的実例を含める．仮引数の位置が決まるまで識別子の重なる役割を保つ．この宣言参照は論理述語の位置だけで受理する（第15，16，18章）．証明による再解析や `TypeArguments` の拡張は行わない．
+**#32 の述語実引数．** Task 31 と以下の型・項の選択は従来の処理である．汎用 `TemplateArgument` では区切りまで完結する `predicate_head` の候補も保持し，`miz_core.in` や明示的実例を含める．仮引数の位置が決まるまで識別子の重なる役割を保つ．この宣言参照は論理述語の位置だけで受理する（第15，16，18章）．証明による再解析や `TypeArguments` の拡張は行わない．
 
 外側constructorのfield openerは再帰的expr of targetを含む通常qua targetの引数を区切る。非bracketのof/overとrequired-type policyは既存stop contextを維持する。明示bracket actualは既存Binder-aware term parserへfalseを渡し、入れ子constructorのfieldをactual内に保つ。
 

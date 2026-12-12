@@ -126,7 +126,7 @@ the owning parser task can parse the surrounding construct.
 
 ## Cross-Cutting Fixture Requirements
 
-- Proposed #32 cases, unexecuted. Accept ordinary `in` declarations, coherent-redefinition syntax, aliases in either role and `Schema[MizarCore.in]`. Preserve prefix, postfix, lists, signs, qualification and active suffixes. Reject `=` and `<>` in declaration and alias patterns.
+- Proposed #32 cases, unexecuted. Accept ordinary `in` declarations, coherent-redefinition syntax, aliases in either role and `Schema[miz_core.in]`. Preserve prefix, postfix, lists, signs, qualification and active suffixes. Reject `=` and `<>` in declaration and alias patterns.
 - Accept `x divides y = z`, `a <> b = c`, `x in A in B` and the grouped chains in §14.2.1. Reject `a = b =` and `a = (b,c)` with list-only operands. Recover to the next theorem. Keep PO-FORM-N01 and separate iteration, selector, bracket, postfix Template and functor controls.
 - Annotation attachment coverage must appear at module level, inside
   `definition_block`, inside `registration_block`, inside proofs, inside
