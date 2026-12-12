@@ -1,0 +1,151 @@
+# Frozen Batch 18 audit lookup; source: mizar-phase4-20261211/gaps-all.tsv and the eight individual report/TSV pairs. See spec_phase4_handoff.md.
+# Baseline: dbcb7ff8fce313740668c96f56c88e326e6ff804
+# Source archive SHA-256: 81456abf2740e69ddc49341ed30342a6762c63f1d2b1687976788d0441808590
+# Aggregate narrative SHA-256: e1bd6ceb3c2c304c58ad92120cca591ece1dc561d1683ada9744879dafe6fad7
+# gaps-all.tsv SHA-256: 6cb8b72a8225ffe0c17bf329e8589985d377a76c65d06db8a8cd64d320b7e9b4
+# Original id/classification/confidence; topic is an English navigation gloss, not a new requirement. Original rows remain in the external run archive.
+# No task ordering, test credit, severity, estimate, deduplication or implementation completion is asserted here.
+gap_id	classification	confidence	source_report	topic
+18A-001	KEEP	CONFIRMED	18a-report.md	Lexing and source preprocessing
+18A-002	KEEP	CONFIRMED	18a-report.md	Parser, SurfaceAst and recovery substrate
+18A-003	KEEP	CONFIRMED	18a-report.md	Resolver component identities and indexes
+18A-004	REVISE	CONFIRMED	18a-report.md	Reserved words and mirrored tables
+18A-005	REVISE	CONFIRMED	18a-report.md	Delimiter and user-symbol lexing
+18A-006	ADD	CONFIRMED	18a-report.md	Boolean literals
+18A-007	REMOVE	CONFIRMED	18a-report.md	Retired Snapshot and Claim syntax
+18A-008	REMOVE	CONFIRMED	18a-report.md	Retired set inheritance and from it
+18A-009	ADD	CONFIRMED	18a-report.md	Type alias syntax and declaration shells
+18A-010	ADD	CONFIRMED	18a-report.md	impl syntax and identities
+18A-011	REVISE	CONFIRMED	18a-report.md	Theorem formals, statuses and sorry
+18A-012	REVISE	CONFIRMED	18a-report.md	Property implementation surface and scope
+18A-013	REPLACE	CONFIRMED	18a-report.md	Computation references and options
+18A-014	REVISE	CONFIRMED	18a-report.md	Algorithm headers and contracts
+18A-015	REVISE	CONFIRMED	18a-report.md	Fail message syntax
+18A-016	ADD	PARTIAL	18a-report.md	Reflection contextual roles and raw quantified syntax
+18A-017	REVISE	CONFIRMED	18a-report.md	AST wire vocabulary and codec
+18A-018	ADD	CONFIRMED	18a-report.md	General ModuleResolver source composition
+18A-019	REVISE	CONFIRMED	18a-report.md	Frontend contracts, architecture and corpus drift
+18A-020	KEEP	CONFIRMED	18a-report.md	Conditional definiens otherwise diagnostics
+B18B-FND-001	KEEP	PARTIAL	18b-report.md	Type, registration, trace and candidate substrate
+B18B-TYPE-001	ADD	CONFIRMED	18b-report.md	Transparent type alias semantics
+B18B-TYPE-002	REVISE	CONFIRMED	18b-report.md	Complete normalized type/value/qua actuals
+B18B-TYPE-003	ADD	PARTIAL	18b-report.md	Independent position-specific admission gates
+B18B-STRUCT-001	REMOVE	CONFIRMED	18b-report.md	Set inheritance and from it removal
+B18B-STRUCT-002	ADD	CONFIRMED	18b-report.md	Fixed views, value identity and forgetting/storage
+B18B-STRUCT-003	ADD	CONFIRMED	18b-report.md	Property completion and construction admission
+B18B-STRUCT-004	ADD	CONFIRMED	18b-report.md	Finite well-founded recursive Structures
+B18B-STRUCT-005	DEFER	CONFIRMED	18b-report.md	Unsupported general recursive/coinductive Structures
+B18B-PROP-001	ADD	CONFIRMED	18b-report.md	Guarded property implementation admission
+B18B-PROP-002	ADD	CONFIRMED	18b-report.md	Canonical property identity and import coherence
+B18B-CLUSTER-001	ADD	CONFIRMED	18b-report.md	Accepted activation and source closure
+B18B-CLUSTER-002	REPLACE	CONFIRMED	18b-report.md	Finite signed closure and benign cycles
+B18B-REDUCE-001	ADD	CONFIRMED	18b-report.md	Source reduction matching and normalization
+B18B-TEMPLATE-001	ADD	CONFIRMED	18b-report.md	Deterministic actual reconstruction
+B18B-TEMPLATE-002	ADD	CONFIRMED	18b-report.md	Formal roles and finite specialization
+B18B-OVERLOAD-001	REPLACE	CONFIRMED	18b-report.md	Greatest viable root
+B18B-OVERLOAD-002	REVISE	CONFIRMED	18b-report.md	Independent tie filters and selection commitment
+B18B-OVERLOAD-003	REVISE	CONFIRMED	18b-report.md	General source candidate and viability producer
+B18B-DOC-001	REVISE	CONFIRMED	18b-report.md	Checker architecture, contract and test drift
+C18C-001	KEEP	CONFIRMED	18c-report.md	Core FOL and binder normalization
+C18C-002	ADD	CONFIRMED	18c-report.md	General source-to-Core lowering
+C18C-003	ADD	CONFIRMED	18c-report.md	General VC generation and FOL export
+C18C-004	ADD	CONFIRMED	18c-report.md	Raw syntax and semantic index/context representation
+C18C-005	ADD	CONFIRMED	18c-report.md	Quantified structural match and T1-T8 correspondence
+C18C-006	REVISE	CONFIRMED	18c-report.md	Reflection required/deferred boundary
+C18C-007	KEEP	CONFIRMED	18c-report.md	ATP problem, encoders and candidate portfolio
+C18C-008	REMOVE	CONFIRMED	18c-report.md	Obsolete max_axioms pruning
+C18C-009	ADD	CONFIRMED	18c-report.md	Exact premise assembly and ATP handoff
+C18C-010	ADD	PARTIAL	18c-report.md	Provisioned release ATP route
+C18C-011	REVISE	PARTIAL	18c-report.md	Exact formula, scoped substitution and equality checking
+C18C-012	REPLACE	CONFIRMED	18c-report.md	Independent exact-CNF UNSAT checking
+C18C-013	REVISE	CONFIRMED	18c-report.md	Strict evidence policy and no false upgrade
+C18C-014	REVISE	CONFIRMED	18c-report.md	General proof acceptance and publication
+C18C-015	KEEP	CONFIRMED	18c-report.md	Legacy certificate audit-only boundary
+C18C-016	REVISE	PARTIAL	18c-report.md	Proof, SAT, Reflection and Boolean fixture migration
+C18C-017	REVISE	CONFIRMED	18c-report.md	Proof architecture and obsolete contracts
+C18C-018	DEFER	CONFIRMED	18c-report.md	Approved advanced Reflection/extra backend deferrals
+C18C-019	ADD	UNVERIFIED	18c-report.md	Independent SAT route evaluation
+18D-000	KEEP	CONFIRMED	18d-report.md	Core, CFG and VC table substrate
+18D-001	REVISE	CONFIRMED	18d-report.md	Algorithm signature, clauses and bodyless form
+18D-002	REMOVE	CONFIRMED	18d-report.md	Retired Algorithm and computation forms
+18D-003	REVISE	CONFIRMED	18d-report.md	Return/failure/outcome semantics
+18D-004	REVISE	PARTIAL	18d-report.md	Frozen storage, frames, MayWrite and state
+18D-005	REMOVE	CONFIRMED	18d-report.md	Executable choice/Pick removal
+18D-006	ADD	CONFIRMED	18d-report.md	Finite loop lowering and obligations
+18D-007	REVISE	CONFIRMED	18d-report.md	Invariant, break and decrease semantics
+18D-008	REVISE	PARTIAL	18d-report.md	Structural match, capture and definite nonmatch
+18D-009	REPLACE	CONFIRMED	18d-report.md	Relational E2/E5 versus obsolete general E1
+18D-010	ADD	CONFIRMED	18d-report.md	General termination and SCC obligations
+18D-011	ADD	PARTIAL	18d-report.md	Ghost erasure and correspondence
+18D-012	REVISE	CONFIRMED	18d-report.md	Algorithm architecture and contract migration
+18D-013	REPLACE	CONFIRMED	18d-report.md	Obsolete Algorithm pass corpus and coverage
+18D-014	ADD	UNVERIFIED	18d-report.md	Algorithm/VC performance baseline
+18E-CARGO-01	REPLACE	CONFIRMED	18e-report.md	Cargo-first package and policy migration
+18E-IR-01	REVISE	CONFIRMED	18e-report.md	Algorithm IR relational contract and outcomes
+18E-PICK-01	REMOVE	CONFIRMED	18e-report.md	Retired runtime Pick path
+18E-REL-01	REMOVE	CONFIRMED	18e-report.md	Retired general single-valuedness requirement
+18E-RUST-01	ADD	CONFIRMED	18e-report.md	Rust emitter, compilation and export
+18E-MAP-01	ADD	CONFIRMED	18e-report.md	Representation Mapping registry/admission
+18E-NATIVE-01	ADD	CONFIRMED	18e-report.md	Native Binding and conformance
+18E-STDLIB-01	ADD	CONFIRMED	18e-report.md	Initial executable standard library
+18E-COMP-SYNTAX-01	REPLACE	CONFIRMED	18e-report.md	Computation syntax and options
+18E-CERT-01	REVISE	CONFIRMED	18e-report.md	Attached checker clause modes and return boundary
+18E-E5-01	ADD	PARTIAL	18e-report.md	Exact E5 return evidence and T1-T8
+18E-POLICY-01	REVISE	CONFIRMED	18e-report.md	Effective profiles and evidence minima
+18E-SAT-01	REVISE	CONFIRMED	18e-report.md	BatSat trust classification
+18E-SAT-02	ADD	PARTIAL	18e-report.md	Independent witness route and isolation
+18E-ARTIFACT-01	REVISE	PARTIAL	18e-report.md	Per-claim evidence and native closure
+18E-ATP-01	KEEP	CONFIRMED	18e-report.md	Untrusted ATP candidate generation
+18E-LEGACY-CERT-01	KEEP	CONFIRMED	18e-report.md	Legacy certificates audit-only
+18E-NUM-DEFER-01	DEFER	CONFIRMED	18e-report.md	Optional executable numeric targets
+18F-001	REPLACE	CONFIRMED	18f-report.md	Cargo manifests and workspace planning
+18F-002	REPLACE	CONFIRMED	18f-report.md	Cargo package/version/source identity
+18F-003	REMOVE	CONFIRMED	18f-report.md	Retired verification policy switches
+18F-004	KEEP	CONFIRMED	18f-report.md	Source layout and summary reader
+18F-005	KEEP	CONFIRMED	18f-report.md	Canonical artifact store and atomic publication
+18F-006	ADD	CONFIRMED	18f-report.md	Claim/evidence closure
+18F-007	KEEP	CONFIRMED	18f-report.md	Fail-closed cache and proof reuse substrate
+18F-008	REVISE	PARTIAL	18f-report.md	Policy/native/cache identity
+18F-009	KEEP	PARTIAL	18f-report.md	Scheduler, resources and cancellation
+18F-010	ADD	CONFIRMED	18f-report.md	General real build and artifact emission
+18F-011	REVISE	CONFIRMED	18f-report.md	Public CLI and Cargo entry point
+18F-012	ADD	CONFIRMED	18f-report.md	Refinement, minimization and dependency tools
+18F-013	DEFER	CONFIRMED	18f-report.md	Deferred semver-check --rdeps
+18F-014	REVISE	CONFIRMED	18f-report.md	Diagnostic registry completeness
+18F-015	ADD	PARTIAL	18f-report.md	Diagnostic and annotation producers
+18F-016	KEEP	CONFIRMED	18f-report.md	LSP lifecycle and snapshot transport
+18F-017	REVISE	PARTIAL	18f-report.md	LSP semantic and evidence projections
+18F-018	KEEP	PARTIAL	18f-report.md	Documentation reader and rendering substrate
+18F-019	ADD	CONFIRMED	18f-report.md	Documentation publication and CLI
+18F-020	KEEP	CONFIRMED	18f-report.md	Corpus harness and traceability
+18F-021	ADD	CONFIRMED	18f-report.md	Integrated conformance and real build corpus
+18F-022	REVISE	CONFIRMED	18f-report.md	Build/driver architecture and contract drift
+G18G-001	KEEP	CONFIRMED	18g-report.md	Performance harness and prior optimizations
+G18G-002	REMOVE	CONFIRMED	18g-report.md	Obsolete PERF scheduling claims and document drift
+G18G-003	REVISE	CONFIRMED	18g-report.md	Current baseline measurement
+G18G-004	REVISE	PARTIAL	18g-report.md	Real semantic/VC/Kernel parallel verification
+G18G-005	REVISE	PARTIAL	18g-report.md	Incremental verification beyond bounded routes
+G18G-006	ADD	CONFIRMED	18g-report.md	Durable cluster-db
+G18G-007	REVISE	CONFIRMED	18g-report.md	Effective profile and proof cache provenance
+G18G-008	ADD	CONFIRMED	18g-report.md	Independent SAT evidence route
+G18G-009	ADD	CONFIRMED	18g-report.md	Proof-time execution resource controls
+G18G-010	REVISE	PARTIAL	18g-report.md	Memory, library and scaling measurements
+G18G-011	REVISE	PARTIAL	18g-report.md	Real inference and verification performance
+G18G-012	DEFER	CONFIRMED	18g-report.md	Deferred mature-ecosystem/AI evaluation
+G18G-013	KEEP	CONFIRMED	18g-report.md	Canonical binary artifact publication
+H-01	REVISE	CONFIRMED	18h-report.md	Rust-first extraction architecture
+H-02	ADD	CONFIRMED	18h-report.md	Rust code generation
+H-03	REVISE	CONFIRMED	18h-report.md	CFG and executable relational semantics
+H-04	ADD	CONFIRMED	18h-report.md	Native runtime artifact
+H-05	REPLACE	CONFIRMED	18h-report.md	Cargo-first planner
+H-06	ADD	CONFIRMED	18h-report.md	Mappings, bindings and initial standard library
+H-07	ADD	CONFIRMED	18h-report.md	Compiled runner and isolation
+H-08	REMOVE	CONFIRMED	18h-report.md	Retired steps/replay
+H-09	ADD	CONFIRMED	18h-report.md	Computation evidence/run options
+H-10	ADD	CONFIRMED	18h-report.md	Exact native E5 route
+H-11	REPLACE	CONFIRMED	18h-report.md	Superseded MVM/EXEC task contracts
+H-12	KEEP	PARTIAL	18h-report.md	Historical performance assets
+H-13	REPLACE	CONFIRMED	18h-report.md	Rust execution benchmark design
+H-14	ADD	CONFIRMED	18h-report.md	Native execution performance measurements
+H-15	DEFER	CONFIRMED	18h-report.md	Owner-approved optional scope
+H-16	ADD	PARTIAL	18h-report.md	Codegen and Cargo native cache
