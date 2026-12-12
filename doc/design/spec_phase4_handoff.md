@@ -1,7 +1,7 @@
 # Phase 4 — Batch 18 handoff and Batch 19 preparation
 
 > 2026-12-12 JST. English canonical planning record. Baseline: `dbcb7ff8fce313740668c96f56c88e326e6ff804` (merged PR #25).
-> Batch 18A–H received and conditionally accepted as design input; Batch 19 work plan for review. Neither an implementation dispatch nor release/coverage credit. The implementation hold remains until Phase 5 owner authorization.
+> Historical Batch 18 handoff and original Batch 19 plan. Q1–Q6 now owner-approved in [Batch 19A decisions](spec_phase4_19a_decisions.md); that record supersedes conflicting proposals/order here. Neither implementation dispatch nor release/coverage credit. Implementation hold remains until Phase 5 owner authorization.
 
 ## 1. Authority and audit inputs
 
@@ -86,4 +86,4 @@ Keep the [verification cadence](autonomous_crate_development.md#verification-cad
 
 Batch 18 is usable input, not independent conformance verification. Outstanding follow-up includes baseline toolchain/tests, exact corpus migration inventory, complete affected consumers and wire versions, foundation/Reflection correspondence, solver/native feasibility, current performance baselines and MML/Formal dependencies. Scope further investigations to decisions or acceptance criteria that need them.
 
-Next: start 19A-1 on this review branch after owner agreement; 19A-2/3/4 follow with shared-boundary checks, then 19B. A Phase 4 exit requires every original gap accounted for, architecture and trust boundaries reconciled, active contracts/todo/ledger/DAG consistent and reviewed, test transition and release obligations recorded, estimates and first safe Phase 5 dispatches ready. Independent review and explicit owner authorization are required before implementation resumes. No implementation, coverage, acceptance, release or historical status is changed by this handoff.
+Next: use the approved 19A record and revised architecture for 19B; coordinate narrow 19C process review and exact baseline repair plan. No ordinary implementation dispatch before authorization and successful regression. A Phase 4 exit requires every original gap accounted for, architecture and trust boundaries reconciled, active contracts/todo/ledger/DAG consistent and reviewed, test transition and release obligations recorded, estimates and first safe Phase 5 dispatches ready. Independent review and explicit owner authorization are required before implementation resumes. No implementation, coverage, acceptance, release or historical status is changed by this handoff.

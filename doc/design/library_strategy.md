@@ -13,8 +13,9 @@ surface for domain-specific verification.
 
 ## Library organization
 
-The following logical layers are proposed; package names and splits are
-not fixed.
+Batch 19A Q6-3 approves four repositories: `aabaa/mizar-evo` (processor), `aabaa/mizar-evo-base` (new, Foundation and executable Stdlib), `aabaa/mizar-evo-mml` (advanced mathematics), and `aabaa/mizar-evo-formal` (independent assurance). Base remains small, independently obtainable and versioned; Foundation and Stdlib are separate Cargo packages, Stdlib depends on Foundation, never the reverse. MML and Formal consume necessary Base packages with pinned identities. No Base dependency on MML or second mathematical domain for executable types. Base contains shared elementary definitions/results and initial executable scope (§§3.0/23.0), not advanced algebra/analysis/topology. Finer package names and splits remain library design work.
+
+The following logical layers guide placement; finer splits are not fixed.
 
 | Layer | Contents | Initial priority |
 |---|---|---|
@@ -53,9 +54,7 @@ implementation is not assumed complete.
 
 ## Initial library work
 
-Start with a small vertical slice: integer arithmetic and ordering,
-finite sequences, elementary functions/relations, and a few algebraic
-interfaces. Provide mathematical examples readable independently of the
+Start with the approved shared subset-transitivity and Boolean executable slices; then integer arithmetic and ordering, finite sequences, elementary functions/relations and a few necessary interfaces. Provide mathematical examples readable independently of the
 verifier internals and small algorithm examples for Oirase. Prioritize
 definitions and lemmas repeatedly needed in these examples. Expand to
 additional mathematics through actual use rather than speculative coverage.
@@ -84,6 +83,10 @@ The [formal release criteria](release_criteria.md) define the minimum
 verification requirements. Grow from the pilot in dependency order as actual
 capabilities permit. Avoid duplicate versions of the same mathematical
 definition without an explicit correspondence.
+
+## Repository setup and release coordination
+
+Base setup initially records documentation and ownership only; no Phase 4 implementation, admitted axioms, fabricated claims or completion credit. Preserve native-writing and source-provenance/license separation consistent with MML policy. Keep the first-100 inventory in MML and map Base contributions once; verify prerequisite closure with compatible pinned processor/Base/MML/Formal revisions. See [Batch 19A decisions](spec_phase4_19a_decisions.md#q6--delivery-and-quality) and [release criteria](release_criteria.md).
 
 ## Open questions
 
