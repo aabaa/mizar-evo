@@ -14,11 +14,11 @@
 
 ## Documentation Volume
 
-- Design documents record decisions and boundaries only. Never write scores, gate tallies, digests, review outcomes, model names, or reasoning settings under `doc/`; `cargo test` enforces this via `tests/coverage/doc_volume_baseline.tsv`, whose rows may only be lowered or removed.
-- Task contracts are at most 60 lines and 660 words per language and are linked only from `doc/design/todo.md`, crate plans, crate todos, or `doc/design/spec_coverage_audit.md`.
+- Record decisions and boundaries in design documents. Use the [task checkpoint](../AGENTS.md#commits-and-push) for run evidence. Preserve the [documentation ratchet](../doc/design/autonomous_crate_development.md#documentation-volume-ledger).
+- Author the [English task contract](../doc/design/autonomous_crate_development.md#canonical-task-contracts). Generate the tracked Japanese pointer once generation and its lint comparison are implemented and verified; until then maintain the existing paired files.
 
 ## Commit Message Suggestions
 
-- After editing source code or documentation, include a suggested commit message in the final response.
+- For dispatched tasks use the [AGENTS response](../AGENTS.md#final-response). Otherwise suggest a commit message after editing source or documentation.
 - Prefer a concise Conventional Commits-style subject such as `docs: ...`, `fix: ...`, or `feat: ...`.
 - When the change is broad enough to need context, include an optional short body explaining the main changes.

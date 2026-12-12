@@ -1,0 +1,144 @@
+gap_id	audit	confidence	disposition	cause	responsibility	successor	verify_at	predecessor_19b1	line_19b1	migration
+18A-001	KEEP	CONFIRMED	reuse	asset	lex-source	S-FRONT	-	lexer/frontend existing tasks	85	Retain preprocessing, comments and original spans across delimiter edits.
+18A-002	KEEP	CONFIRMED	reuse	asset	surface-ast	S-FRONT	-	parser Tasks 5–48; AST-PARSE	86	Preserve recovery, trivia, Pratt precedence, SurfaceAst and staged reader checks.
+18A-003	KEEP	CONFIRMED	reuse	asset	resolver-index	S-LOCAL	S-IMPORT	R-002..R-032B; RESOLVE-SOURCE-*	87	Feed existing indexes into the single resolver for local then imported declarations.
+18A-004	REVISE	CONFIRMED	merge	changed	word-set	R-WORD	-	LEXER-READABLE-CONSTRUCTOR-DECLARATIONS; AST-PARSE	88	Reconcile all additions and removals in four inventories before rerun.
+18A-005	REVISE	CONFIRMED	new	changed	symbol-delimiter	S-FRONT	-	none	89	Reject embedded double colon and keep scanner priority and quoted text.
+18A-006	ADD	CONFIRMED	merge	new	boolean-term	A-BOOL	A1a	ALGORITHM-BOOLEAN-OPERANDS; AST-PARSE	90	Resolve both literals as terms and run both values, never treating them as formulas.
+18A-007	REMOVE	CONFIRMED	retire	changed	snapshot-claim	S-FRONT	-	AST-PARSE legacy retirement	91	Withdraw positive Snapshot and Claim grammar and codec authority.
+18A-008	REMOVE	CONFIRMED	merge	changed	old-inheritance	M-VIEW	-	parser Task29; STEP5C2; Tasks254/263	92	Eliminate extends set and inheritance from it with the matching Checker rule.
+18A-009	ADD	CONFIRMED	new	new	transparent-alias	M-ALIAS	-	none（Tasks249/277はdependencyのみ）	93	Add alias declaration, expansion, interface and importing use as one responsibility.
+18A-010	ADD	CONFIRMED	revise	new	impl-identity	M-IMPL	-	ALGDEF-RESOLVE33-ALGORITHM-REFERENCES	94	Resolve impl separately from logical synonyms and validate bijective operands.
+18A-011	REVISE	CONFIRMED	merge	changed	theorem-surface	M-PROOF	-	parser Task22; STEP5C10; RESOLVE-SOURCE-THEOREM-*	95	Carry status, enclosing formal dependencies and sorry into proof policy.
+18A-012	REVISE	CONFIRMED	merge	changed	property-identity	M-PROP	-	parser Task48; STEP5C4; Task264 family	96	Bind the Property declaration and scope to its guarded implementation.
+18A-013	REPLACE	CONFIRMED	retire	changed	public-options	A1b	A-CHECK	COMPUTATION-REPLAY-SYNTAX; AST-PARSE; ALGORITHM-FORMULA-RHS	97	Retire public steps and replay and keep internal evidence replay distinct.
+18A-014	REVISE	CONFIRMED	merge	changed	algorithm-header	A-BOOL	A-NATIVE	parser Tasks32–34; ALGDEF-*; RELALG-01	98	Require results, correct clause order and bodyless admission before native use.
+18A-015	REVISE	CONFIRMED	revise	changed	fail-message	A-STATE	-	ALGDEF-PARSER-FAIL	99	Apply Appendix A to one parenthesized string and remove bare-fail authority.
+18A-016	ADD	PARTIAL	merge	new	quantified-raw	M-RAW	A-RAW,M-MEAN	AST-PARSE/TYPE/LOWER/CONTRACT/COMPUTE/CORPUS	100	Require raw quantified construction and basic guarded meaning in separate observations.
+18A-017	REVISE	CONFIRMED	merge	changed	ast-wire	S-FRONT	-	syntax Tasks8–48; AST-PARSE	101	Version affected AST vocabulary and reject or miss incompatible cached parses.
+18A-018	ADD	CONFIRMED	revise	backlog	resolver-service	S-IMPORT	-	Resolver Step6; R-030; ALGDEF-RESOLVE-CALL-EDGES	102	Compose scoped resolution and imported summaries without caller-assembled facts.
+18A-019	REVISE	CONFIRMED	merge	process	roadmap	PLAN	-	COMPUTATION-REPLAY-SYNTAX; DEF-OTHERWISE; ALGDEF-*; AST-PARSE	103	Remove obsolete frontend dispatch references and retain historical intent.
+18A-020	KEEP	CONFIRMED	retire	process	otherwise	PLAN	-	DEF-OTHERWISE-REQUIRED	104	Preserve existing missing-otherwise diagnostics and v31 cache tests, review stale open status only.
+B18B-FND-001	KEEP	PARTIAL	reuse	asset	type-index	M-ACT	-	Tasks249–264,271,273,278,279	110	Keep type/fact tables and existing registrations, traces and candidate indexes.
+B18B-TYPE-001	ADD	CONFIRMED	merge	new	transparent-alias	M-ALIAS	-	Task249/277 dependencies	111	Check capture avoidance and equality after expansion with the parser owner.
+B18B-TYPE-002	REVISE	CONFIRMED	revise	changed	normalized-actuals	M-ACT	-	Tasks249–251,262–264,277	112	Retain role, dependent order, value and qua correspondence in stable keys.
+B18B-TYPE-003	ADD	PARTIAL	merge	backlog	admission-tests	M-DEF	M-PROP	Tasks251,262–264,273–277	113	Separate position-specific gates through constructor and user-site proof consumers.
+B18B-STRUCT-001	REMOVE	CONFIRMED	merge	changed	old-inheritance	M-VIEW	-	STEP5C2; Tasks254/263	114	Remove legacy inheritance admission at the same source cutover.
+B18B-STRUCT-002	ADD	CONFIRMED	merge	changed	fixed-view	M-VIEW	A-VIEW	Tasks254/263/271; STEP5C2	115	Preserve view distinctions through nested storage and mapped use.
+B18B-STRUCT-003	ADD	CONFIRMED	merge	backlog	property-completion	M-PROP	-	Tasks263/264; STEP5C2/5C4	116	Gate constructor usability on admitted completions and checked correspondence.
+B18B-STRUCT-004	ADD	CONFIRMED	revise	new	finite-recursion	M-TREE	-	STRUCT-RECURSIVE-FORMATION	117	Introduce justified well-founded finite tree use with descent evidence.
+B18B-STRUCT-005	DEFER	CONFIRMED	reuse	deferred	general-recursion	-	M-TREE	STRUCT-RECURSIVE-FORMATION fail-closed boundary	118	Reject unsupported general mutual, non-well-founded and coinductive Structures.
+B18B-PROP-001	ADD	CONFIRMED	merge	changed	property-identity	M-PROP	-	Task264; STEP5C4	119	Check guarded implementations before activation and export.
+B18B-PROP-002	ADD	CONFIRMED	merge	changed	property-identity	M-PROP	-	Task264 continuation; resolver/property owners	120	Require coherent same-identity imports without equating unrelated siblings.
+B18B-CLUSTER-001	ADD	CONFIRMED	revise	backlog	activation	M-REG	S-INDEX	Tasks273–275; STEP5C11	121	Require accepted source evidence before index contribution.
+B18B-CLUSTER-002	REPLACE	CONFIRMED	revise	changed	signed-closure	M-REG	-	Task275	122	Replace fatal benign cycles and explosive contradiction with finite signed closure.
+B18B-REDUCE-001	ADD	CONFIRMED	revise	backlog	reduction	M-REDUCE	-	Task276	123	Produce matching, winner and decreasing normalization from source before trace replay.
+B18B-TEMPLATE-001	ADD	CONFIRMED	revise	backlog	template-reconstruction	M-TPL	-	Task277/277B; STEP5C12	124	Reconstruct and verify actuals without preassembled caller payloads.
+B18B-TEMPLATE-002	ADD	CONFIRMED	merge	changed	template-roles	M-TPL	A-EXPORT	Task277/277B; Gate S1	125	Verify permitted formal roles and finite specialization at the concrete consumer.
+B18B-OVERLOAD-001	REPLACE	CONFIRMED	revise	changed	greatest-root	M-ROOT	-	Task278 continuation; CHECKER278	126	Compare candidates directly against all viable roots.
+B18B-OVERLOAD-002	REVISE	CONFIRMED	merge	changed	greatest-root	M-ROOT	-	Tasks278/279	127	Intersect independent filters and forbid admission retries.
+B18B-OVERLOAD-003	REVISE	CONFIRMED	merge	backlog	greatest-root	M-ROOT	-	Tasks274–279	128	Derive candidates, viability and direct comparisons from the same source.
+B18B-DOC-001	REVISE	CONFIRMED	merge	process	roadmap	PLAN	-	Step5C2/4/11/12/13; Tasks274–279	129	Replace horizontal Checker dispatch and preserve owner history.
+C18C-001	KEEP	CONFIRMED	reuse	asset	fol-substrate	M-SEQ	-	Core10; Core33–37 substrate	135	Reuse ordinary binders, FOL normalization and source provenance.
+C18C-002	ADD	CONFIRMED	merge	backlog	proof-lowering	M-SEQ	M-PROOF	Core33–37	136	Produce genuine theorem Core from source and extend to structured contexts.
+C18C-003	ADD	CONFIRMED	merge	backlog	vc-export	M-SEQ	M1c,M-PROOF	VC32–60; FOL-OBLIGATION-EXPORT	137	Carry complete VC seeds through production FOL export and broader proof forms.
+C18C-004	ADD	CONFIRMED	merge	new	reflection-model	M-RAW	M-MEAN	AST-TYPE/LOWER; Core Reflection tasks	138	Keep raw identity distinct from semantic indices and guards.
+C18C-005	ADD	CONFIRMED	merge	new	quantified-match	A-RAW	A-EVID	Core45/50; VC46; AST-CONTRACT/COMPUTE	139	Check ordered quantified captures, definite nonmatch and certified transfer.
+C18C-006	REVISE	CONFIRMED	revise	changed	reflection-boundary	M-MEAN	A-EVID	AST-* family	140	Require raw and basic meaning with admitted foundations, never defer the pair.
+C18C-007	KEEP	CONFIRMED	reuse	asset	atp-candidate	M-SEQ	M1a	ATP2–21/30/38; STEP7-BACKEND	141	Keep the untrusted problem encoder and portfolio for the provisioned route.
+C18C-008	REMOVE	CONFIRMED	retire	safety	premise-limit	R-TRUST	M-SEQ	ATPK-PREMISE-RANKING S2; Architecture09	142	Withdraw pruning, enforce complete assembly before E0321 and count zero invocations.
+C18C-009	ADD	CONFIRMED	merge	backlog	exact-premises	M-SEQ	M1a	FOL-OBLIGATION-EXPORT; ATP31/33–47; PREATP-FORMULA-EVIDENCE	143	Assemble authorized contexts and bind exact premises at acceptance.
+C18C-010	ADD	PARTIAL	revise	backlog	real-atp	M1a	M1b	STEP7-BACKEND; ATP30/38; ATPK-BACKEND-EXTRACTION	144	Exercise provisioned Vampire on genuine source before strict publication.
+C18C-011	REVISE	PARTIAL	revise	backlog	formula-auth	M1a	M-PROOF	Kernel25–26; VC60; PREATP-FORMULA-EVIDENCE	145	Check scoped substitutions, equality actuals, target polarity and freshness.
+C18C-012	REPLACE	CONFIRMED	new	new	exact-cnf	SAT-CHECK	M1b	KERNEL-LOGICAL-INDEPENDENCE design precursor; production successorなし	146	Implement the independent checker on exact Kernel CNF after selection.
+C18C-013	REVISE	CONFIRMED	revise	safety	strict-method	R-TRUST	S-CLAIM	Proof7/9/23; PROOF-DRAFT-DEPENDENCIES	147	Replace status shortcuts with explicit authority and closure checks.
+C18C-014	REVISE	CONFIRMED	merge	backlog	theorem-acceptance	M1a	M1b	Proof23; PROOF-DISCHARGE-ACCEPTANCE; Artifact17/25	148	Accept and publish through the actual proof and citation consumer.
+C18C-015	KEEP	CONFIRMED	reuse	asset	legacy-certificate	R-TRUST	-	Kernel29; Proof21	149	Preserve audit-only legacy data and fail closed without fallback.
+C18C-016	REVISE	PARTIAL	merge	quality	corpus	S-TRACE	-	AST-CORPUS; Kernel SAT corpus; ATP tests	150	Reconcile solver-only, five lowercase Boolean, Reflection and stale pruning cases.
+C18C-017	REVISE	CONFIRMED	merge	process	roadmap	PLAN	-	Kernel/ATPK successor contracts	151	Remove obsolete trust and proof prerequisites without altering receipts.
+C18C-018	DEFER	CONFIRMED	reuse	deferred	advanced-reflection	-	M-MEAN	AST advanced follow-ups; extra backend tasks	152	Defer only approved advanced reconstruction and extra backends. No release dependency.
+C18C-019	ADD	UNVERIFIED	revise	quality	sat-selection	SAT-EVAL	-	PERF-D07 frozen evaluation slice	153	Expand PERF-D07 to real independent comparisons before a production choice.
+18D-000	KEEP	CONFIRMED	reuse	asset	cfg-substrate	A-BOOL	-	Core14–20/58–59; VC2–30/73–78	159	Reuse deterministic tables, maps and fingerprints.
+18D-001	REVISE	CONFIRMED	merge	changed	algorithm-header	A-BOOL	A-NATIVE	Syntax16; Parser32–34; RELALG-01/05; TRUST-01/02	160	Serve repeats, unsafe and external forms through the admitted declaration.
+18D-002	REMOVE	CONFIRMED	retire	changed	retired-algorithm	A-STATE	A-CHECK	Parser32–34; Core47/51; VC54; STEP5C14; TRUST-06	161	Remove void and bare positives and stale control paths, consume revised options.
+18D-003	REVISE	CONFIRMED	revise	changed	return-outcome	A-STATE	A-CALL	Core43/46/48/52/53; VC43/53; ALGDEF-VC53; RELALG-02/03	162	Replace optional return and message-free failure and distinguish abrupt outcomes.
+18D-004	REVISE	PARTIAL	merge	backlog	frames	A-STATE	A-VIEW	STEP5C14; Core42/46/48/52/53/58/59; VC42/43/45	163	Bind storage normalization, versions, MayWrite and nested place frames.
+18D-005	REMOVE	CONFIRMED	retire	changed	runtime-pick	A-BOOL	-	Core42; VC50/58; RELALG-03/05	164	Eliminate runtime Pick lowering, retain mathematical and ghost choice.
+18D-006	ADD	CONFIRMED	revise	backlog	finite-loop	A-LOOP	-	Core44/49; VC48/49; RELALG-03	165	Verify range and collection traversal with actual finite representations.
+18D-007	REVISE	CONFIRMED	revise	changed	loop-control	A-LOOP	-	Core43/46/48/52/53; VC47/51; STEP5C14	166	Check abrupt control, invariants and decreases on every permitted path.
+18D-008	REVISE	PARTIAL	merge	backlog	quantified-match	A-RAW	-	Core45/50; VC46; AST-*; RELALG-01/05	167	Emit ordered branch obligations and definite nonmatches through the real runner.
+18D-009	REPLACE	CONFIRMED	retire	changed	no-general-e1	A-BOOL	A1b,A-SCC	VC43/44/53/56/58; ALGDEF-VC53; RELALG-02/04/05; TRUST-02–07	168	Drop promotion and general E1. Retain relational E2/E4 and particular E5.
+18D-010	ADD	CONFIRMED	revise	backlog	termination	A-SCC	-	Core46/52/53; VC51–53/56; ALGDEF-RESOLVE-CALL-EDGES; RELALG-02	169	Check all-terminating SCCs with justified induction and mixed refusal.
+18D-011	ADD	PARTIAL	revise	backlog	ghost-erasure	A-GHOST	-	Core46/52/53; VC55; STEP5C14; RELALG-05	170	Prove observation preservation including ghost calls and mandatory checks.
+18D-012	REVISE	CONFIRMED	merge	process	roadmap	PLAN	-	Parser32–34; STEP5C14; Core42–53; VC42–58; TRUST/RELALG	171	Redirect relational CFG, VC and execution planning together.
+18D-013	REPLACE	CONFIRMED	retire	quality	corpus	S-TRACE	-	STEP5C14; MT10-CIR-ALG/CFG-PV/VC-PV; RELALG-05	172	Withdraw obsolete positive credit only by reviewed source-intent migration.
+18D-014	ADD	UNVERIFIED	revise	performance	chapter20-cost	S-PERF	-	PERF-A08; PERF-B06; PERF-E04; EXEC-05	173	Attach actual CFG, VC and execution costs to the source milestones.
+18E-CARGO-01	REPLACE	CONFIRMED	revise	changed	cargo-plan	S-PKG	S-CLI	CARGO-03/07 planning; BUILD-COMPUTATION-POLICY	179	Use Cargo metadata and lock resolution with policy supplied by Build.
+18E-IR-01	REVISE	CONFIRMED	merge	changed	relational-ir	A-BOOL	A-CHECK	Core42–53; VC42–56; RELALG-01/02/05	180	Preserve typed occurrences, checks and one normalized result through calls.
+18E-PICK-01	REMOVE	CONFIRMED	retire	changed	runtime-pick	A-BOOL	-	Core42; VC50/58; P15; RELALG-03/05	181	Remove executable choice from IR and VC readers, retaining proof obligations.
+18E-REL-01	REMOVE	CONFIRMED	retire	changed	no-general-e1	A-BOOL	A-LOOP	ALGDEF-VC53/VC58; E1 task群; RELALG-02/04/05	182	Reject legacy global uniqueness gates and test equal inputs with distinct outcomes.
+18E-RUST-01	ADD	CONFIRMED	merge	new	rust-emission	A1a	A-PACK	CARGO-04/06/07; TRUST-05; MVM-R2/3/6/7/8 design	183	Replace backend-specific plans with compiled Rust, host API and staged packaging.
+18E-MAP-01	ADD	CONFIRMED	new	new	representation	A-MAP	A-VIEW	partial CARGO-03/04/05; TRUST-01	184	Establish full owner mapping beyond the Boolean subset with availability checks.
+18E-NATIVE-01	ADD	CONFIRMED	new	new	native-binding	A-NATIVE	A-EVID	partial CARGO-04/06; TRUST-01/07; RELALG-04/05	185	Establish bodyless-only binding and per-guarantee correspondence.
+18E-STDLIB-01	ADD	CONFIRMED	new	new	executable-stdlib	X-STD	-	TRACER-COMPUTABILITY-REQUIREMENTS; partial CARGO-05/06	186	Bind initial executable types and representative Algorithms to Base definitions.
+18E-COMP-SYNTAX-01	REPLACE	CONFIRMED	revise	changed	public-options	A1b	A-CHECK	AST-COMPUTE; BUILD-COMPUTATION-POLICY; TRUST-06	187	Carry applications then scoped options through parser, Goal, VC and cache.
+18E-CERT-01	REVISE	CONFIRMED	merge	new	checked-clauses	A-CHECK	A-EVID	VC43/53; AST-COMPUTE; TRUST-02–05; RELALG-04/05	188	Bind attached modes to whole-clause acceptance and exact result evidence.
+18E-E5-01	ADD	PARTIAL	merge	new	exact-return	A1b	A-EVID	TRUST-03–05/07; AST-COMPUTE/ARTIFACT; MVM-R2/6/7	189	Own the first independent exact return and require the composite follow-up.
+18E-POLICY-01	REVISE	CONFIRMED	revise	changed	effective-minima	S-POL	S-CLAIM	CARGO-03; TRUST-06/07; RELALG-04/05	190	Resolve scoped minima and allowances without weakening closure.
+18E-SAT-01	REVISE	CONFIRMED	revise	safety	strict-method	R-TRUST	-	Kernel24/27/28; KERNEL-LOGICAL-INDEPENDENCE; PERF-D07	191	Preserve solver-trusted dev only and reject false independent use.
+18E-SAT-02	ADD	PARTIAL	new	new	exact-cnf	SAT-CHECK	M1b	PERF-D07 evaluation precursor; production successorなし	192	Integrate the supervised untrusted witness producer with the same checker.
+18E-ARTIFACT-01	REVISE	PARTIAL	merge	changed	evidence-carrier	S-CLAIM	A-EVID	Artifact17/23/25; AST-ARTIFACT; TRUST-07; RELALG-04/05	193	Store claim, dependency, native and runtime correspondence without deciding trust in Artifact.
+18E-ATP-01	KEEP	CONFIRMED	reuse	asset	atp-candidate	M-SEQ	M1a	ATP13/30; current ATP candidate producers	194	Retain untrusted candidate generation only.
+18E-LEGACY-CERT-01	KEEP	CONFIRMED	reuse	asset	legacy-certificate	R-TRUST	-	Kernel4/5/29	195	Keep legacy nontrusted defaults on all readers.
+18E-NUM-DEFER-01	DEFER	CONFIRMED	retire	deferred	optional-numerics	-	A-NUM	TRACER-COMPUTABILITY-REQUIREMENTS	196	Rational remains a target. Fixed-width and Float/BigFloat require their own contracts.
+18F-001	REPLACE	CONFIRMED	revise	changed	cargo-plan	S-PKG	S-CLI	build 3/30/32–39; BUILD-NATIVE-WORKSPACE-INPUTS	202	Replace independent workspace resolution and bind the lock to official metadata.
+18F-002	REPLACE	CONFIRMED	revise	changed	package-keys	S-PKG	S-IMPORT	build5–6; STEP6A17; STEP6A19	203	Separate canonical package identity, aliases and API pairing.
+18F-003	REMOVE	CONFIRMED	retire	changed	policy-switch	S-POL	-	BUILD-COMPUTATION-POLICY; QUALITY-EXACT-PROFILE-RETIREMENT	204	Remove stale exact-profile and replay authority without reducing policy.
+18F-004	KEEP	CONFIRMED	reuse	asset	source-reader	S-PKG	S-IMPORT	build5–6/30	205	Connect existing source layout and summary readers to resolved packages.
+18F-005	KEEP	CONFIRMED	reuse	asset	atomic-store	S-CLAIM	M1b	artifact3/5/11/13–16/28	206	Reuse store and manifest transactions and verify read-after-publish.
+18F-006	ADD	CONFIRMED	merge	changed	evidence-carrier	S-CLAIM	A-EVID	Artifact17/23/24; ARTIFACT-BUILTIN-ENCLOSING-PROFILE; MVM-R3	207	Keep one acceptance decision and one neutral carrier across guarantees.
+18F-007	KEEP	CONFIRMED	reuse	asset	cache-lookup	S-CACHE	-	cache2–7/20/24	208	Preserve fail-closed lookup and validate actual evidence before reuse.
+18F-008	REVISE	PARTIAL	revise	changed	cache-domain	S-CACHE	-	cache20/24; build18/24/28; BUILD-COMPUTATION-POLICY	209	Partition semantic, evidence, codegen and Cargo-native keys and check edit cones.
+18F-009	KEEP	PARTIAL	reuse	asset	scheduler	S-SCHED	-	build7–19/24/27–28; driver3–5	210	Reuse ready queues, cancellation and commit state for real parallel tasks.
+18F-010	ADD	CONFIRMED	merge	backlog	real-publication	S-SCHED	-	Artifact17; build18/24/28; DRIVER-ARTIFACT-BOUNDARY-COMMIT-HANDOFF	211	Extend bounded emission to registered real services with atomic failure semantics.
+18F-011	REVISE	CONFIRMED	revise	changed	cli	S-CLI	S-UX	driver12–13; EDITOR-LSP-ENTRY; CARGO-03/07	212	Connect Cargo entry and editor clients to the shared driver.
+18F-012	ADD	CONFIRMED	new	new	tooling	S-CLI	S-DEPS,S-REFINE	DOC-PREP-TOOLS docs-only	213	Register production tools once. Separate graph and API queries from rechecked edits.
+18F-013	DEFER	CONFIRMED	retire	deferred	reverse-deps	-	S-DEPS	none	214	Exclude only semver-check --rdeps from this interface, retain ordinary checks.
+18F-014	REVISE	CONFIRMED	revise	changed	registry	S-DIAG	-	diagnostics2–3/11/20; AST-DIAGNOSTICS-E0206; STEP6A27/40; AIREV-W0104-*	215	Complete per-code E, W and I descriptors after the isolated E0104 repair.
+18F-015	ADD	PARTIAL	merge	backlog	diagnostic-events	S-DIAG	S-LSP,S-DOC	AST-DIAGNOSTICS; DOC-DIAGNOSTICS-*; LSP-NATIVE-*	216	Verify actual producer events, annotations and fresh projections.
+18F-016	KEEP	CONFIRMED	reuse	asset	lsp-transport	S-LSP	-	lsp6–10/31–42	217	Reuse transport, snapshots, open-buffer lifecycle and UTF-16 conversion.
+18F-017	REVISE	PARTIAL	revise	backlog	editor-features	S-LSP	-	lsp24–25; EDITOR-COMPUTED-RESULTS; LSP-ANNOTATION-*; LSP-CODE-ACTIONS	218	Show computed claims, actions and evidence from current records only.
+18F-018	KEEP	PARTIAL	reuse	asset	doc-reader	S-DOC	-	doc2/4–13/32; DOC8/9/10/13 families	219	Retain reader, link and CommonMark code, excluding extraction.
+18F-019	ADD	CONFIRMED	merge	backlog	doc-publication	S-DOC	-	doc14/23/27; DOC4; DOC13-RENDER/SEARCH	220	Serve rendering, search and deterministic publication through CLI.
+18F-020	KEEP	CONFIRMED	reuse	asset	test-harness	S-TRACE	-	mizar-test1–9/13	221	Preserve stage selection, sidecars, traces and lower-level regression tests.
+18F-021	ADD	CONFIRMED	merge	quality	corpus	S-TRACE	-	mizar-test10/14; MVM-R8; AST-CORPUS	222	Verify actual CLI, incremental, parallel, cache-race, editor, native and strict paths.
+18F-022	REVISE	CONFIRMED	revise	process	roadmap	PLAN	-	root IV-002/003/005/007; SCA-002/003/004; crate records	223	Reconcile IV and SCA ownership with actual services and policy.
+G18G-001	KEEP	CONFIRMED	reuse	asset	perf-method	S-PERF	-	PERF-A01/A06/A07/A08/C05/E04/D05/D07/D10/D12	229	Retain instruments and compatible optimizations without crediting old results.
+G18G-002	REMOVE	CONFIRMED	retire	process	roadmap	PLAN	-	old PERF-A01..E05 status claims	230	Retire old PERF sequencing and status as current evidence.
+G18G-003	REVISE	CONFIRMED	revise	performance	fresh-workload	S-PERF	-	PERF-A01/A06/A07/A08/C05/E04	231	Record actual revision, settings, workload and cost by phase.
+G18G-004	REVISE	PARTIAL	revise	performance	scheduler	S-SCHED	-	PERF-C01/C02/C05/D05	232	Exercise real semantic, VC and Kernel work with deterministic output.
+G18G-005	REVISE	PARTIAL	revise	performance	cache-domain	S-CACHE	-	PERF-C03/C04/C05/D12	233	Measure general edit cones and warm reuse against clean output.
+G18G-006	ADD	CONFIRMED	merge	backlog	durable-index	S-INDEX	-	PERF-C04/C06/D01/A07/E03/E05	234	Persist admitted segments with lazy import views and atomic recovery.
+G18G-007	REVISE	CONFIRMED	revise	changed	cache-domain	S-CACHE	-	PERF-C03/C04/D12; STEP6-FP/COMPAT/STEP7-REUSE	235	Recheck effective profile, exact evidence and provenance at reuse.
+G18G-008	ADD	CONFIRMED	merge	safety	exact-cnf	SAT-CHECK	M1b	PERF-D04/D07/D12/C03/C04; SAT successor	236	Join checked witnesses to cache partition and the selected strict route.
+G18G-009	ADD	CONFIRMED	merge	safety	run-limits	A1a	A-CALL,A-CHECK	PERF-A06/E04; EXEC-01/03/05; MVM-R8	237	Check supervised time, nest, cancellation and resource-sensitive reuse.
+G18G-010	REVISE	PARTIAL	revise	performance	footprint	S-SCALE	-	PERF-A06/A07/C05/E04/C06	238	Measure total growth independently of active dependency footprint and copies.
+G18G-011	REVISE	PARTIAL	revise	performance	real-inference	S-PERF	S-SCALE	PERF-A08/D05/D08/D10/D11/D12	239	Include failed and successful searches, actual instantiation and proof costs.
+G18G-012	DEFER	CONFIRMED	retire	deferred	ecosystem-study	-	S-SCALE	PERF-E04 optional extension	240	Defer mature ecosystem and AI-cost studies only, retaining release scaling checks.
+G18G-013	KEEP	CONFIRMED	reuse	asset	binary-publication	S-CLAIM	S-INDEX	PERF-E03; PERF-E03-canonical-binary; E05/A07/B07	241	Preserve adopted canonical binary and required logical projections.
+H-01	REVISE	CONFIRMED	revise	changed	rust-emission	A1a	A-PACK	Doc16–23; EXEC-02/04; CARGO-07; TRUST-05	247	Reassign extraction to mizar-codegen and keep Doc presentation only.
+H-02	ADD	CONFIRMED	merge	new	rust-emission	A1a	A-PACK	Doc16–23; EXEC-02/04; CARGO-04/07; MVM-R2	248	Use ephemeral Rust-specific projection over existing CFG and actual compilation.
+H-03	REVISE	CONFIRMED	merge	changed	relational-ir	A-BOOL	A-STATE	Core13/15/16; ALGDEF-CORE54; VC56; RELALG-03/05; MVM-R2	249	Extend relational state, outcome and call occurrence handling from the first CFG.
+H-04	ADD	CONFIRMED	merge	new	runtime-sidecar	A1a	A-PACK	MVM-R3; AST-ARTIFACT; CARGO-07; RELALG-04; TRUST-04/05/07	250	Bind validated handles to content-addressed runtime artifacts and exact dependencies.
+H-05	REPLACE	CONFIRMED	merge	changed	cargo-plan	S-PKG	A-PACK	CARGO-03/07; BUILD-COMPUTATION-POLICY; TRUST-06	251	Stage compiled closure from Cargo rather than a second resolver.
+H-06	ADD	CONFIRMED	merge	new	representation	A-MAP	A-NATIVE,X-STD	EXEC-01/03; CARGO-04/05; TRUST-01	252	Route ABI and Stdlib consumers through the same admitted mapping.
+H-07	ADD	CONFIRMED	merge	new	run-limits	A1a	A-CALL	CARGO-06/07; TRUST-05; MVM-R4/R5	253	Isolate execution, classify outcomes and enforce limits before any proof credit.
+H-08	REMOVE	CONFIRMED	retire	changed	public-options	A1b	A-CHECK	TRUST-06; RELALG-05; EXEC-03; BUILD-COMPUTATION-POLICY	254	Retire interpreter limits and old execution vocabulary.
+H-09	ADD	CONFIRMED	merge	changed	public-options	A1b	A-CHECK	TRUST-02/06/07; RELALG-04	255	Validate evidence, timeout, nest and attached-only run with effective policy.
+H-10	ADD	CONFIRMED	merge	new	exact-return	A1b	A-EVID	VC11/12/14/16; MVM-R6/R7; RELALG-04; TRUST-03–07; AST-COMPUTE	256	Require actual Rust, independent exact import and policy-bound publication.
+H-11	REPLACE	CONFIRMED	retire	process	roadmap	PLAN	-	EXEC-01–05; MVM-R2–R8; TRUST/CARGO/RELALG	257	Exclude old MVM and EXEC dispatch, preserving backend-neutral evidence only.
+H-12	KEEP	PARTIAL	reuse	asset	perf-method	S-PERF	-	PERF-A01/A06/C05/E04	258	Preserve repeatable measurement methods without transferring speed claims.
+H-13	REPLACE	CONFIRMED	revise	performance	native-cost	S-PERF	-	EXEC-05; MVM-R8; PERF-A06/C05/E04	259	Replace interpreter benchmarks with Rust compile, execute and edit costs.
+H-14	ADD	CONFIRMED	merge	performance	native-cost	S-PERF	S-SCALE	PERF-A01 method; EXEC-05	260	Measure generated bytes, IPC, artifacts, peak memory and scaling.
+H-15	DEFER	CONFIRMED	retire	deferred	optional-backend	-	A-MAP	EXEC-03/04/05 optional extensions	261	Exclude optional backends and nonessential optimizations only. Numeric and recursion exceptions use their specific guards.
+H-16	ADD	PARTIAL	merge	changed	cache-domain	S-CACHE	-	CARGO-07; PERF-C05; TRUST-06/07; AST-ARTIFACT	262	Reuse projection for input-only edits and invalidate stale native correspondence.

@@ -1144,4 +1144,4 @@ cargo test -p mizar-test
 
 ## Conditional definiens specification follow-up
 
-- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 仕様同期後に条件付きdefiniensのotherwiseを必須化し、他構文・回復を保持。
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — fallback 欠落の診断と v31 の無効化を保持する（18A-020）。残る意味上の義務は [M-DEF](../../todo.md#ready-order) を参照。

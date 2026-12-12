@@ -30,17 +30,18 @@ Task contracts own orchestration; owner documents retain durable design facts.
 Follow the protocol's [single-owner rule](autonomous_crate_development.md#single-owner-documentation-rule)
 for contract links: only the main todo, crate plans, crate todos, and coverage
 audit link back to contracts. Module, harness, and other audit documents do not.
-Record new completion evidence, measured verification counts, and review
-outcomes in the commit body and final response, never in task contracts.
+Use the [task checkpoint](../../AGENTS.md#commits-and-push) for new
+execution evidence.
 Preserve frozen historical evidence through the protocol's migration rules.
-Crate todos retain concise sequencing rows; roadmaps retain ordering and state.
+Crate todos retain local dependency/readiness rows; roadmaps retain planning
+state. The [top-level Sequential Execution Plan](./todo.md#sequential-execution-plan)
+is the sole ordering authority.
 
 ### Rule 2 — Tabular ledgers for mechanical measurements
 
 Existing machine-consumed coverage and migration ledgers retain their schema
 and authority; they do not authorize new completion evidence in contracts.
-Record new task-local verification measurements in the commit body and final
-response. Do not repeat ledger values in prose.
+Reference ledger rows without repeating values in prose.
 Existing precedents:
 [`tests/coverage/audit1_frontend_gaps.tsv`](../../tests/coverage/audit1_frontend_gaps.tsv),
 [`tests/coverage/step5_activation_map.tsv`](../../tests/coverage/step5_activation_map.tsv),
@@ -115,10 +116,10 @@ Batch constraints (all batches):
   `spec_trace.toml` rows/status, or production Rust;
 - never close a gap or activate an oracle case;
 - every removed fact retains one live owner or an archive location;
-- local link/fragment checks and `cargo test --workspace` pass after
-  every batch;
-- new measured baselines (line counts before/after) are recorded in the
-  commit body and final response, not in the batch contract.
+- apply [Verification Cadence](autonomous_crate_development.md#verification-cadence)
+  including both documentation lints and local link/fragment checks.
+  Full regression follows the same triggers as other documentation work.
+- Reference the before/after line counts in the checkpoint's `Checks` log.
 
 ## Measured Baseline (2026-09-02)
 

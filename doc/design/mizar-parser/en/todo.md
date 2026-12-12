@@ -1195,4 +1195,4 @@ Check the task off here once tests pass.
 
 ## Conditional definiens specification follow-up
 
-- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — require otherwise in conditional definientia after specification synchronization; preserve unrelated syntax and recovery.
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — Preserve missing-fallback diagnostics and v31 invalidation (18A-020). See [M-DEF](../../todo.md#ready-order) for residual semantic obligations.

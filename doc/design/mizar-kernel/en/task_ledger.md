@@ -1,5 +1,7 @@
 # Task Ledger: mizar-kernel
 
+> [Current order](../../todo.md#ready-order) — Preserve the Task 32 BatSat trigger. R-TRUST contains false upgrades, SAT-EVAL/SAT-CHECK cover independent evidence, A1b/A-EVID check returns.
+
 > Canonical language: English. Japanese companion:
 > [../ja/task_ledger.md](../ja/task_ledger.md).
 

@@ -14,22 +14,8 @@ and the crate ownership map in
 
 ## How To Read This Document
 
-- The [Sequential Execution Plan](#sequential-execution-plan) is the single
-  ordering authority. Apply [development-process improvement priority](#development-process-improvement-priority)
-  first, then its [M1 Dispatch Policy](#m1-dispatch-policy)
-  for dependency-ready source-to-artifact integration slices; otherwise select
-  the first unfinished owner task in step/item order whose contract permits
-  the slice. Completed, dependency-blocked, and parked slices are skipped,
-  not treated as global stops. A blocked slice blocks only its consumers.
-  Recheck readiness on each dispatch and retain every open gate.
-- Each entry names an owner task. For a new non-trivial task, follow the crate
-  TODO's link to its paired `doc/design/task_contracts/{en,ja}/` record for
-  scope, acceptance criteria, and verification. Crate TODOs retain only concise
-  sequencing status and owner-local checklist deltas. This file never restates
-  the detailed contract.
-- The [Completion Gates](#completion-gates) table says what "done" means
-  end to end. The appendices keep audit/contract traceability; they are
-  reference indexes, not a second ordering.
+- Only the [ready order](#ready-order) sets priorities and dependencies. Muse selects work. **Implementation remains stopped.** PLAN records migration, AUTH requires independent review and explicit owner authorization for Phase 5a repair alone. R0 requires a passing sealed regression with genuine solver runs, signed custody and separate owner authorization for Phase 5b.
+- The [completion gates](#completion-gates) and [release criteria](release_criteria.md) define distinct claims. Crate TODOs, ledgers and the appendices preserve local evidence. All earlier “next”, Step, Wave, M1, lane, PERF and execution instructions are historical, including unchecked items. Independent safety holds survive. No old contract or coverage credit is reactivated.
 
 ## Status Legend
 
@@ -44,11 +30,8 @@ and the crate ownership map in
    traceability records; they do not introduce language behavior on their own.
    Specification-intent changes update `doc/spec/en/` and `doc/spec/ja/`
    together (see AGENTS.md).
-2. **Bottom-up by pipeline phase.** Source identity, lexical analysis, syntax,
-   and parser/frontend orchestration are built before resolver, checker, proof,
-   artifact, cache, and driver layers.
-3. **Leaf-first within a layer.** Implement crates with no internal dependency
-   first so each downstream crate can consume a tested, deterministic boundary.
+2. Follow producer dependencies through the selected source and its required consumer.
+3. Where a contract suffices, allow independent work against its reviewed interface.
 4. **Keep early phase crates query-friendly.** Lexer, syntax, parser, and
    frontend APIs stay immutable and deterministic so later `mizar-driver` /
    `mizar-build` query and cache layers can wrap them.
@@ -72,10 +55,10 @@ implementation to reach an end-to-end usable state, provided remaining
 `external_dependency_gap`, `deferred`, `test_gap`, and `design_drift` records
 are promoted into real owner tasks before they are closed. The authority order
 in [autonomous_crate_development.md](./autonomous_crate_development.md) must
-still agree with the resulting behavior. M1 is a bounded integration
-milestone, not a substitute for any completion gate below.
+still agree with the resulting behavior. The early vertical milestones
+leave all completion gates in force.
 
-| Gate | Completion condition | Plan steps | Primary owners |
+| Gate | Completion condition | Historical steps | Primary owners |
 |---|---|---|---|
 | Source-to-semantics bridge | Real `.miz` inputs pass from frontend output through resolver and checker-owned payload extraction into `ResolvedTypedAst`, with active semantic corpus coverage instead of extraction-gap sentinels. The audit-1 corpus is active at its sidecar-defined stages; bounded VC generation and Pending coherence do not imply proof acceptance or unrestricted payload extraction. | 2, 4, 5 | `mizar-test`, `mizar-resolve`, `mizar-checker` |
 | Core and VC bridge | Checker-derived payloads lower into `CoreIr`, `ControlFlowIr`, and source-derived VC inputs without reconstructing missing source or fabricating registration/proof facts. | 4, 5 | `mizar-checker`, `mizar-core`, `mizar-vc`, `mizar-test` |
@@ -86,25 +69,19 @@ milestone, not a substitute for any completion gate below.
 
 When all non-parked items in those gates are complete and the relevant broad
 verification commands pass, the roadmap supports claiming a source-to-artifact
-verification pipeline. Algorithm *execution* is a separate claim from algorithm
-verification: before claiming executable algorithm runtime support, promote the
-currently deferred MVM/code-extraction/backend specification work from
-`spec.en.20.algorithm_and_verification` coverage into explicit owner tasks with
-tests and artifact/build integration.
+verification pipeline. Algorithm verification alone cannot establish execution.
 
-**Complete processor.** The complete-processor claim covers the whole
-specification (chapters 1-24): the source-to-artifact pipeline above plus MVM
-execution and `by computation`, code extraction and computational export, the
-chapter-23 CLI commands (`explain`, `refine`, `minimize`, `semver-check`), the
+**Complete processor.** Cover chapters 1–24, including the pipeline above,
+real Rust/Cargo execution, independent `by computation` checking, computational exports,
+the chapter-23 CLI commands (`explain`, `refine`, `minimize`, `semver-check`), the
 MCP and agent interface, imported-module semantic payloads, editor
 integration (LSP server, VS Code extension, toolchain installation), and
 documentation generation. Items without an owner task must be promoted to
 one before the claim. The port of the Mizar Mathematical Library is a
 separate program that consumes processor features; its progress is part of
-neither claim, and requirements it raises are recorded as processor tasks. Distinguish three
-claims: (1) the bounded M1 trusted source-to-artifact demonstration, (2) the
-verification-focused pipeline subject to the gates above, and (3) the
-complete processor. Neither M1 nor Step 5 alpha completion grants broad
+neither claim, and requirements it raises are recorded as processor tasks. Distinguish the bounded M1a/M1b demonstrations, the
+verification-focused pipeline subject to the gates above and the
+complete processor. Neither M1a/M1b nor Step 5 alpha completion grants broad
 source-proof acceptance or a complete-processor claim.
 
 **Formal 1.0 release.** The [release criteria](release_criteria.md) define a
@@ -112,15 +89,14 @@ separate, stronger claim: complete and optimized processor, native library
 coverage of at least 100 original MML articles, and completed independent
 formalization and validation of the release corpus. These are release gates,
 not new dependencies for independent processor work. The existing completion
-claims and Sequential Execution Plan remain unchanged.
+claims remain distinct from release.
 
 If a future task discovers that a gate cannot be closed by the existing crate
 TODOs, update this roadmap in the same change that records the new gap.
 
 ## Crate Status
 
-All crates below are workspace members. "Next work" points into the
-[Sequential Execution Plan](#sequential-execution-plan).
+Historical snapshot before migration. “Next work” records the former queue.
 
 | Crate | Role | Status | Next work | TODO |
 |---|---|---|---|---|
@@ -147,6 +123,142 @@ All crates below are workspace members. "Next work" points into the
 | mizar-doc | Documentation rendering and extraction | [~] published reader/index/native inputs, comment attachment and bounded Markdown/link/render prerequisites implemented | Step 8 tasks 4–29 | [todo](./mizar-doc/en/todo.md) |
 
 ## Sequential Execution Plan
+
+The following table alone defines the order and direct edges. Pick the earliest ready row in each available lane, skipping blocked rows. Shared work borrows either lane. Prefer A1b immediately after A1a when ready. A shared file, wire format or public interface has one writer at a time. Muse schedules separate worktrees, serializes conflicting landings, rechecks the combined interface and seals the integration revision. Share Cargo capacity and receipts under existing rules. No extra semantic edge follows from file contention.
+
+- M is mathematics, A is Algorithm/Rust, S is shared work, R is recovery, X is an external repository deliverable, G is a decision or verification gate. Crate names omit `mizar-`. A lead owns the named deliverable and coordinates the affected producers and readers. X rows may prepare interfaces before local candidate production under their own authorization. A cross-repository row identifies the required handoff only. Local scheduling stays with that repository.
+- Rows are held until the prerequisites for each stage are evidenced. Before implementing any R, S (except PLAN), M or A row, freeze and independently review the matching `doc/design/task_contracts/{en,ja}/<ID>.md` pair with its owner. No old contract is implicitly reopened. Gates and external rows require an explicit decision or pinned receipt instead. F lists prerequisite **contracts** only. Every consumer also inherits the interface contracts of its I inputs. I lists the locally accepted outputs needed to implement, including focused tests. G outputs require the gate itself to pass. V adds **final verification only** inputs. Final credit inherits final checks along I edges too. A successor cannot supply its own proof or admission through an F edge. A dash means no additional input. Row order breaks ties only.
+- Authority codes Q refer to `doc/design/spec_phase4_19a_decisions.md`. Numerals refer to chapters of `doc/spec/en/` with Appendix A for syntax. H refers to `doc/design/spec_phase4_handoff.md`, RC to `doc/design/release_criteria.md`, LS to `doc/design/library_strategy.md`. Language authority and test maintenance follow `doc/design/autonomous_crate_development.md`. Apply existing tier, verification cadence and `doc/design/ci_receipt_model.md` rules. No gate waiver follows from a process simplification.
+- Freeze the real source pair, target diagnostic or proof failure, terminal observation, authority sections, schema delta and write scope before implementation. Use one general producer and the same case through its consumers. Maintain existing .miz, .expect.toml, spec_trace.toml, staged positives and negatives, unit, property and fuzz coverage. Compare equivalent renames, layout, permitted reorderings and cache deletion. Unsupported or wrong-phase rejection never passes a semantic negative. Prove one shared fixture reaches setup before expanding its matrix.
+- Each producer owns its diagnostic emission, source map, sidecar updates, required version refusal, cancellation and cold/warm/edit sample from first integration. Preserve canonical bytes and comparable observable results across clean, incremental and parallel work. Count only an actual terminal observation. Never use mock payload, pending fact, stale snapshot or parser acceptance for downstream credit. A budget or unimplemented shape cannot silently narrow scope.
+
+### Migration and updates
+
+[Audit routes](phase4/successor-index.tsv) assign one successor per responsibility. `verify_at` lists downstream observations, or the exclusion check for a DEFER row. The [predecessor index](phase4/contract-index.tsv) redirects historical pairs and planning labels from `092f6fc3` to one review owner. T/C record top/crate TODO provenance. Reuse compatible assets, revise changed contracts, merge overlapping intent or retire obsolete authority while retaining negative cases and evidence. Check original APIs, holds and test intent when freezing each successor. A redirect proves no semantic equivalence. For 18A-020 retain the existing otherwise diagnostics and cache tests. M-DEF owns residual guard and agreement proofs.
+
+S-TRACE follows each producer from its first freeze. Review staged sidecars and trace references together. Preserve untagged semantic seeds and empty deferred rows as open, even where adjoining parser cases are active. Route imported payload gaps to S-IMPORT and M-DEF/M-VIEW, choice and guards to M-DEF/M-PROOF, registration and overload to M-REG/M-ROOT, and Algorithm VC and obsolete positives (18D-013) to A-STATE/A-LOOP with A-BOOL/A-CHECK. Replace superseded positives only under specification-derived test maintenance. Require the intended failure stage, original valid controls and a real consumer before changing credit.
+
+Edit the table here first, then regenerate the [DAG](phase4/dag.tsv) with `python3 doc/design/phase4/verify.py --write`. Run without flags to check it. Update affected routes with any changed responsibility. Only the one-time `--migration REFS` check uses the old Git tree and external archive. Later contracts and TODO links do not expand that snapshot. Neither index sets order.
+
+### Ready order
+
+| ID | Lane | Lead | Authority | Exclusive output | F | I | V | Positive path and terminal check | Negative or hold |
+|---|---|---|---|---|---|---|---|---|---|
+| PLAN | S | Muse | H5 Q6-6 | migration | - | - | - | Reconcile contract redirects and active/inactive trace intent with the owner ledgers, including 18A-020 and the old blocker tables. Review the historical pair inventory and regenerate the DAG. | Preserve every receipt and failure. No old dispatch, status upgrade or unsupported deferral. |
+| AUTH | G | Owner | H7 Q6-6 | repair-permission | - | PLAN | - | Independently review Phase 4 exit, estimates and recovery scope. Record explicit Phase 5a authorization for diagnostics, reproduction, repair and containment. | No ordinary work or implied approval. |
+| R-ENV | R | Muse | H6 Q2-2 | reproduction | - | AUTH | - | Pin toolchain, Vampire 4.9 and CVC5 1.1.2. Probe genuine jobs, run unfiltered cargo test at the exact baseline, record the failing tree and supplement with --no-fail-fast for inventory. | Missing binaries, self-skips or unknown failures cannot supply a pass. Classify before repairs. |
+| R-WORD | R | lexer | 2 Q6-6 | vocabulary | - | R-ENV | - | Compare specification, lexer, active parser corpus and deferred list. Exercise draft, false, impl, sorry, true, unsafe and stale claim, conditional, snapshot, transitivity in actual token contexts. | Catch stale reservation and omitted tokens without increasing skips. Preserve comment and span positions. |
+| R-DIAG | R | diagnostics | 22 Q6-6 | e0104 | - | R-ENV | - | Reconcile the E0104 ghost/choice descriptor and all six per-code summary assertions against the registry specification. | Catch blanket reflection wording and a stale descriptor even if test strings agree. |
+| R-TRUST | R | proof | 21 Q2-2 | strict-refusal | - | R-ENV | - | Preserve authorized non-SAT evidence and mark BatSat re-search as dev only. Enforce strict refusal through cache, import and publish. Check the complete premise bound before invocation. | No ATP call on E0321, no pruning, legacy certificate, hash, log or status upgrade. No fallback. |
+| R0 | G | Muse | H6 Q6-6 | feature-permission | - | R-WORD R-DIAG R-TRUST | - | On the exact repaired and contained tree obtain unfiltered full success, genuine required solver runs, custody, reviewed failure accounting and explicit owner release to 5b. | A missing, failed, incomplete or moved receipt keeps feature work stopped. |
+| S-PKG | S | build | 12 23 Q5-1 | cargo-identity | - | R0 | - | Resolve a locked workspace with two versions via official Cargo metadata, source layout and canonical package/version/source keys. Load a pure math package offline without native compilation. | Reject stale lock or incompatible toolchain. Alias, feature flags and API comparison keys cannot merge identities. |
+| X-BASE | X | Base | LS Q6-3 | foundation-pin | S-PKG | R0 | - | Deliver the [minimal Foundation source](#first-source-pairs-to-freeze) and reviewed declaration identities for both lanes. Reconcile MML and Formal primitive references. | Block either consumer on missing, changed or incompatible source. No duplicate domain or dependency on Stdlib or MML. |
+| S-LOCAL | S | resolve | 11 12 Q1-1 | local-resolution | S-PKG | R0 | - | Compose the single ModuleResolver on a real local module with given package identity. Bind symbols, scopes, declarations and binders to reproducible keys read by Checker. | Reject forward, ambiguous and foreign references. Fresh process IDs alone cannot survive reload. |
+| S-POL | S | build | 20 23 Q2-5 | effective-policy | S-PKG | R0 | - | Resolve target, workspace, package and consumer settings for the same source. Pass scoped minima, allowances and independent optional_checks to Proof. | False cannot cancel a true minimum. Reject old exact-profile and public replay switches. |
+| M-SEQ | M | vc | 9 14 16 21 Q2-1 | subset-sequent | - | S-LOCAL X-BASE | - | Lower the Foundation subset predicate and quantified transitivity proof through Checker, Core and VC. Send all and only authorized premises with source, occurrence and polarity to real ATP. | Delete one inclusion and reach proof failure. Excess premises must reach R-TRUST before search. |
+| A-BOOL | A | vc | 13 20 Q2-6 | boolean-relation | - | S-LOCAL X-BASE | - | Check true/false as Boolean terms and a terminating identity with a branch variant. Audit inherited Kernel return rules (P6). Produce typed mandatory-result CFG, E2 normal-return and nonvacuous E4 obligations and validate the simple guards. | Reject bare return, implicit fallthrough, void, executable Pick and branch gaps. Retain proof-only choice. No general E1 or uniqueness premise. |
+| S-CLAIM | S | proof | 21 23 Q2-5 Q5-2 | claim-closure | - | S-POL | - | Bootstrap from the existing DRIVER-GENUINE-REFLEXIVITY-FILE-ARTIFACT-CONSUMER source theorem and its same-result Kernel receipt. Traverse guarantee-specific dependencies, assumptions, drafts, implicit facts, approvals and method. Round-trip the decision through Artifact binary, JSON view, atomic manifest and reader. | Reject unsupported cycles, laundering local evidence into closure, schema corruption and partial writes. Missing proof data gives no claim. |
+| A1a | A | codegen | 20 23 Q3-1 Q3-3 Q4-4 | boolean-run | - | A-BOOL S-PKG S-POL | - | Freeze the mizar-codegen crate plan, dependency direction, private projection and minimal output API before kickoff. Admit minimal Boolean mapping, project existing CFG, emit Rust and source map, stage Cargo and a bound runtime sidecar. Verify both values via ordinary host API and isolated validated runner. | Reject tampered handle, wrong target and missing output. Separate panic, timeout and cancellation. No result fact, computation proof or E5 credit. |
+| A1b | A | kernel | 16 20 Q2-6 | boolean-e5 | - | A1a S-CLAIM | - | Resolve explicit applications and evidence/timeout/nest, reject public steps/replay, then independently check the finite derivation of the exact Boolean occurrence in a separate Kernel module. Import the guarded whole clause via T1–T8, use it in a theorem and publish the exact claim under policy. | Mutate input, rule, context, occurrence, transition or result. Refuse failed or incomplete explicit computation even with sufficient other citations. |
+| M1a | M | proof | 16 21 23 Q2-1 Q6-1 | dev-theorem | - | M-SEQ S-PKG S-CLAIM | - | Authenticate exact quantified instantiation, binder freshness and equality schema in Kernel. Route a genuine Vampire candidate through Proof to a readable dev artifact with exact method and provenance. | Foreign substitution, polarity, stale context and open or sorry dependencies cannot yield independent success. |
+| S-IMPORT | S | resolve | 11 12 23 Q1-2 Q5-1 | module-interface | - | S-LOCAL S-PKG | - | Extend the same service across files, versions, visible declarations, re-exports, imported notation, calls and summary loads. Feed the importing checker from versioned keys. | Reject cycles, private or ambiguous names, mismatched source and stale summaries. |
+| SAT-EVAL | S | atp | 21 Q2-3 | witness-selection | - | R0 | - | Use genuine registration candidates and Kernel CNF to compare CaDiCaL 3.0/LRAT, Varisat and BatSat. Measure coverage, isolation, startup, IPC, search, bytes and independent replay. Obtain owner selection. | Unsupported proof or resource leak blocks selection. No solver or format preselected. |
+| SAT-CHECK | S | kernel | 21 Q2-3 | independent-unsat | - | SAT-EVAL | - | Wire the selected supervised producer to a bounded independent checker over exact Kernel-derived CNF, including preprocessing correspondence. Partition reusable evidence by problem, method and version. | Reject wrong atoms, clauses, deleted hints, truncation, overflow, SAT, unknown and crash. Never rerun trusted search as proof. |
+| M1b | M | artifact | 12 21 23 Q6-1 | strict-citation | - | M1a S-IMPORT | SAT-CHECK | Recheck strict closure, atomically export and accept a citing theorem via contract-only import. Exercise adequate non-SAT evidence first. Verify the SAT-dependent variant only with the independent witness. | Changed dependency, weaker cached method or interrupted publish cannot make the reader see a new valid claim. |
+| M1c | M | vc | 16 21 Q2-7 Q6-1 | formal-export | - | M1a | M1b | Export source bytes, syntax-only unresolved AST and maps, complete production FOL rows P with contexts and prerequisites, and separate validity receipts for the same theorem. Confirm strict variant at verification. | Detect omitted, duplicated, split or merged obligations. Production output cannot supply independent reference R. |
+| S-FRONT | S | frontend | 2 13 20 Q5-5 | surface-cutover | - | R0 | - | Exercise colon symbols, string and comment boundaries and recovery through SurfaceAst, wire round-trip and cache replay. Retire Snapshot and Claim tags and active positive paths. | Reject embedded :: in user symbols, retired forms and unknown payloads. Old cache misses, unsupported artifacts reject or rebuild. |
+| S-CLI | S | driver | 22 23 Q5-7 | cargo-command | - | S-PKG S-POL | M1a A1a | Register the tool command surface including production analysis and refinement and use cargo mizar and shared Driver services for workspace build, verify, watch and diagnostics. Exercise locked/offline and bounded fmt/clean. Verify proof and run dispatch as each arrives. | Refuse obsolete manifest authority, stale output and deletion outside selected outputs. |
+| A-STATE | A | core | 20 Q4-3 | state-outcome | - | A1a S-FRONT | - | Exercise repeated and unsafe clauses, const/var, tuple and field assignment, frozen places, joins, MayWrite, old values and fail("message") via relational VCs and compiled branch outcomes. | Reject bare fail, obsolete syntax and missed frame writes. A terminating path must prove failure unreachable. |
+| A-CALL | A | checker | 20 Q2-6 Q4-5 | nested-call | - | A-STATE S-IMPORT | - | Run imported helpers, explicit arguments and checks once, compose E2/E4 and bind the exported terminating-label theorem without promotion. Classify normal values, semantic failure and incomplete execution. Enforce shared depth and time accounting. | Reject unresolved calls, nonreturning children used as total, reset budgets and discarded results. |
+| A-CHECK | A | proof | 16 20 Q2-6 | checked-clause | - | A-CALL A1b | - | Validate attached mandatory, optional and certificate_only recipes with the same normalized result and ordered checkers. Check entire clauses, nested E5 and scoped evidence including primitive-only and mixed references. | Reject circular ensures, unsafe mandatory, missing or duplicate run, ordinary run and false or incomplete checker. No inference from data-only generation. |
+| M-ACT | M | checker | 3 4 8 Q1-1 Q1-2 | actual-spine | - | S-LOCAL | - | Resolve a dependent application and round-trip its ordered type, value and explicit view roles through typed facts and canonical semantic keys. Retain selected correspondence separately. | Reject a lost dependency, role swap or process-only identity. No second type IR. |
+| M-ALIAS | M | checker | 3 18 Q1-1 | alias-expansion | - | M-ACT S-IMPORT | - | Parse and bind a transparent alias. Instantiate without capture, persist its interface and compare it with its expansion on import. | Reject cycles, wrong arity and capture. No equivalence search or new nominal type. |
+| M-DEF | M | checker | 3 6 7 9 10 Q1-3 | definition-admission | - | M-ACT M1a | - | Consume Base relation source. Verify set/relational functors, Modes and Attributes through guarded obligations and a consuming theorem. Separate formation, actual guard, inhabitation, set bounds, exact carrier and executable tests. | Empty guards supply no witness. Check otherwise residuals, overlapping branches, existence and uniqueness where required. |
+| M-REG | M | checker | 17 Q1-5 | registration-closure | - | M-DEF | - | From proved conditional, functional and existential registrations activate a finite signed occurrence, subject and view-local closure and consume its trace in typing. | Ignore pending receipts, deduplicate benign cycles, retain baseline and conflicting facts without explosion, fresh subjects or invented witnesses. |
+| M-REDUCE | M | checker | 17 Q1-5 | reduction | - | M-REG | - | Match a source redex against admitted guards, choose the specified winner, normalize and replay the trace at the use site. | Reject an unproved, nondecreasing or out-of-scope rule and stale replay. |
+| M-VIEW | M | checker | 5 19 Q1-4 | structure-view | - | M-ACT | - | Check nonrecursive diamond constructors and selectors through typed storage and Core. Distinguish same-value and changing fixed views, explicit outer forgetting and recursive declared-storage normalization. | Refuse extends set, inheritance from it, incoherent paths, hidden forgetting and illegal field writes. |
+| M-PROP | M | checker | 5 11 Q1-4 | property-admission | - | M-VIEW M-DEF S-IMPORT | - | Check guarded Property implementations with target owner, declaring Property and full actuals. Require completion and result guards before construction, then reimport. | Reject missing correspondence and conflicting implementations of one identity. Accept independent siblings without cross-sibling agreement. |
+| M-TREE | M | checker | 5 Q1-4 | finite-structure | - | M-VIEW M-DEF | - | Admit a justified finite well-founded tree, verify constructor and selector descent and consume the proof from a theorem. | Reject unguarded recursion and unsupported mutual, non-well-founded or coinductive definitions. |
+| M-TPL | M | checker | 16 18 Q1-2 Q1-5 | template-actuals | - | M-ACT M1a | - | Reconstruct dependent type, value, func, pred and permitted Algorithm formals in order. Instantiate and cite a parameterized theorem with complete guards and finite specialization. | Candidate-local deduction failure stays local. Reject partial theorem actuals, omitted dependencies, wrong roles and unbounded specialization. |
+| M-ROOT | M | checker | 8 19 Q1-5 | root-selection | - | M-TPL M-REG M-VIEW | - | From source candidates compute viability and greatest roots against all original V. Independently filter G by L and N and require singleton intersection. Compare with a direct reference decision. | Reject unique-maximal shortcuts, assumed transitivity, ambiguous ties and retry after selected admission fails. |
+| M-RAW | M | core | 13 14 20 Q1-6 | raw-pattern | - | S-LOCAL | - | Construct quantified syntax with ordered groups, restrictions, captures and fresh UIDs. Resolve contextual roles and consume structural match/nonmatch in Core under an ordinary formula control. | Reject invalid scope and ambiguous heads. Distinguish invalid pattern from nonmatch and raw UID identity from FOL alpha equality. |
+| M-MEAN | M | proof | 13 14 20 Q1-6 | semantic-reflection | - | M-RAW M-DEF | - | Check closed and dependent contextual as expr conversions, proof-only val and Boolean truth tests using explicit T, I, G, admitted TG correspondence and complete valuation. Publish guarded meaning. | Reject stale foundation, missing bounds, group mismatch, raw truth, self-evaluation and unsupported advanced reconstruction. No new axiom. |
+| A-MAP | A | checker | 3 23 Q4-1 Q4-2 | mapping-admission | - | A1a M-ACT | - | Resolve standard, explicit and automatic owner mappings from Cargo metadata. Exercise new/get/set, adapters, read/move and disabled native availability through codegen and rustc. | Reject foreign mapping, implicit per-call conversion and invalid lifetimes. Feature changes cannot alter mathematical identity. |
+| A-NATIVE | A | checker | 20 23 Q4-2 | native-binding | - | A-MAP A-CALL | A-CHECK | Admit a bodyless Algorithm with ordered arguments and per-guarantee V/alpha, implementation, effects, safety, ownership and toolchain correspondence. Test both host and proof-time boundaries. | Reject body plus binding, func/pred binding, mutable ABI, missing conformance and unsupported transport. Assumptions never waive safety. |
+| A-NUM | A | codegen | 3 20 23 Q4-6 | exact-integers | - | A-MAP | - | Bind the Base extension for Foundation Nat/Integer to rug/GMP, exercise exact large conversions and arithmetic through a source Algorithm and host consumer. | Refuse lossy conversions, wraparound and unavailable primitives. No approximate Real substitution. |
+| A-DATA | A | codegen | 3 20 23 Q4-3 Q4-6 | finite-values | - | A-NUM A-STATE | - | Consume the Base finite-value extension. Compile Option/Result, pairs, tuples through 12, fixed arrays, zero-origin sequences, sets/maps, chars, bytes and UTF-8. Observe None/Err, byte lengths, stable borrow and old/nested values. | Reject aliasing updates, wrong length, ambient entropy and invalid Eq/Hash/Ord/Clone correspondence. No forced deep copying. |
+| A-LOOP | A | vc | 20 Q2-6 | loop-verification | - | A-STATE A-NUM | A-DATA | Verify and run while and range first, then collection traversal at verification with invariant, decrease, break, continue and abrupt exits. Validate distinct permitted set traversal results against the relation. | Reject a false invariant, lost frame or nondecreasing path. No imposed order, step limit or unique result. |
+| A-SCC | A | vc | 20 Q3-5 | scc-termination | - | A-CALL A-NUM | - | Derive the call graph, induction hypotheses and descent obligations for direct and mutually terminating calls. Observe generated recursion and nonvacuous E4. | Reject unsupported mixed SCCs, circular definition proofs and missing decreases. No promotion to a mathematical function. |
+| A-GHOST | A | core | 20 Q3-4 | erasure | - | A-CALL | A-CHECK A-LOOP | Verify erasure simulation, ghost-call return dependencies and preserved executable observations across two proof variants. Check attached recipes and loops at integration. | Reject proof-controlled executable flow, leaked values, erased mandatory effects and diverging ghost calls. |
+| A-RAW | A | codegen | 13 20 Q1-6 | compiled-match | - | M-RAW A-STATE | M-MEAN A-DATA | Carry raw patterns through ordered CFG branches, VC prior nonmatches and compiled captures. Check otherwise and implicit partial failure. Verify ordered zero-origin expr_children, exact unfolded expr_size and invariance under hidden index changes. | No branch may depend on proof, valuation or semantic group. Reject terminating match without otherwise. |
+| A-VIEW | A | codegen | 3 5 20 Q4-3 | mapped-structure | - | M-PROP A-MAP A-STATE | M-TREE | Run mapped Structure updates under inherited views and Property checks while retaining immutable observations. Check a finite tree at integration. | Reject storage drift, false correspondence and destructive external handles. |
+| M-IMPL | M | resolve | 11 19 Q1-5 | impl-activation | - | M-ROOT A-CALL | A-NATIVE A-SCC | Resolve impl after the math root. Bind a visible greatest target, operand bijection, E4 and guarded result equality at the declaration. Deduplicate identical imports. Verify substituted call edges in SCCs and native conversion. | Reject distinct tied targets, primitive conflict, rebinding and circular proof. Never conflate implementation, synonym, Property or root. |
+| A-EXPORT | A | codegen | 18 20 23 Q3-4 | rust-exports | - | A-MAP M-TPL | A-VIEW M-IMPL | Consume resolved actuals without new overload search. Call concrete Specialized Export first, then supported Generic Export from an ordinary Rust crate. Check erasure, read/move and source names. | Reject collisions, unsupported explicit exports and unavailable actuals. No required IPC codec for ordinary calls. |
+| A-EVID | A | kernel | 16 20 Q2-6 | composite-e5 | - | A-CHECK A-LOOP A-SCC A-GHOST | A-RAW A-EXPORT | Check finite composite derivations, child calls, transitions, captures and exact imported guards through strict publication. Verify reflected, mapped, native and specialized variants against the same checker. | Reject a swapped child, unchecked summary, forged adapter, changed capture or failed checker. Neither rerun nor uniqueness supplies E5. |
+| A-PACK | A | driver | 20 23 Q3-3 Q5-2 | native-package | - | A1a S-CLI S-IMPORT | A-EVID | Stage proof-time closure before its claim. Verify the lossless, versioned mapped-value IPC codec. Exercise generated manifest, separate target, OUT_DIR, build.rs, validated content-addressed sidecars and distribution across packages. | Reject recursive build locks, overwritten source, stale handles and partial publish. Contract-only imports never require runtime loading. |
+| M-PROOF | M | proof | 14 15 16 21 Q2-1 | proof-contexts | - | M1a | M-TPL M-DEF | Exercise local definitions, structured reasoning, assumptions, proof steps, theorem status/formals and mixed citations through exact contexts, ATP, built-in rules and witness readers. | Reject scope escape, invented equality, unauthorized premise, cyclic citation and draft/open/sorry promotion. |
+| S-INDEX | S | artifact | 17 23 Q5-4 | cluster-index | - | M-REG S-IMPORT | M-PROP M-REDUCE | Build durable cluster-db from admitted artifacts. Use shared import-filtered segments, atomic root, lazy subgraphs, resolution traces and explanation queries. | Reject pending activation. Corrupt or foreign index rebuilds from accepted artifacts, never supplies proof. |
+| S-CACHE | S | cache | 23 Q5-3 | domain-reuse | - | S-CLAIM S-PKG | A-PACK M1b | Check source, interface, implementation, proof and policy edits against actual dependency cones. Reevaluate closure and proof adequacy. Verify executable projections and Cargo-native reuse separately. | No stale hit after mapping/toolchain/target changes, needless compile for argument edits, or automatic search from seed edits when evidence suffices. |
+| S-SCHED | S | build | 23 Q5-6 | parallel-build | - | S-CLI M1a S-IMPORT | S-CACHE | Run dependency-ready modules and real semantic, VC and Kernel work concurrently through registered services, snapshots and atomic commit. Compare consistent bytes and diagnostics with serial clean results. | Cancel during encode, race a newer edit, fail a dependency and interrupt disk commit. No partial or stale-as-current publication. |
+| S-DIAG | S | diagnostics | 21 22 Q5-7 | diagnostic-projection | - | S-CLI | M-PROOF A-CHECK M-MEAN | Audit remaining E, W and I registry summaries and display annotations against actual producer events. Compare explain, source ranges, severity, ordering and machine output on the same source. | Reject missing public emissions, wrong code, stale range and treating a deferred descriptor as emitted. |
+| S-LSP | S | lsp | 22 23 Q5-7 | editor-projection | - | S-CLI | S-DIAG S-INDEX | Consume open-buffer snapshots via stdio and UTF-16. Exercise semantic completion, hover, actions, annotation and computed-result freshness using the shared readers. | Cancel superseded requests. Never show stale evidence or apply edits to a moved version. |
+| S-DOC | S | doc | 24 Q5-7 | rendered-docs | - | M1a S-CLI | S-DIAG | Render accepted records, comments, links, Markdown, search and CLI output. Publish the documentation atomically and deterministically. | Reject broken sources and partial publication. Doc cannot extract or execute code. |
+| S-DEPS | S | driver | 23 Q5-7 | dependency-tools | - | S-CLI S-IMPORT | M1b | Check two package versions with semver-check and deps/deps-check, including incomplete graphs and semantic footprints. Project policy, declaration pairing and compatible or breaking changes from the same graph. | Reject forbidden dependencies and accidental alias-based API matches. Keep --rdeps deferred. |
+| S-REFINE | S | driver | 23 Q5-7 | refinement-tools | - | S-CLI S-IMPORT M1a | M-ROOT M1b | Use cited/used axioms for refine and minimize. Run refine-imports and minimize-imports with candidate costs, semantic recheck and reviewed edits. | Reject changed overload, registration, dependency policy, proof or stale source range. Never apply a lossy rewrite. |
+| X-STD | X | Base | 23 LS Q4-6 | stdlib-pin | - | A-DATA | A-EVID M1b | Verify Base theorem reuse via M-DEF and M1b, then Stdlib contracts and supporting lemmas over Foundation identities. Exercise sorting, searching, map, filter, fold and iterate through accepted Algorithms and actual runs. | No second mathematical type, unapproved trust or silent missing executable primitive. |
+| S-UX | S | driver | 23 RC | client-install | - | S-LSP | S-DOC S-DEPS S-REFINE X-STD | Exercise toolchain manager, installers, VS Code Marketplace onboarding, watch and MCP/agent clients. Verify hosted LSP playground sessions with published Stdlib and pinned toolchain. | No manual hidden prerequisites, fabricated editor success or independent client semantics. |
+| S-TRACE | S | test | H6 Q6-4 | corpus-accounting | - | R0 | M1c M-ALIAS S-SCHED S-UX | Inventory staged, inactive, superseded and missing cases. Reconcile expectation, trace, consumer and refusal evidence as each family lands, including Boolean spelling, obsolete Algorithm positives and trust mutations. | No duplicate credit, unexplained exclusion, caller payload or refusal at a shallower stage. Test-intent changes require separate review. |
+| S-PERF | S | test | Q6-5 RC | workload-series | - | R0 | S-SCHED S-INDEX | Reuse PERF instruments with fresh revision, host and toolchain records. Aggregate per-slice proof/inference, Algorithm VC, emitted Rust, compilation, IPC, run, copy, evidence, cancellation and reuse samples. | Keep failures, tails and missing data visible. Reject toy, interpreter or older-revision timings as current baselines. |
+| X-ORDER | X | MML | RC Q6-3 | corpus-order | - | PLAN | - | Extract authentic first 100 identifiers in mml.lar order from the pinned 8.1.15 / 5.106.1517 distribution. Record digest, item coverage criteria and Base overlap. | No article substitution or duplicate credit. |
+| X-MML | X | MML | RC LS | library-candidate | - | X-ORDER M1b | X-STD S-REFINE S-DEPS | Start with an accepted imported theorem. Map definitions, hypotheses and substantive results to native proofs, generalizations and justified specializations. Add missing feature dogfood and narrow imports. | Partial coverage remains partial. Include prerequisites and supplements in the frozen candidate. |
+| X-FORMAL | X | Formal | RC Q2-7 | independent-judgment | M1c | R0 | M1c A-PACK | Build independent syntax correspondence, semantics, obligations R and refinement proofs. Run a real verified Tracer and Translation Checker with lossless typed transport and separate validity checks. | Host Wrapper is I/O only. Reject mismatched coverage, unsupported required syntax, or production truth used as oracle. |
+| S-SCALE | S | test | Q6-5 RC | performance-budget | - | S-PERF | X-MML | Vary total library and active footprint separately, measure throughput, peak RSS, CPU, I/O, tails and generated sizes with one/many workers. Get owner budgets, fix measured bottlenecks in their owning slices and retest the pinned corpus. | No invented threshold or credit for a small pilot alone. |
+| G1 | G | Muse | RC Q6-5 | processor-release | - | - | S-TRACE S-SCALE | Check the full adopted feature inventory, existing completion gates, supported clean install, real build and exact-tree equivalence, full regression and measured budgets on the candidate. | Any missing required route, support debt or stale pin keeps G1 open. |
+| G2 | G | MML | RC | library-release | - | - | X-MML | Verify the entire pinned corpus under release policy, count Base coverage once, report optimization, dependencies and remaining omissions per article. | No incomplete article, placeholder, reordered baseline or dropped supplemental case. |
+| G3 | G | Formal | RC | assurance-release | - | - | X-FORMAL G2 | Validate every G2 source, prerequisite, supplement and applicable obligation. Separately report source fidelity, reference soundness, P-to-R sufficiency, production validity and TCB. | No unverified obligation or missing feature proof. Resolve and rerun all discrepancies. |
+
+The three release checks must refer to compatible processor, Base, MML and Formal revisions, source and dependency digests, toolchain, solvers, codec and policy. The owner decides release only after all three. No fourth gate. X rows express handoffs within this comparison. Producer development can consume reviewed source samples or interfaces as soon as available, without waiting for a library release. Re-pin on any relevant change. Component, vertical, processor and release credit remain distinct.
+
+### First source pairs to freeze
+
+**Base handoff before M-SEQ and A-BOOL freeze.** After R0, freeze the S-PKG package key contract with Base. X-BASE supplies a reviewed Foundation revision, locked package/version/source key, module path, exact source bytes and digest, dependency and assumption inventory, and stable declaration references. Pin object and set, membership (`object in set`), the single subset predicate with its defining equivalence, Boolean and its two distinct values with their specification-defined roles. Retain the existing TG and language primitives. Require agreement on names, arities, types and source locations. Reject duplicate or stale bindings. No solver or theorem credit follows from the pin.
+
+Use the Base source itself in the local module, including its prelude, before import support. The unexecuted examples below specify the intended cases. Only Base owns the definition. Add the transitivity client locally for M-SEQ and in a second importing module for M1b. A-BOOL uses the same pinned Boolean identities, with a local Algorithm. Neither lane waits for all of Base. Base supplies further compatible source pins at M-DEF, A-NUM and A-DATA freeze. X-STD checks reuse and execution on the expanded pin, with X-MML and X-FORMAL checking their own prerequisites. Repin and rerun affected consumers on drift. See [predicates](../spec/en/09.predicates.md) §9.1 and [proofs](../spec/en/16.theorems_and_proofs.md) §§16.2, 16.5.
+
+```mizar
+definition
+  let X, Y be set;
+  pred SubsetDef: X c= Y means
+    for x being object st x in X holds x in Y;
+end;
+
+theorem SubsetTrans:
+  for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z
+  by SubsetDef;
+```
+
+Delete `& Y c= Z` while keeping all binders and the same citation. Require a well-formed unproved obligation. Then change only the importing module's dependency identity and reject reuse of the original receipt. A renamed bound variable may preserve ordinary alpha equivalence. It cannot authorize a foreign substitution.
+
+For A-BOOL and A1a use a local Boolean Algorithm, the two distinct input values, a renamed copy and a branch returning the corresponding literal. See `doc/spec/en/20.algorithm_and_verification.md` §§20.1.1, 20.9.2 and 20.13.6–7.
+
+```mizar
+definition
+  let b be Boolean;
+  terminating algorithm IdentityBool: identity_bool(b) -> Boolean
+    ensures result = b
+  do
+    return b;
+  end;
+end;
+```
+
+A1a checks the returned values from actual generated Rust. A1b adds explicit `by computation(identity_bool(true), evidence: true)` and the false counterpart. Verify that the proof consumes the exact imported clause and that the reader recovers its dependency. An independently trivial Boolean equality is insufficient evidence of use. Exercise distinct occurrences with the same input and swap their records. Check the relevant T1–T8 rules now and the remaining certified syntax, substitution, capture and valuation cases at A-EVID. No Algorithm name becomes a mathematical function.
+
+The proof-time runner uses a versioned, length-delimited typed codec. Account for timeout 30000 ms and nest 1024 by default, ordinary runtime 0, explicit 0 subject to consumer limits. Root depth is one. Count reached Algorithm entries including resolved callbacks and mandatory checks, excluding ordinary Rust helpers. Test boundary, disabled and interrupted cases. Distinguish normal values, semantic failure, mandatory rejection, resource exhaustion, transport failure and unexpected panic. Isolate untrusted producers and build scripts from checker inputs and outputs, including files, network, children and resources. Validate this boundary before accepting dependent results. Ordinary host calls need no transport.
+
+## Historical execution records
+
+> All queues and priorities below are superseded by the [ready order](#ready-order). Preserve their evidence and unresolved obligations. Legacy MVM, EXEC, replay, general E1 and target-neutral extraction paths remain suspended.
 
 ### Owner gate — Rust-first Algorithm transition (2026-12-04)
 
@@ -211,7 +323,7 @@ Owner design sequence (not executable dispatches): (1) representation mapping in
 
 
 Revised 2026-07-06 after the July 2026 audit wave (see
-[Appendix C](#appendix-c-july-2026-audit-follow-up-inventory)) and the
+[Appendix C](#appendix-c--july-2026-audit-follow-up-inventory)) and the
 `mizar-test` task-20 reserve-bridge closeout. Steps 1-3 close audited
 soundness holes and settle semantic decisions before further pipeline growth;
 steps 4-8 are the implementation waves re-paced around them.
@@ -298,8 +410,8 @@ token, unpublished draft, or mock payload is not an accepted proof.
 | M1.1 Source proof inputs | [checker](./mizar-checker/en/todo.md) 258/272, [core](./mizar-core/en/todo.md) 33-37, [VC](./mizar-vc/en/todo.md) 32, and Step 5B.3 only where the chosen real case needs them | Identify the **smallest missing source-derived producer**; existing bounded theorem/reflexivity routes may already meet portions of this edge. Do not finish entire generalization families first or bypass Task 274 / Gate S1 where required. |
 | M1.2 Checkable evidence | [Step 7](#step-7--evidence-pipeline-integration--) item 2 (VC 60 built-ins) **or** item 1 (ATP with Kernel checking) | Only dispatch source slices with authentic formula, VC/goal/context, substitution and provenance. VC 60 is deferred where producers are absent; equality requires its Kernel-instance prerequisites. |
 | M1.3 Accepted status/witness | [Step 7](#step-7--evidence-pipeline-integration--) item 3 (Proof 23 / Artifact 25) | Requires a genuinely checked, correctly bound result. A flag/hash/token or untrusted backend result never upgrades status or creates a trusted witness. |
-| M1.4 Registered real services | [Step 6](#step-6--phase-output-publication-and-orchestration--) item 1 (Driver, IR, Build and phase producers) | Publish only producer-owned, snapshot-fresh phase outputs. Independent service prerequisites may execute while earlier proof edges are blocked. |
-| M1.5 Atomic verified emission | [Step 6](#step-6--phase-output-publication-and-orchestration--) item 3 (Artifact 17, with Proof/Artifact staging) | Keep deferred until real VerifiedArtifact inputs, checked witness staging, manifest/store publication, and validated reader reachability exist. |
+| M1.4 Registered real services | [Step 6](#step-6--phase-output-publication-and-orchestration-) item 1 (Driver, IR, Build and phase producers) | Publish only producer-owned, snapshot-fresh phase outputs. Independent service prerequisites may execute while earlier proof edges are blocked. |
+| M1.5 Atomic verified emission | [Step 6](#step-6--phase-output-publication-and-orchestration-) item 3 (Artifact 17, with Proof/Artifact staging) | Keep deferred until real VerifiedArtifact inputs, checked witness staging, manifest/store publication, and validated reader reachability exist. |
 
 **Muse selection procedure (repeat after every dispatched unit):**
 
