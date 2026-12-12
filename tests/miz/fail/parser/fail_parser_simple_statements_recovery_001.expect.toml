@@ -19,9 +19,27 @@ diagnostic_codes = [
   "malformed_term_expression",
   "missing_semicolon",
   "missing_semicolon",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
+  "malformed_term_expression",
 ]
 tags = ["active_parse_only", "allow_frontend_recovery_diagnostics"]
 spec_refs = [
   "spec.en.15.statements.syntax",
 ]
-notes = "Active parse-only runner coverage for parser task 16 missing type, formula, term, equals, skipped-tail, and semicolon-boundary recovery in simple statements."
+notes = "Active parse-only runner coverage for parser task 16 missing type, formula, term, equals, skipped-tail, semicolon-boundary recovery, and reserved set targets in simple statements."

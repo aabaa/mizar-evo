@@ -4585,32 +4585,25 @@ fn source_algorithm_direct_return_identity_preserves_upstream_order_and_inputs()
         );
         assert_eq!(format!("{source:?}{check:?}{symbols:?}"), before);
     });
-    let text = fs::read_to_string(
-        config()
-            .workspace_root
-            .join("tests/miz/pass/algorithms/pass_proof_verification_claim_block_theorem_001.miz"),
+    let (source, typed, symbols) = super::super::super::source_registration_inputs(
+        &config().workspace_root,
+        &super::super::super::tests::step5c14_claim_case(),
+        pre_cutover_frontend(HISTORICAL_CLAIM),
     )
     .unwrap();
-    with_source_algorithm_identity_inputs(
-        &text,
-        "owner-test",
-        "owners",
-        0,
-        |source, typed, symbols, check| {
-            let before = format!("{source:?}{typed:?}{symbols:?}{check:?}");
-            let fresh = authenticate(source, check.typed(), symbols).unwrap();
-            let expected = mizar_core::elaborator::lower_source_algorithms(&fresh).unwrap_err();
-            assert_eq!(expected, "algorithms.core.unsupported_source");
-            source_algorithm_direct_return_assert_error(
-                source,
-                check,
-                symbols,
-                VcId::new(usize::MAX),
-                &expected,
-            );
-            assert_eq!(format!("{source:?}{typed:?}{symbols:?}{check:?}"), before);
-        },
+    let check = authenticate(&source, &typed, &symbols).unwrap();
+    let before = format!("{source:?}{typed:?}{symbols:?}{check:?}");
+    let fresh = authenticate(&source, check.typed(), &symbols).unwrap();
+    let expected = mizar_core::elaborator::lower_source_algorithms(&fresh).unwrap_err();
+    assert_eq!(expected, "algorithms.core.unsupported_source");
+    source_algorithm_direct_return_assert_error(
+        &source,
+        &check,
+        &symbols,
+        VcId::new(usize::MAX),
+        &expected,
     );
+    assert_eq!(format!("{source:?}{typed:?}{symbols:?}{check:?}"), before);
 }
 
 #[test]

@@ -77,6 +77,12 @@ fn helpers_recognize_layout_symbol_shapes_and_string_shells() {
         "a+b",
         "[:",
         "@name",
+        "draft",
+        "false",
+        "impl",
+        "sorry",
+        "true",
+        "unsafe",
     ] {
         assert!(
             !is_constructor_name_spelling(spelling),

@@ -12,11 +12,11 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
     let repeated = super::super::run_parse_only_case(&config.workspace_root, &config.workspace_root.join("tests"), case, 132);
     assert_eq!(first.status, super::super::ParseOnlyCaseStatus::Passed, "{first:?}");
     assert_eq!(first, repeated);
-    let declarations = "definition\n let x be set;\n func ReplayDef: replay -> set equals x;\n coherence;\n func TrueDef: true -> set equals x;\n coherence;\n func FalseDef: false -> set equals x;\n coherence;\nend;\n";
+    let declarations = "definition\n let x be set;\n func EvidenceDef: evidence -> set equals x;\n coherence;\n func TrueDef: True -> set equals x;\n coherence;\n func FalseDef: False -> set equals x;\n coherence;\nend;\n";
     let active = format!("{declarations}{}\n", text.lines().take(4).collect::<Vec<_>>().join("\n"));
     for (source, prefix, expected_kind, count) in [
-        (text.as_str(), 0, SurfaceTokenKind::Identifier, 13),
-        (active.as_str(), declarations.len(), SurfaceTokenKind::UserSymbol, 10),
+        (text.as_str(), 0, SurfaceTokenKind::Identifier, 10),
+        (active.as_str(), declarations.len(), SurfaceTokenKind::UserSymbol, 8),
     ] {
         let output = super::super::formula_statement::step5c8_test_frontend(source);
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -24,10 +24,10 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
         assert!(ast.node_views().all(|v| !v.is_recovered()));
         assert!(ast.trivia().skipped_token_ranges().is_empty());
         let expected = [
-            ["replay: true"].as_slice(), &["replay: false"],
-            &["steps: 8", "replay: true", "timeout: 20", "nest: 3"],
-            &["replay: false", "steps: 8", "timeout: 20", "nest: 3"],
-            &[], &["steps: 8", "timeout: 20", "nest: 3"],
+            ["evidence: true"].as_slice(), &["evidence: false"],
+            &["timeout: 20", "evidence: true", "nest: 3"],
+            &["evidence: false", "timeout: 20", "nest: 3"],
+            &[], &["timeout: 20", "nest: 3"],
         ];
         let justifications = ast.node_views().filter_map(|v| v.as_computation_justification()).collect::<Vec<_>>();
         assert_eq!(justifications.len(), if prefix == 0 { 6 } else { 4 });
@@ -58,9 +58,9 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
                 let (name, value) = spelling.split_once(": ").unwrap();
                 assert_eq!(tokens.len(), 3);
                 for (token, word, offset, kind) in [
-                    (&tokens[0], name, offset, if name == "nest" { SurfaceTokenKind::ReservedWord } else if name == "replay" { expected_kind } else { SurfaceTokenKind::Identifier }),
+                    (&tokens[0], name, offset, if name == "nest" { SurfaceTokenKind::ReservedWord } else if name == "evidence" { expected_kind } else { SurfaceTokenKind::Identifier }),
                     (&tokens[1], ":", offset + name.len(), SurfaceTokenKind::ReservedSymbol),
-                    (&tokens[2], value, offset + name.len() + 2, if name == "replay" { expected_kind } else { SurfaceTokenKind::Numeral }),
+                    (&tokens[2], value, offset + name.len() + 2, if value == "true" || value == "false" { SurfaceTokenKind::ReservedWord } else { SurfaceTokenKind::Numeral }),
                 ] {
                     assert_eq!(token.as_token().unwrap().text.as_ref(), word);
                     assert_eq!(token.as_token().unwrap().kind, kind);
@@ -73,7 +73,7 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
         }
         if prefix == 0 {
             assert_eq!(ast.node_views().filter_map(|v| v.as_set_statement()).count(), 2);
-            for (target, rhs) in [("replay", "true"), ("false", "replay")] {
+            for (target, rhs) in [("replay", "True"), ("False", "replay")] {
                 let spelling = format!("set {target} = {rhs};");
                 let start = source.find(&spelling).unwrap();
                 let set = ast.node_views().filter_map(|v| v.as_set_statement()).find(|v| v.range().start == start).unwrap();
@@ -93,13 +93,18 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
         }
         let frontend = task257c4c1_frontend_output(source, 132 + usize::from(prefix > 0));
         assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
-        for token in frontend.tokens.tokens.iter().filter(|t| matches!(t.text.as_ref(), "replay" | "true" | "false")) {
-            assert_eq!(token.kind, if prefix > 0 && token.span.start >= prefix { TokenKind::UserSymbol } else { TokenKind::Identifier });
+        for token in frontend.tokens.tokens.iter().filter(|t| matches!(t.text.as_ref(), "evidence" | "replay" | "true" | "false" | "True" | "False")) {
+            let expected = match token.text.as_ref() {
+                "true" | "false" => TokenKind::ReservedWord,
+                "evidence" if prefix > 0 && token.span.start >= prefix => TokenKind::UserSymbol,
+                _ => TokenKind::Identifier,
+            };
+            assert_eq!(token.kind, expected, "{} at {}", token.text, token.span.start);
         }
         let current = frontend.cache_keys.ast.as_ref().unwrap();
-        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
+        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v33");
         let mut retained = current.clone();
-        retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v22");
+        retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v32");
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
         assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -126,23 +131,23 @@ fn computation_replay_recovery_keeps_legacy_anchors_option_ownership_and_success
     assert_eq!(first.status, super::super::ParseOnlyCaseStatus::Passed, "{first:?}");
     assert_eq!(first, repeated);
     let output = super::super::formula_statement::step5c8_test_frontend(&text);
-    assert_eq!(output.diagnostics.len(), 9, "{:?}", output.diagnostics);
+    assert_eq!(output.diagnostics.len(), 10, "{:?}", output.diagnostics);
     let ast = output.ast.unwrap();
-    assert_eq!(ast.node_views().filter_map(|v| v.as_computation_justification()).count(), 6);
+    assert_eq!(ast.node_views().filter_map(|v| v.as_computation_justification()).count(), 7);
     assert_eq!(ast.node_views().filter_map(|v| v.as_computation_option()).count(), 7);
-    assert_eq!(ast.node_views().filter_map(|v| v.as_set_statement()).count(), 6);
-    assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::MissingProofStep)).count(), 5);
-    assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::SkippedToken)).count(), 4);
-    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 9);
-    assert_eq!(ast.trivia().skipped_token_ranges().len(), 4);
+    assert_eq!(ast.node_views().filter_map(|v| v.as_set_statement()).count(), 7);
+    assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::MissingProofStep)).count(), 6);
+    assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::SkippedToken)).count(), 5);
+    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 11);
+    assert_eq!(ast.trivia().skipped_token_ranges().len(), 5);
     let mut diagnostics = output.diagnostics.iter();
     for (body, options, anchor, missing, skipped, successor) in [
-        ("replay: 1", ["replay:"].as_slice(), "1", true, "1", "after_replay_numeral"),
-        ("replay: maybe", &["replay:"], "maybe", true, "maybe", "after_replay_identifier"),
-        ("replay:", &["replay:"], ")", true, "", "after_replay_close"),
-        ("replay:, steps: 2", &["replay:", "steps: 2"], ",", true, "", "after_replay_comma"),
-        ("steps: true", &["steps:"], "true", true, "true", "after_steps_boolean"),
-        ("replay: true or false", &["replay: true"], "or", false, "or false", "after_replay_expression"),
+        ("evidence: 1", ["evidence:"].as_slice(), "1", true, "1", "after_evidence_numeral"),
+        ("evidence: maybe", &["evidence:"], "maybe", true, "maybe", "after_evidence_identifier"),
+        ("evidence:", &["evidence:"], ")", true, "", "after_evidence_close"),
+        ("evidence:, timeout: 2", &["evidence:", "timeout: 2"], ",", true, "", "after_evidence_comma"),
+        ("timeout: true", &["timeout:"], "true", true, "true", "after_timeout_boolean"),
+        ("evidence: true or false", &["evidence: true"], "or", false, "or false", "after_evidence_expression"),
     ] {
         let spelling = format!("thesis by computation({body});");
         let start = text.find(&spelling).unwrap();
@@ -152,7 +157,7 @@ fn computation_replay_recovery_keeps_legacy_anchors_option_ownership_and_success
         for _ in 0..usize::from(missing) + usize::from(!skipped.is_empty()) {
             let diagnostic = diagnostics.next().unwrap();
             assert_eq!(diagnostic.code, DiagnosticCode::Syntax("malformed_justification".into()));
-            let width = if skipped.is_empty() { 1 } else if body == "replay: maybe" { 5 } else if body == "steps: true" { 4 } else if missing { 1 } else { 2 };
+            let width = if skipped.is_empty() { 1 } else if body == "evidence: maybe" { 5 } else if body == "timeout: true" { 4 } else if missing { 1 } else { 2 };
             assert_eq!(diagnostic.location, DiagnosticLocation::SourceRange(range(ast.source_id, anchor, anchor + width)));
         }
         let justification = ast.node_views().filter_map(|v| v.as_computation_justification()).find(|v| v.range().start == start + "thesis by ".len()).unwrap();
@@ -212,6 +217,26 @@ fn computation_replay_recovery_keeps_legacy_anchors_option_ownership_and_success
         assert_eq!(reference.kind(), &K::TermReference);
         assert_eq!(ast.node_view(reference.children()[0]).unwrap().as_token().unwrap().text.as_ref(), "sentinel");
     }
+    let retired = "thesis by computation(replay: true);";
+    let retired_start = text.find(retired).unwrap();
+    let replay_start = retired_start + "thesis by computation(".len();
+    let retired_diagnostic = diagnostics.next().unwrap();
+    assert_eq!(retired_diagnostic.code, DiagnosticCode::Syntax("malformed_justification".into()));
+    assert_eq!(retired_diagnostic.location, DiagnosticLocation::SourceRange(range(ast.source_id, replay_start, replay_start + "replay".len())));
+    let retired_justification = ast.node_views().filter_map(|v| v.as_computation_justification()).find(|v| v.range().start == retired_start + "thesis by ".len()).unwrap();
+    assert_eq!(retired_justification.range(), range(ast.source_id, retired_start + "thesis by ".len(), retired_start + retired.len() - 1));
+    let retired_children = retired_justification.child_views().collect::<Vec<_>>();
+    assert_eq!(retired_children.iter().map(|v| &text[v.range().start..v.range().end]).collect::<Vec<_>>(), ["computation", "(", "", "replay: true", ")"]);
+    assert_eq!(retired_children[3].as_recovery(), Some(SyntaxRecoveryKind::SkippedToken));
+    assert_eq!(retired_children[3].range(), range(ast.source_id, replay_start, replay_start + "replay: true".len()));
+    assert_eq!(retired_children[2].as_recovery(), Some(SyntaxRecoveryKind::MissingProofStep));
+    assert_eq!(retired_children[2].range(), range(ast.source_id, replay_start, replay_start));
+    assert_eq!(retired_justification.child_views().filter(|v| v.as_computation_option().is_some()).count(), 0);
+    let retired_successor = "set after_replay = sentinel;";
+    let successor_start = text.find(retired_successor).unwrap();
+    let successor = ast.node_views().filter_map(|v| v.as_set_statement()).find(|v| v.range().start == successor_start).unwrap();
+    assert_eq!(successor.range(), range(ast.source_id, successor_start, successor_start + retired_successor.len()));
+    assert!(!successor.is_recovered());
     assert!(diagnostics.next().is_none());
     let bytes = ast.canonical_bytes().unwrap();
     let restored = mizar_syntax::SurfaceAst::from_canonical_bytes(&bytes, ast.source_id).unwrap();
@@ -241,9 +266,9 @@ fn computation_term_calls_preserve_direct_calls_callees_arguments_and_option_ord
     for ((line_start, _), expected) in text.match_indices("thesis by computation").zip([
         ["calc()"].as_slice(), &["calc(1,x,f(y),x |-> x,(x,y) |-> y)"], &["pkg.calc(x)"],
         &["pkg.tools.calc[set](x)"], &["calc[set](x)"],
-        &["calc()", "other(x)", "steps: 8", "timeout: 20", "nest: 3", "replay: true"],
-        &["steps: 8", "replay: false", "calc(x)", "other()"],
-        &["steps()", "replay()", "steps: 8", "replay: true"], &[], &["steps: 8", "timeout: 20", "nest: 3"],
+        &["calc()", "other(x)", "evidence: true", "timeout: 8", "nest: 3"],
+        &["calc(x)", "other()", "evidence: false", "timeout: 8", "nest: 3"],
+        &["steps()", "replay()", "timeout: 8", "evidence: true"], &[], &["timeout: 20", "nest: 3"],
     ]) {
         let start = line_start + "thesis by ".len();
         let semicolon = line_start + text[line_start..].find(';').unwrap();
@@ -349,7 +374,7 @@ fn computation_term_calls_preserve_direct_calls_callees_arguments_and_option_ord
         }
         assert_eq!(tokens, ast.token_views().filter(|v| v.range().start >= line_start && v.range().end <= semicolon + 1).map(|v| v.id()).collect::<Vec<_>>());
     }
-    assert_eq!((calls, options), (11, 11));
+    assert_eq!((calls, options), (11, 10));
     let after = text.find("set after_computation_calls = sentinel;").unwrap();
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range() == range(ast.source_id, after, text.trim_end().len()) && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 139);
@@ -360,7 +385,7 @@ fn computation_term_calls_preserve_direct_calls_callees_arguments_and_option_ord
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v33");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v25");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -502,8 +527,8 @@ fn computation_contextual_inputs_preserve_real_source_shapes_order_and_identity(
         &["inspect(not (x, y multi z), x = x)"], &["inspect(not (x, y do not multi z), x = x)"],
         &["copy_term((x, y) |-> x)"], &["copy_term(x qua object)"], &["copy_term([x, y])"],
         &["pkg.tools.inspect[set](A1 & A2, x = x)"],
-        &["inspect(A1 & A2, x = x)", "other(x)", "steps: 8", "timeout: 20", "nest: 3", "replay: true"],
-        &["steps: 8", "replay: false", "inspect(x = x, y = y)", "other()"],
+        &["inspect(A1 & A2, x = x)", "other(x)", "evidence: true", "timeout: 8", "nest: 3"],
+        &["inspect(x = x, y = y)", "other()", "evidence: false", "timeout: 8", "nest: 3"],
     ];
     assert_eq!(justifications.len(), expected_order.len());
     let mut calls = Vec::new();
@@ -637,7 +662,7 @@ fn computation_contextual_inputs_preserve_real_source_shapes_order_and_identity(
     assert_eq!(frontend.ast, repeated.ast);
     assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v7");
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v33");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v29");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

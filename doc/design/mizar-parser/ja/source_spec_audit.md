@@ -61,10 +61,6 @@ parser/test/trace sliceをclose済みである。
 | P-265-47 | `source_drift` / `test_expectation_drift` / `test_gap`（closed） | parserはomitted、explicit-`by`、proof-block `reconsider_tail`を受理し、active corpusはexact row 2件をcoverする。unchanged mixed recovery `.miz`はomitted formのerrorを期待しない。 | completed parser Task 47。semantic reconsiderはchecker authorityが所有しparser creditなし。 |
 | P-265-48 | `source_drift` / `test_gap`（closed） | parserはexact top-level Chapter-7 means/equals property-implementation form、append-only typed syntax、bounded recovery、active pass/fail parse-only evidenceを公開する。 | completed parser Task 48。Task-39 semantic activationはgatedのままでparser creditなし。 |
 
-`transitivity` は parser では明示的な future-reserved として残す。task 28 はすでに、
-古い TODO 文言が canonical property production とずれていることを design drift として
-記録している。現時点で `transitivity` property clause の parser grammar position はない。
-
 ## 公開 API 対応
 
 | 公開 surface | 仕様上の約束 | ソース | テスト証拠 | 所見 |
@@ -83,7 +79,7 @@ parser/test/trace sliceをclose済みである。
 | parsing は syntax-only: name resolution、type inference、overload selection、proof obligation、cache authority、owner-origin id を生成しない。 | `crates/mizar-parser/src/` は resolver/build/cache へ依存せず、semantic fact を生成しない。 | parser crate test と active corpus は syntax shape/diagnostics のみを検査する。 | 所見なし |
 | grammar code は parser event sink と文書化済み `mizar-syntax` builder/accessor 境界を通して出力し、raw rowan layout に依存しない。 | `src/event.rs`, `src/grammar.rs`, `src/module.rs`, `src/module/annotations.rs` | parser unit test と `mizar-syntax` builder/view test | 所見なし |
 | module skeleton、import、export、visibility wrapper、placeholder top-level dispatch は source order と recovery ownership を保つ。 | `src/module.rs`, `src/sync.rs` | `pass_parser_module_skeleton_001`, `pass_parser_import_items_001`, `pass_parser_export_visibility_001`, late import/export fail case | 所見なし |
-| type、term、formula、statement、proof、definition、operator declaration、property implementation、structure、registration、template、algorithm、claim、verification-clause、annotation、predicate redefinition-label surfaceはtask 36までとTasks 46-48を実装済み。 | `src/module.rs`, `src/module/annotations.rs`, `src/path.rs` | `tests/coverage/spec_trace.toml`のactive parser pass/fail corpus requirement、parser unit test、parse-only snapshot | 所見なし。P-043-01/P-046、P-265-47/P-265-48はclosed。 |
+| type、term、formula、statement、proof、definition、operator declaration、property implementation、structure、registration、template、algorithm、verification-clause、annotation、predicate redefinition-label surfaceはtask 36までとTasks 46-48を実装済み。 | `src/module.rs`, `src/module/annotations.rs`, `src/path.rs` | `tests/coverage/spec_trace.toml`のactive parser pass/fail corpus requirement、parser unit test、parse-only snapshot | 所見なし。P-043-01/P-046、P-265-47/P-265-48はclosed。 |
 | term Pratt parsing は `active_from`、newest active same-spelling metadata、prefix/postfix/infix binding power、固定最下位 term operator としての `qua`、non-associative diagnostic を尊重する。 | `src/grammar.rs`, `src/module.rs`, `src/pratt.rs` | parser operator unit test、`crates/mizar-parser/tests/determinism.rs`、`pass_parser_operator_terms_001`、operator fail case | 所見なし |
 | formula Pratt parsing は固定 connective precedence と外側 quantifier parsing を使う。 | `src/module.rs` | `pass_parser_formula_connectives_001` と formula fail corpus | 所見なし |
 | recovery は semicolon、`end`、top-level item start、category-local start、EOF で同期し、recover 可能な syntax には recovery node と diagnostic を出す。 | `src/recovery.rs`, `src/sync.rs`, `src/module.rs`, `src/module/annotations.rs` | fail parser corpus、parser recovery unit test、task-37 consolidation case、`parser_recovers_imported_postfix_fallback_ownership_matrix` | 所見なし。`PARSER-RECOVERY-B1B1P-P1`がexact 9-case fallback-ownership driftをcloseし、excluded/unclaimed controlを保持する。 |
@@ -102,14 +98,9 @@ task 43 では `crates/mizar-test/tests/metadata.rs` に機械的ガード
 active parser corpus source に `ReservedWord` token として出現し始めた場合も、
 監査更新を促すために失敗する。
 
-現在の parser-deferred reserved word は次のとおり。
-
-| 予約語 | 理由 |
-|---|---|
-| `transitivity` | provisional な Appendix A word list では予約済みだが、canonical な実装済み property production には含まれない。task 28 が design drift を記録済みであり、現時点の parser grammar position はない。 |
-
-その他すべての Appendix A 予約語は、少なくとも 1 つの active parser corpus `.miz`
-source に frontend `ReservedWord` token として出現している。
+第2.4節と付録 A の全133語が、実行対象の parser 入力で frontend の
+`ReservedWord` として現れる。保留はない。`claim`、`conditional`、
+`snapshot`、`transitivity` は識別子である。
 
 Bare `fail;`はparser構文のみを対象とする。message/report形式は第2.7/20.2.6章のlexical矛盾、reflected reportはAST-PARSE待ちを保持し、静的配置検査、Core/VC/MVM、acceptanceは延期する。
 

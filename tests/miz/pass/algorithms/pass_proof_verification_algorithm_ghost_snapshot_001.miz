@@ -4,7 +4,7 @@ definition
     ensures result = a
   do
     ghost var g := a;
-    snapshot s0;
+    ghost const before := g;
     return a;
   end;
 end;

@@ -1,14 +1,5 @@
-definition
-  algorithm Cl1()
-  do
-    return;
-  end;
-end;
-
-claim Cl1 do
-  theorem CT1: for X being set holds X = X
-  proof
-    let X be set;
-    thus X = X;
-  end;
+theorem CT1: for X being set holds X = X
+proof
+  let X be set;
+  thus X = X;
 end;

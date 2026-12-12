@@ -1,3 +1,4 @@
+use super::super::tests::{HISTORICAL_CLAIM, HISTORICAL_GHOST, pre_cutover_frontend};
 use super::*;
 
 fn config() -> crate::harness::DiscoveryConfig {

@@ -29,4 +29,4 @@ tags = ["active_parse_only", "allow_frontend_recovery_diagnostics"]
 spec_refs = [
   "spec.en.21.annotations.parser",
 ]
-notes = "Active task-35 parse-only recovery coverage for @latex non-string arguments, empty and comma-malformed generic annotation arguments, malformed @proof_hint option names and value forms, empty standalone diagnostic terms, malformed library annotation labels/trailing commas, and unmatched annotation delimiters."
+notes = "Active parse-only recovery coverage for @latex non-string arguments, empty and comma-malformed generic annotation arguments, malformed @proof_hint option names and value forms, empty standalone diagnostic terms, malformed library annotation labels/trailing commas, and unmatched annotation delimiters on an ordinary top-level theorem."

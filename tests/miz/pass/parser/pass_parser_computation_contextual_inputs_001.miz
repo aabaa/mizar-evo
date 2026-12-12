@@ -24,7 +24,7 @@ theorem ContextualInputs: thesis proof
   thus x = x by computation(copy_term(x qua object));
   thus x = x by computation(copy_term([x, y]));
   thus x = x by computation(pkg.tools.inspect[set](A1 & A2, x = x));
-  thus x = x by computation(inspect(A1 & A2, x = x), other(x), steps: 8, timeout: 20, nest: 3, replay: true);
-  thus x = x by computation(steps: 8, replay: false, inspect(x = x, y = y), other());
+  thus x = x by computation(inspect(A1 & A2, x = x), other(x), evidence: true, timeout: 8, nest: 3);
+  thus x = x by computation(inspect(x = x, y = y), other(), evidence: false, timeout: 8, nest: 3);
 end;
 set after_contextual_inputs = sentinel;

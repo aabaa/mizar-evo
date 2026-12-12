@@ -154,6 +154,10 @@ fn p10_for_rejects_scope_mutation_unsupported_bodies_and_processed() {
             ("assert i = i;", "assert unknown = i;"),
         ] {
             let text = source.replace(from, to);
+            if to == "snapshot s0;" {
+                assert!(pre_cutover_frontend(&text).diagnostics.is_empty());
+                assert!(pre_cutover_core(&case, &text).is_err());
+            }
             assert!(step5c14_static_core(&case, &text).is_err(), "{text}");
         }
     }
@@ -799,7 +803,7 @@ fn step5c14_static_seal_rejects_projection_environment_and_owner_corruption() {
     let case = step5c14_static_case("ghost_isolation");
     let text = std::fs::read_to_string(&case.source_path).unwrap();
     for text in [text, "definition let a be object; terminating algorithm ghostalgo(a) -> object ensures result = a do ghost var g := a; snapshot s0; return a; end; end;".to_owned()] {
-    let frontend = super::super::formula_statement::step5c8_test_frontend(&text);
+    let frontend = pre_cutover_frontend(&text);
     let ast = frontend.ast.clone().unwrap();
     let (source, typed, symbols) =
         super::super::source_registration_inputs(&step5c11_config().workspace_root, &case, frontend)
@@ -838,7 +842,7 @@ fn step5c14_static_seal_rejects_projection_environment_and_owner_corruption() {
         )
         .is_err()
     );
-    let changed = super::super::formula_statement::step5c8_test_frontend(
+    let changed = pre_cutover_frontend(
         &text.replace("ghostleak", "other_algorithm").replace("ghostalgo", "other_algorithm"),
     )
     .ast
@@ -846,8 +850,8 @@ fn step5c14_static_seal_rejects_projection_environment_and_owner_corruption() {
     let wrong =
         super::super::resolver_symbol_collection(&step5c11_config().workspace_root, &case, &changed);
     assert!(check_source_algorithm_types(&source, &typed, &wrong.env).is_err());
-    assert!(step5c14_static_core(&case, &format!("{text}\n{text}")).is_err());
-    assert!(step5c14_static_core(&case, &format!("{text} snapshot outside;")).is_err());
+    assert!(pre_cutover_core(&case, &format!("{text}\n{text}")).is_err());
+    assert!(pre_cutover_core(&case, &format!("{text} snapshot outside;")).is_err());
     }
 }
 
@@ -1175,7 +1179,7 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
             let (source, typed, symbols) = super::super::source_registration_inputs(
                 &config.workspace_root,
                 &case,
-                super::super::formula_statement::step5c8_test_frontend(&text),
+                pre_cutover_frontend(&text),
             )
             .unwrap();
             let checked = mizar_checker::type_checker::check_source_algorithm_types(
@@ -1184,7 +1188,7 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
             .unwrap();
             assert_eq!(checked.snapshots().len(), 2);
             let core = mizar_core::elaborator::lower_source_algorithms(&checked).unwrap();
-            assert_eq!(core, step5c14_static_core(&case, &text).unwrap());
+            assert_eq!(core, pre_cutover_core(&case, &text).unwrap());
             let output = build_control_flow_ir(&core);
             assert_eq!(output, build_control_flow_ir(&core));
             let (_, flow) = output.flows.iter().next().unwrap();
@@ -1323,9 +1327,52 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
             }
         }
     }
-    let original = "definition let a be object; terminating algorithm ghostalgo(a) -> object ensures result = a do ghost var g := a; snapshot s0; return a; end; end;";
-    let captured = step5c14_static_core(&case, original).unwrap();
-    let uncaptured = step5c14_static_core(&case, &original.replace("snapshot s0;", "")).unwrap();
+    let original = HISTORICAL_GHOST;
+    assert!(!super::super::formula_statement::step5c8_test_frontend(original).diagnostics.is_empty());
+    let case = step5c11_plan().cases.iter().find(|case| case.id.0 == "pass_proof_verification_algorithm_ghost_snapshot_001").unwrap().clone();
+    let (source, typed, symbols) = super::super::source_registration_inputs(
+        &config.workspace_root, &case, pre_cutover_frontend(original),
+    ).unwrap();
+    let checked = mizar_checker::type_checker::check_source_algorithm_types(&source, &typed, &symbols).unwrap();
+    let captured = mizar_core::elaborator::lower_source_algorithms(&checked).unwrap();
+    assert_eq!(captured, step5c14_algorithm_core(&case, pre_cutover_frontend(original)).unwrap());
+    let flow = build_control_flow_ir(&captured);
+    let (_, flow) = flow.flows.iter().next().unwrap();
+    let (_, algorithm) = captured.algorithms().iter().next().unwrap();
+    let site = algorithm.statements[1];
+    let S::Snapshot { name, captures } = &captured.algorithm_statements().get(site).unwrap().kind else { panic!() };
+    assert_eq!(checked.snapshots().len(), 1);
+    let (sealed_name, sealed) = checked.snapshots().values().next().unwrap();
+    assert_eq!(name, sealed_name);
+    assert_eq!(sealed.len(), 2);
+    assert_eq!(captures.len(), 2);
+    assert_ne!(captures[0], captures[1]);
+    let P::Snapshot { context, captures: locals, .. } = &flow.source_map.statement_placements[&site] else { panic!() };
+    assert_eq!(locals.len(), 2);
+    for ((binding, var), local) in sealed.iter().zip(captures).zip(locals) {
+        let binder = &flow.locals.get(*local).unwrap().binder;
+        assert_eq!(binder.var, *var);
+        let declaration = checked.bindings().bindings().get(*binding).unwrap().declaration_range;
+        assert_eq!(binder.source.anchor, mizar_core::core_ir::CoreSourceAnchor::SourceRange(declaration));
+        assert!(flow.contexts.get(*context).unwrap().definitely_initialized.contains(local));
+    }
+    assert_eq!(flow.ghost_effects.ghost_assignment_effects.len(), 1);
+    use sha2::{Digest, Sha256};
+    let historical = mizar_vc::generator::generate_source_algorithm_postconditions(
+        &captured, super::super::shared::snapshot_id(0),
+        &mizar_vc::vc_ir::GenerationSchemaVersion::new("mizar-vc-generation-step5c14-ghost-snapshot-v1"),
+        &mizar_vc::vc_ir::VcSchemaVersion::new("mizar-vc-vcset-step5c14-ghost-snapshot-v1"),
+    ).unwrap();
+    assert_eq!(
+        <[u8; 32]>::from(Sha256::digest(historical.debug_text())),
+        [
+            0xc3, 0xd2, 0xe8, 0x56, 0xa7, 0x1a, 0x1d, 0xa4,
+            0xdb, 0x36, 0xc3, 0xb7, 0xc4, 0x25, 0x81, 0xa8,
+            0x0b, 0xc6, 0x20, 0x36, 0x99, 0x2a, 0xdc, 0x82,
+            0xa4, 0x84, 0x72, 0x2c, 0x9a, 0xfd, 0x43, 0x10,
+        ]
+    );
+    let uncaptured = pre_cutover_core(&case, &original.replace("snapshot s0;", "")).unwrap();
     assert_eq!(captured.terms().len(), uncaptured.terms().len());
     assert_eq!(captured.formulas().len(), uncaptured.formulas().len());
     let vcs = step5c14_return_vcs(&captured).unwrap();
@@ -1410,7 +1457,7 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
         original.replace("g :=", "hidden :="),
         original.replace("s0", "state"),
     ] {
-        let core = step5c14_static_core(&case, &text).unwrap();
+        let core = pre_cutover_core(&case, &text).unwrap();
         assert!(step5c14_return_vcs(&core).is_ok());
     }
     for (old, new) in [
@@ -1421,7 +1468,7 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
         ("return a;", "return s0.a;"),
     ] {
         assert!(
-            step5c14_static_core(&case, &original.replace(old, new)).is_err(),
+            pre_cutover_core(&case, &original.replace(old, new)).is_err(),
             "{new}"
         );
     }
@@ -1430,7 +1477,7 @@ fn step5c14_snapshot_preserves_visible_storage_and_capture_point() {
 #[test]
 fn step5c14_snapshot_rejects_source_owner_and_hidden_storage_corruption() {
     use mizar_core::core_ir::*;
-    let core = step5c14_static_core(&step5c14_return_case(), "definition let a be object; terminating algorithm snap(a) -> object ensures result = a do var a := a; snapshot here; return a; end; end;").unwrap();
+    let core = pre_cutover_core(&step5c14_return_case(), "definition let a be object; terminating algorithm snap(a) -> object ensures result = a do var a := a; snapshot here; return a; end; end;").unwrap();
     let (_, algorithm) = core.algorithms().iter().next().unwrap();
     let snapshot = algorithm.statements[1];
     assert!(step5c14_return_vcs(&core).is_ok());
@@ -3198,7 +3245,25 @@ fn step5c14_claim_retains_target_quantification_local_goal_and_handoff() {
     };
     use mizar_vc::vc_ir::{ContextEntryKind, SeedVcMapping, VcFormulaRef, VcStatus};
     let case = step5c14_claim_case();
-    let text = std::fs::read_to_string(&case.source_path).unwrap();
+    let ordinary = std::fs::read_to_string(&case.source_path).unwrap();
+    let core = step5c14_claim_core(&case, &ordinary, false).unwrap();
+    let (_, proof) = core.proofs().iter().next().unwrap();
+    assert!(core.algorithms().is_empty());
+    assert!(core.items().get(proof.item).unwrap().dependencies.is_empty());
+    let F::Forall { binders, .. } = &core.formulas().get(proof.proposition).unwrap().kind else { panic!() };
+    let P::IntroduceBinder { binder, child } = &core.proof_nodes().get(proof.root).unwrap().kind else { panic!() };
+    assert_ne!(binders[0].var, binder.var);
+    let P::TerminalGoal { obligation, .. } = &core.proof_nodes().get(*child).unwrap().kind else { panic!() };
+    let goal = core.obligation_seeds().get(*obligation).unwrap();
+    assert_eq!(goal.context, [binder.ty_guard.unwrap()]);
+    let F::Equals { left, right } = core.formulas().get(goal.goal.unwrap()).unwrap().kind else { panic!() };
+    for term in [left, right] {
+        assert_eq!(core.terms().get(term).unwrap().kind, T::Var(binder.var));
+    }
+
+    let text = HISTORICAL_CLAIM.to_owned();
+    let current = super::super::formula_statement::step5c8_test_frontend(&text);
+    assert!(!current.diagnostics.is_empty());
     for (source, expected_algorithm) in [
         (text.clone(), "Cl1"),
         (
@@ -3215,13 +3280,13 @@ fn step5c14_claim_retains_target_quantification_local_goal_and_handoff() {
             "Cl1",
         ),
     ] {
-        let core = step5c14_claim_core(&case, &source).unwrap();
-        let replay = step5c14_claim_core(&case, &source).unwrap();
+        let core = step5c14_claim_core(&case, &source, true).unwrap();
+        let replay = step5c14_claim_core(&case, &source, true).unwrap();
         assert_eq!(core, replay);
         let (algorithm_id, algorithm) = core.algorithms().iter().next().unwrap();
         let (_, proof) = core.proofs().iter().next().unwrap();
         let item = core.items().get(proof.item).unwrap();
-        let ast = super::super::formula_statement::step5c8_test_frontend(&source)
+        let ast = pre_cutover_frontend(&source)
             .ast
             .unwrap();
         let resolver =
@@ -3292,6 +3357,18 @@ fn step5c14_claim_retains_target_quantification_local_goal_and_handoff() {
             vcs.debug_text(),
             step5c14_claim_vcs(&replay).unwrap().debug_text()
         );
+        if source == HISTORICAL_CLAIM {
+            use sha2::{Digest, Sha256};
+            assert_eq!(
+                <[u8; 32]>::from(Sha256::digest(vcs.debug_text())),
+                [
+                    0xb4, 0x44, 0x54, 0x3b, 0x96, 0x63, 0xab, 0x22,
+                    0xa8, 0xec, 0x31, 0x5e, 0x1d, 0x71, 0x14, 0xc1,
+                    0x92, 0xee, 0xc3, 0x2e, 0x9c, 0xe5, 0xc0, 0x5e,
+                    0xb5, 0x21, 0x4a, 0x58, 0xf1, 0x90, 0x40, 0xa3,
+                ]
+            );
+        }
         assert_eq!(vcs.vcs().len(), 1);
         assert_eq!(vcs.seed_accounting().len(), 2);
         assert!(vcs.generated_formulas().is_empty());
@@ -3355,7 +3432,39 @@ fn step5c14_claim_retains_target_quantification_local_goal_and_handoff() {
 #[test]
 fn step5c14_claim_rejects_unsupported_source_without_partial_output() {
     let case = step5c14_claim_case();
-    let source = std::fs::read_to_string(&case.source_path).unwrap();
+    // Keep the retired parser-input recovery sequence alongside the current source refusals.
+    let recovery = pre_cutover_frontend("definition
+  algorithm Broken[](,) ->
+  do
+    claim Inside do
+      theorem BadPlace: thesis;
+    end;
+    const ;
+    ghost ;
+    snapshot ;
+    return by A;
+    x := ;
+  end
+end;
+
+claim do
+  Bad;
+  @[label]
+  theorem Deferred: thesis;
+end
+");
+    let input = step5c11_plan().cases.iter()
+        .find(|case| case.id.0 == "fail_parser_algorithms_claims_recovery_001").unwrap();
+    let codes = super::super::shared::assertion_diagnostic_codes(input, &recovery.diagnostics);
+    let term = "malformed_term_expression";
+    let formula = "malformed_formula_expression";
+    let semi = "missing_semicolon";
+    assert_eq!(codes, [
+        term, term, "malformed_type_expression", formula,
+        term, term, term, term, term, term, term, semi, term, formula, semi,
+    ]);
+
+    let source = HISTORICAL_CLAIM.to_owned();
     for (from, to) in [
         ("claim Cl1", "claim Missing"),
         ("claim Cl1", "claim CT1"),
@@ -3379,14 +3488,14 @@ fn step5c14_claim_rejects_unsupported_source_without_partial_output() {
     ] {
         let changed = source.replacen(from, to, 1);
         assert_ne!(changed, source);
-        let frontend = super::super::formula_statement::step5c8_test_frontend(&changed);
+        let frontend = pre_cutover_frontend(&changed);
         assert!(
             frontend.diagnostics.is_empty(),
             "semantic control {from} -> {to}: {:?}",
             frontend.diagnostics
         );
         assert!(
-            step5c14_claim_core(&case, &changed).is_err(),
+            step5c14_claim_core(&case, &changed, true).is_err(),
             "accepted {from} -> {to}"
         );
     }
@@ -3398,33 +3507,33 @@ fn step5c14_claim_rejects_unsupported_source_without_partial_output() {
         format!("{source}\n theorem Extra: contradiction;"),
         source.replace("  proof\n    let X be set;\n    thus X = X;\n  end;", ";"),
     ] {
-        let frontend = super::super::formula_statement::step5c8_test_frontend(&changed);
+        let frontend = pre_cutover_frontend(&changed);
         assert!(
             frontend.diagnostics.is_empty(),
             "semantic control {changed}: {:?}",
             frontend.diagnostics
         );
         assert!(
-            step5c14_claim_core(&case, &changed).is_err(),
+            step5c14_claim_core(&case, &changed, true).is_err(),
             "accepted {changed}"
         );
     }
     let malformed = source.replace("return;", "return @;");
-    let frontend = super::super::formula_statement::step5c8_test_frontend(&malformed);
+    let frontend = pre_cutover_frontend(&malformed);
     assert!(!frontend.diagnostics.is_empty());
-    let error = step5c14_claim_core(&case, &malformed).unwrap_err();
+    let error = step5c14_claim_core(&case, &malformed, true).unwrap_err();
     assert!(
         error == "registration.frontend_diagnostics" || error == "missing AST",
         "{error}"
     );
     let duplicate = format!("{algorithm}\n{source}");
     assert!(
-        super::super::formula_statement::step5c8_test_frontend(&duplicate)
+        pre_cutover_frontend(&duplicate)
             .diagnostics
             .is_empty()
     );
     assert_eq!(
-        step5c14_claim_core(&case, &duplicate).unwrap_err(),
+        step5c14_claim_core(&case, &duplicate, true).unwrap_err(),
         "registration.resolver_diagnostics"
     );
 }
@@ -3436,8 +3545,8 @@ fn step5c14_claim_rejects_coherent_core_corruption_and_unused_rows() {
         CoreProofNodeKind as P, CoreSourceAnchor, CoreTermKind as T,
     };
     let case = step5c14_claim_case();
-    let text = std::fs::read_to_string(&case.source_path).unwrap();
-    let core = step5c14_claim_core(&case, &text).unwrap();
+    let text = HISTORICAL_CLAIM.to_owned();
+    let core = step5c14_claim_core(&case, &text, true).unwrap();
     let (algorithm_id, algorithm) = core.algorithms().iter().next().unwrap();
     let (proof_id, proof) = core.proofs().iter().next().unwrap();
     let P::IntroduceBinder { binder, child } = &core.proof_nodes().get(proof.root).unwrap().kind
@@ -3849,8 +3958,8 @@ fn step5c14_claim_rejects_genuine_foreign_and_stale_algorithm_seals() {
     };
     let root = step5c11_config().workspace_root;
     let case = step5c14_claim_case();
-    let text = std::fs::read_to_string(&case.source_path).unwrap();
-    let frontend = super::super::formula_statement::step5c8_test_frontend(&text);
+    let text = HISTORICAL_CLAIM.to_owned();
+    let frontend = pre_cutover_frontend(&text);
     let ast = frontend.ast.clone().unwrap();
     let (source, nodes, symbols) =
         super::super::source_registration_inputs(&root, &case, frontend).unwrap();
@@ -3915,7 +4024,6 @@ fn step5c14_claim_rejects_genuine_foreign_and_stale_algorithm_seals() {
         let frontend = if variant == "source" {
             use mizar_frontend::{
                 orchestration::Frontend,
-                parsing::MizarParserSeam,
                 source::{FrontendSourceLoader, SourceUnitRequest},
             };
             use mizar_session::{
@@ -3938,7 +4046,7 @@ fn step5c14_claim_rejects_genuine_foreign_and_stale_algorithm_seals() {
             let output = Frontend::new(
                 FrontendSourceLoader::new(DiskSourceLoader::new(&directory)),
                 super::super::ParseOnlyImportProvider,
-                MizarParserSeam,
+                PreCutoverParser,
             )
             .run(
                 SourceUnitRequest {
@@ -3962,7 +4070,7 @@ fn step5c14_claim_rejects_genuine_foreign_and_stale_algorithm_seals() {
                 diagnostics: output.diagnostics,
             }
         } else {
-            super::super::formula_statement::step5c8_test_frontend(&alternate_text)
+            pre_cutover_frontend(&alternate_text)
         };
         let alternate_ast = frontend.ast.clone().unwrap();
         let (alternate_source, alternate_nodes, alternate_symbols) =

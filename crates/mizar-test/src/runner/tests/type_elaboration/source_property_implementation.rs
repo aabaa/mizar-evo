@@ -243,7 +243,7 @@ fn task264_two_case_trace_selection_and_mixed_boundaries_are_exact() {
         .find(|row| row.stage == crate::staged_model::Stage::TypeElaboration)
         .expect("Task264 type coverage stage");
     assert_eq!((type_stage.requirements, type_stage.covered), (308, 296));
-    assert_eq!((plan.warning_count(), plan.error_count()), (23, 0));
+    assert_eq!((plan.warning_count(), plan.error_count()), (22, 0));
 
     let inactive = plan
         .cases

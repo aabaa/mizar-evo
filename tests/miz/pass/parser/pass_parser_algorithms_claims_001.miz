@@ -5,9 +5,9 @@ definition
     const c := y as set by ConstOk;
     ghost var seen := c;
     ghost const witness := seen;
+    ghost const before := y;
     y := c;
     ghost seen := y;
-    snapshot Init;
     return y by ReturnOk;
   end;
 
@@ -17,7 +17,5 @@ definition
   end;
 end;
 
-claim choose do
-  theorem InitState: thesis;
-  lemma Progress: thesis;
-end;
+theorem InitState: thesis;
+lemma Progress: thesis;

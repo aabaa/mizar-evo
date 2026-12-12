@@ -62,11 +62,6 @@ Task 265 identified the following classified execution ownership. Tasks 47 and
 | P-265-47 | `source_drift` / `test_expectation_drift` / `test_gap` (closed) | The parser now accepts omitted, explicit-`by`, and proof-block `reconsider_tail`; the active corpus covers the two exact rows and the unchanged mixed recovery `.miz` no longer expects an error for the omitted form. | Completed parser Task 47. Semantic reconsider remains owned by checker authority and receives no parser credit. |
 | P-265-48 | `source_drift` / `test_gap` (closed) | The parser now exposes the exact top-level Chapter-7 means/equals property-implementation form, append-only typed syntax, bounded recovery, and active pass/fail parse-only evidence. | Completed parser Task 48. Task-39 semantic activation remains gated and receives no parser credit. |
 
-`transitivity` remains explicitly future-reserved for parser purposes. Task 28
-already records the old TODO wording as design drift against the canonical
-property productions; there is no current parser grammar position for a
-`transitivity` property clause.
-
 ## Public API Trace
 
 | Public surface | Spec promise | Source | Test evidence | Finding |
@@ -85,7 +80,7 @@ property productions; there is no current parser grammar position for a
 | Parsing is syntax-only: no name resolution, type inference, overload selection, proof obligations, cache authority, or owner-origin ids. | `crates/mizar-parser/src/` has no resolver/build/cache dependencies; semantic facts are not produced by parser nodes. | parser crate tests and active corpus assert syntax shapes/diagnostics only. | No finding |
 | Grammar code emits through the parser event sink and documented `mizar-syntax` builder/accessor boundary, not raw rowan layout. | `src/event.rs`, `src/grammar.rs`, `src/module.rs`, `src/module/annotations.rs` | parser unit tests plus `mizar-syntax` builder/view tests | No finding |
 | Module skeleton, imports, exports, visibility wrappers, and placeholder top-level dispatch keep source order and recovery ownership. | `src/module.rs`, `src/sync.rs` | `pass_parser_module_skeleton_001`, `pass_parser_import_items_001`, `pass_parser_export_visibility_001`, late import/export fail cases | No finding |
-| Type, term, formula, statement, proof, definition, operator declaration, property implementation, structure, registration, template, algorithm, claim, verification-clause, annotation, and predicate redefinition-label surfaces are implemented through task 36 plus Tasks 46-48. | `src/module.rs`, `src/module/annotations.rs`, `src/path.rs` | active parser pass/fail corpus requirements in `tests/coverage/spec_trace.toml`, parser unit tests, parse-only snapshots | No finding; P-043-01/P-046, P-265-47, and P-265-48 are closed. |
+| Type, term, formula, statement, proof, definition, operator declaration, property implementation, structure, registration, template, algorithm, verification-clause, annotation, and predicate redefinition-label surfaces are implemented through task 36 plus Tasks 46-48. | `src/module.rs`, `src/module/annotations.rs`, `src/path.rs` | active parser pass/fail corpus requirements in `tests/coverage/spec_trace.toml`, parser unit tests, parse-only snapshots | No finding; P-043-01/P-046, P-265-47, and P-265-48 are closed. |
 | Term Pratt parsing respects `active_from`, newest active same-spelling metadata, prefix/postfix/infix binding powers, `qua` as the fixed lowest term operator, and non-associative diagnostics. | `src/grammar.rs`, `src/module.rs`, `src/pratt.rs` | parser operator unit tests, `crates/mizar-parser/tests/determinism.rs`, `pass_parser_operator_terms_001`, operator fail cases | No finding |
 | Formula Pratt parsing uses fixed connective precedence and outer quantifier parsing. | `src/module.rs` | `pass_parser_formula_connectives_001` and formula fail corpus | No finding |
 | Recovery synchronizes at semicolons, `end`, top-level item starts, category-local starts, and EOF; recoverable syntax emits recovery nodes and diagnostics. | `src/recovery.rs`, `src/sync.rs`, `src/module.rs`, `src/module/annotations.rs` | fail parser corpus, parser recovery unit tests, task-37 consolidation cases, `parser_recovers_imported_postfix_fallback_ownership_matrix` | No finding; `PARSER-RECOVERY-B1B1P-P1` closes the exact nine-case fallback-ownership drift while preserving excluded and unclaimed controls. |
@@ -106,14 +101,9 @@ parser-deferred reserved word. It also fails if a deferred reserved word
 disappears from Appendix A or starts appearing as a `ReservedWord` token in
 active parser corpus sources without this audit being refreshed.
 
-Current parser-deferred reserved words:
-
-| Word | Reason |
-|---|---|
-| `transitivity` | Reserved by the provisional Appendix A word list, but not part of the canonical implemented property productions; task 28 records the design drift and there is no current parser grammar position. |
-
-All other Appendix A reserved words appear in at least one active parser corpus
-`.miz` source as frontend `ReservedWord` tokens.
+All 133 words in §2.4 and Appendix A occur as frontend `ReservedWord` tokens
+in active parser sources. None are deferred. The released names `claim`,
+`conditional`, `snapshot` and `transitivity` are identifiers.
 
 Bare `fail;` is covered as parser syntax only; message/report forms remain blocked by the Chapter2.7/20.2.6 lexical conflict and reflected reports by AST-PARSE. Static failure placement, Core/VC/MVM and acceptance remain deferred.
 

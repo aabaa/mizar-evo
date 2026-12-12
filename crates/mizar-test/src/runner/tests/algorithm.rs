@@ -12415,7 +12415,11 @@ fn algorithm_ordinary_occurrences_preserve_source_binding_targets() {
         let (source, typed, symbols) = super::super::source_registration_inputs(
             &config.workspace_root,
             &case,
-            super::super::formula_statement::step5c8_test_frontend(text),
+            if label == "shadow_snapshot" {
+                pre_cutover_frontend(text)
+            } else {
+                super::super::formula_statement::step5c8_test_frontend(text)
+            },
         )
         .unwrap();
         let checked =
@@ -12500,7 +12504,12 @@ fn algorithm_ordinary_occurrences_preserve_source_binding_targets() {
         );
         assert_eq!(checked.typed(), &typed);
         let core = mizar_core::elaborator::lower_source_algorithms(&checked).unwrap();
-        assert_eq!(core, step5c14_static_core(&case, text).unwrap());
+        let replay = if label == "shadow_snapshot" {
+            pre_cutover_core(&case, text)
+        } else {
+            step5c14_static_core(&case, text)
+        };
+        assert_eq!(core, replay.unwrap());
         eprintln!(
             "ALGORITHM_OCCURRENCE_BASELINE:{label}:{:?}",
             (&checked, &core)
@@ -12638,7 +12647,7 @@ fn algorithm_formula_rhs_preserves_direct_payloads_terms_and_statement_boundarie
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v33");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v24");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -13001,7 +13010,7 @@ fn algorithm_boolean_operands_preserve_references_predicates_and_declaration_tai
     assert_eq!(token_key.parser_lexing_plan, retained_token.parser_lexing_plan);
     assert_ne!(token_key.stable_hash(), retained_token.stable_hash());
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v32");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v33");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v28");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

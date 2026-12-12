@@ -125,11 +125,10 @@ export_prelude     ::= { export_stmt } ;
 declaration        ::= definition_block
                      | reserve_decl
                      | registration_block
-                     | claim_block
                      | [ visibility ] theorem_item
                      | [ visibility ] notation_decl ;
 visibility         ::= "private" | "public" ;
-theorem_status     ::= "open" | "assumed" | "conditional" ;
+theorem_status     ::= "open" | "assumed" ;
 theorem_role       ::= "theorem" | "lemma" ;
 notation_decl      ::= operator_decl | synonym_def | antonym_def ;
 ```
@@ -139,8 +138,8 @@ skeleton を構築する。parser は `CompilationUnit` node を送出し、そ�
 `ItemList` を 1 つ持たせる。`ItemList` には、source order の concrete item node、
 まだ concrete でない認識済み top-level start に対応する `PlaceholderItem` node、
 skip された top-level input の `SkippedToken` recovery node が入る。認識する start は `import`、`export`、
-`definition`、`reserve`、`registration`、`claim`、`theorem`、`lemma`、
-theorem-status prefix の `open` / `assumed` / `conditional`、visibility prefix の
+`definition`、`reserve`、`registration`、`theorem`、`lemma`、
+theorem-status prefix の `open` / `assumed`、visibility prefix の
 `private` / `public`、notation start の `infix_operator`、`prefix_operator`、
 `postfix_operator`、`synonym`、`antonym` である。task 6 以降、`import` は import
 prelude がまだ開いている場合だけ concrete item になり、それより後の `import`
@@ -148,7 +147,7 @@ token は位置が不正な top-level input として回復する。
 
 `@[` または `@identifier` で始まる連続した annotation prefix は task 35 以後
 parser-visible である。表現済み declaration と top-level block、statement、
-algorithm statement、definition content、registration content、claim-local item の
+algorithm statement、definition content、registration content の
 eligible start は、placeholder-only prefix token ではなく concrete `Annotation` /
 `LibraryAnnotation` child を所有する。import/export prelude item は
 `annotated_declaration` の外側に残り、annotation prefix を受け付けない。malformed annotation argument、option、delimiter
@@ -245,15 +244,15 @@ parsed `Annotation` prefix node があればそれら、`private` または `pub
 notation target と短い legacy theorem fragment は `PlaceholderItem` target のままである。
 template predicate argument を含む theorem payload は task 31 以後、周辺 theorem shape が
 表現可能な場合には concrete theorem target として parse される。合法 target start は
-`theorem`、`lemma`、theorem status と theorem role の組（`open`、`assumed`、
-`conditional` の後に `theorem` または `lemma`）、および notation start の
+`theorem`、`lemma`、theorem status と theorem role の組（`open` または `assumed`
+の後に `theorem` または `lemma`）、および notation start の
 `infix_operator`、`prefix_operator`、`postfix_operator`、`synonym`、`antonym` である。
 他の top-level declaration への visibility、duplicate visibility marker、dangling
 marker は `MalformedVisibility` を使い、statement semicolon より前に malformed tail
 token があれば単一の `VisibleItem` 内部で skip する。semicolon だけの dangling
 marker では、空の recovery node を作らず semicolon を `VisibleItem` の直接 child として
 残す。不正な target が block-like な top-level declaration（`definition`、
-`registration`、`claim`）である場合、同じ recovery が matching `end` までを
+`registration`）である場合、同じ recovery が matching `end` までを
 malformed target として所有する。後続 semicolon があれば wrapper の statement
 terminator のままにし、追加の top-level recovery node へ cascade しないようにする。
 
@@ -902,7 +901,7 @@ computation_argument     ::= computation_option | computation_term_call ;
 computation_term_call    ::= identifier { "." identifier } [ template_arguments ]
                               "(" [ term_expression { "," term_expression } ] ")" ;
 computation_option       ::= ( "steps" | "timeout" | "nest" )
-                              ":" numeral | "replay" ":" ( "true" | "false" ) ;
+                              ":" numeral | "evidence" ":" ( "true" | "false" ) ;
 let_statement            ::= "let" qualified_variable_segment
                               { "," qualified_variable_segment }
                               [ "such" condition_list ]
@@ -934,7 +933,7 @@ compound `.{` token、comma token で区切られた 1 個以上の `GroupedRefe
 存在する場合の `}` を所有する。`BulkReference` は `NamespacePath` と compound `.*`
 token を所有する。`ComputationJustification` は `computation` token と任意の
 parenthesized な順序付き option/call list を所有し、各 `ComputationOption` は option keyword、colon
-token、numeral または contextual replay boolean token を所有する。
+token、numeral または reserved Boolean token を所有する。
 
 Task 17 は、この増分で十分小さく扱える canonical host でだけ justification を消費する。
 `let ... by refs;` は task-16 placeholder behavior から `LetStatement` へ更新される。
@@ -1246,7 +1245,7 @@ validity は検証せず、reference resolution、proof obligation、theorem val
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" | "conditional" ;
+theorem_status   ::= "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 justification    ::= justification_clause | proof_block ;
 proof_block      ::= "proof" reasoning "end" ;
@@ -1963,6 +1962,10 @@ diagnostic として残る。
 
 ### Task 32: algorithm ブロック・代入・宣言・claim
 
+現在のソースでは第20.6節に従い、局所的な ghost 束縛と通常の定理を使う。
+以下の Task 32 の `SnapshotStatement` と `ClaimBlockItem` の記述は過去の
+parser 入力だけに適用し、どちらの構文も現在のソースでは受理しない。
+
 Task 32 は Chapter 20 の contract を含まない algorithm / claim syntax を
 parser-visible にする。definition block は `algorithm` content を受け付け、
 `public` / `private` visibility wrapper は `VisibleItem` を通じて表現する。
@@ -2115,9 +2118,9 @@ standalone_diagnostic  ::= ( "@show_type" | "@eval" ) "(" term_expression ")" ;
 Attachable prefix は `Annotation`、`LibraryAnnotation`、`AnnotationLabelList`、
 `AnnotationLabel`、`AnnotationArgumentList`、`AnnotationArgument`、
 `ProofHintOptionList`、`ProofHintOption` node で表す。parser は visible / bare
-theorem・lemma item、top-level definition / registration / claim block item、
-definition content、registration content、ordinary proof statement、algorithm statement、
-claim-local theorem・lemma item の前でこれらを受け付ける。
+theorem・lemma item、top-level definition / registration block item、
+definition content、registration content、ordinary proof statement、algorithm statement
+の前でこれらを受け付ける。
 Appendix A.12 は import/export prelude item を `annotated_declaration` の外側に置くため、
 それらは annotation host ではない。host が既に concrete syntax node を持つ場合、task 35 は
 必要に応じて `AnnotatedStatement`、`AnnotatedAlgorithmStatement`、
@@ -2234,8 +2237,8 @@ diagnostic / recovery node を維持する。AST kind、public API、diagnostic 
 
 expr、Binder、文脈依存RHS/入力、定義ラベル、計算構文は §§3.3/13.10/20.1.1/20.2.5 と Appendix A に従う。
 構文候補を checker/RESOLVE33 に渡す。parser は terminating 限定ラベル、反射/計算入力の thesis 位置、呼出/引用形式を検査し、期待型、同一性、参照意味は消費側が所有する。
-lexer/frontend/syntax の語彙を拡張し、terminating の任意ラベルと replay/呼出入力のソース順・回復を保つ。
-テストは expr 型引数、Binder の最弱・右結合/全体 qua、式パターン/RHS、呼出とオプション、replay と terminating ラベルを扱う。不正な expr/Binder head、呼出でない引数、真偽値でない replay、partial ラベルを拒否し、回復も検査する。
+lexer/frontend/syntax の語彙を拡張し、terminating の任意ラベルと evidence オプションと呼出入力のソース順・回復を保つ。
+テストは expr 型引数、Binder の最弱・右結合/全体 qua、式パターン/RHS、呼出とオプション、evidence と terminating ラベルを扱う。不正な expr/Binder head、呼出でない引数、真偽値でない evidence、`replay:`、partial ラベルを拒否し、回復も検査する。
 
 ## General Constructor Actual Boundary
 
@@ -2265,7 +2268,10 @@ Lexerはfailを予約する。message形式はlexical authority決定待ち。�
 
 ## Computation Replay Syntax Boundary
 
-option 位置だけで厳密な replay と true/false を Identifier または UserSymbol として受理する。数値 option の token class と numeral 値、source 順の raw token、既存の欠落 operand/tail recovery を維持する。steps 専用 theorem consumer は replay option を theorems.source.invalid で拒否し、実効 policy の転送・実行・replay evidence は deferred とする。
+オプション名 `evidence` は Identifier または UserSymbol で、値は予約語の
+`true` または `false` に限る。`replay:` は通常の回復処理で拒否する。
+ソース順・範囲・数値の検査を維持する。steps 専用の定理処理は evidence を
+`theorems.source.invalid` で拒否する。`steps` の残る撤去、順序・重複の検査と実行は A1b が扱う。
 
 ## Terminating Algorithm Label Boundary
 

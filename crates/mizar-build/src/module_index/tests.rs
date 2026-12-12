@@ -520,6 +520,39 @@ fn invalid_module_components_are_rejected() {
             "{path}"
         );
     }
+    for word in ["draft", "false", "impl", "sorry", "true", "unsafe"] {
+        for relative in [format!("{word}.miz"), format!("{word}/basic.miz")] {
+            let path = format!("src/{relative}");
+            let layout = StaticSourceLayout::new(vec![source_package(
+                "algebra",
+                vec![source_file(&path, &relative)],
+            )]);
+            let error = build_module_index(&plan, &layout, &[]).unwrap_err();
+            assert!(
+                error.diagnostics().iter().any(|diagnostic| {
+                    diagnostic.kind == ModuleIndexDiagnosticKind::InvalidModuleComponent
+                        && diagnostic.normalized_path.as_deref() == Some(&path)
+                        && diagnostic.value.as_deref() == Some(word)
+                }),
+                "{path}"
+            );
+        }
+    }
+    let layout = StaticSourceLayout::new(vec![source_package(
+        "algebra",
+        vec![
+            source_file("src/claim.miz", "claim.miz"),
+            source_file(
+                "src/conditional/snapshot/transitivity.miz",
+                "conditional/snapshot/transitivity.miz",
+            ),
+        ],
+    )]);
+
+    let index = build_module_index(&plan, &layout, &[])
+        .expect("released identifier components should be valid module path segments");
+
+    assert_eq!(index.modules.len(), 2);
 }
 
 #[test]

@@ -4,7 +4,7 @@ Canonical language: English. [Japanese pointer](../ja/R-WORD.md).
 Full tier. [mizar-lexer](../../mizar-lexer/en/00.crate_plan.md#task-index)
 leads [Phase 5a vocabulary repair](../../todo.md#ready-order) after
 [R-ENV](R-ENV.md). Session, Build, Parser and the test runner consume it.
-Implementation awaits the decisions on groups 5 and 6 below.
+Refreeze for the authorized source and regression migration only.
 
 ## Scope and controls
 
@@ -33,23 +33,28 @@ Cap at six parameterized groups in existing tests and paired fixtures.
 5. Replace conditional status in theorems_proofs with an ordinary theorem
    under A.16. Check computation_replay, term calls and contextual inputs.
    [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step)
-   uses reserved true and false as values of the evidence option.
-   Hold replacement of steps and replay positives with valid option controls
-   and unknown-key refusals for joint review with A1b. Preserve recovery.
-6. Check algorithms_claims and annotations positives and recovery, resolver
-   labels, ghost_snapshot and claim_block_theorem through Step 5C.14.
-   [§20.6](../../../spec/en/20.algorithm_and_verification.md#206-state-capture-and-mathematical-guarantees)
-   and A.20 replace old syntax with ghost bindings and theorem interfaces.
-   Require independent disposition of the capture and algorithm-dependency
-   oracles before changing them. Preserve Open VCs, seed accounting and
-   semantic refusals at their intended stage. No contextual grammar extension.
+   requires reserved true/false with contextual evidence. Refuse replay:
+   and bad values at parse, retain successors, token kinds, spans, cache
+   separation and round trips. Put calls before options. Require clean
+   evidence inputs to reach Step 5C.14 source refusal. A1b owns remaining
+   numeric steps removal, duplicate/order enforcement and execution. Keep
+   the independent steps-only Open request and corruption controls intact.
+6. Migrate algorithms_claims, annotations, resolver labels, ghost_snapshot
+   and claim_block_theorem under [§20.6](../../../spec/en/20.algorithm_and_verification.md#206-state-capture-and-mathematical-guarantees)
+   and A.20. Require current-source rejection of retired syntax. Verify
+   scoped ghost copies and ordinary quantified theorem through real Open VCs
+   with exact source, binding and seed accounting. No implicit dependency.
+   Separately exercise the pre-cutover parser inputs in Rust tests only.
+   Preserve both original VC snapshots, sealed visible storage, algorithm
+   dependency, foreign seals and semantic mutants at their original stages.
+   No production compatibility grammar. S-FRONT retains tag retirement.
+   S-TRACE retains wider reconciliation. Align affected descriptions only,
+   keeping trace identities, status, required tests and coverage levels.
 
 ## Exit
 
-Muse must settle the overlap with S-FRONT, S-TRACE and A1b before refreezing
-affected controls. No tag retirement, proof, diagnostic, trace
-status, coverage credit or policy changes. Require independent specification,
-test-intent, soundness, sufficiency, precision, consistency and final reviews.
-Run links, planning verifier, both lint_policy suites, fmt, Clippy, affected
-crate tests, parser and cache standard, proof-verification and full regression
-under [verification cadence](../../autonomous_crate_development.md#verification-cadence).
+No proof, public diagnostic, policy or credit changes. Require independent
+specification, test-intent, soundness, sufficiency, precision, consistency
+and final reviews. Check links, planning verifier, both lint_policy suites,
+fmt, Clippy, affected crates, parser/resolver/cache standard, proof-verification
+and full regression under [verification cadence](../../autonomous_crate_development.md#verification-cadence).
