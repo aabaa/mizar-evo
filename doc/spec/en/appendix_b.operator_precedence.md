@@ -103,14 +103,7 @@ atomic formula boundary operator such as `=`, `<>`, `in`, or `is`. For example,
 Ordinary predicate argument-list parentheses additionally follow the compatibility
 priority in [§14.2](./14.formulas.md#142-atomic-formulas).
 
-Predicate-chain notation is resolved at the atomic-formula boundary, not as
-term-operator associativity. For example, after predicate resolution,
-`a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely
-because `<` would be non-associative as a term operator.
-Neither `=`, `<>` nor any `in` head (qualified or overloaded included) participates in predicate
-chains. Mixed chains such as `a < b = c` or `a in B < c` are syntax errors
-unless the author inserts explicit formula connectives and complete atomic
-formulas.
+Resolve chains at atomic precedence (§14.2.1), independent of term associativity. `a < b = c` means `a < b & b = c` and `a in B < c` means `a in B & B < c` when each application is admitted. Group the whole expansion before outer negation or connectives. Keep complete term and functor continuations, qualified heads and the contextual bracket priority of §14.2.1.
 
 ## B.4 Formula Operators
 

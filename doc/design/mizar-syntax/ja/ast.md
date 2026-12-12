@@ -1,6 +1,6 @@
 # mizar-syntax: Surface AST
 
-> [#32](../../spec_32_tg_membership.md) Task 13 と 24 のノードは旧構文の記録。未解決の修飾付きまたは無修飾の記号とオペランドを保持する。旧 builtin タグから原始述語と判定しない。
+> [#32 の SurfaceAst 目標](../../spec_32_tg_membership.md)．記述された項を区間順に一度ずつ，範囲，引数列区切り，否定，修飾，実引数，通常または固定記号とともに保持する．継続は隣接関係で直前の最後の通常項を参照する．未解決の新規・参照パターンの区別，テンプレート仮引数，独立したループ区切りを通信とキャッシュの往復でも保持する．根，置換，極性は後で解決する．以下の Task 13，24 は旧ノードの記録であり，タグ移行や試験実績の更新は行わない．
 
 ## Parser Task 46: operator declaration node
 
@@ -888,9 +888,7 @@ capture identity/typeは増やさず、quantified subtreeはopaqueのまま。
 `PredicateSegment` child を所有する。各 `PredicateSegment` は left term operand、任意の
 `does not` / `do not` negation token、1 個の `PredicateHead`、right term operand を持てる。
 `PredicateHead` は predicate symbol token、qualified symbol、または template-local
-identifier を包み、任意の task-31 `TemplateArguments` を所有できる。built-in predicate は単独の
-`BuiltinPredicateApplication` node としてだけ表現し、`PredicateApplication` chain へ混ぜては
-ならない。これにより Appendix A の `a < b = c` syntax-error boundary を保つ。
+identifier を包み、任意の task-31 `TemplateArguments` を所有できる。Task 13 は `BuiltinPredicateApplication` を分離し `a < b = c` を拒否した．改訂目標では両記号を保持する．
 `InlinePredicateApplication` は identifier head、parentheses、source-order term argument を
 所有する。これらの formula node は predicate spelling と argument shape だけを保持する。
 predicate overload resolution、chain adjacency validity、theorem validity、proof fact、
@@ -1139,9 +1137,7 @@ parser は raw span が `[ loci ] def_predicate_symbol [ template_loci ] [ loci 
 少なくとも 1 通りの syntactic split で一致できることを検証するが、どの
 identifier が predicate symbol かは AST に記録しない。これにより、prefix-like /
 postfix-like な 2 identifier pattern のような phrase-pattern ambiguity は resolver
-所有のまま残る。primitive built-in predicate token である `in`、`=`、`<>` は
-`def_predicate_symbol` を満たせないため、malformed predicate pattern として
-`MissingTerm` recovery で表される。bracketed `template_loci` token は
+所有のまま残る。Task 24 は `in`，`=`，`<>` に `MissingTerm` 回復を用いた．新しい述語パターンは `in` を受理する．bracketed `template_loci` token は
 `PredicatePattern` 内に保持してよいが、task 24 は template-specific node を追加せず、
 `definition ... end;` block を template definition として分類しない。G-AUD-006 は
 S-016 に向けて open のままである。`SurfaceNodeView` は

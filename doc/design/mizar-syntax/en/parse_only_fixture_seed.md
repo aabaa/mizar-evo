@@ -1,6 +1,6 @@
 # mizar-syntax Task 8: Initial Parse-Only Fixture Seed
 
-> [#32](../../spec_32_tg_membership.md) PO-DECL-N01 below records the former refusal proposal. The new head parses. No fixture or trace status changes here.
+> [#32](../../spec_32_tg_membership.md) supersedes the historical PO-DECL-N01 refusal below. Do not activate that path. Use PO-DECL-N02/N03 for fixed-head refusals and the [revised matrix](parse_only_acceptance_matrix.md) for positive `in`, aliases, qualified refinements and mixed chains. No result or trace changes.
 
 > Canonical language: English. Japanese companion:
 > [../ja/parse_only_fixture_seed.md](../ja/parse_only_fixture_seed.md).
@@ -62,7 +62,7 @@ changing the priority of the activation-plan rows.
 | `PO-MOD-R02` | primary | `recover` | `mizar-parser` | A.12 | `tests/miz/fail/parser/fail_parser_task8_po_mod_r02_misplaced_import_001.*` |
 | `PO-FORM-P01` | primary | `accept` | `mizar-test` | A.9, A.14, A.16 | `tests/miz/pass/parser/pass_parser_task8_po_form_p01_builtin_predicates_001.*` |
 | `PO-FORM-A01` | primary | `ambiguous-preserve-surface` | `mizar-test` | A.3, A.14 | `tests/miz/pass/parser/pass_parser_task8_po_form_a01_generic_is_001.*` |
-| `PO-DECL-N01` | primary | `reject` | `mizar-parser` | A.2, A.9 | `tests/miz/fail/parser/fail_parser_task8_po_decl_n01_builtin_pred_symbol_001.*` |
+| `PO-DECL-N01` | historical | `reject` | `mizar-parser` | A.2, A.9 | `tests/miz/fail/parser/fail_parser_task8_po_decl_n01_builtin_pred_symbol_001.*` |
 | `PO-TERM-A01` | primary | `ambiguous-preserve-surface` | `pure-spec` | A.2, A.3, A.13, A.15 | `tests/miz/pass/parser/pass_parser_task8_po_term_a01_dot_chain_001.*` |
 | `PO-TERM-P01` | primary | `accept` | `mizar-test` | A.13, A.15, A.16 | `tests/miz/pass/parser/pass_parser_task8_po_term_p01_choice_update_001.*` |
 | `PO-TYPE-A01` | primary | `ambiguous-preserve-surface` | `pure-spec` | A.3 | `tests/miz/pass/parser/pass_parser_task8_po_type_a01_type_head_001.*` |
@@ -93,7 +93,7 @@ theorem T: x in X & y = z & y <> w;
 -- PO-FORM-A01
 theorem T: x is T;
 
--- PO-DECL-N01
+-- PO-DECL-N01 (historical)
 definition pred P: x in y means thesis; end;
 
 -- PO-TERM-A01

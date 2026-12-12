@@ -575,7 +575,9 @@ active parse-only pass/fail corpus coverage を pin する。
 
 ## Task 13: Atomic Formulas
 
-[#32 の目標](../../../spec/ja/14.formulas.md)。両項、修飾、予約語を未解決のまま保持する。以下の Task 13 のノードとテストの記述は変更前の実装記録である。
+[#32 の目標](../../../spec/ja/14.formulas.md)．通常または固定の第一区間から継続を読み，記述された境界項は一度だけ保持する．固定記号は二項，通常の継続区間は右引数列が必須である．外側の文法に従いコンマ，結合子，終端，制御区切りで停止する．単独の `do` は条件・パターンを閉じる．区間否定は `do not` と `does not` のみ．`for x in S do` は S の解析前にループが区切りを消費する．
+
+有効トークンと外側まで完結する解釈を使う．`P(x) = y` のファンクタ項，原始述語だけの `x in [a,b]` の項，`x matches[T]` や `x M.in[T] y` の有効なテンプレート接尾辞，`x M.in ([a,b])` の括弧付きブラケット項を保持する．修飾経路とセレクタを区別し，引数個数・型・証明で選び直さない．文脈別の論理式と反映でも同じ境界を用いる．以下のノードとテストは Task 13 の記録である．
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -583,17 +585,13 @@ atomic_formula       ::= predicate_application
                        | inline_predicate_application
                        | is_assertion ;
 
-predicate_application        ::= user_predicate_application
-                               | membership_application
-                               | builtin_predicate_application ;
-membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
-user_predicate_application   ::= predicate_segment { predicate_chain_segment } ;
-predicate_segment            ::= [ term_list ] [ negation ] predicate_head
-                                  [ term_list ] ;
-predicate_chain_segment      ::= [ negation ] predicate_head term_list ;
-predicate_head               ::= predicate_symbol [ template_args ]
-                               | identifier template_args ;
-builtin_predicate_application ::= term_expression builtin_pred term_expression ;
+predicate_application   ::= predicate_segment { predicate_chain_segment } ;
+predicate_segment       ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ]
+                          | term_expression builtin_pred term_expression ;
+predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments
+                          | builtin_pred term_expression ;
+predicate_head          ::= { namespace_segment "." } predicate_symbol [ template_args ] ;
+predicate_arguments     ::= term_list | "(" term_list ")" ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion                 ::= term_expression "is" [ "not" ]
                                   is_assertion_body ;
@@ -630,9 +628,7 @@ user predicate application は syntax-only である。`PredicateApplication` �
 任意の `does not` / `do not` negation token、1 個の `PredicateHead`、任意の right
 term-list child を保持する。predicate-chain adjacency と overload validity は resolver の
 責務であり、parser は `a < b < c` のような chain が解決可能であることを証明せず、書かれた
-segment を保持する。built-in predicate は predicate-chain head ではない。`in`、`=`、`<>`
-は単独の `BuiltinPredicateApplication` atom だけを作るため、`a < b = c` のような mixed
-chain は user predicate chain として表現せず syntax error のままとする。task 31 以後、
+segment を保持する。Task 13 は `a < b = c` のような混合連鎖を拒否した．改訂目標では受理する．task 31 以後、
 `PredicateHead` は predicate symbol / qualified symbol または template-local identifier と、
 任意の `template_args` を所有できる。
 
@@ -1378,7 +1374,7 @@ Chapter 20 §20.9.2 への traceability を固定する必要がある。
 
 ### Task 24: 述語定義
 
-[#32 の目標](../../../spec/ja/09.predicates.md)。独立した二項パターンを `pred_def` に限り受理する。`=` と `<>` の拒否は維持する。以下の `in` の旧パターン回復とテスト要件は過去の記録である。
+[#32 の目標](../../../spec/ja/09.predicates.md)．新しい述語・別表記は `pred_pattern`，再定義と元の述語は `pred_reference_pattern` を使う．予約語 `in` は明示的な論理実引数の `predicate_head`（第16章）を含め述語の役割だけで受理する．テンプレートの仮引数と実引数を区別し，第9・12章の正当性・性質の接尾部を保つ．ファンクタの照合を拡張しない．従来の回復とテスト結果は過去の記録である．
 
 Task 24 は、task-23 の `DefinitionBlockItem` container 内に
 `pred ... means ...;` definition form を追加する。parser は syntax-only のままで、
@@ -1388,16 +1384,16 @@ predicate property の証明、template definition の分類は行わない。
 ```ebnf
 definition_content     ::= ... | pred_def | [ visibility ] pred_def ;
 
-in_pattern             ::= locus "in" locus ;
-pred_def               ::= "pred" label ":" ( pred_pattern | in_pattern )
+pred_def               ::= "pred" label ":" pred_pattern
                            "means" formula_definiens ";" ;
-pred_pattern           ::= [ loci ] def_predicate_symbol
-                           [ template_loci ] [ loci ] ;
+pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
+pred_reference_pattern ::= [ loci ] { namespace_segment "." } predicate_symbol [ template_loci ] [ loci ] ;
 loci                   ::= locus_list | "(" locus_list ")" ;
 locus_list             ::= locus { "," locus } ;
 locus                  ::= identifier ;
 template_loci          ::= "[" locus_list "]" ;
-def_predicate_symbol   ::= identifier | user_symbol ;
+def_predicate_symbol ::= identifier | user_symbol | "in" ;
+predicate_symbol ::= def_predicate_symbol ;
 ```
 
 `PredicateDefinition` は `pred` keyword、label identifier または `MissingTerm`、
@@ -1412,15 +1408,13 @@ source-order の raw pattern token を保持する。任意の balanced token �
 parser は raw span が少なくとも 1 通りの syntactic split で `pred_pattern` に
 一致できる場合だけ受理する。`loci` は non-empty identifier comma-list であり、
 parenthesized でもよい。`template_loci` は最大 1 個の bracketed non-empty
-identifier comma-list である。`def_predicate_symbol` はちょうど 1 個の identifier、
+identifier comma-list である。`def_predicate_symbol` はちょうど 1 個の予約語 `in`、identifier、
 active user-symbol、または lexeme-run token である。active parse-only source fixture は
 imported symbolic predicate token を扱う。lexeme-run case は、frontend が
 definition-symbol lexing context を持った時に fresh symbolic predicate definition を
 parser-token boundary で受け取れるようにするためのものである。空 group、dangling comma、
 隣接 loci group、複数 bracket group、
-unsupported token は malformed predicate pattern として recover する。primitive
-built-in predicate token の `in`、`=`、`<>` は definition symbol ではないため、
-predicate definition pattern を形成せず recover する。
+unsupported token は malformed predicate pattern として recover する。Task 24 は `in`，`=`，`<>` で回復した．除外を維持するのは後二者だけである．
 
 template-loci token は `PredicatePattern` に保持してよいが、task 24 は
 template-definition fixture を有効化せず、template-specific AST node を追加せず、
@@ -1610,7 +1604,7 @@ declaration            ::= ... | [ visibility ] notation_decl ;
 redefine_attr          ::= "redefine" "attr" label ":" subject "is"
                            attr_pattern "means" formula_definiens ";"
                            coherence_tail ;
-redefine_pred          ::= "redefine" "pred" label ":" pred_pattern
+redefine_pred ::= "redefine" "pred" label ":" pred_reference_pattern
                            "means" formula_definiens ";"
                            coherence_tail ;
 redefine_func          ::= "redefine" "func" label ":" func_pattern
@@ -1630,9 +1624,7 @@ notation_pattern       ::= top-level の "for"、semicolon、definition boundary
                            item boundary まで受理される raw token ;
 ```
 
-Status note: parser task 36 は、実装と active corpus を上の修正済み Chapter 9 /
-Appendix A `redefine_pred` production に同期済みである。task 36 以前の label なし
-surface は architecture contract ではない。
+Task 36 が扱ったのは必須ラベルと従来の無修飾パターンであり，上記の修飾付き参照の実績は与えない．表記トークン列の述語分岐には A.11 の `alt_pattern` と `original_pattern` および対応する反意語の規則を使う．
 
 `AttributeRedefinition`、`PredicateRedefinition`、`FunctorRedefinition` は、grammar
 が同一の箇所で task 23〜25 の pattern parser と definiens parser を再利用し、その後に
@@ -2243,6 +2235,8 @@ lexer/frontend/syntax の語彙を拡張し、terminating の任意ラベルと 
 テストは expr 型引数、Binder の最弱・右結合/全体 qua、式パターン/RHS、呼出とオプション、replay と terminating ラベルを扱う。不正な expr/Binder head、呼出でない引数、真偽値でない replay、partial ラベルを拒否し、回復も検査する。
 
 ## General Constructor Actual Boundary
+
+**#32 の述語実引数．** Task 31 と以下の型・項の選択は従来の処理である．汎用 `TemplateArgument` では区切りまで完結する `predicate_head` の候補も保持し，`MizarCore.in` や明示的実例を含める．仮引数の位置が決まるまで識別子の重なる役割を保つ．この宣言参照は論理述語の位置だけで受理する（第15，16，18章）．証明による再解析や `TypeArguments` の拡張は行わない．
 
 外側constructorのfield openerは再帰的expr of targetを含む通常qua targetの引数を区切る。非bracketのof/overとrequired-type policyは既存stop contextを維持する。明示bracket actualは既存Binder-aware term parserへfalseを渡し、入れ子constructorのfieldをactual内に保つ。
 

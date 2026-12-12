@@ -1,6 +1,6 @@
 # mizar-syntax Task 8: initial parse-only fixture seed
 
-> [#32](../../spec_32_tg_membership.md) 以下の PO-DECL-N01 は以前の拒否案。新しい記号は構文解析を通る。fixture や trace の状態は変更しない。
+> [#32](../../spec_32_tg_membership.md) は以下の PO-DECL-N01 の旧拒否案を置き換える．そのパスは有効化しない．固定記号の拒否には PO-DECL-N02/N03，`in`，別名，修飾付き再定義と混合連鎖の受理には[改訂表](parse_only_acceptance_matrix.md)を使う．結果・追跡は変更しない．
 
 > 正本は英語です。英語版:
 > [../en/parse_only_fixture_seed.md](../en/parse_only_fixture_seed.md)。
@@ -59,7 +59,7 @@ parse-only expectation、Appendix A traceability を変更せずに有効化で�
 | `PO-MOD-R02` | primary | `recover` | `mizar-parser` | A.12 | `tests/miz/fail/parser/fail_parser_task8_po_mod_r02_misplaced_import_001.*` |
 | `PO-FORM-P01` | primary | `accept` | `mizar-test` | A.9, A.14, A.16 | `tests/miz/pass/parser/pass_parser_task8_po_form_p01_builtin_predicates_001.*` |
 | `PO-FORM-A01` | primary | `ambiguous-preserve-surface` | `mizar-test` | A.3, A.14 | `tests/miz/pass/parser/pass_parser_task8_po_form_a01_generic_is_001.*` |
-| `PO-DECL-N01` | primary | `reject` | `mizar-parser` | A.2, A.9 | `tests/miz/fail/parser/fail_parser_task8_po_decl_n01_builtin_pred_symbol_001.*` |
+| `PO-DECL-N01` | historical | `reject` | `mizar-parser` | A.2, A.9 | `tests/miz/fail/parser/fail_parser_task8_po_decl_n01_builtin_pred_symbol_001.*` |
 | `PO-TERM-A01` | primary | `ambiguous-preserve-surface` | `pure-spec` | A.2, A.3, A.13, A.15 | `tests/miz/pass/parser/pass_parser_task8_po_term_a01_dot_chain_001.*` |
 | `PO-TERM-P01` | primary | `accept` | `mizar-test` | A.13, A.15, A.16 | `tests/miz/pass/parser/pass_parser_task8_po_term_p01_choice_update_001.*` |
 | `PO-TYPE-A01` | primary | `ambiguous-preserve-surface` | `pure-spec` | A.3 | `tests/miz/pass/parser/pass_parser_task8_po_type_a01_type_head_001.*` |
@@ -90,7 +90,7 @@ theorem T: x in X & y = z & y <> w;
 -- PO-FORM-A01
 theorem T: x is T;
 
--- PO-DECL-N01
+-- PO-DECL-N01 (historical)
 definition pred P: x in y means thesis; end;
 
 -- PO-TERM-A01

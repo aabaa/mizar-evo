@@ -90,7 +90,7 @@ eof ::= ? end of input (zero-width) ? ;
 Reserved words are case-sensitive and cannot be identifiers, user symbols, or
 constructor names.
 
-Only `in_pattern` and `membership_application` use reserved `in` as a predicate head. The latter covers both primitive and ordinary roots. The collection-loop delimiter in A.20 is independent.
+Reserved `in` enters predicate syntax through `def_predicate_symbol`. A.20 consumes the collection delimiter independently. No extension to `user_symbol` or `qualified_symbol`.
 
 ```text
 algorithm and antonym as assert assume assumed asymmetry attr
@@ -321,24 +321,27 @@ struct_ref_name ::= qualified_constructor_name ;
 Normative reference: [Chapter 9 (Predicates)](./09.predicates.md).
 
 ```ebnf
-pred_def ::= "pred" label ":" ( pred_pattern | in_pattern ) "means" formula_definiens ";"
+pred_def ::= "pred" label ":" pred_pattern "means" formula_definiens ";"
              [ { annotation } consistency_block ] { { annotation } pred_property } ;
-in_pattern ::= locus "in" locus ;
 pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
+
+pred_reference_pattern ::= [ loci ] { namespace_segment "." } predicate_symbol [ template_loci ] [ loci ] ;
 loci ::= locus_list | "(" locus_list ")" ;
 locus_list ::= locus { "," locus } ;
 locus ::= identifier ;
 template_loci ::= "[" locus_list "]" ;
-def_predicate_symbol ::= identifier | user_symbol ;
+def_predicate_symbol ::= identifier | user_symbol | "in" ;
 predicate_symbol ::= def_predicate_symbol ;
-redefine_pred ::= "redefine" "pred" label ":" pred_pattern "means" formula_definiens ";"
+redefine_pred ::= "redefine" "pred" label ":" pred_reference_pattern "means" formula_definiens ";"
                   redefinition_coherence [ { annotation } consistency_block ]
                   { { annotation } pred_property } ;
 pred_property ::= ( "symmetry" | "asymmetry" | "connectedness"
                    | "reflexivity" | "irreflexivity" ) justification ";" ;
-user_predicate_application ::= predicate_segment { predicate_chain_segment } ;
-predicate_segment ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ] ;
-predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments ;
+predicate_application   ::= predicate_segment { predicate_chain_segment } ;
+predicate_segment       ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ]
+                          | term_expression builtin_pred term_expression ;
+predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments
+                          | builtin_pred term_expression ;
 predicate_arguments ::= term_list | "(" term_list ")" ;
 negation ::= "does" "not" | "do" "not" ;
 builtin_pred ::= "=" | "<>" ;
@@ -392,9 +395,9 @@ Normative reference: [Chapter 11 (Symbol Management)](./11.symbol_management.md)
 synonym_def ::= "synonym" alt_pattern "for" original_pattern ";" ;
 antonym_def ::= "antonym" antonym_alt_pattern "for" antonym_original_pattern ";" ;
 alt_pattern ::= pred_pattern | func_pattern | alt_mode_pattern | alt_attr_pattern ;
-original_pattern ::= pred_pattern | functor_reference_pattern | original_mode_pattern | original_attr_pattern ;
+original_pattern ::= pred_reference_pattern | functor_reference_pattern | original_mode_pattern | original_attr_pattern ;
 antonym_alt_pattern ::= pred_pattern | alt_attr_pattern ;
-antonym_original_pattern ::= pred_pattern | original_attr_pattern ;
+antonym_original_pattern ::= pred_reference_pattern | original_attr_pattern ;
 impl_def ::= "impl" impl_algorithm_pattern "for" impl_functor_pattern ";" ;
 impl_algorithm_pattern ::= impl_algorithm_ref [ template_args ] "(" [ locus_list ] ")" ;
 impl_algorithm_ref ::= { namespace_segment "." } identifier ;
@@ -552,11 +555,6 @@ formula ::= quantified_formula | iff_formula ;
 atomic_formula ::= predicate_application
                        | inline_predicate_application
                        | is_assertion ;
-predicate_application ::= user_predicate_application
-                               | membership_application
-                               | builtin_predicate_application ;
-membership_application ::= term_expression { namespace_segment "." } "in" term_expression ;
-builtin_predicate_application ::= term_expression builtin_pred term_expression ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion ::= term_expression "is" [ "not" ] is_assertion_body ;
 is_assertion_body ::= type_expression | attribute_test_chain ;
@@ -692,6 +690,7 @@ template_arg ::= type_expression
                        | qua_arg
                        | defpred_identifier
                        | deffunc_identifier
+                       | predicate_head  (* logical predicate actual only *)
                        | algorithm_actual_ref ;
 theorem_item ::= [ theorem_status ] theorem_role label_identifier [ theorem_formals ] ":" formula justification ";" ;
 theorem_formals ::= "[" identifier { "," identifier } "]" ;
@@ -779,6 +778,8 @@ algorithm_param ::= identifier "be" [ "terminating" ] "algorithm"
 algorithm_param_signature ::= type_list | named_algorithm_param { "," named_algorithm_param } ;
 named_algorithm_param ::= identifier ":" type_expression ;
 algorithm_param_ensures ::= "ensures" formula ;
+(* Predicate references use predicate_head, including reserved "in". *)
+
 param_name ::= qualified_symbol [ template_args ] ;
 pred_app ::= identifier "(" term_list ")" ;
 func_app ::= identifier "(" term_list ")" ;

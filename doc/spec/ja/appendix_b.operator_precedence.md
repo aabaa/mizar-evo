@@ -100,13 +100,7 @@ formula から始まります。
 通常の述語引数リストを囲む丸括弧には、[§14.2](./14.formulas.md#142-原子式) の
 互換性のための優先規則も適用します。
 
-Predicate-chain notation is resolved at the atomic-formula boundary, not as
-term-operator associativity. For example, after predicate resolution,
-`a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely
-because `<` would be non-associative as a term operator.
-`=`，`<>` およびすべての `in`（修飾・オーバーロードを含む）は述語の連鎖には参加しない．
-`a < b = c` や `a in B < c` のような混在 chain は、明示的な formula connective と
-完全な atomic formula を書かない限り構文エラーです。
+連鎖は項の結合性とは独立に原子式の優先順位（§14.2.1）で解決する．各適用が認められるとき `a < b = c` は `a < b & b = c`，`a in B < c` は `a in B & B < c` を意味する．外側の否定や結合子を適用する前に展開全体をまとめる．完全な項とファンクタの継続，修飾付き記号，§14.2.1 の文脈による角括弧の優先順位を保つ．
 
 ## B.4 論理式演算子
 
