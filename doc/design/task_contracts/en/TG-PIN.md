@@ -37,7 +37,7 @@ TG-PIN depend on S-LOCAL or claim that either supplies Foundation proofs.
 
 Documentation-only case cap: three inspection cases, with no new fixtures.
 1. A complete proposed record identifies every authority input and its
-   approval status; only an explicit Owner decision permits S-LOCAL to resume.
+   approval status; only an explicit Owner decision permits final S-LOCAL acceptance.
 2. Missing, changed or incompatible authority blocks final S-LOCAL acceptance, even with
    identical spellings or a valid Cargo key. Re-review a changed pin.
 3. Primitive qualification and fresh prelude aliases retain the same root;
