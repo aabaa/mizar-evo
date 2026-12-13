@@ -136,8 +136,9 @@ Use [Verification Cadence](doc/design/autonomous_crate_development.md#verificati
 to select commands above, affected groups and E2E, apply the
 [solver preflight](doc/design/ci_receipt_model.md#solver-preflight) and
 determine whether existing evidence qualifies. Keep full logs outside `doc/`.
-A full failure stops feature work. Only the orchestrator can admit a
-[sealed publication](doc/design/ci_receipt_model.md#verification-stages).
+A full failure stops feature work. Follow the Owner's
+[activation and local review rules](doc/design/ci_receipt_model.md#local-development)
+for test changes, integration and evidence. Keep publication separate.
 
 ## Documentation
 
@@ -179,7 +180,8 @@ task budgets when a separate freeze is required. For a lane, reference the
 inherited checkpoint and mark landing pending. Muse derives subsequent state
 from landed tasks and the latest covering full result in its existing log.
 
-Only `push: yes` authorizes publication through Muse's custody procedure.
+`push: yes` only requests publication through Muse. Require separate Owner
+authorization and [publication controls](doc/design/ci_receipt_model.md#verification-stages).
 Lane dispatches carry neither push nor a batch cadence trigger. Report a
 blocked requested push as incomplete.
 

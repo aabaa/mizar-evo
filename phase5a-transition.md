@@ -1,5 +1,7 @@
 # Phase 5a recovery and custody decision
 
+**Historical decision packet.** Preserve these findings and opt-in identities. The [Owner stop order](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7665708638) retires the transition steps below. See the [local recovery proposal](doc/design/todo.md#ready-order).
+
 **Draft for review. Keep R0 closed.** The owner authorized a separate transition on 13 December 2026 at 00:31 JST. This review combines the [planning work](report.md#recovery-and-first-dispatches), [predicate amendment](https://github.com/aabaa/mizar-evo/pull/33), [SAT design](https://github.com/aabaa/mizar-evo/pull/31) and [four repairs](https://github.com/aabaa/mizar-evo/issues/30). The earlier 20:19 decision did not identify a unique proposal. No earlier signature covers this source. Do not merge this draft, #28, #31 or #33 directly.
 
 ## Recovery findings

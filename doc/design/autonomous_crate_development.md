@@ -10,6 +10,7 @@ expectation files, and traceability metadata.
 
 ## Task Workflow
 
+Observe the [Owner activation boundary](ci_receipt_model.md#status-and-authority).
 Apply the [declared tier](#gate-tiering). Full work follows these steps.
 Adopt document and operational simplifications first. Each tooling-dependent
 rule takes effect individually after implementation and verification; until
@@ -51,8 +52,6 @@ on missing or inconclusive evidence. Historical IDs confer no dispatch rights.
 |---|---|---|
 | mizar-test, S-TRACE after R0 | Ship the [JA renderer and lint](#canonical-task-contracts) together after byte, link and drift tests. | Maintain paired files and check links manually. |
 | Muse, external orchestration after R0 | Compare commit-derived reports and next dispatches with [checkpoints](../../AGENTS.md#commits-and-push) and actual landing, failure and publication records. | Assemble both manually. |
-| Muse, external custody after R0 using R-ENV pins | Verify [solver preflight](ci_receipt_model.md#solver-preflight) automation against genuine jobs, missing tools and self-skips in sealed and weekly environments. | Check manually from R-ENV onward. No credit on failure. |
-| Muse, external custody after R0 | Prove [signed-log lint equivalence](ci_receipt_model.md#reusing-a-signed-full-run) on authenticated matching and mismatched runs, including ambiguous target names. | Run both standalone lints. |
 | mizar-test, S-PERF after R0 | Use [matched experiments](performance_optimization_roadmap.md#development-test-costs) for library and lint costs. Require measured gain and unchanged coverage and failure detection. | Keep current tests and costs. |
 
 ## Dispatch Boundary
@@ -626,41 +625,21 @@ including their activation boundary.
   affected ledger checks and local link/fragment checks. For pattern use
   [Pattern gates](#pattern-gates-bounded-repeat-of-a-reviewed-family).
   Every tier remains subject to the triggers below.
-- **Relevant changes:** run the affected long tests immediately when their
-  obligations are changed: proof/kernel/acceptance, evidence participants,
-  policy, identity/hash, canonical bytes/schema, snapshot/cache/replay,
-  broad recovery, or test harness/selection. If impact cannot be bounded,
-  run the full suite. Dependency reachability alone does not make every long
-  matrix mandatory for a localized parser change; select by test obligation.
-- **At most ten changed tasks:** full `cargo test` must pass before completing
-  the tenth task since the last full success. Count repository-changing tasks,
-  including documentation changes; exclude read-only investigation and review
-  retries. Task splitting, conversation restarts, and branch changes do not
-  reset the outstanding count or discard inherited unverified changes.
-  Under two-lane operation the count is the orchestrator's count of
-  tasks landed on local `main`; a lane-branch unit counts when it lands
-  there. When a landing makes the count ten the orchestrator dispatches
-  no further changing unit to `main` and seals that revision; one unit
-  already awaiting integration may land first, so a sealed batch holds
-  ten or eleven tasks. Muse requests publication at this cadence and
-  verifies that exact sealed revision.
-- **Integration and exit:** full `cargo test` must pass on the tree being
-  integrated before any push, merge, release, crate exit or milestone
-  exit, even when fewer than ten tasks have accumulated. A local
-  intermediate task commit may remain pending full regression.
-  Landing a local lane branch on unpushed local `main` by rebase and
-  fast-forward is a task landing, not a merge under this clause: it
-  owes the per-task checks on the integrated tree, and the full run
-  when the unit and the commits it was rebased over changed the same
-  file, when the rebase needed conflict repair, or when a
-  relevant-change trigger applies.
+- **Regression.** Run affected long tests when their obligations change.
+  Require unfiltered `cargo test` with genuine solvers for recovery, every
+  integration batch, high-risk or unbounded changes, release candidates,
+  crate and milestone exits, merges and pushes. High risk includes proof,
+  Kernel, acceptance, trust, verification policy and test selection changes.
+  Review evidence, identity, schema, cache, replay and harness changes for
+  those risks. Apply [test integrity and independent weekly checks](ci_receipt_model.md#local-development).
+- **Cadence.** Muse counts changed tasks, including documentation, once at
+  local landing. Integrate by the tenth task since full success. Preserve
+  outstanding work across branches and sessions. No automatic publication.
 - **Failure or missing state:** stop adding feature changes after full failure;
   investigate from the last full success, repair, and obtain full success.
   Missing or ambiguous full-success/count evidence blocks further feature
   work and deferral until full success covers all outstanding changes.
   Only such a success resets the count.
-- **Policy change:** a change to verification policy or test selection
-  requires full `cargo test` immediately.
 - **Other work.** Name the trigger or report focused checks with full
   regression pending. A review round alone never triggers full regression.
   Name any unbounded obligation. Keep reasons and deadlines for deferred
@@ -687,11 +666,10 @@ only identical checks under [Evidence reuse](#evidence-reuse). If any
 intermediate revision lands separately it owes its own checks. Never
 pool results from different trees. A merge still requires full regression.
 
-Seal the final source and base once for publication. Apply
-[local admission](ci_receipt_model.md#verification-stages) to that exact
-result. On failure, stop, isolate the offending change from the last good
-revision and recheck the repaired integration. Recompute coverage after
-any change of base, tree or inputs. No partial publication or count reset.
+Require full success on the exact integrated tip before landing locally.
+Keep unrelated ready work moving around a pending decision. On failure,
+isolate the change from the last good revision and verify the repair.
+[Publication](ci_receipt_model.md#verification-stages) is a separate decision.
 
 ### Evidence reuse
 
@@ -702,8 +680,7 @@ Compare lockfile, dependencies, toolchain, host/target, profile, features,
 flags, environment, solver pins and probes, resource and thread settings,
 command, selection, policy and test inventory. Require an immutable snapshot,
 complete matching log, expected cases and actual successful exit.
-If evidence is missing, stale, ambiguous
-or different, run the check anew. A build cache hit proves no result.
+Repeat only missing or invalidated checks. A build cache hit proves no result.
 
 After a fix, reassess the affected obligations and check the resulting
 tree. Reuse across reviewers or simultaneous triggers never extends a
@@ -711,8 +688,8 @@ result to another tree. The sole cross-command exception is
 [lint coverage within a signed full run](ci_receipt_model.md#reusing-a-signed-full-run).
 Compare the actual target invocations and conditions in that case.
 Keep distinct corpus commands, assertions, fmt, Clippy and E2E.
-A worker full run can satisfy local cadence only. Publication and weekly
-reconciliation retain their own custody requirements.
+A worker full run can satisfy local cadence only. Keep weekly execution
+independent and preserve separate publication requirements.
 
 ### Focused selection
 
@@ -882,7 +859,7 @@ Link it from the response and pull request. Keep it outside `doc/`.
 
 - Identify the candidate, milestone, inclusions, exclusions and decision.
 - Link each hard gate to its pass/open disposition and evidence. Include
-  the exact-tree full run, signed evidence and corpus plan
+  the exact-tree full run, signed evidence for publication and corpus plan
   (`cargo run -p mizar-test -- plan --tests-root tests --manifest tests/coverage/spec_trace.toml`).
 - Identify human review paths in `doc/spec/en/` and `tests/**/*.miz`.
   Summarize changed expectations by test, intent, outcome, phase,

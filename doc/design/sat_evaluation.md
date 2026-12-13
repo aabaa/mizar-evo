@@ -21,11 +21,9 @@ sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
 [Phase 5a repairs][repair] take priority,
 including R-TRUST and the separate R-ATP reliability work. Keep experiments off
-recovery resources. R0 still requires independently reviewed repairs, unfiltered
-success with genuine solver runs, fresh signed custody admission of the exact
-combined commit and tree against prior main, and separate owner permission for 5b.
+recovery resources. Follow the [current local recovery and GO order](todo.md#ready-order).
 
-SAT-EVAL (ATP) requires R0 for implementation. SAT-CHECK (Kernel) requires
+SAT-EVAL (ATP) requires R0 and Phase 5b GO for implementation. SAT-CHECK (Kernel) requires
 SAT-EVAL including owner selection. Both still need their own independently
 reviewed contract pairs even with no additional contract prerequisites.
 M1b starts from M1a and S-IMPORT. SAT-CHECK joins at final verification.

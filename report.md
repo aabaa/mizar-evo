@@ -1,5 +1,7 @@
 # Phase 4 final planning report · 19B-3, 19B-4 and 19C
 
+**Historical projection.** The [current order](doc/design/todo.md#ready-order) supersedes the recovery, custody and dispatch instructions below.
+
 **Draft PR #28 is for independent Phase 4 review only.** Do not merge the unverified planning branch. The previous diagnostic regression failed. [Issue 30](https://github.com/aabaa/mizar-evo/issues/30) subsequently authorized bounded recovery only. Signed admission and feature permission remain outstanding. Round 2 revises the [delivery plan](doc/design/todo.md#ready-order) reviewed at `f1a4b1eedcd408ebc5d8034ca68e9f2b4830a6f0` on `docs/phase4-batch19-final`. The migration baseline remains `092f6fc3c688420c1fa8e80d789cb806d91ab37f`.
 
 The estimates, windows and verification log below describe the reviewed #28 projection. For the stacked design see the [conditional delta](doc/design/todo.md#membership-amendment-proposal). Exclude R-ATP, renewal waits and any separately approved M1c rescheduling from these historical numbers.
