@@ -1589,6 +1589,175 @@ mod tests {
     }
 
     #[test]
+    fn membership_roles_follow_complete_predicate_patterns() {
+        let fixture = PackageFixture::new();
+        let name = "src/roles.miz";
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        for (declaration, formula, suffix) in [
+            ("", "x in [a,b]", false),
+            ("pred Mem: x in y means x = y;", "x in [a,b]", false),
+            ("pred Mem: x in[t] y means x = y;", "x in[a,b]", true),
+            ("pred Mem: x in[t] y means x = y;", "x in[t] y", true),
+            ("pred Mem: x in[t] y means x = y;", "x in ([a,b])", false),
+            (
+                "pred Mem: x in[t] y means x = y;",
+                "x miz_core.in [a,b]",
+                false,
+            ),
+            (
+                "redefine pred Mem: x miz_core.in y means x = y; coherence by Ref;",
+                "x in y",
+                false,
+            ),
+            (
+                "synonym y contains x for x miz_core.in y;",
+                "y contains x in z",
+                false,
+            ),
+            (
+                "synonym y contains x for x miz_core.in y;",
+                "y contains [a,b]",
+                false,
+            ),
+            (
+                "synonym y contains x for x miz_core.in y; synonym y encloses x for y contains x;",
+                "y encloses [a,b]",
+                false,
+            ),
+            (
+                "synonym y contains[t] x for x in[t] y;",
+                "y contains[a,b]",
+                true,
+            ),
+            (
+                "pred Mem: x in[t] y means x = y;",
+                "x in [a,b].carrier",
+                false,
+            ),
+            ("synonym x in[t] y for x related[t] y;", "x in[t] y", true),
+        ] {
+            let source =
+                format!("definition let x, y be set; {declaration} end; theorem Use: {formula};");
+            fixture.write(name, &source);
+            let output = frontend
+                .run(fixture.request(name), &InMemorySessionIdAllocator::new())
+                .unwrap();
+            assert!(
+                output.diagnostics.is_empty(),
+                "{source}: {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            assert_eq!(
+                ast.nodes()
+                    .iter()
+                    .any(|node| matches!(node.kind, SurfaceNodeKind::TemplateArguments)),
+                suffix,
+                "{source}"
+            );
+        }
+        for pattern in [
+            "pred Bad: x ns.in y means x = y;",
+            "synonym x ns.in y for x in y;",
+            "func Bad: x in y -> set equals x;",
+            "pred Bad: x = y means x = y;",
+            "pred Bad: x <> y means x = y;",
+        ] {
+            fixture.write(
+                name,
+                &format!("definition let x, y be set; {pattern} end; theorem After: thesis;"),
+            );
+            let output = frontend
+                .run(fixture.request(name), &InMemorySessionIdAllocator::new())
+                .unwrap();
+            assert!(!output.diagnostics.is_empty(), "{pattern}");
+            assert!(
+                output
+                    .ast
+                    .unwrap()
+                    .nodes()
+                    .iter()
+                    .any(|node| matches!(node.kind, SurfaceNodeKind::TheoremItem)),
+                "{pattern}"
+            );
+        }
+    }
+
+    #[test]
+    fn predicate_chains_preserve_lexical_boundaries_and_replay_after_edits() {
+        let fixture = PackageFixture::new();
+        let name = "src/chains.miz";
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let source = concat!(
+            "::: relation\ndefinition let x, y be set;\n",
+            "@latex(\"::= text =::\") pred Rel: x *:* y means x = y; end;\n",
+            "theorem Pair: x *:*::= gap =:: y = z; :: tail",
+        );
+        let mut previous = None;
+        for (text, valid) in [
+            (source.to_owned(), true),
+            (source.replace("= z;", "= ;"), false),
+        ] {
+            fixture.write(name, &text);
+            let request = fixture.request(name);
+            let run = || {
+                frontend
+                    .run(request.clone(), &InMemorySessionIdAllocator::new())
+                    .unwrap()
+            };
+            let output = run();
+            assert_eq!(
+                output.diagnostics.is_empty(),
+                valid,
+                "{:?}",
+                output.diagnostics
+            );
+            assert_eq!(output.preprocessed.comments.len(), 2);
+            assert_eq!(output.preprocessed.doc_comments.len(), 1);
+            let ast = output.ast.as_ref().unwrap();
+            let segments = ast
+                .nodes()
+                .iter()
+                .filter(|node| matches!(node.kind, SurfaceNodeKind::PredicateSegment))
+                .map(|node| &text[node.range.start..node.range.end])
+                .collect::<Vec<_>>();
+            assert_eq!(
+                segments,
+                ["x *:*::= gap =:: y", if valid { "= z" } else { "=" }]
+            );
+            let key = output.cache_keys.ast.as_ref().unwrap();
+            let mut old = key.clone();
+            old.parser_version.version = Arc::from("mizar-parser/surface-ast-v33");
+            assert_ne!(old.stable_hash(), key.stable_hash());
+            let mut tokens = output.cache_keys.tokens.clone();
+            tokens.version = Arc::from("mizar-frontend/token-stream-cache-key/v7");
+            assert_ne!(tokens.stable_hash(), output.cache_keys.tokens.stable_hash());
+            assert_ne!(previous.replace(key.stable_hash()), Some(key.stable_hash()));
+            let bytes = output.canonical_disk_bytes().unwrap();
+            let replay = FrontendOutput::from_canonical_disk_bytes(
+                &bytes,
+                output.source.source_id,
+                &request.input,
+            )
+            .unwrap();
+            assert_eq!(replay, run());
+            let mut fields = a23_fields(&bytes);
+            fields[3] = String::from_utf8(fields[3].clone())
+                .unwrap()
+                .replace("surface-ast/v2", "surface-ast/v1")
+                .into_bytes();
+            assert!(
+                FrontendOutput::from_canonical_disk_bytes(
+                    &a23_join(&fields),
+                    output.source.source_id,
+                    &request.input,
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn disk_output_round_trips_real_valid_recovered_and_absent_ast_without_files() {
         let fixture = PackageFixture::new();
         let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
@@ -2815,7 +2984,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v33");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v34");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -2869,7 +3038,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v33",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v34",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -2951,7 +3120,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v33"
+                "mizar-parser/surface-ast-v34"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -2999,7 +3168,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v33",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v34",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3075,7 +3244,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v33"
+            "mizar-parser/surface-ast-v34"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3134,7 +3303,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v33"
+            "mizar-parser/surface-ast-v34"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

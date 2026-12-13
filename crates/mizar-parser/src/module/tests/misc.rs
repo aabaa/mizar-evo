@@ -96,16 +96,6 @@ fn parser_dispatches_every_documented_top_level_start() {
             ],
         ),
         (
-            "claim",
-            &[
-                ("claim", ParserTokenKind::ReservedWord),
-                ("C", ParserTokenKind::Identifier),
-                ("do", ParserTokenKind::ReservedWord),
-                ("end", ParserTokenKind::ReservedWord),
-                (";", ParserTokenKind::ReservedSymbol),
-            ],
-        ),
-        (
             "theorem",
             &[
                 ("theorem", ParserTokenKind::ReservedWord),
@@ -253,7 +243,6 @@ fn parser_dispatches_every_documented_top_level_start() {
             "reserve" => SurfaceNodeKind::ReserveItem,
             "definition" => SurfaceNodeKind::DefinitionBlockItem,
             "registration" => SurfaceNodeKind::RegistrationBlockItem,
-            "claim" => SurfaceNodeKind::ClaimBlockItem,
             "infix_operator" | "prefix_operator" | "postfix_operator" => {
                 SurfaceNodeKind::OperatorDeclaration
             }
@@ -551,9 +540,6 @@ fn parser_emits_task35_annotation_nodes_and_wrappers() {
                 ("(", ParserTokenKind::ReservedSymbol),
                 ("claims", ParserTokenKind::Identifier),
                 (")", ParserTokenKind::ReservedSymbol),
-                ("claim", ParserTokenKind::ReservedWord),
-                ("annotated", ParserTokenKind::Identifier),
-                ("do", ParserTokenKind::ReservedWord),
                 ("@claim_note", ParserTokenKind::AnnotationMarker),
                 ("(", ParserTokenKind::ReservedSymbol),
                 ("init", ParserTokenKind::Identifier),
@@ -562,8 +548,6 @@ fn parser_emits_task35_annotation_nodes_and_wrappers() {
                 ("ClaimAnnotated", ParserTokenKind::Identifier),
                 (":", ParserTokenKind::ReservedSymbol),
                 ("thesis", ParserTokenKind::ReservedWord),
-                (";", ParserTokenKind::ReservedSymbol),
-                ("end", ParserTokenKind::ReservedWord),
                 (";", ParserTokenKind::ReservedSymbol),
             ],
         ),
@@ -1586,7 +1570,7 @@ fn parser_does_not_treat_later_set_statement_as_let_type_word() {
 }
 
 #[test]
-fn parser_rejects_mixed_user_and_builtin_predicate_chain() {
+fn parser_parses_mixed_user_and_builtin_predicate_chain() {
     let source_id = source_id(47);
     let output = parse(ParseRequest::new(
         source_id,
@@ -1608,15 +1592,12 @@ fn parser_rejects_mixed_user_and_builtin_predicate_chain() {
         Vec::new(),
     ));
 
-    assert_eq!(
-        output
-            .diagnostics
-            .iter()
-            .map(|diagnostic| &diagnostic.code)
-            .collect::<Vec<_>>(),
-        vec![&SyntaxDiagnosticCode::MalformedTermExpression]
+    assert!(
+        output.diagnostics.is_empty(),
+        "mixed predicate chain should parse: {:?}",
+        output.diagnostics
     );
-    let ast = output.ast.expect("mixed predicate chain should recover");
+    let ast = output.ast.expect("mixed predicate chain should parse");
     assert_eq!(
         count_nodes(&ast, |kind| {
             matches!(kind, SurfaceNodeKind::PredicateApplication)
@@ -1625,13 +1606,17 @@ fn parser_rejects_mixed_user_and_builtin_predicate_chain() {
     );
     assert_eq!(
         count_nodes(&ast, |kind| {
-            matches!(
-                kind,
-                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
-            )
+            matches!(kind, SurfaceNodeKind::PredicateSegment)
         }),
-        1
+        2,
+        "the user and fixed links remain distinct predicate segments"
     );
+    assert!(ast.nodes().iter().any(|node| {
+        matches!(node.kind, SurfaceNodeKind::PredicateSegment)
+            && direct_token_texts(&ast, node) == vec!["="]
+            && subtree_token_texts(&ast, node).contains(&"z".to_owned())
+    }));
+    assert!(ast.nodes().iter().all(|node| !node.recovered));
 }
 
 #[test]

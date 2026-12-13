@@ -358,7 +358,9 @@ pub fn is_numeral(value: &str) -> bool {
 }
 
 pub fn is_user_symbol_spelling(value: &str) -> bool {
-    !value.is_empty() && value.chars().all(|ch| ch.is_ascii_graphic() && ch != '@')
+    !value.is_empty()
+        && !value.contains("::")
+        && value.chars().all(|ch| ch.is_ascii_graphic() && ch != '@')
 }
 
 pub fn is_string_literal_spelling(value: &str) -> bool {

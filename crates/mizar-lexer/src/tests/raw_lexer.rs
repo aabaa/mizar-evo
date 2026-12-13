@@ -36,6 +36,7 @@ fn helpers_recognize_layout_symbol_shapes_and_string_shells() {
     assert!(!is_layout('\u{000c}'));
 
     assert!(is_user_symbol_spelling("*+"));
+    assert!(is_user_symbol_spelling("a:b:c"));
     assert!(is_user_symbol_spelling("succ"));
     assert!(!is_user_symbol_spelling("@latex"));
     for byte in b'!'..=b'~' {
@@ -46,7 +47,20 @@ fn helpers_recognize_layout_symbol_shapes_and_string_shells() {
             "{ch:?}"
         );
     }
-    for spelling in ["", " ", "\t", "\n", "alpha beta", "@", "é"] {
+    for spelling in [
+        "",
+        " ",
+        "\t",
+        "\n",
+        "alpha beta",
+        "@",
+        "é",
+        "::",
+        "x::y",
+        "::=",
+        ":::",
+        "=::",
+    ] {
         assert!(
             !is_user_symbol_spelling(spelling),
             "{spelling:?} should not be a user symbol spelling"

@@ -349,6 +349,8 @@ lexer は semantic resolution、overload root choice、type fact、registration 
 
 ## Step 5A.5 ローカル notation alias の収集
 
+予約語 `in` はキーワードのまま扱う。宣言または別名側の記号が `in` なら、記号も仮引数も登録しない。元の記号が `in` または `miz_core.in` などの修飾形なら、述語の別名として扱い、元の仮引数を別名の綴りの候補から除く。
+
 現在の module の `synonym` / `antonym` では、collector は両方の pattern の spelling
 選択から外側の definition parameter を除外します。`for` より後の選択された original
 spelling と original-pattern arity を、alias keyword より前に `activation_start` がある

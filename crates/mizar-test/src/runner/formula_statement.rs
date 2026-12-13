@@ -1513,6 +1513,18 @@ mod tests {
 
     #[test]
     fn step5c8_formula_structure_and_builtin_types_are_checked() {
+        for chain in ["x = x in x", "x in x = x"] {
+            let source = format!(
+                "theorem F: for x being set holds {chain} proof let x be set; thus {chain}; end;"
+            );
+            let frontend = super::step5c8_test_frontend(&source);
+            assert!(
+                frontend.diagnostics.is_empty(),
+                "{source}: {:?}",
+                frontend.diagnostics
+            );
+            assert!(check_formula_source(&source).is_err(), "{source}");
+        }
         for formula in [
             "x = x or not x = x & x = x",
             "(x = x iff x = x)",

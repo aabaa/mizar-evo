@@ -285,6 +285,8 @@ pub trait ScopeLexView {
 
 ## Symbol and Identifier Boundary
 
+A user symbol may contain a single colon. Reject `::` anywhere in its spelling, including exported shapes. Outside quoted strings, the scanner gives comment and documentation markers priority, retaining original source spans.
+
 `Identifier` is a final token class for identifier-shaped source text. It does not mean that the name is defined.
 
 Undefined-name diagnostics belong to name resolution, not raw lexing.

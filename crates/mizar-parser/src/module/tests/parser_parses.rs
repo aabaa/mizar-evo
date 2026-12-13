@@ -796,6 +796,24 @@ fn parser_parses_task24_predicate_definitions() {
                 ("means", ParserTokenKind::ReservedWord),
                 ("thesis", ParserTokenKind::ReservedWord),
                 (";", ParserTokenKind::ReservedSymbol),
+                ("pred", ParserTokenKind::ReservedWord),
+                ("ReservedInDef", ParserTokenKind::Identifier),
+                (":", ParserTokenKind::ReservedSymbol),
+                ("x", ParserTokenKind::Identifier),
+                ("in", ParserTokenKind::ReservedWord),
+                ("y", ParserTokenKind::Identifier),
+                ("means", ParserTokenKind::ReservedWord),
+                ("thesis", ParserTokenKind::ReservedWord),
+                (";", ParserTokenKind::ReservedSymbol),
+                ("synonym", ParserTokenKind::ReservedWord),
+                ("x", ParserTokenKind::Identifier),
+                ("ReservedInAlias", ParserTokenKind::Identifier),
+                ("y", ParserTokenKind::Identifier),
+                ("for", ParserTokenKind::ReservedWord),
+                ("x", ParserTokenKind::Identifier),
+                ("in", ParserTokenKind::ReservedWord),
+                ("y", ParserTokenKind::Identifier),
+                (";", ParserTokenKind::ReservedSymbol),
                 ("public", ParserTokenKind::ReservedWord),
                 ("pred", ParserTokenKind::ReservedWord),
                 ("PublicDef", ParserTokenKind::Identifier),
@@ -834,21 +852,21 @@ fn parser_parses_task24_predicate_definitions() {
             kind,
             SurfaceNodeKind::PredicateDefinition
         )),
-        7
+        8
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
             kind,
             SurfaceNodeKind::PredicatePattern
         )),
-        7
+        8
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
             kind,
             SurfaceNodeKind::FormulaDefiniens
         )),
-        7
+        8
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::FormulaCase)),
@@ -4565,6 +4583,13 @@ fn parser_parses_task31_template_arguments_on_references_and_functors() {
                 ("T", ParserTokenKind::UserSymbol),
                 ("]", ParserTokenKind::ReservedSymbol),
                 (",", ParserTokenKind::ReservedSymbol),
+                ("Schema", ParserTokenKind::Identifier),
+                ("[", ParserTokenKind::ReservedSymbol),
+                ("miz_core", ParserTokenKind::Identifier),
+                (".", ParserTokenKind::ReservedSymbol),
+                ("in", ParserTokenKind::ReservedWord),
+                ("]", ParserTokenKind::ReservedSymbol),
+                (",", ParserTokenKind::ReservedSymbol),
                 ("mml", ParserTokenKind::Identifier),
                 (".", ParserTokenKind::ReservedSymbol),
                 ("foo", ParserTokenKind::Identifier),
@@ -4638,14 +4663,14 @@ fn parser_parses_task31_template_arguments_on_references_and_functors() {
             kind,
             SurfaceNodeKind::TemplateArguments
         )),
-        7
+        8
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
             kind,
             SurfaceNodeKind::TemplateArgument
         )),
-        7
+        8
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::QuaExpression)),
@@ -4699,7 +4724,7 @@ fn parser_parses_task31_template_arguments_on_references_and_functors() {
 }
 
 #[test]
-fn parser_parses_task32_algorithm_and_claim_surfaces() {
+fn parser_parses_task32_algorithm_and_theorem_surfaces() {
     let source_id = source_id(185);
     let output = parse(ParseRequest::new(
         source_id,
@@ -4767,9 +4792,6 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
                 (":=", ParserTokenKind::ReservedSymbol),
                 ("y", ParserTokenKind::Identifier),
                 (";", ParserTokenKind::ReservedSymbol),
-                ("snapshot", ParserTokenKind::ReservedWord),
-                ("Init", ParserTokenKind::Identifier),
-                (";", ParserTokenKind::ReservedSymbol),
                 ("return", ParserTokenKind::ReservedWord),
                 ("y", ParserTokenKind::Identifier),
                 ("by", ParserTokenKind::ReservedWord),
@@ -4789,9 +4811,6 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
                 (";", ParserTokenKind::ReservedSymbol),
                 ("end", ParserTokenKind::ReservedWord),
                 (";", ParserTokenKind::ReservedSymbol),
-                ("claim", ParserTokenKind::ReservedWord),
-                ("f", ParserTokenKind::Identifier),
-                ("do", ParserTokenKind::ReservedWord),
                 ("theorem", ParserTokenKind::ReservedWord),
                 ("InitState", ParserTokenKind::Identifier),
                 (":", ParserTokenKind::ReservedSymbol),
@@ -4802,8 +4821,6 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
                 (":", ParserTokenKind::ReservedSymbol),
                 ("thesis", ParserTokenKind::ReservedWord),
                 (";", ParserTokenKind::ReservedSymbol),
-                ("end", ParserTokenKind::ReservedWord),
-                (";", ParserTokenKind::ReservedSymbol),
             ],
         ),
         Vec::new(),
@@ -4811,12 +4828,12 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
 
     assert!(
         output.diagnostics.is_empty(),
-        "task-32 algorithm and claim surfaces should parse: {:?}",
+        "task-32 algorithm and theorem surfaces should parse: {:?}",
         output.diagnostics
     );
     let ast = output
         .ast
-        .expect("task-32 algorithm and claim surfaces should keep an AST");
+        .expect("task-32 algorithm and theorem surfaces should keep an AST");
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
             kind,
@@ -4880,7 +4897,7 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
             kind,
             SurfaceNodeKind::SnapshotStatement
         )),
-        1
+        0
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
@@ -4891,7 +4908,7 @@ fn parser_parses_task32_algorithm_and_claim_surfaces() {
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::ClaimBlockItem)),
-        1
+        0
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::VisibleItem)),
@@ -6651,10 +6668,10 @@ fn assert_predicate_argument_parse(
                 "theorem" | "not" | "do" | "does" | "in" | "thesis" => {
                     ParserTokenKind::ReservedWord
                 }
-                "(" | ")" | "[" | "]" | "," | ":" | ";" | "." | "=" | "|->" => {
+                "(" | ")" | "[" | "]" | "," | ":" | ";" | "." | "=" | "<>" | "|->" => {
                     ParserTokenKind::ReservedSymbol
                 }
-                "P" | "R" | "S" | "T" | "f" | "+" => ParserTokenKind::UserSymbol,
+                "P" | "R" | "S" | "T" | "f" | "divides" | "+" => ParserTokenKind::UserSymbol,
                 _ => ParserTokenKind::Identifier,
             };
             (text, kind)
@@ -6718,6 +6735,21 @@ fn assert_predicate_argument_parse(
 #[test]
 fn parser_parses_predicate_argument_parentheses() {
     for (formula, segments) in [
+        ("x divides y = z", vec!["$x|@divides|$y", "=|$z"]),
+        ("x = y divides ( z )", vec!["$x|=|$y", "@divides|$( z )"]),
+        (
+            "x miz_core . in r . carrier = z",
+            vec!["$x|@miz_core . in|$r . carrier", "=|$z"],
+        ),
+        ("x in y in z <> w", vec!["$x|@in|$y", "@in|$z", "<>|$w"]),
+        (
+            "( a , b ) R ( c , d ) do not in ( e , f ) = g",
+            vec![
+                "(|$a|,|$b|)|@R|(|$c|,|$d|)",
+                "do|not|@in|(|$e|,|$f|)",
+                "=|$g",
+            ],
+        ),
         ("P ( x , y )", vec!["@P|(|$x|,|$y|)"]),
         ("( x , y ) P", vec!["(|$x|,|$y|)|@P"]),
         ("( a , b ) R ( x , y )", vec!["(|$a|,|$b|)|@R|(|$x|,|$y|)"]),

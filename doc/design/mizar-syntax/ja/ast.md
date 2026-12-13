@@ -61,11 +61,12 @@ node は cross-run identity として serialize してはならず、consumer �
 `SurfaceAst::canonical_bytes() -> Option<Vec<u8>>` と
 `SurfaceAst::from_canonical_bytes(bytes: &[u8], source_id: SourceId) -> Option<Self>`
 は Frontend 公開用のコンパイラ内部保存形式を提供する。
-JSON 配列の先頭は `mizar-syntax/surface-ast/v1` とし、node、root、expression root、
+JSON 配列の先頭は `mizar-syntax/surface-ast/v2` とし、node、root、expression root、
 4 種の trivia 表を保存する。node は既存 kind/payload、範囲 offset、子の局所序数、
 recovered を保持し、token index は arena 順から復元する。SourceId は保存せず、
 呼出側の id に再束縛する。green は検証後に再構築する。source id を持たない
 既存 kind/payload 型に serde を適用し、重複 AST 表現は追加しない。形式変更は版を上げる。
+歴史的な `SnapshotStatement` と `ClaimBlockItem` の semantic fixture variant は、保存時の encode / decode 表現を持たない。
 envelope は `[schema,nodes,root,expression_root,comments,docs,skipped,space]`。
 role/owner の不在は null、存在時は序数/target。node は `[kind,start,end,children,recovered]`、
 range は `[start,end]`、comments/space は `[kind,range]`、docs は `[range,target,placement]`、
@@ -223,9 +224,7 @@ semantics、typed accessor、snapshot text、parser-facing builder contract を�
 | variable binding node | `SyntaxKind::VariableBinding` |
 | assignment statement node | `SyntaxKind::AssignmentStatement` |
 | lvalue node | `SyntaxKind::Lvalue` |
-| snapshot statement node | `SyntaxKind::SnapshotStatement` |
 | return statement node | `SyntaxKind::ReturnStatement` |
-| claim block item node | `SyntaxKind::ClaimBlockItem` |
 | algorithm `if` statement node | `SyntaxKind::IfStatement` |
 | algorithm `while` statement node | `SyntaxKind::WhileStatement` |
 | algorithm range-loop statement node | `SyntaxKind::ForRangeStatement` |
@@ -332,12 +331,12 @@ token payload を保持してよいが、それによって rowan tree 内の to
 | 42 | `PrefixExpression` | task-12 prefix operator expression surface |
 | 43 | `PostfixExpression` | task-12 postfix operator expression surface |
 | 44 | `FormulaExpression` | contextual reference operand を含む task-13/14 の単一 operand formula wrapper |
-| 45 | `BuiltinPredicateApplication` | task-13 の `term_expression builtin_pred term_expression` atomic formula |
+| 45 | `BuiltinPredicateApplication` | 単独 plain binary primitive atom の compact shape |
 | 46 | `IsAssertion` | task-13 の generic `term_expression "is" ...` assertion |
 | 47 | `AttributeTestChain` | task-13 の attribute-only `is_assertion_body` chain |
-| 48 | `PredicateApplication` | task-13 の syntax-only user predicate application / chain |
-| 49 | `PredicateSegment` | task-13 の user predicate segment |
-| 50 | `PredicateHead` | task-13 の predicate symbol wrapper |
+| 48 | `PredicateApplication` | task-13 の順序付き通常 / 混合 predicate chain |
+| 49 | `PredicateSegment` | task-13 の通常または固定 head を持つ chain segment |
+| 50 | `PredicateHead` | task-13 の predicate symbol wrapper。予約語 `in` を含む |
 | 51 | `InlinePredicateApplication` | task-13 の inline predicate call shape |
 | 52 | `PrefixFormula` | task-14 の fixed prefix formula shape |
 | 53 | `BinaryFormula` | task-14 の fixed binary connective formula shape |
@@ -446,9 +445,7 @@ token payload を保持してよいが、それによって rowan tree 内の to
 | 156 | `VariableBinding` | task-32 の単一 declaration binding |
 | 157 | `AssignmentStatement` | task-32 の assignment または ghost assignment statement |
 | 158 | `Lvalue` | task-32 の syntactic assignment target |
-| 159 | `SnapshotStatement` | task-32 の `snapshot` statement |
 | 160 | `ReturnStatement` | task-32 の `return` statement |
-| 161 | `ClaimBlockItem` | task-32 の top-level `claim ... do ... end;` item |
 | 162 | `IfStatement` | task-33 の algorithm `if ... do ... [else ...] end;` statement |
 | 163 | `WhileStatement` | task-33 の algorithm `while ... do ... end;` statement |
 | 164 | `ForRangeStatement` | task-33 の algorithm `for i = ... to|downto ... [step ...] do ... end;` statement |
@@ -480,6 +477,7 @@ token payload を保持してよいが、それによって rowan tree 内の to
 | 190 | `AnnotatedDefinitionContent` | task-35 の definition content 用 annotation wrapper |
 | 191 | `AnnotatedRegistrationContent` | task-35 の registration content 用 annotation wrapper |
 
+raw value 159 と 161 は `Unknown` のままであり、再利用しない。
 `SyntaxKind::from_raw` は未知の raw value をすべて `Unknown` に写像する。
 `SyntaxKind::is_node_kind` は上に列挙したすべての structural node raw kind、つまり現在は
 `Root` から task-22 `ProofBlock` まで、task-23 `DefinitionBlockItem` から
@@ -491,7 +489,7 @@ task-35 `AnnotatedRegistrationContent` まで、compatibility `Token` wrapper、
 
 ### 現在の surface 語彙
 
-現在実装済みの surface node 語彙は意図的に小さい。
+以下に parser が生成する node と、歴史的な semantic test variant を示す。
 
 | 公開 surface kind | payload | raw rowan node kind | 注記 |
 |---|---|---|---|
@@ -606,9 +604,9 @@ task-35 `AnnotatedRegistrationContent` まで、compatibility `Token` wrapper、
 | `SurfaceNodeKind::VariableBinding` | なし | `SyntaxKind::VariableBinding` | parser task 32 の declaration binding。binding identifier と任意の `:=` と TermExpression または選択 FormulaExpression initializer または missing-term recovery を所有する |
 | `SurfaceNodeKind::AssignmentStatement` | なし | `SyntaxKind::AssignmentStatement` | parser task 32 の assignment statement。任意で `ghost` prefix を持つ。`Lvalue`、`:=`、代入 TermExpression または選択 FormulaExpression または recovery、semicolon または recovery を所有する |
 | `SurfaceNodeKind::Lvalue` | なし | `SyntaxKind::Lvalue` | parser task 32 の syntactic assignment target。selector と namespace の役割解決なしに identifier と任意の dotted identifier segment を所有する |
-| `SurfaceNodeKind::SnapshotStatement` | なし | `SyntaxKind::SnapshotStatement` | parser task 32 の `snapshot` statement。snapshot identifier と semicolon または recovery を所有する |
+| `SurfaceNodeKind::SnapshotStatement` | なし | `SyntaxKind::Unknown` | 歴史的な semantic test construction に限る。source production、raw kind、storage encode / decode 表現はない |
 | `SurfaceNodeKind::ReturnStatement` | なし | `SyntaxKind::ReturnStatement` | parser task 32 の `return` statement。任意の returned TermExpression または選択 FormulaExpression、任意の syntax-level justification、semicolon または recovery を所有する |
-| `SurfaceNodeKind::ClaimBlockItem` | なし | `SyntaxKind::ClaimBlockItem` | parser task 32 の top-level `claim algorithm_name do ... end;` item。`claim` の前の任意の leading `Annotation` node と、theorem / lemma child を直接または task 35 の `Annotation` / `LibraryAnnotation` prefix 経由で所有する |
+| `SurfaceNodeKind::ClaimBlockItem` | なし | `SyntaxKind::Unknown` | 歴史的な semantic test construction に限る。source production、raw kind、storage encode / decode 表現はない |
 | `SurfaceNodeKind::IfStatement` | なし | `SyntaxKind::IfStatement` | parser task 33 の algorithm conditional。`if`、`FormulaExpression` または missing-formula recovery、`do`、then 側 `AlgorithmStatementList`、および `end;` / `else` + nested `IfStatement` / `else` + else 側 `AlgorithmStatementList` + `end;` を所有する |
 | `SurfaceNodeKind::WhileStatement` | なし | `SyntaxKind::WhileStatement` | parser task 33 の algorithm while loop。task 34 により `do` と body list の間に leading `LoopInvariantClause` / `LoopDecreasingClause` child も所有する |
 | `SurfaceNodeKind::ForRangeStatement` | なし | `SyntaxKind::ForRangeStatement` | parser task 33 の algorithm range loop。task 34 により `do` と body list の間に leading `LoopInvariantClause` child も所有する。`for` loop の `decreasing` は引き続き reject する |
@@ -662,12 +660,12 @@ task-35 `AnnotatedRegistrationContent` まで、compatibility `Token` wrapper、
 | `SurfaceNodeKind::PrefixExpression(SurfacePrefixOperator)` | spelling、precedence | `SyntaxKind::PrefixExpression` | task 12 の prefix Pratt expression 形状 |
 | `SurfaceNodeKind::PostfixExpression(SurfacePostfixOperator)` | spelling、precedence | `SyntaxKind::PostfixExpression` | task 12 の postfix Pratt expression 形状 |
 | `SurfaceNodeKind::FormulaExpression` | なし | `SyntaxKind::FormulaExpression` | parser task 13/14 の formula wrapper。atomic formula、connective、quantifier、parenthesized formula、formula constant または contextual reference operand を 1 つだけ所有する |
-| `SurfaceNodeKind::BuiltinPredicateApplication` | なし | `SyntaxKind::BuiltinPredicateApplication` | parser task 13 の built-in `in`、`=`、`<>` predicate。left term、predicate token、right term または missing-term recovery を所有する |
+| `SurfaceNodeKind::BuiltinPredicateApplication` | なし | `SyntaxKind::BuiltinPredicateApplication` | 単独 plain binary primitive atom の compact shape。意味選択なしに left term、primitive token、right term または missing-term recovery を所有する |
 | `SurfaceNodeKind::IsAssertion` | なし | `SyntaxKind::IsAssertion` | parser task 13 の generic `is` assertion。subject term、`is`、任意の `not`、resolver classification を持たない type/body child を所有する |
 | `SurfaceNodeKind::AttributeTestChain` | なし | `SyntaxKind::AttributeTestChain` | parser task 13 の attribute-only assertion body。1 個以上の task-8 `AttributeRef` child を所有する |
-| `SurfaceNodeKind::PredicateApplication` | なし | `SyntaxKind::PredicateApplication` | parser task 13 の syntax-only user predicate application。1 個以上の predicate segment を所有する |
-| `SurfaceNodeKind::PredicateSegment` | なし | `SyntaxKind::PredicateSegment` | parser task 13 の user predicate segment。任意の term-list child、任意の negation token、1 個の predicate head、任意の right term-list child を所有する |
-| `SurfaceNodeKind::PredicateHead` | なし | `SyntaxKind::PredicateHead` | parser task 13 の predicate symbol wrapper。active `QualifiedSymbol` または template-local identifier と、任意の task 31 `TemplateArguments` を所有する |
+| `SurfaceNodeKind::PredicateApplication` | なし | `SyntaxKind::PredicateApplication` | parser task 13 の通常または混合 predicate chain。順序付き `PredicateSegment` child を所有する |
+| `SurfaceNodeKind::PredicateSegment` | なし | `SyntaxKind::PredicateSegment` | left / right term-list child、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を所有する。chain に `BuiltinPredicateApplication` child はない |
+| `SurfaceNodeKind::PredicateHead` | なし | `SyntaxKind::PredicateHead` | predicate symbol または template-local identifier を所有する。予約語 `in` は直接 token child であり、qualified `miz_core.in` では `NamespacePath` と dot も持つ。完結した local definition と alias が spelling ごとの template capability を決める |
 | `SurfaceNodeKind::InlinePredicateApplication` | なし | `SyntaxKind::InlinePredicateApplication` | parser task 13 の identifier head と parenthesized term argument を持つ inline predicate call shape |
 | `SurfaceNodeKind::PrefixFormula(SurfaceFormulaPrefixOperator)` | operator | `SyntaxKind::PrefixFormula` | parser task 14 の fixed formula prefix。現在は `not` |
 | `SurfaceNodeKind::BinaryFormula(SurfaceFormulaBinaryOperator)` | `connective: SurfaceFormulaConnective`、`repeated: bool` | `SyntaxKind::BinaryFormula` | parser task 14 の `&`、`or`、`implies`、`iff` fixed binary connective formula。token-preserving repetition form を含む |
@@ -876,19 +874,24 @@ template argument を所有するという理由だけで placeholder に残す�
 match pattern と選択済み algorithm RHS の `PrefixFormula` / `BinaryFormula` / group 内の `FormulaExpression` operand は境界付きbare identifierに既存の `TermExpression(TermReference)`を使える。
 capture identity/typeは増やさず、quantified subtreeはopaqueのまま。
 
-`BuiltinPredicateApplication` は left `TermExpression`、built-in predicate token（`in`、
-`=`、`<>`）、right `TermExpression` または `MissingTerm` recovery を所有する。
+`BuiltinPredicateApplication` は単独 plain binary primitive atom の compact shape を保つ。
+意味を選択せず、left `TermExpression`、primitive token、right `TermExpression` または
+`MissingTerm` recovery を所有する。chain 内の固定 `=` / `<>` token は
+`PredicateSegment` の直接 child であり、`BuiltinPredicateApplication` child ではない。
 `IsAssertion` は subject `TermExpression`、`is` token、任意の formula-level `not` token、
 `TypeExpression` または `AttributeTestChain` body を所有する。この node は意図的に generic
 であり、body が意味的に type assertion なのか attribute assertion なのかを判断しない。
 `AttributeTestChain` は 1 個以上の task-8 `AttributeRef` node を所有し、trailing type head を
 持たない `non empty` のような attribute-only assertion body のために存在する。
 
-`PredicateApplication` は syntax-only user predicate application / chain の source-order
-`PredicateSegment` child を所有する。各 `PredicateSegment` は left term operand、任意の
-`does not` / `do not` negation token、1 個の `PredicateHead`、right term operand を持てる。
-`PredicateHead` は predicate symbol token、qualified symbol、または template-local
-identifier を包み、任意の task-31 `TemplateArguments` を所有できる。Task 13 は `BuiltinPredicateApplication` を分離し `a < b = c` を拒否した．改訂目標では両記号を保持する．
+`PredicateApplication` は通常および混合 predicate chain の source-order `PredicateSegment`
+child を所有する。各 segment は left term operand、任意の `does not` / `do not` negation token、
+`PredicateHead` または直接の固定 token、right term operand を持てる。segment 内の予約語 `in` は
+`PredicateHead` 直下の token である。qualified `miz_core.in` では `NamespacePath` と dot も持つ。
+その他の `PredicateHead` は symbol または template-local identifier を包む。完結した local
+definition と alias が spelling ごとの template capability を決める。template-capable spelling
+の完結した suffix だけを task-31 `TemplateArguments` として所有する。Task 13 の binary node 分離と `a < b = c` の拒否は過去の挙動である．
+現在の parser は各 segment を記述順に保持する．
 `InlinePredicateApplication` は identifier head、parentheses、source-order term argument を
 所有する。これらの formula node は predicate spelling と argument shape だけを保持する。
 predicate overload resolution、chain adjacency validity、theorem validity、proof fact、
@@ -1497,9 +1500,7 @@ VariableDeclaration range=<start>..<end> recovered=<bool>
 VariableBinding range=<start>..<end> recovered=<bool>
 AssignmentStatement range=<start>..<end> recovered=<bool>
 Lvalue range=<start>..<end> recovered=<bool>
-SnapshotStatement range=<start>..<end> recovered=<bool>
 ReturnStatement range=<start>..<end> recovered=<bool>
-ClaimBlockItem range=<start>..<end> recovered=<bool>
 IfStatement range=<start>..<end> recovered=<bool>
 WhileStatement range=<start>..<end> recovered=<bool>
 ForRangeStatement range=<start>..<end> recovered=<bool>

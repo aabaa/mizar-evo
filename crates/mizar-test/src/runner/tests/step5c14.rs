@@ -1912,6 +1912,16 @@ fn step5c14_return_source_preserves_contract_and_substitutes_actual_return() {
 fn step5c14_return_no_contract_is_zero_vc_and_unsupported_source_is_rejected() {
     let case = step5c14_return_case();
     let text = std::fs::read_to_string(&case.source_path).unwrap();
+    for chain in ["result = a in a", "result in a = a"] {
+        let source = text.replace("result = a", chain);
+        let parsed = super::super::formula_statement::step5c8_test_frontend(&source);
+        assert!(parsed.diagnostics.is_empty(), "{chain}: {:?}", parsed.diagnostics);
+        let ast = parsed.ast.as_ref().unwrap();
+        assert_eq!(ast.nodes().iter().filter(|node| matches!(
+            node.kind, mizar_syntax::SurfaceNodeKind::PredicateSegment
+        )).count(), 2);
+        assert!(step5c14_algorithm_core(&case, parsed).is_err(), "{chain}");
+    }
     let without = text.replace("    ensures result = a\n", "");
     assert_ne!(text, without);
     let core = step5c14_static_core(&case, &without).unwrap();
@@ -3432,36 +3442,17 @@ fn step5c14_claim_retains_target_quantification_local_goal_and_handoff() {
 #[test]
 fn step5c14_claim_rejects_unsupported_source_without_partial_output() {
     let case = step5c14_claim_case();
-    // Keep the retired parser-input recovery sequence alongside the current source refusals.
-    let recovery = pre_cutover_frontend("definition
-  algorithm Broken[](,) ->
-  do
-    claim Inside do
-      theorem BadPlace: thesis;
-    end;
-    const ;
-    ghost ;
-    snapshot ;
-    return by A;
-    x := ;
-  end
-end;
-
-claim do
-  Bad;
-  @[label]
-  theorem Deferred: thesis;
-end
-");
+    // Recovery for malformed current syntax includes explicit retired-source refusal.
     let input = step5c11_plan().cases.iter()
         .find(|case| case.id.0 == "fail_parser_algorithms_claims_recovery_001").unwrap();
+    let recovery = super::super::formula_statement::step5c8_test_frontend(
+        &std::fs::read_to_string(&input.source_path).unwrap(),
+    );
     let codes = super::super::shared::assertion_diagnostic_codes(input, &recovery.diagnostics);
     let term = "malformed_term_expression";
-    let formula = "malformed_formula_expression";
-    let semi = "missing_semicolon";
     assert_eq!(codes, [
-        term, term, "malformed_type_expression", formula,
-        term, term, term, term, term, term, term, semi, term, formula, semi,
+        term, term, "malformed_type_expression", term, term, term, term,
+        "malformed_formula_expression", term, term, "missing_semicolon",
     ]);
 
     let source = HISTORICAL_CLAIM.to_owned();
