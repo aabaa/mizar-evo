@@ -2,18 +2,20 @@
 
 > Canonical language: English. Japanese companion: [../ja/planner.md](../ja/planner.md).
 
-## Purpose
+## Cargo package identity
 
-`planner` implements pipeline phase 0 for `mizar-build`: it reads package,
-workspace, and lockfile metadata and produces the deterministic `BuildPlan`
-consumed by source loading, module indexing, resolver setup, and later
-scheduler graph construction.
+`read_cargo_workspace` indexes packages with Mizar metadata or `src/**/*.miz`.
+Use `CargoPackageKey` (manifest name, exact version, Cargo source including
+any resolved revision). For path packages with null source use the opaque
+Cargo package ID, scoped to that checkout. Join by that ID throughout the
+graph and preserve it for Session. Matching keys alone cannot establish
+unchanged content or context across snapshots.
 
-The planner owns package-level facts only. It validates manifests, resolves
-package dependencies against the lockfile, records edition and verifier/build
-configuration, and emits canonical package order. It does not read `.miz`
-source text, assign source ids, create snapshots, parse imports, resolve names,
-or run verification phases.
+Each importer maps exact dependency spellings to keys. Renames, Rust
+library names, features and API comparison pairs never enter a key.
+Defer module visibility to Resolve. Reject invalid or ambiguous source
+roots including collisions with the implicit `miz_core` binding.
+The sections below describe the legacy `BuildPlan` path.
 
 ## Context
 

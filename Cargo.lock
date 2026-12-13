@@ -511,6 +511,8 @@ dependencies = [
  "mizar-artifact",
  "mizar-session",
  "semver",
+ "serde",
+ "serde_json",
  "toml",
 ]
 

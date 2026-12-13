@@ -333,6 +333,75 @@ impl WorkspaceSourceFile {
     }
 }
 
+pub(crate) fn native_source_files(
+    package_root: &std::path::Path,
+    package_id: &PackageId,
+) -> Result<Vec<WorkspaceSourceFile>, String> {
+    use std::fs;
+
+    let source = package_root.join("src");
+    if !fs::symlink_metadata(&source)
+        .map_err(|error| error.to_string())?
+        .is_dir()
+        || fs::canonicalize(&source).map_err(|error| error.to_string())? != source
+    {
+        return Err("source root must be the ordinary package src directory".into());
+    }
+    let mut directories = vec![source.clone()];
+    let mut files = Vec::new();
+    while let Some(directory) = directories.pop() {
+        if !fs::symlink_metadata(&directory)
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            return Err("source directory changed or is unsupported".into());
+        }
+        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            let path = entry.path();
+            if kind.is_dir() {
+                path.to_str()
+                    .ok_or("unsupported source directory encoding")?;
+                directories.push(path);
+            } else if kind.is_file() {
+                if path.extension() != Some(std::ffi::OsStr::new("miz")) {
+                    continue;
+                }
+                let relative = path
+                    .strip_prefix(&source)
+                    .map_err(|error| error.to_string())?
+                    .components()
+                    .map(|component| {
+                        component
+                            .as_os_str()
+                            .to_str()
+                            .ok_or("unsupported source path encoding")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join("/");
+                let normalized = mizar_session::normalize_source_path(package_root, &path)
+                    .map_err(|error| error.to_string())?;
+                let file = WorkspaceSourceFile::new(normalized.as_str(), relative);
+                let mut diagnostics = Vec::new();
+                if file.normalized_path != format!("src/{}", file.source_relative_path)
+                    || validate_workspace_source_file(package_id, &file, &mut diagnostics).is_none()
+                {
+                    return Err("source path does not match its lexical src coordinate".into());
+                }
+                files.push(file);
+            } else {
+                return Err("unsupported source tree entry".into());
+            }
+        }
+    }
+    files.sort_by(|left, right| {
+        (&left.normalized_path, &left.source_relative_path)
+            .cmp(&(&right.normalized_path, &right.source_relative_path))
+    });
+    Ok(files)
+}
+
 impl StaticSourceLayout {
     /// Acquires metadata-only workspace layout before source capture and indexing.
     pub fn from_native_disk(plan: &BuildPlan) -> Result<Self, String> {
@@ -391,69 +460,7 @@ impl StaticSourceLayout {
             if !package_root.starts_with(&workspace) {
                 return Err("package root escapes workspace".into());
             }
-            let source = package_root.join("src");
-            if !fs::symlink_metadata(&source)
-                .map_err(|error| error.to_string())?
-                .is_dir()
-                || fs::canonicalize(&source).map_err(|error| error.to_string())? != source
-            {
-                return Err("source root must be the ordinary package src directory".into());
-            }
-            let mut directories = vec![source.clone()];
-            let mut files = Vec::new();
-            while let Some(directory) = directories.pop() {
-                if !fs::symlink_metadata(&directory)
-                    .map_err(|error| error.to_string())?
-                    .is_dir()
-                {
-                    return Err("source directory changed or is unsupported".into());
-                }
-                for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-                    let path = entry.map_err(|error| error.to_string())?.path();
-                    let metadata =
-                        fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-                    if metadata.is_dir() {
-                        path.to_str()
-                            .ok_or("unsupported source directory encoding")?;
-                        directories.push(path);
-                    } else if metadata.is_file() {
-                        if path.extension() != Some(std::ffi::OsStr::new("miz")) {
-                            continue;
-                        }
-                        let relative = path
-                            .strip_prefix(&source)
-                            .map_err(|error| error.to_string())?
-                            .components()
-                            .map(|component| {
-                                component
-                                    .as_os_str()
-                                    .to_str()
-                                    .ok_or("unsupported source path encoding")
-                            })
-                            .collect::<Result<Vec<_>, _>>()?
-                            .join("/");
-                        let normalized = mizar_session::normalize_source_path(&package_root, &path)
-                            .map_err(|error| error.to_string())?;
-                        let file = WorkspaceSourceFile::new(normalized.as_str(), relative);
-                        let mut diagnostics = Vec::new();
-                        if file.normalized_path != format!("src/{}", file.source_relative_path)
-                            || validate_workspace_source_file(package, &file, &mut diagnostics)
-                                .is_none()
-                        {
-                            return Err(
-                                "source path does not match its lexical src coordinate".into()
-                            );
-                        }
-                        files.push(file);
-                    } else {
-                        return Err("unsupported source tree entry".into());
-                    }
-                }
-            }
-            files.sort_by(|left, right| {
-                (&left.normalized_path, &left.source_relative_path)
-                    .cmp(&(&right.normalized_path, &right.source_relative_path))
-            });
+            let files = native_source_files(&package_root, &package.package_id)?;
             packages.push(WorkspaceSourcePackage {
                 package_id: package.package_id.clone(),
                 files,
@@ -960,7 +967,9 @@ fn workspace_modules(
             }
         };
         for file in files {
-            if let Some(module_path) = validate_workspace_source_file(package, &file, diagnostics) {
+            if let Some(module_path) =
+                validate_workspace_source_file(&package.package_id, &file, diagnostics)
+            {
                 modules.push(ModuleIndexEntry {
                     module: ModuleId::new(package.package_id.clone(), module_path.clone()),
                     package_id: package.package_id.clone(),
@@ -1054,7 +1063,7 @@ fn validate_dependency_artifact_coverage(
 }
 
 fn validate_workspace_source_file(
-    package: &PackagePlan,
+    package_id: &PackageId,
     file: &WorkspaceSourceFile,
     diagnostics: &mut Vec<ModuleIndexDiagnostic>,
 ) -> Option<ModulePath> {
@@ -1063,7 +1072,7 @@ fn validate_workspace_source_file(
         || file.normalized_path != format!("src/{}", file.source_relative_path)
     {
         diagnostics.push(ModuleIndexDiagnostic::new(
-            Some(package.package_id.as_str().to_owned()),
+            Some(package_id.as_str().to_owned()),
             None,
             Some(file.normalized_path.clone()),
             ModuleIndexDiagnosticKind::InvalidSourcePath,
@@ -1076,7 +1085,7 @@ fn validate_workspace_source_file(
         module_path_components_from_source_relative_path(&file.source_relative_path)
     else {
         diagnostics.push(ModuleIndexDiagnostic::new(
-            Some(package.package_id.as_str().to_owned()),
+            Some(package_id.as_str().to_owned()),
             None,
             Some(file.normalized_path.clone()),
             ModuleIndexDiagnosticKind::EmptyModulePath,
@@ -1089,7 +1098,7 @@ fn validate_workspace_source_file(
         .find(|component| !is_language_identifier(component));
     if let Some(component) = invalid_component {
         diagnostics.push(ModuleIndexDiagnostic::new(
-            Some(package.package_id.as_str().to_owned()),
+            Some(package_id.as_str().to_owned()),
             None,
             Some(file.normalized_path.clone()),
             ModuleIndexDiagnosticKind::InvalidModuleComponent,
@@ -1142,7 +1151,7 @@ fn is_normalized_relative_path(path: &str) -> bool {
             .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
-fn is_language_identifier(value: &str) -> bool {
+pub(crate) fn is_language_identifier(value: &str) -> bool {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
         return false;

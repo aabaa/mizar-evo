@@ -2,18 +2,18 @@
 
 > 正本は英語です。英語版: [../en/planner.md](../en/planner.md)。
 
-## 目的
+## Cargo パッケージの識別
 
-`planner` は `mizar-build` の pipeline phase 0 を実装する。package、
-workspace、lockfile の metadata を読み取り、source loading、module index、
-resolver setup、後続の scheduler graph construction が消費する決定的な
-`BuildPlan` を生成する。
+`read_cargo_workspace` は Mizar メタデータか `src/**/*.miz` を持つパッケージを扱う。
+`CargoPackageKey` はマニフェストの名前、正確な版、解決したリビジョンを含む
+Cargo の取得元で構成する。取得元が null のパス依存には、その作業コピーの
+Cargo パッケージ ID を分解せずに使う。グラフの照合と Session への引き渡しにも
+この ID を使う。キーだけで別の時点の内容や文脈の一致を判断しない。
 
-planner が所有するのは package level の事実だけである。manifest を検証し、
-package dependency を lockfile に照合して解決し、edition と verifier/build
-configuration を記録し、正準 package 順序を出力する。`.miz` source text の
-読み取り、source id の割り当て、snapshot 作成、import 解析、name resolution、
-verification phase の実行は行わない。
+依存名は利用側ごとに元の綴りでキーに対応付ける。別名、Rust ライブラリ名、
+機能フラグ、API 比較用の組はキーに含めない。モジュールの可視性は Resolve が扱う。
+暗黙の `miz_core` との衝突を含め、不正または曖昧なルートは拒否する。
+以下は従来の `BuildPlan` について述べる。
 
 ## 文脈
 

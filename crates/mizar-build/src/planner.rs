@@ -6,6 +6,7 @@ use std::{
 
 use mizar_session::{Edition, PackageId, ToolchainInfo, WorkspaceRoot};
 use semver::Version;
+use serde::Deserialize;
 use toml::{Table, Value};
 
 const CURRENT_STABLE_EDITION: &str = "2025";
@@ -474,6 +475,239 @@ pub fn workspace_config_content_hash(
         "mizar-build/package-config-content/v1\n{}",
         canonical_json_string(&content)
     ))
+}
+
+/// A Cargo resolution identity, independent of import spelling and native features.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CargoPackageKey {
+    pub name: String,
+    pub version: Version,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoPackage {
+    pub root: std::path::PathBuf,
+    pub package_id: PackageId,
+    pub edition: Edition,
+    pub files: Vec<crate::module_index::WorkspaceSourceFile>,
+    pub dependencies: BTreeMap<String, CargoPackageKey>,
+}
+
+/// Read a locked, offline Cargo workspace. Session owns source text and snapshots.
+pub fn read_cargo_workspace(
+    root: &WorkspaceRoot,
+    toolchain: &Version,
+) -> Result<BTreeMap<CargoPackageKey, CargoPackage>, String> {
+    use crate::module_index::{is_language_identifier, native_source_files};
+    use std::{fs, path::PathBuf, process::Command};
+
+    // Decode only the identity, edge and Mizar fields of metadata format 1.
+    #[derive(Deserialize)]
+    struct Metadata {
+        workspace_root: PathBuf,
+        packages: Vec<Package>,
+        resolve: Resolve,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        id: String,
+        name: String,
+        version: String,
+        source: Option<String>,
+        manifest_path: PathBuf,
+        metadata: Option<Extensions>,
+        dependencies: Vec<Dependency>,
+    }
+    #[derive(Deserialize)]
+    struct Extensions {
+        mizar: Option<Mizar>,
+    }
+    #[derive(Deserialize)]
+    struct Mizar {
+        toolchain: Option<String>,
+        edition: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Dependency {
+        name: String,
+        rename: Option<String>,
+        kind: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Resolve {
+        nodes: Vec<Node>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        id: String,
+        deps: Vec<Edge>,
+    }
+    #[derive(Deserialize)]
+    struct Edge {
+        pkg: String,
+        name: String,
+        dep_kinds: Vec<Kind>,
+    }
+    #[derive(Deserialize)]
+    struct Kind {
+        kind: Option<String>,
+    }
+
+    let root: PathBuf = std::path::Path::new(root.as_str()).components().collect();
+    if !fs::symlink_metadata(&root)
+        .map_err(|e| e.to_string())?
+        .is_dir()
+    {
+        return Err("Cargo workspace root must be an ordinary directory".into());
+    }
+    for path in [root.join("Cargo.toml"), root.join("Cargo.lock")] {
+        if !fs::symlink_metadata(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .is_file()
+        {
+            return Err(format!("unsupported Cargo input: {}", path.display()));
+        }
+    }
+    let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&root)
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        .arg("--manifest-path")
+        .arg(root.join("Cargo.toml"))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let metadata: Metadata = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("invalid Cargo metadata: {e}"))?;
+    drop(output);
+    if metadata.workspace_root != root {
+        return Err("Cargo resolved a different workspace".into());
+    }
+
+    let mut keys = BTreeMap::new();
+    let mut packages = BTreeMap::new();
+    for package in &metadata.packages {
+        let path = &package.manifest_path;
+        if !fs::symlink_metadata(path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+            || fs::canonicalize(path).map_err(|e| e.to_string())? != *path
+        {
+            return Err(format!("unsupported Cargo manifest: {}", path.display()));
+        }
+        let directory = path.parent().ok_or("missing Cargo package directory")?;
+        let mizar = package.metadata.as_ref().and_then(|m| m.mizar.as_ref());
+        if mizar.is_none()
+            && matches!(fs::symlink_metadata(directory.join("src")), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        let package_id = PackageId::new(&package.id);
+        let files = native_source_files(directory, &package_id)?;
+        if mizar.is_none() && files.is_empty() {
+            continue;
+        }
+        validate_package_id_spelling(&package.name).map_err(|e| e.to_string())?;
+        if !is_language_identifier(&package.name) || package.name == "miz_core" {
+            return Err(format!("invalid Mizar package root: {}", package.name));
+        }
+        let edition = mizar
+            .and_then(|m| m.edition.as_deref())
+            .unwrap_or(CURRENT_STABLE_EDITION);
+        if edition != CURRENT_STABLE_EDITION {
+            return Err(format!("unsupported Mizar edition: {edition}"));
+        }
+        if let Some(req) = mizar.and_then(|m| m.toolchain.as_deref())
+            && !semver::VersionReq::parse(req)
+                .map_err(|e| {
+                    format!(
+                        "invalid Mizar toolchain constraint for {}: {e}",
+                        package.name
+                    )
+                })?
+                .matches(toolchain)
+        {
+            return Err(format!(
+                "{} requires Mizar {req}, found {toolchain}",
+                package.name
+            ));
+        }
+        let key = CargoPackageKey {
+            name: package.name.clone(),
+            version: Version::parse(&package.version).map_err(|e| e.to_string())?,
+            source: package.source.as_ref().unwrap_or(&package.id).clone(),
+        };
+        let input = CargoPackage {
+            root: directory.to_owned(),
+            package_id,
+            edition: Edition::new(edition),
+            files,
+            dependencies: BTreeMap::new(),
+        };
+        if packages.insert(key.clone(), input).is_some() {
+            return Err("duplicate Cargo package identity".into());
+        }
+        keys.insert(&package.id, key);
+    }
+
+    let nodes: BTreeMap<_, _> = metadata
+        .resolve
+        .nodes
+        .iter()
+        .map(|n| (&n.id, &n.deps))
+        .collect();
+    for package in &metadata.packages {
+        let Some(key) = keys.get(&package.id) else {
+            continue;
+        };
+        let deps = nodes
+            .get(&package.id)
+            .ok_or("missing Cargo resolution node")?;
+        let inputs = packages.get_mut(key).ok_or("missing Cargo package")?;
+        // Cargo reports Rust library names and normalizes hyphens on edges.
+        // Recover the manifest spelling only after joining the exact target ID.
+        let mut names = BTreeMap::new();
+        for dep in &package.dependencies {
+            if dep.kind.is_none() {
+                let rename = dep.rename.as_deref().unwrap_or_default().replace('-', "_");
+                names.insert(
+                    (&dep.name, rename),
+                    dep.rename.as_ref().unwrap_or(&dep.name),
+                );
+            }
+        }
+        for edge in *deps {
+            let Some(target) = keys.get(&edge.pkg) else {
+                continue;
+            };
+            if !edge.dep_kinds.iter().any(|k| k.kind.is_none()) {
+                continue;
+            }
+            let &name = names
+                .get(&(&target.name, edge.name.clone()))
+                .or_else(|| names.get(&(&target.name, String::new())))
+                .ok_or("missing Cargo dependency spelling")?;
+            if !is_language_identifier(name)
+                || name == "miz_core"
+                || name == &key.name
+                || inputs
+                    .dependencies
+                    .insert(name.clone(), target.clone())
+                    .is_some_and(|old| old != *target)
+            {
+                return Err(format!(
+                    "invalid or ambiguous Mizar dependency root: {name}"
+                ));
+            }
+        }
+    }
+    Ok(packages)
 }
 
 pub fn read_native_workspace_inputs(

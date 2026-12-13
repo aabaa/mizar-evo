@@ -2942,3 +2942,312 @@ fn recorded_toolchain_matches_preserves_workspace_order_registry_unknowns_and_ra
         assert_eq!(plan, before);
     }
 }
+
+mod cargo_workspace {
+    use crate::planner::{CargoPackage, CargoPackageKey, read_cargo_workspace};
+    use mizar_session::{
+        DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SessionIdAllocator,
+        SnapshotRegistry, SourceInput, SourceOriginInput, ToolchainInfo, WorkspaceRoot, hash_text,
+        normalize_source_path,
+    };
+    use semver::Version;
+    use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+
+    const BASE: &str = "evo_foundation = { path = 'foundation' }";
+    const MATH: &str = "definition\nend;\n";
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "mizar-cargo-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&root).unwrap();
+            let fixture = Self(root);
+            fixture.package(
+                "foundation",
+                "evo_foundation",
+                1,
+                "[lib]\nname='native_base'\n[features]\nnative=[]",
+            );
+            fixture.write("foundation/src/sets/subset.miz", MATH);
+            fixture.write("src/lib.rs", "");
+            fixture.write("src/main.miz", MATH);
+            fixture.manifest(BASE);
+            fixture
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let path = self.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn package(&self, dir: &str, name: &str, major: u32, extra: &str) {
+            self.write(
+                &format!("{dir}/Cargo.toml"),
+                &format!(
+                    "[package]\nname='{name}'\nversion='{major}.0.0'\nedition='2024'\n{extra}"
+                ),
+            );
+            self.write(&format!("{dir}/src/lib.rs"), "");
+        }
+
+        fn manifest(&self, deps: &str) {
+            self.write("Cargo.toml", &format!(
+                "[workspace]\nmembers=['foundation']\nexclude=['other']\n\
+                 [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n[dependencies]\n{deps}"
+            ));
+        }
+
+        fn lock(&self) {
+            let output = Command::new(env!("CARGO"))
+                .current_dir(&self.0)
+                .args(["generate-lockfile", "--offline"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        fn read(&self) -> Result<BTreeMap<CargoPackageKey, CargoPackage>, String> {
+            read_cargo_workspace(
+                &WorkspaceRoot::new(self.0.to_str().unwrap()),
+                &Version::new(1, 2, 3),
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    fn importer(packages: &BTreeMap<CargoPackageKey, CargoPackage>) -> &CargoPackage {
+        packages
+            .iter()
+            .find(|(k, _)| k.name == "evo_stdlib")
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn pure_math_loads_offline_without_compiling() {
+        let f = Fixture::new();
+        f.write(
+            "foundation/build.rs",
+            "compile_error!(\"must not compile\");",
+        );
+        f.write("foundation/src/z.miz", "");
+        f.lock();
+        let packages = f.read().unwrap();
+        assert_eq!(packages, f.read().unwrap());
+        assert_eq!(packages.len(), 2);
+        let key = &importer(&packages).dependencies["evo_foundation"];
+        let base = &packages[key];
+        assert_eq!(key.source, base.package_id.as_str());
+        assert_eq!(base.edition.as_str(), "2025");
+        assert_eq!(base.files.len(), 2);
+        let file = &base.files[0];
+        assert_eq!(file.source_relative_path, "sets/subset.miz");
+        let path = base.root.join(&file.normalized_path);
+        let input = SourceInput {
+            package_id: base.package_id.clone(),
+            module_path: ModulePath::new("sets.subset"),
+            normalized_path: normalize_source_path(&base.root, &path).unwrap(),
+            edition: base.edition.clone(),
+            origin: SourceOriginInput::Disk { path },
+        };
+        let digest = |file| hash_text(&fs::read_to_string(f.0.join(file)).unwrap());
+        let (_, _lease, sources) = SnapshotRegistry::new()
+            .load_snapshot(
+                InMemorySessionIdAllocator::new().next_request_id().unwrap(),
+                (
+                    WorkspaceRoot::new(f.0.to_str().unwrap()),
+                    vec![],
+                    digest("Cargo.lock"),
+                    ToolchainInfo::new("1.2.3"),
+                    digest("Cargo.toml"),
+                ),
+                vec![(DiskSourceLoader::new(&base.root), input)],
+            )
+            .unwrap();
+        assert_eq!(sources[0].0.text.as_ref(), MATH);
+        assert_eq!(sources[0].0.package_id, base.package_id);
+    }
+
+    #[test]
+    fn two_versions_keep_distinct_keys_for_identical_module_names() {
+        let f = Fixture::new();
+        f.package("other", "evo_foundation", 2, "");
+        f.write("other/src/sets/subset.miz", MATH);
+        f.package(
+            "peer",
+            "peer",
+            1,
+            "[dependencies]\nold={package='evo_foundation',path='../other'}",
+        );
+        f.write("peer/src/main.miz", MATH);
+        f.manifest(
+            "old={package='evo_foundation',path='foundation'}\n\
+                    new={package='evo_foundation',path='other'}\npeer={path='peer'}",
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let deps = &importer(&packages).dependencies;
+        let (old, new) = (&deps["old"], &deps["new"]);
+        assert_eq!(old.name, new.name);
+        assert_eq!((old.version.major, new.version.major), (1, 2));
+        assert_eq!(&packages[&deps["peer"]].dependencies["old"], new);
+        assert_eq!(packages[old].files, packages[new].files);
+        assert_ne!(packages[old].package_id, packages[new].package_id);
+        f.manifest(
+            "my-base={package='evo_foundation',path='foundation'}\n\
+                    my_base={package='evo_foundation',path='other'}",
+        );
+        f.lock();
+        assert!(f.read().unwrap_err().contains("dependency root"));
+    }
+
+    #[test]
+    fn aliases_and_features_do_not_rekey_or_admit_native_roots() {
+        let f = Fixture::new();
+        f.package("native", "rust-only", 1, "");
+        f.package("helper", "helper", 1, "");
+        f.write("helper/src/helper.miz", MATH);
+        let mut before = None;
+        for (name, features) in [
+            ("math", ""),
+            ("renamed", ""),
+            ("renamed", ",features=['native']"),
+        ] {
+            f.manifest(&format!(
+                "{name}={{package='evo_foundation',path='foundation'{features}}}\n\
+                 rust-only={{path='native'}}\n[build-dependencies]\nhelper={{path='helper'}}"
+            ));
+            f.lock();
+            let packages = f.read().unwrap();
+            assert!(!packages.keys().any(|k| k.name == "rust-only"));
+            let deps = &importer(&packages).dependencies;
+            assert_eq!(deps.len(), 1);
+            let key = &deps[name];
+            assert_eq!(before.get_or_insert_with(|| key.clone()), key);
+        }
+    }
+
+    #[test]
+    fn path_is_part_of_the_resolved_source() {
+        let f = Fixture::new();
+        f.lock();
+        let first = f.read().unwrap();
+        let old = &importer(&first).dependencies["evo_foundation"];
+        fs::rename(f.0.join("foundation"), f.0.join("relocated")).unwrap();
+        f.write(
+            "Cargo.toml",
+            &fs::read_to_string(f.0.join("Cargo.toml"))
+                .unwrap()
+                .replace("'foundation'", "'relocated'"),
+        );
+        f.lock();
+        let second = f.read().unwrap();
+        let new = &importer(&second).dependencies["evo_foundation"];
+        assert_eq!((&old.name, &old.version), (&new.name, &new.version));
+        assert_ne!(old.source, new.source);
+    }
+
+    #[test]
+    fn missing_stale_and_foreign_locks_never_get_rewritten() {
+        let f = Fixture::new();
+        let lock = f.0.join("Cargo.lock");
+        assert!(f.read().is_err());
+        assert!(!lock.exists());
+        f.lock();
+        f.read().unwrap();
+        let bytes = fs::read(&lock).unwrap();
+        f.write(
+            "foundation/Cargo.lock",
+            std::str::from_utf8(&bytes).unwrap(),
+        );
+        let member = WorkspaceRoot::new(f.0.join("foundation").to_str().unwrap());
+        assert!(
+            read_cargo_workspace(&member, &Version::new(1, 2, 3))
+                .unwrap_err()
+                .contains("different workspace")
+        );
+        f.package("foundation", "evo_foundation", 2, "");
+        assert!(f.read().unwrap_err().contains("cargo metadata failed"));
+        assert_eq!(fs::read(lock).unwrap(), bytes);
+    }
+
+    #[test]
+    fn dependency_mizar_toolchain_is_checked_independently_of_rust_edition() {
+        let f = Fixture::new();
+        f.lock();
+        for (req, error) in [
+            ("'^1.2'", None),
+            ("'>=2.0'", Some("requires Mizar")),
+            ("'invalid'", Some("invalid Mizar toolchain constraint")),
+            ("false", Some("invalid Cargo metadata")),
+        ] {
+            f.package(
+                "foundation",
+                "evo_foundation",
+                1,
+                &format!("[package.metadata.mizar]\ntoolchain={req}"),
+            );
+            match error {
+                Some(expected) => assert!(f.read().unwrap_err().contains(expected), "{req}"),
+                None => assert_eq!(f.read().unwrap().len(), 2),
+            }
+        }
+    }
+
+    #[test]
+    fn reserved_invalid_and_colliding_roots_are_refused() {
+        let f = Fixture::new();
+        f.lock();
+        for alias in ["miz_core", "evo_stdlib", "bad-name", "theorem"] {
+            f.manifest(&format!(
+                "{alias}={{package='evo_foundation', path='foundation'}}"
+            ));
+            assert!(f.read().unwrap_err().contains("dependency root"), "{alias}");
+        }
+        f.package("foundation", "miz_core", 1, "");
+        f.manifest("base={package='miz_core',path='foundation'}");
+        f.lock();
+        assert!(f.read().unwrap_err().contains("package root"));
+    }
+
+    #[test]
+    fn invalid_source_coordinate_or_link_rejects_the_workspace() {
+        let f = Fixture::new();
+        f.lock();
+        f.read().unwrap();
+        f.write("foundation/src/bad-name.miz", MATH);
+        assert!(f.read().is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_file(f.0.join("foundation/src/bad-name.miz")).unwrap();
+            std::os::unix::fs::symlink(
+                f.0.join("src/main.miz"),
+                f.0.join("foundation/src/link.miz"),
+            )
+            .unwrap();
+            assert!(
+                f.read()
+                    .unwrap_err()
+                    .contains("unsupported source tree entry")
+            );
+        }
+    }
+}
