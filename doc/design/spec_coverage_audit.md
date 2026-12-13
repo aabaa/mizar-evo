@@ -91,7 +91,7 @@ acceptance and broader conjunction effects remain deferred.
 
 ## Coverage Matrix
 
-[Draft #33](spec_32_tg_membership.md#handoffs-before-changing-any-contract) changes the target for predicate declarations, mixed chains and signed occurrence evidence. The matrix below retains its historical coverage. The [existing plan](todo.md#membership-amendment-proposal) defers new coverage until implementation and independent test-intent review, including the Task 13/24 refusals and PRED-ARG-PARENS. No new passing case or proof credit.
+[S-FRONT](task_contracts/en/S-FRONT.md) updates the Task 13/24 and PRED-ARG-PARENS syntax controls for ordinary `in` and mixed chains under the [membership handoff](spec_32_tg_membership.md#handoffs-before-changing-any-contract). The historical matrix and trace statuses remain unchanged. Resolution, signed occurrence evidence and proof credit remain separate.
 
 | Spec chapter | Design coverage | Status | Follow-up |
 |---|---|---|---|

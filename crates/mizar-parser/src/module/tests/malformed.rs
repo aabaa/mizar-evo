@@ -6,9 +6,11 @@ fn predicate_argument_case_tokens(source_id: SourceId, formula: &str) -> Vec<Par
         .split_whitespace()
         .map(|text| {
             let kind = match text {
-                "theorem" | "thesis" | "in" => ParserTokenKind::ReservedWord,
-                "P" | "R" => ParserTokenKind::UserSymbol,
-                "(" | ")" | "[" | "]" | ":" | ";" | "," | "&" | "=" => {
+                "theorem" | "thesis" | "in" | "not" | "do" | "does" => {
+                    ParserTokenKind::ReservedWord
+                }
+                "P" | "R" | "divides" | "f" => ParserTokenKind::UserSymbol,
+                "(" | ")" | "[" | "]" | ":" | ";" | "," | "&" | "=" | "<>" | "." => {
                     ParserTokenKind::ReservedSymbol
                 }
                 _ => ParserTokenKind::Identifier,
@@ -17,6 +19,50 @@ fn predicate_argument_case_tokens(source_id: SourceId, formula: &str) -> Vec<Par
         })
         .collect::<Vec<_>>();
     token_sequence(source_id, &entries)
+}
+
+#[test]
+fn grouped_mixed_predicate_chains_parse_and_recover_following_theorem() {
+    for formula in [
+        "x R ( y ) = z",
+        "x = y R ( z )",
+        "( x , y ) R ( z ) in x",
+        "not x divides y = z",
+        "x do not divides y = z",
+        "x divides ( y , z ) = w",
+        "x divides [ y ] = R . carrier",
+    ] {
+        let source_id = source_id(232);
+        let output = parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            predicate_argument_case_tokens(source_id, formula),
+            Vec::new(),
+        ));
+        assert!(
+            output.diagnostics.is_empty(),
+            "{formula}: expected a complete grouped mixed chain: {:?}",
+            output.diagnostics
+        );
+        let ast = output.ast.expect("grouped chain should keep an AST");
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::TheoremItem)),
+            2,
+            "{formula}: preserve following theorem"
+        );
+        assert_eq!(
+            count_nodes(&ast, |kind| matches!(
+                kind,
+                SurfaceNodeKind::FormulaExpression
+            )),
+            2,
+            "{formula}: preserve both formula hosts"
+        );
+        assert!(
+            ast.nodes().iter().all(|node| !node.recovered),
+            "{formula}: accepted chain must not carry recovery nodes"
+        );
+    }
 }
 
 #[test]
@@ -33,11 +79,16 @@ fn malformed_predicate_argument_groups_recover_before_the_following_theorem() {
         "P ( x , y ]",
         "P ( x & y )",
         "P ( x = y )",
+        "x = ( y , z )",
+        "( x , y ) = z",
+        "in = z",
+        "x in y in",
+        "x = y =",
+        "x does not = z",
+        "x divides y do not <> z",
         "P ( x , y ) , z",
         "( x , y ) , z R x",
-        "x R ( y ) = z",
-        "x = y R ( z )",
-        "( x , y ) R ( z ) in x",
+        "x divides ( y ) =",
     ] {
         let source_id = source_id(230);
         let tokens = predicate_argument_case_tokens(source_id, formula);
@@ -77,7 +128,7 @@ fn malformed_predicate_argument_groups_recover_before_the_following_theorem() {
             .ast
             .expect("malformed arguments should retain an AST");
         // Unclosed groups retain the existing nesting-based tail recovery.
-        if !formula.contains(')') {
+        if formula.contains('(') && !formula.contains(')') {
             assert!(ast.nodes().iter().any(|node| node.recovered));
             continue;
         }

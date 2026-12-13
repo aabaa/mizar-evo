@@ -1180,6 +1180,25 @@ fn local_antonym_declarations_activate_only_the_alias_pattern() {
 }
 
 #[test]
+fn reserved_membership_only_activates_the_alternative_spelling() {
+    let source = concat!(
+        "pred Member: x in A means thesis;\n",
+        "synonym A contains x for x miz_core.in A;\n",
+        "antonym A in x for A contains x;\n",
+        "A contains x;"
+    );
+    let raw = scan_raw(source).unwrap();
+    let locals = collect_local_lexical_declarations(&raw, module_id("current"));
+    let [alias] = locals.user_symbols.as_slice() else {
+        panic!("unexpected declarations: {locals:?}");
+    };
+    assert_eq!(alias.spelling, "contains");
+    assert_eq!(alias.kind, UserSymbolKind::Predicate);
+    assert_eq!(alias.arity, UserSymbolArity::exact(2));
+    assert_eq!(alias.activation_start, nth_index(source, ";", 1) + 1);
+}
+
+#[test]
 fn local_aliases_inherit_active_original_kinds_and_alternative_fixity() {
     let source = concat!(
         "definition\n",
@@ -2035,6 +2054,16 @@ fn lexical_environment_rejects_illegal_reserved_collisions() {
 
 #[test]
 fn lexical_environment_rejects_invalid_user_symbol_spelling() {
+    for spelling in ["foo::bar", "x::=", "a:::b", "=::"] {
+        let shape = exported(spelling, "bad.comments#op", "bad.comments", 0);
+        assert!(matches!(
+            build_lexical_environment(
+                &[resolved_import("bad.comments")],
+                &[summary("bad.comments", 36, &[shape])],
+            ),
+            Err(LexicalEnvironmentError::InvalidUserSymbolSpelling { .. })
+        ));
+    }
     let error = build_lexical_environment(
         &[resolved_import("bad.annotations")],
         &[summary(

@@ -17,3 +17,13 @@ theorem GroupedBoth: (x, y) divides(z, w);
 theorem GroupedMixed: x divides(y, z);
 theorem GroupedNested: divides(f(x), [y, z]);
 theorem GroupedChain: (x) divides(y) does not divides(z);
+:: Mixed built-in and user predicate segments retain the shared boundary.
+theorem MixedChain: x divides y = z;
+theorem GroupedUserThenFixed: x divides(y) = z;
+theorem GroupedFixedThenUser: x = y divides(z);
+theorem GroupedBothThenFixed: (x, y) divides(z) in x;
+theorem RepeatedFixed: x = y = z;
+theorem RepeatedMembership: x in y in z;
+theorem RepeatedInequality: x <> y <> z;
+theorem SignedMixed: not x divides y = z;
+theorem BracketQualifiedSelector: [x] divides R.carrier = y;

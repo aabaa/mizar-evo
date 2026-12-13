@@ -1393,15 +1393,224 @@ impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
     ) -> mizar_frontend::parsing::ParseOutput<Self::Ast, Self::Diagnostic> {
         use mizar_frontend::lexing::TokenKind;
         use mizar_frontend::parsing::{MizarParserSeam, ParseRequest};
+        use mizar_syntax::{SurfaceAstBuilder, SurfaceNodeKind as N, SurfaceTokenKind as T};
 
+        // Parse supported syntax, then construct the two historical semantic fixtures.
+        // This seam is test-only and never admits their retired grammar or wire tags.
+        let original = &request.tokens.tokens;
         let mut stream = request.tokens.clone();
-        for token in &mut stream.tokens {
-            if matches!(token.text.as_ref(), "claim" | "snapshot") {
-                assert_eq!(token.kind, TokenKind::Identifier);
-                token.kind = TokenKind::ReservedWord;
+        let mut removed = vec![false; original.len()];
+        let mut claim = None;
+        let mut snapshots = Vec::new();
+        for (position, token) in original.iter().enumerate() {
+            match token.text.as_ref() {
+                "claim" => {
+                    if claim.is_some()
+                        || original
+                            .get(position + 1)
+                            .is_none_or(|t| t.kind != TokenKind::Identifier)
+                        || original
+                            .get(position + 2)
+                            .is_none_or(|t| t.text.as_ref() != "do")
+                    {
+                        return MizarParserSeam.parse(request);
+                    }
+                    let mut proofs = 0;
+                    let end = (position + 3..original.len()).find(|&cursor| {
+                        match original[cursor].text.as_ref() {
+                            "proof" => proofs += 1,
+                            "end" if proofs > 0 => proofs -= 1,
+                            "end" => return true,
+                            _ => {}
+                        }
+                        false
+                    });
+                    let Some(end) = end.filter(|&end| {
+                        original
+                            .get(end + 1)
+                            .is_some_and(|t| t.text.as_ref() == ";")
+                    }) else {
+                        return MizarParserSeam.parse(request);
+                    };
+                    removed[position..position + 3].fill(true);
+                    removed[end..end + 2].fill(true);
+                    claim = Some((position, end));
+                }
+                "snapshot" => {
+                    if original
+                        .get(position + 1)
+                        .is_none_or(|t| t.kind != TokenKind::Identifier)
+                        || original
+                            .get(position + 2)
+                            .is_none_or(|t| t.text.as_ref() != ";")
+                    {
+                        return MizarParserSeam.parse(request);
+                    }
+                    // A local declaration supplies the same statement boundary and name.
+                    stream.tokens[position].kind = TokenKind::ReservedWord;
+                    stream.tokens[position].text = "var".into();
+                    snapshots.push(position);
+                }
+                _ => {}
             }
         }
-        MizarParserSeam.parse(ParseRequest::new(&stream, request.parser_inputs))
+        if claim.is_none() && snapshots.is_empty() {
+            return MizarParserSeam.parse(request);
+        }
+        stream.tokens = stream
+            .tokens
+            .into_iter()
+            .zip(&removed)
+            .filter_map(|(token, removed)| (!removed).then_some(token))
+            .collect();
+        let mut output = MizarParserSeam.parse(ParseRequest::new(&stream, request.parser_inputs));
+        if !output.diagnostics.is_empty() {
+            return output;
+        }
+        let Some(ast) = output.ast.take() else {
+            return output;
+        };
+        let mut builder = SurfaceAstBuilder::new(request.tokens.source_id);
+        let tokens = original
+            .iter()
+            .map(|token| {
+                let kind = match token.kind {
+                    TokenKind::Identifier
+                        if matches!(token.text.as_ref(), "claim" | "snapshot") =>
+                    {
+                        T::ReservedWord
+                    }
+                    TokenKind::Identifier => T::Identifier,
+                    TokenKind::ReservedWord => T::ReservedWord,
+                    TokenKind::ReservedSymbol => T::ReservedSymbol,
+                    TokenKind::Numeral => T::Numeral,
+                    TokenKind::LexemeRun => T::LexemeRun,
+                    TokenKind::UserSymbol => T::UserSymbol,
+                    TokenKind::AnnotationMarker => T::AnnotationMarker,
+                    TokenKind::StringLiteral => T::StringLiteral,
+                    TokenKind::ErrorRecovery => T::ErrorRecovery,
+                    _ => unreachable!("unknown historical fixture token"),
+                };
+                builder.add_token(kind, token.text.clone(), token.span)
+            })
+            .collect::<Vec<_>>();
+        let items = ast
+            .node_views()
+            .find(|node| matches!(node.kind(), N::ItemList))
+            .unwrap();
+        let claim_items = claim
+            .map(|(start, end)| {
+                items
+                    .children()
+                    .iter()
+                    .copied()
+                    .filter(|&id| {
+                        let range = ast.node(id).unwrap().range;
+                        original[start].span.end <= range.start
+                            && range.end <= original[end].span.start
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let insert_claim_at = claim.map(|(start, _)| {
+            claim_items.last().map_or_else(
+                || {
+                    // An empty wrapper precedes the next top-level item's first structural node.
+                    ast.node_views()
+                        .find(|node| {
+                            !matches!(node.kind(), N::Token(_))
+                                && node.range().start >= original[start].span.start
+                        })
+                        .map_or(items.id().index(), |node| node.id().index())
+                },
+                |id| id.index() + 1,
+            )
+        });
+        let mut mapped = vec![None; ast.nodes().len()];
+        let mut claim_node = None;
+        let mut whole_range = original.first().unwrap().span;
+        whole_range.end = original.last().unwrap().span.end;
+        for view in ast.node_views() {
+            let id = view.id();
+            let node = ast.node(id).unwrap();
+            if insert_claim_at == Some(id.index()) {
+                let (start, end) = claim.unwrap();
+                let mut children = tokens[start..start + 3].to_vec();
+                children.extend(claim_items.iter().map(|id| mapped[id.index()].unwrap()));
+                children.extend_from_slice(&tokens[end..end + 2]);
+                let mut range = original[start].span;
+                range.end = original[end + 1].span.end;
+                claim_node = Some(builder.add_node(N::ClaimBlockItem, range, children));
+            }
+            if matches!(node.kind, N::Token(_)) {
+                let position = original
+                    .iter()
+                    .position(|token| token.span == node.range)
+                    .unwrap();
+                mapped[id.index()] = Some(tokens[position]);
+                continue;
+            }
+            let snapshot = snapshots.iter().copied().find(|&position| {
+                original[position].span.start <= node.range.start
+                    && node.range.end <= original[position + 2].span.end
+            });
+            if snapshot.is_some() && matches!(node.kind, N::VariableBinding) {
+                continue;
+            }
+            let (kind, range, children) = if let Some(position) = snapshot
+                && matches!(node.kind, N::VariableDeclaration)
+            {
+                (
+                    N::SnapshotStatement,
+                    node.range,
+                    tokens[position..position + 3].to_vec(),
+                )
+            } else if matches!(node.kind, N::ItemList) {
+                let mut children = node
+                    .children
+                    .iter()
+                    .filter(|id| !claim_items.contains(id))
+                    .map(|id| mapped[id.index()].unwrap())
+                    .collect::<Vec<_>>();
+                if let Some(claim_node) = claim_node {
+                    children.push(claim_node);
+                    children.sort_by_key(|id| builder.node_range(*id).unwrap().start);
+                }
+                (node.kind.clone(), whole_range, children)
+            } else if matches!(node.kind, N::Root) {
+                let mut children = tokens.clone();
+                children.extend(
+                    node.children
+                        .iter()
+                        .filter(|id| !matches!(ast.node(**id).unwrap().kind, N::Token(_)))
+                        .map(|id| mapped[id.index()].unwrap()),
+                );
+                (node.kind.clone(), whole_range, children)
+            } else {
+                let range = if matches!(node.kind, N::CompilationUnit) {
+                    whole_range
+                } else {
+                    node.range
+                };
+                (
+                    node.kind.clone(),
+                    range,
+                    node.children
+                        .iter()
+                        .map(|id| mapped[id.index()].unwrap())
+                        .collect(),
+                )
+            };
+            mapped[id.index()] = Some(match kind {
+                N::ErrorRecovery(recovery) => builder.add_recovery(recovery, range, children),
+                _ => builder.add_node(kind, range, children),
+            });
+        }
+        output.ast = Some(builder.finish(
+            ast.root().and_then(|id| mapped[id.index()]),
+            ast.expression_root().and_then(|id| mapped[id.index()]),
+        ));
+        output
     }
 }
 

@@ -1454,6 +1454,11 @@ impl<'a> LocalDeclarationCollector<'a> {
             return;
         };
         let pattern = &self.pieces[colon + 1..pattern_end];
+        // Reserved membership is a predicate head, never a dictionary entry.
+        // In particular, do not infer a new spelling from one of its loci.
+        if pattern.iter().any(|piece| piece.text == "in") {
+            return;
+        }
         let parameter_names = self.definition_parameter_names_before(keyword_index);
         if let Some(selection) = select_hyphenated_notation_spelling(pattern) {
             let arity = pattern_arity_excluding_range(
@@ -1613,9 +1618,25 @@ impl<'a> LocalDeclarationCollector<'a> {
             return;
         };
         let pattern = self.pieces[keyword_index + 1..for_index].to_vec();
+        if pattern.iter().any(|piece| piece.text == "in") {
+            return;
+        }
         let original = self.pieces[for_index + 1..completion.piece_index].to_vec();
-        let parameter_names = self.definition_parameter_names_before(keyword_index);
-        let mut kinds = self.matching_alias_kinds(&original, &parameter_names, keyword_index);
+        let mut parameter_names = self.definition_parameter_names_before(keyword_index);
+        let mut kinds = if original.iter().any(|piece| piece.text == "in") {
+            // The reference names the loci even outside a definition block.
+            for (index, piece) in original.iter().enumerate() {
+                if piece.kind == DeclarationPieceKind::Word
+                    && piece.text != "in"
+                    && !original.get(index + 1).is_some_and(|next| next.text == ".")
+                {
+                    parameter_names.insert(piece.text.to_owned());
+                }
+            }
+            BTreeSet::from([UserSymbolKind::Predicate])
+        } else {
+            self.matching_alias_kinds(&original, &parameter_names, keyword_index)
+        };
         if kinds.is_empty() {
             let fallback_kind = if pattern_has_operator_like_notation(&pattern)
                 || pattern_has_operator_like_notation(&original)
@@ -2822,7 +2843,9 @@ fn declaration_numeral_prefix_len(value: &str) -> Option<usize> {
 fn declaration_symbol_prefix_len(value: &str) -> usize {
     let mut end = 0;
     for (index, ch) in value.char_indices() {
-        if structural_symbol_prefix(&value[index..]).is_some()
+        let rest = &value[index..];
+        if structural_symbol_prefix(rest)
+            .is_some_and(|(symbol, _)| symbol != ":" || index == 0 || rest.starts_with("::"))
             || ch == '"'
             || ch == '\''
             || is_identifier_start(ch)

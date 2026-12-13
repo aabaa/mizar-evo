@@ -4,9 +4,11 @@ definition
   coherence proof thus thesis; end;
   func AngleJoinDef: X <+> Y -> set equals X;
   coherence proof thus thesis; end;
+  @latex("::= text =::") pred ColonDef: X *:* Y means X = Y;
   pred SubsetLikeDef: X <<= Y means X = Y;
 end;
 
 theorem SlashJoinUse: for X, Y being set holds X \+\ Y = X by Ref;
 theorem AngleJoinUse: for X, Y being set holds X <+> Y = X by Ref;
 theorem SubsetLikeUse: for X, Y being set holds X <<= Y by Ref;
+theorem ColonUse: for X, Y being set holds X *:*::= gap =:: Y by Ref;
