@@ -230,6 +230,9 @@ Current implementation notes:
   circumfix notation pattern. Contiguous hyphenated predicate/functor notation
   such as `foo-bar` is recorded as one user-symbol spelling when the adjacent
   pieces are not the simple single-locus `x-y` operator shape.
+  A contiguous mixed predicate head such as `c=` is recorded as one spelling
+  only with valid surrounding loci; malformed or ambiguous mixed heads are
+  refused. Its uses become active only after the declaration completes.
 - Step 5A.2 selects loci from preceding definition `let` bindings before its
   conservative spelling fallback. Local prefix, postfix, and infix functor
   patterns publish their source-position-sensitive default parser metadata

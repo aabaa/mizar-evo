@@ -273,6 +273,9 @@ def main():
                 ("S-LOCAL", 6, "PLAN", "recovery bypass")]:
             edit = [r.copy() for r in rows]
             next(r for r in edit if r[0]==t)[field] = value
+            if t == "S-LOCAL" and label == "recovery bypass":
+                # Keep TG-PIN reachable without restoring S-LOCAL's R0 implementation edge.
+                next(r for r in edit if r[0]==t)[7] = "TG-PIN"
             reject(label, validate_graph, edit)
         reject("audit coverage", validate_gaps, routes[:-1], final, None)
         reject("duplicate gap", validate_gaps, routes+routes[:1], final, None)

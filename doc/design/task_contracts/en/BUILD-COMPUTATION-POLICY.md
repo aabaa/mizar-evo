@@ -1,10 +1,10 @@
 # Task BUILD-COMPUTATION-POLICY: package computation replay configuration
 Canonical language: English; [Japanese pointer](../ja/BUILD-COMPUTATION-POLICY.md).
-Status: Build31 metadata slice implemented; full integration remains pending. Tier: full gates. Owner: mizar-build; consumers: driver, proof, cache and test.
+Status: historical Build31 metadata slice implemented; current public policy is owned by [S-POL](S-POL.md). Tier: full gates. Owner: mizar-build; consumers: driver, proof, cache and test.
 Authority: [§23.1 and §23.4](../../../spec/en/23.package_management_and_build_system.md), [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step).
 Classification: metadata parser/config source_drift resolved; authentic runtime/Proof/configuration identity integration remains a producer dependency.
 Dependencies: existing manifest loader and package plan; real snapshot/configuration and cache identity paths for integration.
-Scope: implement the linked planner-owned computation policy and authentic integration with driver/Proof.
+Scope: preserve historical metadata transport; current integration follows S-POL.
 Current slice (Build31): add computation_replay: bool only to existing VerifierConfig, false Default and existing strict boolean parser; preserve existing manifest-to-PackagePlan-to-ordered WorkspaceVerifierConfig copies. No new representation/helper/dependency or runtime policy.
 Boundary: producer/consumer and package identity rules are owned by the linked planner boundary.
 Invariant: the configuration flag never proves replay acceptance.

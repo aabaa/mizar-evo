@@ -15,6 +15,23 @@ Each importer maps exact dependency spellings to keys. Renames, Rust
 library names, features and API comparison pairs never enter a key.
 Defer module visibility to Resolve. Reject invalid or ambiguous source
 roots including collisions with the implicit `miz_core` binding.
+## Effective verification settings
+
+Cargo package and workspace metadata retain separate base/profile evidence
+minima and optional return-check settings. Workspace settings apply only to
+members. OR applicable base/profile/package/workspace/consumer minima; strict
+publish/release force independent evidence. For optional_checks, an explicit
+consumer overrides package, workspace and default false; within each scope,
+the selected profile overrides base. Cargo optimization profiles are unrelated.
+Validate assumptions.allow identity/fingerprint pairs and reject duplicates.
+Driver refuses nonempty approvals until admitted claim identities exist.
+Reject obsolete exact-profile and public replay settings at Cargo intake.
+Bind current Cargo package identities, membership and settings alongside legacy
+configuration content in the active capture digest. Only absent Cargo.toml retains
+legacy behavior; other missing, invalid or unreadable Cargo inputs refuse.
+Driver owns current target resolution and revalidation; Proof owns evidence
+decisions. S-CLAIM separately owns actual guarantee-specific closure admission.
+
 The sections below describe the legacy `BuildPlan` path.
 
 ## Context
@@ -444,6 +461,6 @@ Tests cover omission, all existing forms/full SemVer, invalid strings/types and 
 
 ## Computation Policy Boundary
 
-Build owns the default-false boolean computation_replay setting and package-local manifest configuration (§23.1); the driver carries it to Proof, which owns explicit invocation precedence and release/trust policy. Configuration participates in snapshot/cache identity; dependency defaults cannot replace the referencing package policy. Tests distinguish omission/false/true/nonboolean, workspace packages, config-only invalidation and opposite explicit options across direct/transitive calls.
-
-The metadata slice uses computation_replay: bool in existing VerifierConfig, false Default and read_optional_bool; existing package and ordered workspace config copies preserve the referencing package value. Test omitted/empty verifier tables and omission/false/true/nonboolean, opposite packages and reordered inputs, typed config-only differences, and actual native acquisition/Driver retained plans. This slice supplies no complete configuration digest, invocation precedence, replay execution or proof/cache acceptance; those integration producers remain deferred.
+The historical Build31 metadata slice retains computation_replay in legacy
+VerifierConfig and its parser/transport tests. It grants no replay or evidence
+authority. Current Cargo policy uses the [effective settings](#effective-verification-settings).

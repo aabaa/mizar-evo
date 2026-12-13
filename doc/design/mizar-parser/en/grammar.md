@@ -1506,11 +1506,12 @@ arbitrary balanced tokens, the parser accepts the raw span only when it can
 match `pred_pattern` under at least one syntactic split: `loci` must be a
 non-empty identifier comma-list, optionally parenthesized; `template_loci` is
 at most one bracketed non-empty identifier comma-list; and the
-`def_predicate_symbol` is exactly one reserved `in`, identifier, active user-symbol, or
-lexeme-run token. Active parse-only source fixtures exercise imported symbolic
-predicate tokens; the lexeme-run case keeps the parser-token boundary ready for
-fresh symbolic predicate definitions once the frontend has a definition-symbol
-lexing context for them.
+`def_predicate_symbol` accepts reserved `in` or an identifier, user-symbol, or
+lexeme-run head. A fresh mixed predicate declaration such as `c=` can span
+contiguous token pieces while preserving their original token nodes and spans.
+Whitespace, structural delimiters, and the ordinary locus/template rules bound
+that range. Reference and functor patterns keep their existing token boundaries;
+this recognition remains syntax-only.
 Empty groups, dangling commas, adjacent loci groups, multiple bracket groups, and unsupported tokens recover as malformed predicate patterns. Task 24's recovery on `in`, `=`, and `<>` is historical. The current complete predicate pattern accepts reserved `in`, while `=` and `<>` remain excluded as declaration symbols.
 
 Template-loci tokens may be preserved in `PredicatePattern`, but task 24 does

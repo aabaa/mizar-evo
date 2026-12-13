@@ -218,6 +218,9 @@ pub struct UserSymbolCandidate {
   区切りではない各記号片を記録します。`foo-bar` のような連続したハイフン区切りの
   predicate / functor 記法は、隣接部分が単純な 1 文字 locus の `x-y` operator 形で
   ない場合、1 つの user-symbol 綴りとして記録します。
+  `c=` のような連続した混在 predicate head は、周囲の locus が妥当な場合に限り
+  1 つの綴りとして記録し、不正または曖昧な mixed head は拒否します。
+  その使用は宣言完了後に有効になります。
 - Step 5A.2 では、保守的な spelling fallback より先に、先行する definition の
   `let` binding から locus を選びます。local prefix / postfix / infix functor pattern は、
   完了した宣言と同時に source-position-sensitive な default parser metadata

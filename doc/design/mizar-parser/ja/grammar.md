@@ -1402,11 +1402,11 @@ source-order の raw pattern token を保持する。任意の balanced token �
 parser は raw span が少なくとも 1 通りの syntactic split で `pred_pattern` に
 一致できる場合だけ受理する。`loci` は non-empty identifier comma-list であり、
 parenthesized でもよい。`template_loci` は最大 1 個の bracketed non-empty
-identifier comma-list である。`def_predicate_symbol` はちょうど 1 個の予約語 `in`、identifier、
-active user-symbol、または lexeme-run token である。active parse-only source fixture は
-imported symbolic predicate token を扱う。lexeme-run case は、frontend が
-definition-symbol lexing context を持った時に fresh symbolic predicate definition を
-parser-token boundary で受け取れるようにするためのものである。空 group、dangling comma、
+identifier comma-list である。`def_predicate_symbol` は予約語 `in`、identifier、user-symbol、
+または lexeme-run head を受理する。`c=` のような新しい混在 predicate 宣言は、
+元の token node と span を保ったまま連続する token 片にまたがることができる。
+空白、構造的な区切り、および通常の locus/template 規則がその範囲を制限する。
+reference と functor pattern の token 境界は不変で、この認識は構文のみを扱う。空 group、dangling comma、
 隣接 loci group、複数 bracket group、
 unsupported token は malformed predicate pattern として recover する。`in`、`=`、`<>` に対する Task 24 の回復は過去の挙動である．現在は完結した predicate pattern で予約語 `in` を受理し、宣言 symbol としての `=`、`<>` は引き続き除外する．
 

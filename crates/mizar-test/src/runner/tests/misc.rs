@@ -2,8 +2,32 @@ use super::*;
 
 #[test]
 fn readable_constructor_heads_reach_genuine_frontend_patterns_and_later_uses() {
-    use mizar_syntax::{SurfaceNodeKind as K, SurfaceTokenKind as T};
     use mizar_frontend::lexing::TokenKind as L;
+    use mizar_syntax::SurfaceNodeKind as K;
+    // EN2.5.2/9.1: the inactive spelling is reconstructed only in its declaration.
+    let text = "definition let X,Y be set; pred SubsetDef: X c= Y means for x being object st x in X holds x in Y; end; theorem Later: X c= Y;";
+    let frontend = task257c4c1_frontend_output(text, 180);
+    assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+    let ast = frontend.ast.as_ref().unwrap();
+    assert!(ast.node_views().all(|node| !node.is_recovered()));
+    assert_eq!(ast.node_views().filter(|node| node.kind() == &K::PredicatePattern).count(), 1);
+    let positions = text.match_indices("c=").map(|(position, _)| position).collect::<Vec<_>>();
+    for start in positions {
+        let (spelling, kind, end) = ("c=", L::UserSymbol, start + 2);
+        assert!(frontend.tokens.tokens().iter().any(|token| token.text.as_ref() == spelling
+            && token.kind == kind && token.span == range(ast.source_id, start, end)));
+        assert!(ast.token_views().any(|node| node.range() == range(ast.source_id, start, end)
+            && node.as_token().is_some_and(|token| token.text.as_ref() == spelling)));
+    }
+    for (ordinal, pattern) in ["X c = Y", "X c= Y Z", "X c= Y d= Z", "X c= ()"].into_iter().enumerate() {
+        let source = format!("definition let X,Y be set; pred SubsetDef: {pattern} means X = X; end;");
+        let output = task257c4c1_frontend_output(&source, 181 + ordinal);
+        assert!(output.diagnostics.iter().any(|diagnostic| diagnostic.message.contains("expected predicate pattern")), "{pattern}: {:?}", output.diagnostics);
+    }
+    let self_reference = task257c4c1_frontend_output("definition let X,Y be set; pred SubsetDef: X c= Y means X c= Y; end;", 185);
+    let body_start = "definition let X,Y be set; pred SubsetDef: X c= Y means".len();
+    assert!(self_reference.tokens.tokens().iter().filter(|token| token.span.start >= body_start).all(|token| token.kind != L::UserSymbol || token.text.as_ref() != "c="));
+    use mizar_syntax::SurfaceTokenKind as T;
     // EN2.5.2 and EN5.2/6.2/7.2: fresh declarations, with ordinary identifier controls.
     for (ordinal, (name, kind, text)) in [
         ("1-sorted", K::ModePattern, "definition mode ModeLabel: 1-sorted is set; end; reserve y for 1-sorted;"),
@@ -14,7 +38,7 @@ fn readable_constructor_heads_reach_genuine_frontend_patterns_and_later_uses() {
             let text = if ordinary { text.replace(name, "Ordinary") } else { text.to_owned() };
             let name = if ordinary { "Ordinary" } else { name };
             let frontend = task257c4c1_frontend_output(&text, 170 + ordinal);
-            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v8");
+            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v9");
             let mut prior_tokens = frontend.cache_keys.tokens.clone();
             prior_tokens.version = std::sync::Arc::from("mizar-frontend/token-stream-cache-key/v5");
             assert_ne!(frontend.cache_keys.tokens.stable_hash(), prior_tokens.stable_hash());
@@ -2295,7 +2319,7 @@ fn expr_type_recovery_cache_storage_and_source_provenance() {
         let key = output.cache_keys.ast.as_ref().unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v34"
+            "mizar-parser/surface-ast-v35"
         );
     }
 }
@@ -2493,7 +2517,7 @@ fn qua_constructor_fields_retain_outer_ownership_through_targets_and_recovery() 
             assert_eq!(ast.node_views().filter(|v| v.kind() == &K::TermReference && &text[v.range().start..v.range().end] == "atom").count(), 5);
             let frontend = task257c4c1_frontend_output(&text, 123);
             let current = frontend.cache_keys.ast.as_ref().unwrap();
-            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v34");
+            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v35");
             let mut retained = current.clone();
             retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v14");
             assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -2599,7 +2623,7 @@ fn bracket_actuals_preserve_complete_payloads_and_type_preference() {
         assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range().start == after && !v.is_recovered()));
         let frontend = task257c4c1_frontend_output(&text, 126);
         let current = frontend.cache_keys.ast.as_ref().unwrap();
-        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v34");
+        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v35");
         let mut retained = current.clone();
         retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v17");
         assert_ne!(current.stable_hash(), retained.stable_hash());

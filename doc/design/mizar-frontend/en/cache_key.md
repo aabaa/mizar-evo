@@ -180,7 +180,9 @@ that reuses source-spanned tokens must compose it with source-version or
 source-map identity when exact source ranges matter.
 
 `TOKEN_STREAM_CACHE_KEY_VERSION` is
-`mizar-frontend/token-stream-cache-key/v8`. Version 8 distinguishes single-colon symbols, comment boundaries and reserved `in` alias collection. Version 7 separates quantified Algorithm clause scopes and diagnostics from v6. Version 6 separates readable
+`mizar-frontend/token-stream-cache-key/v9`. Version 9 distinguishes the X-BASE
+`c=` predicate declaration tokenization for the same source and lexical
+environment. Version 8 distinguishes single-colon symbols, comment boundaries and reserved `in` alias collection. Version 7 separates quantified Algorithm clause scopes and diagnostics from v6. Version 6 separates readable
 Mode/Attribute/Structure declaration-head tokenization from v5 and retains the earlier reasons: local
 notation aliases can register an alternative spelling after the alias item
 completes, and adjacent Word tokens `do not` no longer open a conservative `Do`
@@ -189,7 +191,8 @@ same-source/environment inputs whose algorithm `var` / `const` comma recognition
 changes scope bindings and duplicate-name diagnostics, and may change lexically
 disambiguated tokens. The probe stops at its exact declaration-tail
 discriminator without scanning initializer/type text. Key shape/storage are unchanged;
-the parser seam version remains owned by the AST cache key.
+the parser seam version remains owned by the AST cache key; its current value
+and invalidation reason are recorded in the [parsing owner](parsing.md#bare-algorithm-failure-cache-namespace).
 
 `SurfaceAstCacheKey` combines the token-stream content hash, parser seam cache
 version, parser-input hash, and edition. Parser seams expose their version
