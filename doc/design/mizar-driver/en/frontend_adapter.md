@@ -959,7 +959,9 @@ For the exact thirteen-service cohort, coherent publication additionally require
 ## Current claim closure
 
 The protected current-source reconstruction passes checked theorem declarations,
-current scoped consumer allowances and effective policy to Proof. Revalidate
+current scoped consumer allowances and effective policy to Proof. Cargo-backed
+theorem and claim-sidecar identities use the resolved package selected by the
+protected Disk loader root, including for name-only captures. Revalidate
 source, Cargo configuration, snapshot and session after evaluation and stored
 record comparison. Genuine FILE publication retains its original witness and
 currentness checks while attaching the typed claim decision in the same fresh-root

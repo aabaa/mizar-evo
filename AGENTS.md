@@ -174,8 +174,10 @@ task budgets when a separate freeze is required. For a lane, reference the
 inherited checkpoint and mark landing pending. Muse derives subsequent state
 from landed tasks and the latest covering full result in its existing log.
 
-`push: yes` only requests publication through Muse. Require separate Owner
-authorization and [publication controls](doc/design/ci_receipt_model.md#verification-stages).
+`push: yes` requests publication through Muse under the
+[standing Owner authorization](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7673813676)
+and [publication controls](doc/design/ci_receipt_model.md#verification-stages).
+Reserved changes and mixed PRs require individual Owner approval.
 Lane dispatches carry neither push nor a batch cadence trigger. Report a
 blocked requested push as incomplete.
 
