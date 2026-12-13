@@ -17,6 +17,9 @@ Defer module visibility to Resolve. Reject invalid or ambiguous source
 roots including collisions with the implicit `miz_core` binding.
 ## Effective verification settings
 
+`read_active_workspace_config` returns the active hash and the same typed Cargo
+packages used to compute it; absence of Cargo returns the legacy hash and no map.
+
 Cargo package and workspace metadata retain separate base/profile evidence
 minima and optional return-check settings. Workspace settings apply only to
 members. OR applicable base/profile/package/workspace/consumer minima; strict

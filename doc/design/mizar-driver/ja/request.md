@@ -268,7 +268,8 @@ Cargo policy は protected native capture と再検査した公開/export 対象
 owner identity から解決する。明示対象が空なら現在の module の export に展開し、
 package の不完全な展開は拒否する。未対応 software target と正規 producer のない
 空でない仮定許可も拒否する。解決・証明検査・再利用の前後で Cargo 設定/member を
-active configuration と再照合する。呼出し側 policy で適用最低条件を置換しない。
+active configuration と再照合する。各処理では開始時の型付き読取を共有し、下位段階で
+拒否された場合も終了時には再読取する。呼出し側 policy で適用最低条件を置換しない。
 source/session の currentness も独立に必要である。結果の Proof policy は対象と設定を
 結び付けるが、claim 閉包や公開の authority は与えない。
 Build の[有効設定](../../mizar-build/ja/planner.md#effective-verification-settings)を参照する。

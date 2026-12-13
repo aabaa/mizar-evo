@@ -275,8 +275,9 @@ Cargo policy resolution uses the protected native capture and freshly checked
 public/exported owner identities. Empty explicit selection expands the current
 module's exports; package selection refuses incomplete expansion. Unsupported
 software targets and unavailable nonempty assumption approvals refuse.
-Recompute Cargo settings and membership against the active configuration before
-and after resolution, proof checking and reuse. A caller policy cannot replace
+Compare Cargo settings and membership against the active configuration before
+and after resolution, proof checking and reuse. Share the starting typed read
+within each operation; always reread on exit, including lower-stage refusal. A caller policy cannot replace
 scoped minima. Source/session currentness remains independently required.
 The resulting Proof policy binds exact targets and settings; it grants no
 claim-closure or publication authority. See Build's

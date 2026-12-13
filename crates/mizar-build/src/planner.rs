@@ -526,6 +526,16 @@ fn cargo_verification_settings(
         for key in verifier.keys() {
             if matches!(
                 key.as_str(),
+                "proof_evidence" | "optional_checks" | "assumptions" | "profile"
+            ) {
+                return Err(format!(
+                    "misplaced Cargo verification setting: verifier.{key}; use \
+                     [package.metadata.mizar] or [workspace.metadata.mizar] directly \
+                     (named profiles use metadata.mizar.profile.<name>)"
+                ));
+            }
+            if matches!(
+                key.as_str(),
                 "replay"
                     | "computation_replay"
                     | "exact_profile"
@@ -604,16 +614,22 @@ fn cargo_verification_settings(
     Ok(settings)
 }
 
-/// Binds freshly resolved Cargo policy and membership to the active native configuration.
+/// Reads Cargo inputs once and binds their policy and membership to the native configuration.
 /// A missing Cargo.toml alone selects the historical native transport profile.
-pub fn active_workspace_config_content_hash(
+pub fn read_active_workspace_config(
     plan: &BuildPlan,
-) -> Result<mizar_session::Hash, String> {
+) -> Result<
+    (
+        mizar_session::Hash,
+        Option<BTreeMap<CargoPackageKey, CargoPackage>>,
+    ),
+    String,
+> {
     let legacy = workspace_config_content_hash(&plan.verifier_config, &plan.build_config);
     match std::fs::symlink_metadata(
         std::path::Path::new(plan.workspace_root.as_str()).join("Cargo.toml"),
     ) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(legacy),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((legacy, None)),
         Err(error) => return Err(format!("Cargo policy input: {error}")),
         Ok(_) => {}
     }
@@ -648,11 +664,12 @@ pub fn active_workspace_config_content_hash(
             ])
         })
         .collect::<Vec<_>>();
-    Ok(mizar_session::hash_text(&format!(
+    let hash = mizar_session::hash_text(&format!(
         "mizar-build/active-cargo-policy/v1\n{}\n{}",
         mizar_session::lower_hex(legacy.as_bytes()),
         serde_json::Value::Array(records)
-    )))
+    ));
+    Ok((hash, Some(packages)))
 }
 
 /// A Cargo resolution identity, independent of import spelling and native features.

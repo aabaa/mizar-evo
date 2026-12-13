@@ -1,4 +1,6 @@
 use super::*;
+use mizar_build::planner::{CargoPackage, CargoPackageKey};
+use std::collections::BTreeMap;
 
 type NativeFrontendCachePayload = (
     mizar_cache::cache_key::CacheKeyRequest,
@@ -144,7 +146,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             lanes,
             source,
             (consumer, false),
-            |_, check, env, context| {
+            |_, check, env, context, packages| {
                 // Exact SymbolId equality, including module and local identity, precedes projection.
                 for target in targets {
                     if !check
@@ -165,7 +167,10 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     session,
                     check,
                     env,
-                    context.source_index,
+                    (
+                        context.source_index,
+                        packages.ok_or("effective scoped policy requires Cargo metadata")?,
+                    ),
                     consumer,
                     &targets,
                 )
@@ -174,30 +179,17 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         Ok(policy)
     }
 
-    fn has_cargo_policy(self) -> Result<bool, String> {
-        match std::fs::symlink_metadata(
-            std::path::Path::new(self.snapshot.workspace_root.as_str()).join("Cargo.toml"),
-        ) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(format!("Cargo policy input: {error}")),
-        }
-    }
-
     fn resolve_native_policy(
         self,
         session: &crate::request::BuildSession,
         check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
         env: &mizar_resolve::env::SymbolEnv,
-        source_index: usize,
+        (source_index, packages): (usize, &BTreeMap<CargoPackageKey, CargoPackage>),
         consumer: &mizar_proof::policy::VerifierPolicy,
         selected: &[String],
     ) -> Result<mizar_proof::policy::VerifierPolicy, String> {
         use mizar_proof::policy::{ExternalEvidenceMode, OpenObligationMode, PolicyAssumptionMode};
         use mizar_resolve::env::{ExportStatus, Visibility};
-        if !self.has_cargo_policy()? {
-            return Err("effective scoped policy requires Cargo metadata".to_owned());
-        }
         let profile = match consumer.profile_id() {
             "dev" | "development" => "dev",
             "publish" => "publish",
@@ -207,14 +199,6 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             _ => return Err("unresolved verification profile".to_owned()),
         };
         let version = &self.snapshot.source_versions[source_index];
-        let toolchain = self
-            .build_plan
-            .lockfile
-            .toolchain_version
-            .as_ref()
-            .ok_or("Cargo policy requires a recorded toolchain version")?;
-        let packages =
-            mizar_build::planner::read_cargo_workspace(&self.snapshot.workspace_root, toolchain)?;
         let (loader, _, _) = unique(
             session
                 .captured()
@@ -373,7 +357,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             lanes,
             source,
             (policy, true),
-            |arena, check, env, _| {
+            |arena, check, env, _, _| {
                 let footprint = mizar_proof::status::source_theorem_module_footprint(
                     arena,
                     check,
@@ -409,7 +393,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             lanes,
             source,
             (policy, true),
-            |arena, check, env, context| {
+            |arena, check, env, context, _| {
                 let previous = previous.filter(|previous| {
                     context
                         .invalidation_reasons(&previous.context)
@@ -518,6 +502,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             &mizar_checker::type_checker::SourceTheoremCheck<'_>,
             &mizar_resolve::env::SymbolEnv,
             &CurrentModuleContext,
+            Option<&BTreeMap<CargoPackageKey, CargoPackage>>,
         ) -> Result<T, String>,
     ) -> Result<(CurrentModuleContext, T), String> {
         use crate::request::{BuildSessionOutcome, BuildSessionState};
@@ -549,12 +534,11 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     "current module inputs require the current native session capture".to_owned(),
                 );
             }
-            self.validate_native_config_content()?;
             Ok(())
         };
         validate()?;
+        let packages = self.read_validated_native_config()?;
         let result = (|| {
-            self.validate_native_config_content()?;
             self.validate_native_lock_content()?;
             if !self.snapshot.dependency_artifacts.is_empty()
                 || !self.module_index.dependency_summaries.is_empty()
@@ -624,7 +608,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
                 &arena, &typed, &scope, &env, &labels, &resolved, None,
             )?;
-            if enforce_policy && self.has_cargo_policy()? {
+            if enforce_policy && let Some(packages) = &packages {
                 let targets = policy
                     .effective_targets()
                     .ok_or("Cargo-bound native proof requires resolved effective policy")?;
@@ -639,7 +623,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     session,
                     &check,
                     &env,
-                    source_index,
+                    (source_index, packages),
                     &consumer,
                     targets,
                 )?;
@@ -654,15 +638,22 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 profile: session.request().profile.clone(),
                 targets: session.request().targets.clone(),
             };
-            let result = operation(&arena, &check, &env, &context)?;
+            let result = operation(&arena, &check, &env, &context, packages.as_ref())?;
             Ok((context, result))
         })();
         validate()?;
+        self.read_validated_native_config()?;
         result
     }
 
     /// Explicitly compares protected native capture with Build's package config content profile.
     pub fn validate_native_config_content(self) -> Result<(), String> {
+        self.read_validated_native_config().map(|_| ())
+    }
+
+    fn read_validated_native_config(
+        self,
+    ) -> Result<Option<BTreeMap<CargoPackageKey, CargoPackage>>, String> {
         let captured = self
             .captured
             .ok_or_else(|| "native config content requires captured sources".to_owned())?;
@@ -672,12 +663,11 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         {
             return Err("native config content context mismatch".to_owned());
         }
-        if mizar_build::planner::active_workspace_config_content_hash(self.build_plan)?
-            != self.snapshot.verifier_config_hash
-        {
+        let (hash, packages) = mizar_build::planner::read_active_workspace_config(self.build_plan)?;
+        if hash != self.snapshot.verifier_config_hash {
             return Err("native config content mismatch".to_owned());
         }
-        Ok(())
+        Ok(packages)
     }
 
     /// Explicitly compares protected native capture with Build's typed lock content profile.

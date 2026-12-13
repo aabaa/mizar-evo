@@ -15,6 +15,9 @@ Cargo パッケージ ID を分解せずに使う。グラフの照合と Sessio
 暗黙の `miz_core` との衝突を含め、不正または曖昧なルートは拒否する。
 ## Effective verification settings
 
+`read_active_workspace_config` は active hash と、その計算に使った同一の型付き Cargo
+package 群を返す。Cargo がなければ legacy hash と map なしを返す。
+
 Cargo の package/workspace metadata は base/profile の evidence 最低条件と
 optional_checks を別に保持する。workspace 設定は member だけに適用する。
 適用される最低条件は OR し、publish/release は独立 evidence を必須にする。

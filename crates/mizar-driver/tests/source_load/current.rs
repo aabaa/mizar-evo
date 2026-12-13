@@ -1374,13 +1374,13 @@ impl ScopedCargoPolicyFixture {
         package_settings: &str,
         targets: BuildTargets,
     ) -> Self {
-        use mizar_build::planner::{active_workspace_config_content_hash, lockfile_content_hash};
+        use mizar_build::planner::{lockfile_content_hash, read_active_workspace_config};
 
         let fixture = Fixture::new(theorem.as_bytes());
         fs::write(
             fixture.root.join("Cargo.toml"),
             "[workspace]\nmembers=['alpha','foundation']\n\
-             [workspace.metadata.mizar]\nproof_evidence=false\n",
+             [workspace.metadata.mizar]\n",
         )
         .unwrap();
         let workspace_manifest = fs::read_to_string(fixture.root.join("Cargo.toml")).unwrap();
@@ -1437,7 +1437,7 @@ impl ScopedCargoPolicyFixture {
         draft.source_inputs.versions.clear();
         draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
         draft.verifier_config =
-            VerifierConfigInput::new(active_workspace_config_content_hash(&plan).unwrap());
+            VerifierConfigInput::new(read_active_workspace_config(&plan).unwrap().0);
         let descriptor = SourceInput {
             package_id: fixture.version.package_id.clone(),
             module_path: fixture.version.module_path.clone(),
@@ -1537,6 +1537,21 @@ impl ScopedCargoPolicyFixture {
                     .map(|_| owner.symbol.clone())
             })
             .collect::<Vec<_>>()
+    }
+}
+
+#[test]
+fn scoped_base_policy_true_reaches_dev_policy_from_package_and_workspace() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    for (workspace, package) in [
+        ("proof_evidence=true", "proof_evidence=false"),
+        ("proof_evidence=false", "proof_evidence=true"),
+    ] {
+        let fixture =
+            ScopedCargoPolicyFixture::new(theorem, workspace, package, BuildTargets::default());
+        let policy = fixture.policy(None, &[]).unwrap();
+        assert_eq!(policy.profile_id(), "dev");
+        assert!(policy.require_kernel_certificates());
     }
 }
 
@@ -2969,4 +2984,113 @@ fn current_native_module_inputs_refuse_unsupported_modules_dependencies_and_poli
             .unwrap_err()
             .contains("incomplete")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_metadata_is_shared_within_operation_and_reread_on_exit() {
+    use std::os::unix::fs::PermissionsExt;
+    const TEST: &str = "current::cargo_metadata_is_shared_within_operation_and_reread_on_exit";
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let Ok(control) = std::env::var("MIZAR_TEST_METADATA_CONTROL") else {
+        let fixture = Fixture::new(theorem.as_bytes());
+        let wrapper = fixture.root.join("cargo-probe");
+        fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+"$MIZAR_TEST_REAL_CARGO" "$@"
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$MIZAR_TEST_METADATA_CONTROL/count" ]; then
+    count=$(cat "$MIZAR_TEST_METADATA_CONTROL/count")
+    count=$((count + 1))
+    printf '%s' "$count" > "$MIZAR_TEST_METADATA_CONTROL/count"
+    if [ "$count" -eq 1 ] && [ -f "$MIZAR_TEST_METADATA_CONTROL/mutate" ]; then
+        manifest=$(cat "$MIZAR_TEST_METADATA_CONTROL/mutate")
+        printf '\nproof_evidence=true\n' >> "$manifest"
+    fi
+fi
+exit "$status"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env("CARGO", &wrapper)
+            .env("MIZAR_TEST_REAL_CARGO", env!("CARGO"))
+            .env("MIZAR_TEST_METADATA_CONTROL", &fixture.root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    };
+    let control = PathBuf::from(control);
+    for mutate in [false, true] {
+        for operation in ["policy", "inputs", "reuse", "refusal"] {
+            let _ = fs::remove_file(control.join("count"));
+            let _ = fs::remove_file(control.join("mutate"));
+            let fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+            let policy = fixture.policy(None, &[]).unwrap();
+            let (inputs, _) = native_disk_lookup_context(&fixture.submission, &fixture.ids);
+            let source = inputs.snapshot.source_versions[0].source_id;
+            fs::write(control.join("count"), "0").unwrap();
+            if mutate {
+                fs::write(
+                    control.join("mutate"),
+                    fixture.fixture.root.join("Cargo.toml").to_str().unwrap(),
+                )
+                .unwrap();
+            }
+            let unresolved = mizar_proof::policy::VerifierPolicy::development();
+            let result = match operation {
+                "policy" => fixture.policy(None, &[]).map(|_| ()),
+                "inputs" | "refusal" => inputs
+                    .current_native_module_inputs(
+                        &fixture.submission.session,
+                        &fixture.snapshots,
+                        &fixture.lanes,
+                        source,
+                        if operation == "refusal" {
+                            &unresolved
+                        } else {
+                            &policy
+                        },
+                    )
+                    .map(|_| ()),
+                "reuse" => inputs
+                    .current_native_module_reuse(
+                        &fixture.submission.session,
+                        &fixture.snapshots,
+                        &fixture.lanes,
+                        source,
+                        &policy,
+                        None,
+                    )
+                    .map(|_| ()),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                fs::read_to_string(control.join("count")).unwrap(),
+                "2",
+                "{operation} mutate={mutate}"
+            );
+            if mutate {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "native config content mismatch",
+                    "{operation}"
+                );
+            } else if operation == "refusal" {
+                assert!(result.unwrap_err().contains("resolved effective policy"));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
 }

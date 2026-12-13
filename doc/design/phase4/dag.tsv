@@ -10,7 +10,7 @@ R0	G	Muse	H6 Q6-6	local-recovery	-	R-WORD R-DIAG R-TRUST R-ATP	-
 S-PKG	S	build	12 23 Q5-1	cargo-identity	-	R0	-
 X-BASE	X	Base	3 9 13 LS Q6-3	foundation-pin	S-PKG	R0	-
 TG-PIN	S	resolve	3 9 12 14	tg-authority-pin	S-PKG	R0	-
-S-LOCAL	S	resolve	11 12 Q1-1	local-resolution	S-PKG TG-PIN	TG-PIN	-
+S-LOCAL	S	resolve	11 12 Q1-1	local-resolution	S-PKG TG-PIN	R0	TG-PIN
 S-POL	S	build	20 23 Q2-5	effective-policy	S-PKG	R0	-
 M-SEQ	M	vc	9 14 16 21 Q2-1	subset-sequent	X-BASE	S-LOCAL X-BASE	-
 A-BOOL	A	vc	13 20 Q2-6	boolean-relation	X-BASE	S-LOCAL X-BASE	-

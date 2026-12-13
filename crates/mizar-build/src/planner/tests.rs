@@ -3304,6 +3304,73 @@ mod cargo_workspace {
     }
 
     #[test]
+    fn cargo_policy_rejects_misplaced_verifier_settings_in_both_scopes() {
+        let f = Fixture::new();
+        f.lock();
+        for scope in ["package", "workspace"] {
+            for setting in [
+                "proof_evidence=true",
+                "optional_checks=false",
+                "assumptions={allow=[]}",
+                "profile={dev={proof_evidence=true}}",
+            ] {
+                for direct in [
+                    "",
+                    "proof_evidence=true\noptional_checks=true\nassumptions={allow=[]}\nprofile={dev={proof_evidence=false}}",
+                ] {
+                    f.manifest(BASE);
+                    let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+                    f.write(
+                        "Cargo.toml",
+                        &format!(
+                            "{manifest}\n[{scope}.metadata.mizar]\n{direct}\n\
+                         [{scope}.metadata.mizar.verifier]\n{setting}\n"
+                        ),
+                    );
+                    let error = f.read().unwrap_err();
+                    assert!(
+                        error.contains("misplaced Cargo verification setting"),
+                        "{error}"
+                    );
+                    assert!(
+                        error.contains(&format!("[{scope}.metadata.mizar]")),
+                        "{error}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_policy_preserves_unrelated_extensions_and_named_profiles() {
+        let f = Fixture::new();
+        for scope in ["package", "workspace"] {
+            f.manifest(BASE);
+            let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "{manifest}\n[{scope}.metadata.mizar]\nproof_evidence=true\n\
+                 custom={{enabled=true}}\n\
+                 [{scope}.metadata.mizar.profile.dev]\noptional_checks=true\n\
+                 [{scope}.metadata.mizar.verifier]\nmax_axioms=128\natp_timeout=30\n\
+                 default_solver='auto'\ncustom={{enabled=true}}\n"
+                ),
+            );
+            f.lock();
+            let packages = f.read().unwrap();
+            let root = importer(&packages);
+            let settings = if scope == "package" {
+                &root.policy
+            } else {
+                &root.workspace_policy
+            };
+            assert!(settings.base.proof_evidence);
+            assert_eq!(settings.profiles["dev"].optional_checks, Some(true));
+        }
+    }
+
+    #[test]
     fn cargo_policy_rejects_malformed_types_unknown_fields_and_retired_switches() {
         let f = Fixture::new();
         f.lock();
