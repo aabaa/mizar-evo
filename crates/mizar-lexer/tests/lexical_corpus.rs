@@ -5,9 +5,9 @@ use mizar_lexer::{
     BindingShapeKind, ExportRank, ExportedSymbolShape, ImportPrescanDiagnosticCode,
     LexDiagnosticCode, LexDiagnosticPayload, LexicalBlockKind, LexicalStatementKind,
     LexicalSummaryFingerprint, ModuleId, ModuleLexicalSummary, ParserLexContext, ParserLexMode,
-    RawTokenKind, ResolvedImport, ScopeLexView, ScopeSkeletonDiagnosticCode, SymbolId, TokenKind,
-    UserSymbolArity, UserSymbolKind, build_lexical_environment, build_scope_skeleton, disambiguate,
-    lex, scan_import_prelude, scan_raw,
+    RawTokenKind, ResolvedImport, ScopeLexView, ScopeSkeletonDiagnosticCode, SourceSpan, SymbolId,
+    TokenKind, UserSymbolArity, UserSymbolKind, build_lexical_environment, build_scope_skeleton,
+    collect_local_lexical_declarations, disambiguate, lex, scan_import_prelude, scan_raw,
 };
 use mizar_test::{
     DiscoveryConfig, ExpectedOutcome, PipelinePhase, TestProfile, ValidationMode, build_test_plan,
@@ -15,6 +15,37 @@ use mizar_test::{
 
 #[test]
 fn lexical_corpus_matches_token_expectations() {
+    for (pattern, arity) in [("X c= Y", 2), ("(X,Y) c= (Y,X)", 4), ("X c=[T] Y", 2)] {
+        let source =
+            format!("definition let X,Y be set; pred SubsetDef: {pattern} means X = X; end;");
+        let raw = scan_raw(&source).unwrap();
+        let local = collect_local_lexical_declarations(&raw, ModuleId::new("local"));
+        assert_eq!(local.user_symbols.len(), 1, "{pattern}: {local:?}");
+        let declaration = &local.user_symbols[0];
+        let start = source.find("c=").unwrap();
+        let completion = source.find("means X = X;").unwrap() + "means X = X;".len();
+        assert_eq!(declaration.spelling, "c=");
+        assert_eq!(declaration.kind, UserSymbolKind::Predicate);
+        assert_eq!(declaration.arity, UserSymbolArity::exact(arity));
+        assert_eq!(declaration.declared_at, SourceSpan::new(start, start + 2));
+        assert_eq!(declaration.activation_start, completion);
+        assert!(local.user_symbols("c=", completion - 1).is_empty());
+        assert_eq!(local.user_symbols("c=", completion).len(), 1);
+        assert!(local.user_symbols("c", completion).is_empty());
+    }
+    for pattern in ["X c = Y", "X c= Y Z", "X c= Y d= Z", "X c= ()", "X c=[] Y"] {
+        let source =
+            format!("definition let X,Y be set; pred SubsetDef: {pattern} means X = X; end;");
+        let local =
+            collect_local_lexical_declarations(&scan_raw(&source).unwrap(), ModuleId::new("local"));
+        assert!(local.user_symbols.is_empty(), "{pattern}: {local:?}");
+    }
+    let raw = scan_raw("definition let X,Y be set; pred SubsetDef: X c= Y means X = X").unwrap();
+    assert!(
+        collect_local_lexical_declarations(&raw, ModuleId::new("local"))
+            .user_symbols
+            .is_empty()
+    );
     let workspace_root = workspace_root();
     let plan = build_test_plan(&DiscoveryConfig {
         workspace_root: workspace_root.clone(),

@@ -154,7 +154,7 @@ FrontendDependencyFootprint
 `TokenStreamCacheKey` は lexical hash、アクティブ字句環境 fingerprint、現在の default `ParserLexContext`、parser-assisted lexing plan key を組み合わせる。task 20 の plan key は、plan version、default context、位置別の各 lexical byte range とその `ParserLexContext` を記録する。string-required range や user-symbol kind filter が変わると、version string が同じでも tokenization は無効化される。これは token sequence と diagnostics の content key であり、range-faithful artifact key 全体ではない。source-spanned token を再利用する driver は、正確な source range が重要な場合、source-version または source-map identity と合成する必要がある。
 
 `TOKEN_STREAM_CACHE_KEY_VERSION` は
-`mizar-frontend/token-stream-cache-key/v8` です。v8 は単一のコロンを含む記号、コメント境界、予約語 `in` の別名収集の変更を区別します。v7 は Algorithm 契約の量化子スコープと診断を v6 から区別します。v6は読みやすいMode/Attribute/Structureの
+`mizar-frontend/token-stream-cache-key/v9` です。v9 は同じ source と字句環境における X-BASE の `c=` predicate declaration の字句解析を区別します。v8 は単一のコロンを含む記号、コメント境界、予約語 `in` の別名収集の変更を区別します。v7 は Algorithm 契約の量化子スコープと診断を v6 から区別します。v6は読みやすいMode/Attribute/Structureの
 宣言名の字句解析をv5から区別し、従来の理由も維持します。local notation
 aliasはalias item完了後にalternative spellingを登録でき、隣接するWord token `do not`は
 conservativeな`Do` blockを開かず同一inputのscope-skeleton diagnosticsを変えます。さらに
@@ -162,6 +162,7 @@ algorithm `var` / `const` comma recognitionは、同じsource/environmentのscop
 duplicate-name diagnosticsを変え、lexically disambiguated tokenも変え得ます。
 probeは厳密なdeclaration-tail discriminatorで停止し、initializer/type本文を走査しません。
 key shape/storageは不変で、parser seam versionは引き続きAST cache keyが所有します。
+現在の parser seam version と無効化理由は [parsing 所有文書](parsing.md#bare-algorithm-failure-cache-namespace) に記録します。
 
 `SurfaceAstCacheKey` は token-stream content hash、parser seam cache version、parser-input hash、edition を組み合わせる。Parser seam は `ParserSeam::cache_key_version` により version を公開する。`parser_inputs_hash` は、token stream が不変でも AST shape を変え得るため、edition、string-required context、operator fixity entries を含む。各 fixity entry hash は spelling、fixity kind、precedence、その metadata が有効になる source byte offset、fixity kind が infix の場合の associativity を含む。parser-facing operator metadata は選択済み overload root ではなく spelling 単位の notation に付くため、symbol id は hash しない。
 

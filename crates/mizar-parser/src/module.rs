@@ -8385,9 +8385,12 @@ impl Parser {
                         true,
                         false,
                     )
-                    .is_some_and(|symbol| {
-                        self.predicate_templates
-                            .contains_key(&self.request.tokens[symbol].text)
+                    .is_some_and(|(symbol, symbol_end)| {
+                        let spelling = self.request.tokens[symbol..symbol_end]
+                            .iter()
+                            .map(|token| token.text.as_ref())
+                            .collect::<String>();
+                        self.predicate_templates.contains_key(spelling.as_str())
                     }))
         {
             self.activate_predicate_pattern(alternate_start, alternate_end);
@@ -16560,7 +16563,7 @@ impl Parser {
         end: usize,
         predicate: bool,
         reference: bool,
-    ) -> Option<usize> {
+    ) -> Option<(usize, usize)> {
         if position >= end {
             return None;
         }
@@ -16578,7 +16581,7 @@ impl Parser {
                     symbol += 2;
                 }
             }
-            let symbol_end = if symbol < end
+            let mut symbol_end = if symbol < end
                 && (self.is_predicate_definition_symbol_at(symbol)
                     || (predicate && self.is_reserved_word_at(symbol, "in")))
             {
@@ -16586,13 +16589,39 @@ impl Parser {
             } else {
                 continue;
             };
+            if predicate && !reference && !self.is_reserved_word_at(symbol, "in") {
+                // Inactive notation may be split into adjacent identifier and reserved pieces.
+                while symbol_end < end
+                    && self.request.tokens[symbol_end - 1].span.end
+                        == self.request.tokens[symbol_end].span.start
+                    && matches!(
+                        self.request.tokens[symbol_end].kind,
+                        ParserTokenKind::Identifier
+                            | ParserTokenKind::UserSymbol
+                            | ParserTokenKind::LexemeRun
+                            | ParserTokenKind::ReservedSymbol
+                            | ParserTokenKind::Numeral
+                    )
+                    && !matches!(
+                        self.request.tokens[symbol_end].text.as_ref(),
+                        ":" | ";" | "," | "(" | ")" | "[" | "]" | "{" | "}" | "->" | ":="
+                    )
+                    && self.request.tokens[symbol_end]
+                        .text
+                        .bytes()
+                        .all(|byte| byte.is_ascii_graphic() && byte != b'@')
+                    && !self.request.tokens[symbol_end].text.contains("::")
+                {
+                    symbol_end += 1;
+                }
+            }
             if self.predicate_pattern_tail_can_match(symbol_end, end) {
-                return Some(symbol);
+                return Some((symbol, symbol_end));
             }
             if let Some(template_end) = self.predicate_template_loci_end_at(symbol_end, end)
                 && self.predicate_pattern_tail_can_match(template_end, end)
             {
-                return Some(symbol);
+                return Some((symbol, symbol_end));
             }
         }
 
@@ -16604,12 +16633,15 @@ impl Parser {
     }
 
     fn activate_predicate_pattern(&mut self, position: usize, end: usize) {
-        if let Some(symbol) = self.definition_pattern_symbol_at(position, end, true, false) {
-            let template = self.is_reserved_symbol_at(symbol + 1, "[");
-            *self
-                .predicate_templates
-                .entry(self.request.tokens[symbol].text.clone())
-                .or_default() |= template;
+        if let Some((symbol, symbol_end)) =
+            self.definition_pattern_symbol_at(position, end, true, false)
+        {
+            let template = self.is_reserved_symbol_at(symbol_end, "[");
+            let spelling = self.request.tokens[symbol..symbol_end]
+                .iter()
+                .map(|token| token.text.as_ref())
+                .collect::<String>();
+            *self.predicate_templates.entry(spelling.into()).or_default() |= template;
         }
     }
 
