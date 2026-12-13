@@ -267,6 +267,12 @@ obligation_id は元 anchor 文字列そのものとし、anchor、正規 VC 全
 この original-source profile は candidate/payload 依存 witness profile と独立で、汎用合成 identity や reuse/受理 receipt ではない。trusted witness/reuse には完全 phase footprint と同じ検査内の元 source identity・正確な検査済み payload の consumer enforcement が必要で、Proof23/Artifact25/17 と Steps6–8 は未完了とする。
 実 source の追加3系列で既存 producer と独立した literal canonical object/domain による全 field/full slice 一致、中立・関与編集/snapshot/現在 handle、選択前上流 error と入力不変性を確認する。不完全 slice は取得不能内容の全変更で hash が変わるとは要求しない。未証明・偽 source も raw identity を持ち得る。既存 test/fixture/expectation は保つ。
 
+## 登録の反証
+
+`RegistrationSatProblem::reconstruct` は呼出側が最新と確認した名前解決後のソース、型付きノード、記号、スナップショットを使う。対象のローカルな証明義務について、代入と由来を含めて引き渡し情報を独自に再構築し、候補全体と比較する。同じ閉じた選択項の反射律の具体例だけを追加できる。現行のスキーマと式の検査許可を確認してから [Kernel に渡す](../../mizar-kernel/ja/checker.md#登録の-sat-検査の準備)。
+
+`check` は保存済みまたは[監督下で生成した](../../mizar-driver/ja/driver.md#登録用証明の生成)証明のバイト列を受け取る。`RegistrationRefutation` が証明するのは今回の SAT 部分だけである。再利用時は入力を再構築し、`replay` で Core、スナップショット、VC、引き渡し情報、候補、符号化全体、検査器と規則の版を比較し、保存したバイト列を再検査する。同じバイト列で別の矛盾も証明できる場合があるが、元の主張の受理は引き継げない。候補の選択、依存関係全体の判定、公開は対象外。
+
 ## Source candidate checking
 
 `check_source_registration_candidate(&SurfaceResolvedArena, &TypedArena, &SymbolEnv, BuildSnapshotId, VcId, (LogicProfile, ConcreteFormat), &VerifierPolicy) -> Result<(KernelCheckResult, PolicyDecision), String>` は leaf 1件の fresh 検査を所有し、登録活性化や公開を行わない。encoding tuple は既存の明示 profile/format をまとめるだけで型を追加しない。source checker と Core lowering を再実行し、既存 source/VC schema で元 graph を生成して実 default Discharge を適用する。選択 NeedsAtp leaf に [実 source candidate factory](../../mizar-atp/ja/backend.md#source-registration-candidate-inputs) を使う。未対応・foreign input、不正・Discharged target、実行許可のない policy では checked result や fallback なしで error とする。

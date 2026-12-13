@@ -14,6 +14,50 @@ use crate::{
 use super::*;
 
 #[test]
+fn lrat_problem_identity_covers_atoms_auxiliaries_assertions_and_clause_order() {
+    let goal = atom_formula(1);
+    let other = Formula::Or(vec![goal.clone(), atom_formula(2)]);
+    let evidence = parsed_evidence(
+        vec![formula_item(1, 11, &goal), formula_item(2, 12, &other)],
+        Vec::new(),
+        goal_item(20, GoalPolarity::AssertFalseForRefutation, &goal),
+    );
+    let problem = encode_formula_evidence(&evidence, &SatEncodingContext::v1()).unwrap();
+    let proof = b"7 0 1 6 0\n";
+    crate::sat_checker::check_lrat(&problem, proof).unwrap();
+    // Keep the actual refuting units intact. Even a proof which still replays
+    // must not make another problem equal under the structural reuse check.
+    for mutation in 0..6 {
+        let mut other = problem.clone();
+        match mutation {
+            0 => other.atom_variables.swap(0, 1),
+            1 => other.clauses.swap(1, 2),
+            2 => other.clauses[1].literals[0].positive ^= true,
+            3 => other.clauses[1].literals[1].variable = SatVariable(2),
+            4 => other.assertions[1].asserted_true = false,
+            _ => other.encoding_version += 1,
+        }
+        assert_ne!(problem, other);
+        assert_eq!(problem.canonical_bytes(), other.canonical_bytes());
+        let formulas = other
+            .assertions
+            .iter()
+            .map(|a| a.formula.canonical_hash_input().unwrap())
+            .collect::<Vec<_>>();
+        other.canonical_bytes = canonical_problem_bytes(
+            &other.target_vc,
+            &other.atom_variables,
+            &other.assertions,
+            &formulas,
+            &other.clauses,
+        )
+        .unwrap();
+        crate::sat_checker::check_lrat(&other, proof).unwrap();
+        assert_ne!(problem, other);
+    }
+}
+
+#[test]
 fn encodes_stable_tseitin_problem_and_goal_polarity() {
     let premise = Formula::Or(vec![atom_formula(1), atom_formula(2)]);
     let goal = atom_formula(1);

@@ -196,3 +196,154 @@ fn assert_rejected(result: SatCheckResult, detail: RejectionDetail, field_path: 
     assert_eq!(rejection.detail(), detail);
     assert_eq!(rejection.location().field_path, Some(field_path));
 }
+
+#[test]
+fn lrat_accepts_ordered_multistep_rup_and_deletion() {
+    let encoded = problem(
+        vec![
+            vec![positive(1)],
+            vec![negative(1), positive(2)],
+            vec![negative(2)],
+        ],
+        b"lrat",
+    );
+    let proof = b"4 2 0 2 1 0\n4 d 2 0\n5 0 4 3 0\n";
+
+    assert_eq!(check_lrat(&encoded, proof), Ok(()));
+}
+
+#[test]
+fn lrat_rejects_rup_and_format_mutations() {
+    let encoded = problem(
+        vec![
+            vec![positive(1)],
+            vec![negative(1), positive(2)],
+            vec![negative(2)],
+        ],
+        b"lrat",
+    );
+    let mutations: &[&[u8]] = &[
+        b"4 2 2 1 0\n",                      // missing clause terminator and hints
+        b"4 2 0 2 1\n",                      // missing hint terminator
+        b"4 2 0 3 0\n",                      // satisfied hint
+        b"4 2 0 2 0\n",                      // no conflict
+        b"4 0 2 1 3 0\n",                    // first hint is non-unit
+        b"4 0 1 -2 3 0\n",                   // negative LRAT hint
+        b"4 2 -2 0 2 1 0\n",                 // complementary addition literals
+        b"4 2 2 0 2 1 0\n",                  // duplicate addition literal
+        b"4 3 0 2 1 0\n",                    // extension variable
+        b"04 0 1 2 3 0\n",                   // noncanonical ID
+        b"+4 0 1 2 3 0\n",                   // signed positive ID
+        b"18446744073709551616 0 1 2 3 0\n", // ID overflow
+        b"4 0 1 2 3 0 trailing\n",           // trailing token after proof record
+        b"4 2 0 2 1 0 4 d 2 0\n5 0 4 3 0\n", // second record on same line
+        b"4 2 0 2 1 0\n\n5 0 4 3 0\n",       // blank record
+        b"4 2 0 2 1 0\n5 1 0 4 3 0\n",       // complete EOF with no checked empty clause
+    ];
+
+    for mutation in mutations {
+        assert!(
+            check_lrat(&encoded, mutation).is_err(),
+            "accepted {mutation:?}"
+        );
+    }
+    let empty_original = problem(vec![Vec::new(), vec![positive(1)]], b"lrat");
+    assert!(check_lrat(&empty_original, b"3 0 1 2 0\n").is_err());
+    assert_eq!(check_lrat(&encoded, b"4 2 0 2 1 0\n"), Err(INVALID_LRAT));
+}
+
+#[test]
+fn lrat_requires_a_checked_empty_addition_even_for_contradictory_input() {
+    let encoded = problem(vec![vec![positive(1)], vec![negative(1)]], b"lrat");
+
+    assert!(check_lrat(&encoded, b"").is_err());
+    for invalid in [
+        b"3 0 1 2 0\x00".as_slice(),
+        b"3 0 1 2 1 0",
+        b"3 0 1 2 0\n4 0 3 0\xff",
+        b"3 0 3 0",
+        b"3 0 4 0",
+    ] {
+        assert!(check_lrat(&encoded, invalid).is_err());
+    }
+    let early = problem(
+        vec![vec![positive(1)], vec![negative(1)], vec![positive(3)]],
+        b"early",
+    );
+    assert_eq!(check_lrat(&early, b"4 0 1 2 0"), Ok(()));
+    assert!(check_lrat(&early, b"3 0 1 2 0").is_err());
+    assert!(check_lrat(&early, b"4 2 0 1 2 0\n5 0 1 2 0").is_err());
+    assert_eq!(check_lrat(&encoded, b"3 0 1 2 0\n"), Ok(()));
+    assert!(check_lrat(&encoded, b"3 0 1 2 0\n4 1 0").is_err());
+}
+
+#[test]
+fn lrat_rejects_unknown_deleted_and_invalid_deletion_references() {
+    let encoded = problem(
+        vec![
+            vec![positive(1)],
+            vec![negative(1), positive(2)],
+            vec![negative(2)],
+        ],
+        b"lrat",
+    );
+    let mutations: &[&[u8]] = &[
+        b"4 2 0 99 0\n5 0 4 3 0\n",             // unknown hint
+        b"4 2 0 2 1 0\n4 d 2 0\n5 0 1 2 3 0\n", // deleted hint
+        b"4 2 0 2 1 0\n3 d 2 0\n5 0 4 3 0\n",   // stale anchor
+        b"4 2 0 2 1 0\n5 d 2 0\n5 0 4 3 0\n",   // future anchor
+        b"4 2 0 2 1 0\n4 d 2 2 0\n5 0 4 3 0\n", // repeated deletion
+        b"4 2 0 2 1 0\n4 d 0\n5 0 4 3 0\n",     // empty deletion
+        b"4 2 0 2 1 0\n4 d 99 0\n5 0 4 3 0\n",  // unknown deletion
+        b"4 0 1 2 3 0\n4 d 4 0\n4 0 1 2 3 0\n", // reuse after deletion
+    ];
+
+    for mutation in mutations {
+        assert!(
+            check_lrat(&encoded, mutation).is_err(),
+            "accepted {mutation:?}"
+        );
+    }
+}
+
+#[test]
+fn lrat_resource_limits_cover_below_exact_and_above_boundaries() {
+    let contradiction = problem(vec![vec![positive(1)], vec![negative(1)]], b"lrat");
+    // Deleting the first original does not refund slots for the next addition.
+    let proof = b"3 0 1 2 0\n3 d 1 0\n5000000 1 0 3 0\n";
+    macro_rules! boundary {
+        ($field:ident, $exact:expr) => {
+            for limit in [$exact - 1, $exact, $exact + 1] {
+                let limits = LratLimits {
+                    $field: limit,
+                    ..LratLimits::default()
+                };
+                let expected = if limit < $exact {
+                    Err(LRAT_LIMIT)
+                } else {
+                    Ok(())
+                };
+                assert_eq!(
+                    check_lrat_with_limits(&contradiction, proof, limits),
+                    expected,
+                    "{} = {limit}",
+                    stringify!($field)
+                );
+            }
+        };
+    }
+    boundary!(max_bytes, proof.len());
+    boundary!(max_tokens, 14);
+    boundary!(max_records, 3);
+    boundary!(max_id, 5_000_000);
+    boundary!(max_variables, 1);
+    boundary!(max_clauses, 4);
+    boundary!(max_literals, 3);
+    boundary!(max_clause_literals, 1);
+    boundary!(max_hints, 3);
+    boundary!(max_work, 11);
+    assert_eq!(
+        check_lrat(&contradiction, b"5000001 0 1 2 0\n"),
+        Err(LRAT_LIMIT)
+    );
+}

@@ -1,5 +1,27 @@
 # Phase 4 final planning report · 19B-3, 19B-4 and 19C
 
+## Phase 5b remaining time after the first four tasks
+
+The local forecast starts after S-PKG, SAT-EVAL, S-FRONT and SAT-CHECK. The older Phase 4 projection below starts before recovery. Use the [same windows](#two-lane-schedule-and-critical-path) with the [membership adjustments](doc/design/todo.md#membership-amendment-proposal), omitting completed work, the SAT selection wait and the two deferred S-TRACE tooling pieces. Keep the S-PERF experiments.
+
+| Milestone | Faster / base / stress, remaining days |
+|---|---:|
+| A1a | 1.0 / 2.3 / 20.4 |
+| M1a and A1b | 1.5 / 3.4 / 28.6 |
+| M1b | 1.9 / 4.4 / 37.1 |
+| M1c | 2.6 / 6.5 / 53.7 |
+| Processor features | 8.4 / 23.3 / 197.7 |
+| G1 | 24.4 / 102.4 / 926.9 |
+| G1–G3 decision | 36.6 / 157.4 / 1,436.5 |
+
+Reprice only the remaining `S-` tasks through window 19, excluding S-TRACE and S-PERF. Apply a single factor to their [original base hours](#estimation-method-and-limits), including review, repair and worker tests. The base case uses the largest observed fraction of planned hours among the first three tasks (17.9% for S-FRONT). The faster case uses their pooled fraction (12.6%). Keep historical stress costs and retain each scenario’s original rates for the other work. Mathematics, algorithms and external repositories still lack comparable samples.
+
+The first three tasks took 126.3 combined minutes over a 102.7-minute span (1.23×). Including SAT-CHECK gives 193.4 minutes over 121.5 (1.59×). Both spans include dispatch gaps and exclude batch integration. Up to three tasks may run concurrently. Only two overlapped in this sample.
+
+In windows 4–19 except the shared VC work in window 6, divide total active time by 1.59 / 1.23 / 1, bounded below by the longer lane. Keep all other windows, integration and its exhaustive checks serial at the [existing rates](#resource-and-calendar-calculation). At 16 service hours per day, the base feature forecast includes 329 hours of scheduled development and 44 hours for 62 estimated integration points. At the same effort, serial work takes 27.2 days and sustained 1.59× overlap takes 20.0. Revisit these scenarios after the first vertical paths and a measured article and Formal proof sample.
+
+## Historical Phase 4 context
+
 **Draft PR #28 is for independent Phase 4 review only.** Do not merge the unverified planning branch. The previous diagnostic regression failed. [Issue 30](https://github.com/aabaa/mizar-evo/issues/30) subsequently authorized bounded recovery only. Signed admission and feature permission remain outstanding. Round 2 revises the [delivery plan](doc/design/todo.md#ready-order) reviewed at `f1a4b1eedcd408ebc5d8034ca68e9f2b4830a6f0` on `docs/phase4-batch19-final`. The migration baseline remains `092f6fc3c688420c1fa8e80d789cb806d91ab37f`.
 
 The estimates, windows and verification log below describe the reviewed #28 projection. For the stacked design see the [conditional delta](doc/design/todo.md#membership-amendment-proposal). Exclude R-ATP, renewal waits and any separately approved M1c rescheduling from these historical numbers.

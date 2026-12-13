@@ -91,6 +91,12 @@ random and heuristic surface について明示的に assert する: `random_var
 これらの deterministic heuristic controls は test するが、`SatCheckContext` や evidence には
 expose しない。
 
+## 登録の独立検査
+
+SAT-CHECK の `check_lrat` は、以下の順序付き RUP 規則を実装する。[準備済みの問題](checker.md#登録の-sat-検査の準備)と未検証の証明バイト列を受け取り、その符号化の充足不能性だけを確認する。従来の診断実験で前提とした通常検査は不要である。
+
+十進表記を正規形に限定し、1 行に 1 レコードを読む。証明サイズ、レコード、トークン、ID、変数、節、リテラル、節幅、ヒント、処理量を使用前に `LratLimits` と照合し、削除後も累計を維持する。疎な ID はキーとして扱い、配列の大きさには使わない。削除リストが空なら拒否する。空節が追加された後も全レコードを検査する。
+
 ## 証跡評価の設計
 
 これは非公開の診断用評価のみを対象とする。通常のserviceは言語仕様21.7の信頼されたBatSat再探索を維持する。PERF-D07では先に通常の受理検査を行った。[SAT-EVAL](../../sat_evaluation.md#sat-eval-comparison-after-r0)では登録の引き渡し情報と候補を再構築して対応を確かめ、`encode_formula_evidence`を直接呼ぶ。BatSatは比較用に別途実行する。この評価は独立したadmissionの代替でも証跡に基づくstatus公開でもなく、FOL・等号検査を複製しない。本番移行には別途レビューしたadmission共有と仕様変更の承認が必要である。

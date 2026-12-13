@@ -1,6 +1,11 @@
 # Independent SAT evidence for SAT-EVAL and SAT-CHECK
 
-**Approved direction.** Evaluate whether a small Kernel checker can establish
+**Current scope.** The owner selected CaDiCaL for the
+[registration checker](mizar-kernel/en/sat_checker.md#independent-registration-checking).
+The comparison plan below describes the decision inputs. Its open selection
+and readiness questions refer to the period before adoption.
+
+**Evaluation plan.** Evaluate whether a small Kernel checker can establish
 UNSAT for a registration's exact CNF with the search engine removed. The
 [owner decision][decision] puts CaDiCaL first, Varisat as the alternative and
 BatSat as the development baseline. Start with bounded reverse unit propagation

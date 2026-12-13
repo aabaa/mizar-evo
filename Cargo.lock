@@ -726,6 +726,7 @@ dependencies = [
  "mizar-core",
  "mizar-diagnostics",
  "mizar-doc",
+ "mizar-driver",
  "mizar-frontend",
  "mizar-kernel",
  "mizar-lexer",
