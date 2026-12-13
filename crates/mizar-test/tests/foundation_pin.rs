@@ -27,11 +27,114 @@ use sha2::{Digest, Sha256};
 const PIN_SHA256: &str = "b69d167954155878da22d957c543b4f783d6b02b91c2827b0b8c9ca9b19e09c5";
 const BASE_REVISION: &str = "173426c29117f8e0931cf5eadb45036711a680c7";
 
+// Source reuse gates only; neither digest grants numerical or proof admission.
+const NUMERIC_PIN_SHA256: &str = "678853c7011e7826a1c5064a8fd862be7d96ee6da11e057fc93484861cd81b5a";
+const NUMERIC_REVISION: &str = "d5b7216fceffc8c48957013c207cd7655de3b202";
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/x-base")
         .canonicalize()
         .unwrap()
+}
+
+fn numeric_fixture_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/x-num")
+        .canonicalize()
+        .unwrap()
+}
+
+#[test]
+fn numeric_extension_loads_and_parses_the_actual_foundation_sources() {
+    let root = numeric_fixture_root();
+    let inherited = fixture_root();
+    let pin: Value =
+        serde_json::from_slice(&fs::read(inherited.join("pin.json")).unwrap()).unwrap();
+    for path in pin["files"].as_object().unwrap().keys() {
+        assert_eq!(
+            fs::read(root.join(path)).unwrap(),
+            fs::read(inherited.join(path)).unwrap(),
+            "inherited {path}"
+        );
+    }
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let resolved = packages(&root);
+    assert_eq!(resolved, packages(&root));
+    assert_eq!(resolved.len(), 1);
+    let package = resolved.values().next().unwrap();
+    assert!(package.dependencies.is_empty());
+    assert_eq!(
+        package
+            .files
+            .iter()
+            .map(|f| f.source_relative_path.as_str())
+            .collect::<Vec<_>>(),
+        ["numeric.miz", "subset.miz", "truth.miz"]
+    );
+    let mut repeated = Vec::new();
+    for _ in 0..2 {
+        let mut loaded = Vec::new();
+        for file in &package.files {
+            let path = package.root.join(&file.normalized_path);
+            let module = file.source_relative_path.trim_end_matches(".miz");
+            let output = Frontend::new(
+                FrontendSourceLoader::new(DiskSourceLoader::new(&package.root)),
+                NoImports,
+                MizarParserSeam,
+            )
+            .run(
+                SourceUnitRequest {
+                    snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                        "mizar-session-build-snapshot-v1:{}",
+                        "02".repeat(32)
+                    ))
+                    .unwrap(),
+                    input: SourceInput {
+                        package_id: package.package_id.clone(),
+                        module_path: ModulePath::new(module),
+                        normalized_path: normalize_source_path(&package.root, &path).unwrap(),
+                        edition: package.edition.clone(),
+                        origin: SourceOriginInput::Disk { path: path.clone() },
+                    },
+                },
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap();
+            assert!(
+                output.diagnostics.is_empty(),
+                "{module}: {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.as_ref().unwrap();
+            assert_eq!(ast.source_id, output.source.source_id);
+            assert!(ast.token_nodes().iter().all(|id| {
+                let range = ast.node(*id).unwrap().range;
+                range.source_id == output.source.source_id
+                    && range.end <= output.source.source_text.len()
+            }));
+            assert_eq!(
+                output.source.source_text.as_bytes(),
+                fs::read(path).unwrap()
+            );
+            assert_eq!(
+                output.source.source_hash,
+                hash_text(&output.source.source_text)
+            );
+            loaded.push((
+                output.source.source_text,
+                output.source.source_hash,
+                output.source.package_id,
+                output.source.module_path,
+                output.source.normalized_path,
+                output.source.edition,
+                output.source.origin,
+            ));
+        }
+        repeated.push(loaded);
+    }
+    assert_eq!(repeated[0], repeated[1]);
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -60,7 +163,37 @@ fn snapshot_matches_pin(root: &Path) -> bool {
             })
 }
 
+fn numeric_snapshot_matches_pin(root: &Path) -> bool {
+    let Ok(raw) = fs::read(root.join("pin.json")) else {
+        return false;
+    };
+    if sha256(&raw) != NUMERIC_PIN_SHA256 {
+        return false;
+    }
+    let pin: Value = serde_json::from_slice(&raw).unwrap();
+    let mut sources = fs::read_dir(root.join("foundation/src"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    sources.sort();
+    pin["source_origin"]["revision"] == NUMERIC_REVISION
+        && pin["predecessor"]["revision"] == BASE_REVISION
+        && sources == ["lib.rs", "numeric.miz", "subset.miz", "truth.miz"]
+        && pin["files"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(path, digest)| {
+                fs::read(root.join(path))
+                    .is_ok_and(|bytes| sha256(&bytes) == digest.as_str().unwrap())
+            })
+}
+
 fn scratch(name: &str) -> PathBuf {
+    scratch_from(&fixture_root(), name)
+}
+
+fn scratch_from(source: &Path, name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "mizar-x-base-{name}-{}-{}",
         std::process::id(),
@@ -69,7 +202,7 @@ fn scratch(name: &str) -> PathBuf {
             .unwrap()
             .as_nanos()
     ));
-    copy_tree(&fixture_root(), &path);
+    copy_tree(source, &path);
     path
 }
 
@@ -629,5 +762,329 @@ fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
     }
     fs::write(path, raw).unwrap();
     assert!(snapshot_matches_pin(&root));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn numeric_inventory_retains_one_owner_and_exact_declaration_coordinates() {
+    let root = numeric_fixture_root();
+    assert!(numeric_snapshot_matches_pin(&root));
+    let packet: Value =
+        serde_json::from_slice(&fs::read(root.join("foundation/numeric-interface.json")).unwrap())
+            .unwrap();
+    assert_eq!(packet["ownership"]["package"], "evo_foundation");
+    assert_eq!(packet["ownership"]["version"], "0.1.0");
+    assert_eq!(packet["ownership"]["module"], "evo_foundation.numeric");
+    assert_eq!(packet["predecessor"]["revision"], BASE_REVISION);
+    assert_eq!(
+        packet["predecessor"]["interface_sha256"],
+        sha256(&fs::read(root.join("foundation/interface.json")).unwrap())
+    );
+    let inherited: Value =
+        serde_json::from_slice(&fs::read(root.join("foundation/interface.json")).unwrap()).unwrap();
+    assert_eq!(
+        packet["predecessor"]["context_digest"],
+        inherited["context_digest"]["value"]
+    );
+    let source_record = &packet["source_files"][0];
+    assert_eq!(packet["source_files"].as_array().unwrap().len(), 1);
+    let source = fs::read_to_string(root.join(source_record["path"].as_str().unwrap())).unwrap();
+    assert_eq!(source_record["bytes"], source.len());
+    assert_eq!(source_record["sha256"], sha256(source.as_bytes()));
+    assert_eq!(source_record["imports"], json!([]));
+    assert_eq!(source_record["implicit_prelude"], json!(["miz_core"]));
+    let declarations = packet["declarations"].as_array().unwrap();
+    assert_eq!(
+        declarations
+            .iter()
+            .map(|d| d["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "NumericPairDef",
+            "NumericNatDef",
+            "NumericNatExists",
+            "NumericNatMode",
+            "NumericSuccDef",
+            "NumericNatAddDef",
+            "NumericNatMulDef",
+            "NumericNatSubDef",
+            "NumericNatLeDef",
+            "NumericIntegerDef",
+            "NumericIntegerExists",
+            "NumericIntegerMode",
+            "NumericIntPartsDef",
+            "NumericIntNegDef",
+            "NumericIntAddDef",
+            "NumericIntSubDef",
+            "NumericIntMulDef",
+            "NumericIntLeDef",
+            "NumericFromNatDef",
+            "NumericToNatDef",
+        ]
+    );
+    let mut names = std::collections::BTreeSet::new();
+    for declaration in declarations {
+        assert!(names.insert(declaration["name"].as_str().unwrap()));
+        assert_eq!(
+            declaration["arity"],
+            declaration["parameters"].as_array().unwrap().len()
+        );
+        assert!(!declaration["full_input_guard"].as_str().unwrap().is_empty());
+        let line = source
+            .lines()
+            .nth(declaration["line"].as_u64().unwrap() as usize - 1)
+            .unwrap();
+        let column = declaration["column"].as_u64().unwrap() as usize - 1;
+        let keyword = match declaration["kind"].as_str().unwrap() {
+            "functor" => "func",
+            "attribute" => "attr",
+            "mode" => "mode",
+            "predicate" => "pred",
+            "existence_registration" => "cluster",
+            other => panic!("unexpected numeric declaration kind {other}"),
+        };
+        assert!(line[column..].starts_with(&format!(
+            "{keyword} {}:",
+            declaration["label"].as_str().unwrap()
+        )));
+    }
+}
+
+#[test]
+fn numeric_source_gate_refuses_missing_changed_and_self_rehashed_inputs() {
+    let root = scratch_from(&numeric_fixture_root(), "numeric-mutations");
+    assert!(numeric_snapshot_matches_pin(&root));
+    let raw_pin = fs::read(root.join("pin.json")).unwrap();
+    let pin: Value = serde_json::from_slice(&raw_pin).unwrap();
+    for path in pin["files"].as_object().unwrap().keys() {
+        let target = root.join(path);
+        let original = fs::read(&target).unwrap();
+        fs::remove_file(&target).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root), "missing {path}");
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(&target, &changed).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root), "changed {path}");
+        let mut rehashed = pin.clone();
+        rehashed["files"][path] = json!(sha256(&changed));
+        fs::write(
+            root.join("pin.json"),
+            serde_json::to_vec(&rehashed).unwrap(),
+        )
+        .unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root), "self-rehashed {path}");
+        fs::write(root.join("pin.json"), &raw_pin).unwrap();
+        fs::write(target, original).unwrap();
+    }
+    fs::remove_file(root.join("pin.json")).unwrap();
+    assert!(!numeric_snapshot_matches_pin(&root));
+    fs::write(root.join("pin.json"), raw_pin).unwrap();
+    assert!(numeric_snapshot_matches_pin(&root));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn numeric_source_gate_refuses_a_second_domain_and_incompatible_predecessor() {
+    let root = scratch_from(&numeric_fixture_root(), "numeric-domain");
+    assert!(numeric_snapshot_matches_pin(&root));
+    let second = root.join("foundation/src/second_numeric.miz");
+    fs::copy(root.join("foundation/src/numeric.miz"), &second).unwrap();
+    assert!(
+        !numeric_snapshot_matches_pin(&root),
+        "unlisted second numeric owner"
+    );
+    fs::remove_file(second).unwrap();
+    let pin_path = root.join("pin.json");
+    let raw_pin = fs::read(&pin_path).unwrap();
+    let pin: Value = serde_json::from_slice(&raw_pin).unwrap();
+    for (section, field) in [
+        ("source_origin", "revision"),
+        ("source_origin", "package"),
+        ("source_origin", "version"),
+        ("predecessor", "revision"),
+    ] {
+        let mut changed = pin.clone();
+        changed[section][field] = json!("foreign");
+        fs::write(&pin_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root), "{section}.{field}");
+    }
+    fs::write(&pin_path, raw_pin).unwrap();
+    let manifest_path = root.join("foundation/Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    for changed in [
+        manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
+        format!("{manifest}\n[dependencies]\nforeign = {{ path = '../foreign' }}\n"),
+    ] {
+        fs::write(&manifest_path, changed).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root));
+    }
+    fs::write(manifest_path, manifest).unwrap();
+    assert!(numeric_snapshot_matches_pin(&root));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn numeric_mathematical_packet_keeps_exact_signed_cases_and_conversion_guards() {
+    let root = numeric_fixture_root();
+    assert!(numeric_snapshot_matches_pin(&root));
+    let packet: Value =
+        serde_json::from_slice(&fs::read(root.join("foundation/numeric-interface.json")).unwrap())
+            .unwrap();
+    assert_eq!(packet["assumptions"]["new_axioms"], json!([]));
+    assert_eq!(
+        packet["derivations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "pair",
+            "nat_characterization",
+            "nat_induction",
+            "nat_collection",
+            "successor",
+            "finite_graph_extension",
+            "nat_arithmetic",
+            "negative_disjointness",
+            "signed_normalization",
+            "integer_operations",
+            "conversions",
+        ]
+    );
+    let rows = packet["sign_examples"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    for (row, (x, y)) in rows.iter().zip(
+        [-2, 0, 3]
+            .into_iter()
+            .flat_map(|x| [-5, 0, 7].into_iter().map(move |y| (x, y))),
+    ) {
+        assert_eq!(
+            row,
+            &json!({"x":x,"y":y,"add":x+y,"sub":x-y,"mul":x*y,"le":x<=y})
+        );
+    }
+    // Independently check the packet's decimal magnitude; no native execution is claimed.
+    let mut digits = vec![1_u8];
+    for _ in 0..130 {
+        let mut carry = 0;
+        for digit in &mut digits {
+            let doubled = *digit * 2 + carry;
+            *digit = doubled % 10;
+            carry = doubled / 10;
+        }
+        if carry != 0 {
+            digits.push(carry);
+        }
+    }
+    let mut carry = 1;
+    for digit in &mut digits {
+        let sum = *digit + carry;
+        *digit = sum % 10;
+        carry = sum / 10;
+    }
+    if carry != 0 {
+        digits.push(carry);
+    }
+    let decimal = digits
+        .iter()
+        .rev()
+        .map(|d| char::from(b'0' + d))
+        .collect::<String>();
+    assert_eq!(packet["large_examples"]["magnitude_decimal"], decimal);
+    let declarations = packet["declarations"].as_array().unwrap();
+    let inverse = declarations
+        .iter()
+        .find(|d| d["label"] == "NumericToNatDef")
+        .unwrap();
+    assert_eq!(inverse["full_input_guard"], "Integer(z) and (Nat(z))");
+    let subtraction = declarations
+        .iter()
+        .find(|d| d["label"] == "NumericNatSubDef")
+        .unwrap();
+    assert_eq!(
+        subtraction["full_input_guard"],
+        "Nat(a) and Nat(b) and (b = a or Mem(b,a))"
+    );
+    assert_eq!(
+        packet["representations"]["Nat"]["validity"],
+        "v>=0, with no machine maximum"
+    );
+    assert_eq!(
+        packet["formal_reference"]["revision"],
+        "17616255f9ab56e7e230ecc6f3c26bc1ef07a215"
+    );
+    assert_eq!(
+        packet["formal_reference"]["integer_blob"],
+        "3054b0443ee43fb34824deeecd255f34d8d90df7"
+    );
+    for key in [
+        "proof_acceptance",
+        "authenticated_interface",
+        "coverage_credit",
+        "native_available",
+    ] {
+        assert_eq!(packet["boundaries"][key], false, "{key}");
+    }
+    assert_eq!(packet["boundaries"]["additional_dependencies"], json!([]));
+}
+
+#[test]
+fn numeric_source_gate_refuses_stale_coordinates_and_incompatible_representations() {
+    let root = scratch_from(&numeric_fixture_root(), "numeric-correspondence");
+    let path = root.join("foundation/numeric-interface.json");
+    let raw = fs::read(&path).unwrap();
+    let packet: Value = serde_json::from_slice(&raw).unwrap();
+    let mutations = [
+        (vec!["predecessor", "context_digest"], json!("foreign")),
+        (
+            vec!["guard_expansion", "zero"],
+            json!("a fresh numeric zero"),
+        ),
+        (
+            vec!["guard_expansion", "K"],
+            json!("a second pair definition"),
+        ),
+        (
+            vec!["representations", "Integer", "identity"],
+            json!("u64 wrapping"),
+        ),
+        (
+            vec!["representations", "Integer", "alpha"],
+            json!("approximate Real"),
+        ),
+        (
+            vec!["representations", "Nat", "validity"],
+            json!("all signed values"),
+        ),
+        (vec!["boundaries", "native_available"], json!(true)),
+    ];
+    assert!(numeric_snapshot_matches_pin(&root));
+    for (keys, value) in mutations {
+        let mut changed = packet.clone();
+        let mut target = &mut changed;
+        for key in keys {
+            target = &mut target[key];
+        }
+        *target = value;
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root));
+    }
+    for mutation in 0..4 {
+        let mut changed = packet.clone();
+        match mutation {
+            0 => changed["declarations"]
+                .as_array_mut()
+                .unwrap()
+                .push(packet["declarations"][0].clone()),
+            1 => changed["declarations"][0]["line"] = json!(99),
+            2 => changed["representations"]["operations"][2]["complete_guard"] = json!("true"),
+            _ => changed["guard_expansion"]["Integer"] = json!("Nat or K(0,n), including n=0"),
+        }
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(!numeric_snapshot_matches_pin(&root));
+    }
+    fs::write(path, raw).unwrap();
+    assert!(numeric_snapshot_matches_pin(&root));
     fs::remove_dir_all(root).unwrap();
 }
