@@ -11,4 +11,4 @@ tags = ["active_parse_only"]
 spec_refs = [
   "spec.en.14.atomic_formula.parser",
 ]
-notes = "Active parse-only runner coverage for parser task 13 built-in predicates, generic is assertions, attribute-only is bodies, user predicate segments, inline predicate calls, and theorem placeholder formula hosting."
+notes = "Active parse-only runner coverage for parser task 13 built-in predicates, generic is assertions, attribute-only is bodies, user predicate segments, inline predicate calls, grouped mixed user/built-in predicate chains, repeated fixed operators, signed chains, bracket terms, selector terms, and theorem placeholder formula hosting."

@@ -576,7 +576,7 @@ active parse-only pass/fail corpus coverage を pin する。
 
 [#32 の目標](../../../spec/ja/14.formulas.md)．通常または固定の第一区間から継続を読み，記述された境界項は一度だけ保持する．固定記号は二項，通常の継続区間は右引数列が必須である．外側の文法に従いコンマ，結合子，終端，制御区切りで停止する．単独の `do` は条件・パターンを閉じる．区間否定は `do not` と `does not` のみ．`for x in S do` は S の解析前にループが区切りを消費する．
 
-有効トークンと外側まで完結する解釈を使う．`P(x) = y` のファンクタ項，原始述語だけの `x in [a,b]` の項，`x matches[T]` や `x M.in[T] y` の有効なテンプレート接尾辞，`x M.in ([a,b])` の括弧付きブラケット項を保持する．修飾経路とセレクタを区別し，引数個数・型・証明で選び直さない．文脈別の論理式と反映でも同じ境界を用いる．以下のノードとテストは Task 13 の記録である．
+有効トークンと外側まで完結する解釈を使う．`P(x) = y` のファンクタ項と、原始述語だけの `x in [a,b]` の項を保持する．完結した local predicate 定義と alias が spelling ごとの template capability を決める．非 template alias の `contains` は `[a,b]` を項として保ち、template-capable spelling は完結した Template suffix を取り、不完全な suffix は未消費で残す．grouping は `x miz_core.in ([a,b])` のように bracket term を選び、qualified `miz_core.in` は primitive のままである．修飾経路とセレクタを区別し，引数個数・型・証明で選び直さない．文脈別の論理式と反映でも同じ境界を用いる．以下のノードとテストは Task 13 の記録である．
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -586,11 +586,14 @@ atomic_formula       ::= predicate_application
 
 predicate_application   ::= predicate_segment { predicate_chain_segment } ;
 predicate_segment       ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ]
-                          | term_expression builtin_pred term_expression ;
+                          | term_expression primitive_predicate term_expression ;
 predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments
-                          | builtin_pred term_expression ;
+                          | fixed_predicate term_expression ;
 predicate_head          ::= { namespace_segment "." } predicate_symbol [ template_args ] ;
+predicate_symbol        ::= user_predicate_symbol | "in" ;
 predicate_arguments     ::= term_list | "(" term_list ")" ;
+primitive_predicate     ::= "in" | fixed_predicate ;
+fixed_predicate         ::= "=" | "<>" ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion                 ::= term_expression "is" [ "not" ]
                                   is_assertion_body ;
@@ -598,7 +601,6 @@ is_assertion_body            ::= type_expression | attribute_test_chain ;
 attribute_test_chain         ::= [ "non" ] attribute_ref
                                   { [ "non" ] attribute_ref } ;
 negation                     ::= "does" "not" | "do" "not" ;
-builtin_pred                 ::= "=" | "<>" ;
 ```
 
 Task 13 は atomic-formula boundary だけを実装する。formula connective、quantifier、
@@ -622,14 +624,7 @@ lowercase attribute-like body も、trailing type head によって `TypeExpress
 持つ body は `TypeExpression` surface のままである。これは syntactic preservation rule であり、
 resolver classification ではない。
 
-user predicate application は syntax-only である。`PredicateApplication` は 1 個以上の
-`PredicateSegment` child を所有する。segment は任意の left `TermExpression` list child、
-任意の `does not` / `do not` negation token、1 個の `PredicateHead`、任意の right
-term-list child を保持する。predicate-chain adjacency と overload validity は resolver の
-責務であり、parser は `a < b < c` のような chain が解決可能であることを証明せず、書かれた
-segment を保持する。Task 13 は `a < b = c` のような混合連鎖を拒否した．改訂目標では受理する．task 31 以後、
-`PredicateHead` は predicate symbol / qualified symbol または template-local identifier と、
-任意の `template_args` を所有できる。
+`PredicateApplication` は通常 / 混合 chain を順序付き `PredicateSegment` child として保持する。segment は left/right term-list、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を持ち、chain に `BuiltinPredicateApplication` child はない。予約語 `in` は `PredicateHead` 直下の token で、qualified `miz_core.in` では `NamespacePath` と dot も持つ。単独 plain binary primitive は意味選択せず、歴史的な compact `BuiltinPredicateApplication` 形を保つ。Task 13 の混合連鎖拒否は過去の挙動である。adjacency と overload validity は resolver の責務であり、task 31 以後は `template_args` を表現する。
 
 theorem/lemma formula host は task-13 shape では exact であり、表現済み
 `label: formula;` payload は後続の concrete theorem item 配下に `FormulaExpression` を送出する。
@@ -1373,7 +1368,7 @@ Chapter 20 §20.9.2 への traceability を固定する必要がある。
 
 ### Task 24: 述語定義
 
-[#32 の目標](../../../spec/ja/09.predicates.md)．新しい述語・別表記は `pred_pattern`，再定義と元の述語は `pred_reference_pattern` を使う．予約語 `in` は明示的な論理実引数の `predicate_head`（第16章）を含め述語の役割だけで受理する．テンプレートの仮引数と実引数を区別し，第9・12章の正当性・性質の接尾部を保つ．ファンクタの照合を拡張しない．従来の回復とテスト結果は過去の記録である．
+[#32 の目標](../../../spec/ja/09.predicates.md)．新しい述語・別表記は `pred_pattern`，再定義と元の述語は `pred_reference_pattern` を使う．予約語 `in` は明示的な論理実引数の `predicate_head`（第16章）、alias、`miz_core.in` のような qualified な元述語・再定義を含め、完結した述語の役割だけで受理する．alias は定義完了後に限って有効化する．この構文は予約語 `in` やその loci を登録しない．テンプレートの仮引数と実引数を区別し，第9・12章の正当性・性質の接尾部を保つ．固定述語の定義、qualified な新規名、`func in` は拒否する．ファンクタの照合を拡張しない．従来の回復とテスト結果は過去の記録である．
 
 Task 24 は、task-23 の `DefinitionBlockItem` container 内に
 `pred ... means ...;` definition form を追加する。parser は syntax-only のままで、
@@ -1407,13 +1402,13 @@ source-order の raw pattern token を保持する。任意の balanced token �
 parser は raw span が少なくとも 1 通りの syntactic split で `pred_pattern` に
 一致できる場合だけ受理する。`loci` は non-empty identifier comma-list であり、
 parenthesized でもよい。`template_loci` は最大 1 個の bracketed non-empty
-identifier comma-list である。`def_predicate_symbol` はちょうど 1 個の予約語 `in`、identifier、
-active user-symbol、または lexeme-run token である。active parse-only source fixture は
-imported symbolic predicate token を扱う。lexeme-run case は、frontend が
-definition-symbol lexing context を持った時に fresh symbolic predicate definition を
-parser-token boundary で受け取れるようにするためのものである。空 group、dangling comma、
+identifier comma-list である。`def_predicate_symbol` は予約語 `in`、identifier、user-symbol、
+または lexeme-run head を受理する。`c=` のような新しい混在 predicate 宣言は、
+元の token node と span を保ったまま連続する token 片にまたがることができる。
+空白、構造的な区切り、および通常の locus/template 規則がその範囲を制限する。
+reference と functor pattern の token 境界は不変で、この認識は構文のみを扱う。空 group、dangling comma、
 隣接 loci group、複数 bracket group、
-unsupported token は malformed predicate pattern として recover する。Task 24 は `in`，`=`，`<>` で回復した．除外を維持するのは後二者だけである．
+unsupported token は malformed predicate pattern として recover する。`in`、`=`、`<>` に対する Task 24 の回復は過去の挙動である．現在は完結した predicate pattern で予約語 `in` を受理し、宣言 symbol としての `=`、`<>` は引き続き除外する．
 
 template-loci token は `PredicatePattern` に保持してよいが、task 24 は
 template-definition fixture を有効化せず、template-specific AST node を追加せず、
@@ -1432,7 +1427,8 @@ Task 24 tests は、通常 predicate definition、raw phrase / infix / multi-loc
 imported symbolic predicate token、parser-token lexeme-run symbolic predicate pattern、
 formula definiens case、definition-local visibility、template definition 分類なしの
 template-loci token preservation、template-ambiguous parameter 後の placeholder
-preservation、built-in predicate-symbol rejection、malformed pattern recovery、active
+preservation、完結した predicate / reference role における予約語 `in` の受理、固定 `=` / `<>` と
+qualified new name の拒否、malformed pattern recovery、active
 parse-only pass/fail corpus coverage、Chapter 9 §9.1 / §9.3 / §9.4 / §9.5 / §9.10 への
 traceability を固定する必要がある。
 
@@ -1964,7 +1960,7 @@ diagnostic として残る。
 parser 入力だけに適用し、どちらの構文も現在のソースでは受理しない。
 
 Task 32 は Chapter 20 の contract を含まない algorithm / claim syntax を
-parser-visible にする。definition block は `algorithm` content を受け付け、
+扱えるようにした。definition block は `algorithm` content を受け付け、
 `public` / `private` visibility wrapper は `VisibleItem` を通じて表現する。
 algorithm definition は source name、任意の identifier-only schema suffix
 （`TemplateLoci` / `TemplateLocus`）、`AlgorithmParameters` list、任意の
@@ -1973,18 +1969,18 @@ suffix は call-site の `TemplateArguments` を再利用しない。
 
 実装済みの body subset は `do ... end` と、その中の
 `AlgorithmStatementList` である。statement list は variable declaration、
-assignment、snapshot、return を含む。`VariableDeclaration` は `var`、`const`、
+assignment、return を含む。過去の `SnapshotStatement` は `snapshot` を表したが、現在は生成しない。`VariableDeclaration` は `var`、`const`、
 `ghost var`、`ghost const` を表し、`VariableBinding` child、任意の shared
 `as TypeExpression`、任意の syntax-level justification を持つ。
 `AssignmentStatement` は通常 assignment と `ghost` assignment を syntactic
 `Lvalue` へ表現し、selector / namespace role を解決せず dotted target を保持する。
-`SnapshotStatement` と `ReturnStatement` はそれぞれ `snapshot` と `return` を覆い、
-return は任意で term または選択された formula と syntax-level justification を所有できる。
+`ReturnStatement` は `return` を覆い、任意で term または選択された formula と
+syntax-level justification を所有できる。
 
-Top-level `claim name do ... end;` は `ClaimBlockItem` で表され、theorem / lemma item
-を直接または task 35 の annotation wrapper 経由で含められる。algorithm header /
+過去には top-level `claim name do ... end;` を `ClaimBlockItem` で表し、theorem / lemma item
+を直接または task 35 の annotation wrapper 経由で含めた。現在は source production ではない。algorithm header /
 loop verification clause は task 34 で実装済みである。statement-level、algorithm-body、
-definition-content、registration-content、claim-local annotation prefix は task 35 で
+definition-content、registration-content の annotation prefix は task 35 で
 実装済みである。frontend scope skeleton は algorithm header を単一
 lexical block として認識し、`ghost target := term;` を assignment として扱うため、
 active source-level parse-only fixture は frontend recovery diagnostic なしで task 32

@@ -218,6 +218,9 @@ pub struct UserSymbolCandidate {
   区切りではない各記号片を記録します。`foo-bar` のような連続したハイフン区切りの
   predicate / functor 記法は、隣接部分が単純な 1 文字 locus の `x-y` operator 形で
   ない場合、1 つの user-symbol 綴りとして記録します。
+  `c=` のような連続した混在 predicate head は、周囲の locus が妥当な場合に限り
+  1 つの綴りとして記録し、不正または曖昧な mixed head は拒否します。
+  その使用は宣言完了後に有効になります。
 - Step 5A.2 では、保守的な spelling fallback より先に、先行する definition の
   `let` binding から locus を選びます。local prefix / postfix / infix functor pattern は、
   完了した宣言と同時に source-position-sensitive な default parser metadata
@@ -348,6 +351,8 @@ lexer は semantic resolution、overload root choice、type fact、registration 
   `for` より後の original pattern からは派生しないこと。
 
 ## Step 5A.5 ローカル notation alias の収集
+
+予約語 `in` はキーワードのまま扱う。宣言または別名側の記号が `in` なら、記号も仮引数も登録しない。元の記号が `in` または `miz_core.in` などの修飾形なら、述語の別名として扱い、元の仮引数を別名の綴りの候補から除く。
 
 現在の module の `synonym` / `antonym` では、collector は両方の pattern の spelling
 選択から外側の definition parameter を除外します。`for` より後の選択された original

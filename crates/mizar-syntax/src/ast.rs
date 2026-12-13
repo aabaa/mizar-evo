@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_BUILDER_ID: AtomicU64 = AtomicU64::new(1);
 
-const SURFACE_AST_STORAGE_SCHEMA: &str = "mizar-syntax/surface-ast/v1";
+const SURFACE_AST_STORAGE_SCHEMA: &str = "mizar-syntax/surface-ast/v2";
 const SURFACE_AST_STORAGE_MAX_BYTES: usize = 16 * 1024 * 1024;
 const SURFACE_AST_STORAGE_MAX_DEPTH: u16 = 128;
 const SURFACE_AST_STORAGE_MAX_TEXT: usize = 16 * 1024 * 1024;
@@ -194,9 +194,7 @@ pub enum SyntaxKind {
     VariableBinding = 156,
     AssignmentStatement = 157,
     Lvalue = 158,
-    SnapshotStatement = 159,
     ReturnStatement = 160,
-    ClaimBlockItem = 161,
     IfStatement = 162,
     WhileStatement = 163,
     ForRangeStatement = 164,
@@ -394,9 +392,7 @@ impl SyntaxKind {
             156 => Self::VariableBinding,
             157 => Self::AssignmentStatement,
             158 => Self::Lvalue,
-            159 => Self::SnapshotStatement,
             160 => Self::ReturnStatement,
-            161 => Self::ClaimBlockItem,
             162 => Self::IfStatement,
             163 => Self::WhileStatement,
             164 => Self::ForRangeStatement,
@@ -598,9 +594,7 @@ impl SyntaxKind {
                 | Self::VariableBinding
                 | Self::AssignmentStatement
                 | Self::Lvalue
-                | Self::SnapshotStatement
                 | Self::ReturnStatement
-                | Self::ClaimBlockItem
                 | Self::IfStatement
                 | Self::WhileStatement
                 | Self::ForRangeStatement
@@ -2085,23 +2079,9 @@ impl<'a> SurfaceNodeView<'a> {
         }
     }
 
-    pub fn as_snapshot_statement(self) -> Option<Self> {
-        match &self.node.kind {
-            SurfaceNodeKind::SnapshotStatement => Some(self),
-            _ => None,
-        }
-    }
-
     pub fn as_return_statement(self) -> Option<Self> {
         match &self.node.kind {
             SurfaceNodeKind::ReturnStatement => Some(self),
-            _ => None,
-        }
-    }
-
-    pub fn as_claim_block_item(self) -> Option<Self> {
-        match &self.node.kind {
-            SurfaceNodeKind::ClaimBlockItem => Some(self),
             _ => None,
         }
     }
@@ -3240,8 +3220,11 @@ pub enum SurfaceNodeKind {
     VariableBinding,
     AssignmentStatement,
     Lvalue,
+    // Historical semantic fixtures only. Neither form has a raw or storage tag.
+    #[serde(skip)]
     SnapshotStatement,
     ReturnStatement,
+    #[serde(skip)]
     ClaimBlockItem,
     IfStatement,
     WhileStatement,
@@ -3430,9 +3413,8 @@ impl SurfaceNodeKind {
             Self::VariableBinding => SyntaxKind::VariableBinding,
             Self::AssignmentStatement => SyntaxKind::AssignmentStatement,
             Self::Lvalue => SyntaxKind::Lvalue,
-            Self::SnapshotStatement => SyntaxKind::SnapshotStatement,
+            Self::SnapshotStatement | Self::ClaimBlockItem => SyntaxKind::Unknown,
             Self::ReturnStatement => SyntaxKind::ReturnStatement,
-            Self::ClaimBlockItem => SyntaxKind::ClaimBlockItem,
             Self::IfStatement => SyntaxKind::IfStatement,
             Self::WhileStatement => SyntaxKind::WhileStatement,
             Self::ForRangeStatement => SyntaxKind::ForRangeStatement,

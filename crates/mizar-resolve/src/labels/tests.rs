@@ -6595,8 +6595,8 @@ fn source_theorem_module_storage_rejects_lower_and_storage_failures() {
     let schema = String::from_utf8(nested.clone())
         .unwrap()
         .replacen(
-            "mizar-syntax/surface-ast/v1",
             "mizar-syntax/surface-ast/v2",
+            "mizar-syntax/surface-ast/v3",
             1,
         )
         .into_bytes();

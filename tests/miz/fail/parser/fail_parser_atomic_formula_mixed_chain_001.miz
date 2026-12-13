@@ -1,2 +1,2 @@
 import parser.type_fixtures;
-theorem MixedChain: x divides y = z;
+theorem MissingContinuation: x divides y =;

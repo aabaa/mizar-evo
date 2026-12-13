@@ -2942,3 +2942,511 @@ fn recorded_toolchain_matches_preserves_workspace_order_registry_unknowns_and_ra
         assert_eq!(plan, before);
     }
 }
+
+mod cargo_workspace {
+    use crate::planner::{CargoPackage, CargoPackageKey, read_cargo_workspace};
+    use mizar_session::{
+        DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SessionIdAllocator,
+        SnapshotRegistry, SourceInput, SourceOriginInput, ToolchainInfo, WorkspaceRoot, hash_text,
+        normalize_source_path,
+    };
+    use semver::Version;
+    use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+
+    const BASE: &str = "evo_foundation = { path = 'foundation' }";
+    const MATH: &str = "definition\nend;\n";
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "mizar-cargo-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&root).unwrap();
+            let fixture = Self(root);
+            fixture.package(
+                "foundation",
+                "evo_foundation",
+                1,
+                "[lib]\nname='native_base'\n[features]\nnative=[]",
+            );
+            fixture.write("foundation/src/sets/subset.miz", MATH);
+            fixture.write("src/lib.rs", "");
+            fixture.write("src/main.miz", MATH);
+            fixture.manifest(BASE);
+            fixture
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let path = self.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn package(&self, dir: &str, name: &str, major: u32, extra: &str) {
+            self.write(
+                &format!("{dir}/Cargo.toml"),
+                &format!(
+                    "[package]\nname='{name}'\nversion='{major}.0.0'\nedition='2024'\n{extra}"
+                ),
+            );
+            self.write(&format!("{dir}/src/lib.rs"), "");
+        }
+
+        fn manifest(&self, deps: &str) {
+            self.write("Cargo.toml", &format!(
+                "[workspace]\nmembers=['foundation']\nexclude=['other']\n\
+                 [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n[dependencies]\n{deps}"
+            ));
+        }
+
+        fn lock(&self) {
+            let output = Command::new(env!("CARGO"))
+                .current_dir(&self.0)
+                .args(["generate-lockfile", "--offline"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        fn read(&self) -> Result<BTreeMap<CargoPackageKey, CargoPackage>, String> {
+            read_cargo_workspace(
+                &WorkspaceRoot::new(self.0.to_str().unwrap()),
+                &Version::new(1, 2, 3),
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    fn importer(packages: &BTreeMap<CargoPackageKey, CargoPackage>) -> &CargoPackage {
+        packages
+            .iter()
+            .find(|(k, _)| k.name == "evo_stdlib")
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn pure_math_loads_offline_without_compiling() {
+        let f = Fixture::new();
+        f.write(
+            "foundation/build.rs",
+            "compile_error!(\"must not compile\");",
+        );
+        f.write("foundation/src/z.miz", "");
+        f.lock();
+        let packages = f.read().unwrap();
+        assert_eq!(packages, f.read().unwrap());
+        assert_eq!(packages.len(), 2);
+        let key = &importer(&packages).dependencies["evo_foundation"];
+        let base = &packages[key];
+        assert_eq!(key.source, base.package_id.as_str());
+        assert_eq!(base.edition.as_str(), "2025");
+        assert_eq!(base.files.len(), 2);
+        let file = &base.files[0];
+        assert_eq!(file.source_relative_path, "sets/subset.miz");
+        let path = base.root.join(&file.normalized_path);
+        let input = SourceInput {
+            package_id: base.package_id.clone(),
+            module_path: ModulePath::new("sets.subset"),
+            normalized_path: normalize_source_path(&base.root, &path).unwrap(),
+            edition: base.edition.clone(),
+            origin: SourceOriginInput::Disk { path },
+        };
+        let digest = |file| hash_text(&fs::read_to_string(f.0.join(file)).unwrap());
+        let (_, _lease, sources) = SnapshotRegistry::new()
+            .load_snapshot(
+                InMemorySessionIdAllocator::new().next_request_id().unwrap(),
+                (
+                    WorkspaceRoot::new(f.0.to_str().unwrap()),
+                    vec![],
+                    digest("Cargo.lock"),
+                    ToolchainInfo::new("1.2.3"),
+                    digest("Cargo.toml"),
+                ),
+                vec![(DiskSourceLoader::new(&base.root), input)],
+            )
+            .unwrap();
+        assert_eq!(sources[0].0.text.as_ref(), MATH);
+        assert_eq!(sources[0].0.package_id, base.package_id);
+    }
+
+    #[test]
+    fn two_versions_keep_distinct_keys_for_identical_module_names() {
+        let f = Fixture::new();
+        f.package("other", "evo_foundation", 2, "");
+        f.write("other/src/sets/subset.miz", MATH);
+        f.package(
+            "peer",
+            "peer",
+            1,
+            "[dependencies]\nold={package='evo_foundation',path='../other'}",
+        );
+        f.write("peer/src/main.miz", MATH);
+        f.manifest(
+            "old={package='evo_foundation',path='foundation'}\n\
+                    new={package='evo_foundation',path='other'}\npeer={path='peer'}",
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let deps = &importer(&packages).dependencies;
+        let (old, new) = (&deps["old"], &deps["new"]);
+        assert_eq!(old.name, new.name);
+        assert_eq!((old.version.major, new.version.major), (1, 2));
+        assert_eq!(&packages[&deps["peer"]].dependencies["old"], new);
+        assert_eq!(packages[old].files, packages[new].files);
+        assert_ne!(packages[old].package_id, packages[new].package_id);
+        f.manifest(
+            "my-base={package='evo_foundation',path='foundation'}\n\
+                    my_base={package='evo_foundation',path='other'}",
+        );
+        f.lock();
+        assert!(f.read().unwrap_err().contains("dependency root"));
+    }
+
+    #[test]
+    fn aliases_and_features_do_not_rekey_or_admit_native_roots() {
+        let f = Fixture::new();
+        f.package("native", "rust-only", 1, "");
+        f.package("helper", "helper", 1, "");
+        f.write("helper/src/helper.miz", MATH);
+        let mut before = None;
+        for (name, features) in [
+            ("math", ""),
+            ("renamed", ""),
+            ("renamed", ",features=['native']"),
+        ] {
+            f.manifest(&format!(
+                "{name}={{package='evo_foundation',path='foundation'{features}}}\n\
+                 rust-only={{path='native'}}\n[build-dependencies]\nhelper={{path='helper'}}"
+            ));
+            f.lock();
+            let packages = f.read().unwrap();
+            assert!(!packages.keys().any(|k| k.name == "rust-only"));
+            let deps = &importer(&packages).dependencies;
+            assert_eq!(deps.len(), 1);
+            let key = &deps[name];
+            assert_eq!(before.get_or_insert_with(|| key.clone()), key);
+        }
+    }
+
+    #[test]
+    fn path_is_part_of_the_resolved_source() {
+        let f = Fixture::new();
+        f.lock();
+        let first = f.read().unwrap();
+        let old = &importer(&first).dependencies["evo_foundation"];
+        fs::rename(f.0.join("foundation"), f.0.join("relocated")).unwrap();
+        f.write(
+            "Cargo.toml",
+            &fs::read_to_string(f.0.join("Cargo.toml"))
+                .unwrap()
+                .replace("'foundation'", "'relocated'"),
+        );
+        f.lock();
+        let second = f.read().unwrap();
+        let new = &importer(&second).dependencies["evo_foundation"];
+        assert_eq!((&old.name, &old.version), (&new.name, &new.version));
+        assert_ne!(old.source, new.source);
+    }
+
+    #[test]
+    fn missing_stale_and_foreign_locks_never_get_rewritten() {
+        let f = Fixture::new();
+        let lock = f.0.join("Cargo.lock");
+        assert!(f.read().is_err());
+        assert!(!lock.exists());
+        f.lock();
+        f.read().unwrap();
+        let bytes = fs::read(&lock).unwrap();
+        f.write(
+            "foundation/Cargo.lock",
+            std::str::from_utf8(&bytes).unwrap(),
+        );
+        let member = WorkspaceRoot::new(f.0.join("foundation").to_str().unwrap());
+        assert!(
+            read_cargo_workspace(&member, &Version::new(1, 2, 3))
+                .unwrap_err()
+                .contains("different workspace")
+        );
+        f.package("foundation", "evo_foundation", 2, "");
+        assert!(f.read().unwrap_err().contains("cargo metadata failed"));
+        assert_eq!(fs::read(lock).unwrap(), bytes);
+    }
+
+    #[test]
+    fn dependency_mizar_toolchain_is_checked_independently_of_rust_edition() {
+        let f = Fixture::new();
+        f.lock();
+        for (req, error) in [
+            ("'^1.2'", None),
+            ("'>=2.0'", Some("requires Mizar")),
+            ("'invalid'", Some("invalid Mizar toolchain constraint")),
+            ("false", Some("invalid Cargo metadata")),
+        ] {
+            f.package(
+                "foundation",
+                "evo_foundation",
+                1,
+                &format!("[package.metadata.mizar]\ntoolchain={req}"),
+            );
+            match error {
+                Some(expected) => assert!(f.read().unwrap_err().contains(expected), "{req}"),
+                None => assert_eq!(f.read().unwrap().len(), 2),
+            }
+        }
+    }
+
+    #[test]
+    fn reserved_invalid_and_colliding_roots_are_refused() {
+        let f = Fixture::new();
+        f.lock();
+        for alias in ["miz_core", "evo_stdlib", "bad-name", "theorem"] {
+            f.manifest(&format!(
+                "{alias}={{package='evo_foundation', path='foundation'}}"
+            ));
+            assert!(f.read().unwrap_err().contains("dependency root"), "{alias}");
+        }
+        f.package("foundation", "miz_core", 1, "");
+        f.manifest("base={package='miz_core',path='foundation'}");
+        f.lock();
+        assert!(f.read().unwrap_err().contains("package root"));
+    }
+
+    #[test]
+    fn invalid_source_coordinate_or_link_rejects_the_workspace() {
+        let f = Fixture::new();
+        f.lock();
+        f.read().unwrap();
+        f.write("foundation/src/bad-name.miz", MATH);
+        assert!(f.read().is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_file(f.0.join("foundation/src/bad-name.miz")).unwrap();
+            std::os::unix::fs::symlink(
+                f.0.join("src/main.miz"),
+                f.0.join("foundation/src/link.miz"),
+            )
+            .unwrap();
+            assert!(
+                f.read()
+                    .unwrap_err()
+                    .contains("unsupported source tree entry")
+            );
+        }
+    }
+
+    #[test]
+    fn cargo_policy_defaults_and_profile_schema_are_typed_and_scoped() {
+        let f = Fixture::new();
+        f.lock();
+        let packages = f.read().unwrap();
+        let root = importer(&packages);
+        assert!(root.workspace_member);
+        assert!(!root.policy.base.proof_evidence);
+        assert_eq!(root.policy.base.optional_checks, None);
+        assert!(root.policy.base.allow.is_empty());
+        assert!(root.policy.profiles.is_empty());
+
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\nexclude=['other']\n\
+             [workspace.metadata.mizar]\nproof_evidence=true\noptional_checks=false\n\
+             [workspace.metadata.mizar.profile.publish]\nproof_evidence=true\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nproof_evidence=false\noptional_checks=true\n\
+             [package.metadata.mizar.profile.dev]\noptional_checks=false\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let root = importer(&packages);
+        assert!(!root.policy.base.proof_evidence);
+        assert_eq!(root.policy.base.optional_checks, Some(true));
+        assert_eq!(root.policy.profiles["dev"].optional_checks, Some(false));
+        assert!(root.workspace_policy.base.proof_evidence);
+        assert_eq!(root.workspace_policy.base.optional_checks, Some(false));
+        assert!(root.workspace_policy.profiles["publish"].proof_evidence);
+        f.package("other", "external", 1, "");
+        f.write("other/src/main.miz", MATH);
+        let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+        f.write(
+            "Cargo.toml",
+            &format!("{manifest}\nexternal={{path='other'}}\n"),
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let external = packages
+            .iter()
+            .find(|(key, _)| key.name == "external")
+            .unwrap()
+            .1;
+        assert!(!external.workspace_member);
+        assert_eq!(
+            external.workspace_policy,
+            super::super::CargoVerificationSettings::default()
+        );
+    }
+
+    #[test]
+    fn cargo_policy_rejects_misplaced_verifier_settings_in_both_scopes() {
+        let f = Fixture::new();
+        f.lock();
+        for scope in ["package", "workspace"] {
+            for setting in [
+                "proof_evidence=true",
+                "optional_checks=false",
+                "assumptions={allow=[]}",
+                "profile={dev={proof_evidence=true}}",
+            ] {
+                for direct in [
+                    "",
+                    "proof_evidence=true\noptional_checks=true\nassumptions={allow=[]}\nprofile={dev={proof_evidence=false}}",
+                ] {
+                    f.manifest(BASE);
+                    let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+                    f.write(
+                        "Cargo.toml",
+                        &format!(
+                            "{manifest}\n[{scope}.metadata.mizar]\n{direct}\n\
+                         [{scope}.metadata.mizar.verifier]\n{setting}\n"
+                        ),
+                    );
+                    let error = f.read().unwrap_err();
+                    assert!(
+                        error.contains("misplaced Cargo verification setting"),
+                        "{error}"
+                    );
+                    assert!(
+                        error.contains(&format!("[{scope}.metadata.mizar]")),
+                        "{error}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_policy_preserves_unrelated_extensions_and_named_profiles() {
+        let f = Fixture::new();
+        for scope in ["package", "workspace"] {
+            f.manifest(BASE);
+            let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "{manifest}\n[{scope}.metadata.mizar]\nproof_evidence=true\n\
+                 custom={{enabled=true}}\n\
+                 [{scope}.metadata.mizar.profile.dev]\noptional_checks=true\n\
+                 [{scope}.metadata.mizar.verifier]\nmax_axioms=128\natp_timeout=30\n\
+                 default_solver='auto'\ncustom={{enabled=true}}\n"
+                ),
+            );
+            f.lock();
+            let packages = f.read().unwrap();
+            let root = importer(&packages);
+            let settings = if scope == "package" {
+                &root.policy
+            } else {
+                &root.workspace_policy
+            };
+            assert!(settings.base.proof_evidence);
+            assert_eq!(settings.profiles["dev"].optional_checks, Some(true));
+        }
+    }
+
+    #[test]
+    fn cargo_policy_rejects_malformed_types_unknown_fields_and_retired_switches() {
+        let f = Fixture::new();
+        f.lock();
+        for (extra, expected) in [
+            ("proof_evidence='true'", "invalid Cargo verification policy"),
+            ("optional_checks=1", "optional_checks must be a Boolean"),
+            (
+                "[package.metadata.mizar.profile.dev]\nunknown=true",
+                "invalid Cargo verification policy",
+            ),
+            (
+                "[package.metadata.mizar.profile.custom]\nproof_evidence=true",
+                "unsupported Cargo verification profile",
+            ),
+            ("replay='exact'", "retired Cargo policy setting"),
+            (
+                "[package.metadata.mizar.verifier]\nexact_profile=true",
+                "retired Cargo policy setting",
+            ),
+        ] {
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "[workspace]\nmembers=['foundation']\n\
+                     [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+                     [package.metadata.mizar]\n{extra}\n\
+                     [dependencies]\nevo_foundation={{path='foundation'}}"
+                ),
+            );
+            assert!(f.read().unwrap_err().contains(expected), "{extra}");
+        }
+    }
+
+    #[test]
+    fn cargo_assumption_allow_schema_rejects_duplicates_and_malformed_entries() {
+        let f = Fixture::new();
+        f.lock();
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar.assumptions]\nallow=[]\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        assert!(importer(&f.read().unwrap()).policy.base.allow.is_empty());
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar.assumptions]\nallow=[{identity='claim', fingerprint='hash'}]\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        assert_eq!(
+            importer(&f.read().unwrap()).policy.base.allow,
+            [("claim".to_owned(), "hash".to_owned())]
+        );
+
+        for allow in [
+            "[{identity='claim', fingerprint='hash', extra='x'}]",
+            "[{identity='claim', fingerprint=''}]",
+            "[{identity='claim', fingerprint='hash'}, {identity='claim', fingerprint='other'}]",
+            "[1]",
+        ] {
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "[workspace]\nmembers=['foundation']\n\
+                     [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+                     [package.metadata.mizar.assumptions]\nallow={allow}\n\
+                     [dependencies]\nevo_foundation={{path='foundation'}}"
+                ),
+            );
+            f.lock();
+            assert!(f.read().is_err(), "malformed allowance accepted: {allow}");
+        }
+    }
+}

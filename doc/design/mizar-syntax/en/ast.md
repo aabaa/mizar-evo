@@ -65,13 +65,15 @@ green tree.
 `SurfaceAst::canonical_bytes() -> Option<Vec<u8>>` and
 `SurfaceAst::from_canonical_bytes(bytes: &[u8], source_id: SourceId) -> Option<Self>`
 provide compiler-internal versioned storage for real Frontend publication.
-The compact JSON array envelope starts with `mizar-syntax/surface-ast/v1` and
+The compact JSON array envelope starts with `mizar-syntax/surface-ast/v2` and
 contains nodes, root, expression root, and the four trivia tables. Each node
 stores its existing kind/payload, range offsets, child ordinals and recovered
 flag; token indices are derived from token nodes in arena order. All source ids
 are omitted and rebound to the caller's id. Green storage is rebuilt only after
 validation. Kind/payload serde support encodes existing source-free types;
 there is no second AST model. Format changes require a schema-version change.
+The historical `SnapshotStatement` and `ClaimBlockItem` semantic-fixture
+variants have no storage encoding or decoding representation.
 The envelope is `[schema,nodes,root,expression_root,comments,docs,skipped,space]`;
 roles/owners use `null` for absence, otherwise an ordinal/target. Nodes use
 `[kind,start,end,children,recovered]`, ranges `[start,end]`, comments/space
@@ -236,9 +238,7 @@ text, or parser-facing builder contracts.
 | variable binding node | `SyntaxKind::VariableBinding` |
 | assignment statement node | `SyntaxKind::AssignmentStatement` |
 | lvalue node | `SyntaxKind::Lvalue` |
-| snapshot statement node | `SyntaxKind::SnapshotStatement` |
 | return statement node | `SyntaxKind::ReturnStatement` |
-| claim block item node | `SyntaxKind::ClaimBlockItem` |
 | algorithm `if` statement node | `SyntaxKind::IfStatement` |
 | algorithm `while` statement node | `SyntaxKind::WhileStatement` |
 | algorithm range-loop statement node | `SyntaxKind::ForRangeStatement` |
@@ -346,12 +346,12 @@ The current raw discriminants are part of the rowan boundary for this phase:
 | 42 | `PrefixExpression` | task-12 prefix operator expression surface |
 | 43 | `PostfixExpression` | task-12 postfix operator expression surface |
 | 44 | `FormulaExpression` | task-13/14 single-operand formula wrapper, including contextual reference operands |
-| 45 | `BuiltinPredicateApplication` | task-13 `term_expression builtin_pred term_expression` atomic formula |
+| 45 | `BuiltinPredicateApplication` | compact standalone plain binary primitive atom |
 | 46 | `IsAssertion` | task-13 generic `term_expression "is" ...` assertion |
 | 47 | `AttributeTestChain` | task-13 attribute-only `is_assertion_body` chain |
-| 48 | `PredicateApplication` | task-13 syntax-only user predicate application or chain |
-| 49 | `PredicateSegment` | task-13 user predicate segment |
-| 50 | `PredicateHead` | task-13 predicate symbol wrapper |
+| 48 | `PredicateApplication` | task-13 ordered ordinary or mixed predicate chain |
+| 49 | `PredicateSegment` | task-13 chain segment with ordinary or fixed head |
+| 50 | `PredicateHead` | task-13 predicate symbol wrapper, including reserved `in` |
 | 51 | `InlinePredicateApplication` | task-13 inline predicate call shape |
 | 52 | `PrefixFormula` | task-14 fixed prefix formula shape |
 | 53 | `BinaryFormula` | task-14 fixed binary connective formula shape |
@@ -460,9 +460,7 @@ The current raw discriminants are part of the rowan boundary for this phase:
 | 156 | `VariableBinding` | task-32 single declaration binding |
 | 157 | `AssignmentStatement` | task-32 assignment or ghost assignment statement |
 | 158 | `Lvalue` | task-32 syntactic assignment target |
-| 159 | `SnapshotStatement` | task-32 `snapshot` statement |
 | 160 | `ReturnStatement` | task-32 `return` statement |
-| 161 | `ClaimBlockItem` | task-32 top-level `claim ... do ... end;` item |
 | 162 | `IfStatement` | task-33 algorithm `if ... do ... [else ...] end;` statement |
 | 163 | `WhileStatement` | task-33 algorithm `while ... do ... end;` statement |
 | 164 | `ForRangeStatement` | task-33 algorithm `for i = ... to|downto ... [step ...] do ... end;` statement |
@@ -494,6 +492,7 @@ The current raw discriminants are part of the rowan boundary for this phase:
 | 190 | `AnnotatedDefinitionContent` | task-35 annotation wrapper for definition content |
 | 191 | `AnnotatedRegistrationContent` | task-35 annotation wrapper for registration content |
 
+Raw values 159 and 161 remain `Unknown` and must never be reused.
 `SyntaxKind::from_raw` maps any unknown raw value to `Unknown`.
 `SyntaxKind::is_node_kind` is true for every structural node raw kind listed
 above, including `Root` through task-22 `ProofBlock`, task-23
@@ -505,7 +504,7 @@ rowan tests fail loudly when the raw vocabulary changes.
 
 ### Current Surface Vocabulary
 
-The current implemented surface node vocabulary is deliberately small:
+The table includes parser-produced nodes and historical semantic-test variants:
 
 | Public surface kind | Payload | Raw rowan node kind | Notes |
 |---|---|---|---|
@@ -620,9 +619,9 @@ The current implemented surface node vocabulary is deliberately small:
 | `SurfaceNodeKind::VariableBinding` | none | `SyntaxKind::VariableBinding` | parser task-32 declaration binding; owns a binding identifier plus optional `:=` with TermExpression or selected FormulaExpression initializer, or existing operand recovery |
 | `SurfaceNodeKind::AssignmentStatement` | none | `SyntaxKind::AssignmentStatement` | parser task-32 assignment statement, optionally prefixed by `ghost`; owns an `Lvalue`, `:=`, assigned TermExpression or selected FormulaExpression, or recovery, and the semicolon or recovery |
 | `SurfaceNodeKind::Lvalue` | none | `SyntaxKind::Lvalue` | parser task-32 syntactic assignment target; owns an identifier and optional dotted identifier segments without resolving selector versus namespace roles |
-| `SurfaceNodeKind::SnapshotStatement` | none | `SyntaxKind::SnapshotStatement` | parser task-32 `snapshot` statement; owns the snapshot identifier and semicolon or recovery |
+| `SurfaceNodeKind::SnapshotStatement` | none | `SyntaxKind::Unknown` | historical semantic-test construction only; no source production, raw kind, or storage encoding/decoding |
 | `SurfaceNodeKind::ReturnStatement` | none | `SyntaxKind::ReturnStatement` | parser task-32 `return` statement; owns optional returned TermExpression or selected FormulaExpression, optional syntax-level justification, and semicolon or recovery |
-| `SurfaceNodeKind::ClaimBlockItem` | none | `SyntaxKind::ClaimBlockItem` | parser task-32 top-level `claim algorithm_name do ... end;` item; owns optional leading `Annotation` nodes before `claim` and theorem/lemma children directly or through task-35 `Annotation` / `LibraryAnnotation` prefixes |
+| `SurfaceNodeKind::ClaimBlockItem` | none | `SyntaxKind::Unknown` | historical semantic-test construction only; no source production, raw kind, or storage encoding/decoding |
 | `SurfaceNodeKind::IfStatement` | none | `SyntaxKind::IfStatement` | parser task-33 algorithm conditional; owns `if`, a `FormulaExpression` or missing-formula recovery, `do`, the then `AlgorithmStatementList`, and either `end;`, `else` plus nested `IfStatement`, or `else` plus an else `AlgorithmStatementList` and `end;` |
 | `SurfaceNodeKind::WhileStatement` | none | `SyntaxKind::WhileStatement` | parser task-33 algorithm while loop, extended by task 34 to own leading `LoopInvariantClause` and `LoopDecreasingClause` children between `do` and the body list |
 | `SurfaceNodeKind::ForRangeStatement` | none | `SyntaxKind::ForRangeStatement` | parser task-33 algorithm range loop, extended by task 34 to own leading `LoopInvariantClause` children between `do` and the body list; `decreasing` is still rejected for `for` loops |
@@ -676,12 +675,12 @@ The current implemented surface node vocabulary is deliberately small:
 | `SurfaceNodeKind::PrefixExpression(SurfacePrefixOperator)` | spelling, precedence | `SyntaxKind::PrefixExpression` | task-12 prefix Pratt expression shape |
 | `SurfaceNodeKind::PostfixExpression(SurfacePostfixOperator)` | spelling, precedence | `SyntaxKind::PostfixExpression` | task-12 postfix Pratt expression shape |
 | `SurfaceNodeKind::FormulaExpression` | none | `SyntaxKind::FormulaExpression` | parser task-13/14 formula wrapper; owns exactly one formula or contextual reference operand, including atomic formulas, connectives, quantifiers, parenthesized formulas, and formula constants |
-| `SurfaceNodeKind::BuiltinPredicateApplication` | none | `SyntaxKind::BuiltinPredicateApplication` | parser task-13 built-in `in`, `=`, or `<>` predicate; owns left term, predicate token, and right term or missing-term recovery |
+| `SurfaceNodeKind::BuiltinPredicateApplication` | none | `SyntaxKind::BuiltinPredicateApplication` | compact unchained plain binary primitive atom; owns left term, primitive token, and right term or missing-term recovery without semantic selection |
 | `SurfaceNodeKind::IsAssertion` | none | `SyntaxKind::IsAssertion` | parser task-13 generic `is` assertion; owns subject term, `is`, optional `not`, and a type/body child without resolver classification |
 | `SurfaceNodeKind::AttributeTestChain` | none | `SyntaxKind::AttributeTestChain` | parser task-13 attribute-only assertion body; owns one or more task-8 `AttributeRef` children |
-| `SurfaceNodeKind::PredicateApplication` | none | `SyntaxKind::PredicateApplication` | parser task-13 syntax-only user predicate application; owns one or more predicate segments |
-| `SurfaceNodeKind::PredicateSegment` | none | `SyntaxKind::PredicateSegment` | parser task-13 user predicate segment; owns optional term-list children, optional negation tokens, one predicate head, and optional right term-list children |
-| `SurfaceNodeKind::PredicateHead` | none | `SyntaxKind::PredicateHead` | parser task-13 predicate symbol wrapper; owns an active `QualifiedSymbol` or template-local identifier plus optional task-31 `TemplateArguments` |
+| `SurfaceNodeKind::PredicateApplication` | none | `SyntaxKind::PredicateApplication` | parser task-13 ordinary or mixed predicate chain; owns ordered `PredicateSegment` children |
+| `SurfaceNodeKind::PredicateSegment` | none | `SyntaxKind::PredicateSegment` | owns left and right term-list children, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token. Chain segments contain no `BuiltinPredicateApplication` child |
+| `SurfaceNodeKind::PredicateHead` | none | `SyntaxKind::PredicateHead` | owns a predicate symbol or template-local identifier. Reserved `in` is a direct token child, with optional `NamespacePath` and dot for qualified `miz_core.in`. Complete local declarations and aliases determine template capability per spelling |
 | `SurfaceNodeKind::InlinePredicateApplication` | none | `SyntaxKind::InlinePredicateApplication` | parser task-13 inline predicate call shape with identifier head and parenthesized term arguments |
 | `SurfaceNodeKind::PrefixFormula(SurfaceFormulaPrefixOperator)` | operator | `SyntaxKind::PrefixFormula` | parser task-14 fixed formula prefix, currently `not` |
 | `SurfaceNodeKind::BinaryFormula(SurfaceFormulaBinaryOperator)` | `connective: SurfaceFormulaConnective`, `repeated: bool` | `SyntaxKind::BinaryFormula` | parser task-14 fixed binary connective formula for `&`, `or`, `implies`, `iff`, including token-preserving repetition forms |
@@ -912,9 +911,12 @@ template arguments.
 Match-pattern and selected algorithm-RHS `PrefixFormula` / `BinaryFormula` / grouped `FormulaExpression` operands may use existing
 `TermExpression(TermReference)` for bounded bare identifiers; no capture identity/type or quantified-subtree interpretation is added.
 
-`BuiltinPredicateApplication` owns a left `TermExpression`, the built-in
-predicate token (`in`, `=`, or `<>`), and a right `TermExpression` or
-`MissingTerm` recovery. `IsAssertion` owns a subject `TermExpression`, the `is`
+`BuiltinPredicateApplication` keeps the compact standalone shape for a plain
+binary primitive atom. It owns a left `TermExpression`, primitive token, and a
+right `TermExpression` or `MissingTerm` recovery without semantic selection.
+In a chain, each fixed `=` / `<>` token is a direct child of its
+`PredicateSegment`, never a `BuiltinPredicateApplication` child. `IsAssertion`
+owns a subject `TermExpression`, the `is`
 token, an optional formula-level `not` token, and either a `TypeExpression` or
 `AttributeTestChain` body. The node is deliberately generic: it does not decide
 whether the body is semantically a type assertion or an attribute assertion.
@@ -923,12 +925,17 @@ for attribute-only assertion bodies such as `non empty` that have no trailing
 type head.
 
 `PredicateApplication` owns source-ordered `PredicateSegment` children for
-syntax-only user predicate applications and chains. Each `PredicateSegment`
-may own left term operands, optional `does not` / `do not` negation tokens, one
-`PredicateHead`, and right term operands. `PredicateHead` wraps the predicate
-symbol token, qualified symbol, or template-local identifier, and may own
-optional task-31 `TemplateArguments`. Task 13 kept `BuiltinPredicateApplication` separate and rejected `a < b = c`. The revised chain retains both heads. `InlinePredicateApplication` owns an identifier head, parentheses,
-and source-ordered term arguments. These formula nodes preserve predicate
+ordinary and mixed predicate chains. Each segment may own left term operands,
+optional `does not` / `do not` negation tokens, either a `PredicateHead` or a
+direct fixed token, and right term operands. In a segment, reserved `in` is a
+direct token under `PredicateHead`. Qualified `miz_core.in` also owns a
+`NamespacePath` and dot. Other predicate heads wrap a symbol or template-local
+identifier. Complete local declarations and aliases determine template
+capability per spelling. Only a complete suffix for a template-capable spelling
+is owned as task-31 `TemplateArguments`. Task 13's separate
+binary node and rejection of mixed chains such as `a < b = c` are historical.
+The parser now retains each written segment in order. `InlinePredicateApplication`
+owns an identifier head, parentheses, and source-ordered term arguments. These formula nodes preserve predicate
 spelling and argument shape only; predicate overload resolution, chain
 adjacency validity, theorem validity, proof facts, and truth evaluation remain
 outside `mizar-syntax`.
@@ -1581,9 +1588,7 @@ VariableDeclaration range=<start>..<end> recovered=<bool>
 VariableBinding range=<start>..<end> recovered=<bool>
 AssignmentStatement range=<start>..<end> recovered=<bool>
 Lvalue range=<start>..<end> recovered=<bool>
-SnapshotStatement range=<start>..<end> recovered=<bool>
 ReturnStatement range=<start>..<end> recovered=<bool>
-ClaimBlockItem range=<start>..<end> recovered=<bool>
 IfStatement range=<start>..<end> recovered=<bool>
 WhileStatement range=<start>..<end> recovered=<bool>
 ForRangeStatement range=<start>..<end> recovered=<bool>

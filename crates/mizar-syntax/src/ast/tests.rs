@@ -1303,9 +1303,7 @@ fn surface_node_raw_kinds_round_trip_through_rowan_boundary() {
         SyntaxKind::VariableBinding,
         SyntaxKind::AssignmentStatement,
         SyntaxKind::Lvalue,
-        SyntaxKind::SnapshotStatement,
         SyntaxKind::ReturnStatement,
-        SyntaxKind::ClaimBlockItem,
         SyntaxKind::IfStatement,
         SyntaxKind::WhileStatement,
         SyntaxKind::ForRangeStatement,
@@ -3553,19 +3551,9 @@ fn task32_typed_accessors_cover_algorithm_nodes() {
     );
     assert_task32_view!(SurfaceNodeKind::Lvalue, SyntaxKind::Lvalue, as_lvalue);
     assert_task32_view!(
-        SurfaceNodeKind::SnapshotStatement,
-        SyntaxKind::SnapshotStatement,
-        as_snapshot_statement
-    );
-    assert_task32_view!(
         SurfaceNodeKind::ReturnStatement,
         SyntaxKind::ReturnStatement,
         as_return_statement
-    );
-    assert_task32_view!(
-        SurfaceNodeKind::ClaimBlockItem,
-        SyntaxKind::ClaimBlockItem,
-        as_claim_block_item
     );
 
     let snapshot = ast.snapshot_text();
@@ -3578,9 +3566,7 @@ fn task32_typed_accessors_cover_algorithm_nodes() {
         "VariableBinding",
         "AssignmentStatement",
         "Lvalue",
-        "SnapshotStatement",
         "ReturnStatement",
-        "ClaimBlockItem",
     ] {
         assert!(
             snapshot.contains(expected),
@@ -9313,18 +9299,6 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
         ";",
         range(source_id, 39, 40),
     );
-    let snapshot_kw = builder.add_token(
-        SurfaceTokenKind::ReservedWord,
-        "snapshot",
-        range(source_id, 41, 49),
-    );
-    let snapshot_name =
-        builder.add_token(SurfaceTokenKind::Identifier, "S", range(source_id, 50, 51));
-    let snapshot_semicolon = builder.add_token(
-        SurfaceTokenKind::ReservedSymbol,
-        ";",
-        range(source_id, 51, 52),
-    );
     let return_kw = builder.add_token(
         SurfaceTokenKind::ReservedWord,
         "return",
@@ -9354,17 +9328,6 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
         ";",
         range(source_id, 71, 72),
     );
-    let claim_kw = builder.add_token(
-        SurfaceTokenKind::ReservedWord,
-        "claim",
-        range(source_id, 73, 78),
-    );
-    let claim_name = builder.add_token(SurfaceTokenKind::Identifier, "f", range(source_id, 79, 80));
-    let claim_do = builder.add_token(
-        SurfaceTokenKind::ReservedWord,
-        "do",
-        range(source_id, 81, 83),
-    );
     let theorem_kw = builder.add_token(
         SurfaceTokenKind::ReservedWord,
         "theorem",
@@ -9387,17 +9350,6 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
         ";",
         range(source_id, 101, 102),
     );
-    let claim_end = builder.add_token(
-        SurfaceTokenKind::ReservedWord,
-        "end",
-        range(source_id, 103, 106),
-    );
-    let claim_semicolon = builder.add_token(
-        SurfaceTokenKind::ReservedSymbol,
-        ";",
-        range(source_id, 106, 107),
-    );
-
     let template_locus = builder.add_node(
         SurfaceNodeKind::TemplateLocus,
         range(source_id, 12, 13),
@@ -9435,11 +9387,6 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
         range(source_id, 33, 40),
         vec![lvalue, assign_colon, assign_term, assign_semicolon],
     );
-    let snapshot = builder.add_node(
-        SurfaceNodeKind::SnapshotStatement,
-        range(source_id, 41, 52),
-        vec![snapshot_kw, snapshot_name, snapshot_semicolon],
-    );
     let return_term = term_expression_node(&mut builder, source_id, return_term_token, 60, 61);
     let return_reference = builder.add_node(
         SurfaceNodeKind::Reference,
@@ -9469,7 +9416,7 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
     let statement_list = builder.add_node(
         SurfaceNodeKind::AlgorithmStatementList,
         range(source_id, 21, 67),
-        vec![declaration, assignment, snapshot, return_statement],
+        vec![declaration, assignment, return_statement],
     );
     let body = builder.add_node(
         SurfaceNodeKind::AlgorithmBody,
@@ -9500,22 +9447,10 @@ fn task32_algorithm_nodes_ast(source_id: SourceId) -> crate::SurfaceAst {
             theorem_semicolon,
         ],
     );
-    let claim = builder.add_node(
-        SurfaceNodeKind::ClaimBlockItem,
-        range(source_id, 73, 107),
-        vec![
-            claim_kw,
-            claim_name,
-            claim_do,
-            theorem,
-            claim_end,
-            claim_semicolon,
-        ],
-    );
     let root = builder.add_node(
         SurfaceNodeKind::Root,
-        range(source_id, 0, 107),
-        vec![algorithm, claim],
+        range(source_id, 0, 102),
+        vec![algorithm, theorem],
     );
     builder.finish(Some(root), None)
 }
@@ -11700,6 +11635,39 @@ fn assert_surface_codec_roundtrip(ast: &SurfaceAst) {
 }
 
 #[test]
+fn retired_algorithm_forms_have_no_raw_or_storage_tags() {
+    let source = source_id(201);
+    for (raw, kind) in [
+        (159, SurfaceNodeKind::SnapshotStatement),
+        (161, SurfaceNodeKind::ClaimBlockItem),
+    ] {
+        assert_eq!(SyntaxKind::from_raw(raw), SyntaxKind::Unknown);
+        assert_eq!(kind.syntax_kind(), SyntaxKind::Unknown);
+        assert!(serde_json::to_value(&kind).is_err());
+        let mut builder = SurfaceAstBuilder::new(source);
+        builder.add_node(kind.clone(), range(source, 0, 1), vec![]);
+        let ast = builder.finish(None, None);
+        assert!(ast.canonical_bytes().is_none());
+        let mut current = SurfaceAstBuilder::new(source);
+        current.add_node(
+            SurfaceNodeKind::ReturnStatement,
+            range(source, 0, 1),
+            vec![],
+        );
+        let bytes = current.finish(None, None).canonical_bytes().unwrap();
+        let wire = String::from_utf8(bytes).unwrap();
+        for invalid in [
+            wire.replace("surface-ast/v2", "surface-ast/v1"),
+            wire.replace("ReturnStatement", &format!("{kind:?}")),
+            wire.replace("ReturnStatement", "UnknownStatement"),
+        ] {
+            assert_ne!(wire, invalid);
+            assert!(SurfaceAst::from_canonical_bytes(invalid.as_bytes(), source).is_none());
+        }
+    }
+}
+
+#[test]
 fn canonical_codec_round_trips_all_payloads_and_trivia() {
     let ids = InMemorySessionIdAllocator::new();
     ids.next_source_id(snapshot_id(251)).unwrap();
@@ -11921,7 +11889,7 @@ fn canonical_codec_rejects_malformed_envelopes_and_references() {
         serde_json::to_vec(&invalid_child).unwrap(),
     ));
     let mut unknown_schema = value.clone();
-    unknown_schema[0] = serde_json::json!("mizar-syntax/surface-ast/v2");
+    unknown_schema[0] = serde_json::json!("mizar-syntax/surface-ast/v3");
     malformed.push((
         "unsupported schema",
         serde_json::to_vec(&unknown_schema).unwrap(),
@@ -12200,7 +12168,7 @@ fn canonical_codec_rejects_storage_resource_limits() {
     // A rootless token has no projected green work/text: only bytes exceed the limit.
     let text = "x".repeat(16 * 1024 * 1024 + 1);
     let oversized = serde_json::to_vec(&serde_json::json!([
-        "mizar-syntax/surface-ast/v1",
+        "mizar-syntax/surface-ast/v2",
         [[{"Token": {"kind": "Identifier", "text": text}}, 0, text.len(), [], false]],
         null, null, [], [], [], []
     ]))

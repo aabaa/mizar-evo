@@ -262,6 +262,18 @@ publisher owner が実 snapshot/work unit を承認してから[準備済み sub
 
 元 tuple の借用自体は live session/editor/publication 権限を持たず、外部 consumer が Driver 保存 session、live guard と現文書検査を使う。可変 access、新 ID、再読込、retain 操作は導入しない。
 
+## Current effective theorem policy
+
+Cargo policy は protected native capture と再検査した公開/export 対象の
+owner identity から解決する。明示対象が空なら現在の module の export に展開し、
+package の不完全な展開は拒否する。未対応 software target と正規 producer のない
+空でない仮定許可も拒否する。解決・証明検査・再利用の前後で Cargo 設定/member を
+active configuration と再照合する。各処理では開始時の型付き読取を共有し、下位段階で
+拒否された場合も終了時には再読取する。呼出し側 policy で適用最低条件を置換しない。
+source/session の currentness も独立に必要である。結果の Proof policy は対象と設定を
+結び付けるが、claim 閉包や公開の authority は与えない。
+Build の[有効設定](../../mizar-build/ja/planner.md#effective-verification-settings)を参照する。
+
 ## Current captured caller ensures check
 
 `BuildSession::check_current_source_unary_caller_ensures(snapshots, source, policy)` は保護された一意の native source を選び、登録済み/保持 snapshot 全体、request input、選択 SourceVersion の関連と registry request currentness を要求する。Cancelled/superseded session は拒否する。保持 byte を再読込せず imports-free local lexical profile で解析し、元の resolved/typed unary pair を認証して Core に lower し、同一呼出しの生成物と指定 policy で変更のない [Proof conjunction](../../mizar-proof/en/status.md#bounded-caller-ensures-conjunction) を呼ぶ。

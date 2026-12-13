@@ -278,6 +278,12 @@ evidence.
 
 ## Policy Fingerprint
 
+Scoped effective context and the independent optional_checks override enter
+policy identity when configured. Driver authenticates current targets and
+settings; an arbitrary context hash does not authorize acceptance or reuse.
+
+
+
 `PolicyFingerprint` is a canonical hash over only policy-relevant settings:
 
 - policy schema version;
@@ -428,8 +434,9 @@ distinguishable.
 Consume real MVM/artifact/contract/proof records; term/truth, UID substitution, guards and Binder construction precede complete residual rejection.
 Import failure preserves internal return, never publishes an ensures fragment; missing producers or incomplete stages produce no unchecked facts.
 Tests cover term/truth/update/opaque conversion and terminal UID substitution; reject residual whole ensures/equalities, quantified types, annotations and containers, circular requires and pre-update mistakes, while distinguishing each actual incomplete stage.
-Explicit reference replay overrides default-false manifest computation_replay for all its calls. Default computed, all-call equation/SAT replay, exact cache-mode identity and strict transitive computed dependencies remain distinct.
-Tests exercise explicit replay true/false over opposite manifest defaults through direct/transitive calls, plus all-call replay rejection, strict computed taint and weaker-mode cache corruption.
+Historical replay-mode tests do not define current public computation policy.
+Current independent-evidence minima and optional checks follow the
+[effective settings](../../mizar-build/en/planner.md#effective-verification-settings).
 
 Boolean conversion tests cover B=true/B≠false, B=false/B≠true and B=C/B≠C polarities with certified two-valuedness, guarded val_at and terminal ordinary b=true without repeated normalization. Truth equivalences cannot fill boolean term-argument or Binder-body slots; uncertified terms stay rejected.
 

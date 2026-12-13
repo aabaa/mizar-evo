@@ -1,5 +1,248 @@
 use super::*;
 
+// CaDiCaL 3.0.0, text LRAT with factoring disabled, saved by SAT-EVAL.
+const SAVED_REGISTRATION_LRAT: &[u8] =
+    b"29 d 15 0\n30 -11 12 0 1 26 0\n30 d 26 0\n31 12 0 27 30 0\n\
+                  32 13 0 31 19 0\n33 14 0 31 23 0\n34 -4 0 28 33 22 0\n35 0 34 29 0\n";
+
+#[test]
+fn registration_lrat_replays_the_current_source_without_search() {
+    use mizar_atp::backend::BackendCancellationToken;
+    use mizar_driver::driver::prove_registration_sat;
+    use mizar_proof::{policy::VerifierPolicy, status::RegistrationSatProblem};
+    use mizar_vc::{kernel_evidence_handoff::build_source_existential_kernel_handoff, vc_ir::VcId};
+
+    let proof = SAVED_REGISTRATION_LRAT;
+    let text = std::fs::read_to_string(step5c3_registration_case().source_path).unwrap();
+    let (source, nodes, symbols) = step5c3_registration_inputs(&text).unwrap();
+    let (core, _, vcs) = source_candidate_core_and_vcs(false, &text);
+    let id = VcId::new(1);
+    let handoff = build_source_existential_kernel_handoff(&core, &vcs, id).unwrap();
+    let wire = source_candidate_wire(&handoff);
+    let policy = VerifierPolicy::release();
+    let prepare = |candidate: &[u8], id, policy: &VerifierPolicy| {
+        RegistrationSatProblem::reconstruct(
+            &source,
+            &nodes,
+            &symbols,
+            vcs.snapshot(),
+            id,
+            candidate,
+            policy,
+        )
+    };
+    let current = || prepare(&wire, id, &policy).unwrap();
+    let saved = current().check(proof).unwrap();
+    assert_eq!(saved.proof(), proof);
+    saved.replay(&current()).unwrap();
+    assert!(current().check(&proof[..proof.len() - 3]).is_err());
+    assert!(prepare(&wire, VcId::new(0), &policy).is_err());
+    assert!(prepare(&wire, id, &policy.clone().with_kernel_evidence_formats([])).is_err());
+    assert!(prepare(&wire, id, &policy.clone().with_checker_schema_version(2)).is_err());
+    assert!(prepare(&handoff.encode_local_evidence(None).unwrap(), id, &policy).is_err());
+
+    let negative = text.replacen("means X = X", "means not X = X", 1);
+    let (changed, typed, env) = step5c3_registration_inputs(&negative).unwrap();
+    let (core, _, changed_vcs) = source_candidate_core_and_vcs(false, &negative);
+    let original = build_source_existential_kernel_handoff(&core, &changed_vcs, id).unwrap();
+    let changed_wire = source_candidate_wire(&original);
+    let changed_input = RegistrationSatProblem::reconstruct(
+        &changed,
+        &typed,
+        &env,
+        changed_vcs.snapshot(),
+        id,
+        &changed_wire,
+        &policy,
+    )
+    .unwrap();
+    assert!(saved.replay(&changed_input).is_err());
+    assert!(changed_input.check(proof).is_err());
+    assert!(prepare(&changed_wire, id, &policy).is_err());
+
+    let cancel = BackendCancellationToken::default();
+    assert!(prove_registration_sat(current(), &std::env::current_exe().unwrap(), &cancel).is_err());
+    if let Some(path) = std::env::var_os("MIZAR_SAT_CHECK_CADICAL") {
+        let live = prove_registration_sat(current(), path.as_ref(), &cancel).unwrap();
+        assert_eq!(live.proof(), proof);
+        live.replay(&current()).unwrap();
+    }
+}
+
+#[test]
+fn registration_lrat_binds_generated_context_polarity_and_substitution() {
+    use mizar_proof::{policy::VerifierPolicy, status::RegistrationSatProblem};
+    use mizar_vc::{
+        kernel_evidence_handoff::{
+            KernelFormulaSource, KernelGoalPolarity, build_source_existential_kernel_handoff,
+        },
+        vc_ir::VcId,
+    };
+
+    let text = std::fs::read_to_string(step5c3_registration_case().source_path).unwrap();
+    let (source, nodes, symbols) = step5c3_registration_inputs(&text).unwrap();
+    let (core, _, vcs) = source_candidate_core_and_vcs(false, &text);
+    let id = VcId::new(1);
+    let handoff = build_source_existential_kernel_handoff(&core, &vcs, id).unwrap();
+    let envelope = handoff.canonical_evidence();
+    let mut sources: Vec<_> = envelope
+        .formula_evidence()
+        .iter()
+        .map(|row| (row.formula_id(), row.source().clone()))
+        .collect();
+    let wire = source_candidate_wire(&handoff);
+    // One reflexivity name, framed after the last (goal) section.
+    let name = wire[wire.len() - 19..].to_vec();
+    let encode = |polarity, rows: &[_], name| {
+        handoff
+            .encode_local_candidate_evidence(polarity, rows, Some(&[name]))
+            .unwrap()
+    };
+    let polarity = KernelGoalPolarity::AssertFalseForRefutation;
+    assert_eq!(encode(polarity, &sources, name.clone()), wire);
+    let prepare = |candidate: &[u8]| {
+        RegistrationSatProblem::reconstruct(
+            &source,
+            &nodes,
+            &symbols,
+            vcs.snapshot(),
+            id,
+            candidate,
+            &VerifierPolicy::release(),
+        )
+    };
+    assert!(prepare(&wire).is_ok());
+    let rejected = |candidate: &[u8]| {
+        assert!(
+            matches!(prepare(candidate), Err(reason) if reason == "registration.sat.invalid_candidate")
+        );
+    };
+    rejected(&encode(
+        KernelGoalPolarity::AssertTrueForConsistency,
+        &sources,
+        name.clone(),
+    ));
+    for field in [
+        &envelope.substitutions()[0].binder_context_encoding,
+        &envelope.provenance()[0].payload,
+    ] {
+        let mut changed = wire.clone();
+        let offset = changed
+            .windows(field.len())
+            .position(|part| part == field)
+            .unwrap();
+        changed[offset + field.len() - 1] ^= 1;
+        rejected(&changed);
+    }
+    // A different, well-formed reflexivity instance over the declared formal.
+    let mut variable = name[..9].to_vec();
+    variable.push(1);
+    variable.extend(&envelope.variable_manifest()[0].payload);
+    rejected(&encode(polarity, &sources, variable));
+    let mut wrong = name.clone();
+    wrong[..4].copy_from_slice(&2u32.to_be_bytes());
+    rejected(&encode(polarity, &sources, wrong));
+    sources[0].1 = KernelFormulaSource::LocalHypothesis {
+        local_context_id: 1,
+    };
+    rejected(&encode(polarity, &sources, name));
+}
+
+#[test]
+fn registration_lrat_keeps_shared_contradictions_separate() {
+    use mizar_atp::{
+        backend::{
+            BackendCancellationToken, BackendCandidatePayload,
+            build_source_registration_candidate_inputs,
+        },
+        problem::ConcreteFormat,
+    };
+    use mizar_proof::{
+        policy::VerifierPolicy,
+        status::{RegistrationRefutation, RegistrationSatProblem},
+    };
+    use mizar_vc::{
+        kernel_evidence_handoff::build_source_existential_kernel_handoff, vc_ir::VcStatus,
+    };
+    let joint = b"58 d 28 0\n59 -17 18 0 1 39 0\n59 d 39 0\n60 18 0 40 59 0\n61 19 0 60 32 0\n\
+                  62 20 0 60 36 0\n62 d 41 0\n63 -21 22 0 1 52 0\n63 d 52 0\n64 22 0 53 63 0\n\
+                  65 23 0 64 45 0\n66 24 0 64 49 0\n67 3 0 58 62 35 0\n68 4 0 58 66 48 0\n69 0 67 68 57 56 0\n";
+    let base = std::fs::read_to_string(step5c13_registration_case().source_path).unwrap();
+    let edited = base.replacen("means X = X", "means not X = X", 1);
+    assert_ne!(base, edited);
+    let mut first: Option<RegistrationRefutation> = None;
+    let mut seen = Vec::new();
+    for text in [&base, &edited] {
+        let (source, nodes, symbols) = step5c13_registration_inputs(text).unwrap();
+        let (core, _, vcs) = source_candidate_core_and_vcs(true, text);
+        for vc in vcs
+            .vcs()
+            .iter()
+            .filter(|vc| vc.status == VcStatus::NeedsAtp)
+        {
+            let handoff = build_source_existential_kernel_handoff(&core, &vcs, vc.id).unwrap();
+            let format = ConcreteFormat::Tptp;
+            let (_, candidate) = build_source_registration_candidate_inputs(
+                &core,
+                &vcs,
+                vc.id,
+                source_candidate_profile("sat-check", format),
+                format,
+            )
+            .unwrap();
+            let BackendCandidatePayload::FormulaSubstitutionBytes(bytes) = candidate.payload()
+            else {
+                unreachable!()
+            };
+            assert_eq!(*bytes, source_candidate_wire(&handoff));
+            let prepare = || {
+                RegistrationSatProblem::reconstruct(
+                    &source,
+                    &nodes,
+                    &symbols,
+                    vcs.snapshot(),
+                    vc.id,
+                    bytes,
+                    &VerifierPolicy::release(),
+                )
+                .unwrap()
+            };
+            let input = prepare();
+            let proof: &[u8] = if vc.id.index() == 5 {
+                joint
+            } else {
+                SAVED_REGISTRATION_LRAT
+            };
+            let expected = text == &base || vc.id.index() == 3;
+            if let Some(saved) = &first {
+                assert_eq!(
+                    saved.replay(&input).unwrap_err(),
+                    "registration.sat.foreign_refutation"
+                );
+            }
+            if let Some(path) = std::env::var_os("MIZAR_SAT_CHECK_CADICAL") {
+                let result = mizar_driver::driver::prove_registration_sat(
+                    prepare(),
+                    path.as_ref(),
+                    &BackendCancellationToken::default(),
+                );
+                if expected {
+                    result.unwrap().replay(&input).unwrap();
+                } else {
+                    assert!(matches!(result, Err(error) if error.contains("did not finish UNSAT")));
+                }
+            }
+            let result = input.check(proof);
+            assert_eq!(result.is_ok(), expected);
+            if first.is_none() {
+                first = Some(result.unwrap());
+            }
+            seen.push(vc.id.index());
+        }
+    }
+    assert_eq!(seen, [1, 3, 5, 1, 3, 5]);
+}
+
 #[test]
 fn source_candidate_sat_screen_preserves_original_pair_and_fresh_kernel_oracle() {
     use mizar_atp::{
@@ -648,6 +891,16 @@ mod certificate_evaluation {
         }
 
         #[test]
+        fn early_conflict_still_reserves_every_original_id() {
+            let original = vec![vec![1], vec![-1], vec![2]];
+            assert_eq!(replay(&original, 2, b"4 0 1 2 0\n", LIMITS), Ok(()));
+            assert_eq!(
+                replay(&original, 2, b"3 0 1 2 0\n", LIMITS),
+                Err("nonincreasing addition ID")
+            );
+        }
+
+        #[test]
         fn ordered_rup_rejects_invalid_records_references_and_propagation() {
             let original = vec![vec![1], vec![-1]];
             for (name, proof) in [
@@ -752,6 +1005,63 @@ mod certificate_evaluation {
         use mizar_vc::{
             kernel_evidence_handoff::build_source_existential_kernel_handoff, vc_ir::VcStatus,
         };
+
+        #[test]
+        fn replay_registration_witnesses_without_sat_screen_or_admission() {
+            use mizar_kernel::{
+                certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+                formula_evidence::{FormulaEvidenceParseContext, parse_formula_evidence},
+                sat_encoding::{SatEncodingContext, encode_formula_evidence},
+            };
+            // SAT-EVAL, WMarkedExists. Unmodified text LRAT from CaDiCaL 3.0.0
+            // (--no-factor) and Varisat 0.2.2. Neither result authorizes a claim.
+            let cadical = b"29 d 15 0\n30 -11 12 0 1 26 0\n30 d 26 0\n31 12 0 27 30 0\n\
+                            32 13 0 31 19 0\n33 14 0 31 23 0\n34 -4 0 28 33 22 0\n35 0 34 29 0\n";
+            let varisat = b"15 d 15 0\n30 12 0 1 27 26 0\n31 13 0 28 16 0\n\
+                            32 -14 0 28 29 22 0\n33 0 30 32 23 0\n";
+            let source = std::fs::read_to_string(step5c3_registration_case().source_path).unwrap();
+            let negative = source.replacen("means X = X", "means not X = X", 1);
+            for (text, expected) in [(&source, Ok(())), (&negative, Err("satisfied hint"))] {
+                let (core, _, vcs) = source_candidate_core_and_vcs(false, text);
+                let mut open = vcs.vcs().iter().filter(|vc| vc.status == VcStatus::NeedsAtp);
+                let id = open.next().unwrap().id;
+                assert!(open.next().is_none());
+                let handoff = build_source_existential_kernel_handoff(&core, &vcs, id).unwrap();
+                let format = ConcreteFormat::Tptp;
+                let (input, candidate) = build(
+                    &core,
+                    &vcs,
+                    id,
+                    source_candidate_profile("sat-eval", format),
+                    format,
+                )
+                .unwrap();
+                assert_eq!(candidate.target_binding(), input.target_binding());
+                let BackendCandidatePayload::FormulaSubstitutionBytes(bytes) = candidate.payload()
+                else {
+                    panic!("expected registration evidence")
+                };
+                assert_eq!(bytes, &source_candidate_wire(&handoff));
+                let envelope = handoff.canonical_evidence();
+                let target = envelope.target_vc();
+                let mut context = FormulaEvidenceParseContext::v1(
+                    Fingerprint::new(target.algorithm_id, target.digest.clone()),
+                    KernelProfileRecord::v1(
+                        envelope.kernel_profile().profile_id,
+                        ClauseTautologyPolicy::Reject,
+                    ),
+                );
+                context.accepted_schema_versions.insert(2);
+                let parsed = parse_formula_evidence(bytes, &context).unwrap();
+                let problem = encode_formula_evidence(&parsed, &SatEncodingContext::v1()).unwrap();
+                let (_, clauses, variables) = dimacs(&problem);
+                assert_eq!(replay(&clauses, variables, cadical, LIMITS), expected);
+                assert_eq!(
+                    replay(&clauses, variables, varisat, LIMITS),
+                    Err("deletion anchor")
+                );
+            }
+        }
 
         #[test]
         fn source_candidate_rup_measurements() {

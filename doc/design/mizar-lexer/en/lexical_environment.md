@@ -230,6 +230,9 @@ Current implementation notes:
   circumfix notation pattern. Contiguous hyphenated predicate/functor notation
   such as `foo-bar` is recorded as one user-symbol spelling when the adjacent
   pieces are not the simple single-locus `x-y` operator shape.
+  A contiguous mixed predicate head such as `c=` is recorded as one spelling
+  only with valid surrounding loci; malformed or ambiguous mixed heads are
+  refused. Its uses become active only after the declaration completes.
 - Step 5A.2 selects loci from preceding definition `let` bindings before its
   conservative spelling fallback. Local prefix, postfix, and infix functor
   patterns publish their source-position-sensitive default parser metadata
@@ -373,6 +376,8 @@ Tests should cover:
   `for`, not from the original pattern after `for`.
 
 ## Step 5A.5 Local Notation Alias Collection
+
+Reserved `in` stays a keyword. A declaration or alternative headed by it registers neither the head nor its loci. An original headed by `in`, including `miz_core.in`, identifies a predicate alias. Exclude the original loci when selecting its alternative spelling.
 
 For a current-module `synonym` or `antonym`, the collector excludes enclosing
 definition parameters from both pattern spelling selections. It matches the

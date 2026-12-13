@@ -1250,7 +1250,7 @@ fn parser_recovers_task24_predicate_definition_gaps() {
         count_nodes(&ast, |kind| matches!(
             kind,
             SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTerm)
-        )) >= 5,
+        )) >= 4,
         "label and malformed predicate patterns should insert missing-term recovery"
     );
     assert!(
@@ -3321,6 +3321,40 @@ fn parser_recovers_task31_malformed_template_arguments() {
 }
 
 #[test]
+fn retired_forms_are_rejected_even_with_obsolete_reserved_tokens() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+    for source in [
+        "claim C do end ;",
+        "definition algorithm F ( ) do snapshot Init ; return ; end ; end ;",
+    ] {
+        let id = source_id(186);
+        let tokens = source
+            .split_whitespace()
+            .map(|word| {
+                let kind = match word {
+                    "C" | "F" | "Init" => Identifier,
+                    "(" | ")" | ";" => ReservedSymbol,
+                    _ => ReservedWord,
+                };
+                (word, kind)
+            })
+            .collect::<Vec<_>>();
+        let output = parse(ParseRequest::new(
+            id,
+            Edition::new("2026"),
+            token_sequence(id, &tokens),
+            Vec::new(),
+        ));
+        assert!(!output.diagnostics.is_empty(), "{source}");
+        let ast = output.ast.unwrap();
+        assert!(!ast.nodes().iter().any(|node| matches!(
+            node.kind,
+            SurfaceNodeKind::ClaimBlockItem | SurfaceNodeKind::SnapshotStatement
+        )));
+    }
+}
+
+#[test]
 fn parser_recovers_task32_algorithm_gaps() {
     let source_id = source_id(186);
     let output = parse(ParseRequest::new(
@@ -3438,7 +3472,7 @@ fn parser_recovers_task32_algorithm_gaps() {
             kind,
             SurfaceNodeKind::SnapshotStatement
         )),
-        1
+        0
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
@@ -3449,12 +3483,12 @@ fn parser_recovers_task32_algorithm_gaps() {
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::ClaimBlockItem)),
-        1
+        0
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::TheoremItem)),
         1,
-        "task-35 claim-local theorem annotations should preserve theorem nodes"
+        "recover the annotated theorem following the retired claim prefix"
     );
     assert!(
         count_nodes(&ast, |kind| matches!(

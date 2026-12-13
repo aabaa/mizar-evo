@@ -619,7 +619,7 @@ coverage traced to Chapter 13 and Appendix B by
 
 [Target under #32](../../../spec/en/14.formulas.md#1421-predicate-applications). Parse an ordinary or fixed first segment and then consume continuations, retaining the written boundary once. Keep fixed heads binary. An ordinary continuation must have a right list. Stop at the surrounding comma, connective, terminator or control delimiter where its grammar requires it. A bare `do` closes the condition or pattern. Only `do not` or `does not` can mark a negated segment. In `for x in S do` the loop consumes the delimiter before parsing S.
 
-Use active tokens and complete enclosing interpretations. Preserve a functor term in `P(x) = y`, a term in primitive-only `x in [a,b]`, an active Template suffix in `x matches[T]` or `x M.in[T] y` and a grouped bracket term in `x M.in ([a,b])`. Retain dotted paths separately from selectors. No selection by arity, types, or proof. Apply the same boundary inside contextual formulas and Reflection. The node and test descriptions below record Task 13 only.
+Use active tokens and complete enclosing interpretations. Preserve a functor term in `P(x) = y` and a term in primitive-only `x in [a,b]`. Completed local predicate declarations and aliases determine template capability per spelling: a non-template alias such as `contains` keeps `[a,b]` as a term, while a template-capable spelling takes a complete Template suffix and leaves an incomplete suffix unconsumed. Grouping forces a bracket term, as in `x miz_core.in ([a,b])`; qualified `miz_core.in` remains primitive. Retain dotted paths separately from selectors. No selection by arity, types, or proof. Apply the same boundary inside contextual formulas and Reflection. The node and test descriptions below record Task 13 only.
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -629,11 +629,14 @@ atomic_formula       ::= predicate_application
 
 predicate_application   ::= predicate_segment { predicate_chain_segment } ;
 predicate_segment       ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ]
-                          | term_expression builtin_pred term_expression ;
+                          | term_expression primitive_predicate term_expression ;
 predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments
-                          | builtin_pred term_expression ;
+                          | fixed_predicate term_expression ;
 predicate_head          ::= { namespace_segment "." } predicate_symbol [ template_args ] ;
+predicate_symbol        ::= user_predicate_symbol | "in" ;
 predicate_arguments     ::= term_list | "(" term_list ")" ;
+primitive_predicate     ::= "in" | fixed_predicate ;
+fixed_predicate         ::= "=" | "<>" ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion                 ::= term_expression "is" [ "not" ]
                                   is_assertion_body ;
@@ -641,7 +644,6 @@ is_assertion_body            ::= type_expression | attribute_test_chain ;
 attribute_test_chain         ::= [ "non" ] attribute_ref
                                   { [ "non" ] attribute_ref } ;
 negation                     ::= "does" "not" | "do" "not" ;
-builtin_pred                 ::= "=" | "<>" ;
 ```
 
 Task 13 implements the atomic-formula boundary only. Formula connectives,
@@ -668,14 +670,7 @@ when no trailing type head can form a `TypeExpression`; uppercase or
 type-argument-bearing bodies such as `T` remain `TypeExpression` surfaces.
 This is a syntactic preservation rule, not resolver classification.
 
-User predicate applications are syntax-only. `PredicateApplication` owns one
-or more `PredicateSegment` children. A segment preserves optional left
-`TermExpression` list children, optional `does not` / `do not` negation tokens,
-one `PredicateHead`, and optional right term-list children. Predicate-chain
-adjacency and overload validity are resolver-owned; the parser preserves the
-written segments without proving that a chain such as `a < b < c` can resolve.
-Task 13 rejected mixed chains such as `a < b = c`. The revised target accepts them. Template predicate arguments were deferred to task 31 /
-S-016 in this increment; task 31 now represents `template_args`.
+`PredicateApplication` preserves ordinary and mixed chains as source-ordered `PredicateSegment` children. A segment holds left/right term lists, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token, never a `BuiltinPredicateApplication` child. Reserved `in` is a direct `PredicateHead` token, with optional `NamespacePath` and dot for `miz_core.in`. An unchained plain binary primitive keeps the compact historical `BuiltinPredicateApplication` shape without semantic selection. Task 13's rejection of mixed chains such as `a < b = c` is historical. Adjacency and overload validity remain resolver-owned, and task 31 now represents `template_args`.
 
 The theorem/lemma formula host is exact for task-13 shapes: represented
 `label: formula;` payloads emit `FormulaExpression` under the later concrete
@@ -1475,7 +1470,7 @@ Chapter 20 §20.9.2.
 
 ### Task 24: Predicate Definitions
 
-[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). New predicate and alternative notation heads use `pred_pattern`. Redefinitions and original predicate patterns use `pred_reference_pattern`. Accept reserved `in` through the predicate role alone, including `predicate_head` as an explicit logical actual (§16). Keep Template loci distinct from actuals, and preserve correctness/property suffixes under §§9, 12. Never widen the functor matcher. The earlier recovery and fixture results are historical.
+[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). New predicate and alternative notation heads use `pred_pattern`. Redefinitions and original predicate patterns use `pred_reference_pattern`. Accept reserved `in` only in a complete predicate role, including as an explicit logical actual (§16), an alias, or a qualified original/redefinition such as `miz_core.in`. Activate an alias only after its definition is complete. This syntax does not register reserved `in` or its loci. Keep Template loci distinct from actuals, and preserve correctness/property suffixes under §§9, 12. Reject fixed predicate declarations, qualified new names, and `func in`. Never widen the functor matcher. The earlier recovery and fixture results are historical.
 
 Task 24 adds the `pred ... means ...;` definition form inside the task-23
 `DefinitionBlockItem` container. The parser stays syntax-only: it does not
@@ -1511,13 +1506,13 @@ arbitrary balanced tokens, the parser accepts the raw span only when it can
 match `pred_pattern` under at least one syntactic split: `loci` must be a
 non-empty identifier comma-list, optionally parenthesized; `template_loci` is
 at most one bracketed non-empty identifier comma-list; and the
-`def_predicate_symbol` is exactly one reserved `in`, identifier, active user-symbol, or
-lexeme-run token. Active parse-only source fixtures exercise imported symbolic
-predicate tokens; the lexeme-run case keeps the parser-token boundary ready for
-fresh symbolic predicate definitions once the frontend has a definition-symbol
-lexing context for them.
-Empty groups, dangling commas, adjacent loci groups, multiple bracket groups,
-and unsupported tokens recover as malformed predicate patterns. Task 24 recovered on `in`, `=` and `<>`. Only the last two remain excluded.
+`def_predicate_symbol` accepts reserved `in` or an identifier, user-symbol, or
+lexeme-run head. A fresh mixed predicate declaration such as `c=` can span
+contiguous token pieces while preserving their original token nodes and spans.
+Whitespace, structural delimiters, and the ordinary locus/template rules bound
+that range. Reference and functor patterns keep their existing token boundaries;
+this recognition remains syntax-only.
+Empty groups, dangling commas, adjacent loci groups, multiple bracket groups, and unsupported tokens recover as malformed predicate patterns. Task 24's recovery on `in`, `=`, and `<>` is historical. The current complete predicate pattern accepts reserved `in`, while `=` and `<>` remain excluded as declaration symbols.
 
 Template-loci tokens may be preserved in `PredicatePattern`, but task 24 does
 not activate template-definition fixtures, add template-specific AST nodes, or
@@ -1533,15 +1528,7 @@ formula cases, and missing `otherwise` bodies use
 definition tails may be skipped to semicolon, `end`, the next definition-content
 start, or EOF.
 
-Task 24 tests must pin: ordinary predicate definitions, raw phrase/infix and
-multi-loci patterns, imported symbolic predicate tokens, parser-token
-lexeme-run symbolic predicate patterns, formula definiens cases,
-definition-local visibility,
-template-loci token preservation without template-definition classification,
-placeholder preservation after template-ambiguous parameters, built-in
-predicate-symbol rejection, malformed pattern recovery, active parse-only
-pass/fail corpus coverage, and traceability to Chapter 9 §9.1 / §9.3 / §9.4 /
-§9.5 / §9.10.
+Task 24 tests pin ordinary predicate definitions, raw phrase/infix and multi-loci patterns, imported symbols, formula definiens cases, definition-local visibility, template-loci preservation without template classification, reserved `in` acceptance in complete predicate/reference roles, fixed `=` / `<>` and qualified-new-name rejection, malformed recovery, active pass/fail coverage, and Chapter 9 traceability.
 
 ### Task 25: Functor Definitions
 
@@ -2106,8 +2093,8 @@ Current source uses scoped ghost bindings and ordinary theorem items (§20.6).
 The Task 32 descriptions of `SnapshotStatement` and `ClaimBlockItem` below
 apply only to historical parser inputs. Neither form is a source production.
 
-Task 32 makes the non-contract Chapter 20 algorithm and claim syntax
-parser-visible. Definition blocks now accept `algorithm` content, including
+Task 32 introduced the non-contract Chapter 20 algorithm and claim syntax
+into the parser. Definition blocks now accept `algorithm` content, including
 `public` / `private` visibility wrappers through `VisibleItem`. An algorithm
 definition owns the source name, optional identifier-only schema suffix as
 `TemplateLoci` / `TemplateLocus`, an `AlgorithmParameters` list, optional
@@ -2115,21 +2102,21 @@ return `TypeExpression`, an `AlgorithmBody`, and the trailing semicolon. The
 schema suffix deliberately does not reuse call-site `TemplateArguments`.
 
 The implemented body subset is `do ... end` with an
-`AlgorithmStatementList` containing variable declarations, assignments,
-snapshots, and returns. `VariableDeclaration` represents `var`, `const`,
+`AlgorithmStatementList` containing variable declarations, assignments and
+returns. The former `SnapshotStatement` for `snapshot` is retired.
+`VariableDeclaration` represents `var`, `const`,
 `ghost var`, and `ghost const`, with `VariableBinding` children, optional
 shared `as TypeExpression`, and optional syntax-level justifications.
 `AssignmentStatement` represents ordinary and `ghost` assignment to a
 syntactic `Lvalue`, preserving dotted targets without resolving selector or
-namespace roles. `SnapshotStatement` and `ReturnStatement` cover `snapshot`
-and `return`, with returns optionally owning a term or selected formula and a syntax-level
-justification.
+namespace roles. `ReturnStatement` covers `return` and may own a term or
+selected formula and a syntax-level justification.
 
-Top-level `claim name do ... end;` is represented by `ClaimBlockItem` and may
+The retired `ClaimBlockItem` for top-level `claim name do ... end;` used to
 contain theorem/lemma items directly or through task-35 annotation wrappers.
 Algorithm header and loop verification clauses are implemented by task 34, and
-statement-level, algorithm-body, definition-content, registration-content, and
-claim-local annotation prefixes are implemented by task 35. The frontend scope skeleton
+statement-level, algorithm-body, definition-content and registration-content
+annotation prefixes are implemented by task 35. The frontend scope skeleton
 recognizes algorithm headers as a single lexical block and treats
 `ghost target := term;` as an assignment, so active source-level parse-only
 fixtures can exercise the task-32 syntax without frontend recovery diagnostics.

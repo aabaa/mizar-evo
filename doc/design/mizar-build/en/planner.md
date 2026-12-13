@@ -2,18 +2,40 @@
 
 > Canonical language: English. Japanese companion: [../ja/planner.md](../ja/planner.md).
 
-## Purpose
+## Cargo package identity
 
-`planner` implements pipeline phase 0 for `mizar-build`: it reads package,
-workspace, and lockfile metadata and produces the deterministic `BuildPlan`
-consumed by source loading, module indexing, resolver setup, and later
-scheduler graph construction.
+`read_cargo_workspace` indexes packages with Mizar metadata or `src/**/*.miz`.
+Use `CargoPackageKey` (manifest name, exact version, Cargo source including
+any resolved revision). For path packages with null source use the opaque
+Cargo package ID, scoped to that checkout. Join by that ID throughout the
+graph and preserve it for Session. Matching keys alone cannot establish
+unchanged content or context across snapshots.
 
-The planner owns package-level facts only. It validates manifests, resolves
-package dependencies against the lockfile, records edition and verifier/build
-configuration, and emits canonical package order. It does not read `.miz`
-source text, assign source ids, create snapshots, parse imports, resolve names,
-or run verification phases.
+Each importer maps exact dependency spellings to keys. Renames, Rust
+library names, features and API comparison pairs never enter a key.
+Defer module visibility to Resolve. Reject invalid or ambiguous source
+roots including collisions with the implicit `miz_core` binding.
+## Effective verification settings
+
+`read_active_workspace_config` returns the active hash and the same typed Cargo
+packages used to compute it; absence of Cargo returns the legacy hash and no map.
+
+Cargo package and workspace metadata retain separate base/profile evidence
+minima and optional return-check settings. Workspace settings apply only to
+members. OR applicable base/profile/package/workspace/consumer minima; strict
+publish/release force independent evidence. For optional_checks, an explicit
+consumer overrides package, workspace and default false; within each scope,
+the selected profile overrides base. Cargo optimization profiles are unrelated.
+Validate assumptions.allow identity/fingerprint pairs and reject duplicates.
+Driver refuses nonempty approvals until admitted claim identities exist.
+Reject obsolete exact-profile and public replay settings at Cargo intake.
+Bind current Cargo package identities, membership and settings alongside legacy
+configuration content in the active capture digest. Only absent Cargo.toml retains
+legacy behavior; other missing, invalid or unreadable Cargo inputs refuse.
+Driver owns current target resolution and revalidation; Proof owns evidence
+decisions. S-CLAIM separately owns actual guarantee-specific closure admission.
+
+The sections below describe the legacy `BuildPlan` path.
 
 ## Context
 
@@ -442,6 +464,6 @@ Tests cover omission, all existing forms/full SemVer, invalid strings/types and 
 
 ## Computation Policy Boundary
 
-Build owns the default-false boolean computation_replay setting and package-local manifest configuration (§23.1); the driver carries it to Proof, which owns explicit invocation precedence and release/trust policy. Configuration participates in snapshot/cache identity; dependency defaults cannot replace the referencing package policy. Tests distinguish omission/false/true/nonboolean, workspace packages, config-only invalidation and opposite explicit options across direct/transitive calls.
-
-The metadata slice uses computation_replay: bool in existing VerifierConfig, false Default and read_optional_bool; existing package and ordered workspace config copies preserve the referencing package value. Test omitted/empty verifier tables and omission/false/true/nonboolean, opposite packages and reordered inputs, typed config-only differences, and actual native acquisition/Driver retained plans. This slice supplies no complete configuration digest, invocation precedence, replay execution or proof/cache acceptance; those integration producers remain deferred.
+The historical Build31 metadata slice retains computation_replay in legacy
+VerifierConfig and its parser/transport tests. It grants no replay or evidence
+authority. Current Cargo policy uses the [effective settings](#effective-verification-settings).

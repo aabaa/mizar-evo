@@ -22,6 +22,7 @@ mizar-syntax = { path = "../mizar-syntax" }
 mizar-vc = { path = "../mizar-vc" }
 
 [dev-dependencies]
+mizar-driver = { path = "../mizar-driver" }
 serde_json = "1"
 mizar-build = { path = "../mizar-build" }
 mizar-diagnostics = { path = "../mizar-diagnostics" }

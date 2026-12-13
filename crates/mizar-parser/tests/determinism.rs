@@ -47,6 +47,90 @@ fn identical_module_recovery_streams_preserve_ast_and_diagnostic_order() {
         "fixture should exercise top-level recovery diagnostics: {:#?}",
         baseline.diagnostics
     );
+
+    // EN2.5.2/9.1: an inactive contiguous head uses its complete original token range.
+    for (pattern, valid) in [
+        ("X c= Y", true),
+        ("( X , Y ) c= ( Y , X )", true),
+        ("X c= [ T ] Y", true),
+        ("X c = Y", false),
+        ("X c= Y Z", false),
+        ("X c= Y d= Z", false),
+        ("X c= ( )", false),
+    ] {
+        let source =
+            format!("definition let X , Y be set ; pred Def : {pattern} means X = X ; end ;");
+        let mut cursor = 0;
+        let mut tokens = Vec::new();
+        for spelling in source.split_whitespace() {
+            let start = cursor + source[cursor..].find(spelling).unwrap();
+            cursor = start + spelling.len();
+            if matches!(spelling, "c=" | "d=") {
+                tokens.push(token(
+                    source_id,
+                    ParserTokenKind::Identifier,
+                    &spelling[..1],
+                    start,
+                    start + 1,
+                ));
+                tokens.push(token(
+                    source_id,
+                    ParserTokenKind::ReservedSymbol,
+                    "=",
+                    start + 1,
+                    cursor,
+                ));
+            } else {
+                let kind = match spelling {
+                    "definition" | "let" | "be" | "set" | "pred" | "means" | "end" => {
+                        ParserTokenKind::ReservedWord
+                    }
+                    "," | ";" | ":" | "=" | "(" | ")" | "[" | "]" => {
+                        ParserTokenKind::ReservedSymbol
+                    }
+                    _ => ParserTokenKind::Identifier,
+                };
+                tokens.push(token(source_id, kind, spelling, start, cursor));
+            }
+        }
+        let signature = assert_repeated_parse_is_deterministic(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+        assert_eq!(
+            signature.diagnostics.is_empty(),
+            valid,
+            "{pattern}: {:?}",
+            signature.diagnostics
+        );
+        if valid {
+            let ast = signature.ast.unwrap();
+            let start = source.find("c=").unwrap();
+            for (spelling, start, end) in [("c", start, start + 1), ("=", start + 1, start + 2)] {
+                assert!(
+                    ast.token_nodes
+                        .iter()
+                        .any(|(_, text, span)| text == spelling
+                            && *span
+                                == SourceRange {
+                                    source_id,
+                                    start,
+                                    end
+                                })
+                );
+            }
+        } else {
+            assert!(
+                signature
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("expected predicate pattern")),
+                "{pattern}"
+            );
+        }
+    }
 }
 
 #[test]

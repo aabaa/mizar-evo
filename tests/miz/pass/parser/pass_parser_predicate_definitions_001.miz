@@ -7,6 +7,10 @@ definition
   pred MultiDef: x, y partition z means thesis;
   pred LessOrEqualDef: x <= y means thesis;
   pred TemplateLociDef: x Rel [t, u] y means thesis;
+  pred ReservedInDef: x in y means thesis;
+  synonym x ReservedInAlias y for x in y;
   public pred PublicDef: public_rel x means thesis;
   private pred HiddenDef: hidden x means thesis;
 end;
+theorem ReservedInAliasUse: for x, y being set holds x ReservedInAlias y;
+theorem QualifiedPrimitiveIn: for x being set holds x miz_core.in R.carrier;

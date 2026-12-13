@@ -1,24 +1,31 @@
 # Independent SAT evidence for SAT-EVAL and SAT-CHECK
 
-**Approved direction.** Evaluate whether a small Kernel checker can establish
+**Current scope.** The owner selected CaDiCaL for the
+[registration checker](mizar-kernel/en/sat_checker.md#independent-registration-checking).
+The comparison plan below describes the decision inputs. Its open selection
+and readiness questions refer to the period before adoption.
+
+**Evaluation plan.** Evaluate whether a small Kernel checker can establish
 UNSAT for a registration's exact CNF with the search engine removed. The
 [owner decision][decision] puts CaDiCaL first, Varisat as the alternative and
 BatSat as the development baseline. Start with bounded reverse unit propagation
 (RUP) using ordered positive hints in text LRAT. The [original study][study]
 records the source investigation. Solver selection, patch, wire format, limits
-and implementation contracts remain open. This plan grants no proof or coverage credit.
+and production contracts remain open. This plan grants no proof or coverage credit.
 
-The [English specification][spec] at `092f6fc3c688420c1fa8e80d789cb806d91ab37f`
+The [English specification][spec] at local R0 `c098c7af44493c8e847f7d7c4c67de1c1d5490a0`
 (§§20.9.2, 21.4, 21.7, 23) and [Batch 19A](spec_phase4_19a_decisions.md) govern trust.
-That baseline predates the [owner correction][correction] to Phase 3E M-04/M-05.
-Use the [approved #33 design][design] at `5e1d429ed1ef6654bcad767369b020c870c42dbe`
-as a review input only. Integration and admission are pending.
+That baseline includes the [owner correction][correction] and [#33 design][design].
 [Issue #29][coordination] retains the independent SAT strategy. Pin the reviewed
 specification and encoding inputs at evaluation. Coordinate any change to the
 recovery base or scope with Muse for separate review and approval under [#30][repair].
 The [reviewed TODO][plan] at `7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f`
 sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
+<<<<<<< HEAD
+The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102) allows SAT-EVAL (ATP).
+SAT-CHECK (Kernel) requires owner selection and its own reviewed contract.
+=======
 [Phase 5a repairs][repair] take priority,
 including R-TRUST and the separate R-ATP reliability work. Keep experiments off
 recovery resources. Follow the [current local recovery and GO order](todo.md#ready-order).
@@ -26,6 +33,7 @@ recovery resources. Follow the [current local recovery and GO order](todo.md#rea
 SAT-EVAL (ATP) requires R0 and Phase 5b GO for implementation. SAT-CHECK (Kernel) requires
 SAT-EVAL including owner selection. Both still need their own independently
 reviewed contract pairs even with no additional contract prerequisites.
+>>>>>>> fb7a5680
 M1b starts from M1a and S-IMPORT. SAT-CHECK joins at final verification.
 For the [first source pair][pair], keep a primitive-only membership prelude.
 Refuse unsupported competing forms. M-PROOF with M-ROOT, S-TRACE and S-CACHE
@@ -41,7 +49,8 @@ source/VC cases repeated 20 times in each of three processes with CaDiCaL
 including startup, wrapper and transfer. The [harness][harness] required normal
 BatSat-backed admission in both `admitted_problem` and `replay_bound`.
 These observations establish neither independent admission nor current production
-performance. The proposed comparisons have no measured results yet.
+performance. SAT-EVAL keeps BatSat separate and pins genuine solver outputs
+in the [harness][harness]. Reject stale deletion anchors without rewriting proofs.
 
 | Role and pinned source | Static findings and proposed run |
 | --- | --- |
@@ -49,7 +58,7 @@ performance. The proposed comparisons have no measured results yet.
 | Alternative · [Varisat family][var] 0.2.2 (MIT or Apache-2.0) | Lock `varisat`, `varisat-checker` and `varisat-lrat` in an isolated Rust helper. Before loading clauses register `WriteLrat::new(writer, false)` via `add_proof_processor`. Solve once without assumptions, check close and flush errors. Charge self-check and conversion to production. |
 | Baseline · [BatSat][bat] 0.6.0 (MIT) | Keep the [locked](../../Cargo.lock) in-process Rust `BasicSolver` with default features disabled. Measure loading and re-search. The wrapper returns no witness. Upstream DRAT logging supplies no direct independent replay here. |
 
-**Predicted Varisat collision.** On originals `(1), (-1), (2)`, [loading][load]
+**Varisat collision control.** On originals `(1), (-1), (2)`, [loading][load]
 may stop counting after the first conflict. Test whether the empty step is
 `3 0 1 2 0` (collides with reserved original 3) against the valid control
 `4 0 1 2 0`. Record a collision as unsupported. Never drop input or overwrite an ID.
@@ -236,7 +245,7 @@ using actual compatibility, isolation, checker and review work. The figures pred
 [repair]: https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7649613722
 [local]: ../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step
 [study]: https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7648170803
-[spec]: https://github.com/aabaa/mizar-evo/tree/092f6fc3c688420c1fa8e80d789cb806d91ab37f/doc/spec/en
+[spec]: https://github.com/aabaa/mizar-evo/tree/c098c7af44493c8e847f7d7c4c67de1c1d5490a0/doc/spec/en
 [plan]: https://github.com/aabaa/mizar-evo/blob/7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f/doc/design/todo.md#ready-order
 [cost]: https://github.com/aabaa/mizar-evo/blob/7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f/report.md#item-estimates
 [history]: https://github.com/aabaa/mizar-evo/commit/eadb95f7f417f308fa52023181be8e4b985288f1

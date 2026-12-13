@@ -1,0 +1,13 @@
+definition
+  let x be object;
+  attr TruthValueDef: x is truth_value means x = 0 or x = 1;
+end;
+
+registration
+  cluster TruthValueExists: truth_value object;
+  existence by TruthValueDef;
+end;
+
+definition
+  mode BooleanDef: Boolean is truth_value object;
+end;

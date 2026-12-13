@@ -146,6 +146,7 @@ Covered top-level public items:
 - `check_kernel_evidence`
 - `check_kernel_evidence_batch`
 - `check_kernel_evidence_with_schema`
+- `prepare_registration_sat`
 - `ObjectInhabitationCheck`
 - `check_object_inhabitation_result`
 - `check_object_inhabitation_witness`
@@ -190,6 +191,8 @@ Covered top-level public items:
   `KERNEL_CONTEXT_IDENTITY_SCHEMA_VERSION` と context-identity payload types は、
   local-hypothesis、cited-premise、generated-VC-fact formula entry を SAT encoding 前に
   immutable task-28 context row に bind する。
+- [登録の SAT 検査の準備](./checker.md#登録の-sat-検査の準備)では、ソルバーを呼ばずに
+  同じ再生と符号化を行う。
 - `KernelCheckInput`、`KernelCheckPolicy`、`KernelCheckLimits`、
   `KernelCheckResult`、`KernelCheckStatus`、checked output record、service result
   alias、`check_kernel_certificate`、`check_kernel_batch` は、task-29
@@ -368,17 +371,21 @@ Covered top-level public items:
 - `SatCheckReport`
 - `SatCheckResult`
 - `check_sat_problem`
+- `MAX_LRAT_BYTES`
+- `check_lrat`
 
 対応 summary:
 
 - SAT check context、deterministic input limits、checked report、result enum、
   `check_sat_problem` は、exact audited in-process Rust SAT dependency 上の task-27
   trusted wrapper を実装する。
-- この module は kernel が導出した `sat_encoding::EncodedSatProblem` だけを check する。
+- [登録の独立検査](./sat_checker.md#登録の独立検査)では、上限を設けた LRAT 入力を
+  元の節に対する指定順の単位伝播で検査する。
+- この trusted wrapper は kernel が導出した `sat_encoding::EncodedSatProblem` だけを check する。
   Dependency UNSAT だけを wrapper evidence として accept し、SAT は non-acceptance として
   report し、unsupported step-budget request を deterministic resource rejection へ map し、
   dependency/internal inconsistency は `invalid_sat_refutation` へ map する。
-- この module は `batsat` type、model/proof/DRAT/unsat-core material、DIMACS
+- この trusted wrapper は `batsat` type、model/proof/DRAT/unsat-core material、DIMACS
   parsing/printing、solver command line、heuristic knob、callback surface、wall-clock
   timeout、backend proof method を expose しない。Service acceptance wiring は task 28 が
   所有する。

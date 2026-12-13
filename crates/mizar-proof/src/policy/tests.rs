@@ -682,6 +682,59 @@ fn fingerprint_changes_for_each_policy_relevant_setting() {
 }
 
 #[test]
+fn effective_scope_inputs_change_fingerprint_and_strict_policy_requires_kernel_evidence() {
+    let targets = vec!["alpha::main::T".to_owned()];
+    let base =
+        VerifierPolicy::release().with_effective_context(hash(40), targets.clone(), false, None);
+    let equivalent =
+        VerifierPolicy::release().with_effective_context(hash(40), targets.clone(), false, None);
+    let base_fingerprint = base.policy_fingerprint();
+    assert_eq!(base_fingerprint, equivalent.policy_fingerprint());
+
+    for changed in [
+        VerifierPolicy::release().with_effective_context(hash(41), targets.clone(), false, None),
+        VerifierPolicy::release().with_effective_context(
+            hash(40),
+            vec!["alpha::main::U".to_owned()],
+            false,
+            None,
+        ),
+        VerifierPolicy::release().with_effective_context(hash(40), targets.clone(), true, None),
+        VerifierPolicy::release().with_effective_context(
+            hash(40),
+            targets.clone(),
+            false,
+            Some(false),
+        ),
+    ] {
+        assert_ne!(changed.policy_fingerprint(), base_fingerprint);
+    }
+
+    let evaluator = ProofPolicyEvaluator::new(base);
+    let accepted = KernelPolicyInput::for_test(
+        KernelCheckStatus::Accepted,
+        KernelEvidenceOrigin::AtpFormulaSubstitution,
+        false,
+        Some(hash(42)),
+    );
+    assert!(TrustedKernelEvidence::from_policy_input(&accepted).is_some());
+    assert_eq!(
+        evaluator.candidate_class(&PolicyCandidate::KernelResult(accepted)),
+        CandidatePolicyClass::RejectedByPolicy
+    );
+    assert_eq!(
+        evaluator.candidate_class(&PolicyCandidate::UncheckedFormulaSubstitution {
+            encoded_problem_matches: true,
+        }),
+        CandidatePolicyClass::KernelCheckable
+    );
+    assert_eq!(
+        evaluator.candidate_class(&PolicyCandidate::CacheRecord),
+        CandidatePolicyClass::DiagnosticOnly
+    );
+}
+
+#[test]
 fn fingerprint_sorts_kernel_evidence_formats_and_ignores_candidate_order() {
     let left = VerifierPolicy::release().with_kernel_evidence_formats([
         KernelEvidenceFormat::BuiltinKernelEvidence,

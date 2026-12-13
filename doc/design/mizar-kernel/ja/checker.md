@@ -231,6 +231,10 @@ mutable compiler-global state を含む。
 - 複数 backend candidate の winner selection;
 - ATP translation、backend proof-method parsing、backend log trust。
 
+## 登録の SAT 検査の準備
+
+`prepare_registration_sat` は通常経路と同じ対象、極性、文脈、インポート、符号化の検査を SAT の直前まで行う。v2 の証明義務に限定し、生成した前提と対応する文脈の全行を要求し、インポートを拒否する。内容の真正性は[ソース側](../../mizar-proof/ja/status.md#登録の反証)で確認する。符号化だけでは受理しない。BatSat を呼ぶのは通常経路のみ。
+
 ## Corrected input and context
 
 Closeout 後の通常 input:

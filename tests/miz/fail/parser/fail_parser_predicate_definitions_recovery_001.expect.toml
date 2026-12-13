@@ -16,7 +16,6 @@ diagnostic_codes = [
   "malformed_term_expression",
   "malformed_term_expression",
   "malformed_term_expression",
-  "malformed_term_expression",
   "malformed_formula_expression",
   "malformed_formula_expression",
   "malformed_term_expression",
@@ -25,4 +24,4 @@ tags = ["active_parse_only"]
 spec_refs = [
   "spec.en.09.predicate_definitions.parser",
 ]
-notes = "Active parse-only runner coverage for parser task 24 recovery: missing predicate label, primitive built-in predicate tokens (`in`, `=`, `<>`) in definition patterns, empty template-loci brackets, missing means delimiter, and missing formula definiens."
+notes = "Active parse-only runner coverage for parser task 24 recovery: missing predicate label, primitive fixed predicate tokens (`=`, `<>`) in definition patterns, empty template-loci brackets, missing means delimiter, and missing formula definiens."

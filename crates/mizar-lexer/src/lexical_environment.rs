@@ -1454,6 +1454,11 @@ impl<'a> LocalDeclarationCollector<'a> {
             return;
         };
         let pattern = &self.pieces[colon + 1..pattern_end];
+        // Reserved membership is a predicate head, never a dictionary entry.
+        // In particular, do not infer a new spelling from one of its loci.
+        if pattern.iter().any(|piece| piece.text == "in") {
+            return;
+        }
         let parameter_names = self.definition_parameter_names_before(keyword_index);
         if let Some(selection) = select_hyphenated_notation_spelling(pattern) {
             let arity = pattern_arity_excluding_range(
@@ -1477,6 +1482,94 @@ impl<'a> LocalDeclarationCollector<'a> {
                 operator,
             );
             return;
+        }
+        if kind == UserSymbolKind::Predicate {
+            let mut heads = Vec::new();
+            let mut start = 0;
+            while start < pattern.len() {
+                let mut end = start + 1;
+                while end < pattern.len()
+                    && pattern[end - 1].span.end == pattern[end].span.start
+                    && !is_declaration_delimiter(pattern[end - 1].text)
+                    && !is_declaration_delimiter(pattern[end].text)
+                    && !is_reserved_word(pattern[end - 1].text)
+                    && !is_reserved_word(pattern[end].text)
+                {
+                    end += 1;
+                }
+                if end > start + 1
+                    && pattern[start..end]
+                        .iter()
+                        .any(|piece| piece.kind == DeclarationPieceKind::Word)
+                    && pattern[start..end]
+                        .iter()
+                        .any(|piece| piece.kind == DeclarationPieceKind::Symbol)
+                    && !pattern[start..end]
+                        .iter()
+                        .any(|piece| parameter_names.contains(piece.text))
+                {
+                    heads.push((start, end));
+                }
+                start = end;
+            }
+            if let [(start, end)] = heads.as_slice() {
+                // A split inactive head still has exactly the ordinary loci on each side.
+                let mut right = &pattern[*end..];
+                let template = if right.first().is_some_and(|piece| piece.text == "[") {
+                    let Some(close) = right.iter().position(|piece| piece.text == "]") else {
+                        return;
+                    };
+                    let template = &right[1..close];
+                    if template.is_empty() {
+                        return;
+                    }
+                    right = &right[close + 1..];
+                    template
+                } else {
+                    &[]
+                };
+                let valid_loci = [&pattern[..*start], template, right]
+                    .into_iter()
+                    .enumerate()
+                    .all(|(index, mut loci)| {
+                        if loci.is_empty() {
+                            return true;
+                        }
+                        if index != 1
+                            && loci.first().is_some_and(|piece| piece.text == "(")
+                            && loci.last().is_some_and(|piece| piece.text == ")")
+                        {
+                            loci = &loci[1..loci.len() - 1];
+                        }
+                        loci.len() % 2 == 1
+                            && loci.iter().enumerate().all(|(index, piece)| {
+                                if index % 2 == 0 {
+                                    piece.kind == DeclarationPieceKind::Word
+                                        && !is_reserved_word(piece.text)
+                                } else {
+                                    piece.text == ","
+                                }
+                            })
+                    });
+                let spelling = pattern[*start..*end]
+                    .iter()
+                    .map(|piece| piece.text)
+                    .collect::<String>();
+                if valid_loci && is_local_lexical_entry_spelling(kind, &spelling) {
+                    self.push_user_symbol_shape_with_operator(
+                        spelling,
+                        SourceSpan::new(pattern[*start].span.start, pattern[*end - 1].span.end),
+                        kind,
+                        pattern_arity_excluding_range(pattern, *start, *end),
+                        completion.activation_start,
+                        None,
+                    );
+                    return;
+                }
+            }
+            if !heads.is_empty() {
+                return;
+            }
         }
         let symbol_selections = select_symbol_spelling_pieces(pattern);
         if symbol_selections.is_empty() {
@@ -1613,9 +1706,25 @@ impl<'a> LocalDeclarationCollector<'a> {
             return;
         };
         let pattern = self.pieces[keyword_index + 1..for_index].to_vec();
+        if pattern.iter().any(|piece| piece.text == "in") {
+            return;
+        }
         let original = self.pieces[for_index + 1..completion.piece_index].to_vec();
-        let parameter_names = self.definition_parameter_names_before(keyword_index);
-        let mut kinds = self.matching_alias_kinds(&original, &parameter_names, keyword_index);
+        let mut parameter_names = self.definition_parameter_names_before(keyword_index);
+        let mut kinds = if original.iter().any(|piece| piece.text == "in") {
+            // The reference names the loci even outside a definition block.
+            for (index, piece) in original.iter().enumerate() {
+                if piece.kind == DeclarationPieceKind::Word
+                    && piece.text != "in"
+                    && !original.get(index + 1).is_some_and(|next| next.text == ".")
+                {
+                    parameter_names.insert(piece.text.to_owned());
+                }
+            }
+            BTreeSet::from([UserSymbolKind::Predicate])
+        } else {
+            self.matching_alias_kinds(&original, &parameter_names, keyword_index)
+        };
         if kinds.is_empty() {
             let fallback_kind = if pattern_has_operator_like_notation(&pattern)
                 || pattern_has_operator_like_notation(&original)
@@ -2822,7 +2931,9 @@ fn declaration_numeral_prefix_len(value: &str) -> Option<usize> {
 fn declaration_symbol_prefix_len(value: &str) -> usize {
     let mut end = 0;
     for (index, ch) in value.char_indices() {
-        if structural_symbol_prefix(&value[index..]).is_some()
+        let rest = &value[index..];
+        if structural_symbol_prefix(rest)
+            .is_some_and(|(symbol, _)| symbol != ":" || index == 0 || rest.starts_with("::"))
             || ch == '"'
             || ch == '\''
             || is_identifier_start(ch)

@@ -33,6 +33,8 @@ pub struct VerifierPolicy {
     kernel_evidence_formats: BTreeSet<KernelEvidenceFormat>,
     checker_schema_version: u16,
     instance_search_limits: Option<[u64; 4]>,
+    optional_checks: Option<bool>,
+    effective_context: Option<(Hash, Vec<String>, bool, Option<bool>)>,
 }
 
 impl VerifierPolicy {
@@ -50,6 +52,8 @@ impl VerifierPolicy {
             kernel_evidence_formats: default_kernel_evidence_formats(),
             checker_schema_version: DEFAULT_CHECKER_SCHEMA_VERSION,
             instance_search_limits: None,
+            optional_checks: None,
+            effective_context: None,
         }
     }
 
@@ -206,6 +210,47 @@ impl VerifierPolicy {
         self
     }
 
+    /// Independent ordinary-return check preference; it does not lower evidence requirements.
+    #[must_use]
+    pub const fn optional_checks(&self) -> Option<bool> {
+        self.optional_checks
+    }
+
+    #[must_use]
+    pub const fn with_optional_checks(mut self, value: Option<bool>) -> Self {
+        self.optional_checks = value;
+        self
+    }
+
+    /// Opaque context is an identity only; consumers must reconstruct its current authority.
+    #[must_use]
+    pub fn effective_context(&self) -> Option<Hash> {
+        self.effective_context.as_ref().map(|v| v.0)
+    }
+
+    #[must_use]
+    pub fn effective_targets(&self) -> Option<&[String]> {
+        self.effective_context.as_ref().map(|v| v.1.as_slice())
+    }
+
+    #[must_use]
+    pub fn effective_consumer_settings(&self) -> Option<(bool, Option<bool>)> {
+        self.effective_context.as_ref().map(|v| (v.2, v.3))
+    }
+
+    /// Binds data only. This never authenticates the context or authorizes evidence.
+    #[must_use]
+    pub fn with_effective_context(
+        mut self,
+        hash: Hash,
+        targets: Vec<String>,
+        consumer_minimum: bool,
+        consumer_optional_checks: Option<bool>,
+    ) -> Self {
+        self.effective_context = Some((hash, targets, consumer_minimum, consumer_optional_checks));
+        self
+    }
+
     #[must_use]
     pub fn policy_fingerprint(&self) -> PolicyFingerprint {
         let mut hash = StableHasher::new(POLICY_FINGERPRINT_DOMAIN);
@@ -233,6 +278,21 @@ impl VerifierPolicy {
             hash.field_u64("max_premise_instances", premise);
             hash.field_u64("max_equality_instances", equality);
             hash.field_u64("max_sat_checks", sat);
+        }
+        if let Some(value) = self.optional_checks {
+            hash.field_bool("optional_checks", value);
+        }
+        if let Some((context, targets, minimum, optional)) = &self.effective_context {
+            hash.field_bytes("effective_context", context.as_bytes());
+            hash.field_u64("effective_target_count", targets.len() as u64);
+            for target in targets {
+                hash.field_str("effective_target", target);
+            }
+            hash.field_bool("consumer_minimum", *minimum);
+            hash.field_bool("consumer_optional_configured", optional.is_some());
+            if let Some(value) = optional {
+                hash.field_bool("consumer_optional_checks", *value);
+            }
         }
         PolicyFingerprint(hash.finalize())
     }

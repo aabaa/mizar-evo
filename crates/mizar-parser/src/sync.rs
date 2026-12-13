@@ -189,7 +189,15 @@ fn looks_like_algorithm_for_loop(cursor: &TokenCursor<'_>) -> bool {
     if let (Some(identifier), Some(next)) = (cursor.peek(1), cursor.peek(2))
         && identifier.kind == ParserTokenKind::Identifier
     {
-        if is_reserved_word_token(next, "in") || is_reserved_symbol_token(next, "=") {
+        if is_reserved_word_token(next, "in") {
+            // In an alias, `for x in A` introduces the original predicate.
+            return !(0..cursor.position())
+                .rev()
+                .filter_map(|position| cursor.token_at(position))
+                .take_while(|token| !matches!(token.text.as_ref(), ";" | "for" | "do" | "end"))
+                .any(|token| matches!(token.text.as_ref(), "synonym" | "antonym"));
+        }
+        if is_reserved_symbol_token(next, "=") {
             return true;
         }
         if is_reserved_symbol_token(next, ",")
