@@ -63,6 +63,13 @@ source shape と reference outcome のどちらも直接 inspect できるよう
 
 ## 安定 identity
 
+### Builtin TG declarations
+
+`builtin_tg_interface` と `TgDeclarationIdentity` の正本:
+[英語版](../en/resolved_ast.md#builtin-tg-declarations)。processor 内の承認済み
+record だけが識別子を供給し、外部の引数は一致条件です。Cargo identity と区別し、
+識別子だけでは名前解決、source admission、Kernel inference を認めません。
+
 ### `ModuleId`
 
 `ModuleId` は canonical かつ alias-independent である。package identity と

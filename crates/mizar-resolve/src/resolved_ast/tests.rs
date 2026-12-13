@@ -9,6 +9,52 @@ use mizar_syntax::{
 };
 
 #[test]
+fn builtin_tg_declaration_keys_are_distinct_and_deterministic() {
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let keys = ["object", "set", "in"].map(|selector| {
+        let key =
+            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).unwrap();
+        assert_eq!(key.module_key(), ("2026", digest, "miz_core"));
+        assert_eq!(key.selector(), selector);
+        assert_eq!(
+            Some(key),
+            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector)
+        );
+        key
+    });
+    assert_ne!(keys[0], keys[1]);
+    assert_ne!(keys[0], keys[2]);
+    assert_ne!(keys[1], keys[2]);
+}
+
+#[test]
+fn builtin_tg_declarations_refuse_inconsistent_identity_components() {
+    let (_, digest) = builtin_tg_interface().unwrap();
+    for edition in ["", "2025", "2027"] {
+        assert!(TgDeclarationIdentity::from_builtin(edition, digest, "miz_core", "in").is_none());
+    }
+    for module in ["", "C", "evo_foundation", "miz_core.child"] {
+        assert!(TgDeclarationIdentity::from_builtin("2026", digest, module, "in").is_none());
+    }
+    for selector in [
+        "",
+        "TGMembership",
+        "SubsetDef",
+        "C.in",
+        "miz_core.in",
+        "in ",
+    ] {
+        assert!(
+            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).is_none()
+        );
+    }
+    assert!(
+        TgDeclarationIdentity::from_builtin("2026", Hash::from_bytes([0; 32]), "miz_core", "in")
+            .is_none()
+    );
+}
+
+#[test]
 fn module_and_symbol_ids_are_deterministic_and_alias_independent() {
     let module = module_id("pkg", "algebra.group");
     let same_module = module_id("pkg", "algebra.group");

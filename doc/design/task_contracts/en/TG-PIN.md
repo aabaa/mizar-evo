@@ -1,6 +1,8 @@
 # Task TG-PIN: TG authority and primitive identity prerequisite
 Canonical language: English. [Japanese pointer](../ja/TG-PIN.md).
-Status: interface approved in [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063); exact authority pin pending. Tier: full.
+Status: historical proposal; exact authority approved in the
+[final Owner decision](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312).
+Processor binding follows in tg-embed2. Tier: full.
 Owner: [mizar-resolve](../../mizar-resolve/en/00.crate_plan.md#task-index),
 coordinating Foundation and Kernel review. Consumer: S-LOCAL; X-BASE retains
 the separate Foundation source handoff. Depends on local R0 and the

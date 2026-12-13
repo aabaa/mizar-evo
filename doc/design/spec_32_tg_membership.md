@@ -18,7 +18,11 @@ Record exactly which ordinary TG principles are trusted in the pinned Foundation
 
 ## TG authority pin prerequisite
 
-**Interface approved; final authority pending.** Owner [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063)
+**Exact authority approved; integration acceptance pending.** The
+[final Owner decision](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+approves the immutable record reviewed in PR 41. The source and candidate
+sections below preserve that proposal; editorial updates do not repin it.
+The earlier Owner [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063)
 and [Issue 30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7671533248)
 release S-LOCAL freeze and local implementation under the reviewed interface.
 The [TG-PIN ready-order entry](todo.md#ready-order) retains final authority. The language
@@ -138,7 +142,7 @@ transfer; no edition, G2 lock or certification pin changes.
 
 | Outstanding evidence | Admission owner and hold |
 |---|---|
-| Exact record, digest, primitive bindings and six basis entries | Owner approval of this immutable proposal; Kernel review of actual encoding/inference before use. Distribution binding and production embedding remain unimplemented. |
+| Exact record, digest, primitive bindings and six basis entries | Exact Owner approval complete. Processor builtin binding is owned by resolver; Kernel review of actual encoding/inference remains required before use. |
 | Separation and empty set | Foundation supplies bounded-predicate and empty-witness derivations from this basis; M-DEF and Kernel check definition/proof admission. |
 | Finite ordinals and dependent images | Foundation supplies exact definitions, set bounds, parameters, guards, functionality and totality where claimed; M-DEF and Kernel admit each dependency. |
 | Constructors, projections and representations actually used | Foundation supplies existence, uniqueness where applicable, conservativity, result guards and source-to-logic correspondence; M-DEF/Kernel and the consuming task require the evidence before use. |
@@ -146,10 +150,11 @@ transfer; no edition, G2 lock or certification pin changes.
 
 ### Owner disposition and hold
 
-The requested decision is approval of that complete, immutable authority
-record: identify the reviewed record's Git blob, approved language edition,
-authenticated TG interface and declaration bindings, accepted exact basis,
-and each outstanding proof obligation with its admission owner. The candidate digest, declaration keys and exact formulas above are proposed; their final approval and authentication remain pending.
+The final Owner decision approves the complete immutable record, its language
+edition, digest, declaration bindings and exact basis. The resolver's
+[builtin identity boundary](mizar-resolve/en/resolved_ast.md#builtin-tg-declarations)
+binds the record to the processor. This does not admit Foundation declarations
+or Kernel encodings; each outstanding proof obligation retains its owner.
 The approved interface uses one processor-embedded canonical semantic record
 bound to the reviewed distribution, covering declarations, signatures and basis.
 Reuse stable identity/digest machinery; exclude prose, process IDs and enum order.

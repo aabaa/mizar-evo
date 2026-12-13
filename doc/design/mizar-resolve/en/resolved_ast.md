@@ -64,6 +64,18 @@ phases can inspect either source shape or reference outcomes directly.
 
 ## Stable Identity
 
+### Builtin TG declarations
+
+`builtin_tg_interface` validates the processor-embedded canonical record against
+the exact [Owner approval](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+before returning its bytes and digest. `TgDeclarationIdentity::from_builtin`
+checks expected edition/digest/module/selector against that builtin; its
+arguments constrain identity and cannot supply authority. Private fields and
+the selectors `object`, `set`, `in` keep these keys separate from Cargo
+`ModuleId`/`SymbolId`. `module_key` and `selector` expose the approved tuple.
+Repeated calls are deterministic. A key alone supplies no resolved reference,
+alias routing, coherence, source compatibility or Kernel inference.
+
 ### `ModuleId`
 
 `ModuleId` is canonical and alias-independent. It consists of package identity

@@ -4,7 +4,8 @@ mod snapshot;
 mod validation;
 
 use mizar_session::{
-    GeneratedSpanAnchor, ModulePath, PackageId, SourceAnchor, SourceId, SourceRange,
+    GeneratedSpanAnchor, Hash, ModulePath, PackageId, SourceAnchor, SourceId, SourceRange,
+    domain_hasher,
 };
 use mizar_syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind};
 use std::cmp::Ordering;
@@ -12,6 +13,64 @@ use std::error::Error;
 use std::fmt;
 
 use validation::{range_key, recovery_from_origin, validate_nodes, validate_resolved_ast};
+
+// Exact semantic record approved in Issue 32, comment 7681362312; this literal,
+// rather than a caller, Cargo package or filesystem path, supplies authority.
+const BUILTIN_TG_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member(x,A) <=> member(x,B))) => A=B","pairing":"exists p (Pair(p,a,b))","regularity":"(exists x (member(x,A))) => exists B (member(B,A) & not exists x (member(x,A) & member(x,B)))","replacement":{"domain":"Partial functional relations are permitted; no totality is assumed. A claimed total image additionally requires forall x (member(x,A) => exists y (phi(x,y,p))).","formula":"(forall x,y,z ((phi(x,y,p) & phi(x,z,p)) => y=z)) => exists B (forall y (member(y,B) <=> exists x (member(x,A) & phi(x,y,p))))","parameters":"For each finite tuple p of distinct parameter variables and each first-order formula phi(x,y,p) over equality and member with no other free variables: x,y and parameters are distinct; A,B,z are fresh for phi and the parameters; rename bound variables to avoid capture. This is a schema over formulas, not quantification over predicates."},"tarski":"exists M (member(N,M) & (forall X,Y ((member(X,M) & Sub(Y,X)) => member(Y,M))) & (forall X (member(X,M) => exists Z (member(Z,M) & forall Y (Sub(Y,X) => member(Y,Z))))) & (forall X (Sub(X,M) => (Equip(X,M) | member(X,M)))))","union":"exists B (forall x (member(x,B) <=> exists Y (member(Y,A) & member(x,Y))))"},"declarations":{"in":{"arguments":["object","set"],"coherence_label":"TGMembership","interpretation":"member","kind":"non-Template-predicate","result":"formula"},"object":{"guard":"true","interpretation":"U","kind":"static-radix"},"set":{"guard":"true","interpretation":"U","kind":"static-radix"}},"derived_only":["separation","empty-set","finite-ordinals","dependent-images","constructor/projection existence and uniqueness","representation and source-to-logic correspondence"],"edition":"2026","logic":"Classical first-order logic with logical equality as identity; nonempty domain U; every value is an ordinary TG set; all formula variables range over U.","macros":{"Edge(f,a,b)":"exists p (member(p,f) & KPair(p,a,b))","Equip(A,B)":"exists f ((forall p (member(p,f) => exists a,b (member(a,A) & member(b,B) & KPair(p,a,b)))) & (forall a (member(a,A) => exists b (member(b,B) & Edge(f,a,b)))) & (forall b (member(b,B) => exists a (member(a,A) & Edge(f,a,b)))) & (forall a,b,c ((Edge(f,a,b) & Edge(f,a,c)) => b=c)) & (forall a,b,c ((Edge(f,a,c) & Edge(f,b,c)) => a=b)))","KPair(p,a,b)":"exists s,t (Pair(s,a,a) & Pair(t,a,b) & Pair(p,s,t))","Pair(p,a,b)":"forall x (member(x,p) <=> (x=a | x=b))","Sub(A,B)":"forall x (member(x,A) => member(x,B))"},"module":"miz_core","notation":"forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.","schema":"mizar/tg-interface/v1","selection":"Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.","source_blobs":{"03.type_system.md":"d7ca585a5496ff2062f8a4025862b36182f32ef5","09.predicates.md":"dbca5739b36e2cad15630f7a76c13ac89b50a269","12.modules_and_namespaces.md":"f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895","14.formulas.md":"1dedb2cac9e821fa49ba1db4791b025812b12739","23.package_management_and_build_system.md":"29f5855757aad3789443ba4001035f683f5702ad"},"source_revision":"27c42f256423e76a8768336aaa92c67cfa055086","static":{"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}}
+"#;
+const BUILTIN_TG_DIGEST: &str = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
+
+/// Returns the processor-owned TG record only when its approved binding agrees.
+/// This exposes semantic identity, not Kernel inference or source admission.
+#[must_use]
+pub fn builtin_tg_interface() -> Option<(&'static str, Hash)> {
+    let mut hasher = domain_hasher("mizar/tg-interface/v1");
+    hasher.update(BUILTIN_TG_RECORD.as_bytes());
+    let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
+    (Some(digest) == Hash::from_lower_hex(BUILTIN_TG_DIGEST)).then_some((BUILTIN_TG_RECORD, digest))
+}
+
+/// A declaration of the processor builtin TG interface, separate from Cargo IDs.
+/// An identity alone does not establish reference resolution or proof admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TgDeclarationIdentity {
+    interface_digest: Hash,
+    selector: &'static str,
+}
+
+impl TgDeclarationIdentity {
+    /// Checks expected identity components against the immutable processor builtin.
+    /// Arguments constrain identity; they cannot provide or override authority.
+    #[must_use]
+    pub fn from_builtin(edition: &str, digest: Hash, module: &str, selector: &str) -> Option<Self> {
+        let (_, approved) = builtin_tg_interface()?;
+        if edition != "2026" || digest != approved || module != "miz_core" {
+            return None;
+        }
+        let selector = match selector {
+            "object" => "object",
+            "set" => "set",
+            "in" => "in",
+            _ => return None,
+        };
+        Some(Self {
+            interface_digest: approved,
+            selector,
+        })
+    }
+
+    /// Returns the approved language-edition, interface-digest and virtual-module key.
+    #[must_use]
+    pub const fn module_key(self) -> (&'static str, Hash, &'static str) {
+        ("2026", self.interface_digest, "miz_core")
+    }
+
+    /// Returns the exact declaration selector within the builtin module.
+    #[must_use]
+    pub const fn selector(self) -> &'static str {
+        self.selector
+    }
+}
 
 /// Canonical, alias-independent module identity consumed by resolver outputs.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

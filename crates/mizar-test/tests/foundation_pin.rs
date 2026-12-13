@@ -148,6 +148,169 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+#[test]
+fn processor_builtin_tg_reproduces_the_owner_approved_canonical_record() {
+    use mizar_artifact::store::{canonical_json_bytes, parse_canonical_json_bytes};
+    use mizar_resolve::resolved_ast::builtin_tg_interface;
+
+    let (record, digest) = builtin_tg_interface().expect("approved processor builtin");
+    assert_eq!(record.len(), 3834);
+    assert_eq!(
+        sha256(record.as_bytes()),
+        "e4b1eb2f3c3dff9793dbc888cc5a0fd262153f4cf332c2d0308e71485ba9f3f0"
+    );
+    assert_eq!(
+        digest.to_lower_hex(),
+        "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435"
+    );
+    let parsed = parse_canonical_json_bytes(record.as_bytes(), "processor builtin TG").unwrap();
+    assert_eq!(canonical_json_bytes(&parsed), record.as_bytes());
+    let value: Value = serde_json::from_str(record).unwrap();
+    assert_eq!(value["edition"], "2026");
+    assert_eq!(value["module"], "miz_core");
+    assert_eq!(
+        value["declarations"]["in"]["arguments"],
+        json!(["object", "set"])
+    );
+    assert_eq!(value["basis"].as_object().unwrap().len(), 6);
+}
+
+#[test]
+fn processor_builtin_tg_refuses_changed_semantic_record_digests() {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_session::{Hash, domain_hasher};
+
+    let (record, _) = builtin_tg_interface().unwrap();
+    let value: Value = serde_json::from_str(record).unwrap();
+    for section in [None, Some("declarations"), Some("basis")] {
+        let fields = section
+            .map_or(&value, |key| &value[key])
+            .as_object()
+            .unwrap();
+        for key in fields.keys() {
+            let mut changed = value.clone();
+            let target = match section {
+                None => &mut changed,
+                Some(key) => &mut changed[key],
+            };
+            target[key] = Value::Null;
+            let bytes = format!("{}\n", serde_json::to_string(&changed).unwrap());
+            let mut hasher = domain_hasher("mizar/tg-interface/v1");
+            hasher.update(bytes.as_bytes());
+            let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
+            assert!(
+                TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in").is_none(),
+                "changed {section:?}/{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn processor_builtin_tg_is_the_target_of_historical_foundation_correspondence() {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+
+    let root = fixture_root();
+    assert!(snapshot_matches_pin(&root));
+    let packet: Value =
+        serde_json::from_slice(&fs::read(root.join("foundation/interface.json")).unwrap()).unwrap();
+    let (record, digest) = builtin_tg_interface().unwrap();
+    let builtin: Value = serde_json::from_str(record).unwrap();
+    let binding = |selector| {
+        TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).unwrap()
+    };
+    assert_eq!(builtin["static"]["widening"], json!([["set", "object"]]));
+    for (index, selector) in ["object", "set"].iter().enumerate() {
+        let source = packet["context"]["static_types"][index]["id"]
+            .as_str()
+            .unwrap();
+        assert_eq!(binding(source), binding(selector));
+        assert_eq!(builtin["declarations"][selector]["interpretation"], "U");
+        assert_eq!(builtin["declarations"][selector]["guard"], "true");
+    }
+    assert_eq!(packet["context"]["primitive"]["id"], "miz_core.in");
+    assert_eq!(packet["context"]["primitive"]["sign"], "positive");
+    assert_eq!(packet["context"]["primitive"]["operand_map"], json!([0, 1]));
+    assert_eq!(
+        packet["context"]["primitive"]["parameters"],
+        builtin["declarations"]["in"]["arguments"]
+    );
+    for (index, operand) in ["X", "Y"].iter().enumerate() {
+        let atom = &packet["declarations"][0]["atoms"][index];
+        assert_eq!(atom["root"], "miz_core.in");
+        assert_eq!(
+            binding(
+                atom["root"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("miz_core.")
+                    .unwrap()
+            ),
+            binding("in")
+        );
+        assert_eq!(atom["sign"], "positive");
+        assert_eq!(atom["operands"], json!(["x", operand]));
+    }
+    for declaration in packet["declarations"].as_array().unwrap() {
+        // Source-defined subset, attribute, registration and Boolean are ordinary.
+        assert!(
+            TgDeclarationIdentity::from_builtin(
+                "2026",
+                digest,
+                "miz_core",
+                declaration["label"].as_str().unwrap()
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn processor_builtin_tg_does_not_upgrade_stale_foundation_context_or_source() {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+
+    let root = scratch("builtin-tg-context");
+    assert!(snapshot_matches_pin(&root));
+    let path = root.join("foundation/interface.json");
+    let raw = fs::read(&path).unwrap();
+    let packet: Value = serde_json::from_slice(&raw).unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    assert!(
+        TgDeclarationIdentity::from_builtin(
+            packet["context"]["language_edition"].as_str().unwrap(),
+            digest,
+            "miz_core",
+            "in"
+        )
+        .is_none()
+    );
+    assert!(
+        packet["context"]["authority"]
+            .as_str()
+            .unwrap()
+            .contains("pending")
+    );
+    for changed in [
+        ("/context/language_edition", json!("2026")),
+        ("/context/authority", json!("approved")),
+        ("/context/primitive/sign", json!("negative")),
+        ("/context/primitive/operand_map", json!([1, 0])),
+        ("/declarations/0/guard", json!("true")),
+        ("/declarations/1/guard", json!("true")),
+        ("/declarations/3/guard", json!("G_object(x)")),
+    ] {
+        let mut modified = packet.clone();
+        *modified.pointer_mut(changed.0).unwrap() = changed.1;
+        fs::write(&path, serde_json::to_vec(&modified).unwrap()).unwrap();
+        assert!(!snapshot_matches_pin(&root), "changed {}", changed.0);
+    }
+    fs::write(path, raw).unwrap();
+    let source = root.join(packet["declarations"][0]["path"].as_str().unwrap());
+    fs::write(source, "changed source").unwrap();
+    assert!(!snapshot_matches_pin(&root));
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn snapshot_matches_pin(root: &Path) -> bool {
     let Ok(raw) = fs::read(root.join("pin.json")) else {
         return false;
