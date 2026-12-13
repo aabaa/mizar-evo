@@ -42,8 +42,8 @@ source pin; the Owner separately approved language edition `2026`. It is not an 
 
 The §23.2 authority tuple remains `(language edition: 2026,
 authenticated TG interface digest: missing, miz_core)`. The edition is independent of Rust edition, processor and package versions.
-The interface's immutable content, digest and authentication evidence are
-not supplied. None of the source blobs above substitutes for that digest.
+The candidate content and digest below bind a proposal, not an authenticated
+interface. None of these source blobs or hashes confers authority.
 
 ### Primitive declaration binding proposed for approval
 
@@ -53,61 +53,103 @@ not supplied. None of the source blobs above substitutes for that digest.
 | §3.4 built-in table, `set` row | Mathematically all values of U, but a distinct static radix; built-in widening only set → object (§3.5). |
 | §12.3.2 language prelude, sole predicate export `miz_core.in` | One designated non-Template root, signature object × set → formula, interpreted as TG membership in that argument order (§§9.9.2, 14.5.3). |
 
-These source selectors describe the proposed declarations; they are not
-executable declaration IDs. Their binding to the authenticated interface
-remains missing. `TGMembership` is only the coherence target label, not an
-identity digest or theorem. Equality remains logical identity in U.
-Universal mathematical sethood supplies no reverse static widening,
-Structure inheritance from set or implicit carrier projection.
+The candidate module key is `(2026, candidate digest, miz_core)`; append the
+exact selector `object`, `set` or `in` for its declaration key. These keys bind
+only the proposed record below. They are not installed executable IDs or an
+approved semantic authority. Qualification and fresh aliases preserve the key;
+ordinary predicates retain their own keys. `TGMembership` remains a coherence
+label, not the root key or a theorem.
 
-Qualification and a fresh `import miz_core as C;` preserve the same module
-and primitive root, including under lexical shadowing. A hidden or unresolved
-qualified path must fail without retrying unqualified lookup. An ordinary
-`in` predicate retains its own root and guarded definition. For an alias of
-the primitive, restore its operand map and composed polarity before applying
-any TG law; a refinement additionally requires admitted coherence and its
-complete guards. Spelling or a shared root alone transfers no unconditional law.
+### Canonical candidate and basis
 
-### Basis allocation and evidence still required
+**Proposed, unauthenticated, not embedded.** The Owner accepted the basis
+classification as a working plan. The following record makes that candidate
+exact for final review; no trusted axiom is activated by its inclusion here.
+All formulas use the designated primitive and ordinary TG domain. The
+`macros` are finite, acyclic formula abbreviations, not new primitives or
+admitted constructors. Universal sethood is the interpretation of U and the
+two guards, not a duplicate axiom or reverse static widening.
 
-The Owner accepted this allocation as a working plan, not an approved exact
-axiom inventory. Universal sethood follows §3.4 semantics without a duplicate axiom. It refines the [existing audit obligations](#evidence-and-limits).
-Exact axiom formulas, schema parameters, side conditions, source declarations
-and their authenticated interface bindings remain required for every trusted
-row; a principle's name cannot serve as its formulation.
+Canonicalize just this JSON value with
+[`canonical_json_bytes`](../../crates/mizar-artifact/src/store.rs): sorted
+object keys, compact UTF-8, array order preserved and one final LF. Hash those
+bytes with [`domain_hasher`](../../crates/mizar-session/src/hashing.rs), domain
+`mizar/tg-interface/v1` (little-endian u64 domain length, domain bytes, then
+canonical bytes; BLAKE3). The digest field and surrounding Markdown are excluded.
+The TG-PIN task commit containing this document blob records the candidate
+digest and canonical-byte hash together. Reproduce the digest from these
+canonical bytes before approving that immutable binding.
 
-| Proposed trusted-basis item | Review obligation |
+```json
+{
+  "basis": {
+    "extensionality": "(forall x (member(x,A) <=> member(x,B))) => A=B",
+    "pairing": "exists p (Pair(p,a,b))",
+    "regularity": "(exists x (member(x,A))) => exists B (member(B,A) & not exists x (member(x,A) & member(x,B)))",
+    "replacement": {"domain":"Partial functional relations are permitted; no totality is assumed. A claimed total image additionally requires forall x (member(x,A) => exists y (phi(x,y,p))).","formula":"(forall x,y,z ((phi(x,y,p) & phi(x,z,p)) => y=z)) => exists B (forall y (member(y,B) <=> exists x (member(x,A) & phi(x,y,p))))","parameters":"For each finite tuple p of distinct parameter variables and each first-order formula phi(x,y,p) over equality and member with no other free variables: x,y and parameters are distinct; A,B,z are fresh for phi and the parameters; rename bound variables to avoid capture. This is a schema over formulas, not quantification over predicates."},
+    "tarski": "exists M (member(N,M) & (forall X,Y ((member(X,M) & Sub(Y,X)) => member(Y,M))) & (forall X (member(X,M) => exists Z (member(Z,M) & forall Y (Sub(Y,X) => member(Y,Z))))) & (forall X (Sub(X,M) => (Equip(X,M) | member(X,M)))))",
+    "union": "exists B (forall x (member(x,B) <=> exists Y (member(Y,A) & member(x,Y))))"
+  },
+  "declarations": {
+    "in": {"arguments":["object","set"],"coherence_label":"TGMembership","interpretation":"member","kind":"non-Template-predicate","result":"formula"},
+    "object": {"guard":"true","interpretation":"U","kind":"static-radix"},
+    "set": {"guard":"true","interpretation":"U","kind":"static-radix"}
+  },
+  "derived_only": ["separation","empty-set","finite-ordinals","dependent-images","constructor/projection existence and uniqueness","representation and source-to-logic correspondence"],
+  "edition": "2026",
+  "logic": "Classical first-order logic with logical equality as identity; nonempty domain U; every value is an ordinary TG set; all formula variables range over U.",
+  "macros": {
+    "Edge(f,a,b)": "exists p (member(p,f) & KPair(p,a,b))",
+    "Equip(A,B)": "exists f ((forall p (member(p,f) => exists a,b (member(a,A) & member(b,B) & KPair(p,a,b)))) & (forall a (member(a,A) => exists b (member(b,B) & Edge(f,a,b)))) & (forall b (member(b,B) => exists a (member(a,A) & Edge(f,a,b)))) & (forall a,b,c ((Edge(f,a,b) & Edge(f,a,c)) => b=c)) & (forall a,b,c ((Edge(f,a,c) & Edge(f,b,c)) => a=b)))",
+    "KPair(p,a,b)": "exists s,t (Pair(s,a,a) & Pair(t,a,b) & Pair(p,s,t))",
+    "Pair(p,a,b)": "forall x (member(x,p) <=> (x=a | x=b))",
+    "Sub(A,B)": "forall x (member(x,A) => member(x,B))"
+  },
+  "module": "miz_core",
+  "notation": "forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.",
+  "schema": "mizar/tg-interface/v1",
+  "selection": "Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.",
+  "source_blobs": {
+    "03.type_system.md": "d7ca585a5496ff2062f8a4025862b36182f32ef5",
+    "09.predicates.md": "dbca5739b36e2cad15630f7a76c13ac89b50a269",
+    "12.modules_and_namespaces.md": "f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895",
+    "14.formulas.md": "1dedb2cac9e821fa49ba1db4791b025812b12739",
+    "23.package_management_and_build_system.md": "29f5855757aad3789443ba4001035f683f5702ad"
+  },
+  "source_revision": "27c42f256423e76a8768336aaa92c67cfa055086",
+  "static": {"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}
+}
+```
+
+Replacement permits a partial functional relation; total images require the
+additional recorded totality premise. Parameters and substitutions must be
+checked before an instance is admitted. The Tarski clause uses a set Z
+containing every subset, not an undeclared power-set function. `Equip` expands
+to a set of Kuratowski pairs that is a total bijection; it assumes no choice
+function. No separate infinity, choice, power-set or universe-restriction
+axiom is added. Any result needed from this candidate basis remains a proof
+obligation until admitted.
+
+The formulas follow the distinctions illustrated by
+[TARSKI_0 axioms 2–5 and scheme 1](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/tarski_0.html)
+and [TARSKI_A:1](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/tarski_a.html).
+These are reference comparisons, not imported authority or legacy proof
+transfer; no edition, G2 lock or certification pin changes.
+
+| Outstanding evidence | Admission owner and hold |
 |---|---|
-| Universal sethood | Bind the §3.4 interpretation of both guards throughout U; distinguish this from static compatibility. |
-| Extensionality | Bind equality from identical members for sets; check the designated membership and domain guards. |
-| Pairing and union | Identify the existential set-construction principles; separately justify the named constructors' definitions, result guards and uniqueness. |
-| Regularity | Supply its exact nonempty-set formulation and hypotheses; do not infer an unconditional property of an arbitrary ordinary `in`. |
-| Replacement | Supply the precise schema and checked functionality, parameter and domain conditions; distinguish partial relational images from total functions. |
-| Tarski universe axiom | Supply the exact universe statement, closure/cardinality clauses and dependencies. No universe restriction or additional principle is selected here. |
-
-Separation, empty set, finite ordinals and dependent images remain derived
-obligations, not additional trusted axioms. Require exact admitted statements
-and dependency proofs. For separation identify the bounding set and predicate
-parameters. For a dependent image prove domain formation, all guards and
-functionality, and totality where claimed; do not infer a bound from inhabitation.
-Every used constructor/projection also needs existence, uniqueness where
-applicable, conservative definition, result guards, representation and
-source-to-logic correspondence. No such evidence is supplied by this record.
-
-The versioned [HIDDEN](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/hidden.html)
-and [TARSKI](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/tarski.html)
-sources are reference material only. HIDDEN explicitly documents primitives
-outside standard verification. TARSKI:2, defs 1–5 and scheme 1 illustrate the distinct
-roles of extensionality, constructors, subset, ordered pairs and functional
-replacement; they do not authenticate this language interface or transfer
-legacy proofs. The exact universe axiom is not supplied by those examples.
+| Exact record, digest, primitive bindings and six basis entries | Owner approval of this immutable proposal; Kernel review of actual encoding/inference before use. Distribution binding and production embedding remain unimplemented. |
+| Separation and empty set | Foundation supplies bounded-predicate and empty-witness derivations from this basis; M-DEF and Kernel check definition/proof admission. |
+| Finite ordinals and dependent images | Foundation supplies exact definitions, set bounds, parameters, guards, functionality and totality where claimed; M-DEF and Kernel admit each dependency. |
+| Constructors, projections and representations actually used | Foundation supplies existence, uniqueness where applicable, conservativity, result guards and source-to-logic correspondence; M-DEF/Kernel and the consuming task require the evidence before use. |
+| Foundation agreement and persistent primitive keys | X-BASE retains its source/dependency/declaration/compatibility correspondence; S-LOCAL and downstream owners validate the approved binding without deriving authority from Base. Independent certification remains separate. |
 
 ### Owner disposition and hold
 
 The requested decision is approval of that complete, immutable authority
 record: identify the reviewed record's Git blob, approved language edition,
 authenticated TG interface and declaration bindings, accepted exact basis,
-and each outstanding proof obligation with its admission owner. The final digest, declaration bindings and exact basis remain pending.
+and each outstanding proof obligation with its admission owner. The candidate digest, declaration keys and exact formulas above are proposed; their final approval and authentication remain pending.
 The approved interface uses one processor-embedded canonical semantic record
 bound to the reviewed distribution, covering declarations, signatures and basis.
 Reuse stable identity/digest machinery; exclude prose, process IDs and enum order.
