@@ -819,7 +819,7 @@ Link it from the response and pull request. Keep it outside `doc/`.
 
 - Identify the candidate, milestone, inclusions, exclusions and decision.
 - Link each hard gate to its pass/open disposition and evidence. Include
-  the exact-tree full run, signed evidence for publication and corpus plan
+  the exact-tree full run, signed evidence for formal release and corpus plan
   (`cargo run -p mizar-test -- plan --tests-root tests --manifest tests/coverage/spec_trace.toml`).
 - Identify human review paths in `doc/spec/en/` and `tests/**/*.miz`.
   Summarize changed expectations by test, intent, outcome, phase,

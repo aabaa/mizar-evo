@@ -4,26 +4,34 @@
 
 Owner decisions `MIZAR-CI-ABOLISH` and `MIZAR-CI-FULLRUN-REMOVAL`
 (2026-11-23, with the weekly amendment) require local verification.
-GitHub Actions are disabled. Receipt acceptance grants no language or proof credit.
+GitHub Actions is off by default; its only permitted use is verifying the
+signature on a locally produced test execution record. Run all tests and builds
+locally, including focused, full and weekly checks. Do not add other required
+Actions checks or a new workflow. Receipt acceptance grants no language or proof credit.
 The [Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7665708638)
 stops [renewal development](custody_renewal.md) immediately. The
 [amendment](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666279006)
 revises the [proposed local rules](https://github.com/aabaa/mizar-evo/pull/35#issuecomment-7666277131).
-Preserve all artifacts, logs and failures. Until
-explicit Owner activation, existing controls and the development hold remain.
-Activation leaves publication controls intact and grants no signing, migration,
-protection change, bypass, push, merge or counter reset.
+Preserve all artifacts, logs and failures. The
+[local GO](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102)
+activated the simplified workflow, approved local R0 and lifted the local
+development hold. The
+[publication decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7671590226)
+and [post-merge follow-up](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7672393498)
+separate development main from formal releases under the stages below.
+Preserve historical signed receipts and counters. No signing, deployment,
+protection change, bypass or formal release follows from local GO.
 References: [OEIS D9 receipt](https://github.com/aabaa/oeis-semantic-atlas/blob/39d91933161509fbe95312efd017bdcf38f39621/docs/D9_LOCAL_TEST_RECEIPT.md),
 [D9 sanity](https://github.com/aabaa/oeis-semantic-atlas/blob/39d91933161509fbe95312efd017bdcf38f39621/docs/D9_CI_RECEIPT_SANITY.md),
 [FCL D1](https://github.com/aabaa/formal-cad-language/blob/939342784b0efac84c51035c401029e32869be4a/docs/core-local-receipts.md).
 
 ## Local development
 
-Apply the [recovery and GO decisions](todo.md#ready-order) before feature work.
-On explicit Owner R0 approval, use the reviewed unsigned full success on S
+Follow the [ready order](todo.md#ready-order). The Owner accepted the reviewed
+unsigned full success on S
 `c098c7af44493c8e847f7d7c4c67de1c1d5490a0` (tree
-`7fbb157e8c3b5ec7f51bcdbf8554322186c51823`) as the local baseline only
-if the existing logs match the recovery requirements. Count subsequent
+`7fbb157e8c3b5ec7f51bcdbf8554322186c51823`) as the local R0 baseline.
+Retain the matching recovery logs and count subsequent
 landings separately. This result covers S alone and leaves the historical
 signed count unchanged.
 
@@ -54,7 +62,8 @@ comparison baseline only after independent review and successful integration.
 | Stage | Owner and required result | Limit |
 |---|---|---|
 | Task and local integration | Worker, then Muse. Apply [Verification Cadence](autonomous_crate_development.md#verification-cadence). | Check the combined tip with focused and interaction tests. Require full success when due. |
-| Sealed publication | Muse verifies a fresh signed full success for the exact final source, tree and comparison base under trusted prior-main controls. | One such run can also cover simultaneous full triggers on that revision under identical conditions. Never transfer it to a different commit, even with the same tree. |
+| Development main | Independent AI review and test-integrity review, unfiltered local full success on the exact candidate against the current base, and explicit Owner consent per merge. Record commit/tree, inputs, checks and logs on the PR. | A second human, signed admission and an atomic evidence tag are not required. The ten-task local cadence does not replace the pre-merge full run. Follow effective GitHub protections without administrator override, self-approval, force-push or deletion. Workers do not change live settings. |
+| Formal release | Retain the [three release gates](release_criteria.md), signed evidence and separate Owner authorization. | The release-tag procedure remains a separate Owner decision. Development-main readiness grants no release permission. |
 | Weekly reconciliation | Muse runs the unfiltered suite independently on the current local integration tip and keeps its identity, logs and failures. Preserve scheduled main checks. | No substitution in either direction, even on identical inputs. |
 
 ### Solver preflight
@@ -100,9 +109,12 @@ failed full run or authorize publication. Never add steps to a v1 manifest.
 
 ## Local gate and custody
 
-This section and the rest of the document govern publication. Keep the
-existing controls pending a separate Owner decision. Local integration
-and R0 require neither remote publication, a receipt tag nor new services.
+This section and the remaining sections preserve the existing signed-receipt
+controls for separately authorized formal-release use. They do not gate local
+development or development-main publication. The release-tag procedure still
+requires a separate Owner decision; preserving this machinery does not activate
+it for a release. Local integration and R0 require neither remote publication,
+a receipt tag nor new services.
 
 After lane integration, the orchestrator seals source commit S and its exact Git tree.
 Its fixed, reviewed generator runs outside worker checkouts from orchestrator-owned storage;
@@ -151,6 +163,7 @@ with no older-receipt fallback. Revoked or expired evidence cannot authorize a s
 ## CI routing and trust exceptions
 
 Formatting, all-feature Clippy, dependency and corpus-plan validation run locally.
+The signed admission route below is separate from development-main publication.
 The installed [admission runner](../../.github/ci-receipts/admit.py) is custody-owned,
 not executed from candidate code. It loads the verifier and policy from the exact
 prior-main base into isolated storage and verifies the staged signed evidence before
@@ -158,7 +171,7 @@ publication. Missing independent controls, invalid evidence or a changed base re
 Publication checks fast-forward ancestry, uses an exact-base lease and atomically
 creates the evidence tag with the sealed source. Legacy generator publication is disabled.
 
-V1 covers all changes; path classification confers no semantic credit.
+For signed admission, V1 covers all changes; path classification confers no semantic credit.
 Trust-control changes still require independent review; candidate policy, signer,
 generator or runner cannot authorize itself. GitHub requires no Actions status checks.
 Respect the main-update restriction, independent owner-review rule, stale-approval
