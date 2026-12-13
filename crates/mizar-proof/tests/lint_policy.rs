@@ -147,8 +147,8 @@ fn proof_lib_states_boundary_and_exposes_modules_after_specs() {
     let declarations = public_module_declarations(&source);
     assert_eq!(
         declarations,
-        ["policy", "selection", "status", "witness_store"],
-        "{} may expose only the task-3 policy module, task-6 selection module, \
+        ["claim", "policy", "selection", "status", "witness_store"],
+        "{} may expose only the S-CLAIM claim module, task-3 policy module, task-6 selection module, \
          task-9 status module, and task-11 witness_store module; found \
          {declarations:?}",
         lib_path.display()
@@ -164,6 +164,7 @@ fn proof_crate_tree_contains_task_nineteen_private_test_modules() {
         files,
         [
             "Cargo.toml",
+            "src/claim.rs",
             "src/lib.rs",
             "src/policy.rs",
             "src/policy/tests.rs",
@@ -176,7 +177,7 @@ fn proof_crate_tree_contains_task_nineteen_private_test_modules() {
             "tests/determinism_suite.rs",
             "tests/lint_policy.rs"
         ],
-        "mizar-proof task 19 may contain only the policy, selection, status, \
+        "mizar-proof task 19 plus S-CLAIM may contain only the claim, policy, selection, status, \
          witness_store modules, their private test submodules, the determinism \
          suite, and the lint guard; build scripts, examples, benches, or extra \
          tests require later explicit tasks; found {files:?}"

@@ -495,3 +495,13 @@ First commit the complete unsigned descriptor and bound objects through the exis
 **Loading and handoff.** Promotion loading always validates the final manifest, every descriptor/signature/object reference and all required content commitments; the current optional reference-validation defaults are insufficient. Parse and hash the same immutable bytes retained for the Proof handoff, so a path cannot be replaced between checking and use. Compare the manifest's selected module/summary objects with the descriptor commitments, enforce root/path constraints and reject mixed publications, missing members/references, corruption or unsupported formats. This structural success produces only untrusted publication data plus the exact signed bytes/signature and bound objects. Proof's later import validator owns signature/authority verification under current importer trust, exact resolved-object/dependency comparison, policy/schema compatibility and retained imported provenance before exposing any member premise. Artifact reader success never becomes a fresh kernel result. Logical imports neither load runtime artifacts nor re-prove opaque modules; computation retains its separate gates.
 
 Artifact reports structural/content/transaction failures; Proof owns authentication, authorization, semantic binding and policy refusal. Either failure withholds the entire group's promoted premises, with no status/hash/cache fallback. Legacy or absent descriptors can still supply existing opaque signatures, but grant no promotion authority. The design introduces no public diagnostic code. Genuine local aggregate E1/E2/E4/group producers, this transport's implementation, Proof import validation and VC59 integration remain absent; no executable acceptance or coverage credit follows from this design.
+
+## Claim closure transport
+
+A versioned claim-closure sidecar may use development_artifacts as audit transport.
+It never satisfies witness coverage or mints semantic authority. The typed reader
+requires exact module/source/target/policy binding, hash/schema validation and
+per-guarantee coverage; Proof must compare with newly evaluated current records.
+Missing or old sidecars give no closure claim. Publish in a fresh artifact root
+or explicitly replace staged sidecars so an older manifest cannot retain stale
+decisions. Test canonical binary/JSON roundtrips, corruption and atomic refusal.

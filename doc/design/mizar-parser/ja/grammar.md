@@ -128,7 +128,7 @@ declaration        ::= definition_block
                      | [ visibility ] theorem_item
                      | [ visibility ] notation_decl ;
 visibility         ::= "private" | "public" ;
-theorem_status     ::= "open" | "assumed" ;
+theorem_status     ::= "draft" | "open" | "assumed" ;
 theorem_role       ::= "theorem" | "lemma" ;
 notation_decl      ::= operator_decl | synonym_def | antonym_def ;
 ```
@@ -139,7 +139,7 @@ skeleton を構築する。parser は `CompilationUnit` node を送出し、そ�
 まだ concrete でない認識済み top-level start に対応する `PlaceholderItem` node、
 skip された top-level input の `SkippedToken` recovery node が入る。認識する start は `import`、`export`、
 `definition`、`reserve`、`registration`、`theorem`、`lemma`、
-theorem-status prefix の `open` / `assumed`、visibility prefix の
+theorem-status prefix の `draft` / `open` / `assumed`、visibility prefix の
 `private` / `public`、notation start の `infix_operator`、`prefix_operator`、
 `postfix_operator`、`synonym`、`antonym` である。task 6 以降、`import` は import
 prelude がまだ開いている場合だけ concrete item になり、それより後の `import`
@@ -244,7 +244,7 @@ parsed `Annotation` prefix node があればそれら、`private` または `pub
 notation target と短い legacy theorem fragment は `PlaceholderItem` target のままである。
 template predicate argument を含む theorem payload は task 31 以後、周辺 theorem shape が
 表現可能な場合には concrete theorem target として parse される。合法 target start は
-`theorem`、`lemma`、theorem status と theorem role の組（`open` または `assumed`
+`theorem`、`lemma`、theorem status と theorem role の組（`draft`、`open` または `assumed`
 の後に `theorem` または `lemma`）、および notation start の
 `infix_operator`、`prefix_operator`、`postfix_operator`、`synonym`、`antonym` である。
 他の top-level declaration への visibility、duplicate visibility marker、dangling
@@ -1238,7 +1238,7 @@ validity は検証せず、reference resolution、proof obligation、theorem val
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" ;
+theorem_status   ::= "draft" | "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 justification    ::= justification_clause | proof_block ;
 proof_block      ::= "proof" reasoning "end" ;

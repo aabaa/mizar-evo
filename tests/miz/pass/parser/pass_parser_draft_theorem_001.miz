@@ -1,0 +1,3 @@
+:: Specification 16.1: draft is a theorem/lemma origin modifier.
+draft theorem DraftT: for X being set holds X = X;
+private draft lemma DraftL: for Y being set holds Y = Y;

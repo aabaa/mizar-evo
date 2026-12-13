@@ -942,3 +942,8 @@ cancellation、obsolete lane、collected parent、publication 権限拒否は既
 
 有限 local theorem profile は全 owner を Proof で新規検査し、status と実 VC/item/proof/seed の対応、全 export/obligation/staged witness を確認し、既存 manifest proof で各 witness を公開する。複数 owner は public のみ認め、singleton FILE acquisition、bytes と private refusal は既存経路を保つ。
 厳密な thirteen-service cohort の coherent publication は、実 discharge の完了、ATP/backend task 不在、元の現行五親、封印 Core/VC 全体一致、capture に束縛された実 Frontend 祖先を追加で要求する。hash、明示 builtin readback と SnapshotPublication は元の 2.0 artifact を保持する。capture を対応づけた一時コピーは DirectBy mapping のみに渡し、hash・保存・公開には使わない。通常 identity mapper の 1.2 制約は維持する。
+
+## Current claim closure
+
+保護された現在のソース再構築で、正確な対象と consumer の仮定許可を Proof に渡す。ソース、Cargo、snapshot/session の再検査と既存の witness 公開条件を保持する。
+[Canonical English](../en/frontend_adapter.md#current-claim-closure).

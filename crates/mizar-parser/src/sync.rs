@@ -49,14 +49,18 @@ impl SynchronizationSet {
         }
     }
 
-    fn matches(self, token: &ParserToken) -> Option<SynchronizationBoundary> {
+    fn matches(
+        self,
+        token: &ParserToken,
+        next: Option<&ParserToken>,
+    ) -> Option<SynchronizationBoundary> {
         if self.semicolon && is_reserved_symbol_token(token, ";") {
             return Some(SynchronizationBoundary::Semicolon);
         }
         if self.end_keyword && is_reserved_word_token(token, "end") {
             return Some(SynchronizationBoundary::EndKeyword);
         }
-        if self.top_level_item_keyword && is_top_level_item_keyword(token) {
+        if self.top_level_item_keyword && is_top_level_item_keyword(token, next) {
             return Some(SynchronizationBoundary::TopLevelItemKeyword);
         }
         None
@@ -77,7 +81,7 @@ pub(super) fn synchronize(
     let mut skipped_end = None;
 
     while let Some(token) = cursor.current() {
-        if let Some(boundary) = set.matches(token) {
+        if let Some(boundary) = set.matches(token, cursor.peek(1)) {
             return Synchronization {
                 boundary,
                 skipped_range: skipped_range(token.span.source_id, skipped_start, skipped_end),
@@ -97,12 +101,19 @@ pub(super) fn boundary_at(
     cursor: &TokenCursor<'_>,
     set: SynchronizationSet,
 ) -> Option<SynchronizationBoundary> {
-    cursor.current().and_then(|token| set.matches(token))
+    cursor
+        .current()
+        .and_then(|token| set.matches(token, cursor.peek(1)))
 }
 
-pub(super) fn is_top_level_item_keyword(token: &ParserToken) -> bool {
+pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&ParserToken>) -> bool {
     token.kind == ParserTokenKind::ReservedWord
-        && TOP_LEVEL_ITEM_KEYWORDS.contains(&token.text.as_ref())
+        && (TOP_LEVEL_ITEM_KEYWORDS.contains(&token.text.as_ref())
+            || (token.text.as_ref() == "draft"
+                && next.is_some_and(|next| {
+                    next.kind == ParserTokenKind::ReservedWord
+                        && matches!(next.text.as_ref(), "theorem" | "lemma")
+                })))
 }
 
 pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
@@ -176,7 +187,7 @@ fn has_statement_body_marker_before_boundary(cursor: &TokenCursor<'_>) -> bool {
         }
         if is_reserved_word_token(token, "end")
             || (token.kind == ParserTokenKind::ReservedSymbol && token.text.as_ref() == ";")
-            || is_top_level_item_keyword(token)
+            || is_top_level_item_keyword(token, cursor.token_at(cursor.position() + lookahead + 1))
         {
             return false;
         }
@@ -297,11 +308,13 @@ mod tests {
 
     #[test]
     fn synchronization_does_not_treat_other_reserved_words_as_top_level_items() {
-        assert_sync_boundary(
-            vec![token(ParserTokenKind::ReservedWord, "func", 0, 4)],
-            SynchronizationBoundary::Eof,
-            Some((0, 4)),
-        );
+        for word in ["func", "draft"] {
+            assert_sync_boundary(
+                vec![token(ParserTokenKind::ReservedWord, word, 0, word.len())],
+                SynchronizationBoundary::Eof,
+                Some((0, word.len())),
+            );
+        }
     }
 
     #[test]

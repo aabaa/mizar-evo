@@ -23,6 +23,7 @@ pub const DEFAULT_CHECKER_SCHEMA_VERSION: u16 = 1;
 /// Active verifier policy used above evidence production and below publication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifierPolicy {
+    claim_allowances: Vec<(String, String)>,
     schema_version: u16,
     profile_id: String,
     build_mode: BuildMode,
@@ -42,6 +43,7 @@ impl VerifierPolicy {
     #[must_use]
     pub fn release() -> Self {
         Self {
+            claim_allowances: Vec::new(),
             schema_version: POLICY_SCHEMA_VERSION,
             profile_id: "release".to_owned(),
             build_mode: BuildMode::Release,
@@ -216,6 +218,18 @@ impl VerifierPolicy {
         self.optional_checks
     }
 
+    /// Consumer approvals are data until matched to current admitted claim meaning.
+    pub fn claim_allowances(&self) -> &[(String, String)] {
+        &self.claim_allowances
+    }
+
+    #[must_use]
+    pub fn with_claim_allowances(mut self, mut allowances: Vec<(String, String)>) -> Self {
+        allowances.sort();
+        self.claim_allowances = allowances;
+        self
+    }
+
     #[must_use]
     pub const fn with_optional_checks(mut self, value: Option<bool>) -> Self {
         self.optional_checks = value;
@@ -281,6 +295,13 @@ impl VerifierPolicy {
         }
         if let Some(value) = self.optional_checks {
             hash.field_bool("optional_checks", value);
+        }
+        if !self.claim_allowances.is_empty() {
+            hash.field_u64("claim_allowance_count", self.claim_allowances.len() as u64);
+            for (identity, fingerprint) in &self.claim_allowances {
+                hash.field_str("claim_allowance_identity", identity);
+                hash.field_str("claim_allowance_fingerprint", fingerprint);
+            }
         }
         if let Some((context, targets, minimum, optional)) = &self.effective_context {
             hash.field_bytes("effective_context", context.as_bytes());

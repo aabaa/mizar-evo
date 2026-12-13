@@ -134,7 +134,7 @@ declaration        ::= definition_block
                      | [ visibility ] theorem_item
                      | [ visibility ] notation_decl ;
 visibility         ::= "private" | "public" ;
-theorem_status     ::= "open" | "assumed" ;
+theorem_status     ::= "draft" | "open" | "assumed" ;
 theorem_role       ::= "theorem" | "lemma" ;
 notation_decl      ::= operator_decl | synonym_def | antonym_def ;
 ```
@@ -146,7 +146,7 @@ child. The `ItemList` contains source-ordered concrete item nodes,
 `SkippedToken` recovery nodes for skipped top-level input. Recognized starts
 are `import`, `export`, `definition`,
 `reserve`, `registration`, `theorem`, `lemma`, theorem-status prefixes
-`open` / `assumed`, visibility prefixes `private` / `public`,
+`draft` / `open` / `assumed`, visibility prefixes `private` / `public`,
 and notation starts `infix_operator`, `prefix_operator`, `postfix_operator`,
 `synonym`, and `antonym`. After task 6, `import` is a concrete item only while
 the import prelude is still open; later `import` tokens are recovered as
@@ -258,7 +258,7 @@ lemma targets use concrete `TheoremItem` / `LemmaItem` nodes; notation targets
 and short legacy theorem fragments remain `PlaceholderItem` targets. Task 31
 parses theorem payloads with template predicate arguments as concrete theorem
 targets when the surrounding theorem shape is represented. Legal target
-starts are `theorem`, `lemma`, theorem status plus theorem role (`open`
+starts are `theorem`, `lemma`, theorem status plus theorem role (`draft`, `open`
 or `assumed` followed by `theorem` or `lemma`), and notation
 starts `infix_operator`, `prefix_operator`, `postfix_operator`, `synonym`, and
 `antonym`. Visibility on other top-level declarations, duplicate visibility
@@ -1330,7 +1330,7 @@ and proof obligations or theorem validity are not checked.
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" ;
+theorem_status   ::= "draft" | "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 justification    ::= justification_clause | proof_block ;
 proof_block      ::= "proof" reasoning "end" ;

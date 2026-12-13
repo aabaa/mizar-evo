@@ -15032,7 +15032,10 @@ impl Parser {
     fn is_theorem_status_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
             token.kind == ParserTokenKind::ReservedWord
-                && matches!(token.text.as_ref(), "open" | "assumed" | "conditional")
+                && matches!(
+                    token.text.as_ref(),
+                    "open" | "assumed" | "draft" | "conditional"
+                )
         })
     }
 
@@ -15046,7 +15049,7 @@ impl Parser {
         match token.text.as_ref() {
             "theorem" | "lemma" | "infix_operator" | "prefix_operator" | "postfix_operator"
             | "synonym" | "antonym" => true,
-            "open" | "assumed" | "conditional" => {
+            "open" | "assumed" | "draft" | "conditional" => {
                 self.request.tokens.get(position + 1).is_some_and(|next| {
                     next.kind == ParserTokenKind::ReservedWord
                         && matches!(next.text.as_ref(), "theorem" | "lemma")
@@ -17878,10 +17881,9 @@ impl Parser {
     }
 
     fn is_top_level_keyword_at(&self, position: usize) -> bool {
-        self.request
-            .tokens
-            .get(position)
-            .is_some_and(is_top_level_item_keyword)
+        self.request.tokens.get(position).is_some_and(|token| {
+            is_top_level_item_keyword(token, self.request.tokens.get(position + 1))
+        })
     }
 
     fn is_prefix_continuation_at(&self, head: usize, cursor: usize) -> bool {
@@ -17895,7 +17897,7 @@ impl Parser {
             token.kind == ParserTokenKind::ReservedWord
                 && matches!(
                     token.text.as_ref(),
-                    "open" | "assumed" | "conditional" | "private" | "public"
+                    "open" | "assumed" | "draft" | "conditional" | "private" | "public"
                 )
         })
     }

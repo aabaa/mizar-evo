@@ -3,7 +3,7 @@
 現行 API: R5 により raw statement/reference/witness と旧 proof-local declaration の raw producer 入口・installer・classifier・専用 fixture test を全構成から削除した。認証済み original-source transport と共有 live lower API は保持する。以下の Task 番号付き節は履歴契約であり、現行 API を追加しない。
 
 owner metadata enum は opt-in theorem-skeleton checker 向けに
-`SourceTheoremRole::Lemma` と `SourceTheoremStatus::{Open, Assumed}` も表す。
+`SourceTheoremRole::Lemma` と `SourceTheoremStatus::{Open, Assumed, Draft}` も表す。
 
 > canonical languageはEnglish。英語版:
 > [../en/source_statement.md](../en/source_statement.md)。

@@ -1,0 +1,12 @@
+schema_version = 1
+id = "pass_parser_draft_theorem_001"
+kind = "pass"
+stage = "parse_only"
+domain = "parser.theorems"
+source = "pass_parser_draft_theorem_001.miz"
+expected_outcome = "pass"
+expected_phase = "parse"
+diagnostic_codes = []
+tags = ["active_parse_only"]
+spec_refs = ["spec.en.16.theorem_proof_items.parser"]
+notes = "Specification-derived draft theorem/lemma origin and visibility prefix parsing only; no proof or closure credit."
