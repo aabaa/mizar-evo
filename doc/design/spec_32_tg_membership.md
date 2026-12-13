@@ -18,25 +18,104 @@ Record exactly which ordinary TG principles are trusted in the pinned Foundation
 
 ## TG authority pin prerequisite
 
-**Proposed for Owner review; no exact pin approved here.** The
+**Draft authority record for Owner review; approval pending.** The
 [TG-PIN ready-order entry](todo.md#ready-order) separates this prerequisite
 from S-LOCAL, whose freeze and implementation remain parked. The language
 prelude precedes Foundation (§12.3); Base source cannot create its authority.
 
-Present the following unresolved inputs together for an exact Owner decision:
+### Candidate source binding
 
-| Input | Required review material; current disposition |
+The candidate specification revision is
+[`27c42f256423e76a8768336aaa92c67cfa055086`](https://github.com/aabaa/mizar-evo/commit/27c42f256423e76a8768336aaa92c67cfa055086).
+The following Git blobs bind the complete files at that revision; the cited
+sections locate the declarations and constraints being proposed. This is a
+source pin, not an approved language edition or authenticated TG interface.
+
+| Source and location | Git blob |
 |---|---|
-| Language/TG interface | Immutable language edition and authenticated interface revision, source locations and content binding; exact pin not supplied. |
-| Primitive declarations | Authoritative object/set identities, designated `miz_core.in` root and object × set signature; exact identity tuple not supplied. `TGMembership` is only the specification's coherence target label. |
-| Trusted basis | Inventory of trusted principles versus derived results and the required hypotheses/evidence under the obligations above; no exact inventory accepted. |
-| Foundation correspondence | X-BASE's separate source/dependency/declaration pin must agree with the approved language interface; no source or proof admission follows from this proposal. |
+| [Type system §§3.4–5](../spec/en/03.type_system.md#34-built-in-types) | `d7ca585a5496ff2062f8a4025862b36182f32ef5` |
+| [Primitive encoding §9.9.2](../spec/en/09.predicates.md#992-built-in-predicates) | `dbca5739b36e2cad15630f7a76c13ac89b50a269` |
+| [Language prelude §12.3.2](../spec/en/12.modules_and_namespaces.md#1232-resolution-rules) | `f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895` |
+| [Membership §14.5.3](../spec/en/14.formulas.md#1453-set-membership) | `1dedb2cac9e821fa49ba1db4791b025812b12739` |
+| [Virtual-module identity §23.2](../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution) | `29f5855757aad3789443ba4001035f683f5702ad` |
+
+The §23.2 authority tuple remains `(language edition: missing,
+authenticated TG interface digest: missing, miz_core)`. The edition cannot
+be inferred from the revision date or Chapter 23's example metadata.
+The interface's immutable content, digest and authentication evidence are
+not supplied. None of the source blobs above substitutes for that digest.
+
+### Primitive declaration binding proposed for approval
+
+| Declaration selector in the pinned sources | Required interpretation and static boundary |
+|---|---|
+| §3.4 built-in table, `object` row | All values of ordinary TG domain U; static object identity. |
+| §3.4 built-in table, `set` row | Mathematically all values of U, but a distinct static radix; built-in widening only set → object (§3.5). |
+| §12.3.2 language prelude, sole predicate export `miz_core.in` | One designated non-Template root, signature object × set → formula, interpreted as TG membership in that argument order (§§9.9.2, 14.5.3). |
+
+These source selectors describe the proposed declarations; they are not
+executable declaration IDs. Their binding to the authenticated interface
+remains missing. `TGMembership` is only the coherence target label, not an
+identity digest or theorem. Equality remains logical identity in U.
+Universal mathematical sethood supplies no reverse static widening,
+Structure inheritance from set or implicit carrier projection.
+
+Qualification and a fresh `import miz_core as C;` preserve the same module
+and primitive root, including under lexical shadowing. A hidden or unresolved
+qualified path must fail without retrying unqualified lookup. An ordinary
+`in` predicate retains its own root and guarded definition. For an alias of
+the primitive, restore its operand map and composed polarity before applying
+any TG law; a refinement additionally requires admitted coherence and its
+complete guards. Spelling or a shared root alone transfers no unconditional law.
+
+### Basis allocation and evidence still required
+
+The following allocation is proposed for review, not an accepted axiom
+inventory. It refines the [existing audit obligations](#evidence-and-limits).
+Exact axiom formulas, schema parameters, side conditions, source declarations
+and their authenticated interface bindings remain required for every trusted
+row; a principle's name cannot serve as its formulation.
+
+| Proposed trusted-basis item | Review obligation |
+|---|---|
+| Universal sethood | Bind the §3.4 interpretation of both guards throughout U; distinguish this from static compatibility. |
+| Extensionality | Bind equality from identical members for sets; check the designated membership and domain guards. |
+| Pairing and union | Identify the existential set-construction principles; separately justify the named constructors' definitions, result guards and uniqueness. |
+| Regularity | Supply its exact nonempty-set formulation and hypotheses; do not infer an unconditional property of an arbitrary ordinary `in`. |
+| Replacement | Supply the precise schema and checked functionality, parameter and domain conditions; distinguish partial relational images from total functions. |
+| Tarski universe axiom | Supply the exact universe statement, closure/cardinality clauses and dependencies. No universe restriction or additional principle is selected here. |
+
+Separation, empty set, finite ordinals and dependent images remain derived
+obligations, not additional trusted axioms. Require exact admitted statements
+and dependency proofs. For separation identify the bounding set and predicate
+parameters. For a dependent image prove domain formation, all guards and
+functionality, and totality where claimed; do not infer a bound from inhabitation.
+Every used constructor/projection also needs existence, uniqueness where
+applicable, conservative definition, result guards, representation and
+source-to-logic correspondence. No such evidence is supplied by this record.
+
+The versioned [HIDDEN](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/hidden.html)
+and [TARSKI](https://mizar.uwb.edu.pl/version/8.1.15_5.94.1493/html/tarski.html)
+sources are reference material only. HIDDEN explicitly documents primitives
+outside standard verification. TARSKI:2, defs 1–5 and scheme 1 illustrate the distinct
+roles of extensionality, constructors, subset, ordered pairs and functional
+replacement; they do not authenticate this language interface or transfer
+legacy proofs. The exact universe axiom is not supplied by those examples.
+
+### Owner disposition and hold
 
 The requested decision is approval of that complete, immutable authority
-record, including explicit unresolved proof obligations. This preparation
-does not fill missing inputs or authorize new axioms. Missing, changed or
-incompatible inputs keep S-LOCAL parked; a changed pin requires renewed review.
-The existing first-source handoff and later admission owners remain unchanged.
+record: identify the reviewed record's Git blob, approved language edition,
+authenticated TG interface and declaration bindings, accepted exact basis,
+and each outstanding proof obligation with its admission owner. These inputs
+are pending; approval of this draft's source binding alone cannot release the hold.
+X-BASE must separately supply its source, dependency, declaration and
+compatibility pins and demonstrate agreement with the approved interface.
+Missing, changed, stale or incompatible authority or required correspondence
+keeps S-LOCAL freeze and implementation parked; a changed pin requires renewed
+review. The existing first-source handoff and later admission owners remain
+unchanged. This draft supplies no source admission, Foundation proof, semantic
+implementation, coverage credit or publication authority.
 
 ## Bounded impact at [planning input](https://github.com/aabaa/mizar-evo/commit/7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f)
 
