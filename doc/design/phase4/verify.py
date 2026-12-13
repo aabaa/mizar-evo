@@ -89,6 +89,10 @@ def validate_graph(rows):
             require(p not in i[t] and not any(p in final[q] for q in i[t] | v[t]),
                     f"redundant V: {p} -> {t}")
     # Independent safety and producer checks, never used for DAG generation.
+    for t in ("S-LOCAL", "S-POL", "X-BASE"):
+        require("S-PKG" in f[t], f"missing identity contract: {t}")
+    require("TG-PIN" in f["S-LOCAL"], "missing TG interface contract")
+    require("TG-PIN" in v["S-LOCAL"], "missing final TG authority")
     for r in rows:
         t, lane = r[:2]
         if lane in {"S", "A", "M"} and t != "PLAN":
@@ -99,8 +103,6 @@ def validate_graph(rows):
             require("AUTH" in impl[t] and t in impl["R0"], f"repair not gated: {t}")
         require(t in final["G1"] | final["G2"] | final["G3"] | {"G1","G2","G3"},
                 f"unconsumed task: {t}")
-    for t in ("S-LOCAL", "S-POL", "X-BASE"):
-        require("S-PKG" in f[t], f"missing identity contract: {t}")
     for t, pin in {"M-SEQ": "X-BASE", "A-BOOL": "X-BASE", "M-DEF": "X-REL",
                    "A-NUM": "X-NUM", "A-DATA": "X-DATA"}.items():
         require(pin in f[t], f"missing Base freeze pin: {t}")
@@ -252,6 +254,8 @@ def main():
                 ("R-ATP", 6, "AUTH", "missing producer for R-ATP"),
                 ("R0", 6, "R-WORD R-DIAG R-TRUST", "repair not gated: R-ATP"),
                 ("S-LOCAL", 5, "-", "missing identity contract"),
+                ("S-LOCAL", 5, "S-PKG", "missing TG interface contract"),
+                ("S-LOCAL", 7, "-", "missing final TG authority"),
                 ("M-SEQ", 6, "S-LOCAL", "missing local or Base source"),
                 ("A-BOOL", 6, "S-LOCAL", "missing local or Base source"),
                 ("M-SEQ", 5, "-", "missing Base freeze pin: M-SEQ"),
@@ -273,9 +277,6 @@ def main():
                 ("S-LOCAL", 6, "PLAN", "recovery bypass")]:
             edit = [r.copy() for r in rows]
             next(r for r in edit if r[0]==t)[field] = value
-            if t == "S-LOCAL" and label == "recovery bypass":
-                # Keep TG-PIN reachable without restoring S-LOCAL's R0 implementation edge.
-                next(r for r in edit if r[0]==t)[7] = "TG-PIN"
             reject(label, validate_graph, edit)
         reject("audit coverage", validate_gaps, routes[:-1], final, None)
         reject("duplicate gap", validate_gaps, routes+routes[:1], final, None)

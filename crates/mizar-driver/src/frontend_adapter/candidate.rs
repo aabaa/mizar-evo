@@ -537,18 +537,11 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         };
         let resolver_module =
             mizar_resolve::resolved_ast::ModuleId::new(module.package.clone(), module.path.clone());
-        let Some((arena, env)) =
-            mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &resolver_module)?
+        let Some((arena, env, scope)) =
+            mizar_resolve::symbols::source_local_theorem_inputs(ast, &resolver_module)?
         else {
             return Ok(None);
         };
-        if mizar_resolve::symbols::source_theorem_module_candidates(ast, &arena, &env)?.is_none() {
-            return Ok(None);
-        }
-        let scope = mizar_resolve::names::SourceVariableScopeResolver::resolve_proof_occurrences(
-            mizar_resolve::names::SourceVariableScopeInput::new(ast, &resolver_module, &env),
-        )
-        .map_err(|error| format!("{error:?}"))?;
         let metadata =
             mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)?;
         let (scope, labels, resolved) = mizar_resolve::symbols::source_proof_inputs(&arena, &env)?;

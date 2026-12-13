@@ -1,6 +1,276 @@
 use super::*;
 use mizar_ir::publisher::OutputAuthorization;
 
+mod s_local {
+    use super::*;
+    use mizar_frontend::{
+        orchestration::Frontend,
+        source::{FrontendSourceLoader, SourceUnitRequest},
+    };
+    use mizar_resolve::symbols::source_local_theorem_inputs as prepare;
+
+    struct NoImports;
+
+    impl LexicalSummaryProvider for NoImports {
+        fn resolve_imports(
+            &self,
+            _: &LexicalEnvironmentRequest<'_>,
+        ) -> Result<mizar_frontend::lexical_env::ResolvedImports, FrontendLexicalEnvironmentError>
+        {
+            Ok(mizar_frontend::lexical_env::ResolvedImports {
+                imports: vec![],
+                summaries: vec![],
+                diagnostics: vec![],
+            })
+        }
+    }
+
+    fn parsed(
+        text: &str,
+        ids: &InMemorySessionIdAllocator,
+    ) -> FrontendOutput<<MizarParserSeam as ParserSeam>::Ast> {
+        let fixture = Fixture::new(text.as_bytes());
+        let output = Frontend::new(
+            FrontendSourceLoader::new(DiskSourceLoader::new(fixture.root.join("alpha"))),
+            NoImports,
+            MizarParserSeam,
+        )
+        .run(
+            SourceUnitRequest {
+                snapshot: snapshot_id(0x51),
+                input: SourceInput {
+                    package_id: PackageId::new("alpha"),
+                    module_path: ModulePath::new("main"),
+                    normalized_path: fixture.version.normalized_path.clone(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk {
+                        path: "src/main.miz".into(),
+                    },
+                },
+            },
+            ids,
+        )
+        .unwrap();
+        assert_eq!(output.source.edition, Edition::new("2026"));
+        output
+    }
+
+    const LOCAL: &str =
+        "theorem T: for X being object holds X = X proof let X be object; thus X = X; end;";
+
+    #[test]
+    fn original_local_source_reaches_checker() {
+        let output = parsed(LOCAL, &InMemorySessionIdAllocator::new());
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let ast = output.ast.as_ref().unwrap();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let (arena, env, scope) = prepare(ast, &module).unwrap().unwrap();
+        assert_eq!(arena.source_id(), ast.source_id);
+        assert_eq!(env.module_id(), &module);
+        assert_eq!(scope.source_id(), ast.source_id);
+        assert_eq!(scope.bindings().len(), 2);
+        assert_eq!(
+            scope
+                .references()
+                .iter()
+                .map(|r| r.binding().index())
+                .collect::<Vec<_>>(),
+            [0, 0, 1, 1]
+        );
+        mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope).unwrap();
+    }
+
+    #[test]
+    fn reload_preserves_local_keys_and_rejects_mixed_provenance() {
+        use mizar_checker::type_checker::check_source_theorem_metadata as check;
+        let ids = InMemorySessionIdAllocator::new();
+        let outputs = [parsed(LOCAL, &ids), parsed(LOCAL, &ids)];
+        let asts = outputs.each_ref().map(|output| {
+            assert!(output.diagnostics.is_empty());
+            output.ast.as_ref().unwrap()
+        });
+        assert_ne!(asts[0].source_id, asts[1].source_id);
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let inputs = asts.map(|ast| prepare(ast, &module).unwrap().unwrap());
+        let symbol_keys = inputs.each_ref().map(|(_, env, _)| {
+            env.symbols()
+                .iter()
+                .map(|entry| entry.symbol().clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(symbol_keys[0], symbol_keys[1]);
+        assert_eq!(symbol_keys[0].len(), 1);
+        let binding_keys = inputs.each_ref().map(|(_, _, scope)| {
+            scope
+                .bindings()
+                .iter()
+                .map(|b| {
+                    (
+                        scope.module_id(),
+                        b.id(),
+                        b.kind(),
+                        b.spelling(),
+                        b.scope(),
+                        b.ordinal(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(binding_keys[0], binding_keys[1]);
+        assert_ne!(binding_keys[0][0], binding_keys[0][1]);
+        let references = inputs.each_ref().map(|(_, _, scope)| {
+            scope
+                .references()
+                .iter()
+                .map(|r| {
+                    (
+                        r.id(),
+                        r.kind(),
+                        r.spelling(),
+                        r.scope(),
+                        r.ordinal(),
+                        r.binding(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(references[0], references[1]);
+        for (arena, env, scope) in &inputs {
+            check(arena, env, scope).unwrap();
+        }
+        assert!(check(&inputs[0].0, &inputs[1].1, &inputs[0].2).is_err());
+        assert!(check(&inputs[0].0, &inputs[0].1, &inputs[1].2).is_err());
+        for foreign in [
+            ResolverModuleId::new(PackageId::new("beta"), ModulePath::new("main")),
+            ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("other")),
+        ] {
+            let (_, env, scope) = prepare(asts[0], &foreign).unwrap().unwrap();
+            assert!(
+                env.symbols()
+                    .iter()
+                    .all(|entry| entry.symbol().module() == &foreign)
+            );
+            assert!(
+                env.symbols()
+                    .iter()
+                    .all(|entry| !symbol_keys[0].contains(entry.symbol()))
+            );
+            assert_ne!(scope.module_id(), inputs[0].2.module_id());
+            assert!(check(&inputs[0].0, &env, &scope).is_err());
+        }
+        let changed = parsed(&LOCAL.replace('X', "Y"), &ids);
+        assert!(changed.diagnostics.is_empty());
+        let (arena, env, scope) = prepare(changed.ast.as_ref().unwrap(), &module)
+            .unwrap()
+            .unwrap();
+        check(&arena, &env, &scope).unwrap();
+        assert!(check(&inputs[0].0, &inputs[0].1, &scope).is_err());
+    }
+
+    #[test]
+    fn invalid_local_scopes_refuse_before_checking() {
+        use mizar_resolve::names::{
+            SourceVariableScopeError as Error, SourceVariableScopeInput as Input,
+            SourceVariableScopeResolver as Resolver,
+        };
+        let ids = InMemorySessionIdAllocator::new();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        for (text, expected) in [
+            (
+                "theorem T: 0 = 0 proof thus Y = Y; let Y be object; end;",
+                Error::ForwardReference,
+            ),
+            (
+                "theorem T: 0 = 0 proof now let Y be object; thus Y = Y; end; thus Y = Y; end;",
+                Error::UnresolvedReference,
+            ),
+            (
+                "theorem T: 0 = 0 proof thus Y = Y; end;",
+                Error::UnresolvedReference,
+            ),
+        ] {
+            let output = parsed(text, &ids);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text}: {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.as_ref().unwrap();
+            let (_, env) =
+                mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                Resolver::resolve_proof_occurrences(Input::new(ast, &module, &env)),
+                Err(expected),
+                "{text}"
+            );
+            assert!(!matches!(prepare(ast, &module), Ok(Some(_))), "{text}");
+        }
+        let duplicate = parsed(&format!("{LOCAL}\n{LOCAL}"), &ids);
+        assert!(duplicate.diagnostics.is_empty());
+        assert!(matches!(
+            prepare(duplicate.ast.as_ref().unwrap(), &module),
+            Ok(None)
+        ));
+        let recovered = parsed("theorem T: 0 = 0 proof thus 0 = ; end;", &ids);
+        assert!(!recovered.diagnostics.is_empty());
+        assert!(!matches!(
+            prepare(recovered.ast.as_ref().unwrap(), &module),
+            Ok(Some(_))
+        ));
+    }
+
+    #[test]
+    fn unsupported_membership_cannot_acquire_local_theorem_credit() {
+        let ids = InMemorySessionIdAllocator::new();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let membership = "theorem T: for x being object for S being set holds x in S proof let x be object; let S be set; thus x in S; end;";
+        for (text, unresolved_imports) in [
+            (membership.to_owned(), 0),
+            (membership.replace("x in S", "x miz_core.in S"), 0),
+            (
+                format!(
+                    "import miz_core as core; {}",
+                    membership.replace("x in S", "x core.in S")
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "import alpha as miz_core; {}",
+                    membership.replace("x in S", "x miz_core.in S")
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "definition let x be object; let S be set; pred x in S means x = S; end; {LOCAL}"
+                ),
+                0,
+            ),
+        ] {
+            let output = parsed(&text, &ids);
+            assert_eq!(
+                output.diagnostics.len(),
+                unresolved_imports,
+                "{text}: {:?}",
+                output.diagnostics
+            );
+            assert!(output.diagnostics.iter().all(|diagnostic|
+                diagnostic.code == mizar_frontend::orchestration::DiagnosticCode::LexicalEnvironment(
+                    mizar_frontend::lexical_env::LexicalEnvironmentDiagnosticCode::UnresolvedImport
+                )
+            ), "{text}: {:?}", output.diagnostics
+            );
+            assert!(
+                matches!(prepare(output.ast.as_ref().unwrap(), &module), Ok(None)),
+                "{text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn native_theorem_metadata_storage_replay_preserves_genuine_outputs() {
     use mizar_checker::{

@@ -7198,6 +7198,36 @@ pub fn source_theorem_module_original_inputs(
     Ok(Some((arena, collected.into_env())))
 }
 
+/// Prepares original-source inputs for the closed local theorem Checker path.
+///
+/// The candidate gate precedes scope resolution. These inputs grant no TG
+/// authority and do not extend the admitted source profile.
+// Rationale: share the existing three owner values without a result wrapper.
+#[allow(clippy::type_complexity)]
+pub fn source_local_theorem_inputs(
+    ast: &SurfaceAst,
+    module: &ModuleId,
+) -> Result<
+    Option<(
+        SurfaceResolvedArena,
+        SymbolEnv,
+        crate::names::ResolvedVariableScope,
+    )>,
+    String,
+> {
+    let Some((arena, symbols)) = source_theorem_module_original_inputs(ast, module)? else {
+        return Ok(None);
+    };
+    if source_theorem_module_candidates(ast, &arena, &symbols)?.is_none() {
+        return Ok(None);
+    }
+    let scope = crate::names::SourceVariableScopeResolver::resolve_proof_occurrences(
+        crate::names::SourceVariableScopeInput::new(ast, module, &symbols),
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    Ok(Some((arena, symbols, scope)))
+}
+
 /// Projects bounded source-shaped semantics from the genuine theorem module pair.
 pub fn source_theorem_module_semantic_payload(
     ast: &SurfaceAst,

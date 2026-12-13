@@ -1,6 +1,6 @@
 # Task TG-PIN: TG authority and primitive identity prerequisite
 Canonical language: English. [Japanese pointer](../ja/TG-PIN.md).
-Status: proposed for Owner review; exact authority pin pending. Tier: full.
+Status: interface approved in [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063); exact authority pin pending. Tier: full.
 Owner: [mizar-resolve](../../mizar-resolve/en/00.crate_plan.md#task-index),
 coordinating Foundation and Kernel review. Consumer: S-LOCAL; X-BASE retains
 the separate Foundation source handoff. Depends on local R0 and the
@@ -14,7 +14,8 @@ Apply [§3.4](../../../spec/en/03.type_system.md#34-built-in-types),
 [TG basis obligations](../../spec_32_tg_membership.md#evidence-and-limits).
 The [S-LOCAL row](../../todo.md#ready-order) currently requires an implicit
 core identity without an exact reviewed authority record (design gap).
-Park S-LOCAL freeze and implementation until this prerequisite is accepted.
+The Owner released S-LOCAL freeze and local implementation; final acceptance
+requires the approved exact authority and applicable X-BASE correspondence.
 
 Prepare one Owner decision in the existing TG design document: identify the
 exact reviewed specification/interface revision and source locations; bind
@@ -37,7 +38,7 @@ TG-PIN depend on S-LOCAL or claim that either supplies Foundation proofs.
 Documentation-only case cap: three inspection cases, with no new fixtures.
 1. A complete proposed record identifies every authority input and its
    approval status; only an explicit Owner decision permits S-LOCAL to resume.
-2. Missing, changed or incompatible authority keeps S-LOCAL parked, even with
+2. Missing, changed or incompatible authority blocks final S-LOCAL acceptance, even with
    identical spellings or a valid Cargo key. Re-review a changed pin.
 3. Primitive qualification and fresh prelude aliases retain the same root;
    ordinary membership, signed/permuted aliases and refinements gain no TG
@@ -54,4 +55,4 @@ The coverage audit gains no implementation or proof credit.
 Require independent contract review, dedicated TG/trust review and combined
 final diff review. Run both policy lints, planning DAG/negative checks and
 local links. This preparation exits with an Owner-reviewable proposal and an
-explicit hold; the TG-PIN output remains pending until the exact pin is approved.
+explicit final-acceptance hold; TG-PIN remains pending until the exact pin is approved.

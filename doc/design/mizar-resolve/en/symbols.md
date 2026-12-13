@@ -890,3 +890,10 @@ Calibrate genuine foreign Frontend/collection, imports/extra declarations/privat
 ## Terminating Algorithm Label Boundary
 
 For the exact terminating labelled direct header, algorithm projection selects the name after the label/colon; the shared unlabelled name helper stays unchanged. Keep the full declaration origin and label-bearing opaque signature/raw syntax payload. The [label identity producer](labels.md#purpose) retains actual owners and original tokens; citation/promotion remain deferred, and existing variable/type/export consumer profiles remain unchanged.
+
+## Source-local theorem preparation
+
+`source_local_theorem_inputs` composes the original collector, closed theorem
+candidate gate and proof-occurrence resolver for Driver's existing gated paths.
+It returns the original arena/env/scope tuple; no TG binding is produced.
+Final prelude admission remains open under the [task index](00.crate_plan.md#task-index).
