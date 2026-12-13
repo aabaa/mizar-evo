@@ -93,7 +93,7 @@ expose しない。
 
 ## 証跡評価の設計
 
-これは非公開の診断用評価のみを対象とする。通常のserviceは言語仕様21.7の信頼されたBatSat再探索を維持する。実際のregistration candidateに対し通常serviceでtarget、profile、極性、文脈、importを検査した後、`encode_formula_evidence`から正確で不変の問題を得る。この評価は独立したadmissionの代替でも証跡に基づくstatus公開でもなく、FOL・等号検査を複製しない。本番移行には別途レビューしたadmission共有と仕様変更の承認が必要である。
+これは非公開の診断用評価のみを対象とする。通常のserviceは言語仕様21.7の信頼されたBatSat再探索を維持する。PERF-D07では先に通常の受理検査を行った。[SAT-EVAL](../../sat_evaluation.md#sat-eval-comparison-after-r0)では登録の引き渡し情報と候補を再構築して対応を確かめ、`encode_formula_evidence`を直接呼ぶ。BatSatは比較用に別途実行する。この評価は独立したadmissionの代替でも証跡に基づくstatus公開でもなく、FOL・等号検査を複製しない。本番移行には別途レビューしたadmission共有と仕様変更の承認が必要である。
 
 Kernelの読み取り専用節から簡約せずDIMACSを出力し、節順と変数IDを維持する。原節IDは1始まりの位置とする。replayを期待target/profile、candidate全体と正当な文脈、encoding version、正確なcanonical problem bytesに構造的に結び付ける。solver提供のhashやCNFを権威としない。入力変更時は期待問題を再導出する。solverの前処理と補助変換は非信頼であり、原節に対する証跡によって正当化する。
 

@@ -648,6 +648,16 @@ mod certificate_evaluation {
         }
 
         #[test]
+        fn early_conflict_still_reserves_every_original_id() {
+            let original = vec![vec![1], vec![-1], vec![2]];
+            assert_eq!(replay(&original, 2, b"4 0 1 2 0\n", LIMITS), Ok(()));
+            assert_eq!(
+                replay(&original, 2, b"3 0 1 2 0\n", LIMITS),
+                Err("nonincreasing addition ID")
+            );
+        }
+
+        #[test]
         fn ordered_rup_rejects_invalid_records_references_and_propagation() {
             let original = vec![vec![1], vec![-1]];
             for (name, proof) in [
@@ -752,6 +762,63 @@ mod certificate_evaluation {
         use mizar_vc::{
             kernel_evidence_handoff::build_source_existential_kernel_handoff, vc_ir::VcStatus,
         };
+
+        #[test]
+        fn replay_registration_witnesses_without_sat_screen_or_admission() {
+            use mizar_kernel::{
+                certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+                formula_evidence::{FormulaEvidenceParseContext, parse_formula_evidence},
+                sat_encoding::{SatEncodingContext, encode_formula_evidence},
+            };
+            // SAT-EVAL, WMarkedExists. Unmodified text LRAT from CaDiCaL 3.0.0
+            // (--no-factor) and Varisat 0.2.2. Neither result authorizes a claim.
+            let cadical = b"29 d 15 0\n30 -11 12 0 1 26 0\n30 d 26 0\n31 12 0 27 30 0\n\
+                            32 13 0 31 19 0\n33 14 0 31 23 0\n34 -4 0 28 33 22 0\n35 0 34 29 0\n";
+            let varisat = b"15 d 15 0\n30 12 0 1 27 26 0\n31 13 0 28 16 0\n\
+                            32 -14 0 28 29 22 0\n33 0 30 32 23 0\n";
+            let source = std::fs::read_to_string(step5c3_registration_case().source_path).unwrap();
+            let negative = source.replacen("means X = X", "means not X = X", 1);
+            for (text, expected) in [(&source, Ok(())), (&negative, Err("satisfied hint"))] {
+                let (core, _, vcs) = source_candidate_core_and_vcs(false, text);
+                let mut open = vcs.vcs().iter().filter(|vc| vc.status == VcStatus::NeedsAtp);
+                let id = open.next().unwrap().id;
+                assert!(open.next().is_none());
+                let handoff = build_source_existential_kernel_handoff(&core, &vcs, id).unwrap();
+                let format = ConcreteFormat::Tptp;
+                let (input, candidate) = build(
+                    &core,
+                    &vcs,
+                    id,
+                    source_candidate_profile("sat-eval", format),
+                    format,
+                )
+                .unwrap();
+                assert_eq!(candidate.target_binding(), input.target_binding());
+                let BackendCandidatePayload::FormulaSubstitutionBytes(bytes) = candidate.payload()
+                else {
+                    panic!("expected registration evidence")
+                };
+                assert_eq!(bytes, &source_candidate_wire(&handoff));
+                let envelope = handoff.canonical_evidence();
+                let target = envelope.target_vc();
+                let mut context = FormulaEvidenceParseContext::v1(
+                    Fingerprint::new(target.algorithm_id, target.digest.clone()),
+                    KernelProfileRecord::v1(
+                        envelope.kernel_profile().profile_id,
+                        ClauseTautologyPolicy::Reject,
+                    ),
+                );
+                context.accepted_schema_versions.insert(2);
+                let parsed = parse_formula_evidence(bytes, &context).unwrap();
+                let problem = encode_formula_evidence(&parsed, &SatEncodingContext::v1()).unwrap();
+                let (_, clauses, variables) = dimacs(&problem);
+                assert_eq!(replay(&clauses, variables, cadical, LIMITS), expected);
+                assert_eq!(
+                    replay(&clauses, variables, varisat, LIMITS),
+                    Err("deletion anchor")
+                );
+            }
+        }
 
         #[test]
         fn source_candidate_rup_measurements() {
