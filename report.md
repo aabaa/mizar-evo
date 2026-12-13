@@ -1,4 +1,43 @@
-# Phase 4 final planning report · 19B-3, 19B-4 and 19C
+# Phase 5b remaining estimate and historical Phase 4 plan
+
+## Remaining work at 2026-12-14
+
+Cutoff: main `9123d0d0f`, after [TG-PIN proposal #41](https://github.com/aabaa/mizar-evo/pull/41). This updates the first-four-task forecast recorded in `ada52aefa`, which is absent from the current report. Omit recovery and the landed S-PKG, SAT-EVAL, S-FRONT, SAT-CHECK, S-POL, X-BASE, X-NUM, X-REL, X-DATA and S-CLAIM work. Source handoffs discharge only their own pin scope; mathematical admission and executable consumers retain their budgets. Give no completion credit to unlanded work or the TG proposal.
+
+Use the [historical windows](#two-lane-schedule-and-critical-path) as a capacity allocation, with the [membership adjustments](doc/design/todo.md#membership-amendment-proposal) once and the two deferred S-TRACE tooling pieces removed. Retain S-PERF experiments. The [current order](doc/design/todo.md#ready-order) controls dependencies and dispatches; this calculation neither reorders work nor authorizes it.
+
+| Milestone | Faster / base / stress, remaining service days |
+|---|---:|
+| A1a | 0.9 / 2.0 / 13.2 |
+| M1a and A1b | 1.3 / 3.2 / 21.4 |
+| M1b | 1.8 / 4.1 / 29.9 |
+| M1c | 2.5 / 5.9 / 43.6 |
+| Processor features | 8.1 / 22.5 / 185.3 |
+| G1 | 24.1 / 101.5 / 914.5 |
+| G1–G3 decision | 36.3 / 156.5 / 1,424.1 |
+
+**Conditions.** Add unpriced remaining TG-PIN work, its exact-authority decision wait and any resulting repairs to every figure. S-LOCAL final acceptance still needs that approval and applicable X-BASE correspondence; interface approval and #41 supply no final authority. Ordinary local implementation may continue under the existing authorization. M1a–c, processor completion and release remain unachieved. Unknown proof scope, missing solvers, unavailable service capacity or an unresolved decision can extend every scenario indefinitely. These are conditional workload scenarios, not calendar deadlines or confidence bounds.
+
+### Measured calibration and limits
+
+The first ordinary processor runs, excluding Phase 5a recovery, are recorded in the `ada52aefa` checkpoint and the existing `2026-12-13-mizar-{phase5b-start,sat-eval,s-front,sat-check}/run.log` records. Their elapsed worker times include internal reviews, repairs and tests:
+
+| Task | Worker minutes | Original base hours |
+|---|---:|---:|
+| S-PKG | 22.4 | 5.23 |
+| SAT-EVAL | 25.3 | 4.18 |
+| S-FRONT | 78.6 | 7.32 |
+| SAT-CHECK | 67.2 | 10.63 |
+
+The first three used 126.3 summed minutes over a 102.7-minute span (1.23×); all four used 193.4 over 121.5 (1.59×). Spans include dispatch gaps and exclude integration. Peak overlap was two workers; three-way throughput was not measured. Review intervals overlap other work: intent and rechecks took 58/71/206/59 seconds respectively, specialist work 0/134/215/239 and final review 168/150/322/122. S-FRONT and SAT-CHECK needed full-run repairs. Separate sufficiency, pure implementation, quota stalls and later-task phase timings are unknown. Four-task integration took 52.2 minutes, including 21.6 focused/listing and 24.2 full. Count those components within integration once, separately from worker time. No Cargo lock wait was observed in this sample; that does not establish spare build capacity.
+
+As in the earlier forecast, reprice only remaining S tasks through window 19, excluding S-TRACE and S-PERF. Faster uses 12.5734% and base 17.8940% of their unrounded historical base effort, the first three tasks' pooled and largest observed planned-hour fractions. These small, mixed samples are scenario assumptions for unmeasured S tasks, not established productivity rates. Keep original rates for mathematics, algorithms and external work, and all historical stress rates. Review, repair and worker tests are included once; do not add another per-task audit allowance.
+
+In windows 4–19 except shared VC window 6, scheduled time is the maximum of each lane and their sum divided by 1.59138/1.22917/1. All other windows and integration are serial. Keep one Cargo build at a time with four jobs. Use the [original integration reserves](#resource-and-calendar-calculation): ceil(remaining pieces per window / 10, 8 or 5) points, each costing 2,001.59/2,557.5/3,796 seconds including its extra full-run reserve. Actual verification triggers still apply immediately. Divide by 20/16/8 service hours per day; retain owner-decision reserves at windows 21 and 23. Earlier decisions are sunk; unbounded new waits remain additional.
+
+The base feature scenario contains 374.0 active hours, 316.8 scheduled hours after overlap and 42.6 serial integration hours at 60 estimated points. With identical discounted effort but serial workers it takes 26.0 days; keeping historical base S rates as well takes 30.4 days. No faster mathematics, algorithm, MML article or Formal proof rate is inferred. The external budgets and Formal-dominated release path remain conditional on actual inventory and accepted proofs. Recalibrate after the first accepted vertical paths and measured article and independent Formal proof samples.
+
+## Historical Phase 4 projection
 
 **Historical projection.** The [current order](doc/design/todo.md#ready-order) supersedes the recovery, custody and dispatch instructions below.
 
