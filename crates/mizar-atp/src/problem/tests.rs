@@ -1095,9 +1095,9 @@ fn profile_with_soft_types(soft_types: SoftTypeStrategy) -> LogicProfile {
 }
 
 #[test]
+// Keep the historical inventory name. Excess must now fail before any subset exists.
 fn prune_axioms_keeps_exactly_the_ranked_budget_and_preserves_problem_binding() {
     let problem = later_high_rank_pruning_problem();
-    let original = &problem;
 
     let (_, ranked) = problem.rank_axioms().expect("ranked candidate pool");
     assert_eq!(
@@ -1108,40 +1108,19 @@ fn prune_axioms_keeps_exactly_the_ranked_budget_and_preserves_problem_binding() 
         vec![3, 1]
     );
 
-    let (configuration, selected, diagnostic) = problem
+    let error = problem
         .prune_axioms(&proof_hint(Some(1)), "symbol-overlap-v1", None)
-        .expect("pruned problem");
-
-    assert_eq!(configuration, "symbol-overlap-v1");
-    assert_eq!(
-        selected
-            .axioms()
-            .iter()
-            .map(|row| row.id().index())
-            .collect::<Vec<_>>(),
-        vec![3]
-    );
-    assert_eq!(diagnostic, None);
-    assert_eq!(selected.vc_id(), original.vc_id());
-    assert_eq!(selected.target_binding(), original.target_binding());
-    assert_eq!(selected.logic_profile(), original.logic_profile());
-    assert_eq!(selected.expected_result(), original.expected_result());
-    assert_eq!(selected.declarations(), original.declarations());
-    assert_eq!(selected.conjecture, original.conjecture);
-    assert_eq!(selected.type_context(), original.type_context());
-    assert_eq!(selected.properties(), original.properties());
-    assert_eq!(selected.symbol_map(), original.symbol_map());
-    assert_eq!(selected.provenance, original.provenance);
-    assert_eq!(selected.diagnostics, original.diagnostics);
+        .expect_err("complete set exceeds budget");
+    assert!(error.starts_with("E0321:"));
 }
 
 #[test]
 fn prune_axioms_returns_an_unchanged_clone_at_and_under_budget() {
     let problem = populated_problem(false);
 
-    for budget in [2, 3] {
+    for budget in [Some(2), Some(3), None] {
         let (configuration, selected, diagnostic) = problem
-            .prune_axioms(&proof_hint(Some(budget)), "symbol-overlap-v1", None)
+            .prune_axioms(&proof_hint(budget), "symbol-overlap-v1", None)
             .expect("problem within the axiom budget");
 
         assert_eq!(configuration, "symbol-overlap-v1");
@@ -1151,18 +1130,37 @@ fn prune_axioms_returns_an_unchanged_clone_at_and_under_budget() {
 }
 
 #[test]
+// Keep the historical inventory name. Only a complete problem may bind the outcome.
 fn failed_pruned_backend_run_reports_axiom_budget_diagnostic() {
     let problem = populated_problem(false);
-    let (_, selected, _) = problem
-        .prune_axioms(&proof_hint(Some(1)), "symbol-overlap-v1", None)
-        .expect("pruned problem");
-    let outcome = failed_backend_result(&selected);
+    let outcome = failed_backend_result(&problem);
 
     assert_ne!(outcome.status(), crate::backend::BackendRunStatus::Proved);
-    let (_, _, diagnostic) = problem
-        .prune_axioms(&proof_hint(Some(1)), "symbol-overlap-v1", Some(&outcome))
-        .expect("authenticated failed pruned outcome");
-    assert_eq!(diagnostic, Some("E0321"));
+    assert!(
+        problem
+            .prune_axioms(&proof_hint(Some(1)), "symbol-overlap-v1", Some(&outcome))
+            .expect_err("complete set exceeds budget")
+            .starts_with("E0321:")
+    );
+    assert_eq!(
+        problem
+            .prune_axioms(&proof_hint(Some(2)), "symbol-overlap-v1", Some(&outcome))
+            .expect("authenticated outcome")
+            .1,
+        problem
+    );
+    assert!(
+        problem
+            .prune_axioms(&proof_hint(Some(2)), "unknown", None)
+            .expect_err("unknown ranking")
+            .contains("configuration")
+    );
+    let other = later_high_rank_pruning_problem();
+    assert!(
+        other
+            .prune_axioms(&proof_hint(Some(2)), "symbol-overlap-v1", Some(&outcome))
+            .is_err()
+    );
 }
 
 #[test]

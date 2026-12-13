@@ -1,5 +1,7 @@
 # mizar-cache Task Ledger
 
+> [Current order](../../todo.md#ready-order) — Keep the in-memory boundary. PROOFREUSE-G001–005 map to S-CACHE/S-SCHED and CLUSTERDB-G001–003 to S-INDEX after M-REG.
+
 > Canonical language: English. Japanese companion:
 > [../ja/task_ledger.md](../ja/task_ledger.md).
 

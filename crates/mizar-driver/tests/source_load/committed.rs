@@ -118,11 +118,11 @@ fn committed_source_theorem_witness_matches_genuine_staged_candidate() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",

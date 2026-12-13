@@ -119,6 +119,35 @@ fn source_theorem_candidate_inputs_bind_real_encoding_and_evidence() {
                 profile.clone(),
             )
             .unwrap();
+            if case == 0 {
+                // The authenticated guard is inside the conjecture, absent from axioms().
+                assert!(problem.axioms().is_empty());
+                assert_eq!(vcs.vcs()[0].premises.len(), 1);
+                let mut hint = mizar_vc::vc_ir::ProofHint {
+                    citations: vec![],
+                    unfold_requests: vec![],
+                    premise_restrictions: vec![],
+                    solver: None,
+                    max_axioms: Some(0),
+                    timeout: None,
+                    computation: None,
+                    provenance: vec![],
+                };
+                assert!(
+                    problem
+                        .prune_axioms(&hint, "symbol-overlap-v1", None)
+                        .unwrap_err()
+                        .starts_with("E0321:")
+                );
+                hint.max_axioms = Some(1);
+                assert_eq!(
+                    problem
+                        .prune_axioms(&hint, "symbol-overlap-v1", None)
+                        .unwrap()
+                        .1,
+                    problem
+                );
+            }
             let expected_encoded = EncodedBackendProblem::encode(&problem, format).unwrap();
             let old = handoff(&core, &vcs, id, &output, &policy).unwrap();
             let target = old.canonical_evidence().target_vc();
@@ -274,7 +303,7 @@ fn source_theorem_candidate_inputs_bind_real_encoding_and_evidence() {
                 && candidate.formula_label_refs() == encoded.formula_labels()
                 && candidate.symbol_binding_refs() == encoded.symbol_bindings();
             assert!(encoded_problem_matches);
-            let evaluator = ProofPolicyEvaluator::new(VerifierPolicy::release());
+            let evaluator = ProofPolicyEvaluator::new(VerifierPolicy::development());
             let origin = KernelEvidenceOrigin::AtpFormulaSubstitution;
             assert!(evaluator.can_schedule_kernel_check(
                 &PolicyCandidate::UncheckedFormulaSubstitution {
@@ -605,12 +634,12 @@ fn source_theorem_candidate_check_matches_independent_pipeline() {
             },
         };
         let policy = if case == 0 {
-            VerifierPolicy::default()
+            VerifierPolicy::development()
                 .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution])
         } else if case == 6 {
             VerifierPolicy::release().with_require_kernel_certificates(true)
         } else {
-            VerifierPolicy::default()
+            VerifierPolicy::development()
         };
         let inputs_before = (
             generation.clone(),
@@ -797,7 +826,14 @@ fn source_theorem_candidate_check_matches_independent_pipeline() {
             );
             assert!(!result.policy_taint() && result.used_axioms().is_empty());
             assert_eq!(result.target_vc_fingerprint(), &target);
-            assert_eq!(decision.class, CandidatePolicyClass::KernelVerified);
+            assert_eq!(
+                decision.class,
+                if case == 6 {
+                    CandidatePolicyClass::RejectedByPolicy
+                } else {
+                    CandidatePolicyClass::KernelVerified
+                }
+            );
             if case == 0 {
                 assert_eq!(
                     legacy(&source, check, env, snapshot, id, &policy).unwrap_err(),
@@ -866,7 +902,7 @@ fn source_theorem_candidate_check_preserves_policy_and_errors() {
             max_steps: 64,
         },
     };
-    let normal = VerifierPolicy::default();
+    let normal = VerifierPolicy::development();
     let disabled = normal.clone().with_kernel_evidence_formats([]);
     let builtin = normal
         .clone()
@@ -1247,13 +1283,15 @@ fn source_theorem_candidate_selection_matches_fresh_pipeline() {
             },
         };
         let policy = match case {
-            0 => VerifierPolicy::default()
+            0 => VerifierPolicy::development()
                 .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
-            1 => VerifierPolicy::default().with_profile_id("current λ\0"),
-            2 => VerifierPolicy::default().with_schema_version(2),
-            3 => VerifierPolicy::default().with_checker_schema_version(2),
-            4 => VerifierPolicy::default().with_instance_search_limits(Some([0, 1, u64::MAX, 3])),
-            _ => VerifierPolicy::release(),
+            1 => VerifierPolicy::development().with_profile_id("current λ\0"),
+            2 => VerifierPolicy::development().with_schema_version(2),
+            3 => VerifierPolicy::development().with_checker_schema_version(2),
+            4 => {
+                VerifierPolicy::development().with_instance_search_limits(Some([0, 1, u64::MAX, 3]))
+            }
+            _ => VerifierPolicy::development(),
         };
         let (fragment, format) = if case % 2 == 0 {
             (LogicFragment::Fof, ConcreteFormat::Tptp)
@@ -1730,11 +1768,13 @@ fn source_theorem_candidate_status_matches_existing_projection() {
             },
         };
         let policy = match case {
-            0 => VerifierPolicy::default()
+            0 => VerifierPolicy::development()
                 .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
-            1 => VerifierPolicy::default().with_profile_id("current λ\0"),
-            2 => VerifierPolicy::default().with_instance_search_limits(Some([0, 1, u64::MAX, 3])),
-            _ => VerifierPolicy::release(),
+            1 => VerifierPolicy::development().with_profile_id("current λ\0"),
+            2 => {
+                VerifierPolicy::development().with_instance_search_limits(Some([0, 1, u64::MAX, 3]))
+            }
+            _ => VerifierPolicy::development(),
         };
         let (fragment, format) = if case % 2 == 0 {
             (LogicFragment::Fof, ConcreteFormat::Tptp)
@@ -2290,14 +2330,16 @@ fn source_theorem_candidate_metadata_matches_checked_pipeline() {
             },
         };
         let policy = match case {
-            0 => VerifierPolicy::default()
+            0 => VerifierPolicy::development()
                 .with_kernel_evidence_formats([KernelEvidenceFormat::FormulaSubstitution]),
-            1 => VerifierPolicy::default().with_profile_id("current λ\0"),
-            2 => VerifierPolicy::default()
+            1 => VerifierPolicy::development().with_profile_id("current λ\0"),
+            2 => VerifierPolicy::development()
                 .with_schema_version(2)
                 .with_checker_schema_version(7),
-            3 => VerifierPolicy::release(),
-            _ => VerifierPolicy::default().with_instance_search_limits(Some([0, 1, u64::MAX, 3])),
+            3 => VerifierPolicy::development(),
+            _ => {
+                VerifierPolicy::development().with_instance_search_limits(Some([0, 1, u64::MAX, 3]))
+            }
         };
         let (fragment, format) = if case % 2 == 0 {
             (LogicFragment::Fof, ConcreteFormat::Tptp)
@@ -2891,13 +2933,13 @@ fn source_theorem_candidate_witness_draft_matches_checked_inputs() {
             },
         };
         let policy = if case == 1 {
-            VerifierPolicy::default().with_profile_id("draft λ\0")
+            VerifierPolicy::development().with_profile_id("draft λ\0")
         } else if case == 2 {
-            VerifierPolicy::default()
+            VerifierPolicy::development()
                 .with_schema_version(2)
                 .with_checker_schema_version(7)
         } else {
-            VerifierPolicy::release()
+            VerifierPolicy::development()
         };
         let dependencies = if case == 3 {
             vec![DependencyArtifactRef::new(
@@ -3280,7 +3322,7 @@ fn source_theorem_candidate_witness_draft_preserves_errors() {
     fs::write(&path, text).unwrap();
     let ids = InMemorySessionIdAllocator::new();
     let registry = SnapshotRegistry::new();
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let input = SourceInput {
         package_id: PackageId::new("draft-errors"),
         module_path: ModulePath::new("owners"),
@@ -3615,9 +3657,9 @@ fn source_theorem_candidate_witness_file_matches_transport() {
     {
         fs::write(&path, &text).unwrap();
         let policy = if case == 0 {
-            VerifierPolicy::default()
+            VerifierPolicy::development()
         } else {
-            VerifierPolicy::release()
+            VerifierPolicy::development()
                 .with_profile_id("file λ\0")
                 .with_checker_schema_version(7)
         };
@@ -3978,7 +4020,7 @@ fn source_theorem_candidate_witness_file_rejects_cross_associations() {
     fs::create_dir(root.join("src")).unwrap();
     let path = root.join("src/owners.miz");
     let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     let changed_policy = policy.clone().with_profile_id("other-current-policy");
     let generation = GenerationSchemaVersion::new("λ\n\0");
     let schema = VcSchemaVersion::new("");

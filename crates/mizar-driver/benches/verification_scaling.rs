@@ -191,15 +191,17 @@ fn run(
             ));
         }
     }
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = if theorem {
+        mizar_proof::policy::VerifierPolicy::development()
+    } else {
+        mizar_proof::policy::VerifierPolicy::release()
+    };
     let mut config = if theorem {
         StageConfig::source_theorem(vec![])
     } else {
         StageConfig::frontend(vec![])
     };
-    if !theorem {
-        config.verifier_policy = policy.clone();
-    }
+    config.verifier_policy = policy.clone();
     let mut driver = CompilerDriver::new(assemble_registry(&config).unwrap())
         .with_output_publisher(owner.clone());
     let store = CacheStoreRoot::new(package_root.join(".mizar-cache"));

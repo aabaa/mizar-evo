@@ -714,9 +714,12 @@ fn projected_trusted_status(
             candidate.with_selected_proof_witness_hash(hash(50))
         };
     }
-    let proof_set =
-        ProofEvidenceSet::new(b"obligation".to_vec(), hash(100), VerifierPolicy::release())
-            .with_candidates([candidate]);
+    let proof_set = ProofEvidenceSet::new(
+        b"obligation".to_vec(),
+        hash(100),
+        VerifierPolicy::development(),
+    )
+    .with_candidates([candidate]);
     let selection = VcProofSelection::new(VcId::new(0), select_winner(&proof_set));
     let selection = if origin == KernelEvidenceOrigin::BuiltinDischarge {
         merge_artifact_proof_selections([], [selection])
@@ -738,7 +741,7 @@ fn projected_trusted_status(
     .expect("valid identity");
     project_status(ProofStatusProjectionInput::new(
         selection,
-        VerifierPolicy::release(),
+        VerifierPolicy::development(),
         identity,
     ))
     .expect("status projection")

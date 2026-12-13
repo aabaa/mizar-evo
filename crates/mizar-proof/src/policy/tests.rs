@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn explicit_kernel_origin_controls_trusted_class() {
-    let evaluator = ProofPolicyEvaluator::new(VerifierPolicy::release());
+    let evaluator = ProofPolicyEvaluator::new(VerifierPolicy::development());
 
     assert_eq!(
         evaluator.candidate_class(&PolicyCandidate::KernelResult(kernel_input_for_test(
@@ -382,8 +382,8 @@ fn early_stop_requires_observed_selectable_class() {
 
 #[test]
 fn early_stop_blocks_equal_or_higher_pending_classes() {
-    let release = ProofPolicyEvaluator::new(VerifierPolicy::release());
-    let equal = release.portfolio_early_stop_decision(&PortfolioEarlyStopInput::new(
+    let dev = ProofPolicyEvaluator::new(VerifierPolicy::development());
+    let equal = dev.portfolio_early_stop_decision(&PortfolioEarlyStopInput::new(
         Some(PortfolioEarlyStopClass::KernelVerified),
         [PortfolioEarlyStopClass::KernelVerified],
     ));
@@ -420,8 +420,8 @@ fn early_stop_blocks_equal_or_higher_pending_classes() {
 
 #[test]
 fn early_stop_allows_when_pending_classes_cannot_displace() {
-    let release = ProofPolicyEvaluator::new(VerifierPolicy::release());
-    let trusted = release.portfolio_early_stop_decision(&PortfolioEarlyStopInput::new(
+    let dev = ProofPolicyEvaluator::new(VerifierPolicy::development());
+    let trusted = dev.portfolio_early_stop_decision(&PortfolioEarlyStopInput::new(
         Some(PortfolioEarlyStopClass::KernelVerified),
         [
             PortfolioEarlyStopClass::PolicyPermittedExternal,
@@ -454,35 +454,31 @@ fn early_stop_allows_when_pending_classes_cannot_displace() {
 
 #[test]
 fn early_stop_candidate_class_normalization_is_policy_driven() {
-    let release = ProofPolicyEvaluator::new(VerifierPolicy::release());
+    let dev = ProofPolicyEvaluator::new(VerifierPolicy::development());
     assert_eq!(
-        release.best_possible_early_stop_class(&PolicyCandidate::KernelResult(
-            kernel_input_for_test(
-                KernelCheckStatus::Accepted,
-                KernelEvidenceOrigin::AtpFormulaSubstitution,
-                false,
-            )
-        )),
+        dev.best_possible_early_stop_class(&PolicyCandidate::KernelResult(kernel_input_for_test(
+            KernelCheckStatus::Accepted,
+            KernelEvidenceOrigin::AtpFormulaSubstitution,
+            false,
+        ))),
         Some(PortfolioEarlyStopClass::KernelVerified)
     );
     assert_eq!(
-        release.best_possible_early_stop_class(&PolicyCandidate::KernelResult(
-            kernel_input_for_test(
-                KernelCheckStatus::Accepted,
-                KernelEvidenceOrigin::BuiltinDischarge,
-                false,
-            )
-        )),
+        dev.best_possible_early_stop_class(&PolicyCandidate::KernelResult(kernel_input_for_test(
+            KernelCheckStatus::Accepted,
+            KernelEvidenceOrigin::BuiltinDischarge,
+            false,
+        ))),
         Some(PortfolioEarlyStopClass::DischargedBuiltin)
     );
     assert_eq!(
-        release.best_possible_early_stop_class(&PolicyCandidate::UncheckedFormulaSubstitution {
+        dev.best_possible_early_stop_class(&PolicyCandidate::UncheckedFormulaSubstitution {
             encoded_problem_matches: true,
         }),
         Some(PortfolioEarlyStopClass::KernelVerified)
     );
     assert_eq!(
-        release.best_possible_early_stop_class(&PolicyCandidate::UncheckedBuiltinDischarge {
+        dev.best_possible_early_stop_class(&PolicyCandidate::UncheckedBuiltinDischarge {
             has_stable_kernel_representation: true,
         }),
         Some(PortfolioEarlyStopClass::DischargedBuiltin)
@@ -496,7 +492,7 @@ fn early_stop_candidate_class_normalization_is_policy_driven() {
         PolicyCandidate::CacheRecord,
         PolicyCandidate::TimingRecord,
     ] {
-        assert_eq!(release.best_possible_early_stop_class(&candidate), None);
+        assert_eq!(dev.best_possible_early_stop_class(&candidate), None);
     }
 
     let external_permitted = ProofPolicyEvaluator::new(
@@ -543,7 +539,7 @@ fn early_stop_candidate_class_normalization_is_policy_driven() {
 
 #[test]
 fn early_stop_allowed_matches_full_selection_result() {
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let evaluator = ProofPolicyEvaluator::new(policy.clone());
     let observed = trusted_selection_candidate(
         "observed",
@@ -617,7 +613,7 @@ fn early_stop_allowed_matches_full_selection_with_selectable_lower_class() {
 
 #[test]
 fn equal_pending_class_blocks_when_full_selection_could_change() {
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let evaluator = ProofPolicyEvaluator::new(policy.clone());
     let observed = trusted_selection_candidate(
         "observed",
@@ -801,7 +797,7 @@ fn assert_policy_tainted_admission(
 
 fn assert_external_admission(case: ExternalAdmissionCase) {
     let evaluator = ProofPolicyEvaluator::new(
-        VerifierPolicy::release()
+        VerifierPolicy::development()
             .with_external_evidence(case.external_evidence)
             .with_require_kernel_certificates(case.require_kernel_certificates)
             .with_build_mode(case.build_mode),
@@ -852,11 +848,15 @@ fn external_case(
             PolicyDiagnosticCategory::PolicyRejection,
             PolicyReasonCode::ExternalEvidenceRejected,
         ),
-        ExternalEvidenceMode::RecordDevelopment if require_kernel_certificates => {
+        ExternalEvidenceMode::RecordDevelopment
+            if require_kernel_certificates || build_mode == BuildMode::Release =>
+        {
             external_require_kernel_case(build_mode)
         }
         ExternalEvidenceMode::RecordDevelopment => external_record_case(build_mode),
-        ExternalEvidenceMode::PermitNonTrustedWinner if require_kernel_certificates => {
+        ExternalEvidenceMode::PermitNonTrustedWinner
+            if require_kernel_certificates || build_mode == BuildMode::Release =>
+        {
             external_require_kernel_case(build_mode)
         }
         ExternalEvidenceMode::PermitNonTrustedWinner => (

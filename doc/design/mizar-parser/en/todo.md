@@ -2,6 +2,8 @@
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
+> [#32](../../spec_32_tg_membership.md) retains the Task 13 mixed-chain and Task 24 pattern rejections as historical evidence. S-FRONT and S-TRACE own the revised target and test-intent review in the shared plan.
+
 ## Status Legend
 
 - [ ] not started
@@ -1195,4 +1197,4 @@ Check the task off here once tests pass.
 
 ## Conditional definiens specification follow-up
 
-- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — require otherwise in conditional definientia after specification synchronization; preserve unrelated syntax and recovery.
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — Preserve missing-fallback diagnostics and v31 invalidation (18A-020). See [M-DEF](../../todo.md#ready-order) for residual semantic obligations.

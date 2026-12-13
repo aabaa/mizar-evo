@@ -131,11 +131,10 @@ export_prelude     ::= { export_stmt } ;
 declaration        ::= definition_block
                      | reserve_decl
                      | registration_block
-                     | claim_block
                      | [ visibility ] theorem_item
                      | [ visibility ] notation_decl ;
 visibility         ::= "private" | "public" ;
-theorem_status     ::= "open" | "assumed" | "conditional" ;
+theorem_status     ::= "open" | "assumed" ;
 theorem_role       ::= "theorem" | "lemma" ;
 notation_decl      ::= operator_decl | synonym_def | antonym_def ;
 ```
@@ -146,8 +145,8 @@ child. The `ItemList` contains source-ordered concrete item nodes,
 `PlaceholderItem` nodes for not-yet-concrete recognized top-level starts, and
 `SkippedToken` recovery nodes for skipped top-level input. Recognized starts
 are `import`, `export`, `definition`,
-`reserve`, `registration`, `claim`, `theorem`, `lemma`, theorem-status prefixes
-`open` / `assumed` / `conditional`, visibility prefixes `private` / `public`,
+`reserve`, `registration`, `theorem`, `lemma`, theorem-status prefixes
+`open` / `assumed`, visibility prefixes `private` / `public`,
 and notation starts `infix_operator`, `prefix_operator`, `postfix_operator`,
 `synonym`, and `antonym`. After task 6, `import` is a concrete item only while
 the import prelude is still open; later `import` tokens are recovered as
@@ -156,7 +155,7 @@ misplaced top-level input.
 Consecutive annotation prefixes beginning with `@[` or `@identifier` are
 parser-visible after task 35. Eligible represented declaration and top-level
 block starts, ordinary statement, algorithm-statement, definition-content,
-registration-content, and claim-local item starts own concrete `Annotation` /
+and registration-content item starts own concrete `Annotation` /
 `LibraryAnnotation` children instead of placeholder-only prefix tokens.
 Import/export prelude items remain outside `annotated_declaration` and do not
 accept annotation prefixes.
@@ -259,16 +258,16 @@ lemma targets use concrete `TheoremItem` / `LemmaItem` nodes; notation targets
 and short legacy theorem fragments remain `PlaceholderItem` targets. Task 31
 parses theorem payloads with template predicate arguments as concrete theorem
 targets when the surrounding theorem shape is represented. Legal target
-starts are `theorem`, `lemma`, theorem status plus theorem role (`open`,
-`assumed`, or `conditional` followed by `theorem` or `lemma`), and notation
+starts are `theorem`, `lemma`, theorem status plus theorem role (`open`
+or `assumed` followed by `theorem` or `lemma`), and notation
 starts `infix_operator`, `prefix_operator`, `postfix_operator`, `synonym`, and
 `antonym`. Visibility on other top-level declarations, duplicate visibility
 markers, and a dangling marker use `MalformedVisibility`; any malformed tail
 tokens before the statement semicolon are skipped inside the single
 `VisibleItem`. A semicolon-only dangling marker keeps the semicolon as a direct
 `VisibleItem` child rather than creating an empty recovery node. If the invalid
-target is a block-like top-level declaration (`definition`, `registration`, or
-`claim`), the same recovery owns the malformed target through its matching
+target is a block-like top-level declaration (`definition` or
+`registration`), the same recovery owns the malformed target through its matching
 `end`; the following semicolon remains the wrapper's statement terminator when
 present, which keeps the wrapper from cascading into additional top-level
 recovery nodes.
@@ -618,7 +617,9 @@ coverage traced to Chapter 13 and Appendix B by
 
 ## Task 13: Atomic Formulas
 
-Production inventory:
+[Target under #32](../../../spec/en/14.formulas.md#1421-predicate-applications). Parse an ordinary or fixed first segment and then consume continuations, retaining the written boundary once. Keep fixed heads binary. An ordinary continuation must have a right list. Stop at the surrounding comma, connective, terminator or control delimiter where its grammar requires it. A bare `do` closes the condition or pattern. Only `do not` or `does not` can mark a negated segment. In `for x in S do` the loop consumes the delimiter before parsing S.
+
+Use active tokens and complete enclosing interpretations. Preserve a functor term in `P(x) = y`, a term in primitive-only `x in [a,b]`, an active Template suffix in `x matches[T]` or `x M.in[T] y` and a grouped bracket term in `x M.in ([a,b])`. Retain dotted paths separately from selectors. No selection by arity, types, or proof. Apply the same boundary inside contextual formulas and Reflection. The node and test descriptions below record Task 13 only.
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -626,15 +627,13 @@ atomic_formula       ::= predicate_application
                        | inline_predicate_application
                        | is_assertion ;
 
-predicate_application        ::= user_predicate_application
-                               | builtin_predicate_application ;
-user_predicate_application   ::= predicate_segment { predicate_chain_segment } ;
-predicate_segment            ::= [ term_list ] [ negation ] predicate_head
-                                  [ term_list ] ;
-predicate_chain_segment      ::= [ negation ] predicate_head term_list ;
-predicate_head               ::= predicate_symbol [ template_args ]
-                               | identifier template_args ;
-builtin_predicate_application ::= term_expression builtin_pred term_expression ;
+predicate_application   ::= predicate_segment { predicate_chain_segment } ;
+predicate_segment       ::= [ predicate_arguments ] [ negation ] predicate_head [ predicate_arguments ]
+                          | term_expression builtin_pred term_expression ;
+predicate_chain_segment ::= [ negation ] predicate_head predicate_arguments
+                          | builtin_pred term_expression ;
+predicate_head          ::= { namespace_segment "." } predicate_symbol [ template_args ] ;
+predicate_arguments     ::= term_list | "(" term_list ")" ;
 inline_predicate_application ::= inline_pred_name "(" [ term_list ] ")" ;
 is_assertion                 ::= term_expression "is" [ "not" ]
                                   is_assertion_body ;
@@ -642,7 +641,7 @@ is_assertion_body            ::= type_expression | attribute_test_chain ;
 attribute_test_chain         ::= [ "non" ] attribute_ref
                                   { [ "non" ] attribute_ref } ;
 negation                     ::= "does" "not" | "do" "not" ;
-builtin_pred                 ::= "in" | "=" | "<>" ;
+builtin_pred                 ::= "=" | "<>" ;
 ```
 
 Task 13 implements the atomic-formula boundary only. Formula connectives,
@@ -675,10 +674,7 @@ or more `PredicateSegment` children. A segment preserves optional left
 one `PredicateHead`, and optional right term-list children. Predicate-chain
 adjacency and overload validity are resolver-owned; the parser preserves the
 written segments without proving that a chain such as `a < b < c` can resolve.
-Built-in predicates are not predicate-chain heads: `in`, `=`, and `<>` form
-single `BuiltinPredicateApplication` atoms only, so mixed chains such as
-`a < b = c` remain syntax errors instead of being represented as user
-predicate chains. Template predicate arguments were deferred to task 31 /
+Task 13 rejected mixed chains such as `a < b = c`. The revised target accepts them. Template predicate arguments were deferred to task 31 /
 S-016 in this increment; task 31 now represents `template_args`.
 
 The theorem/lemma formula host is exact for task-13 shapes: represented
@@ -970,7 +966,7 @@ computation_argument     ::= computation_option | computation_term_call ;
 computation_term_call    ::= identifier { "." identifier } [ template_arguments ]
                               "(" [ term_expression { "," term_expression } ] ")" ;
 computation_option       ::= ( "steps" | "timeout" | "nest" )
-                              ":" numeral | "replay" ":" ( "true" | "false" ) ;
+                              ":" numeral | "evidence" ":" ( "true" | "false" ) ;
 let_statement            ::= "let" qualified_variable_segment
                               { "," qualified_variable_segment }
                               [ "such" condition_list ]
@@ -1003,7 +999,7 @@ more `GroupedReferenceItem` children separated by comma tokens, and `}` when
 present. `BulkReference` owns a `NamespacePath` plus the compound `.*` token.
 `ComputationJustification` owns the `computation` token and optional
 parenthesized ordered option/call list; each `ComputationOption` owns its option keyword,
-colon token, and a numeral or contextual replay boolean token.
+colon token, and a numeral or reserved Boolean token.
 
 Task 17 consumes justifications only at canonical hosts that are small enough
 for this increment. `let ... by refs;` is upgraded from task-16 placeholder
@@ -1339,7 +1335,7 @@ and proof obligations or theorem validity are not checked.
 ```ebnf
 theorem_item     ::= [ theorem_status ] theorem_role label_identifier ":"
                      formula [ justification ] ";" ;
-theorem_status   ::= "open" | "assumed" | "conditional" ;
+theorem_status   ::= "open" | "assumed" ;
 theorem_role     ::= "theorem" | "lemma" ;
 justification    ::= justification_clause | proof_block ;
 proof_block      ::= "proof" reasoning "end" ;
@@ -1479,6 +1475,8 @@ Chapter 20 §20.9.2.
 
 ### Task 24: Predicate Definitions
 
+[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). New predicate and alternative notation heads use `pred_pattern`. Redefinitions and original predicate patterns use `pred_reference_pattern`. Accept reserved `in` through the predicate role alone, including `predicate_head` as an explicit logical actual (§16). Keep Template loci distinct from actuals, and preserve correctness/property suffixes under §§9, 12. Never widen the functor matcher. The earlier recovery and fixture results are historical.
+
 Task 24 adds the `pred ... means ...;` definition form inside the task-23
 `DefinitionBlockItem` container. The parser stays syntax-only: it does not
 introduce predicate symbols, resolve overloads, decide phrase-pattern roles,
@@ -1490,13 +1488,14 @@ definition_content     ::= ... | pred_def | [ visibility ] pred_def ;
 
 pred_def               ::= "pred" label ":" pred_pattern
                            "means" formula_definiens ";" ;
-pred_pattern           ::= [ loci ] def_predicate_symbol
-                           [ template_loci ] [ loci ] ;
+pred_pattern ::= [ loci ] def_predicate_symbol [ template_loci ] [ loci ] ;
+pred_reference_pattern ::= [ loci ] { namespace_segment "." } predicate_symbol [ template_loci ] [ loci ] ;
 loci                   ::= locus_list | "(" locus_list ")" ;
 locus_list             ::= locus { "," locus } ;
 locus                  ::= identifier ;
 template_loci          ::= "[" locus_list "]" ;
-def_predicate_symbol   ::= identifier | user_symbol ;
+def_predicate_symbol ::= identifier | user_symbol | "in" ;
+predicate_symbol ::= def_predicate_symbol ;
 ```
 
 `PredicateDefinition` owns the `pred` keyword, label identifier or
@@ -1512,15 +1511,13 @@ arbitrary balanced tokens, the parser accepts the raw span only when it can
 match `pred_pattern` under at least one syntactic split: `loci` must be a
 non-empty identifier comma-list, optionally parenthesized; `template_loci` is
 at most one bracketed non-empty identifier comma-list; and the
-`def_predicate_symbol` is exactly one identifier, active user-symbol, or
+`def_predicate_symbol` is exactly one reserved `in`, identifier, active user-symbol, or
 lexeme-run token. Active parse-only source fixtures exercise imported symbolic
 predicate tokens; the lexeme-run case keeps the parser-token boundary ready for
 fresh symbolic predicate definitions once the frontend has a definition-symbol
 lexing context for them.
 Empty groups, dangling commas, adjacent loci groups, multiple bracket groups,
-and unsupported tokens recover as malformed predicate patterns. Primitive
-built-in predicate tokens `in`, `=`, and `<>` are not definition symbols and
-therefore recover rather than forming a predicate definition pattern.
+and unsupported tokens recover as malformed predicate patterns. Task 24 recovered on `in`, `=` and `<>`. Only the last two remain excluded.
 
 Template-loci tokens may be preserved in `PredicatePattern`, but task 24 does
 not activate template-definition fixtures, add template-specific AST nodes, or
@@ -1725,7 +1722,7 @@ declaration            ::= ... | [ visibility ] notation_decl ;
 redefine_attr          ::= "redefine" "attr" label ":" subject "is"
                            attr_pattern "means" formula_definiens ";"
                            coherence_tail ;
-redefine_pred          ::= "redefine" "pred" label ":" pred_pattern
+redefine_pred ::= "redefine" "pred" label ":" pred_reference_pattern
                            "means" formula_definiens ";"
                            coherence_tail ;
 redefine_func          ::= "redefine" "func" label ":" func_pattern
@@ -1745,9 +1742,7 @@ notation_pattern       ::= raw tokens accepted up to top-level "for",
                            semicolon, definition boundary, or item boundary ;
 ```
 
-Status note: parser task 36 synchronized the implementation and active corpus
-with the corrected Chapter 9 / Appendix A `redefine_pred` production above.
-The pre-task-36 unlabeled surface is not the architecture contract.
+Task 36 covers the mandatory label and earlier unqualified pattern. Its result gives no coverage of the qualified reference target above. For the predicate branches of the raw notation spans use A.11's `alt_pattern` versus `original_pattern` and their antonym counterparts.
 
 `AttributeRedefinition`, `PredicateRedefinition`, and `FunctorRedefinition`
 reuse the task-23 through task-25 pattern and definiens parsers where the
@@ -2107,6 +2102,10 @@ after template predicate arguments become concrete syntax.
 
 ### Task 32: Algorithm Blocks, Assignments, Declarations, and Claims
 
+Current source uses scoped ghost bindings and ordinary theorem items (§20.6).
+The Task 32 descriptions of `SnapshotStatement` and `ClaimBlockItem` below
+apply only to historical parser inputs. Neither form is a source production.
+
 Task 32 makes the non-contract Chapter 20 algorithm and claim syntax
 parser-visible. Definition blocks now accept `algorithm` content, including
 `public` / `private` visibility wrappers through `VisibleItem`. An algorithm
@@ -2264,9 +2263,8 @@ Attachable prefixes are represented by `Annotation`, `LibraryAnnotation`,
 `AnnotationLabelList`, `AnnotationLabel`, `AnnotationArgumentList`,
 `AnnotationArgument`, `ProofHintOptionList`, and `ProofHintOption` nodes.
 The parser accepts them before visible and bare theorem/lemma items, top-level
-definition/registration/claim block items, definition content, registration
-content, ordinary proof statements, algorithm statements, and claim-local
-theorem/lemma items. Import/export prelude items are not annotation hosts
+definition/registration block items, definition content, registration
+content, ordinary proof statements, and algorithm statements. Import/export prelude items are not annotation hosts
 because Appendix A.12 keeps them outside
 `annotated_declaration`. When a host already has a concrete syntax node, task
 35 wraps the host in `AnnotatedStatement`, `AnnotatedAlgorithmStatement`,
@@ -2393,10 +2391,12 @@ kind, public API, or diagnostic vocabulary changes.
 
 §§3.3/13.10/20.1.1/20.2.5 and Appendix A own expr, Binder, contextual RHS/input, definition-label and computation grammar.
 Produce syntax candidates for checker/RESOLVE33; parser enforces terminating-only labels and thesis positions in reflected/computation inputs, plus call/citation forms, while expected types, identity and reference meaning remain consumers' duties.
-Lexer/frontend/syntax vocabulary extends here; optional terminating labels and replay/call inputs need source-ordered nodes and recovery.
-Tests cover nested expr roles, Binder weakest/right association/whole qua, formula patterns/RHS, explicit mixed call/options, replay and terminating labels; reject malformed expr/Binder heads, non-call arguments, non-boolean replay and partial labels, with recovery controls.
+Lexer/frontend/syntax vocabulary extends here; optional terminating labels and evidence options and calls need source-ordered nodes and recovery.
+Tests cover nested expr roles, Binder weakest/right association/whole qua, formula patterns/RHS, mixed calls and options, evidence and terminating labels. Recovery tests reject malformed expr/Binder heads, non-call arguments, non-Boolean evidence, `replay:` and partial labels.
 
 ## General Constructor Actual Boundary
+
+**Predicate actuals under #32.** Task 31 and the type/term choice below describe existing payload handling. For generic `TemplateArgument` also retain a complete `predicate_head` candidate through its delimiter, including `miz_core.in` and explicit instances. Preserve overlapping identifier roles until the formal slot is known. Admit a declaration reference only for a logical predicate slot (§§15, 16, 18). No proof-driven reparse and no extension to `TypeArguments`.
 
 The outer constructor field opener bounds ordinary qua target arguments, including recursive expr of targets. Preserve the existing stop context through unbracketed of/over and required-type policies. Explicit bracket actuals pass false to the existing Binder-aware term parser so nested constructor fields stay inside their actual.
 
@@ -2424,7 +2424,11 @@ Probe head boundaries without events/diagnostics until an immediate arrow confir
 
 ## Computation Replay Syntax Boundary
 
-Exact replay and true/false accept contextual Identifier or UserSymbol tokens only in option position; numeric options retain their existing token classes and numeral values. Preserve source-ordered raw option tokens and existing missing-operand/tail recovery. The steps-only theorem consumer rejects replay options with theorems.source.invalid; effective policy transport, execution and replay evidence remain deferred.
+In an option, `evidence` is an Identifier or UserSymbol and its value must be
+reserved `true` or `false`. Reject `replay:` via ordinary option recovery.
+Preserve source order, spans and numeric controls. The steps-only theorem
+consumer rejects evidence options with `theorems.source.invalid`. A1b owns
+remaining `steps` removal, ordering and duplicate checks, and execution.
 
 ## Terminating Algorithm Label Boundary
 

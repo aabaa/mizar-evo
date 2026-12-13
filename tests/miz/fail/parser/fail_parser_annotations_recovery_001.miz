@@ -26,7 +26,5 @@ theorem TrailingLabel: thesis;
 @proof_hint(foo: 1, max_axioms: vampire, solver: 10)
 theorem BadOptions: thesis;
 
-claim bad do
-  @[ , broken("x" ]
-  theorem BadClaim: thesis;
-end;
+@[ , broken("x" ]
+theorem BadClaim: thesis;

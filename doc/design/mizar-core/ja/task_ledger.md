@@ -1,5 +1,7 @@
 # task ledger: mizar-core
 
+> [現行の順序](../../todo.md#ready-order) — 33 系の文脈を保持し、Checker 248 は必要な入力に限定する。Core 33–37 は M-SEQ/M1a と A-BOOL/A-STATE で扱う。
+
 > 正本は英語です。英語版:
 > [../en/task_ledger.md](../en/task_ledger.md)。
 

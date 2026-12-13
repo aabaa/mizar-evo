@@ -192,7 +192,7 @@ pub(crate) fn builtin_enclosing_fixture(
     })
     .unwrap();
     let vcs = discharge.vc_set();
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let mut references = Vec::new();
     let mut payloads = Vec::new();
     for vc in vcs.vcs() {

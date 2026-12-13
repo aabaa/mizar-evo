@@ -300,27 +300,11 @@ slice を保守的にするか、diagnostic つき deferred/error status に VC 
 
 ## Planned Pretranslation Selection Assembly
 
-VC は ATP の予算に応じた順序付き選択を受け取る immutable input assembly を所有する
-（§§21.4.1,22.4.4）。producer は真正な source obligation、適格な局所・引用 fact と
-formula projection、visible-fact index、有効な package/step budget、名前付き ranking
-configuration を供給する。選択した translation input の局所・引用 axiom の総数は
-有効な `max_axioms` を超えてはならない。元の VC、goal、source context 全体は変えない。選択した行は
-formula・source/citation・context の binding を保持し、選択した problem は元の target と
-budget/configuration identity に対応する。高順位の suggestion だけでは source proof の
-適格な前提にならない。import 行は既存の [handoff authority](kernel_evidence_handoff.md#boundary-rules) を保つ。
-
-予算超過の選択、非member行、同じ assembled row の重複選択、formula/provenance/context の欠落・不一致、
-target/problem/configuration identity の古さは translation input の生成前に拒否する。
-部分的・空の fallback や display/backend data からの再構成は行わない。translator と既存
-handoff builder は前提の選択・変更をしない。現行 consumer API はこの selected-input 関係を
-まだ提供せず、統合は上記の真正な producer と assembly に依存する。
-
-将来の source test は予算内・ちょうど予算の入力で適格な局所・引用行をすべて保持し、
-予算超過では cutoff tie と入力順の変更を含めて決定的な上位 budget 件の axiom subset を保持する。
-package budget と step override を試し、元の VC/goal/context の不変性と全選択 binding を
-比較する。破損ケースは真正な行だけの予算超過選択も含め、target、membership/重複、formula payload、provenance、context、
-import authority、problem/configuration identity を一つずつ変え、translation 前の拒否を
-確認する。pruning 失敗の診断と診断用 retry は ATP 所有で、この assembly は証明を受理しない。
+VC は許可済みの局所・引用 fact 全体を不変な入力に組み立てる。
+論理式・出所・文脈・[import 権限](kernel_evidence_handoff.md#boundary-rules)・
+対象の対応を維持し、欠落・重複・別の対象・古い行を拒否する。
+順位付けは編集提案に限る。順序や同順位にかかわらず全体に[予算](../../mizar-atp/ja/problem.md#structured-local-ranking)を適用する。
+一般の source 組立と package から step への予算解決には真正な producer が引き続き必要である。
 
 ## Goal formula
 

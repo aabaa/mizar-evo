@@ -50,7 +50,7 @@ const PROPERTY_IMPLEMENTATIONS_REQUIREMENT_ID: &str =
 const STRUCTURES_REQUIREMENT_ID: &str = "spec.en.05.structures.parser";
 const CORRECTNESS_CONDITIONS_REQUIREMENT_ID: &str = "spec.en.16.correctness_conditions.parser";
 const REGISTRATIONS_REQUIREMENT_ID: &str = "spec.en.17.clusters_and_registrations.parser";
-const PARSER_DEFERRED_RESERVED_WORDS: &[&str] = &["transitivity"];
+const PARSER_DEFERRED_RESERVED_WORDS: &[&str] = &[];
 
 #[test]
 fn empty_corpus_succeeds() {
@@ -4170,7 +4170,7 @@ fn repository_corpus_plan_succeeds() {
                 } else if snapshot_ref == "spec.en.mizar_vc.vc_ir.algorithm_while_invariant" {
                     "VC Task 47; bounded while invariant VcIr snapshot"
                 } else if snapshot_ref == "spec.en.mizar_vc.vc_ir.algorithm_ghost_snapshot" {
-                    "VC Task 43; bounded ghost snapshot return VcIr snapshot"
+                    "VC Task 43 scoped ghost copy and return VcIr snapshot"
                 } else if snapshot_ref == "spec.en.mizar_vc.vc_ir.phrase_predicate_snapshot" {
                     "Bounded phrase predicate snapshot"
                 } else if snapshot_ref == "spec.en.mizar_vc.vc_ir.symbolic_predicate_snapshot" {
@@ -4184,7 +4184,7 @@ fn repository_corpus_plan_succeeds() {
                 } else if directory == "fail/algorithms" {
                     "VC Task 43; bounded contradictory assertion VcIr snapshot"
                 } else {
-                    "VC Task 54; bounded void-algorithm claim VcIr snapshot"
+                    "Section 20.6 ordinary quantified theorem VcIr snapshot"
                 }
             );
             let backlinks = plan
@@ -7233,6 +7233,40 @@ fn repository_parser_reserved_words_are_covered_or_explicitly_deferred() {
         .iter()
         .map(|word| (*word).to_owned())
         .collect::<BTreeSet<_>>();
+    assert!(deferred_reserved_words.is_empty());
+    let lexical = fs::read_to_string(
+        config
+            .workspace_root
+            .join("doc/spec/en/02.lexical_structure.md"),
+    )
+    .unwrap();
+    let words = lexical
+        .split_once("## 2.4 Reserved Words")
+        .unwrap()
+        .1
+        .split_once("```mizar")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    assert_eq!(words.split_whitespace().count(), 133);
+    assert_eq!(reserved_words.len(), 133);
+    assert_eq!(
+        words
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>(),
+        reserved_words
+    );
+    assert_eq!(mizar_lexer::RESERVED_WORDS.len(), 133);
+    assert_eq!(
+        mizar_lexer::RESERVED_WORDS
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<BTreeSet<_>>(),
+        reserved_words
+    );
 
     let missing_words = reserved_words
         .difference(&covered_words)
@@ -7679,6 +7713,12 @@ fn repository_parse_only_runner_executes_active_minimal_parser_seeds() {
                     "missing_semicolon".to_owned(),
                     "missing_semicolon".to_owned(),
                 ]
+                .into_iter()
+                .chain(std::iter::repeat_n(
+                    "malformed_term_expression".to_owned(),
+                    6 * 3,
+                ))
+                .collect::<Vec<_>>()
     }));
     assert!(report.results.iter().any(|result| {
         result.id.0 == "fail_parser_justifications_recovery_001"
@@ -7733,17 +7773,13 @@ fn repository_parse_only_runner_executes_active_minimal_parser_seeds() {
                     "malformed_term_expression".to_owned(),
                     "malformed_term_expression".to_owned(),
                     "malformed_type_expression".to_owned(),
+                    "malformed_term_expression".to_owned(),
+                    "malformed_term_expression".to_owned(),
+                    "malformed_term_expression".to_owned(),
+                    "malformed_term_expression".to_owned(),
                     "malformed_formula_expression".to_owned(),
                     "malformed_term_expression".to_owned(),
                     "malformed_term_expression".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "missing_semicolon".to_owned(),
-                    "malformed_term_expression".to_owned(),
-                    "malformed_formula_expression".to_owned(),
                     "missing_semicolon".to_owned(),
                 ]
     }));
@@ -12598,6 +12634,7 @@ fn reserved_words_from_appendix_a(workspace_root: &Path) -> BTreeSet<String> {
         .split_once("\n```")
         .expect("reserved-word text fence should close");
 
+    assert_eq!(word_block.split_whitespace().count(), 133);
     word_block.split_whitespace().map(str::to_owned).collect()
 }
 

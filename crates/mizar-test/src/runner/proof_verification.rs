@@ -959,15 +959,15 @@ fn source_algorithm_vc_output(
     case: &TestCase,
 ) -> Result<(Option<mizar_core::core_ir::CoreIr>, VcSet), String> {
     let frontend = run_frontend(workspace_root, case, 0)?;
-    let computation = (case.expectation.domain == "algorithms.computation")
-        .then(|| frontend.ast.clone())
-        .flatten();
-    let claim = (case.expectation.domain == "algorithms.claim")
-        .then(|| frontend.ast.clone())
-        .flatten();
+    let theorem = matches!(
+        case.expectation.domain.as_str(),
+        "algorithms.computation" | "algorithms.claim"
+    )
+    .then(|| frontend.ast.clone())
+    .flatten();
     let (source, typed, symbols) =
         super::source_registration_inputs(workspace_root, case, frontend)?;
-    if let Some(ast) = computation {
+    if let Some(ast) = theorem {
         return theorem_ast_output(
             &ast,
             source.module(),
@@ -978,92 +978,67 @@ fn source_algorithm_vc_output(
         )?
         .1
         .map(|vcs| (None, vcs))
-        .ok_or_else(|| "computation VC missing".into());
+        .ok_or_else(|| "theorem VC missing".into());
     }
     let checked =
         mizar_checker::type_checker::check_source_algorithm_types(&source, &typed, &symbols)?;
-    if let Some(ast) = claim {
-        return theorem_ast_output(
-            &ast,
-            source.module(),
-            &symbols,
-            PipelinePhase::VcGeneration,
-            snapshot_id(0),
-            Some(&checked),
-        )?
-        .1
-        .map(|vcs| (None, vcs))
-        .ok_or_else(|| "claim theorem VC missing".into());
-    }
     let core = mizar_core::elaborator::lower_source_algorithms(&checked)?;
     if case.expectation.domain == "algorithms.ghost" {
         use mizar_core::control_flow::{ControlFlowStatementPlacement, build_control_flow_ir};
-        use mizar_core::core_ir::CoreAlgorithmStmtKind;
-        let flow_output = build_control_flow_ir(&core);
-        let (_, flow) = flow_output
-            .flows
-            .iter()
-            .next()
-            .ok_or("snapshot flow missing")?;
-        let captures = checked.snapshots().values().collect::<Vec<_>>();
-        let [(_, sealed)] = captures.as_slice() else {
-            return Err("snapshot seal missing".into());
+        use mizar_core::core_ir::{CoreAlgorithmStmtKind, CoreSourceAnchor, CoreTermKind};
+        let output = build_control_flow_ir(&core);
+        let (_, flow) = output.flows.iter().next().ok_or("ghost flow missing")?;
+        let algorithm = core
+            .algorithms()
+            .get(flow.algorithm)
+            .ok_or("ghost owner missing")?;
+        let [first, second, _] = algorithm.statements.as_slice() else {
+            return Err("ghost copy statements missing".into());
         };
-        let statements = core
-            .algorithm_statements()
-            .iter()
-            .filter_map(|(id, statement)| {
-                if let CoreAlgorithmStmtKind::Snapshot { name, captures } = &statement.kind {
-                    Some((id, name, captures))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        let [(id, name, captured)] = statements.as_slice() else {
-            return Err("snapshot statement missing".into());
+        let [parameter] = algorithm.params.as_slice() else {
+            return Err("ghost parameter missing".into());
         };
-        let Some(ControlFlowStatementPlacement::Snapshot {
-            context,
-            captures: locals,
-            ..
-        }) = flow.source_map.statement_placements.get(id)
-        else {
-            return Err("snapshot placement missing".into());
-        };
-        if sealed.len() != 2
-            || captured.len() != 2
-            || captured[0] == captured[1]
-            || checked.snapshots().values().next().map(|(name, _)| name) != Some(*name)
-            || !sealed.iter().zip(captured.iter()).all(|(binding, var)| {
-                checked
+        let mut input = parameter.var;
+        for (id, role) in [(*first, "local:var"), (*second, "local:const")] {
+            let Some(CoreAlgorithmStmtKind::Let {
+                binder,
+                value: Some(value),
+                ghost: true,
+            }) = core.algorithm_statements().get(id).map(|stmt| &stmt.kind)
+            else {
+                return Err("ghost binding missing".into());
+            };
+            let Some(ControlFlowStatementPlacement::LocalBinding { local, .. }) =
+                flow.source_map.statement_placements.get(&id)
+            else {
+                return Err("ghost placement missing".into());
+            };
+            if binder.var == input
+                || binder.role.as_str() != role
+                || !checked
                     .bindings()
                     .bindings()
-                    .get(*binding)
-                    .is_some_and(|binding| {
-                        flow.locals.iter().any(|(_, local)| {
-                            local.binder.var == *var
-                                && local.binder.source.anchor
-                                    == mizar_core::core_ir::CoreSourceAnchor::SourceRange(
-                                        binding.declaration_range,
-                                    )
-                        })
-                    })
-            })
-            || locals.len() != captured.len()
-            || !locals.iter().zip(captured.iter()).all(|(local, var)| {
-                flow.locals
-                    .get(*local)
-                    .is_some_and(|local| local.binder.var == *var)
-            })
-            || flow.contexts.get(*context).is_none_or(|context| {
-                !locals
                     .iter()
-                    .all(|local| context.definitely_initialized.contains(local))
-            })
-            || flow.ghost_effects.ghost_assignment_effects.len() != 1
+                    .any(|(binding_id, binding)| {
+                        binder.var.index() == binding_id.index()
+                            && binder.source.anchor
+                                == CoreSourceAnchor::SourceRange(binding.declaration_range)
+                    })
+                || core
+                    .terms()
+                    .get(*value)
+                    .is_none_or(|term| term.kind != CoreTermKind::Var(input))
+                || flow.locals.get(*local).is_none_or(|row| {
+                    !row.ghost || row.binder != *binder || row.initialized_at != Some(id)
+                })
+            {
+                return Err("ghost copy correspondence differed".into());
+            }
+            input = binder.var;
+        }
+        if !checked.snapshots().is_empty() || flow.ghost_effects.ghost_assignment_effects.len() != 2
         {
-            return Err("snapshot capture correspondence differed".into());
+            return Err("ghost copy accounting differed".into());
         }
     }
 

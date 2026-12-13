@@ -83,6 +83,12 @@ interactive mode は diagnostics と LSP feedback のために obligation を op
 
 ## Candidate Policy Classes
 
+現行の論理式検査は組込みも含めて BatSat の再探索を信頼する。
+Release モード、publish・release プロファイル、または Kernel 証明書必須の場合は
+この結果に依存できず、汚染のない局所的成功も `IndependentEvidenceRequired` となる。
+現行の portfolio のどの class も独立した証拠や厳格な早期終了の根拠を与えない。
+構造を直接検査する native 経路は固有の受理規則に従う。下表は局所的な分類を示す。
+
 `CandidatePolicyClass` は winner selection 前に使う policy-facing class である。
 class の意味的な順序は selection task が定めるが、policy classification 自体は
 決定的で、arrival order に依存してはならない。
@@ -93,7 +99,7 @@ class の意味的な順序は selection task が定めるが、policy classific
 | `DischargedBuiltin` | kernel が accept した kernel-owned primitive evidence を含む、built-in discharge evidence に対する accepted proof-obligation kernel result。 | yes | `KernelVerified` とは別に射影する。ATP kernel verification へ潰してはならない。Accepted consistency check は diagnostic-only であり、この class には入らない。 |
 | `KernelRejected` | rejected kernel result。 | no | diagnostics のために structured rejection reason を持つ。 |
 | `KernelCheckable` | policy が kernel へ送ってよい unchecked formula/substitution candidate または built-in discharge evidence。 | no | schedule 可能な evidence にすぎない。kernel が accept するまで winner ではない。安定した kernel representation を持たない built-in discharge evidence はこの class ではない。 |
-| `ExternallyAttested` | policy が許可した external attestation。 | no | `ExternalEvidenceAdmission` に従って recordable になりうる。policy-selectable になるのは許可され、`require_kernel_certificates` が false のときだけ。 |
+| `ExternallyAttested` | policy が許可した external attestation。 | no | [外部証拠の受理](#externally-attested-evidence)を参照。選択には明示的な許可と solver への信頼を認めるポリシーが必要。 |
 | `OpenAllowed` | build mode が許す open obligation。 | no | diagnostic/status projection のみ。 |
 | `AssumedByPolicy` | active policy が許す明示的な assumption。 | no | non-trusted policy status のみ。`require_kernel_certificates` を満たさず、trusted dependency を合成しない。 |
 | `RejectedByPolicy` | active policy が reject した evidence または open status。 | no | 安定した policy rejection diagnostic を要求する。 |
@@ -188,10 +194,10 @@ Admission matrix:
 
 | Policy state | Record as development evidence | May win selection | Publication status |
 |---|---:|---:|---|
-| `require_kernel_certificates = true` | `external_evidence` が recording を許す場合のみ | no | rejected-by-policy または open。accepted では決してない |
+| 独立した証拠が必須 | `external_evidence` が recording を許す場合のみ | no | rejected-by-policy または open。accepted では決してない |
 | release mode without external permission | no | no | rejected-by-policy |
-| development mode with record permission | yes | kernel certificate が不要で明示的に policy-permitted の場合以外 no | externally attested / development evidence |
-| interactive mode with record permission | yes | kernel certificate が不要で明示的に policy-permitted の場合以外 no | externally attested / open diagnostic |
+| development mode with record permission | yes | 明示的な許可があり、独立した証拠が不要な場合のみ | externally attested / development evidence |
+| interactive mode with record permission | yes | 明示的な許可があり、独立した証拠が不要な場合のみ | externally attested / open diagnostic |
 
 `ExternalEvidenceAdmission` は、この matrix の task-owned API surface である。次を持つ:
 
@@ -208,15 +214,15 @@ Admission matrix:
 - `ExternallyAttestedOpenDiagnostic`;
 - `ExternallyAttestedPolicyPermitted`。
 
-完全な対応は次である:
+次表は[独立した証拠の実効要件](#candidate-policy-classes)を用いる。厳格な profile では証明書フラグを無効にしても要件は残る。
 
-| `external_evidence` | `require_kernel_certificates` | `build_mode` | Record? | May win? | Publication status | `PolicyDecision.class` | Diagnostic |
+| `external_evidence` | 独立した証拠が必須 | `build_mode` | Record? | May win? | Publication status | `PolicyDecision.class` | Diagnostic |
 |---|---:|---|---:|---:|---|---|---|
 | `Reject` | any | any | no | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_rejected` |
 | `RecordDevelopment` | true | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `RecordDevelopment` | true | `Release` または `Development` | yes | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_requires_kernel_certificate` |
 | `RecordDevelopment` | false | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
-| `RecordDevelopment` | false | `Release` または `Development` | yes | no | `ExternallyAttestedDevelopment` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
+| `RecordDevelopment` | false | `Development` | yes | no | `ExternallyAttestedDevelopment` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `PermitNonTrustedWinner` | true | `Interactive` | yes | no | `ExternallyAttestedOpenDiagnostic` | `ExternallyAttested` | `policy_open/external_evidence_recorded` |
 | `PermitNonTrustedWinner` | true | `Release` または `Development` | yes | no | `RejectedByPolicy` | `RejectedByPolicy` | `policy_rejection/external_evidence_requires_kernel_certificate` |
 | `PermitNonTrustedWinner` | false | any | yes | yes | `ExternallyAttestedPolicyPermitted` | `ExternallyAttested` | `policy_open/external_evidence_policy_permitted` |
@@ -517,7 +523,7 @@ A08 は architecture 選択前に、同一 native obligation の preparation 重
 
 ### Configuration, limits and cancellation
 
-既存 solver/timeout は default、package manifest、適用対象 source `@proof_hint` の順で解決する。local solver は他 backend を制限し、timeout は backend ごとで portfolio 全体の deadline ではない。既存 `max_axioms` scope/pruning を維持する。effective setting と origin を immutable obligation plan に記録し、新 module/block inheritance、CLI precedence、manifest key は導入しない。release/trust policy と context validity は全 plan を制約し、search hint で緩和できない。
+既存 solver/timeout は default、package manifest、適用対象 source `@proof_hint` の順で解決する。local solver は他 backend を制限し、timeout は backend ごとで portfolio 全体の deadline ではない。[前提全体の予算](../../mizar-atp/ja/problem.md#structured-local-ranking)を適用する。effective setting と origin を immutable obligation plan に記録し、新 module/block inheritance、CLI precedence、manifest key は導入しない。release/trust policy と context validity は全 plan を制約し、search hint で緩和できない。
 
 比較では automatic planning、explicit strict selection、明示要求 fallback を分ける。既存 explicit solver は他 backend に対して strict である。strict route の unsupported/unknown/exhausted/crash は既存 nonaccepted/diagnostic outcome となり、他 solver を暗黙に有効化しない。将来の internal/SMT/Algorithm mode と ordered fallback list は設定次元の候補のみである。新 surface/default/scope または仕様上の auto/solver 動作変更は実装前に別の仕様承認を要する。fallback は同じ premise pool と active policy 内で search のみ変更でき、terminal evidence-binding/Kernel rejection を再開したり、要求 computation replay を弱めたりできない。
 
@@ -533,7 +539,7 @@ planned-run/result 対応と target/context binding を検証し、既存 policy
 
 arrival order、worker id、elapsed time、resource race は tie-break に使わない。Kernel-accepted evidence は external attestation に優先し、external/open/computation class は既存の別 policy semantics を維持する。timeout/failure だけでは evidence にも他 candidate の finality 証明にもならない。決定性は入力・limit・terminal candidate set が同一の場合を意味する。wall-clock limit は既存 §23.4 のとおり負荷で set を変え得るため、無条件 replay 再現性は主張しない。
 
-説明は既存 owner diagnostic record を再利用し、effective mode/configuration origin、planned/unsupported route と理由、元と prune 後の premise identity、route limit/terminal reason、candidate と independent check outcome、selection/finality/cancellation reason を示す。bridge/extractor/checker 不在、stale binding、resource exhaustion を区別し、theory-shaped goal から theory evidence 対応を推定しない。再現性 input は記録するが timing は selection input にしない。これは説明内容の提案のみで、新 public diagnostic code/status は追加しない。後続 integration は既存 diagnostic に対応付けるか別承認を得る。
+説明は既存 owner diagnostic record を再利用し、effective mode/configuration origin、planned/unsupported route と理由、前提全体の identity、route limit/terminal reason、candidate と independent check outcome、selection/finality/cancellation reason を示す。bridge/extractor/checker 不在、stale binding、resource exhaustion を区別し、theory-shaped goal から theory evidence 対応を推定しない。再現性 input は記録するが timing は selection input にしない。これは説明内容の提案のみで、新 public diagnostic code/status は追加しない。後続 integration は既存 diagnostic に対応付けるか別承認を得る。
 
 ### Ranked candidate successor scopes and open decisions
 

@@ -9,6 +9,7 @@ use mizar_artifact::{
         verified_artifact_json,
     },
 };
+use mizar_driver::facade::VerifierPolicy;
 use mizar_driver::request::{
     BatchInvocation, BatchRequest, BuildLaneId, BuildProfile, BuildRequestDraft,
     BuildRequestGeneration, BuildRequestOrigin, BuildTargets, DependencyInputSet, SourceInputSet,
@@ -493,8 +494,9 @@ fn invalid_expression_ranges_are_explicit_and_cannot_cross_source_associations()
 fn definition_fixture(
     text: &str,
     expect_publication: bool,
+    policy: VerifierPolicy,
 ) -> crate::server::full_snapshot_registry_a::RegistryFixture {
-    use mizar_driver::facade::{DischargePolicy, PhaseRegistryBuilder, VerifierPolicy};
+    use mizar_driver::facade::{DischargePolicy, PhaseRegistryBuilder};
     use mizar_ir::{
         identity::{OutputKind, PipelinePhase, WorkUnit},
         publisher::AllowedWorkUnit,
@@ -526,10 +528,10 @@ fn definition_fixture(
         .register_source_theorem_elaboration()
         .register_source_theorem_algorithm_preparation()
         .register_source_theorem_vc_generation("source-theorem-local-v1".into(), "vc-v1".into())
-        .register_source_theorem_reflexivity_kernel_check(VerifierPolicy::release())
+        .register_source_theorem_reflexivity_kernel_check(policy.clone())
         .register_source_theorem_vc_discharge(DischargePolicy::default())
         .register_source_theorem_reflexivity_artifact_commit(
-            VerifierPolicy::release(),
+            policy,
             (
                 "proof-witnesses".into(),
                 "main.mizir.json".into(),
@@ -565,8 +567,19 @@ fn definition_fixture(
 }
 
 #[test]
+fn strict_definition_policy_does_not_publish_solver_checked_definition() {
+    let fixture = definition_fixture(DEFINITION_SOURCE, false, VerifierPolicy::release());
+    assert!(
+        fixture
+            .server
+            .lsp_snapshot(&fixture.driver, &fixture.snapshots)
+            .is_none()
+    );
+}
+
+#[test]
 fn genuine_definition_publication_has_a_compiler_bound_citation() {
-    let mut fixture = definition_fixture(DEFINITION_SOURCE, true);
+    let mut fixture = definition_fixture(DEFINITION_SOURCE, true, VerifierPolicy::development());
     let uri = fixture.sources[0].2.clone();
     // Expected coordinates come from the authored source, not published metadata.
     let expected = json!({"uri": uri, "range": {
@@ -674,7 +687,7 @@ fn definition_repeated_self_and_unmapped_citations_do_not_invent_targets() {
             .unwrap()
             .replace("Main:", "Next:")
     );
-    let fixture = definition_fixture(&text, true);
+    let fixture = definition_fixture(&text, true, VerifierPolicy::development());
     let uri = &fixture.sources[0].2;
     let (snapshot, _) = fixture
         .server
@@ -719,7 +732,7 @@ fn definition_repeated_self_and_unmapped_citations_do_not_invent_targets() {
         } else {
             DEFINITION_SOURCE.replace("by Base", replacement)
         };
-        let failed = definition_fixture(&text, false);
+        let failed = definition_fixture(&text, false, VerifierPolicy::development());
         assert!(
             failed
                 .server
@@ -745,7 +758,7 @@ fn definition_raw_bom_unicode_and_newlines_preserve_utf16_coordinates() {
         DEFINITION_SOURCE.lines().next().unwrap(),
         DEFINITION_SOURCE.lines().nth(1).unwrap()
     );
-    let fixture = definition_fixture(&text, true);
+    let fixture = definition_fixture(&text, true, VerifierPolicy::development());
     let uri = &fixture.sources[0].2;
     let start = definition_position(&text, text.find("theorem Base").unwrap());
     let end = definition_position(&text, text.find("end;").unwrap() + 4);
@@ -794,7 +807,7 @@ fn definition_raw_bom_unicode_and_newlines_preserve_utf16_coordinates() {
 #[test]
 fn definition_authenticates_complete_endpoints_summary_and_import_visibility() {
     use mizar_artifact::direct_by::DirectByTarget;
-    let mut fixture = definition_fixture(DEFINITION_SOURCE, true);
+    let mut fixture = definition_fixture(DEFINITION_SOURCE, true, VerifierPolicy::development());
     let (snapshot, _) = fixture
         .server
         .lsp_snapshot(&fixture.driver, &fixture.snapshots)
@@ -1007,7 +1020,8 @@ fn definition_delivery_suppresses_stale_reopened_replaced_and_terminal_snapshots
         "shutdown",
         "exit",
     ] {
-        let mut fixture = definition_fixture(DEFINITION_SOURCE, true);
+        let mut fixture =
+            definition_fixture(DEFINITION_SOURCE, true, VerifierPolicy::development());
         let uri = fixture.sources[0].2.clone();
         let position = LspPosition {
             line: 1,

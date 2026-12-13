@@ -1,95 +1,70 @@
 #!/bin/sh
-# Install beside admit.py in owner-controlled custody storage.
+# Install outside Git. Authenticate this package independently before invocation.
 set -eu
 PATH=/usr/bin:/bin
 export PATH
-exec /usr/bin/env -i PATH="$PATH" /usr/bin/python3 -I - "$(dirname "$(realpath "$0")")" <<'PY'
-import datetime as dt
+if [ -n "${MIZAR_CVC5_1_1_2+x}${LD_PRELOAD+x}${LD_LIBRARY_PATH+x}${RUSTC_WRAPPER+x}${RUSTC_WORKSPACE_WRAPPER+x}" ]; then
+    echo 'unexpected solver or execution override' >&2
+    exit 1
+fi
+exec /usr/bin/env -i PATH="$PATH" /usr/bin/python3 -I -B - "$(dirname "$(realpath "$0")")" <<'PY'
 import fcntl
-import importlib.util
-import os
+import hashlib
+import json
 from pathlib import Path
-import shutil
-import stat
-import subprocess
 import sys
 import tempfile
+import types
 
 here = Path(sys.argv[1])
-spec = importlib.util.spec_from_file_location("custody_admission", here / "admit.py")
-admission = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(admission)
-g, config, _ = admission.custody(("git", "cargo", "rustc", "rustdoc", "ssh_keygen", "bwrap"))
-with (here / "custody.lock").open("a") as lock:
+with (here / "transition.lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    logs = Path(config["work_root"]) / "weekly"
-    logs.mkdir(parents=True, exist_ok=True)
-    with (logs / (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + ".log")).open("wb") as log:
+    package = (here / "package.json").read_bytes()
+    pins = json.loads(package)
+    def checked(name):
+        path = here / name
+        data = path.read_bytes()
+        if path.resolve() != path or hashlib.sha256(data).hexdigest() != pins[name]:
+            raise ValueError("untrusted weekly input " + name)
+        return data
+    for name in ("weekly.sh", "custody.json", "policy.json", "generate.py", "admit.py"):
+        checked(name)
+    admission = types.ModuleType("custody_admission")
+    admission.__file__ = str(here / "admit.py")
+    exec(compile(checked("admit.py"), admission.__file__, "exec"), admission.__dict__)
+    g, config, policy = admission.custody(("git", "cargo", "rustc", "rustdoc", "ssh_keygen", "bwrap"))
+    if g.inputs() != pins or g.canonical(pins) != package or policy != checked("policy.json"):
+        raise ValueError("weekly package drift")
+    command, env = admission.transport(g, config)
+    remote = config["publish_remote"]
+    ref = "refs/heads/main"
+    def current():
+        rows = g.run([*command, "ls-remote", "--refs", remote, ref], env=env).splitlines()
+        if len(rows) != 1 or rows[0].split()[1].decode() != ref:
+            raise ValueError("missing or ambiguous weekly main")
+        return rows[0].split()[0].decode()
+    source = current()
+    root = Path(config["work_root"])
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="weekly-", dir=root) as temp:
+        repo = Path(temp) / "main"
+        g.run([*command, "clone", "--no-checkout", "--no-local", "--no-tags", "--single-branch",
+               "--branch", "main", "--", remote, str(repo)], env=env)
+        git = config["git"]
+        g.run([git, "-C", str(repo), "checkout", "--detach", source])
+        tree = g.run([git, "-C", str(repo), "rev-parse", "HEAD^{tree}"]).decode().strip()
+        def unchanged():
+            if (current() != source or (here / "package.json").read_bytes() != package or
+                    g.run([git, "-C", str(repo), "rev-parse", ref]).decode().strip() != source):
+                raise ValueError("weekly source or package moved")
+            g.clean(git, repo, source, tree)
+            for name in ("weekly.sh", "policy.json"):
+                if (repo / ".github/ci-receipts" / name).read_bytes() != checked(name):
+                    raise ValueError("weekly mirror mismatch")
+        unchanged()
         try:
-            with tempfile.TemporaryDirectory(prefix="weekly-full-", dir=config["work_root"]) as temporary:
-                work = Path(temporary)
-                checkout = work / "source"
-                command, transport_env = admission.transport(g, config)
-                g.run([*command, "clone", "--no-checkout", "--no-local", "--no-hardlinks", "--single-branch",
-                       "--branch", "main", "--", config["publish_remote"], str(checkout)], env=transport_env)
-                git = config["git"]
-                source = g.run([git, "-C", str(checkout), "rev-parse", "refs/heads/main"]).decode().strip()
-                log.write(("source " + source + "\ncommand cargo test\n").encode())
-                log.flush()
-                g.run([git, "-C", str(checkout), "checkout", "--detach", source])
-                tree = g.run([git, "-C", str(checkout), "rev-parse", source + "^{tree}"]).decode().strip()
-                g.clean(git, checkout, source, tree)
-                if any(path.is_file() for name in ("config", "config.toml") for path in checkout.rglob(".cargo/" + name)):
-                    raise ValueError("candidate Cargo configuration is forbidden")
-                tools = checkout / ".tools"
-                if tools.is_symlink() or (tools.exists() and (not tools.is_dir() or any(tools.iterdir()))):
-                    raise ValueError("candidate .tools contents are forbidden")
-                tools.mkdir(exist_ok=True)
-                fixture = Path(config["fixture_root"]) / "provers/vampire-4.9/vampire"
-                if (any(path.is_symlink() for path in (fixture, fixture.parent, fixture.parent.parent, fixture.parent.parent.parent))
-                        or not stat.S_ISREG(fixture.stat().st_mode) or stat.S_IMODE(fixture.stat().st_mode) != 0o755
-                        or g.digest(fixture.read_bytes()) != config["fixture_sha256"]):
-                    raise ValueError("fixture differs from custody pin")
-                snapshot = work / "fixtures" / "provers/vampire-4.9/vampire"
-                snapshot.parent.mkdir(parents=True)
-                snapshot.write_bytes(fixture.read_bytes())
-                snapshot.chmod(0o555)
-                for name in ("home", "cargo-home", "target"):
-                    (work / name).mkdir()
-                for name in ("registry", "git"):
-                    cache = Path(config["cargo_cache_path"]) / name
-                    if cache.exists():
-                        shutil.copytree(cache, work / "cargo-home" / name)
-                env = dict(g.controlled_env(), HOME=str(work / "home"), CARGO_HOME=str(work / "cargo-home"),
-                           CARGO_TARGET_DIR=str(work / "target"), CARGO_BUILD_JOBS="4", RUST_TEST_THREADS="4",
-                           CARGO_NET_OFFLINE="true", RUSTC=config["rustc"], RUSTDOC=config["rustdoc"], TZ="UTC",
-                           CARGO_ENCODED_RUSTFLAGS="", CARGO_ENCODED_RUSTDOCFLAGS="")
-                sandbox = [config["bwrap"], "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc",
-                           "--dev", "/dev", "--tmpfs", "/tmp"]
-                for directory in ("/usr", "/bin", "/lib", "/lib64", "/etc/alternatives", "/etc/ld.so.cache",
-                                  str(Path(config["rustc"]).parent.parent)):
-                    if Path(directory).exists():
-                        sandbox += ["--ro-bind", directory, directory]
-                for directory in (checkout, work / "home", work / "cargo-home", work / "target"):
-                    sandbox += ["--bind", str(directory), str(directory)]
-                sandbox += ["--ro-bind", str(checkout / ".git"), str(checkout / ".git"),
-                            "--ro-bind", str(work / "fixtures"), str(tools), "--chdir", str(checkout),
-                            "--", config["cargo"], "test"]
-                watch = g.monitor(checkout)
-                try:
-                    subprocess.run(sandbox, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                   check=True, timeout=config["timeout_seconds"])
-                    try:
-                        mutation = os.read(watch, 1024 * 1024)
-                    except BlockingIOError:
-                        mutation = b""
-                    if mutation:
-                        raise ValueError("concurrent source mutation observed")
-                finally:
-                    os.close(watch)
-                g.clean(git, checkout, source, tree)
-                log.write(b"weekly full test passed\n")
-        except BaseException as error:
-            log.write(("weekly full test failed: " + str(error) + "\n").encode())
-            raise
+            result = g.generate(source, source, weekly=(repo, unchanged))
+        finally:
+            unchanged()
+        print("weekly full test passed", source, tree, result["counts"], result["log_sha256"])
 PY

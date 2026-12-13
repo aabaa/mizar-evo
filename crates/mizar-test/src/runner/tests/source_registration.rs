@@ -589,8 +589,10 @@ fn source_registration_local_wire_round_trips_and_keeps_fresh_kernel_outcomes() 
                         assert!(!result.policy_taint());
                     }
                 }
+                assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
+                    super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).is_err());
                 let proof = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-                    super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release());
+                    super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development());
                 if negative.is_none() {
                     assert_eq!(proof.unwrap().activated().len(), if multiple { 3 } else { 1 });
                 } else { assert!(proof.is_err()); }
@@ -791,7 +793,7 @@ fn source_registration_atp_reflexivity_names_preserve_actual_open_and_needs_atp_
                     }
                 }
                 let proof = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-                    super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release());
+                    super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development());
                 if negative.is_none() { assert_eq!(proof.unwrap().activated().len(), if multiple { 3 } else { 1 }); }
                 else { assert!(proof.is_err()); }
             }
@@ -1080,8 +1082,10 @@ fn source_registration_candidate_check_single_uses_fresh_normal_checks_for_both_
         assert!(targets.insert(expected.clone()));
         let mut prior = None;
         for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
-            let output = check(&source, &nodes, &symbols, super::super::shared::snapshot_id(0), vc.id,
-                (source_candidate_profile("source-check", format), format), &VerifierPolicy::release()).unwrap();
+            let profile = source_candidate_profile("source-check", format);
+            let snapshot = super::super::shared::snapshot_id(0);
+            let output = check(&source, &nodes, &symbols, snapshot, vc.id,
+                (profile.clone(), format), &VerifierPolicy::development()).unwrap();
             let (result, decision) = &output;
             assert_eq!(result.target_vc_fingerprint(), &expected);
             assert_eq!(result.status(), KernelCheckStatus::Accepted);
@@ -1094,6 +1098,10 @@ fn source_registration_candidate_check_single_uses_fresh_normal_checks_for_both_
             assert_eq!(decision.class, CandidatePolicyClass::KernelVerified);
             assert_eq!(decision.kernel_evidence_check_kind, result.evidence_check_kind());
             assert!(decision.external_admission.is_none());
+            let (strict_result, strict_decision) = check(&source, &nodes, &symbols, snapshot, vc.id,
+                (profile, format), &VerifierPolicy::release()).unwrap();
+            assert_eq!(strict_result, *result);
+            assert_eq!(strict_decision.class, CandidatePolicyClass::RejectedByPolicy);
             if let Some(previous) = prior { assert_eq!(output, previous); }
             prior = Some(output);
         }
@@ -1140,7 +1148,9 @@ fn source_registration_candidate_check_aggregate_preserves_false_goal_rejection_
                             rejections += 1;
                         } else {
                             assert_eq!(result.status(), KernelCheckStatus::Accepted);
-                            assert_eq!(decision.class, CandidatePolicyClass::KernelVerified);
+                            assert_eq!(decision.class, if policy == VerifierPolicy::release() {
+                                CandidatePolicyClass::RejectedByPolicy
+                            } else { CandidatePolicyClass::KernelVerified });
                         }
                     }
                 }
@@ -1163,7 +1173,7 @@ fn source_registration_candidate_check_rejects_foreign_inputs_and_distinguishes_
     let discharged = vcs.vcs().iter().find(|vc| matches!(vc.status, VcStatus::Discharged { .. })).unwrap().id;
     let format = ConcreteFormat::Tptp;
     let profile = source_candidate_profile("source-check", format);
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let snapshot = super::super::shared::snapshot_id(0);
     let foreign_text = text.replace("wmarked", "foreignmarked");
     let (foreign_source, foreign_nodes, foreign_symbols) = step5c3_registration_inputs(&foreign_text).unwrap();
@@ -1200,7 +1210,7 @@ fn source_registration_candidate_selection_single_matches_actual_producers_and_s
     use mizar_vc::vc_ir::VcStatus;
     let original = std::fs::read_to_string(step5c3_registration_case().source_path).unwrap();
     let renamed = original.replace("wmarked", "retagged").replace("X", "Value");
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let mut identities = std::collections::BTreeSet::new();
     let mut targets = std::collections::BTreeSet::new();
     for text in [&original, &renamed] {
@@ -1222,6 +1232,11 @@ fn source_registration_candidate_selection_single_matches_actual_producers_and_s
                 .with_provenance_hash(actual.provenance_hash());
             let expected = select_winner(&ProofEvidenceSet::new(target.sort_bytes(), encoded.input_hash(), policy.clone())
                 .with_candidates([candidate]));
+            let strict = select(&source, &nodes, &symbols, super::super::shared::snapshot_id(0), vc.id,
+                (profile.clone(), format), &VerifierPolicy::release()).unwrap();
+            assert_eq!(strict.selected_class(), ProofWinnerClass::Rejected);
+            assert!(!strict.trusted_used_axioms_available());
+            assert!(strict.reuse_metadata().selected_evidence_hash().is_none());
             let selected = select(&source, &nodes, &symbols, super::super::shared::snapshot_id(0), vc.id,
                 (profile, format), &policy).unwrap();
             assert_eq!(selected, expected);
@@ -1274,7 +1289,7 @@ fn source_registration_candidate_selection_aggregate_keeps_rejected_leaf_identit
                 for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
                     let profile = source_candidate_profile("source-selection", format);
                     let (encoded, actual) = build(&core, &vcs, vc.id, profile.clone(), format).unwrap();
-                    for policy in [VerifierPolicy::release(), VerifierPolicy::development(), VerifierPolicy::interactive()] {
+                    for policy in [VerifierPolicy::development().with_profile_id("registration-development"), VerifierPolicy::development(), VerifierPolicy::interactive()] {
                         let (result, decision) = check(&source, &nodes, &symbols, super::super::shared::snapshot_id(0), vc.id,
                             (profile.clone(), format), &policy).unwrap();
                         assert_eq!(result.target_vc_fingerprint().algorithm_id, target.algorithm_id);
@@ -1332,7 +1347,7 @@ fn source_registration_candidate_selection_rejects_mixed_inputs_and_current_poli
     let selected = vcs.vcs().iter().find(|vc| vc.status == VcStatus::NeedsAtp).unwrap().id;
     let discharged = vcs.vcs().iter().find(|vc| matches!(vc.status, VcStatus::Discharged { .. })).unwrap().id;
     let snapshot = super::super::shared::snapshot_id(0);
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let format = ConcreteFormat::Tptp;
     let profile = source_candidate_profile("source-selection", format);
     let renamed = text.replace("wmarked", "foreignmarked");
@@ -1412,7 +1427,13 @@ fn source_registration_discharge_check_preserves_original_targets_and_actual_bui
                             let input = KernelPolicyInput::from_kernel_result(&result, KernelEvidenceOrigin::BuiltinDischarge);
                             assert_eq!(input.accepted_goal_polarity(), Some(AcceptedGoalPolarity::AssertFalseForRefutation));
                             assert_eq!(decision, ProofPolicyEvaluator::new(policy.clone()).evaluate_candidate(&PolicyCandidate::KernelResult(input)));
-                            assert_eq!(decision.class, CandidatePolicyClass::DischargedBuiltin);
+                            assert_eq!(decision.class, if policy == VerifierPolicy::release() {
+                                CandidatePolicyClass::RejectedByPolicy
+                            } else { CandidatePolicyClass::DischargedBuiltin });
+                            let (strict_result, strict_decision) = check(&source, &nodes, &symbols, snapshot, record.vc,
+                                &VerifierPolicy::release()).unwrap();
+                            assert_eq!(strict_result, result);
+                            assert_eq!(strict_decision.class, CandidatePolicyClass::RejectedByPolicy);
                             assert_eq!(decision.kernel_evidence_check_kind, result.evidence_check_kind());
                             assert_eq!(decision.kernel_rejections, result.rejections());
                             assert!(decision.external_admission.is_none());
@@ -1441,7 +1462,7 @@ fn source_registration_discharge_check_rejects_foreign_targets_and_distinguishes
         let (foreign_source, foreign_nodes, foreign_symbols) = if multiple { step5c13_registration_inputs(&foreign_text) }
             else { step5c3_registration_inputs(&foreign_text) }.unwrap();
         let snapshot = super::super::shared::snapshot_id(0);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         for (s, n, e) in [(&foreign_source, &nodes, &symbols), (&source, &foreign_nodes, &symbols),
             (&source, &nodes, &foreign_symbols), (&foreign_source, &foreign_nodes, &symbols), (&foreign_source, &nodes, &foreign_symbols)] {
             assert!(check(s, n, e, snapshot, selected, &policy).is_err());
@@ -1477,7 +1498,7 @@ fn source_registration_discharge_results_supply_public_trusted_consumers() {
         selection::{ProofWinnerClass, TrustedKernelEvidence}, status::{TrustedUsedAxiomsRef,
         check_source_registration_discharge_candidate as check, check_source_registration_candidate as atp}};
     use mizar_vc::vc_ir::VcStatus;
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     for (multiple, case) in [(false, step5c3_registration_case()), (true, step5c13_registration_case())] {
         let original = std::fs::read_to_string(case.source_path).unwrap();
         let renamed = original.replace("marked", "retagged").replace("X", "Value");
@@ -1767,12 +1788,12 @@ fn source_registration_discharge_metadata_binds_same_call_original_handoff_and_p
                     );
                     let components = handoff.local_evidence_component_hashes().unwrap();
                     for (policy_index, policy) in [
-                        VerifierPolicy::release(),
+                        VerifierPolicy::development().with_profile_id("registration-development"),
                         VerifierPolicy::development(),
                         VerifierPolicy::interactive(),
-                        VerifierPolicy::release().with_schema_version(2),
-                        VerifierPolicy::release().with_checker_schema_version(7),
-                        VerifierPolicy::release().with_profile_id("configured-metadata-profile"),
+                        VerifierPolicy::development().with_schema_version(2),
+                        VerifierPolicy::development().with_checker_schema_version(7),
+                        VerifierPolicy::development().with_profile_id("configured-metadata-profile"),
                     ]
                     .into_iter()
                     .enumerate()
@@ -2426,12 +2447,12 @@ fn source_registration_discharge_selection_matches_fresh_actual_evidence() {
                     let snapshot = super::super::shared::snapshot_id(snapshot_index);
                     let mut prior = None;
                     for policy in [
-                        VerifierPolicy::release(),
+                        VerifierPolicy::development().with_profile_id("registration-development"),
                         VerifierPolicy::development(),
                         VerifierPolicy::interactive(),
-                        VerifierPolicy::release().with_schema_version(2),
-                        VerifierPolicy::release().with_checker_schema_version(7),
-                        VerifierPolicy::release().with_profile_id("source-selection-profile"),
+                        VerifierPolicy::development().with_schema_version(2),
+                        VerifierPolicy::development().with_checker_schema_version(7),
+                        VerifierPolicy::development().with_profile_id("source-selection-profile"),
                     ] {
                         let (result, decision, raw) =
                             check(&source, &nodes, &symbols, snapshot, vc.id, &policy).unwrap();
@@ -2560,7 +2581,7 @@ fn source_registration_discharge_selection_preserves_upstream_failures() {
         }
         .unwrap();
         let snapshot = super::super::shared::snapshot_id(0);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         for (s, n, e, target) in [
             (&foreign_source, &nodes, &symbols, direct),
             (&source, &foreign_nodes, &symbols, direct),
@@ -2640,7 +2661,7 @@ fn source_registration_discharge_selection_keeps_false_correctness_rejection_and
         .unwrap();
         let (_, open, discharged) = source_candidate_core_and_vcs(multiple, &false_definitions);
         let snapshot = super::super::shared::snapshot_id(0);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         for vc in discharged
             .vcs()
             .iter()
@@ -2791,14 +2812,16 @@ fn source_registration_discharge_witness_projects_exact_checked_payload_and_refe
                         evidence.evidence_hash,
                         HashMarker::ConservativeUnknown { .. }
                     ));
+                    assert!(project(&source, &nodes, &symbols, snapshot, record.vc,
+                        &VerifierPolicy::release()).is_err());
                     let mut prior = None;
                     for policy in [
-                        VerifierPolicy::release(),
+                        VerifierPolicy::development().with_profile_id("registration-development"),
                         VerifierPolicy::development(),
                         VerifierPolicy::interactive(),
-                        VerifierPolicy::release().with_schema_version(2),
-                        VerifierPolicy::release().with_checker_schema_version(7),
-                        VerifierPolicy::release().with_profile_id("source-witness-profile"),
+                        VerifierPolicy::development().with_schema_version(2),
+                        VerifierPolicy::development().with_checker_schema_version(7),
+                        VerifierPolicy::development().with_profile_id("source-witness-profile"),
                     ] {
                         let actual =
                             project(&source, &nodes, &symbols, snapshot, record.vc, &policy)
@@ -3078,7 +3101,7 @@ fn source_registration_discharge_witness_preserves_failures_and_false_correctnes
             .unwrap()
             .id;
         let snapshot = super::super::shared::snapshot_id(0);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         assert!(project(&source, &nodes, &symbols, snapshot, direct, &policy).is_ok());
         let foreign = text.replace("marked", "foreignmarked");
         let (fs, fnodes, fenv) = if multiple {
@@ -3170,7 +3193,7 @@ fn source_registration_candidate_metadata_single_matches_independent_wire_and_ke
     let renamed = original
         .replace("wmarked", "retagged")
         .replace("X", "Value");
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let mut identities = std::collections::BTreeSet::new();
     for text in [&original, &renamed] {
         let (source, nodes, symbols) = step5c3_registration_inputs(text).unwrap();
@@ -3520,12 +3543,12 @@ fn source_registration_candidate_metadata_aggregate_preserves_rejection_snapshot
                             )
                             .unwrap();
                             for (policy_index, policy) in [
-                                VerifierPolicy::release(),
+                                VerifierPolicy::development().with_profile_id("registration-development"),
                                 VerifierPolicy::development(),
                                 VerifierPolicy::interactive(),
-                                VerifierPolicy::release().with_schema_version(2),
-                                VerifierPolicy::release().with_checker_schema_version(7),
-                                VerifierPolicy::release()
+                                VerifierPolicy::development().with_schema_version(2),
+                                VerifierPolicy::development().with_checker_schema_version(7),
+                                VerifierPolicy::development()
                                     .with_profile_id("configured-source-metadata"),
                             ]
                             .into_iter()
@@ -3728,7 +3751,7 @@ fn source_registration_candidate_metadata_rejects_mixed_unsupported_and_denied_i
             .unwrap()
             .id;
         let snapshot = super::super::shared::snapshot_id(0);
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         let format = ConcreteFormat::Tptp;
         let profile = source_candidate_profile("source-metadata-negative", format);
         for (s, n, e, selected) in [
@@ -3984,7 +4007,7 @@ fn source_registration_candidate_witness_projects_genuine_payload_selection_and_
                     let wire = source_candidate_wire(&handoff);
                     for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
                         let profile = source_candidate_profile("source-witness", format);
-                        let policy = VerifierPolicy::release();
+                        let policy = VerifierPolicy::development();
                         let (encoded, actual) =
                             build(&core, vcs, vc.id, profile.clone(), format).unwrap();
                         assert_eq!(
@@ -3992,6 +4015,16 @@ fn source_registration_candidate_witness_projects_genuine_payload_selection_and_
                                 .unwrap(),
                             KernelCheckStatus::Accepted
                         );
+                        assert!(project(
+                            &source,
+                            &nodes,
+                            &symbols,
+                            snapshot,
+                            vc.id,
+                            (profile.clone(), format),
+                            &VerifierPolicy::release(),
+                        )
+                        .is_err());
                         let (_, _, metadata, candidate) = check(
                             &source,
                             &nodes,
@@ -4182,11 +4215,11 @@ fn source_registration_candidate_witness_binds_all_seventeen_participants_and_fu
                             let (encoded, actual) =
                                 build(&core, vcs, vc.id, profile.clone(), format).unwrap();
                             for (policy_index, policy) in [
-                                VerifierPolicy::release(),
+                                VerifierPolicy::development().with_profile_id("registration-development"),
                                 VerifierPolicy::development(),
-                                VerifierPolicy::release().with_schema_version(2),
-                                VerifierPolicy::release().with_checker_schema_version(7),
-                                VerifierPolicy::release()
+                                VerifierPolicy::development().with_schema_version(2),
+                                VerifierPolicy::development().with_checker_schema_version(7),
+                                VerifierPolicy::development()
                                     .with_profile_id("configured-source-witness"),
                             ]
                             .into_iter()
@@ -4474,7 +4507,7 @@ fn source_registration_candidate_witness_preserves_upstream_failures_and_real_re
     };
     use mizar_vc::vc_ir::{VcId, VcStatus};
     let snapshot = super::super::shared::snapshot_id(0);
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     for (multiple, case) in [
         (false, step5c3_registration_case()),
         (true, step5c13_registration_case()),
@@ -6556,6 +6589,8 @@ fn source_registration_instance_search_limits_preserve_fresh_check_results() {
                         baseline.1.class,
                         if rejected {
                             CandidatePolicyClass::KernelRejected
+                        } else if policy == VerifierPolicy::release() {
+                            CandidatePolicyClass::RejectedByPolicy
                         } else {
                             CandidatePolicyClass::KernelVerified
                         }
@@ -6749,7 +6784,7 @@ fn source_registration_screened_attempt_matches_fresh_kernel_and_policy() {
                         build_source_existential_kernel_handoff(&core, &vcs, vc.id).unwrap();
                     for format in [ConcreteFormat::Tptp, ConcreteFormat::SmtLib] {
                         let profile = source_candidate_profile("proof-screened-results", format);
-                        let policy = VerifierPolicy::release()
+                        let policy = VerifierPolicy::development()
                             .with_instance_search_limits(Some([u64::MAX; 4]));
                         let policy_before = policy.clone();
                         let old = check(

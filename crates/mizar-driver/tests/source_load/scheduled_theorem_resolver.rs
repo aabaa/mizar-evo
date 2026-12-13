@@ -487,7 +487,7 @@ fn scheduled_theorem_resolver_edits_match_independent_clean_modules() {
         },
         vc_ir::{PolicyKey, VcProvenancePhase, VcStatus},
     };
-    let verifier = VerifierPolicy::default();
+    let verifier = VerifierPolicy::development();
     let policy = DischargePolicy {
         computation_limit: ComputationLimit {
             policy: PolicyKey::new("step6c12-explicit-limit"),

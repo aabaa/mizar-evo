@@ -579,6 +579,8 @@ Regenerate the [original return identity](#source-algorithm-return-obligation-id
 
 ## Original E2 current-policy consumption
 
+Direct-return E2 uses BatSat. Both fresh consumption and retained adoption require [permission for solver trust](policy.md#candidate-policy-classes) or return `algorithm.proof.e2_policy_rejected` after authenticating the request.
+
 `consume_source_algorithm_e2_result(source, check, symbols, core, snapshot, vc_id, policy)` calls the unchanged [E2 association](#original-e2-request-identity-association) once first, propagating errors. Require enabled BuiltinKernelEvidence and exact policy checker-schema equality with its returned schema, otherwise `algorithm.proof.e2_policy_rejected`. Return its four values unchanged plus current PolicyFingerprint. Currentness stays caller-owned; raw Open/Deferred/unknown/incomplete/cache misses persist. Native retention/adoption and aggregate acceptance remain separate; no status or reuse authority follows.
 
 ## Native E2 body correctness

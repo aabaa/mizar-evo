@@ -561,6 +561,8 @@ projection/slice/draft 全体を一括で返し、stage・I/O は行いません
 
 ## Original E2 current-policy consumption
 
+直接 return の E2 は BatSat を使う。新規消費・保持後の再採用とも[solver への信頼の許可](policy.md#candidate-policy-classes)を要求し、許可がなければ要求の認証後に `algorithm.proof.e2_policy_rejected` を返す。
+
 `consume_source_algorithm_e2_result(source, check, symbols, core, snapshot, vc_id, policy)` は変更しない [E2 association](#original-e2-request-identity-association) を最初に一度呼び、error を保持する。BuiltinKernelEvidence の許可と、返された schema と policy checker schema の完全一致を要求し、不一致は `algorithm.proof.e2_policy_rejected`。四値を変更せず現在の PolicyFingerprint を加えて返す。currentness は caller 所有で、raw Open/Deferred/unknown/incomplete/cache miss は維持する。native retention/adoption と aggregate acceptance は別工程で、status・reuse 権限は与えない。
 
 ## Native E2 body correctness

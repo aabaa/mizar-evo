@@ -1,6 +1,7 @@
 # Phase 4 — Batch 18 handoff and Batch 19 preparation
 
 > 2026-12-12 JST. English canonical planning record. Baseline: `dbcb7ff8fce313740668c96f56c88e326e6ff804` (merged PR #25).
+> For Batch 19 delivery order and the Phase 5 hold see the [successor plan](todo.md#sequential-execution-plan).
 > Historical Batch 18 handoff and original Batch 19 plan. Q1–Q6 now owner-approved in [Batch 19A decisions](spec_phase4_19a_decisions.md); that record supersedes conflicting proposals/order here. Neither implementation dispatch nor release/coverage credit. Implementation hold remains until Phase 5 owner authorization.
 
 ## 1. Authority and audit inputs

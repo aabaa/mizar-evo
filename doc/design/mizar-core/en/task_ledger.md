@@ -1,5 +1,7 @@
 # Task Ledger: mizar-core
 
+> [Current order](../../todo.md#ready-order) — Retain 33-series contexts. Require Checker 248 only for actual inputs. Route Core 33–37 through M-SEQ/M1a and A-BOOL/A-STATE.
+
 > Canonical language: English. Japanese companion:
 > [../ja/task_ledger.md](../ja/task_ledger.md).
 

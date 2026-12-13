@@ -1410,7 +1410,7 @@ fn status_projection_with_options(
     trusted_used_axioms: Option<TrustedUsedAxiomsRef>,
     selected_witness_hash: Option<Hash>,
 ) -> ProofStatusProjection {
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let selection =
         artifact_selection_for_origin(origin, accepted_hash, selected_witness_hash, policy.clone());
     let identity = ProofObligationIdentity::new(
@@ -1436,7 +1436,7 @@ fn status_projection_from_candidate_order(
     origin: KernelEvidenceOrigin,
     order: [&'static str; 2],
 ) -> ProofStatusProjection {
-    let policy = VerifierPolicy::release();
+    let policy = VerifierPolicy::development();
     let selection = artifact_selection_for_origin_with_order(origin, order, policy.clone());
     let identity = ProofObligationIdentity::new(
         obligation_id,
@@ -1545,7 +1545,7 @@ fn candidate_id_named(id: &'static str) -> CandidateSourceId {
 }
 
 fn policy_fingerprint_hash() -> Hash {
-    VerifierPolicy::release().policy_fingerprint().hash()
+    VerifierPolicy::development().policy_fingerprint().hash()
 }
 
 fn kernel_acceptance_metadata(seed: u8, accepted_hash: Hash) -> KernelAcceptanceMetadata {

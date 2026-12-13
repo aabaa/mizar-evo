@@ -1265,7 +1265,7 @@ fn step5c5_narrower_registration_retains_real_choice_nonempty_and_kernel_leaves(
         }
     }
     let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
     assert_eq!(database.activated().len(), 1);
     assert!(database.pending().is_empty() && database.rejected().is_empty());
     let active = database.activated().iter().next().unwrap();
@@ -1278,7 +1278,7 @@ fn step5c5_narrower_registration_retains_real_choice_nonempty_and_kernel_leaves(
     assert!(active.fingerprint().is_some());
     mizar_checker::type_checker::check_source_predicate_redefinition_types(&source, &nodes, &symbols, &database).unwrap();
     assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release().with_kernel_evidence_formats([])).is_err());
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development().with_kernel_evidence_formats([])).is_err());
     let false_body = text.replacen("means X = X", "means not X = X", 1);
     let (source, nodes, symbols) = step5c5_narrower_inputs(&false_body).unwrap();
     let checked = check_source_existential_registration_proof(&source, &nodes, &symbols).unwrap();
@@ -1289,7 +1289,7 @@ fn step5c5_narrower_registration_retains_real_choice_nonempty_and_kernel_leaves(
         assert_eq!(step5c3_check_registration_handoff(&handoff, "clean").is_ok(), index == 0);
     }
     assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).is_err());
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).is_err());
 }
 
 #[test]
@@ -1312,7 +1312,7 @@ fn step5c5_narrower_rejects_missing_support_roots_and_malformed_coherence() {
         assert_ne!(changed, text);
         let result = step5c5_narrower_inputs(&changed).and_then(|(source, nodes, symbols)| {
             let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-                super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release())?;
+                super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development())?;
             check(&source, &nodes, &symbols, &database)
         });
         assert!(result.is_err(), "{from} -> {to}");
@@ -1322,7 +1322,7 @@ fn step5c5_narrower_rejects_missing_support_roots_and_malformed_coherence() {
     let changed = [blocks[1], blocks[0], blocks[2], blocks[3]].join("\n\n");
     assert!(step5c5_narrower_inputs(&changed).and_then(|(source, nodes, symbols)| {
         let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release())?;
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development())?;
         check(&source, &nodes, &symbols, &database)
     }).is_err());
     let duplicate_root = format!("{}\n\n{}\n\n{}\n\n{}\n\n{}", blocks[0], blocks[1], blocks[2], blocks[2].replace("EqvDef", "OtherDef"), blocks[3]);
@@ -1331,10 +1331,10 @@ fn step5c5_narrower_rejects_missing_support_roots_and_malformed_coherence() {
     let pending = seal(&source, &nodes, &symbols).unwrap();
     assert!(check(&source, &nodes, &symbols, pending.database()).is_err());
     let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
     let (foreign_source, foreign_nodes, foreign_symbols) = step5c5_narrower_inputs(&text.replace("n2marked", "foreignmarked")).unwrap();
     let foreign_database = mizar_proof::status::prove_source_existential_registration(&foreign_source, &foreign_nodes, &foreign_symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
     assert!(check(&source, &nodes, &symbols, &foreign_database).is_err());
     assert!(check(&source, &nodes, &foreign_symbols, &database).is_err());
     assert!(check(&source, &foreign_nodes, &symbols, &database).is_err());
@@ -1369,7 +1369,7 @@ fn step5c5_narrower_preserves_scoped_operands_shared_type_and_pending_schema() {
     for variant in variants {
         let (source, nodes, symbols) = step5c5_narrower_inputs(&variant).unwrap();
         let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
         let (bindings, inference, gates, typed) = check(&source, &nodes, &symbols, &database).unwrap();
         let formals = bindings.bindings().iter().map(|(_, entry)| entry).collect::<Vec<_>>();
         assert_eq!(formals.len(), 4);
@@ -1500,13 +1500,13 @@ fn step5c5_narrower_rejects_equal_attributed_signatures_and_typed_graph_mutation
     ] {
         let (source, nodes, symbols) = step5c5_narrower_inputs(&changed).unwrap();
         let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
         assert!(check(&source, &nodes, &symbols, &database).is_err(), "target inference rejects equal signatures, wrong head, or later root after genuine proof");
     }
 
     let (source, nodes, symbols) = step5c5_narrower_inputs(text).unwrap();
     let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+        super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
     let (_, inference, _, typed) = check(&source, &nodes, &symbols, &database).unwrap();
     let (_, request) = typed.initial_obligations().iter().next().unwrap();
     let (_, body) = inference.formulas().iter().next().unwrap();

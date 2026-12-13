@@ -13,4 +13,4 @@ spec_refs = [
 ]
 snapshots = "snapshots/vc/pass_proof_verification_claim_block_theorem_001.vc_ir.snap"
 tags = ["active_proof_verification"]
-notes = "The actual earlier void algorithm and claim theorem produce one open theorem VC with the algorithm dependency and deferred termination accounting; no theorem or execution acceptance."
+notes = "The ordinary theorem has a quantified proposition and a distinct proof-local binder. Expect one Open theorem VC and no algorithm dependency or proof acceptance."

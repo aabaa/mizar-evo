@@ -1,5 +1,7 @@
 # mizar-checker TODO
 
+> [現行の順序](../../todo.md#ready-order) — 272B を保持し、273–276 は M-REG/M-REDUCE、277（277B-L を含む）は M-TPL、278–279 は M-ROOT/M-IMPL が担う。再定義と実装を区別する。
+
 - [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) — 連携先：型・演算・計算可能性の正確な対応。暗黙のruntime primitiveを追加しない。
 
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 有限述語・Functorの型検査、計算可能性、対応証明要件を調査。数学的定義だけから実行可能性を認定しない。

@@ -94,7 +94,7 @@ fn native_theorem_module_footprint_complete_supported_owners() {
         ),
     ] {
         with_module_footprint_check(&text, 0, |arena, env, snapshot, check| {
-            let policy = mizar_proof::policy::VerifierPolicy::release();
+            let policy = mizar_proof::policy::VerifierPolicy::development();
             let core = mizar_core::elaborator::lower_source_theorem_skeletons(check, None).unwrap();
             let vcs = mizar_vc::generator::generate_source_theorem_vcs(
                 &core,
@@ -153,7 +153,7 @@ fn module_footprint(
             check,
             env,
             snapshot,
-            &mizar_proof::policy::VerifierPolicy::release(),
+            &mizar_proof::policy::VerifierPolicy::development(),
         )
     })
 }
@@ -187,7 +187,7 @@ fn native_theorem_module_footprint_deterministic_capture_and_owner_order() {
                     check,
                     env,
                     snapshot,
-                    &mizar_proof::policy::VerifierPolicy::release(),
+                    &mizar_proof::policy::VerifierPolicy::development(),
                 )
                 .unwrap(),
             )
@@ -202,7 +202,7 @@ fn native_theorem_module_footprint_deterministic_capture_and_owner_order() {
                 check,
                 env,
                 snapshot,
-                &mizar_proof::policy::VerifierPolicy::release(),
+                &mizar_proof::policy::VerifierPolicy::development(),
             )
             .unwrap();
             assert_eq!(
@@ -272,7 +272,7 @@ fn native_theorem_module_footprint_separates_contract_and_proof_inputs() {
                     check,
                     symbols,
                     snapshot,
-                    &mizar_proof::policy::VerifierPolicy::release(),
+                    &mizar_proof::policy::VerifierPolicy::development(),
                 );
                 let result = result.unwrap();
                 assert_eq!(
@@ -304,22 +304,22 @@ fn native_theorem_module_footprint_separates_contract_and_proof_inputs() {
             (core, vcs, slice)
         };
         let before = raw();
-        let development = mizar_proof::status::source_theorem_module_footprint(
+        let interactive = mizar_proof::status::source_theorem_module_footprint(
             arena,
             check,
             env,
             snapshot,
-            &mizar_proof::policy::VerifierPolicy::development(),
+            &mizar_proof::policy::VerifierPolicy::interactive(),
         )
         .unwrap();
-        assert!(development.is_complete());
+        assert!(interactive.is_complete());
         assert_eq!(
             baseline.contract_dependencies(),
-            development.contract_dependencies()
+            interactive.contract_dependencies()
         );
         assert_ne!(
             baseline.implementation_hash(),
-            development.implementation_hash()
+            interactive.implementation_hash()
         );
         assert_eq!(before, raw());
     });
@@ -354,7 +354,7 @@ fn native_theorem_module_footprint_rejects_every_unused_unsupported_class() {
                     check,
                     env,
                     snapshot,
-                    &mizar_proof::policy::VerifierPolicy::release(),
+                    &mizar_proof::policy::VerifierPolicy::development(),
                 )
                 .unwrap();
                 assert_eq!(
@@ -372,7 +372,7 @@ fn native_theorem_module_footprint_rejects_every_unused_unsupported_class() {
 fn native_theorem_module_footprint_rejects_recovery_environment_and_owner_mismatch() {
     let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     with_module_footprint_check(text, 0, |arena, env, snapshot, check| {
-        let policy = mizar_proof::policy::VerifierPolicy::release();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         for changed in [
             format!("{text} theorem Broken: ;"),
             format!("{text} theorem Broken: for X being set holds"),
@@ -437,7 +437,7 @@ fn native_theorem_module_footprint_rejects_policy_and_partial_acceptance() {
         format!("{text} {}", text.replace("theorem T:", "theorem U:")),
     ] {
         with_module_footprint_check(&source, 0, |arena, env, snapshot, check| {
-            let policy = mizar_proof::policy::VerifierPolicy::release()
+            let policy = mizar_proof::policy::VerifierPolicy::development()
                 .with_kernel_evidence_formats([] as [mizar_proof::policy::KernelEvidenceFormat; 0]);
             assert_module_footprint_refused(mizar_proof::status::source_theorem_module_footprint(
                 arena, check, env, snapshot, &policy,
@@ -454,7 +454,7 @@ fn native_theorem_module_footprint_rejects_policy_and_partial_acceptance() {
                     check,
                     env,
                     snapshot,
-                    &mizar_proof::policy::VerifierPolicy::release(),
+                    &mizar_proof::policy::VerifierPolicy::development(),
                 );
                 assert_eq!(result.unwrap_err(), "theorems.source.invalid");
             },
@@ -541,7 +541,7 @@ fn run_reflexivity_module(
         .register_source_theorem_algorithm_preparation()
         .register_source_theorem_vc_generation("source-theorem-local-v1".into(), "vc-v1".into())
         .register_source_theorem_reflexivity_kernel_check(
-            mizar_proof::policy::VerifierPolicy::release(),
+            mizar_proof::policy::VerifierPolicy::development(),
         );
     submit.vc_descriptors = vec![VcTaskDescriptor::new(
         VcTaskDescriptorId::new("module-status"),
@@ -826,7 +826,7 @@ fn native_theorem_reflexivity_kernel_service_matches_same_capture_proof() {
     ];
     for (open, threshold) in [(false, usize::MAX), (true, 0)] {
         for text in sources {
-            let policy = mizar_proof::policy::VerifierPolicy::release();
+            let policy = mizar_proof::policy::VerifierPolicy::development();
             with_native_summary_parent(
                 text,
                 open,
@@ -924,11 +924,11 @@ fn native_theorem_reflexivity_status_keeps_successfully_bound_outputs_origin_loc
     for (text, policy) in [
         (
             "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
-            mizar_proof::policy::VerifierPolicy::release(),
+            mizar_proof::policy::VerifierPolicy::development(),
         ),
         (
             "theorem T: for Y being set holds Y = Y proof let Y be set; thus Y = Y; end;",
-            mizar_proof::policy::VerifierPolicy::release().with_require_kernel_certificates(false),
+            mizar_proof::policy::VerifierPolicy::interactive(),
         ),
     ] {
         with_native_summary_parent(text, false, usize::MAX, |_, inputs, old, owner, _, _| {
@@ -1056,7 +1056,7 @@ fn native_theorem_reflexivity_status_keeps_successfully_bound_outputs_origin_loc
         );
         let mut builder = PhaseRegistryBuilder::new();
         builder.register_source_theorem_reflexivity_kernel_check(
-            mizar_proof::policy::VerifierPolicy::release(),
+            mizar_proof::policy::VerifierPolicy::development(),
         );
         let refused = builder
             .build()
@@ -1118,7 +1118,7 @@ fn native_theorem_reflexivity_status_keeps_successfully_bound_outputs_origin_loc
                 inputs,
                 old,
                 owner,
-                mizar_proof::policy::VerifierPolicy::release(),
+                mizar_proof::policy::VerifierPolicy::development(),
                 true,
                 "source-theorem-local-v1",
                 if matches!(swap, Swap::Schema) {
@@ -1314,7 +1314,7 @@ fn native_theorem_reflexivity_service_preserves_disabled_policy_refusal() {
                 &old,
                 &owner,
                 vc,
-                &mizar_proof::policy::VerifierPolicy::release(),
+                &mizar_proof::policy::VerifierPolicy::development(),
             );
             if supported {
                 let expected = expected.unwrap();
@@ -1449,7 +1449,7 @@ fn native_theorem_reflexivity_service_never_publishes_from_stale_or_unavailable_
                 inputs,
                 old,
                 owner,
-                mizar_proof::policy::VerifierPolicy::release(),
+                mizar_proof::policy::VerifierPolicy::development(),
                 !matches!(control, Control::DeniedPublication),
                 "source-theorem-local-v1",
                 "vc-v1",
@@ -2342,7 +2342,7 @@ fn native_theorem_reuse_handoff_preserves_incomplete_source_evidence() {
     };
     let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     with_module_footprint_check(text, 0, |arena, env, snapshot, check| {
-        let policy = VerifierPolicy::release();
+        let policy = VerifierPolicy::development();
         let footprint = mizar_proof::status::source_theorem_module_footprint(
             arena, check, env, snapshot, &policy,
         )

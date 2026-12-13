@@ -1377,9 +1377,16 @@ fn source_algorithm_state_status_matches_genuine_projection() {
                 }
                 let core = mizar_core::elaborator::lower_source_algorithms(check).unwrap();
                 let policies = [
-                    (0, VerifierPolicy::default()),
-                    (1, VerifierPolicy::default()),
                     (0, VerifierPolicy::development()),
+                    (
+                        1,
+                        VerifierPolicy::development()
+                            .with_profile_id("state-status-second-snapshot"),
+                    ),
+                    (
+                        0,
+                        VerifierPolicy::development().with_profile_id("state-status-third-policy"),
+                    ),
                     (0, VerifierPolicy::interactive()),
                 ];
                 for (ordinal, policy) in policies.into_iter().take(*cases) {
@@ -1807,20 +1814,26 @@ fn source_algorithm_state_witness_draft_matches_genuine_checked_wire_and_fields(
         .replace("result = a", "result = input")
         .replace(":= a;", ":= input;");
     let variants = [
-        (flat.clone(), VerifierPolicy::default()),
+        (
+            flat.clone(),
+            VerifierPolicy::development().with_profile_id("state-witness-default-equivalent"),
+        ),
         (flat.clone(), VerifierPolicy::development()),
-        (renamed, VerifierPolicy::default()),
+        (
+            renamed,
+            VerifierPolicy::development().with_profile_id("state-witness-renamed"),
+        ),
         (
             flat.replacen("    x := c;", "    const d := a;\n    x := c;", 1),
-            VerifierPolicy::default(),
+            VerifierPolicy::development().with_profile_id("state-witness-independent-local"),
         ),
         (
             flat.replacen("terminating algorithm", "algorithm", 1),
-            VerifierPolicy::default(),
+            VerifierPolicy::development().with_profile_id("state-witness-nonterminating"),
         ),
         (
             format!(":: 世代 neutral trivia\n\n{flat}"),
-            VerifierPolicy::default(),
+            VerifierPolicy::development().with_profile_id("state-witness-trivia"),
         ),
     ];
     for (case, (text, policy)) in variants.into_iter().enumerate() {
@@ -2261,7 +2274,7 @@ fn source_algorithm_state_witness_draft_stages_generic_hash_without_reference() 
     ))
     .unwrap();
     let flat = original.replacen("    assert x = a;\n", "", 1);
-    let policy = VerifierPolicy::default();
+    let policy = VerifierPolicy::development();
     with_source_algorithm_state_draft_inputs(&flat, &policy, |source, check, symbols, snapshot| {
         let product = draft(
             source,
@@ -2422,9 +2435,15 @@ fn source_algorithm_state_transitivity_search_matches_fresh_explicit_check() {
         let check = check_source(&s, &n, &e).unwrap();
         let core = lower(&check).unwrap();
         let cases = [
-            (0, VerifierPolicy::default()),
-            (1, VerifierPolicy::default()),
             (0, VerifierPolicy::development()),
+            (
+                1,
+                VerifierPolicy::development().with_profile_id("state-search-second-snapshot"),
+            ),
+            (
+                0,
+                VerifierPolicy::development().with_profile_id("state-search-third-policy"),
+            ),
             (0, VerifierPolicy::interactive()),
         ];
         for (snapshot, policy) in cases.into_iter().take(if variant == 0 { 4 } else { 1 }) {
@@ -2763,9 +2782,15 @@ fn source_algorithm_state_transitivity_search_status_matches_original_projection
             let before = format!("{s:?}{n:?}{e:?}{c:?}");
             let core = mizar_core::elaborator::lower_source_algorithms(c).unwrap();
             let cases = [
-                (0, VerifierPolicy::default()),
-                (1, VerifierPolicy::default()),
                 (0, VerifierPolicy::development()),
+                (
+                    1,
+                    VerifierPolicy::development().with_profile_id("state-status-second-snapshot"),
+                ),
+                (
+                    0,
+                    VerifierPolicy::development().with_profile_id("state-status-third-policy"),
+                ),
                 (0, VerifierPolicy::interactive()),
             ];
             for (snapshot, p) in cases.into_iter().take(if variant == 0 { 4 } else { 1 }) {
@@ -3094,7 +3119,7 @@ fn source_algorithm_state_transitivity_search_draft_matches_checked_wire() {
         .replace("result = a", "result = input")
         .replace(":= a;", ":= input;");
     let independent = flat.replace("    x := c;", "    const d := a;\n    x := c;");
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     let generation = GenerationSchemaVersion::new("mizar-vc-generation-step5c14-state-v1");
     let schema = VcSchemaVersion::new("mizar-vc-vcset-step5c14-state-v1");
     for text in [flat, renamed, independent] {
@@ -3292,7 +3317,7 @@ fn source_algorithm_state_transitivity_search_draft_preserves_errors_and_absence
     let two_returns = return_source
         .replace("    ensures result = a\n", "")
         .replace("return a;", "return a;\n    return a;");
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     let disabled = p.clone().with_kernel_evidence_formats([]);
     let foreign = with_inputs(
         &flat.replace("swapalgo", "foreign_algorithm"),
@@ -3463,7 +3488,7 @@ fn source_algorithm_state_witness_file_matches_genuine_transport() {
         .unwrap();
     assert!(temporary.status.success());
     let transport = std::path::PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     for text in [flat, renamed, independent] {
         with_inputs(&text, &p, |s, c, e, b| {
             let before = format!("{s:?}{c:?}{e:?}{b:?}{p:?}");
@@ -3638,7 +3663,7 @@ fn source_algorithm_state_witness_file_preserves_absence_and_errors() {
     ))
     .unwrap();
     let flat = original.replacen("    assert x = a;\n", "", 1);
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     let disabled = p.clone().with_kernel_evidence_formats([]);
     let foreign = with_inputs(
         &flat.replace("swapalgo", "foreign_algorithm"),
@@ -3744,7 +3769,7 @@ fn source_algorithm_state_witness_file_reader_matches_genuine_transport() {
         .into_iter()
         .enumerate()
     {
-        let p = VerifierPolicy::default()
+        let p = VerifierPolicy::development()
             .with_profile_id(format!("reader-{case}"))
             .with_instance_search_limits(Some([0, 0, 3, 0]));
         with_inputs(&text, &p, |s, c, e, b| {
@@ -3861,7 +3886,7 @@ fn source_algorithm_state_witness_file_reader_rejects_profiles_and_associations(
     };
     let text = include_str!("../../../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_var_const_assert_001.miz")
         .replacen("    assert x = a;\n", "", 1);
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     let path = Path::new("proof-witnesses/reader-errors.json").unwrap();
     let got = with_inputs(&text, &p, |s, c, e, b| {
         file(s, c, e, b, &p, path.as_str()).unwrap().unwrap()
@@ -4123,7 +4148,7 @@ fn source_algorithm_state_witness_file_staging_matches_genuine_association() {
         .into_iter()
         .enumerate()
     {
-        let p = VerifierPolicy::default()
+        let p = VerifierPolicy::development()
             .with_profile_id(format!("staging-{case}"))
             .with_instance_search_limits(Some([0, 0, 3, 0]));
         with_inputs(&text, &p, |s, c, e, b| {
@@ -4212,7 +4237,7 @@ fn source_algorithm_state_witness_file_staging_preserves_reader_errors_and_rejec
     let renamed = text
         .replace("swapalgo", "foreign_algorithm")
         .replace("    x := c;", "    const d := a;\n    x := c;");
-    let p = VerifierPolicy::default().with_instance_search_limits(Some([0, 0, 3, 0]));
+    let p = VerifierPolicy::development().with_instance_search_limits(Some([0, 0, 3, 0]));
     let changed = p.clone().with_profile_id("foreign-staging-policy");
     let mut products = Vec::new();
     for (text, policy, path) in [

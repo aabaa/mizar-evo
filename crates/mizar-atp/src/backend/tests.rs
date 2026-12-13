@@ -523,7 +523,29 @@ fn timeout_cancellation_crash_missing_and_permission_fail_closed() {
 
 #[test]
 fn private_problem_file_is_cleaned_after_timeout_cancellation_crash_and_spawn_failure() {
-    let _guard = private_temp_guard();
+    // A failed spawn cannot echo the spool path. Give this case its own temp root.
+    const TEMP_ROOT: &str = "MIZAR_ATP_PRIVATE_FILE_TEMP_ROOT";
+    if let Some(root) = std::env::var_os(TEMP_ROOT) {
+        assert_eq!(std::env::temp_dir(), PathBuf::from(root));
+    } else {
+        let root = TestDir::new();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(TEMP_ROOT, root.path())
+            .env("TMPDIR", root.path())
+            .output()
+            .expect("isolated private-file cleanup test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "isolated cleanup test failed: {output:?}"
+        );
+        assert!(
+            fs::read_dir(root.path()).unwrap().next().is_none(),
+            "private backend files left behind"
+        );
+        return;
+    }
+
     let dir = TestDir::new();
     let print_path_then_loop = "#!/bin/sh\nprintf '%s\\n' \"$1\" >&2\nwhile :; do :; done\n";
 
@@ -579,7 +601,6 @@ fn private_problem_file_is_cleaned_after_timeout_cancellation_crash_and_spawn_fa
     assert_eq!(crashed.status(), BackendRunStatus::Error);
     assert_private_problem_path_cleaned(&crashed);
 
-    let before = backend_temp_dirs();
     let missing = dir.path().join("missing-file-backend");
     let missing_result = run_backend(run_input(
         missing,
@@ -588,15 +609,10 @@ fn private_problem_file_is_cleaned_after_timeout_cancellation_crash_and_spawn_fa
         b"p".to_vec(),
         BackendResourceLimits::new(),
     ));
-    let after = backend_temp_dirs();
     assert_eq!(missing_result.status(), BackendRunStatus::Error);
     assert_eq!(
         missing_result.termination(),
         BackendTermination::SpawnFailure
-    );
-    assert_eq!(
-        after, before,
-        "spawn failure must not leave private backend temp directories"
     );
 }
 
@@ -660,7 +676,10 @@ fn descendant_held_output_pipe_returns_bounded_incomplete_and_never_proves() {
         start.elapsed() < Duration::from_millis(500),
         "capture join should be bounded when descendants keep a pipe open"
     );
-    assert_eq!(result.status(), BackendRunStatus::Unknown);
+    assert_eq!(result.status(), BackendRunStatus::Unknown, "{result:?}");
+    assert!(result.child_reaped());
+    assert_eq!(result.exit_status().unwrap().code(), Some(0));
+    assert!(result.candidate_evidence().is_none());
     assert!(result.stdout().incomplete());
     assert!(has_diag(&result, "capture_reader_incomplete"));
     assert!(has_diag(&result, "stdout_incomplete"));
@@ -1280,23 +1299,22 @@ fn assert_private_problem_path_cleaned(result: &BackendRunResult) {
     );
 }
 
-fn backend_temp_dirs() -> BTreeSet<PathBuf> {
-    fs::read_dir(std::env::temp_dir())
-        .expect("read temp dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|name| name.starts_with("mizar-atp-backend-"))
-        })
-        .collect()
-}
-
 fn readlink_command_for_test() -> Option<&'static str> {
     ["/usr/bin/readlink", "/bin/readlink"]
         .into_iter()
         .find(|path| Path::new(path).exists())
+}
+
+pub(super) fn write_mock_script(path: &Path, source: &str, mode: u32) {
+    // A concurrent fork can inherit a writer until exec, even with O_CLOEXEC.
+    // Open the script only in a separate writer and reap it before launching.
+    let status = Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2""#, "write-script", source])
+        .arg(path)
+        .status()
+        .expect("start script writer");
+    assert!(status.success(), "write mock script: {status}");
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod script");
 }
 
 struct TestDir {
@@ -1320,9 +1338,7 @@ impl TestDir {
 
     fn executable(&self, name: &str, source: &str, executable: bool) -> PathBuf {
         let path = self.path.join(name);
-        fs::write(&path, source).expect("write script");
-        let mode = if executable { 0o700 } else { 0o600 };
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod script");
+        write_mock_script(&path, source, if executable { 0o700 } else { 0o600 });
         path
     }
 }
@@ -2150,7 +2166,16 @@ mod vampire_extraction_refusal_tests {
                 BackendCancellationToken::new(),
             );
             let result = run_backend_inner(input, true);
-            assert_eq!(result.status(), expected);
+            assert_eq!(result.status(), expected, "{result:?}");
+            assert!(result.child_reaped(), "{name} child must be reaped");
+            if expected == BackendRunStatus::Error {
+                assert!(has_diag(&result, "process_crash"), "{result:?}");
+                assert_eq!(
+                    result.exit_status().unwrap().code(),
+                    (name == "nonzero").then_some(9)
+                );
+            }
+            assert!(result.candidate_evidence().is_none());
             let refused = extract_vampire_evidence(result, &problem, &handoff, Some([1, 2, 0, 2]));
             assert_eq!(refused.status(), expected);
             assert!(refused.candidate_evidence().is_none());

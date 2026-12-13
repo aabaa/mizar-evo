@@ -664,21 +664,26 @@ fn step5c14_explicit_computation_calls_preserve_terms_and_fail_in_scope() {
     }
 }
 
+// Retain the test identity. The Boolean source-check control now uses evidence.
 #[test]
 fn step5c14_replay_options_parse_cleanly_but_fail_source_check() {
     use mizar_syntax::SurfaceNodeKind as K;
     for (options, expected, accepted) in [
         ("steps: 8", vec![vec!["steps", ":", "8"]], true),
-        ("replay: true", vec![vec!["replay", ":", "true"]], false),
-        ("replay: false", vec![vec!["replay", ":", "false"]], false),
+        ("evidence: true", vec![vec!["evidence", ":", "true"]], false),
         (
-            "steps: 8, replay: true",
-            vec![vec!["steps", ":", "8"], vec!["replay", ":", "true"]],
+            "evidence: false",
+            vec![vec!["evidence", ":", "false"]],
             false,
         ),
         (
-            "replay: false, steps: 8",
-            vec![vec!["replay", ":", "false"], vec!["steps", ":", "8"]],
+            "timeout: 8, evidence: true",
+            vec![vec!["timeout", ":", "8"], vec!["evidence", ":", "true"]],
+            false,
+        ),
+        (
+            "evidence: false, timeout: 8",
+            vec![vec!["evidence", ":", "false"], vec!["timeout", ":", "8"]],
             false,
         ),
     ] {

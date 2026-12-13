@@ -1,5 +1,7 @@
 # mizar-proof Task Ledger
 
+> [Current order](../../todo.md#ready-order) — After the historical Step 3 handoff, use S-CLAIM for closure, M1a/M1b for acceptance and import, A-CHECK for checked clauses.
+
 > Canonical language: English. Japanese companion:
 > [../ja/task_ledger.md](../ja/task_ledger.md).
 

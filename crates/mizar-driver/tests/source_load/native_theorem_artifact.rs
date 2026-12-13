@@ -30,11 +30,11 @@ fn native_theorem_artifact_draft_matches_source_rows() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -234,7 +234,7 @@ fn native_theorem_artifact_draft_covers_real_expression_rows() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default()
+                let verifier = VerifierPolicy::development()
                     .with_profile_id("artifact λ\0")
                     .with_checker_schema_version(7);
                 let profile = LogicProfile::try_new(
@@ -459,7 +459,7 @@ fn native_theorem_artifact_draft_preserves_refusals_and_fresh_root() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default();
+                let verifier = VerifierPolicy::development();
                 let profile = LogicProfile::try_new(
                     "artifact-source",
                     LogicFragment::Fof,
@@ -883,11 +883,11 @@ fn native_theorem_artifact_main_matches_real_draft() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -1167,7 +1167,7 @@ fn native_theorem_artifact_main_preserves_refusals() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default();
+                let verifier = VerifierPolicy::development();
                 let profile = LogicProfile::try_new(
                     "artifact-source",
                     LogicFragment::Fof,
@@ -1410,7 +1410,7 @@ fn native_theorem_artifact_main_preserves_witness_and_fresh_root() {
                     max_steps: 64,
                 },
             };
-            let verifier = VerifierPolicy::default();
+            let verifier = VerifierPolicy::development();
             let profile = LogicProfile::try_new(
                 "artifact-source",
                 LogicFragment::Fof,
@@ -1687,11 +1687,11 @@ fn native_theorem_artifact_written_types_match_source_handoffs() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -2033,7 +2033,7 @@ fn native_theorem_artifact_written_types_preserve_raw_roots_and_main() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default()
+                let verifier = VerifierPolicy::development()
                     .with_profile_id("artifact λ\0")
                     .with_checker_schema_version(7);
                 let profile = LogicProfile::try_new(
@@ -2282,7 +2282,7 @@ fn native_theorem_artifact_written_types_preserve_profiles_and_refusals() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default()
+                let verifier = VerifierPolicy::development()
                     .with_profile_id("artifact λ\0")
                     .with_checker_schema_version(7);
                 let profile = LogicProfile::try_new(
@@ -2558,11 +2558,11 @@ fn native_theorem_artifact_statements_match_checked_formula() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -2850,11 +2850,11 @@ fn native_theorem_artifact_statements_preserve_main_and_identity() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -3171,7 +3171,7 @@ fn native_theorem_artifact_statements_preserve_refusals() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default()
+                let verifier = VerifierPolicy::development()
                     .with_profile_id("artifact λ\0")
                     .with_checker_schema_version(7);
                 let profile = LogicProfile::try_new(
@@ -3558,11 +3558,11 @@ fn native_theorem_artifact_manifest_matches_real_transaction() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -4150,9 +4150,9 @@ fn native_theorem_artifact_manifest_preserves_refusals() {
                     },
                 };
                 let verifier = if case == "policy" {
-                    VerifierPolicy::default().with_kernel_evidence_formats([])
+                    VerifierPolicy::development().with_kernel_evidence_formats([])
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -4457,7 +4457,7 @@ fn native_theorem_artifact_manifest_preserves_commit_and_files() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default();
+                let verifier = VerifierPolicy::development();
                 let profile = LogicProfile::try_new(
                     "artifact-source",
                     LogicFragment::Fof,
@@ -4734,7 +4734,7 @@ fn native_theorem_artifact_ir_preserves_late_denial_and_duplicates() {
                         max_steps: 64,
                     },
                 };
-                let verifier = VerifierPolicy::default();
+                let verifier = VerifierPolicy::development();
                 let profile = LogicProfile::try_new(
                     "artifact-source",
                     LogicFragment::Fof,
@@ -5143,7 +5143,7 @@ fn genuine_native_selected_roots_revalidate_original_publication() {
             [ConcreteFormat::Tptp].into_iter().collect(),
         )
         .unwrap();
-        let verifier = VerifierPolicy::default();
+        let verifier = VerifierPolicy::development();
         let mut builder = PhaseRegistryBuilder::new();
         builder
             .register_source_load()

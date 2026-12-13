@@ -52,7 +52,7 @@ fn obligation_identity_rejects_empty_fields() {
 
 #[test]
 fn projects_selection_classes_without_status_collapse() {
-    let kernel = project(selection_for_kernel(true), VerifierPolicy::release());
+    let kernel = project(selection_for_kernel(true), VerifierPolicy::development());
     assert_eq!(kernel.projected_status(), ProjectedProofStatus::Accepted);
     assert_eq!(
         kernel.artifact_publication(),
@@ -68,7 +68,7 @@ fn projects_selection_classes_without_status_collapse() {
     );
     assert!(kernel.reuse_metadata().trusted_used_axioms_hash().is_none());
 
-    let builtin = project(selection_for_builtin(), VerifierPolicy::release());
+    let builtin = project(selection_for_builtin(), VerifierPolicy::development());
     assert_eq!(builtin.projected_status(), ProjectedProofStatus::Accepted);
     assert_eq!(
         builtin.artifact_publication(),
@@ -168,7 +168,7 @@ fn no_selectable_evidence_projects_by_open_policy() {
 
 #[test]
 fn kernel_verified_artifact_publication_requires_witness_metadata() {
-    let projection = project(selection_for_kernel(false), VerifierPolicy::release());
+    let projection = project(selection_for_kernel(false), VerifierPolicy::development());
 
     assert_eq!(
         projection.projected_status(),
@@ -186,7 +186,7 @@ fn kernel_verified_artifact_publication_requires_witness_metadata() {
 #[test]
 fn trusted_used_axioms_require_matching_trusted_selection() {
     let trusted = TrustedUsedAxiomsRef::for_test(hash(10), hash(90), 2);
-    let projection = project_input(selection_for_kernel(true), VerifierPolicy::release())
+    let projection = project_input(selection_for_kernel(true), VerifierPolicy::development())
         .with_trusted_used_axioms(trusted.clone());
     let projection = project_status(projection).expect("matching trusted axioms project");
 
@@ -258,7 +258,7 @@ fn non_trusted_statuses_keep_trusted_used_axioms_absent() {
 #[test]
 fn trusted_used_axioms_reject_mismatched_kernel_evidence_hash() {
     let trusted = TrustedUsedAxiomsRef::for_test(hash(12), hash(90), 2);
-    let input = project_input(selection_for_kernel(true), VerifierPolicy::release())
+    let input = project_input(selection_for_kernel(true), VerifierPolicy::development())
         .with_trusted_used_axioms(trusted);
 
     assert_eq!(
@@ -294,6 +294,93 @@ fn trusted_used_axioms_from_kernel_result_accepts_public_kernel_result() {
         trusted.used_axioms_hash(),
         hash_used_axioms(result.used_axioms())
     );
+}
+
+#[test]
+fn imported_premise_batsat_success_cannot_become_independent_evidence() {
+    use crate::policy::{BuildMode, PortfolioEarlyStopClass, PortfolioEarlyStopInput};
+
+    let result = accepted_kernel_result();
+    assert!(result.sat_check_report().is_some());
+    assert_eq!(result.used_axioms().len(), 1);
+    let permissive = external_policy();
+    let dev = ProofPolicyEvaluator::new(permissive.clone());
+    for (origin, class) in [
+        (
+            KernelEvidenceOrigin::AtpFormulaSubstitution,
+            ProofWinnerClass::KernelVerified,
+        ),
+        (
+            KernelEvidenceOrigin::BuiltinDischarge,
+            ProofWinnerClass::DischargedBuiltin,
+        ),
+        (
+            KernelEvidenceOrigin::KernelPrimitive,
+            ProofWinnerClass::DischargedBuiltin,
+        ),
+    ] {
+        let input = KernelPolicyInput::from_kernel_result(&result, origin);
+        let checked = ProofEvidenceCandidate::from_trusted_kernel_input(
+            CandidateSourceId::new("checked").unwrap(),
+            &input,
+        )
+        .unwrap()
+        .with_selected_proof_witness_hash(hash(1));
+        let candidates = [
+            checked,
+            candidate(
+                "open",
+                dev.evaluate_candidate(&PolicyCandidate::OpenObligation),
+            ),
+            candidate(
+                "external",
+                dev.evaluate_candidate(&PolicyCandidate::ExternallyAttested),
+            ),
+        ];
+        let local = select_winner(
+            &base_set(VerifierPolicy::development()).with_candidates(candidates.clone()),
+        );
+        assert_eq!(local.selected_class(), class);
+        let evidence = PolicyCandidate::KernelResult(input);
+        for strict in [
+            VerifierPolicy::release(),
+            permissive.clone().with_build_mode(BuildMode::Release),
+            permissive.clone().with_profile_id("publish"),
+            permissive.clone().with_profile_id("release"),
+            permissive.clone().with_require_kernel_certificates(true),
+        ] {
+            let evaluator = ProofPolicyEvaluator::new(strict.clone());
+            assert!(!evaluator.external_evidence_admission().may_win_selection());
+            let decision = evaluator.evaluate_candidate(&evidence);
+            assert_eq!(decision.class, CandidatePolicyClass::RejectedByPolicy);
+            assert_eq!(
+                decision.diagnostic.unwrap().reason,
+                PolicyReasonCode::IndependentEvidenceRequired
+            );
+            assert_eq!(evaluator.best_possible_early_stop_class(&evidence), None);
+            for observed in [
+                PortfolioEarlyStopClass::KernelVerified,
+                PortfolioEarlyStopClass::DischargedBuiltin,
+            ] {
+                assert!(
+                    !evaluator
+                        .portfolio_early_stop_decision(&PortfolioEarlyStopInput::new(
+                            Some(observed),
+                            []
+                        ))
+                        .may_stop()
+                );
+            }
+            let selection = select_winner(&base_set(strict).with_candidates(candidates.clone()));
+            assert_eq!(selection.selected_class(), ProofWinnerClass::Rejected);
+            assert!(!selection.trusted_used_axioms_available());
+            assert_eq!(selection.reuse_metadata().accepted_goal_polarity(), None);
+            assert_eq!(
+                selection.reuse_metadata().selected_proof_witness_hash(),
+                None
+            );
+        }
+    }
 }
 
 #[test]
@@ -358,6 +445,15 @@ fn projection_rejects_active_policy_mismatch() {
     let selection = selection_for_external();
     let active_policy = VerifierPolicy::release();
     let input = project_input(selection, active_policy.clone());
+    for selection in [selection_for_kernel(true), selection_for_builtin()] {
+        assert_eq!(
+            project_status(project_input(selection, active_policy.clone())),
+            Err(StatusProjectionError::PolicyFingerprintMismatch {
+                selected_policy_fingerprint: VerifierPolicy::development().policy_fingerprint(),
+                active_policy_fingerprint: active_policy.policy_fingerprint(),
+            })
+        );
+    }
 
     assert_eq!(
         project_status(input),
@@ -433,9 +529,9 @@ fn reuse_metadata_exports_architecture_22_identity() {
 #[test]
 fn late_dependency_compatibility_preserves_projection_and_matches_input_attachment() {
     for (selection, policy) in [
-        (selection_for_kernel(true), VerifierPolicy::release()),
-        (selection_for_kernel(false), VerifierPolicy::release()),
-        (selection_for_builtin(), VerifierPolicy::release()),
+        (selection_for_kernel(true), VerifierPolicy::development()),
+        (selection_for_kernel(false), VerifierPolicy::development()),
+        (selection_for_builtin(), VerifierPolicy::development()),
         (selection_for_external(), external_policy()),
         (selection_for_assumed(), assumed_policy()),
         (selection_for_open(), VerifierPolicy::interactive()),
@@ -505,7 +601,7 @@ fn late_dependency_compatibility_preserves_projection_and_matches_input_attachme
 #[test]
 fn proof_reuse_validation_hash_changes_or_invalidates_for_exported_components() {
     let projection = project_status(
-        project_input(selection_for_kernel(true), VerifierPolicy::release())
+        project_input(selection_for_kernel(true), VerifierPolicy::development())
             .with_dependency_compatibility(dependency_compatibility(40))
             .with_explanation_ref(ExplanationRef::new(hash(70))),
     )
@@ -641,7 +737,7 @@ fn externally_attested_reuse_metadata_never_upgrades_trust() {
 #[test]
 fn cache_reuse_predicate_completeness_is_class_aware() {
     let kernel_with_witness = project_status(
-        project_input(selection_for_kernel(true), VerifierPolicy::release())
+        project_input(selection_for_kernel(true), VerifierPolicy::development())
             .with_dependency_compatibility(dependency_compatibility(40)),
     )
     .expect("projection succeeds");
@@ -652,7 +748,7 @@ fn cache_reuse_predicate_completeness_is_class_aware() {
     );
 
     let kernel_without_witness = project_status(
-        project_input(selection_for_kernel(false), VerifierPolicy::release())
+        project_input(selection_for_kernel(false), VerifierPolicy::development())
             .with_dependency_compatibility(dependency_compatibility(40)),
     )
     .expect("projection succeeds");
@@ -663,7 +759,7 @@ fn cache_reuse_predicate_completeness_is_class_aware() {
     );
 
     let builtin = project_status(
-        project_input(selection_for_builtin(), VerifierPolicy::release())
+        project_input(selection_for_builtin(), VerifierPolicy::development())
             .with_dependency_compatibility(dependency_compatibility(40)),
     )
     .expect("projection succeeds");
@@ -679,7 +775,7 @@ fn cache_reuse_predicate_completeness_is_class_aware() {
 
 #[test]
 fn reuse_metadata_covers_trusted_rejected_and_no_selectable_outcomes() {
-    let kernel = project(selection_for_kernel(true), VerifierPolicy::release());
+    let kernel = project(selection_for_kernel(true), VerifierPolicy::development());
     let kernel_reuse = kernel.reuse_metadata();
     assert_eq!(
         kernel_reuse.selected_class(),
@@ -704,7 +800,7 @@ fn reuse_metadata_covers_trusted_rejected_and_no_selectable_outcomes() {
     );
     assert_eq!(kernel_reuse.diagnostic_result_id(), None);
 
-    let builtin = project(selection_for_builtin(), VerifierPolicy::release());
+    let builtin = project(selection_for_builtin(), VerifierPolicy::development());
     let builtin_reuse = builtin.reuse_metadata();
     assert_eq!(
         builtin_reuse.selected_class(),
@@ -1049,7 +1145,7 @@ fn selection_for_kernel(with_witness: bool) -> ArtifactProofSelection {
     artifact_selection(
         [VcProofSelection::new(
             VcId::new(0),
-            select_winner(&base_set(VerifierPolicy::release()).with_candidates([candidate])),
+            select_winner(&base_set(VerifierPolicy::development()).with_candidates([candidate])),
         )],
         [],
     )
@@ -1061,7 +1157,7 @@ fn selection_for_builtin() -> ArtifactProofSelection {
         [VcProofSelection::new(
             VcId::new(0),
             select_winner(
-                &base_set(VerifierPolicy::release()).with_candidates([trusted_candidate(
+                &base_set(VerifierPolicy::development()).with_candidates([trusted_candidate(
                     "builtin",
                     KernelEvidenceOrigin::BuiltinDischarge,
                     hash(10),
@@ -1938,7 +2034,7 @@ mod retained_theorem_names {
             &check,
             symbols,
             snapshot,
-            &VerifierPolicy::release(),
+            &VerifierPolicy::development(),
             previous,
         )
         .unwrap()

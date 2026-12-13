@@ -1,5 +1,7 @@
 # mizar-proof Task Ledger
 
+> [現行の順序](../../todo.md#ready-order) — 旧 Step 3 以降、閉包は S-CLAIM、受理と import は M1a/M1b、節の検査は A-CHECK が担う。
+
 > 正本は英語です。英語版:
 > [../en/task_ledger.md](../en/task_ledger.md)。
 

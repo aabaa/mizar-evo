@@ -4409,7 +4409,7 @@ tests = [
 [[requirement]]
 id = "spec.en.20.algorithms.claim.block"
 source = "doc/spec/en/20.algorithm_and_verification.md"
-section = "20.6 Snapshot and Claim"
+section = "20.6 State Capture and Mathematical Guarantees"
 stage = "proof_verification"
 status = "covered"
 required = true
@@ -4470,7 +4470,7 @@ tests = [
 [[requirement]]
 id = "spec.en.20.algorithms.ghost.snapshot"
 source = "doc/spec/en/20.algorithm_and_verification.md"
-section = "20.6 Snapshot and Claim"
+section = "20.6 State Capture and Mathematical Guarantees"
 stage = "proof_verification"
 status = "covered"
 required = true
@@ -4507,7 +4507,7 @@ tests = [
 [[requirement]]
 id = "spec.en.20.algorithms_claims.parser"
 source = "doc/spec/en/20.algorithm_and_verification.md"
-section = "20.1 Algorithm Syntax; 20.1.1 Algorithm Definition Block; 20.1.2 Parameters and Return Type; 20.1.3 Variable Declarations; 20.1.4 Assignment; 20.2.6 return statements; 20.6 Snapshot and Claim; 20.11 Complete Syntax (EBNF) excluding control-flow statements covered separately by parser task 33 and verification clauses covered by parser task 34; annotation prefixes are covered separately by spec.en.21.annotations.parser"
+section = "20.1 Algorithm Syntax; 20.1.1 Algorithm Definition Block; 20.1.2 Parameters and Return Type; 20.1.3 Variable Declarations; 20.1.4 Assignment; 20.2.6 return statements; 20.6 State Capture and Mathematical Guarantees; 20.11 Complete Syntax (EBNF) excluding control-flow statements covered separately by parser task 33 and verification clauses covered by parser task 34; annotation prefixes are covered separately by spec.en.21.annotations.parser"
 stage = "parse_only"
 status = "covered"
 required = true
@@ -4549,7 +4549,7 @@ tests = [
 [[requirement]]
 id = "spec.en.20.computation_replay.parser"
 source = "doc/spec/en/20.algorithm_and_verification.md"
-section = "20.9.2 replay boolean option syntax only; execution and effective replay policy remain deferred"
+section = "20.9.2 evidence Boolean syntax and replay option rejection. A1b retains numeric steps removal and execution policy."
 stage = "parse_only"
 status = "covered"
 required = true
@@ -7580,12 +7580,12 @@ tests = [
 [[requirement]]
 id = "spec.en.mizar_vc.vc_ir.algorithm_ghost_snapshot"
 source = "doc/design/mizar-vc/en/source_vc_decomposition.md"
-section = "VC Task 43; bounded ghost snapshot return VcIr snapshot"
+section = "VC Task 43 scoped ghost copy and return VcIr snapshot"
 stage = "proof_verification"
 status = "covered"
 required = true
 coverage = "snapshot"
-notes = "Flat visible-storage capture adds no assumption; the Open return VC preserves ghost-erasure and unresolved termination accounting. State claims and algorithm acceptance remain deferred."
+notes = "Scoped ghost copies preserve the parameter and local value identities. The Open return VC retains both ghost-erasure rows and unresolved termination. The historical visible-storage seal is a separate Rust regression."
 tests = [
   "tests/miz/pass/algorithms/pass_proof_verification_algorithm_ghost_snapshot_001.expect.toml",
 ]
@@ -7606,12 +7606,12 @@ tests = [
 [[requirement]]
 id = "spec.en.mizar_vc.vc_ir.algorithm_void_claim_snapshot"
 source = "doc/design/mizar-vc/en/source_vc_decomposition.md"
-section = "VC Task 54; bounded void-algorithm claim VcIr snapshot"
+section = "Section 20.6 ordinary quantified theorem VcIr snapshot"
 stage = "proof_verification"
 status = "covered"
 required = true
 coverage = "snapshot"
-notes = "Only the actual void-algorithm dependency, quantified claim theorem and open proof-local VC with complete seed accounting are covered; proof, execution and termination acceptance remain uncredited."
+notes = "The ordinary quantified theorem produces one Open proof-local VC with its own binder guard. Only the historical Rust regression exercises the void-algorithm dependency and deferred termination."
 tests = [
   "tests/miz/pass/algorithms/pass_proof_verification_claim_block_theorem_001.expect.toml",
 ]

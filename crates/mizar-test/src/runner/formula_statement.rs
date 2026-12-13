@@ -853,9 +853,19 @@ fn expected_detail_keys(case: &TestCase) -> Vec<String> {
 
 #[cfg(test)]
 pub(super) fn step5c8_test_frontend(source: &str) -> FrontendRun {
+    test_frontend_with_parser(source, mizar_frontend::parsing::MizarParserSeam)
+}
+
+#[cfg(test)]
+pub(super) fn test_frontend_with_parser(
+    source: &str,
+    parser: impl mizar_frontend::parsing::ParserSeam<
+        Ast = SurfaceAst,
+        Diagnostic = mizar_syntax::SyntaxDiagnostic,
+    >,
+) -> FrontendRun {
     use mizar_frontend::{
         orchestration::Frontend,
-        parsing::MizarParserSeam,
         source::{FrontendSourceLoader, SourceUnitRequest},
     };
     use mizar_session::{
@@ -874,7 +884,7 @@ pub(super) fn step5c8_test_frontend(source: &str) -> FrontendRun {
     let output = Frontend::new(
         FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
         super::ParseOnlyImportProvider,
-        MizarParserSeam,
+        parser,
     )
     .run(
         SourceUnitRequest {

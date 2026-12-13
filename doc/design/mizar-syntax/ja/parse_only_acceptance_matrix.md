@@ -59,9 +59,9 @@ discovery の fixture ではない。
 | Module structure | `PO-MOD-R01` | recovery-required | `definition theorem T: thesis;` | `recover`: 終端していない `definition_block` に対する `missing_end`。 | `definition_block`, `declaration` | `mizar-parser` | A.12 |
 | Module structure | `PO-MOD-R02` | recovery-required | `theorem T: thesis; import Late.Module; theorem U: thesis;` | `recover`: declaration 後に現れた import に対する `misplaced_item` または `unexpected_token`。次の declaration の前で同期する。 | `compilation_unit`, `import_prelude`, `annotated_declaration` | `mizar-parser` | A.12 |
 | Declarations | `PO-DECL-P01` | positive | `definition let x be set; pred P: x R x means thesis; end;` | `accept` | `definition_block`, `definition_parameter_decl`, `pred_def` | `mizar-test` | A.9, A.12 |
-| Declarations | `PO-DECL-N01` | negative | `definition pred P: x in y means thesis; end;` | `reject`: built-in の `in` は予約された predicate application token であり、`def_predicate_symbol` ではない。 | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
+| Declarations | `PO-DECL-N01` | 旧拒否例 | `definition pred P: x in y means thesis; end;` | #32 では構文のみ `accept`。未束縛の loci により意味的な受理は不可。 | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
 | Declarations | `PO-DECL-N02` | negative | `definition pred P: x = y means thesis; end;` | `reject`: built-in の `=` は予約された predicate application token であり、`def_predicate_symbol` ではない。 | `pred_def`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9 |
-| Declarations | `PO-DECL-N03` | negative | `definition redefine pred L: x <> y means thesis; coherence by A; end;` | `reject`: built-in の `<>` は `redefine_pred` の predicate symbol として使えない。 | `redefine_pred`, `pred_pattern`, `def_predicate_symbol` | `mizar-parser` | A.2, A.9, A.12 |
+| Declarations | `PO-DECL-N03` | negative | `definition redefine pred L: x <> y means thesis; coherence by A; end;` | `reject`: built-in の `<>` は `redefine_pred` の predicate symbol として使えない。 | `redefine_pred`, `pred_reference_pattern`, `predicate_symbol` | `mizar-parser` | A.2, A.9, A.12 |
 | Declarations | `PO-DECL-A01` | ambiguous | `definition let T be type; pred P: R[T] means thesis; end;` | `ambiguous-preserve-surface`: ordinary definition と template definition は `definition ... end;` を共有するため、まだ AST category を強制しない。 | `definition_block`, `definition_parameter_decl`, `template_definition` | `pure-spec` | A.12, A.18 |
 | Declarations | `PO-DECL-R01` | recovery-required | `definition func F -> set equals x end;` | `recover`: `end` の前に欠けた semicolon に対する `missing_separator`。 | `definition_block`, `func_def`, `term_definiens` | `mizar-parser` | A.10, A.12 |
 | Declarations | `PO-DECL-P02` | positive | `definition symmetry by A; commutativity proof thus thesis; end; sethood by computation(steps: 1); end;` | `accept` | `definition_block`, `property_item`, `pred_property`, `func_property`, `mode_property`, `justification` | `mizar-test` | A.7, A.9, A.10, A.12 |
@@ -78,7 +78,7 @@ discovery の fixture ではない。
 | Term expressions | `PO-TERM-A01` | ambiguous | `set x = A.B.c;` | `ambiguous-preserve-surface`: dotted surface は後で selector access、namespace qualification、active user-symbol shape のいずれにもなり得る。 | `qualified_symbol`, `field_access`, `term_postfix`, `namespace_path` | `pure-spec` | A.2, A.3, A.13, A.15 |
 | Term expressions | `PO-TERM-A02` | ambiguous | `set x = a . b;` | `ambiguous-preserve-surface`: active `.` user-symbol tokenization は、selector または namespace dot handling と区別できるままにする。 | `operator_expression`, `functor_application`, `term_postfix` | `pure-spec` | A.2, A.13 |
 | Term expressions | `PO-TERM-R01` | recovery-required | `set x = F(a, b;` | `recover`: 閉じていない argument list に対する `missing_delimiter`。 | `inline_functor_application`, `term_list` | `mizar-parser` | A.13, A.15 |
-| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `builtin_predicate_application`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
+| Formulas | `PO-FORM-P01` | positive | `theorem T: x in X & y = z & y <> w;` | `accept` | `theorem_item`, `formula`, `predicate_application`, `predicate_segment`, `builtin_pred`, `and_formula` | `mizar-test` | A.9, A.14, A.16 |
 | Formulas | `PO-FORM-P02` | positive | `theorem T: x is divisible(2);` | `accept` | `theorem_item`, `is_assertion`, `attribute_test_chain`, `attribute_ref`, `argument_list` | `mizar-test` | A.3, A.14, A.16 |
 | Formulas | `PO-FORM-N01` | negative | `theorem T: P iff Q iff R;` | `reject`: parenthesis なしの `iff` chain は non-associative である。 | `iff_formula` | `mizar-parser` | A.14 |
 | Formulas | `PO-FORM-N02` | negative | `theorem T: x is non ;` | `reject`: `non` は `attribute_ref` または `type_expression` なしに `is_assertion_body` を終えられない。 | `is_assertion`, `is_assertion_body`, `attribute_test_chain`, `type_expression` | `mizar-parser` | A.3, A.14 |
@@ -124,9 +124,8 @@ discovery の fixture ではない。
 
 ## 横断的な fixture 要件
 
-- built-in predicate coverage は、`in`、`=`、`<>` の受理される application と、
-  それらの built-in を definition symbol として使う `pred` / `redefine pred` の
-  拒否例を含める。
+- #32 の未実行案．通常の `in` 宣言，再定義の構文，別名の両側，`Schema[miz_core.in]` を受理し，前置，後置，列，極性，修飾，有効な接尾辞を保持する．宣言と別名パターンの `=` と `<>` は拒否する．
+- `x divides y = z`，`a <> b = c`，`x in A in B` と §14.2.1 の括弧付き連鎖を受理する．`a = b =` と列だけの `a = (b,c)` は拒否し，次の定理に回復する．PO-FORM-N01 と反復，セレクタ，ブラケット，後置テンプレート，ファンクタの各対照例を保つ．
 - annotation attachment coverage は、module level、`definition_block` 内、
   `registration_block` 内、proof 内、algorithm body 内、`claim_block` の theorem
   list 内に現れなければならない。上の matrix 行は代表 owner を選ぶだけであり、
@@ -156,8 +155,8 @@ Task 8 は全行を一度に有効化しない。初期 seed は、高リスク�
 
 1. Module prelude ordering と missing `end` recovery:
    `PO-MOD-N01`, `PO-MOD-R01`, `PO-MOD-R02`。
-2. Built-in predicate の受理／拒否と generic `is_assertion`:
-   `PO-FORM-P01`, `PO-FORM-A01`, `PO-DECL-N01`。
+2. 通常述語，固定等号と汎用 `is_assertion`
+   `PO-FORM-P01`, `PO-FORM-A01`, `PO-DECL-N02`, `PO-DECL-N03`。
 3. Dot と term/formula boundary:
    `PO-TERM-A01`, `PO-TERM-P01`, `PO-TYPE-A01`。
 4. Compact statement と iterative equality:
@@ -194,8 +193,9 @@ Task 8 は初期 seed を [parse_only_fixture_seed.md](./parse_only_fixture_seed
 | A.3 Type Expressions | Type expression、`is_assertion` 経由の formula、template `qua_arg` |
 | A.4 Variables and Constants | Declaration と statement binding |
 | A.5 Structures | Structure definition、structure member、inheritance mapping |
-| A.9 Predicates | Declaration と formula、特に built-in predicate boundary |
+| A.9 Predicates | パターン，修飾付き対象と連鎖区間 |
 | A.10 Functors and Operator Declarations | Function definition と term/operator boundary |
+| A.11 Symbol Management | 述語別名と元のパターン |
 | A.12 Modules and Namespaces | Module structure、declaration、annotation、definition 内 algorithm |
 | A.13 Term Expressions | Term boundary、`the`、`qua`、field access/update |
 | A.14 Formulas | Formula precedence、non-associative `iff`、generic `is_assertion` |

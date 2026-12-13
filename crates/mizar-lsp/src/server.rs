@@ -6432,10 +6432,9 @@ pub(super) mod full_snapshot_registry_a {
                 server.handle_message(notification("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":raw[usize::from(module == "leaf") ]}})));
                 (DiskSourceLoader::new(&package_root), PackageId::new("alpha"), uri)
             }).collect::<Vec<_>>();
-            let registry = mizar_driver::facade::assemble_registry(
-                &mizar_driver::facade::StageConfig::source_theorem(vec![]),
-            )
-            .unwrap();
+            let mut config = mizar_driver::facade::StageConfig::source_theorem(vec![]);
+            config.verifier_policy = mizar_driver::facade::VerifierPolicy::development();
+            let registry = mizar_driver::facade::assemble_registry(&config).unwrap();
             let publisher = Arc::new(PhaseOutputPublisher::new(
                 Arc::new(IrStorageService::new()),
                 Arc::new(SnapshotHandleRegistry::new()),

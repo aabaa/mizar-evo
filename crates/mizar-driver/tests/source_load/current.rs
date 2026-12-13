@@ -1329,7 +1329,7 @@ fn current_native_module_inputs_complete_retained_theorems() {
         let mut lanes = mizar_driver::request::DriverLanes::default();
         assert!(lanes.mark_current(&submission.session));
         fs::remove_file(fixture.root.join("alpha/src/main.miz")).unwrap();
-        let policy = mizar_proof::policy::VerifierPolicy::release();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let observation = inputs
             .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
             .unwrap();
@@ -1365,7 +1365,7 @@ fn current_native_module_reuse_fresh_then_unchanged() {
         let source = inputs.snapshot.source_versions[0].source_id;
         let mut lanes = mizar_driver::request::DriverLanes::default();
         assert!(lanes.mark_current(&submission.session));
-        let policy = mizar_proof::policy::VerifierPolicy::release();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
         let fresh = inputs
             .current_native_module_reuse(
                 &submission.session,
@@ -1379,6 +1379,18 @@ fn current_native_module_reuse_fresh_then_unchanged() {
         assert!(fresh.footprint().is_complete());
         assert_eq!((fresh.fresh_count(), fresh.replayed_count()), (count, 0));
         assert!(!fresh.module_reused());
+        assert!(
+            inputs
+                .current_native_module_reuse(
+                    &submission.session,
+                    &snapshots,
+                    &lanes,
+                    source,
+                    &mizar_proof::policy::VerifierPolicy::release(),
+                    Some(&fresh),
+                )
+                .is_err()
+        );
         let replay = inputs
             .current_native_module_reuse(
                 &submission.session,
@@ -1431,7 +1443,7 @@ fn current_module_reuse(
 fn current_native_module_reuse_independent_captures_rebind_retained_bytes() {
     let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     let fixture = Fixture::new(text.as_bytes());
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let mut previous = None;
     for offset in [0, 7] {
         let capture_text = if offset == 0 {
@@ -1512,7 +1524,7 @@ fn current_native_module_reuse_local_edits_preserve_unaffected_candidates() {
     let fixture = Fixture::new(text.as_bytes());
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
     let baseline = current_module_reuse(&original, &ids, &snapshots, &policy, None).unwrap();
     for (first, counts) in [
@@ -1571,7 +1583,7 @@ fn current_native_module_reuse_configuration_changes_suppress_candidates() {
     );
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
     let baseline = current_module_reuse(&original, &ids, &snapshots, &policy, None).unwrap();
     for case in [
@@ -1604,7 +1616,7 @@ fn current_native_module_reuse_configuration_changes_suppress_candidates() {
             },
         );
         let selected_policy = if case == "policy" {
-            mizar_proof::policy::VerifierPolicy::development()
+            mizar_proof::policy::VerifierPolicy::interactive()
         } else {
             policy.clone()
         };
@@ -1654,7 +1666,7 @@ fn current_native_module_reuse_cache_metadata_fails_closed() {
     );
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let submission = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
     let current = current_module_reuse(&submission, &ids, &snapshots, &policy, None).unwrap();
     let metadata =
@@ -1888,7 +1900,7 @@ fn current_module_observation(
 fn current_native_module_inputs_compare_independent_captures_and_whole_snapshot() {
     let text = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     let fixture = Fixture::new(text.as_bytes());
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let mut previous = None;
     for (offset, other) in [(0, ":: first\n"), (7, ":: first\n"), (11, ":: changed\n")] {
         fs::write(fixture.root.join("alpha/src/other.miz"), other).unwrap();
@@ -1946,7 +1958,7 @@ fn current_native_module_inputs_separate_source_contract_and_proof_edits() {
     let fixture = Fixture::new(text.as_bytes());
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let baseline = current_module_observation(
         &current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {}),
         &ids,
@@ -2000,7 +2012,7 @@ fn current_native_module_inputs_track_configuration_policy_and_build_inputs() {
     let fixture = Fixture::new(text.as_bytes());
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
-    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let policy = mizar_proof::policy::VerifierPolicy::development();
     let original = current_module_submission(&fixture, &ids, &snapshots, |_, _, _| {});
     let baseline = current_module_observation(&original, &ids, &snapshots, &policy).unwrap();
     for (case, expected) in [
@@ -2033,15 +2045,15 @@ fn current_native_module_inputs_track_configuration_policy_and_build_inputs() {
             "{case}"
         );
     }
-    let development = current_module_observation(
+    let interactive = current_module_observation(
         &original,
         &ids,
         &snapshots,
-        &mizar_proof::policy::VerifierPolicy::development(),
+        &mizar_proof::policy::VerifierPolicy::interactive(),
     )
     .unwrap();
     assert_eq!(
-        development.invalidation_reasons(&baseline),
+        interactive.invalidation_reasons(&baseline),
         ["policy", "implementation"]
     );
 

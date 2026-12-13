@@ -2249,6 +2249,18 @@ fn invalid_module_paths_are_rejected_before_duplicate_module_validation() {
         "groups.theorem.basic",
         "step",
         "groups.step.basic",
+        "draft",
+        "groups.draft.basic",
+        "false",
+        "groups.false.basic",
+        "impl",
+        "groups.impl.basic",
+        "sorry",
+        "groups.sorry.basic",
+        "true",
+        "groups.true.basic",
+        "unsafe",
+        "groups.unsafe.basic",
     ] {
         let registry = SnapshotRegistry::with_allocator(CountingLeaseAllocator::new());
         let request = request_id();
@@ -2275,6 +2287,15 @@ fn invalid_module_paths_are_rejected_before_duplicate_module_validation() {
             "{invalid_module_path:?}"
         );
     }
+    let registry = SnapshotRegistry::with_allocator(CountingLeaseAllocator::new());
+    let request = request_id();
+    let mut input = snapshot_input();
+    input.source_versions[0].module_path = ModulePath::new("claim.conditional");
+    input.source_versions[1].module_path = ModulePath::new("snapshot.transitivity");
+
+    registry
+        .create_snapshot(request, input)
+        .expect("released module components should be accepted");
 }
 
 #[test]

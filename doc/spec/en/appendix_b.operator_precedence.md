@@ -55,7 +55,7 @@ declarations are ordinary overload candidates after their own declaration
 items are complete, and identical argument-type signatures remain definition
 conflicts under Chapter 19.
 
-Built-in predicate symbols such as `=`, `<>`, and `in` are declared in the implicitly imported core module. They cannot be overridden by user declarations.
+The implicitly imported core supplies fixed identities for `=`, `<>` and primitive membership. Only `in` also admits ordinary predicate definitions (§9.7). No definition changes a primitive identity or the precedence of an atom.
 
 The `qua` type-qualification operator is fixed by the language rather than declared by `infix_operator`. It binds more strongly than Binder and more weakly than ordinary term operators and is left-associative, so `R qua AddGroup qua Magma` parses as `(R qua AddGroup) qua Magma`. Use parentheses when a qualification should apply to only a subterm inside a larger term expression.
 
@@ -103,14 +103,7 @@ atomic formula boundary operator such as `=`, `<>`, `in`, or `is`. For example,
 Ordinary predicate argument-list parentheses additionally follow the compatibility
 priority in [§14.2](./14.formulas.md#142-atomic-formulas).
 
-Predicate-chain notation is resolved at the atomic-formula boundary, not as
-term-operator associativity. For example, after predicate resolution,
-`a < b < c` denotes the conjunction `a < b & b < c`; it is not rejected merely
-because `<` would be non-associative as a term operator.
-Built-in predicates (`=`, `<>`, and `in`) do not participate in user predicate
-chains. Mixed chains such as `a < b = c` or `a in B < c` are syntax errors
-unless the author inserts explicit formula connectives and complete atomic
-formulas.
+Resolve chains at atomic precedence (§14.2.1), independent of term associativity. `a < b = c` means `a < b & b = c` and `a in B < c` means `a in B & B < c` when each application is admitted. Group the whole expansion before outer negation or connectives. Keep complete term and functor continuations, qualified heads and the contextual bracket priority of §14.2.1.
 
 ## B.4 Formula Operators
 

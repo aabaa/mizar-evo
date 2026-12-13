@@ -143,10 +143,10 @@ fn original_source_witness_draft_matches_genuine_pipeline() -> Result<(), String
             ast.snapshot_text(),
         );
         for policy in [
-            Policy::default(),
-            Policy::release().with_require_kernel_certificates(true),
+            Policy::development(),
+            Policy::interactive(),
             Policy::development().with_kernel_evidence_formats([Format::BuiltinKernelEvidence]),
-            Policy::default().with_profile_id("original-draft-policy"),
+            Policy::development().with_profile_id("original-draft-policy"),
         ]
         .into_iter()
         .take(if index == 0 { 4 } else { 1 })

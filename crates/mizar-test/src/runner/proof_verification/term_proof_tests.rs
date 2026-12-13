@@ -1,3 +1,4 @@
+use super::super::tests::{HISTORICAL_CLAIM, HISTORICAL_GHOST, pre_cutover_frontend};
 use super::*;
 
 fn config() -> crate::harness::DiscoveryConfig {
@@ -272,7 +273,7 @@ where
         "let X be set; thus X = X",
         "let Local be set; thus Local = Local",
     );
-    let policy = Policy::default();
+    let policy = Policy::development();
     let cases = [
         (
             original,

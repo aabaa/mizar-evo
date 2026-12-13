@@ -3583,7 +3583,7 @@ fn run_advanced_semantics_case(
         } else if step5c13_overload_admitted(root, case) {
             let (source,nodes,symbols)=source_registration_inputs(root,case,output)?;
             let database=if case.id.0==STEP5C13_OVERLOAD_IDS[1] {
-                Some(mizar_proof::status::prove_source_existential_registration(&source,&nodes,&symbols,shared::snapshot_id(0),&mizar_proof::policy::VerifierPolicy::release())?)
+                Some(mizar_proof::status::prove_source_existential_registration(&source,&nodes,&symbols,shared::snapshot_id(0),&mizar_proof::policy::VerifierPolicy::development())?)
             } else {None};
             let (_,_,_,_,_,selection,_)=mizar_checker::type_checker::check_source_distinct_loci_overloads(&source,&symbols,&nodes,false,database.as_ref())?;
             Ok(if database.is_some() && selection.results().len()==2 && selection.results().iter().all(|(_,result)|matches!(result.status,mizar_checker::overload_resolution::OverloadResultStatus::Ambiguous{..})) {vec!["overload.resolution.ambiguous_candidates".to_owned()]} else {Vec::new()})
@@ -4261,7 +4261,7 @@ fn type_elaboration_detail_keys(
                 if case.expectation.domain == "predicates.redefinition" {
                     let database = mizar_proof::status::prove_source_existential_registration(
                         &source, &typed, &symbols, shared::snapshot_id(0),
-                        &mizar_proof::policy::VerifierPolicy::release(),
+                        &mizar_proof::policy::VerifierPolicy::development(),
                     )?;
                     mizar_checker::type_checker::check_source_predicate_redefinition_types(
                         &source, &typed, &symbols, &database,
@@ -4295,7 +4295,7 @@ fn type_elaboration_detail_keys(
                         &typed,
                         &symbols,
                         shared::snapshot_id(0),
-                        &mizar_proof::policy::VerifierPolicy::release(),
+                        &mizar_proof::policy::VerifierPolicy::development(),
                     )?;
                     mizar_checker::type_checker::check_source_attribute_widening_types(
                         &source, &typed, &symbols, &database,

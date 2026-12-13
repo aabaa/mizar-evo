@@ -38,8 +38,8 @@ Mizar Evolution 1.0 requires a complete and efficient processor, native mathemat
 ## Restore a development environment
 
 Use a Linux environment with Git, a native C compiler/linker, and Rust installed
-through rustup. The workspace uses Rust edition 2024; CI uses the stable
-toolchain with rustfmt and Clippy (see [CI](.github/workflows/ci.yml)).
+through rustup. Use Rust edition 2024 with stable rustfmt and Clippy.
+See [local verification and signed receipts](doc/design/ci_receipt_model.md).
 GitHub access and access to the Rust toolchain and crate registries are needed
 for the initial setup.
 
@@ -52,7 +52,12 @@ export CARGO_BUILD_JOBS=4
 cargo build --locked
 ```
 
-Run the repository checks before continuing development on the new machine:
+Run the [solver preflight](doc/design/ci_receipt_model.md#solver-preflight)
+before the local checks below, using the documented manual checks until its
+automation is implemented and verified. Obtain the pinned tools from the orchestrator.
+These checks validate the restored environment. The locked test command is
+for setup only. Publication requires separate
+[admission](doc/design/ci_receipt_model.md#verification-stages).
 
 ```sh
 cargo fmt --check

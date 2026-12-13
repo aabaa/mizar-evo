@@ -8247,6 +8247,7 @@ pub fn consume_source_algorithm_e2_result(
         .kernel_evidence_formats()
         .contains(&crate::policy::KernelEvidenceFormat::BuiltinKernelEvidence)
         || policy.checker_schema_version() != checker_schema
+        || policy.requires_independent_evidence()
     {
         return Err("algorithm.proof.e2_policy_rejected".to_owned());
     }
@@ -8350,6 +8351,7 @@ impl<'core> NativeE2BodyCorrectness<'core> {
             .kernel_evidence_formats()
             .contains(&crate::policy::KernelEvidenceFormat::BuiltinKernelEvidence)
             || policy.checker_schema_version() != self.checker_schema
+            || policy.requires_independent_evidence()
         {
             return Err("algorithm.proof.e2_policy_rejected".to_owned());
         }

@@ -433,49 +433,42 @@ impl AtpProblem {
         ))
     }
 
+    pub(crate) fn check_axiom_budget(
+        &self,
+        hint: Option<&mizar_vc::vc_ir::ProofHint>,
+    ) -> Result<(), AtpProblemError> {
+        // normalize_parts requires exactly one embedded guard and no separate
+        // axioms for this profile. Other translations emit each premise as an axiom.
+        let assembled = match self.logic_profile.soft_types() {
+            SoftTypeStrategy::ScopedGuardPredicates => 1,
+            _ => self.axioms.len(),
+        };
+        let max_axioms = hint.and_then(|hint| hint.max_axioms).unwrap_or(128);
+        if assembled > max_axioms as usize {
+            return Err(AtpProblemError::AxiomBudgetExceeded {
+                assembled,
+                max_axioms,
+            });
+        }
+        Ok(())
+    }
+
     pub fn prune_axioms(
         &self,
         hint: &mizar_vc::vc_ir::ProofHint,
         configuration: &str,
         outcome: Option<&crate::backend::BackendRunResult>,
     ) -> Result<(&'static str, Self, Option<&'static str>), String> {
-        let (ranking, ranked) = self.rank_axioms()?;
+        let (ranking, _) = self.rank_axioms()?;
         if configuration != ranking {
             return Err("unknown premise ranking configuration".to_owned());
         }
-        let budget = hint
-            .max_axioms
-            .ok_or_else(|| "missing authenticated max_axioms budget".to_owned())?
-            as usize;
-        let pruned = self.axioms.len() > budget;
-        let selected = if pruned {
-            Self::try_new(AtpProblemParts {
-                vc_id: self.vc_id,
-                target_binding: self.target_binding.clone(),
-                logic_profile: self.logic_profile.clone(),
-                expected_result: self.expected_result,
-                declarations: self.declarations.clone(),
-                axioms: ranked.into_iter().take(budget).cloned().collect(),
-                conjecture: self.conjecture.clone(),
-                type_context: self.type_context.clone(),
-                properties: self.properties.clone(),
-                symbol_map: self.symbol_map.clone(),
-                provenance: self.provenance.clone(),
-                diagnostics: self.diagnostics.clone(),
-            })
-            .map_err(|error| error.to_string())?
-        } else {
-            self.clone()
-        };
-        let failed = outcome
-            .map(|result| {
-                selected
-                    .validate_ranking_outcome(result)
-                    .map(|proved| !proved)
-            })
-            .transpose()?
-            .unwrap_or(false);
-        Ok((ranking, selected, (pruned && failed).then_some("E0321")))
+        if let Some(result) = outcome {
+            self.validate_ranking_outcome(result)?;
+        }
+        self.check_axiom_budget(Some(hint))
+            .map_err(|error| error.to_string())?;
+        Ok((ranking, self.clone(), None))
     }
 
     pub fn suggest_axioms<'a>(
@@ -1241,11 +1234,22 @@ pub enum AtpProblemError {
     UnsupportedProfileFeature {
         feature: &'static str,
     },
+    AxiomBudgetExceeded {
+        assembled: usize,
+        max_axioms: u32,
+    },
 }
 
 impl fmt::Display for AtpProblemError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AxiomBudgetExceeded {
+                assembled,
+                max_axioms,
+            } => write!(
+                formatter,
+                "E0321: proof.atp.axiom_budget_exceeded: {assembled} premises exceed max_axioms {max_axioms}"
+            ),
             Self::EmptyFingerprint { algorithm_id } => {
                 write!(
                     formatter,

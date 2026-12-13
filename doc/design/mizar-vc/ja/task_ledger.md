@@ -1,5 +1,7 @@
 # Task Ledger: mizar-vc
 
+> [現行の順序](../../todo.md#ready-order) — VC 32–60 全体の完了は待たない。M-SEQ/M1a と A-BOOL/A-STATE は実際の束縛を必要とし、追加の義務は各機能が担う。
+
 > 正本は英語です。英語版:
 > [../en/task_ledger.md](../en/task_ledger.md)。
 

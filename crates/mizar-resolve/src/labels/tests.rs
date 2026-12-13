@@ -9355,20 +9355,29 @@ fn algorithm_ordinary_occurrences_retain_exact_source_targets() {
 
     for (label, text, declarations, references) in [
         (
-            "shadow_snapshot",
-            "definition let a be object; terminating algorithm sample(a) -> object ensures result = a do snapshot before; var a := a; ghost var g := a; const c := a; a := c; assert not a = c; snapshot after; return a; end; end;",
-            vec![(15, "a"), (113, "a"), (131, "g"), (145, "c")],
+            "shadow_ghost_copies",
+            "definition let a be object; terminating algorithm sample(a) -> object ensures result = a do ghost const before := a; var a := a; ghost var g := a; const c := a; a := c; assert not a = c; ghost const after := a; return a; end; end;",
+            vec![
+                (15, "a"),
+                (104, "before"),
+                (121, "a"),
+                (139, "g"),
+                (153, "c"),
+                (199, "after"),
+            ],
             vec![
                 (57, "header", 15),
                 (87, "term", 15),
-                (118, "term", 15),
-                (136, "term", 113),
-                (150, "term", 113),
-                (153, "write", 113),
-                (158, "term", 145),
-                (172, "term", 113),
-                (176, "term", 145),
-                (202, "term", 113),
+                (114, "term", 15),
+                (126, "term", 15),
+                (144, "term", 121),
+                (158, "term", 121),
+                (161, "write", 121),
+                (166, "term", 153),
+                (180, "term", 121),
+                (184, "term", 153),
+                (208, "term", 121),
+                (218, "term", 121),
             ],
         ),
         (
@@ -11616,7 +11625,7 @@ fn algorithm_call_candidates_exclude_bindings_and_unsupported_callees() {
             vec![false; 2],
         ),
         (
-            "snapshot target; var local := the Family[target(n)]; return target(n);",
+            "ghost const marker := n; var local := the Family[target(n)]; return target(n);",
             vec![true, true],
         ),
         (

@@ -81,9 +81,9 @@ fn scheduled_theorem_candidate_check_matches_genuine_publication() {
                         },
                     };
                     let verifier = if variant == 2 {
-                        VerifierPolicy::release().with_profile_id("current核\0")
+                        VerifierPolicy::development().with_profile_id("current核\0")
                     } else {
-                        VerifierPolicy::release()
+                        VerifierPolicy::development()
                     };
                     let baseline = publisher(old.snapshot, threshold, &old.work_unit);
                     let owner = publisher(old.snapshot, threshold, &old.work_unit);
@@ -711,7 +711,7 @@ fn scheduled_theorem_candidate_check_preserves_resource_refusals() {
                     .collect(),
             )
             .unwrap();
-            let verifier = VerifierPolicy::release();
+            let verifier = VerifierPolicy::development();
             let disabled = verifier.clone().with_kernel_evidence_formats([]);
             let WorkUnit::Module { module } = &old.work_unit else {
                 panic!()
@@ -1334,7 +1334,7 @@ fn scheduled_theorem_candidate_witness_files_preserve_pair_and_rights() {
                     max_steps: 64,
                 },
             };
-            let verifier = VerifierPolicy::default();
+            let verifier = VerifierPolicy::development();
             let profile = LogicProfile::try_new(
                 "witness-data",
                 LogicFragment::Fof,
@@ -1837,7 +1837,7 @@ fn scheduled_theorem_vampire_genuine_fixture() {
                         IrWorkUnit::new("\"alpha\":\"main\""),
                     ));
                 }
-                let verifier = mizar_proof::policy::VerifierPolicy::release()
+                let verifier = mizar_proof::policy::VerifierPolicy::development()
                     .with_instance_search_limits(Some([1, 0, 1, 2]));
                 let mut builder = PhaseRegistryBuilder::new();
                 builder

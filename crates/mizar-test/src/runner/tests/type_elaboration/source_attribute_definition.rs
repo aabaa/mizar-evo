@@ -1113,7 +1113,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
     assert_eq!((type_stage.requirements, type_stage.covered), (308, 296));
     assert_eq!(
         (plan.warning_count(), plan.error_count()),
-        (23, 0),
+        (22, 0),
         "{:#?}",
         plan.diagnostics
     );

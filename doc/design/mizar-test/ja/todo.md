@@ -1,11 +1,10 @@
 # mizar-test TODO
 
-<<<<<<< HEAD
+> 以下は履歴。[S-PERF](../../phase4/contract-index.tsv) は PERF-A04 を再利用し、EXEC-05 を廃止する。
+
 - [x] [PERF-A04](../../task_contracts/ja/PERF-A04.md)。
-=======
 - [ ] [EXEC-05](../../task_contracts/ja/EXEC-05.md) — Coq/Rocq・Lean・Rustの段階的比較をPERF-A01/A06/E04・MVM-R8と調整。重複harness・架空実測・速度release gateなし。
 
->>>>>>> origin/docs/execution-performance-design
 - [ ] [TRACER-COMPUTABILITY-REQUIREMENTS](../../task_contracts/ja/TRACER-COMPUTABILITY-REQUIREMENTS.md) — 対応producer成立後、真正なTracer helperを段階的なR8 fixture候補とする。実行・coverageの認定なし。
 
 - [x] [VELOCITY-LARGE-FILE-SPLIT](../../task_contracts/ja/VELOCITY-LARGE-FILE-SPLIT.md)。

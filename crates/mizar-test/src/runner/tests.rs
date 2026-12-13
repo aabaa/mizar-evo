@@ -1270,11 +1270,22 @@ fn step5c14_static_core(
     case: &crate::harness::TestCase,
     text: &str,
 ) -> Result<mizar_core::core_ir::CoreIr, String> {
-    let (source, typed, symbols) = super::source_registration_inputs(
-        &step5c11_config().workspace_root,
-        case,
-        super::formula_statement::step5c8_test_frontend(text),
-    )?;
+    step5c14_algorithm_core(case, super::formula_statement::step5c8_test_frontend(text))
+}
+
+fn pre_cutover_core(
+    case: &crate::harness::TestCase,
+    text: &str,
+) -> Result<mizar_core::core_ir::CoreIr, String> {
+    step5c14_algorithm_core(case, pre_cutover_frontend(text))
+}
+
+fn step5c14_algorithm_core(
+    case: &crate::harness::TestCase,
+    frontend: super::shared::FrontendRun,
+) -> Result<mizar_core::core_ir::CoreIr, String> {
+    let (source, typed, symbols) =
+        super::source_registration_inputs(&step5c11_config().workspace_root, case, frontend)?;
     let checked =
         mizar_checker::type_checker::check_source_algorithm_types(&source, &typed, &symbols)?;
     mizar_core::elaborator::lower_source_algorithms(&checked)
@@ -1331,7 +1342,7 @@ fn step5c11_reduce_case() -> (crate::harness::TestCase, String) {
     (case, text)
 }
 
-fn step5c14_claim_case() -> crate::harness::TestCase {
+pub(super) fn step5c14_claim_case() -> crate::harness::TestCase {
     step5c11_plan()
         .cases
         .iter()
@@ -1340,21 +1351,85 @@ fn step5c14_claim_case() -> crate::harness::TestCase {
         .unwrap()
 }
 
+// Historical parser inputs for the Step 5C.14 semantic controls only.
+// Current source and corpus admission always use the unmodified frontend.
+pub(super) const HISTORICAL_GHOST: &str = "definition
+  let a be object;
+  terminating algorithm ghostalgo(a) -> object
+    ensures result = a
+  do
+    ghost var g := a;
+    snapshot s0;
+    return a;
+  end;
+end;
+";
+
+pub(super) const HISTORICAL_CLAIM: &str = "definition
+  algorithm Cl1()
+  do
+    return;
+  end;
+end;
+
+claim Cl1 do
+  theorem CT1: for X being set holds X = X
+  proof
+    let X be set;
+    thus X = X;
+  end;
+end;
+";
+
+struct PreCutoverParser;
+
+impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
+    type Ast = mizar_syntax::SurfaceAst;
+    type Diagnostic = mizar_syntax::SyntaxDiagnostic;
+
+    fn parse(
+        &self,
+        request: mizar_frontend::parsing::ParseRequest<'_>,
+    ) -> mizar_frontend::parsing::ParseOutput<Self::Ast, Self::Diagnostic> {
+        use mizar_frontend::lexing::TokenKind;
+        use mizar_frontend::parsing::{MizarParserSeam, ParseRequest};
+
+        let mut stream = request.tokens.clone();
+        for token in &mut stream.tokens {
+            if matches!(token.text.as_ref(), "claim" | "snapshot") {
+                assert_eq!(token.kind, TokenKind::Identifier);
+                token.kind = TokenKind::ReservedWord;
+            }
+        }
+        MizarParserSeam.parse(ParseRequest::new(&stream, request.parser_inputs))
+    }
+}
+
+pub(super) fn pre_cutover_frontend(text: &str) -> super::shared::FrontendRun {
+    super::formula_statement::test_frontend_with_parser(text, PreCutoverParser)
+}
+
 fn step5c14_claim_core(
     case: &crate::harness::TestCase,
     text: &str,
+    historical: bool,
 ) -> Result<mizar_core::core_ir::CoreIr, String> {
     use mizar_checker::type_checker::SourceVariableSemanticsChecker;
     use mizar_resolve::{
         labels::{LabelResolver, ProofLabelSourceCollector},
         names::{SourceVariableScopeInput, SourceVariableScopeResolver},
     };
-    let frontend = super::formula_statement::step5c8_test_frontend(text);
+    let frontend = if historical {
+        pre_cutover_frontend(text)
+    } else {
+        super::formula_statement::step5c8_test_frontend(text)
+    };
     let ast = frontend.ast.clone().ok_or("missing AST")?;
     let (source, nodes, symbols) =
         super::source_registration_inputs(&step5c11_config().workspace_root, case, frontend)?;
-    let algorithm =
-        mizar_checker::type_checker::check_source_algorithm_types(&source, &nodes, &symbols)?;
+    let algorithm = historical
+        .then(|| mizar_checker::type_checker::check_source_algorithm_types(&source, &nodes, &symbols))
+        .transpose()?;
     let scope = SourceVariableScopeResolver::resolve_proof_occurrences(
         SourceVariableScopeInput::new(&ast, source.module(), &symbols),
     )
@@ -1395,16 +1470,18 @@ fn step5c14_claim_core(
         &symbols,
         &labels,
         &resolved,
-        Some(&algorithm),
+        algorithm.as_ref(),
     )?;
-    assert!(
-        SourceVariableSemanticsChecker::check_theorem_skeletons(
-            &source, &typed, &scope, &symbols, &labels, &resolved, None
-        )
-        .is_err()
-    );
-    assert!(mizar_core::elaborator::lower_source_theorem_skeletons(&checked, None).is_err());
-    mizar_core::elaborator::lower_source_theorem_skeletons(&checked, Some(&algorithm))
+    if algorithm.is_some() {
+        assert!(
+            SourceVariableSemanticsChecker::check_theorem_skeletons(
+                &source, &typed, &scope, &symbols, &labels, &resolved, None
+            )
+            .is_err()
+        );
+        assert!(mizar_core::elaborator::lower_source_theorem_skeletons(&checked, None).is_err());
+    }
+    mizar_core::elaborator::lower_source_theorem_skeletons(&checked, algorithm.as_ref())
 }
 
 fn step5c14_claim_vcs(

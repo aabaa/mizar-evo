@@ -2,6 +2,8 @@
 
 > 正本は英語です。英語版: [../en/todo.md](../en/todo.md)。
 
+> [#32](../../spec_32_tg_membership.md) では Task 13 の混合連鎖と Task 24 のパターンの拒否を過去の記録として保つ．改訂目標と試験意図の確認は共通計画の S-FRONT と S-TRACE が担う．
+
 ## 状態の凡例
 
 - [ ] 未着手
@@ -1144,4 +1146,4 @@ cargo test -p mizar-test
 
 ## Conditional definiens specification follow-up
 
-- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 仕様同期後に条件付きdefiniensのotherwiseを必須化し、他構文・回復を保持。
+- [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — fallback 欠落の診断と v31 の無効化を保持する（18A-020）。残る意味上の義務は [M-DEF](../../todo.md#ready-order) を参照。

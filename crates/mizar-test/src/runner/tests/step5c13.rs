@@ -788,7 +788,7 @@ fn step5c13_attributed_consumer_derives_four_gates_six_widenings_and_two_ambigui
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release(),
+            &mizar_proof::policy::VerifierPolicy::development(),
         )
         .unwrap();
         let output =
@@ -1016,7 +1016,7 @@ fn step5c13_attributed_consumer_uses_each_calls_actual_type() {
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release(),
+            &mizar_proof::policy::VerifierPolicy::development(),
         )
         .unwrap();
         let (_, collection, _, viability, graphs, selection, details) =
@@ -1107,7 +1107,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
         &duplicate_nodes,
         &duplicate_symbols,
         super::super::shared::snapshot_id(0),
-        &mizar_proof::policy::VerifierPolicy::release(),
+        &mizar_proof::policy::VerifierPolicy::development(),
     )
     .unwrap();
     assert!(
@@ -1158,7 +1158,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
                 &nodes,
                 &symbols,
                 super::super::shared::snapshot_id(0),
-                &mizar_proof::policy::VerifierPolicy::release(),
+                &mizar_proof::policy::VerifierPolicy::development(),
             )?;
             check_source_distinct_loci_overloads(&source, &symbols, &nodes, false, Some(&database))
         });
@@ -1176,7 +1176,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
                 &nodes,
                 &symbols,
                 super::super::shared::snapshot_id(0),
-                &mizar_proof::policy::VerifierPolicy::release(),
+                &mizar_proof::policy::VerifierPolicy::development(),
             )?;
             check_source_distinct_loci_overloads(&source, &symbols, &nodes, false, Some(&database))
         });
@@ -1188,7 +1188,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
         &nodes,
         &symbols,
         super::super::shared::snapshot_id(0),
-        &mizar_proof::policy::VerifierPolicy::release(),
+        &mizar_proof::policy::VerifierPolicy::development(),
     )
     .unwrap();
     assert!(
@@ -1213,7 +1213,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
         &other_nodes,
         &other_symbols,
         super::super::shared::snapshot_id(0),
-        &mizar_proof::policy::VerifierPolicy::release(),
+        &mizar_proof::policy::VerifierPolicy::development(),
     )
     .unwrap();
     assert!(
@@ -1272,7 +1272,7 @@ fn step5c13_attributed_consumer_rejects_unproved_foreign_or_changed_inputs() {
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release().with_kernel_evidence_formats([])
+            &mizar_proof::policy::VerifierPolicy::development().with_kernel_evidence_formats([])
         )
         .is_err()
     );
@@ -1370,7 +1370,10 @@ fn step5c13_source_registration_proves_three_full_patterns_atomically() {
             }
         }
         let database = mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).unwrap();
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).unwrap();
+        assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release())
+            .unwrap_err().starts_with("registration.proof.kernel_rejected:"));
         assert_eq!(database.activated().len(), 3);
         assert!(database.pending().is_empty() && database.rejected().is_empty());
         for validation in checked.validations() {
@@ -1383,7 +1386,7 @@ fn step5c13_source_registration_proves_three_full_patterns_atomically() {
         }
         assert!(checked.database().activated().is_empty());
         assert_eq!(checked.database().pending().len(), 3);
-        let policy = mizar_proof::policy::VerifierPolicy::release().with_kernel_evidence_formats([]);
+        let policy = mizar_proof::policy::VerifierPolicy::development().with_kernel_evidence_formats([]);
         assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
             super::super::shared::snapshot_id(0), &policy).is_err());
     }
@@ -1431,7 +1434,7 @@ fn step5c13_source_registration_rejects_partial_foreign_and_malformed_proofs() {
         let pending = check(&source, &nodes, &symbols).unwrap();
         assert_eq!(pending.database().pending().len(), 3);
         assert!(mizar_proof::status::prove_source_existential_registration(&source, &nodes, &symbols,
-            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::release()).is_err());
+            super::super::shared::snapshot_id(0), &mizar_proof::policy::VerifierPolicy::development()).is_err());
         assert!(pending.database().activated().is_empty());
     }
 }

@@ -185,7 +185,7 @@ unsupported/open translation outcome を出してよいが、premise set を mut
 
 ## Planned Premise Selection Boundary
 
-予算に応じた選択は [VC 所有の境界](../../mizar-vc/ja/vc_ir.md#planned-pretranslation-selection-assembly) で組み立てる。translator は渡された immutable input を消費し、source premise を追加・削除・prune しない。
+[組み立てた全前提](../../mizar-vc/ja/vc_ir.md#planned-pretranslation-selection-assembly)に[問題の予算](problem.md#structured-local-ranking)を適用し、結論内に符号化した定理のガードも数える。汎用変換は射影全体を検証した後に実体化した全公理を数える。
 
 ## goal と polarity
 

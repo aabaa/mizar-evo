@@ -1,5 +1,7 @@
 # Task Ledger: mizar-vc
 
+> [Current order](../../todo.md#ready-order) — The VC 32–60 backlog is no global barrier. M-SEQ/M1a and A-BOOL/A-STATE require real bindings. Later features own their additional obligations.
+
 > Canonical language: English. Japanese companion:
 > [../ja/task_ledger.md](../ja/task_ledger.md).
 

@@ -40,6 +40,8 @@ diagnostic identity は既存 obligation bytes、実 selectable target は produ
 
 ## Winner Classes
 
+直接構築した候補でも[現在の証拠要件](policy.md#candidate-policy-classes)を再確認する。厳格な場合は出所や witness hash にかかわらず solver を信頼する候補を拒否し、外部証拠・仮定・未解決の候補に切り替えない。
+
 selection は tie-break key を適用する前に winner class で candidate を比較する。
 
 | Winner class | Eligible candidate | Trusted? | Notes |

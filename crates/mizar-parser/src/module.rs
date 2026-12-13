@@ -2030,13 +2030,11 @@ impl Parser {
             );
         }
 
-        let replay = self.request.tokens[position].text.as_ref() == "replay";
-        let valid_value = if replay {
+        let evidence = self.request.tokens[position].text.as_ref() == "evidence";
+        let valid_value = if evidence {
             self.request.tokens.get(cursor).is_some_and(|token| {
-                matches!(
-                    token.kind,
-                    ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
-                ) && matches!(token.text.as_ref(), "true" | "false")
+                token.kind == ParserTokenKind::ReservedWord
+                    && matches!(token.text.as_ref(), "true" | "false")
             })
         } else {
             self.is_numeral_at(cursor)
@@ -2047,7 +2045,7 @@ impl Parser {
         } else {
             self.diagnose_malformed_justification(
                 cursor,
-                if replay {
+                if evidence {
                     "expected `true` or `false` after computation option `:`"
                 } else {
                     "expected numeral after computation option `:`"
@@ -15265,7 +15263,7 @@ impl Parser {
                 || (matches!(
                     token.kind,
                     ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
-                ) && token.text.as_ref() == "replay")
+                ) && token.text.as_ref() == "evidence")
         })
     }
 

@@ -188,9 +188,10 @@ fn run(modules: usize, rejected: bool) -> Value {
             ));
         }
     }
+    let mut config = StageConfig::source_theorem(vec![]);
+    config.verifier_policy = mizar_driver::facade::VerifierPolicy::development();
     let mut driver =
-        CompilerDriver::new(assemble_registry(&StageConfig::source_theorem(vec![])).unwrap())
-            .with_output_publisher(owner);
+        CompilerDriver::new(assemble_registry(&config).unwrap()).with_output_publisher(owner);
     let submission = driver
         .submit_captured(session, &ids, &snapshots, input, Default::default())
         .unwrap();

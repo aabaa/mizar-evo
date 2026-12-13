@@ -471,7 +471,7 @@ fn step5c3_widening_checks_both_real_calls_and_gates_after_fresh_proof() {
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release(),
+            &mizar_proof::policy::VerifierPolicy::development(),
         )
         .unwrap();
         let output =
@@ -690,7 +690,7 @@ fn step5c3_widening_rejects_changed_consumers_and_foreign_inputs() {
                 &nodes,
                 &symbols,
                 super::super::shared::snapshot_id(0),
-                &mizar_proof::policy::VerifierPolicy::release(),
+                &mizar_proof::policy::VerifierPolicy::development(),
             )?;
             check(&source, &nodes, &symbols, &database)
         });
@@ -709,7 +709,7 @@ fn step5c3_widening_rejects_changed_consumers_and_foreign_inputs() {
                     &nodes,
                     &symbols,
                     super::super::shared::snapshot_id(0),
-                    &mizar_proof::policy::VerifierPolicy::release(),
+                    &mizar_proof::policy::VerifierPolicy::development(),
                 )?;
                 check(&source, &nodes, &symbols, &database)
             });
@@ -721,7 +721,7 @@ fn step5c3_widening_rejects_changed_consumers_and_foreign_inputs() {
         &nodes,
         &symbols,
         super::super::shared::snapshot_id(0),
-        &mizar_proof::policy::VerifierPolicy::release(),
+        &mizar_proof::policy::VerifierPolicy::development(),
     )
     .unwrap();
     let pending = check_source_existential_registration_proof(&source, &nodes, &symbols).unwrap();
@@ -733,7 +733,7 @@ fn step5c3_widening_rejects_changed_consumers_and_foreign_inputs() {
         &foreign_nodes,
         &foreign_symbols,
         super::super::shared::snapshot_id(0),
-        &mizar_proof::policy::VerifierPolicy::release(),
+        &mizar_proof::policy::VerifierPolicy::development(),
     )
     .unwrap();
     assert!(check(&source, &nodes, &symbols, &foreign_database).is_err());
@@ -891,7 +891,7 @@ fn step5c3_source_registration_preserves_real_choices_accounting_and_full_baseli
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release(),
+            &mizar_proof::policy::VerifierPolicy::development(),
         )
         .unwrap();
         let active = database.activated().iter().next().unwrap();
@@ -915,7 +915,7 @@ fn step5c3_source_registration_preserves_real_choices_accounting_and_full_baseli
             "proof does not mutate earlier pending input"
         );
         let policy =
-            mizar_proof::policy::VerifierPolicy::release().with_kernel_evidence_formats([]);
+            mizar_proof::policy::VerifierPolicy::development().with_kernel_evidence_formats([]);
         assert!(
             mizar_proof::status::prove_source_existential_registration(
                 &source,
@@ -1105,7 +1105,7 @@ fn step5c3_source_registration_rejects_invalid_source_and_foreign_neutral_inputs
             &nodes,
             &symbols,
             super::super::shared::snapshot_id(0),
-            &mizar_proof::policy::VerifierPolicy::release()
+            &mizar_proof::policy::VerifierPolicy::development()
         )
         .is_err()
     );

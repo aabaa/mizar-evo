@@ -1991,19 +1991,32 @@ fn lexical_environment_rejects_selector_and_generic_constructor_summary_entries(
 
 #[test]
 fn lexical_environment_rejects_illegal_reserved_collisions() {
-    let word_error = build_lexical_environment(
-        &[resolved_import("bad.words")],
-        &[summary(
-            "bad.words",
-            34,
-            &[exported("theorem", "bad.words#theorem", "bad.words", 0)],
-        )],
-    )
-    .expect_err("reserved word collision should fail");
-    assert!(matches!(
-        word_error,
-        LexicalEnvironmentError::ReservedWordCollision { .. }
-    ));
+    for word in [
+        "theorem", "draft", "false", "impl", "sorry", "true", "unsafe",
+    ] {
+        for kind in [UserSymbolKind::Functor, UserSymbolKind::Mode] {
+            let error = build_lexical_environment(
+                &[resolved_import("bad.words")],
+                &[summary(
+                    "bad.words",
+                    34,
+                    &[exported_with_metadata(
+                        word,
+                        &format!("bad.words#{word}"),
+                        "bad.words",
+                        0,
+                        kind,
+                        UserSymbolArity::exact(1),
+                    )],
+                )],
+            )
+            .expect_err("reserved word collision should fail");
+            assert!(
+                matches!(error, LexicalEnvironmentError::ReservedWordCollision { .. }),
+                "{word} as {kind:?}"
+            );
+        }
+    }
 
     let symbol_error = build_lexical_environment(
         &[resolved_import("bad.symbols")],

@@ -116,11 +116,11 @@ fn registered_source_theorem_artifact_commit_matches_real_owner_products() {
                     },
                 };
                 let verifier = if threshold == 0 {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                         .with_profile_id("artifact λ\0")
                         .with_checker_schema_version(7)
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",
@@ -655,9 +655,9 @@ fn registered_source_theorem_artifact_commit_preserves_refusals() {
                     },
                 };
                 let verifier = if case == "policy" {
-                    VerifierPolicy::default().with_kernel_evidence_formats([])
+                    VerifierPolicy::development().with_kernel_evidence_formats([])
                 } else {
-                    VerifierPolicy::default()
+                    VerifierPolicy::development()
                 };
                 let profile = LogicProfile::try_new(
                     "artifact-source",

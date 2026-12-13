@@ -1136,6 +1136,18 @@ fn source_path_normalization_rejects_reserved_namespace_components() {
         ("src/groups/expr/basic.miz", "expr"),
         ("src/fail.miz", "fail"),
         ("src/groups/fail/basic.miz", "fail"),
+        ("src/draft.miz", "draft"),
+        ("src/groups/draft/basic.miz", "draft"),
+        ("src/false.miz", "false"),
+        ("src/groups/false/basic.miz", "false"),
+        ("src/impl.miz", "impl"),
+        ("src/groups/impl/basic.miz", "impl"),
+        ("src/sorry.miz", "sorry"),
+        ("src/groups/sorry/basic.miz", "sorry"),
+        ("src/true.miz", "true"),
+        ("src/groups/true/basic.miz", "true"),
+        ("src/unsafe.miz", "unsafe"),
+        ("src/groups/unsafe/basic.miz", "unsafe"),
     ] {
         let package = PackageFixture::new();
         package.write(source_path, "");
@@ -1150,6 +1162,15 @@ fn source_path_normalization_rejects_reserved_namespace_components() {
             ),
             "{source_path:?}"
         );
+    }
+    for module in ["claim", "conditional", "snapshot", "transitivity"] {
+        let source_path = format!("src/groups/{module}/basic.miz");
+        let package = PackageFixture::new();
+        package.write(&source_path, "");
+
+        let normalized = normalize_source_path(package.root(), Path::new(&source_path));
+
+        assert_eq!(normalized, Ok(path(&source_path)), "{module}");
     }
 }
 

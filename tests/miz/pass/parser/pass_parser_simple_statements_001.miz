@@ -5,3 +5,7 @@ assume A: thesis;
 given z being set such that thesis;
 take a = x, y;
 set f = x, g = y;
+set claim = x;
+set conditional = x;
+set snapshot = x;
+set transitivity = x;
