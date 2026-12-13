@@ -265,6 +265,12 @@ status projection は external attested、open、kernel-verified evidence と区
 
 ## Policy Fingerprint
 
+設定時には scope 付き effective context と独立した optional_checks override も
+policy identity に含める。現在の対象と設定は Driver が検査し、任意の context hash は
+受理・再利用の authority を与えない。
+
+
+
 `PolicyFingerprint` は policy-relevant setting だけに対する canonical hash である:
 
 - policy schema version;
@@ -406,8 +412,9 @@ kernel failure と policy failure の両方が存在するとき、status projec
 実際の MVM/artifact/contract/proof 記録を消費し、term/truth、UID 置換、ガード、Binder 構築の後で残存を全体拒否する。
 import 失敗は内部復帰を保ち ensures の一部を公開しない。生成側欠落や未完了は未検査の事実を作らない。
 テストは term/truth/update/opaque 変換と終端 UID 置換を扱う。ensures/等式全体、量化型、annotation、container の残存、循環 requires、更新前置換の誤りを拒否し、実際の未完了段階をそれぞれ区別する。
-明示 reference の replay は既定 false の manifest computation_replay より優先し、全呼出に適用する。既定 computed、全呼出 equation/SAT replay、厳密 cache-mode 同一性、strict の推移的 computed 依存を区別する。
-テストは逆の manifest default に対する明示 replay true/false を直接/推移呼出しで扱い、全呼出し replay の拒否、strict computed 依存、弱い mode の cache 破損を確認する。
+旧 replay-mode テストは現在の公開 computation policy を定義しない。
+独立 evidence の最低条件と optional_checks は
+[有効設定](../../mizar-build/ja/planner.md#effective-verification-settings)に従う。
 
 boolean conversion test は certified two-valuedness の下で B=true/B≠false、B=false/B≠true、B=C/B≠C の極性、guarded val_at、再正規化しない terminal ordinary b=true を点検する。truth equivalence は boolean term-argument/Binder-body slot を埋めず、未認証 term は拒否する。
 

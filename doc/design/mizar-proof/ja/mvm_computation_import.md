@@ -22,12 +22,11 @@ T7 は正確な構文サイズ・構造比較を行う。型・注釈・集合�
 内部に AST/UID/C や変換前の演算が残れば候補全体を拒否する。
 変換失敗後も既存の内部正常復帰は保持してよい。
 
-`replay` 省略時は package manifest の `computation_replay` が
-既定 `false`、明示指定が優先する。replay 成功には
-実行された直接・推移呼出しすべての定義式証拠と
-minimum-kernel SAT 検査が必要であり、後から kernel 検査を
-行っただけでは unreplayed `computed` 依存を消せない。
-厳格リリースでは `computed` 依存を拒否する。
+旧 R7 replay 案は現在の公開設定を定義しない。
+evidence 最低条件と optional_checks は
+[有効設定](../../mizar-build/ja/planner.md#effective-verification-settings)に従う。
+実行内容と現在の evidence policy を computation 再利用の identity に含める。
+SemVer 互換性だけでは証明 authority を与えない。
 
 **未解決（すべて未決）:**
 

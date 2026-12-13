@@ -3250,4 +3250,136 @@ mod cargo_workspace {
             );
         }
     }
+
+    #[test]
+    fn cargo_policy_defaults_and_profile_schema_are_typed_and_scoped() {
+        let f = Fixture::new();
+        f.lock();
+        let packages = f.read().unwrap();
+        let root = importer(&packages);
+        assert!(root.workspace_member);
+        assert!(!root.policy.base.proof_evidence);
+        assert_eq!(root.policy.base.optional_checks, None);
+        assert!(root.policy.base.allow.is_empty());
+        assert!(root.policy.profiles.is_empty());
+
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\nexclude=['other']\n\
+             [workspace.metadata.mizar]\nproof_evidence=true\noptional_checks=false\n\
+             [workspace.metadata.mizar.profile.publish]\nproof_evidence=true\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nproof_evidence=false\noptional_checks=true\n\
+             [package.metadata.mizar.profile.dev]\noptional_checks=false\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let root = importer(&packages);
+        assert!(!root.policy.base.proof_evidence);
+        assert_eq!(root.policy.base.optional_checks, Some(true));
+        assert_eq!(root.policy.profiles["dev"].optional_checks, Some(false));
+        assert!(root.workspace_policy.base.proof_evidence);
+        assert_eq!(root.workspace_policy.base.optional_checks, Some(false));
+        assert!(root.workspace_policy.profiles["publish"].proof_evidence);
+        f.package("other", "external", 1, "");
+        f.write("other/src/main.miz", MATH);
+        let manifest = fs::read_to_string(f.0.join("Cargo.toml")).unwrap();
+        f.write(
+            "Cargo.toml",
+            &format!("{manifest}\nexternal={{path='other'}}\n"),
+        );
+        f.lock();
+        let packages = f.read().unwrap();
+        let external = packages
+            .iter()
+            .find(|(key, _)| key.name == "external")
+            .unwrap()
+            .1;
+        assert!(!external.workspace_member);
+        assert_eq!(
+            external.workspace_policy,
+            super::super::CargoVerificationSettings::default()
+        );
+    }
+
+    #[test]
+    fn cargo_policy_rejects_malformed_types_unknown_fields_and_retired_switches() {
+        let f = Fixture::new();
+        f.lock();
+        for (extra, expected) in [
+            ("proof_evidence='true'", "invalid Cargo verification policy"),
+            ("optional_checks=1", "optional_checks must be a Boolean"),
+            (
+                "[package.metadata.mizar.profile.dev]\nunknown=true",
+                "invalid Cargo verification policy",
+            ),
+            (
+                "[package.metadata.mizar.profile.custom]\nproof_evidence=true",
+                "unsupported Cargo verification profile",
+            ),
+            ("replay='exact'", "retired Cargo policy setting"),
+            (
+                "[package.metadata.mizar.verifier]\nexact_profile=true",
+                "retired Cargo policy setting",
+            ),
+        ] {
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "[workspace]\nmembers=['foundation']\n\
+                     [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+                     [package.metadata.mizar]\n{extra}\n\
+                     [dependencies]\nevo_foundation={{path='foundation'}}"
+                ),
+            );
+            assert!(f.read().unwrap_err().contains(expected), "{extra}");
+        }
+    }
+
+    #[test]
+    fn cargo_assumption_allow_schema_rejects_duplicates_and_malformed_entries() {
+        let f = Fixture::new();
+        f.lock();
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar.assumptions]\nallow=[]\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        assert!(importer(&f.read().unwrap()).policy.base.allow.is_empty());
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['foundation']\n\
+             [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+             [package.metadata.mizar.assumptions]\nallow=[{identity='claim', fingerprint='hash'}]\n\
+             [dependencies]\nevo_foundation={path='foundation'}",
+        );
+        f.lock();
+        assert_eq!(
+            importer(&f.read().unwrap()).policy.base.allow,
+            [("claim".to_owned(), "hash".to_owned())]
+        );
+
+        for allow in [
+            "[{identity='claim', fingerprint='hash', extra='x'}]",
+            "[{identity='claim', fingerprint=''}]",
+            "[{identity='claim', fingerprint='hash'}, {identity='claim', fingerprint='other'}]",
+            "[1]",
+        ] {
+            f.write(
+                "Cargo.toml",
+                &format!(
+                    "[workspace]\nmembers=['foundation']\n\
+                     [package]\nname='evo_stdlib'\nversion='1.0.0'\nedition='2024'\n\
+                     [package.metadata.mizar.assumptions]\nallow={allow}\n\
+                     [dependencies]\nevo_foundation={{path='foundation'}}"
+                ),
+            );
+            f.lock();
+            assert!(f.read().is_err(), "malformed allowance accepted: {allow}");
+        }
+    }
 }

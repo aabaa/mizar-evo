@@ -9,6 +9,16 @@ type NativeFrontendCachePayload = (
     Vec<serde_json::Value>,
 );
 
+fn native_policy_symbol_identity(symbol: &mizar_resolve::resolved_ast::SymbolId) -> String {
+    serde_json::json!([
+        symbol.module().package().as_str(),
+        symbol.module().path().as_str(),
+        symbol.local().as_str(),
+        symbol.fqn().as_str()
+    ])
+    .to_string()
+}
+
 /// Immutable point-current inputs for the closed native theorem module profile.
 /// Retaining this observation does not retain currentness or authorize cache reuse.
 #[derive(Debug)]
@@ -115,6 +125,238 @@ impl CurrentModuleReuse {
 }
 
 impl<'a> crate::registry::SourceLoadInputs<'a> {
+    /// Resolves policy from freshly checked public theorem owners and current Cargo inputs.
+    /// An empty exact selection expands the complete module export set.
+    pub fn current_native_module_policy<A: mizar_session::SessionIdAllocator>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        consumer: Option<&mizar_proof::policy::VerifierPolicy>,
+        targets: &[mizar_resolve::resolved_ast::SymbolId],
+    ) -> Result<mizar_proof::policy::VerifierPolicy, String> {
+        let default_consumer = mizar_proof::policy::VerifierPolicy::development();
+        let consumer = consumer.unwrap_or(&default_consumer);
+        let (_, policy) = self.reconstruct_current_module(
+            session,
+            snapshots,
+            lanes,
+            source,
+            (consumer, false),
+            |_, check, env, context| {
+                // Exact SymbolId equality, including module and local identity, precedes projection.
+                for target in targets {
+                    if !check
+                        .owners()
+                        .iter()
+                        .any(|(owner, _)| owner.symbol == *target)
+                    {
+                        return Err(
+                            "missing, private or unsupported exact policy target".to_owned()
+                        );
+                    }
+                }
+                let targets = targets
+                    .iter()
+                    .map(native_policy_symbol_identity)
+                    .collect::<Vec<_>>();
+                self.resolve_native_policy(
+                    session,
+                    check,
+                    env,
+                    context.source_index,
+                    consumer,
+                    &targets,
+                )
+            },
+        )?;
+        Ok(policy)
+    }
+
+    fn has_cargo_policy(self) -> Result<bool, String> {
+        match std::fs::symlink_metadata(
+            std::path::Path::new(self.snapshot.workspace_root.as_str()).join("Cargo.toml"),
+        ) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("Cargo policy input: {error}")),
+        }
+    }
+
+    fn resolve_native_policy(
+        self,
+        session: &crate::request::BuildSession,
+        check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
+        env: &mizar_resolve::env::SymbolEnv,
+        source_index: usize,
+        consumer: &mizar_proof::policy::VerifierPolicy,
+        selected: &[String],
+    ) -> Result<mizar_proof::policy::VerifierPolicy, String> {
+        use mizar_proof::policy::{ExternalEvidenceMode, OpenObligationMode, PolicyAssumptionMode};
+        use mizar_resolve::env::{ExportStatus, Visibility};
+        if !self.has_cargo_policy()? {
+            return Err("effective scoped policy requires Cargo metadata".to_owned());
+        }
+        let profile = match consumer.profile_id() {
+            "dev" | "development" => "dev",
+            "publish" => "publish",
+            "release" => {
+                return Err("release software targets have no supported native producer".to_owned());
+            }
+            _ => return Err("unresolved verification profile".to_owned()),
+        };
+        let version = &self.snapshot.source_versions[source_index];
+        let toolchain = self
+            .build_plan
+            .lockfile
+            .toolchain_version
+            .as_ref()
+            .ok_or("Cargo policy requires a recorded toolchain version")?;
+        let packages =
+            mizar_build::planner::read_cargo_workspace(&self.snapshot.workspace_root, toolchain)?;
+        let (loader, _, _) = unique(
+            session
+                .captured()
+                .native_sources()
+                .ok_or("policy requires native capture")?
+                .iter()
+                .filter(|(_, loaded, _)| loaded.source_id == version.source_id),
+        )
+        .ok_or("policy requires one protected source loader")?;
+        let root =
+            std::fs::canonicalize(loader.package_root()).map_err(|error| error.to_string())?;
+        let (key, package) = unique(packages.iter().filter(|(_, package)| package.root == root))
+            .ok_or("policy target requires one exact Cargo package root")?;
+        if package.edition != version.edition
+            || !package
+                .files
+                .iter()
+                .any(|file| file.normalized_path == version.normalized_path.as_str())
+        {
+            return Err("policy target is not a current Cargo source member".to_owned());
+        }
+        let request_targets = &session.request().targets;
+        if request_targets
+            .packages
+            .iter()
+            .any(|id| *id != version.package_id)
+            || request_targets
+                .modules
+                .iter()
+                .any(|path| *path != version.module_path)
+            || (!request_targets.packages.is_empty() && package.files.len() != 1)
+        {
+            return Err("package policy requires complete target expansion".to_owned());
+        }
+        let mut exports = check
+            .owners()
+            .iter()
+            .filter_map(|(owner, _)| {
+                env.symbols()
+                    .get(&owner.symbol)
+                    .filter(|entry| {
+                        entry.visibility() == Visibility::Public
+                            && entry.export_status() == ExportStatus::Exported
+                    })
+                    .map(|_| native_policy_symbol_identity(&owner.symbol))
+            })
+            .collect::<Vec<_>>();
+        exports.sort();
+        if exports.is_empty() || exports.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("empty or ambiguous exported policy targets".to_owned());
+        }
+        let mut targets = if selected.is_empty() {
+            exports.clone()
+        } else {
+            selected.to_vec()
+        };
+        targets.sort();
+        if targets.windows(2).any(|pair| pair[0] == pair[1])
+            || targets.iter().any(|target| !exports.contains(target))
+        {
+            return Err("missing, private or ambiguous policy target".to_owned());
+        }
+        if (!request_targets.packages.is_empty() || !request_targets.modules.is_empty())
+            && targets != exports
+        {
+            return Err("module/package policy requires complete exported targets".to_owned());
+        }
+        let scopes = [&package.workspace_policy, &package.policy];
+        let mut minimum = consumer.require_kernel_certificates() || profile == "publish";
+        let mut optional = None;
+        for scope in scopes {
+            minimum |= scope.base.proof_evidence;
+            let named = scope.profiles.get(profile);
+            minimum |= named.is_some_and(|policy| policy.proof_evidence);
+            if !scope.base.allow.is_empty() || named.is_some_and(|policy| !policy.allow.is_empty())
+            {
+                return Err(
+                    "assumption allowance requires unavailable canonical claim admission"
+                        .to_owned(),
+                );
+            }
+            optional = named
+                .and_then(|policy| policy.optional_checks)
+                .or(scope.base.optional_checks)
+                .or(optional);
+        }
+        let optional = consumer.optional_checks().or(optional).unwrap_or(false);
+        let mut requested_packages = request_targets
+            .packages
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Vec<_>>();
+        let mut requested_modules = request_targets
+            .modules
+            .iter()
+            .map(|path| path.as_str())
+            .collect::<Vec<_>>();
+        requested_packages.sort_unstable();
+        requested_packages.dedup();
+        requested_modules.sort_unstable();
+        requested_modules.dedup();
+        let binding = serde_json::json!([
+            mizar_session::lower_hex(self.snapshot.verifier_config_hash.as_bytes()),
+            key.name,
+            key.version.to_string(),
+            key.source,
+            package.package_id.as_str(),
+            package.workspace_policy,
+            package.policy,
+            version.package_id.as_str(),
+            version.module_path.as_str(),
+            mizar_session::lower_hex(version.source_hash.as_bytes()),
+            version.edition.as_str(),
+            targets,
+            requested_packages,
+            requested_modules,
+            profile,
+            minimum,
+            optional
+        ]);
+        let context = mizar_session::hash_text(&format!(
+            "mizar-driver/effective-native-policy/v1\n{binding}"
+        ));
+        let mut policy = consumer
+            .clone()
+            .with_profile_id(profile)
+            .with_require_kernel_certificates(minimum)
+            .with_optional_checks(Some(optional));
+        if minimum {
+            policy = policy
+                .with_external_evidence(ExternalEvidenceMode::Reject)
+                .with_open_obligation(OpenObligationMode::Reject)
+                .with_policy_assumption(PolicyAssumptionMode::Reject);
+        }
+        Ok(policy.with_effective_context(
+            context,
+            targets,
+            consumer.require_kernel_certificates(),
+            consumer.optional_checks(),
+        ))
+    }
+
     /// Reconstructs genuine semantic inputs from a current protected native Disk capture.
     /// Both currentness checks apply even when a lower stage refuses the source.
     pub fn current_native_module_inputs<A: mizar_session::SessionIdAllocator>(
@@ -130,7 +372,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             snapshots,
             lanes,
             source,
-            policy,
+            (policy, true),
             |arena, check, env, _| {
                 let footprint = mizar_proof::status::source_theorem_module_footprint(
                     arena,
@@ -166,7 +408,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             snapshots,
             lanes,
             source,
-            policy,
+            (policy, true),
             |arena, check, env, context| {
                 let previous = previous.filter(|previous| {
                     context
@@ -270,7 +512,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         snapshots: &mizar_session::SnapshotRegistry<A>,
         lanes: &crate::request::DriverLanes,
         source: mizar_session::SourceId,
-        policy: &mizar_proof::policy::VerifierPolicy,
+        (policy, enforce_policy): (&mizar_proof::policy::VerifierPolicy, bool),
         operation: impl FnOnce(
             &mizar_resolve::resolved_ast::SurfaceResolvedArena,
             &mizar_checker::type_checker::SourceTheoremCheck<'_>,
@@ -307,6 +549,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     "current module inputs require the current native session capture".to_owned(),
                 );
             }
+            self.validate_native_config_content()?;
             Ok(())
         };
         validate()?;
@@ -381,6 +624,29 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
                 &arena, &typed, &scope, &env, &labels, &resolved, None,
             )?;
+            if enforce_policy && self.has_cargo_policy()? {
+                let targets = policy
+                    .effective_targets()
+                    .ok_or("Cargo-bound native proof requires resolved effective policy")?;
+                let (minimum, optional) = policy
+                    .effective_consumer_settings()
+                    .ok_or("missing effective consumer settings")?;
+                let consumer = policy
+                    .clone()
+                    .with_require_kernel_certificates(minimum)
+                    .with_optional_checks(optional);
+                let expected = self.resolve_native_policy(
+                    session,
+                    &check,
+                    &env,
+                    source_index,
+                    &consumer,
+                    targets,
+                )?;
+                if expected != *policy {
+                    return Err("stale or weaker effective native policy".to_owned());
+                }
+            }
             let context = CurrentModuleContext {
                 snapshot: self.snapshot.clone(),
                 source_index,
@@ -406,10 +672,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         {
             return Err("native config content context mismatch".to_owned());
         }
-        if mizar_build::planner::workspace_config_content_hash(
-            &self.build_plan.verifier_config,
-            &self.build_plan.build_config,
-        ) != self.snapshot.verifier_config_hash
+        if mizar_build::planner::active_workspace_config_content_hash(self.build_plan)?
+            != self.snapshot.verifier_config_hash
         {
             return Err("native config content mismatch".to_owned());
         }

@@ -46,13 +46,11 @@ denial. Ordinary `func` definitions are never opened here.
 
 ## Trust controls and next implementation freeze
 
-Manifest `computation_replay` defaults false; explicit per-reference
-`replay: true/false` overrides it for **every call**. Replay true demands
-the equation-and-kernel basis for the *entire* executed closure. With
-`require_kernel_certificates=true`, any transitive unreplayed
-`computed` premise is insufficient even after a separate kernel check.
-Exact executed content invalidates computation reuse on change despite
-possible SemVer compatibility; effective replay mode is in the cache key.
+The historical R7 replay sketch does not define current public settings.
+Evidence minima and optional checks follow the
+[effective settings](../../mizar-build/en/planner.md#effective-verification-settings).
+Exact executed content and current evidence policy participate in computation
+reuse identity; SemVer compatibility alone grants no proof authority.
 
 Proposed independent tests: ordinary ground `idalgo` with only genuine
 accepted prerequisites (its existing [source](../../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz)

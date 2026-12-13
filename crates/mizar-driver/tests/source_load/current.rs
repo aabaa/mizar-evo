@@ -1348,6 +1348,568 @@ fn current_native_module_inputs_complete_retained_theorems() {
 }
 
 #[test]
+fn scoped_policy_setup_uses_a_current_cargo_and_protected_native_capture() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture =
+        ScopedCargoPolicyFixture::new(theorem, "", "optional_checks=true", BuildTargets::default());
+    let policy = fixture.policy(None, &[]).unwrap();
+    assert_eq!(policy.profile_id(), "dev");
+    assert!(!policy.require_kernel_certificates());
+    assert_eq!(policy.optional_checks(), Some(true));
+    assert!(policy.effective_context().is_some());
+}
+
+struct ScopedCargoPolicyFixture {
+    fixture: Fixture,
+    ids: InMemorySessionIdAllocator,
+    snapshots: SnapshotRegistry<InMemorySessionIdAllocator>,
+    submission: mizar_driver::driver::BuildSubmission,
+    lanes: mizar_driver::request::DriverLanes,
+}
+
+impl ScopedCargoPolicyFixture {
+    fn new(
+        theorem: &str,
+        workspace_settings: &str,
+        package_settings: &str,
+        targets: BuildTargets,
+    ) -> Self {
+        use mizar_build::planner::{active_workspace_config_content_hash, lockfile_content_hash};
+
+        let fixture = Fixture::new(theorem.as_bytes());
+        fs::write(
+            fixture.root.join("Cargo.toml"),
+            "[workspace]\nmembers=['alpha','foundation']\n\
+             [workspace.metadata.mizar]\nproof_evidence=false\n",
+        )
+        .unwrap();
+        let workspace_manifest = fs::read_to_string(fixture.root.join("Cargo.toml")).unwrap();
+        fs::write(
+            fixture.root.join("Cargo.toml"),
+            format!("{workspace_manifest}{workspace_settings}\n"),
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("alpha/Cargo.toml"),
+            format!(
+                "[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n\
+                 [dependencies]\nfoundation={{path='../foundation'}}\n\
+                 [package.metadata.mizar]\nedition='2025'\n{package_settings}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(fixture.root.join("alpha/src/lib.rs"), "").unwrap();
+        fs::create_dir_all(fixture.root.join("foundation/src")).unwrap();
+        fs::write(
+            fixture.root.join("foundation/Cargo.toml"),
+            "[package]\nname='foundation'\nversion='0.1.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2025'\n\
+             [package.metadata.mizar.profile.dev.assumptions]\n\
+             allow=[{identity='dependency-claim', fingerprint='dependency-hash'}]\n",
+        )
+        .unwrap();
+        fs::write(fixture.root.join("foundation/src/lib.rs"), "").unwrap();
+        let lock = std::process::Command::new(env!("CARGO"))
+            .current_dir(&fixture.root)
+            .args(["generate-lockfile", "--offline"])
+            .output()
+            .unwrap();
+        assert!(
+            lock.status.success(),
+            "{}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+
+        let (mut draft, mut input) = fixture.submit_request(vec![], vec![]);
+        input.lockfile = parse_lockfile(
+            "schema_version = 1\ntoolchain_version = '1.2.3'\n\
+             [[package]]\nname='alpha'\nversion='0.1.0'\n\
+             source={kind='workspace', path='alpha'}\ndependencies=[]\n",
+        )
+        .unwrap();
+        let plan = produce_build_plan(
+            input.plan_request.clone(),
+            input.workspace_packages.clone(),
+            input.lockfile.clone(),
+        )
+        .unwrap();
+        draft.targets = targets;
+        draft.source_inputs.versions.clear();
+        draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
+        draft.verifier_config =
+            VerifierConfigInput::new(active_workspace_config_content_hash(&plan).unwrap());
+        let descriptor = SourceInput {
+            package_id: fixture.version.package_id.clone(),
+            module_path: fixture.version.module_path.clone(),
+            normalized_path: fixture.version.normalized_path.clone(),
+            edition: fixture.version.edition.clone(),
+            origin: SourceOriginInput::Disk {
+                path: "src/main.miz".into(),
+            },
+        };
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let session = draft
+            .capture_sources(
+                &ids,
+                &snapshots,
+                vec![(
+                    DiskSourceLoader::new(fixture.root.join("alpha")),
+                    descriptor,
+                )],
+            )
+            .unwrap();
+        let submission = CompilerDriver::new(source_registry())
+            .submit_captured(session, &ids, &snapshots, input, Default::default())
+            .unwrap();
+        let mut lanes = mizar_driver::request::DriverLanes::default();
+        assert!(lanes.mark_current(&submission.session));
+        Self {
+            fixture,
+            ids,
+            snapshots,
+            submission,
+            lanes,
+        }
+    }
+
+    fn policy(
+        &self,
+        consumer: Option<&mizar_proof::policy::VerifierPolicy>,
+        targets: &[mizar_resolve::resolved_ast::SymbolId],
+    ) -> Result<mizar_proof::policy::VerifierPolicy, String> {
+        let (inputs, _) = native_disk_lookup_context(&self.submission, &self.ids);
+        inputs.current_native_module_policy(
+            &self.submission.session,
+            &self.snapshots,
+            &self.lanes,
+            inputs.snapshot.source_versions[0].source_id,
+            consumer,
+            targets,
+        )
+    }
+
+    fn exported_theorem_targets(&self) -> Vec<mizar_resolve::resolved_ast::SymbolId> {
+        use mizar_frontend::{
+            orchestration::Frontend,
+            source::{FrontendSourceLoader, source_unit_from_loaded},
+        };
+
+        let (inputs, _) = native_disk_lookup_context(&self.submission, &self.ids);
+        let (_, loaded, _) = &inputs.captured.unwrap().native_sources().unwrap()[0];
+        let source = source_unit_from_loaded(
+            loaded.clone(),
+            PathBuf::from(loaded.normalized_path.as_str()),
+        );
+        let frontend = Frontend::new(
+            FrontendSourceLoader::new(DiskSourceLoader::new(self.fixture.root.join("alpha"))),
+            inputs.dependency_lexical_provider(&[]),
+            MizarParserSeam,
+        )
+        .run_loaded(source)
+        .unwrap();
+        let ast = frontend.ast.as_ref().expect("theorem source parses");
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let (arena, env) =
+            mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)
+                .unwrap()
+                .expect("fixture has a theorem module");
+        let (scope, labels, resolved) =
+            mizar_resolve::symbols::source_proof_inputs(&arena, &env).unwrap();
+        let (_, _, typed, _) =
+            mizar_checker::type_checker::check_source_theorem_metadata(&arena, &env, &scope)
+                .unwrap();
+        let check =
+            mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                &arena, &typed, &scope, &env, &labels, &resolved, None,
+            )
+            .unwrap();
+        check
+            .owners()
+            .iter()
+            .filter_map(|(owner, _)| {
+                env.symbols()
+                    .get(&owner.symbol)
+                    .filter(|entry| {
+                        entry.visibility() == mizar_resolve::env::Visibility::Public
+                            && entry.export_status() == mizar_resolve::env::ExportStatus::Exported
+                    })
+                    .map(|_| owner.symbol.clone())
+            })
+            .collect::<Vec<_>>()
+    }
+}
+
+#[test]
+fn scoped_policy_minima_or_across_scopes_without_dependency_approval_inheritance() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let workspace_minimum = ScopedCargoPolicyFixture::new(
+        theorem,
+        "[workspace.metadata.mizar.profile.dev]\nproof_evidence=true",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence=false",
+        BuildTargets::default(),
+    );
+    let policy = workspace_minimum.policy(None, &[]).unwrap();
+    assert!(policy.require_kernel_certificates());
+    assert_eq!(policy.profile_id(), "dev");
+
+    let package_minimum = ScopedCargoPolicyFixture::new(
+        theorem,
+        "[workspace.metadata.mizar.profile.dev]\nproof_evidence=false",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence=true",
+        BuildTargets::default(),
+    );
+    assert!(
+        package_minimum
+            .policy(None, &[])
+            .unwrap()
+            .require_kernel_certificates()
+    );
+
+    let consumer_minimum =
+        mizar_proof::policy::VerifierPolicy::development().with_require_kernel_certificates(true);
+    let defaults = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    assert!(
+        !defaults
+            .policy(None, &[])
+            .unwrap()
+            .require_kernel_certificates()
+    );
+    let policy = defaults.policy(Some(&consumer_minimum), &[]).unwrap();
+    assert!(policy.require_kernel_certificates());
+    assert!(policy.effective_consumer_settings().unwrap().0);
+
+    let publish = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
+    let strict = package_minimum.policy(Some(&publish), &[]).unwrap();
+    assert_eq!(strict.profile_id(), "publish");
+    assert!(strict.require_kernel_certificates());
+
+    // The fixture's Cargo dependency has a nonempty dev allowance. It does not
+    // enter the consumer package's scope or authorize its theorem.
+    assert!(policy.effective_context().is_some());
+}
+
+#[test]
+fn scoped_optional_checks_follow_independent_scope_and_profile_precedence() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = ScopedCargoPolicyFixture::new(
+        theorem,
+        "optional_checks=false\n[workspace.metadata.mizar.profile.dev]\n\
+         optional_checks=true",
+        "optional_checks=true\n[package.metadata.mizar.profile.dev]\n\
+         optional_checks=false",
+        BuildTargets::default(),
+    );
+    assert_eq!(
+        fixture.policy(None, &[]).unwrap().optional_checks(),
+        Some(false)
+    );
+
+    let consumer =
+        mizar_proof::policy::VerifierPolicy::development().with_optional_checks(Some(true));
+    assert_eq!(
+        fixture
+            .policy(Some(&consumer), &[])
+            .unwrap()
+            .optional_checks(),
+        Some(true)
+    );
+    let consumer_false =
+        mizar_proof::policy::VerifierPolicy::development().with_optional_checks(Some(false));
+    assert_eq!(
+        fixture
+            .policy(Some(&consumer_false), &[])
+            .unwrap()
+            .optional_checks(),
+        Some(false)
+    );
+
+    let defaults = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    assert_eq!(
+        defaults.policy(None, &[]).unwrap().optional_checks(),
+        Some(false)
+    );
+    let publish = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
+    let strict = defaults.policy(Some(&publish), &[]).unwrap();
+    assert!(strict.require_kernel_certificates());
+    assert_eq!(strict.optional_checks(), Some(false));
+}
+
+#[test]
+fn scoped_targets_expand_completely_and_refuse_bad_identity_or_unsupported_profile() {
+    use mizar_resolve::resolved_ast::{FullyQualifiedName, LocalSymbolId, ModuleId, SymbolId};
+
+    let single = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let theorem = format!("{single} {}", single.replace("theorem T:", "theorem U:"));
+    for scope in [
+        BuildTargets {
+            packages: vec![PackageId::new("alpha")],
+            modules: vec![],
+        },
+        BuildTargets {
+            packages: vec![],
+            modules: vec![ModulePath::new("main")],
+        },
+    ] {
+        let fixture = ScopedCargoPolicyFixture::new(&theorem, "", "", scope);
+        let actual = fixture.exported_theorem_targets();
+        assert_eq!(actual.len(), 2);
+        let expanded = fixture.policy(None, &[]).unwrap();
+        assert_eq!(expanded.effective_targets().unwrap().len(), 2);
+        let exact = fixture.policy(None, &actual).unwrap();
+        assert_eq!(exact.policy_fingerprint(), expanded.policy_fingerprint());
+        let reversed = actual.iter().rev().cloned().collect::<Vec<_>>();
+        assert_eq!(
+            fixture
+                .policy(None, &reversed)
+                .unwrap()
+                .policy_fingerprint(),
+            exact.policy_fingerprint()
+        );
+        assert!(
+            fixture
+                .policy(None, &actual[..1])
+                .unwrap_err()
+                .contains("complete exported targets")
+        );
+        assert!(
+            fixture
+                .policy(None, &[actual[0].clone(), actual[0].clone()])
+                .unwrap_err()
+                .contains("ambiguous")
+        );
+    }
+    let declarations = ScopedCargoPolicyFixture::new(&theorem, "", "", BuildTargets::default());
+    let actual = declarations.exported_theorem_targets();
+    assert_eq!(
+        declarations
+            .policy(None, &actual[..1])
+            .unwrap()
+            .effective_targets()
+            .unwrap()
+            .len(),
+        1
+    );
+    let missing = SymbolId::new(
+        ModuleId::new(PackageId::new("alpha"), ModulePath::new("main")),
+        LocalSymbolId::new("missing"),
+        FullyQualifiedName::new("alpha::main::missing"),
+    );
+    assert!(declarations.policy(None, &[missing]).is_err());
+    let release = mizar_proof::policy::VerifierPolicy::release();
+    assert!(declarations.policy(Some(&release), &[]).is_err());
+    let private = ScopedCargoPolicyFixture::new(
+        &format!("private {single}"),
+        "",
+        "",
+        BuildTargets::default(),
+    );
+    assert!(private.exported_theorem_targets().is_empty());
+    assert!(
+        private
+            .policy(None, &[])
+            .unwrap_err()
+            .contains("empty or ambiguous exported")
+    );
+    let unknown = mizar_proof::policy::VerifierPolicy::development().with_profile_id("unknown");
+    assert!(
+        declarations
+            .policy(Some(&unknown), &[])
+            .unwrap_err()
+            .contains("unresolved verification profile")
+    );
+}
+
+#[test]
+fn scoped_policy_allowance_and_stale_inputs_fail_closed() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let empty_allow = ScopedCargoPolicyFixture::new(
+        theorem,
+        "",
+        "[package.metadata.mizar.profile.dev.assumptions]\nallow=[]",
+        BuildTargets::default(),
+    );
+    assert!(
+        empty_allow
+            .policy(None, &[])
+            .unwrap()
+            .effective_context()
+            .is_some()
+    );
+
+    let allowed = ScopedCargoPolicyFixture::new(
+        theorem,
+        "",
+        "[package.metadata.mizar.profile.dev.assumptions]\n\
+         allow=[{identity='stale-claim', fingerprint='old-hash'}]",
+        BuildTargets::default(),
+    );
+    assert!(
+        allowed
+            .policy(None, &[])
+            .unwrap_err()
+            .contains("canonical claim admission")
+    );
+
+    let stale_cargo = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    fs::write(
+        stale_cargo.fixture.root.join("alpha/Cargo.toml"),
+        "[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n\
+         [dependencies]\nfoundation={path='../foundation'}\n\
+         [package.metadata.mizar]\nedition='2025'\noptional_checks=true\n",
+    )
+    .unwrap();
+    assert!(stale_cargo.policy(None, &[]).is_err());
+
+    let retained_source = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    let original = retained_source.policy(None, &[]).unwrap();
+    retained_source
+        .fixture
+        .write(b"theorem T: for X being set holds X = X proof thus X = X; end;");
+    assert_eq!(
+        retained_source
+            .policy(None, &[])
+            .unwrap()
+            .policy_fingerprint(),
+        original.policy_fingerprint()
+    );
+
+    let cargo_removed = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    fs::remove_file(cargo_removed.fixture.root.join("Cargo.toml")).unwrap();
+    assert!(cargo_removed.policy(None, &[]).is_err());
+
+    let legacy = Fixture::new(theorem.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (_, submission, _, _, _) =
+        native_disk_frontend_record_submission(&legacy, &ids, &snapshots, usize::MAX);
+    let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+    let mut lanes = mizar_driver::request::DriverLanes::default();
+    assert!(lanes.mark_current(&submission.session));
+    let source = inputs.snapshot.source_versions[0].source_id;
+    let dev = mizar_proof::policy::VerifierPolicy::development();
+    assert!(
+        inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &dev)
+            .is_ok()
+    );
+    fs::write(
+        legacy.root.join("Cargo.toml"),
+        "[workspace]\nmembers=['alpha']\n",
+    )
+    .unwrap();
+    fs::write(
+        legacy.root.join("alpha/Cargo.toml"),
+        "[package]\nname='alpha'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(legacy.root.join("alpha/src/lib.rs"), "").unwrap();
+    let lock = std::process::Command::new(env!("CARGO"))
+        .current_dir(&legacy.root)
+        .args(["generate-lockfile", "--offline"])
+        .output()
+        .unwrap();
+    assert!(lock.status.success());
+    assert!(
+        inputs
+            .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &dev)
+            .is_err()
+    );
+
+    let mut stale_session = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    stale_session.lanes = mizar_driver::request::DriverLanes::default();
+    assert!(stale_session.policy(None, &[]).is_err());
+
+    let source_added = ScopedCargoPolicyFixture::new(
+        theorem,
+        "",
+        "",
+        BuildTargets {
+            packages: vec![PackageId::new("alpha")],
+            modules: vec![],
+        },
+    );
+    fs::write(source_added.fixture.root.join("alpha/src/extra.miz"), "").unwrap();
+    assert!(source_added.policy(None, &[]).is_err());
+
+    let source_removed = ScopedCargoPolicyFixture::new(
+        theorem,
+        "",
+        "",
+        BuildTargets {
+            packages: vec![PackageId::new("alpha")],
+            modules: vec![],
+        },
+    );
+    fs::remove_file(source_removed.fixture.root.join("alpha/src/main.miz")).unwrap();
+    assert!(source_removed.policy(None, &[]).is_err());
+}
+
+#[test]
+fn effective_policy_fingerprint_is_stable_and_protected_reuse_rejects_weaker_callers() {
+    let theorem = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
+    let fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    let policy = fixture.policy(None, &[]).unwrap();
+    let repeated = fixture.policy(None, &[]).unwrap();
+    assert_eq!(policy.effective_context(), repeated.effective_context());
+    assert_eq!(policy.policy_fingerprint(), repeated.policy_fingerprint());
+
+    let changed_consumer =
+        mizar_proof::policy::VerifierPolicy::development().with_optional_checks(Some(true));
+    let changed = fixture.policy(Some(&changed_consumer), &[]).unwrap();
+    assert_ne!(policy.effective_context(), changed.effective_context());
+    assert_ne!(policy.policy_fingerprint(), changed.policy_fingerprint());
+
+    let (inputs, _) = native_disk_lookup_context(&fixture.submission, &fixture.ids);
+    let source = inputs.snapshot.source_versions[0].source_id;
+    assert!(
+        inputs
+            .current_native_module_inputs(
+                &fixture.submission.session,
+                &fixture.snapshots,
+                &fixture.lanes,
+                source,
+                &mizar_proof::policy::VerifierPolicy::development(),
+            )
+            .is_err()
+    );
+    let observation = inputs
+        .current_native_module_inputs(
+            &fixture.submission.session,
+            &fixture.snapshots,
+            &fixture.lanes,
+            source,
+            &policy,
+        )
+        .unwrap();
+    assert!(observation.footprint().is_complete());
+    assert!(
+        inputs
+            .current_native_module_reuse(
+                &fixture.submission.session,
+                &fixture.snapshots,
+                &fixture.lanes,
+                source,
+                &mizar_proof::policy::VerifierPolicy::development(),
+                None,
+            )
+            .is_err()
+    );
+    assert!(
+        inputs
+            .current_native_module_reuse(
+                &fixture.submission.session,
+                &fixture.snapshots,
+                &fixture.lanes,
+                source,
+                &policy,
+                None,
+            )
+            .is_ok()
+    );
+}
+
+#[test]
 fn current_native_module_reuse_fresh_then_unchanged() {
     let single = "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;";
     for (text, count) in [

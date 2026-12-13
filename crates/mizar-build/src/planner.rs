@@ -477,6 +477,184 @@ pub fn workspace_config_content_hash(
     ))
 }
 
+/// Scoped Cargo verification requirements; false never cancels another scope's minimum.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct CargoPolicySettings {
+    pub proof_evidence: bool,
+    pub optional_checks: Option<bool>,
+    pub allow: Vec<(String, String)>,
+}
+
+/// Base and named-profile settings retain their independent scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct CargoVerificationSettings {
+    pub base: CargoPolicySettings,
+    pub profiles: BTreeMap<String, CargoPolicySettings>,
+}
+
+fn cargo_verification_settings(
+    value: Option<&serde_json::Value>,
+) -> Result<CargoVerificationSettings, String> {
+    let Some(value) = value else {
+        return Ok(CargoVerificationSettings::default());
+    };
+    let object = value.as_object().ok_or("Mizar metadata must be a table")?;
+    for key in object.keys() {
+        if matches!(
+            key.as_str(),
+            "replay"
+                | "computation_replay"
+                | "exact_profile"
+                | "exact-profile"
+                | "public_replay"
+                | "public-replay"
+        ) {
+            return Err(format!("retired Cargo policy setting: {key}"));
+        }
+    }
+    // Non-policy Mizar extensions retain their existing owners.
+    let mut base = serde_json::Map::new();
+    for key in ["proof_evidence", "optional_checks", "assumptions"] {
+        if let Some(value) = object.get(key) {
+            base.insert(key.to_owned(), value.clone());
+        }
+    }
+    if let Some(verifier) = object.get("verifier") {
+        let verifier = verifier
+            .as_object()
+            .ok_or("Mizar verifier must be a table")?;
+        for key in verifier.keys() {
+            if matches!(
+                key.as_str(),
+                "replay"
+                    | "computation_replay"
+                    | "exact_profile"
+                    | "exact-profile"
+                    | "public_replay"
+                    | "public-replay"
+            ) {
+                return Err(format!("retired Cargo policy setting: {key}"));
+            }
+        }
+    }
+    let parse = |value: serde_json::Value| -> Result<CargoPolicySettings, String> {
+        if value
+            .get("optional_checks")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err("optional_checks must be a Boolean".to_owned());
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Settings {
+            #[serde(default)]
+            proof_evidence: bool,
+            optional_checks: Option<bool>,
+            #[serde(default)]
+            assumptions: Assumptions,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Assumptions {
+            #[serde(default)]
+            allow: Vec<BTreeMap<String, String>>,
+        }
+        let settings: Settings = serde_json::from_value(value)
+            .map_err(|e| format!("invalid Cargo verification policy: {e}"))?;
+        let mut identities = BTreeSet::new();
+        let mut allow = Vec::new();
+        for allowance in settings.assumptions.allow {
+            if allowance.len() != 2
+                || !allowance.contains_key("identity")
+                || !allowance.contains_key("fingerprint")
+                || allowance.values().any(|v| v.trim().is_empty())
+                || !identities.insert(allowance["identity"].clone())
+            {
+                return Err("invalid or duplicate Cargo assumption allowance".to_owned());
+            }
+            allow.push((
+                allowance["identity"].clone(),
+                allowance["fingerprint"].clone(),
+            ));
+        }
+        allow.sort();
+        Ok(CargoPolicySettings {
+            proof_evidence: settings.proof_evidence,
+            optional_checks: settings.optional_checks,
+            allow,
+        })
+    };
+    let mut settings = CargoVerificationSettings {
+        base: parse(serde_json::Value::Object(base))?,
+        profiles: BTreeMap::new(),
+    };
+    if let Some(profiles) = object.get("profile") {
+        for (name, value) in profiles
+            .as_object()
+            .ok_or("Mizar profile must be a table")?
+        {
+            if !matches!(name.as_str(), "dev" | "publish" | "release") {
+                return Err(format!("unsupported Cargo verification profile: {name}"));
+            }
+            settings
+                .profiles
+                .insert(name.clone(), parse(value.clone())?);
+        }
+    }
+    Ok(settings)
+}
+
+/// Binds freshly resolved Cargo policy and membership to the active native configuration.
+/// A missing Cargo.toml alone selects the historical native transport profile.
+pub fn active_workspace_config_content_hash(
+    plan: &BuildPlan,
+) -> Result<mizar_session::Hash, String> {
+    let legacy = workspace_config_content_hash(&plan.verifier_config, &plan.build_config);
+    match std::fs::symlink_metadata(
+        std::path::Path::new(plan.workspace_root.as_str()).join("Cargo.toml"),
+    ) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(legacy),
+        Err(error) => return Err(format!("Cargo policy input: {error}")),
+        Ok(_) => {}
+    }
+    let version = plan
+        .lockfile
+        .toolchain_version
+        .as_ref()
+        .ok_or("Cargo policy requires a recorded toolchain version")?;
+    let packages = read_cargo_workspace(&plan.workspace_root, version)?;
+    let records = packages
+        .iter()
+        .map(|(key, package)| {
+            serde_json::json!([
+                key.name,
+                key.version.to_string(),
+                key.source,
+                package.package_id.as_str(),
+                package.workspace_member,
+                package.policy,
+                package.workspace_policy,
+                package.edition.as_str(),
+                package
+                    .files
+                    .iter()
+                    .map(|file| (&file.normalized_path, &file.source_relative_path))
+                    .collect::<Vec<_>>(),
+                package
+                    .dependencies
+                    .iter()
+                    .map(|(name, key)| (name, &key.name, key.version.to_string(), &key.source))
+                    .collect::<Vec<_>>()
+            ])
+        })
+        .collect::<Vec<_>>();
+    Ok(mizar_session::hash_text(&format!(
+        "mizar-build/active-cargo-policy/v1\n{}\n{}",
+        mizar_session::lower_hex(legacy.as_bytes()),
+        serde_json::Value::Array(records)
+    )))
+}
+
 /// A Cargo resolution identity, independent of import spelling and native features.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CargoPackageKey {
@@ -492,6 +670,9 @@ pub struct CargoPackage {
     pub edition: Edition,
     pub files: Vec<crate::module_index::WorkspaceSourceFile>,
     pub dependencies: BTreeMap<String, CargoPackageKey>,
+    pub policy: CargoVerificationSettings,
+    pub workspace_policy: CargoVerificationSettings,
+    pub workspace_member: bool,
 }
 
 /// Read a locked, offline Cargo workspace. Session owns source text and snapshots.
@@ -508,6 +689,8 @@ pub fn read_cargo_workspace(
         workspace_root: PathBuf,
         packages: Vec<Package>,
         resolve: Resolve,
+        workspace_members: Vec<String>,
+        metadata: Option<Extensions>,
     }
     #[derive(Deserialize)]
     struct Package {
@@ -521,12 +704,7 @@ pub fn read_cargo_workspace(
     }
     #[derive(Deserialize)]
     struct Extensions {
-        mizar: Option<Mizar>,
-    }
-    #[derive(Deserialize)]
-    struct Mizar {
-        toolchain: Option<String>,
-        edition: Option<String>,
+        mizar: Option<serde_json::Value>,
     }
     #[derive(Deserialize)]
     struct Dependency {
@@ -590,6 +768,8 @@ pub fn read_cargo_workspace(
         return Err("Cargo resolved a different workspace".into());
     }
 
+    let workspace_policy =
+        cargo_verification_settings(metadata.metadata.as_ref().and_then(|m| m.mizar.as_ref()))?;
     let mut keys = BTreeMap::new();
     let mut packages = BTreeMap::new();
     for package in &metadata.packages {
@@ -618,12 +798,23 @@ pub fn read_cargo_workspace(
             return Err(format!("invalid Mizar package root: {}", package.name));
         }
         let edition = mizar
-            .and_then(|m| m.edition.as_deref())
+            .and_then(|m| m.get("edition"))
+            .map(|v| {
+                v.as_str()
+                    .ok_or("invalid Cargo metadata: Mizar edition must be a string")
+            })
+            .transpose()?
             .unwrap_or(CURRENT_STABLE_EDITION);
         if edition != CURRENT_STABLE_EDITION {
             return Err(format!("unsupported Mizar edition: {edition}"));
         }
-        if let Some(req) = mizar.and_then(|m| m.toolchain.as_deref())
+        if let Some(req) = mizar
+            .and_then(|m| m.get("toolchain"))
+            .map(|v| {
+                v.as_str()
+                    .ok_or("invalid Cargo metadata: Mizar toolchain must be a string")
+            })
+            .transpose()?
             && !semver::VersionReq::parse(req)
                 .map_err(|e| {
                     format!(
@@ -649,6 +840,13 @@ pub fn read_cargo_workspace(
             edition: Edition::new(edition),
             files,
             dependencies: BTreeMap::new(),
+            policy: cargo_verification_settings(mizar)?,
+            workspace_member: metadata.workspace_members.contains(&package.id),
+            workspace_policy: if metadata.workspace_members.contains(&package.id) {
+                workspace_policy.clone()
+            } else {
+                CargoVerificationSettings::default()
+            },
         };
         if packages.insert(key.clone(), input).is_some() {
             return Err("duplicate Cargo package identity".into());

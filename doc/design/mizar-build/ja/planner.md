@@ -13,6 +13,20 @@ Cargo パッケージ ID を分解せずに使う。グラフの照合と Sessio
 依存名は利用側ごとに元の綴りでキーに対応付ける。別名、Rust ライブラリ名、
 機能フラグ、API 比較用の組はキーに含めない。モジュールの可視性は Resolve が扱う。
 暗黙の `miz_core` との衝突を含め、不正または曖昧なルートは拒否する。
+## Effective verification settings
+
+Cargo の package/workspace metadata は base/profile の evidence 最低条件と
+optional_checks を別に保持する。workspace 設定は member だけに適用する。
+適用される最低条件は OR し、publish/release は独立 evidence を必須にする。
+optional_checks は明示 consumer、package、workspace、既定 false の順で優先し、
+各 scope 内では選択 profile が base より優先する。Cargo 最適化 profile は別である。
+assumptions.allow の identity/fingerprint と重複を検査し、正規 claim producer が
+ない間、Driver は空でない許可を拒否する。旧 exact-profile/public replay 設定も拒否する。
+現在の Cargo package identity/member/settings と旧 config content を capture digest に
+結び付ける。Cargo.toml がない場合だけ旧動作を保つ。他の入力不足・不正・読取不能は拒否する。
+Driver が現在の対象と設定を再検査し、Proof が evidence を判断する。
+実際の guarantee ごとの依存閉包の受理は S-CLAIM が所有する。
+
 以下は従来の `BuildPlan` について述べる。
 
 ## 文脈
@@ -421,6 +435,6 @@ test は省略・既存全形式/full SemVer・不正 string/型/diagnostic 位�
 
 ## Computation Policy Boundary
 
-Build は default-false の boolean computation_replay と package-local manifest configuration (§23.1) を所有する。driver が Proof へ渡し、Proof が明示 invocation の優先順位と release/trust policy を所有する。configuration は snapshot/cache identity に参加し、dependency の default は参照元 package policy を置換しない。テストは省略/false/true/nonboolean、workspace package、config-only invalidation、direct/transitive call の逆向き明示 option を区別する。
-
-metadata slice は既存 VerifierConfig に computation_replay: bool を保持し、false Default と read_optional_bool を使う。既存 package/順序付き workspace config のコピーは参照元 package の値を保つ。verifier table の省略/空、field の省略/false/true/nonboolean、逆値の package と入力順、config のみの typed 差分、実 native acquisition/Driver retained plan をテストする。この slice は完全な config digest、invocation 優先順位、replay 実行、proof/cache 受理を供給せず、統合 producer は依存待ちとする。
+旧 Build31 metadata slice は legacy VerifierConfig の computation_replay と
+parser/transport テストを保持する。replay/evidence authority は与えない。
+現在の Cargo policy は[有効設定](#effective-verification-settings)に従う。
