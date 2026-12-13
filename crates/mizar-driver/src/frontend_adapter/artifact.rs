@@ -2603,10 +2603,12 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         String,
     > {
         use mizar_artifact::{
+            claim::{CLAIM_CLOSURE_SCHEMA_FAMILY, claim_closure_json, read_manifest_claim_closure},
             manifest::{
-                ArtifactManifest, ManifestCommitOptions, ManifestFileReadOptions,
-                ManifestProofWitnessEntry, ManifestProvenance, ManifestTransaction,
-                ModuleArtifactEntry, PackageIdentity, current_schema_version, read_manifest_file,
+                ArtifactManifest, DevelopmentArtifactEntry, ManifestCommitOptions,
+                ManifestFileReadOptions, ManifestProofWitnessEntry, ManifestProvenance,
+                ManifestTransaction, ModuleArtifactEntry, PackageIdentity, current_schema_version,
+                read_manifest_file,
             },
             module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
             registration_summary::{ArtifactHashClass, ArtifactHashRef},
@@ -2700,6 +2702,27 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         if summary.module != artifact.module || summary.source_hash != artifact.source_hash {
             return Err(fail("summary source binding mismatch"));
         }
+        let closure = if staging.3 {
+            let source = self
+                .native_theorem_source_metadata(module, "native theorem claim closure")?
+                .ok_or_else(|| fail("requires supported claim source"))?;
+            let (arena, env, _, typed, _) = source.as_ref();
+            let (scope, labels, resolved) =
+                mizar_resolve::symbols::source_proof_inputs(arena, env)?;
+            let check = mizar_checker::type_checker::SourceVariableSemanticsChecker::check_theorem_skeletons(
+                arena, typed, &scope, env, &labels, &resolved, None,
+            )?;
+            Some(mizar_proof::claim::evaluate_source_claim_closure(
+                arena,
+                &check,
+                env,
+                (input.snapshot, artifact.source_hash),
+                policies.1,
+                policies.1.effective_targets().unwrap_or(&[]),
+            )?)
+        } else {
+            None
+        };
         let summary_path = PublishedArtifactPath::new(format!("{}.summary.json", staging.1))
             .map_err(|error| error.to_string())?;
         #[cfg(test)]
@@ -2729,6 +2752,38 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             &[],
         )
         .map_err(|error| error.to_string())?;
+        let mut development_artifacts = Vec::new();
+        if let Some(closure) = &closure {
+            let path = PublishedArtifactPath::new(format!("{}.claim-closure.json", staging.1))
+                .map_err(|error| error.to_string())?;
+            reserve_native_artifact_path(
+                &root,
+                &path,
+                "native theorem claim parent must stay below artifact root",
+            )
+            .map_err(|error| error.to_string())?;
+            let schema = mizar_artifact::store::SchemaVersion::new(1, 0);
+            let write = write_published_artifact(
+                &root,
+                &path,
+                &claim_closure_json(closure.record())?,
+                &artifact_hash_domain(CLAIM_CLOSURE_SCHEMA_FAMILY, schema),
+                &[],
+            )
+            .map_err(|error| error.to_string())?;
+            development_artifacts.push(DevelopmentArtifactEntry {
+                kind: CLAIM_CLOSURE_SCHEMA_FAMILY.to_owned(),
+                path: path.as_str().to_owned(),
+                artifact_hash: Some(ArtifactHashRef::new(
+                    ArtifactHashClass::Artifact,
+                    CLAIM_CLOSURE_SCHEMA_FAMILY,
+                    schema,
+                    write.artifact_hash,
+                )),
+                diagnostic_hash: None,
+                related_module: Some(artifact.module.clone()),
+            });
+        }
         drop(root_lock);
         let entry = ModuleArtifactEntry {
             module: artifact.module.clone(),
@@ -2794,7 +2849,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             language_edition: artifact.provenance.language_edition.clone(),
             verifier_config_hash: artifact.provenance.verifier_config_hash.clone(),
             modules: Vec::new(),
-            development_artifacts: Vec::new(),
+            development_artifacts,
             provenance: ManifestProvenance {
                 generated_by: concat!("mizar-driver/", env!("CARGO_PKG_VERSION")).to_owned(),
                 manifest_policy: "source-theorem-unpublished".to_owned(),
@@ -2803,6 +2858,9 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         };
         let mut transaction = ManifestTransaction::begin(&root, seed, Some(guard.clone()))
             .map_err(|error| error.to_string())?;
+        if closure.is_some() && transaction.base_manifest_hash().is_some() {
+            return Err(fail("claim closure requires a fresh manifest"));
+        }
         transaction
             .stage_module(entry)
             .map_err(|error| error.to_string())?;
@@ -2824,6 +2882,16 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         if read.manifest != *commit.manifest() || read.artifact_hash != commit.write().artifact_hash
         {
             return Err(fail("readback mismatch"));
+        }
+        if let Some(closure) = &closure {
+            let stored = read_manifest_claim_closure(
+                &root,
+                &artifact.module,
+                artifact.source_hash,
+                policies.1.policy_fingerprint().hash(),
+                &closure.record().targets,
+            )?;
+            closure.validate_stored(&stored)?;
         }
         if !freshness(Some(guard.as_str())) {
             return Err(fail("currentness validation failed"));

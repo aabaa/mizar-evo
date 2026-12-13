@@ -955,3 +955,13 @@ Cancellation, obsolete lanes, collected parents and denied publication rights pr
 
 The finite local theorem profile freshly checks every owner with Proof, matches each status to its actual VC/item/proof/seed and requires complete exports, obligations and staged witnesses before the existing manifest proof publishes every witness. Only public multi-owner modules qualify; singleton FILE acquisition, bytes and private refusals retain their existing path.
 For the exact thirteen-service cohort, coherent publication additionally requires completed genuine discharge, no ATP/backend tasks, the original five current physical Artifact parents, whole sealed Core/VC equality and the actual retained Frontend ancestor bound to the capture. Hashing, explicit built-in readback and SnapshotPublication retain the original 2.0 artifact. A transient capture-bound copy is supplied only to DirectBy mapping; it is never hashed, stored or published. The normal identity mapper keeps its 1.2 guard.
+
+## Current claim closure
+
+The protected current-source reconstruction passes checked theorem declarations,
+current scoped consumer allowances and effective policy to Proof. Revalidate
+source, Cargo configuration, snapshot and session after evaluation and stored
+record comparison. Genuine FILE publication retains its original witness and
+currentness checks while attaching the typed claim decision in the same fresh-root
+manifest transaction. Tests distinguish real assumed/open/draft dependencies from
+eliminated citations and compare exact consumer approvals with current meaning.

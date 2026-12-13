@@ -29,3 +29,6 @@ pub mod direct_by;
 
 /// Published package manifest schema and transaction manager.
 pub mod manifest;
+
+/// Published claim-closure audit schema and manifest transport.
+pub mod claim;

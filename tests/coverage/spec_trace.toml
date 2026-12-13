@@ -3612,6 +3612,7 @@ status = "covered"
 required = true
 coverage = "pass_and_fail"
 tests = [
+  "tests/miz/pass/parser/pass_parser_draft_theorem_001.expect.toml",
   "tests/miz/pass/parser/pass_parser_definition_attributes_001.expect.toml",
   "tests/miz/pass/parser/pass_parser_theorems_proofs_001.expect.toml",
   "tests/miz/fail/parser/fail_parser_theorems_proofs_recovery_001.expect.toml",

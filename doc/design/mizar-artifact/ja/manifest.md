@@ -438,3 +438,8 @@ Artifact は真正な Proof output の binding を保持して publication/loadi
 **Loading と handoff。** promotion loading は final manifest、全 descriptor/signature/object reference、必須 content commitment を常に検証し、現在の任意 reference-validation default では不足する。Proof handoff に保持するのと同じ immutable byte を parse/hash し、検証と使用の間の path 差替えを防ぐ。manifest が選んだ module/summary object と descriptor commitment を比較し、root/path 制約を守り、publication の混在、member/reference 不足、破損、未対応 format を拒否する。構造検証の成功が生成するのは未信頼 publication data と正確な signed byte/signature、bound object だけ。後続 Proof import validator が現在の importer trust による signature/authority 検証、正確な resolved-object/dependency 比較、policy/schema compatibility、imported provenance 保持を所有し、全て通るまで member premise を公開しない。Artifact reader 成功を新しい kernel result にしない。logical import は runtime artifact を load せず opaque module を再証明しない。computation は別 gate を保つ。
 
 構造/content/transaction の失敗は Artifact が報告し、authentication、authorization、semantic binding、policy refusal は Proof が所有する。どちらの失敗でも全 group の promoted premise を留保し、status/hash/cache fallback はしない。legacy または descriptor 不在でも既存 opaque signature は提供できるが promotion authority は与えない。この設計で public diagnostic code は追加しない。真正な local aggregate E1/E2/E4/group producer、この transport の実装、Proof import validation、VC59 integration は依然不在であり、実行可能 acceptance/coverage credit は生じない。
+
+## Claim closure transport
+
+型付き閉包 sidecar は既存の manifest/store で運ぶ監査データであり、証明 witness や受理権限を与えない。現在の Proof レコードとの一致、完全な対象集合、hash/schema、fresh-root の原子性を検査する。
+[Canonical English](../en/manifest.md#claim-closure-transport).

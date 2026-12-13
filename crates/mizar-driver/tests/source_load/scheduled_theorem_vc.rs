@@ -2848,6 +2848,87 @@ fn scheduled_reflexivity_artifact_consumer_commits_genuine_outputs() {
             )
             .unwrap();
         let vc_id = sealed.1.vcs()[0].id;
+        let claim = mizar_proof::claim::evaluate_source_claim_closure(
+            &arena,
+            &check,
+            &env,
+            (snapshot, artifact.source_hash),
+            &VerifierPolicy::development(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(claim.record().decisions[0].disposition, "development");
+        let [sidecar] = commit.manifest().development_artifacts.as_slice() else {
+            panic!("one genuine claim sidecar, including ephemeral OpenBuffer commits")
+        };
+        assert_eq!(
+            sidecar.kind,
+            mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+        );
+        assert_eq!(sidecar.related_module.as_ref(), Some(&artifact.module));
+        assert_eq!(
+            sidecar.artifact_hash.as_ref().unwrap().schema_version,
+            mizar_artifact::store::SchemaVersion::new(1, 0)
+        );
+        if !open {
+            let stored = mizar_artifact::claim::read_manifest_claim_closure(
+                &root,
+                &artifact.module,
+                artifact.source_hash,
+                VerifierPolicy::development().policy_fingerprint().hash(),
+                &claim.record().targets,
+            )
+            .unwrap();
+            claim.validate_stored(&stored).unwrap();
+            let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+            let mut lanes = mizar_driver::request::DriverLanes::default();
+            assert!(lanes.mark_current(&submission.session));
+            let validate = || {
+                inputs.validate_current_native_claim_closure(
+                    &submission.session,
+                    &snapshots,
+                    &lanes,
+                    inputs.snapshot.source_versions[0].source_id,
+                    &VerifierPolicy::development(),
+                    &root,
+                    &artifact.module,
+                )
+            };
+            validate().unwrap();
+            let path = root.join(&sidecar.path);
+            let bytes = fs::read(&path).unwrap();
+            fs::remove_file(&path).unwrap();
+            assert!(validate().is_err(), "missing sidecar supplies no claim");
+            fs::write(&path, b"{}").unwrap();
+            assert!(validate().is_err(), "corrupt sidecar supplies no claim");
+            fs::write(&path, &bytes).unwrap();
+
+            // A coherent transport hash cannot turn a changed decision into current authority.
+            let mut changed = stored.clone();
+            changed.decisions[0].disposition = "no_claim".into();
+            let write = mizar_artifact::store::write_published_artifact(
+                &root,
+                &mizar_artifact::store::PublishedArtifactPath::new(&sidecar.path).unwrap(),
+                &mizar_artifact::claim::claim_closure_json(&changed).unwrap(),
+                &mizar_artifact::store::artifact_hash_domain(
+                    mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY,
+                    mizar_artifact::store::SchemaVersion::new(1, 0),
+                ),
+                &[],
+            )
+            .unwrap();
+            let mut changed_manifest = commit.manifest().clone();
+            changed_manifest.development_artifacts[0]
+                .artifact_hash
+                .as_mut()
+                .unwrap()
+                .digest = write.artifact_hash;
+            mizar_artifact::manifest::write_manifest_file(&root, &changed_manifest).unwrap();
+            assert!(validate().unwrap_err().contains("differs from current"));
+            fs::write(&path, bytes).unwrap();
+            mizar_artifact::manifest::write_manifest_file(&root, commit.manifest()).unwrap();
+            validate().unwrap();
+        }
         let (trusted_metadata, expected_wire) =
             mizar_proof::status::source_theorem_reflexivity_trusted_witness_metadata_with_wire(
                 &arena,
@@ -3953,6 +4034,89 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
                 &arena, &typed, &scope, &env, &labels, &resolved, None,
             )
             .unwrap();
+            let fresh_claim = mizar_proof::claim::evaluate_source_claim_closure(
+                &arena,
+                &check,
+                &env,
+                (
+                    submission.session.captured().snapshot().id,
+                    artifact.source_hash,
+                ),
+                &VerifierPolicy::development(),
+                &[],
+            )
+            .unwrap();
+            let stored_claim = mizar_artifact::claim::read_manifest_claim_closure(
+                &root,
+                &artifact.module,
+                artifact.source_hash,
+                VerifierPolicy::development().policy_fingerprint().hash(),
+                &fresh_claim.record().targets,
+            )
+            .unwrap();
+            fresh_claim.validate_stored(&stored_claim).unwrap();
+            let mut sidecars = read.manifest.development_artifacts.iter().filter(|entry| {
+                entry.kind == mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+                    && entry.related_module.as_ref() == Some(&artifact.module)
+            });
+            let sidecar = sidecars.next().expect("one exact module claim sidecar");
+            assert!(sidecars.next().is_none());
+            let actual_hash = sidecar.artifact_hash.as_ref().unwrap();
+            assert_eq!(
+                actual_hash.class,
+                mizar_artifact::registration_summary::ArtifactHashClass::Artifact
+            );
+            assert_eq!(
+                actual_hash.schema_family,
+                mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+            );
+            assert_eq!(
+                actual_hash.schema_version,
+                mizar_artifact::store::SchemaVersion::new(1, 0)
+            );
+            assert_eq!(
+                actual_hash.digest,
+                mizar_artifact::store::artifact_hash_domain(
+                    mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY,
+                    mizar_artifact::store::SchemaVersion::new(1, 0),
+                )
+                .hash(
+                    &mizar_artifact::claim::claim_closure_json(&stored_claim).unwrap(),
+                    &[]
+                )
+            );
+            let canonical_claim = mizar_proof::claim::evaluate_source_claim_closure(
+                &arena,
+                &check,
+                &env,
+                (canonical_snapshot, artifact.source_hash),
+                &VerifierPolicy::development(),
+                &[],
+            )
+            .unwrap();
+            let mut normalized_claim = stored_claim;
+            // Kernel evidence binds each actual snapshot; project only those two fields
+            // through the same independently checked snapshot used by FILE comparison.
+            for record in normalized_claim.records.iter_mut().filter(|record| {
+                record.kind == "guarantee" && record.authority == "solver_trusted_batsat"
+            }) {
+                let mut matching = canonical_claim
+                    .record()
+                    .records
+                    .iter()
+                    .filter(|canonical| canonical.identity == record.identity);
+                let canonical = matching
+                    .next()
+                    .expect("canonical ordinary guarantee identity");
+                assert!(matching.next().is_none());
+                record.evidence_target = canonical.evidence_target.clone();
+                record.evidence_hash = canonical.evidence_hash.clone();
+            }
+            assert_eq!(
+                &normalized_claim,
+                canonical_claim.record(),
+                "actual claim differs only in snapshot-bound Kernel evidence"
+            );
             let (projected_metadata, projected_wire) =
                 mizar_proof::status::source_theorem_reflexivity_trusted_witness_metadata_with_wire(
                     &arena,
@@ -3992,6 +4156,7 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
                 projected_metadata,
                 projected_wire,
                 discharge,
+                canonical_claim.record().clone(),
             )
         };
         let edited_output = output(
@@ -4063,6 +4228,36 @@ fn scheduled_reflexivity_artifact_edits_match_independent_clean_outputs() {
             clean.witness_path = edited.witness_path.clone();
             clean.witness_artifact_hash.digest = edited.witness_artifact_hash.digest;
         }
+        assert_eq!(
+            edited_output.6, clean_output.6,
+            "{case}: complete claim records under the same checked Kernel snapshot"
+        );
+        // Both exact sidecars were hashed and freshly checked before comparing their
+        // complete canonical claims; only their snapshot-bound transport digests differ.
+        let mut edited_sidecars = edited_output
+            .1
+            .development_artifacts
+            .iter()
+            .filter(|entry| {
+                entry.kind == mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+                    && entry.related_module.as_ref() == Some(&edited_output.0.module)
+            });
+        let edited_sidecar = edited_sidecars
+            .next()
+            .expect("checked edited claim sidecar");
+        assert!(edited_sidecars.next().is_none());
+        let mut clean_sidecars =
+            normalized_manifest
+                .development_artifacts
+                .iter_mut()
+                .filter(|entry| {
+                    entry.kind == mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+                        && entry.related_module.as_ref() == Some(&clean_output.0.module)
+                });
+        let clean_sidecar = clean_sidecars.next().expect("checked clean claim sidecar");
+        assert!(clean_sidecars.next().is_none());
+        clean_sidecar.artifact_hash.as_mut().unwrap().digest =
+            edited_sidecar.artifact_hash.as_ref().unwrap().digest;
         assert_eq!(
             edited_output.1, normalized_manifest,
             "{case}: validated manifest module entries"
@@ -4659,6 +4854,14 @@ fn scheduled_mapped_citation_publishes_genuine_base_main() {
             commit.manifest.modules[0].proof_witnesses.len(),
             labels.len()
         );
+        let [sidecar] = commit.manifest.development_artifacts.as_slice() else {
+            panic!("one sidecar covers every genuine exported theorem")
+        };
+        assert_eq!(
+            sidecar.kind,
+            mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY
+        );
+        assert_eq!(sidecar.related_module.as_ref(), Some(&artifact.module));
         if open {
             assert!(
                 !fixture
@@ -4683,5 +4886,42 @@ fn scheduled_mapped_citation_publishes_genuine_base_main() {
         )
         .unwrap();
         assert_eq!(read, *commit);
+        let (inputs, _) = native_disk_lookup_context(&submission, &ids);
+        let mut lanes = mizar_driver::request::DriverLanes::default();
+        assert!(lanes.mark_current(&submission.session));
+        let closure = inputs
+            .validate_current_native_claim_closure(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                captured.source_id,
+                &VerifierPolicy::development(),
+                &fixture
+                    .root
+                    .join("alpha")
+                    .join(&commit.manifest.artifact_root),
+                &artifact.module,
+            )
+            .unwrap();
+        assert_eq!(closure.record().targets.len(), labels.len());
+        assert_eq!(closure.record().decisions.len(), labels.len());
+        assert_eq!(
+            closure
+                .record()
+                .records
+                .iter()
+                .filter(|record| record.kind == "guarantee")
+                .count(),
+            labels.len()
+        );
+        assert!(
+            closure.record().decisions.iter().all(|decision| {
+                decision.disposition == "development"
+                    && decision.assumptions.is_empty()
+                    && decision.unfinished.is_empty()
+                    && decision.paths.iter().all(|path| path.len() <= 2)
+            }),
+            "eliminated source citations do not create relied-on theorem edges"
+        );
     }
 }
