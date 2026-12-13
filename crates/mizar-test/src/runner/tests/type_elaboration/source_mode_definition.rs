@@ -1312,7 +1312,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
     ], [274, 274, 274, 260, 274, 274]);
     assert_eq!(
         (plan.cases.len(), plan.manifest.requirements.len()),
-        (641, 547)
+        (642, 547)
     );
     assert_eq!(
         plan.cases.iter().fold((0, 0), |(pass, fail), case| {
@@ -1322,7 +1322,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
                 _ => (pass, fail),
             }
         }),
-        (365, 276)
+        (366, 276)
     );
     assert_eq!(
         (
@@ -1331,7 +1331,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
             active_type_elaboration_cases(&plan).count(),
             crate::active_proof_verification_cases(&plan).count(),
         ),
-        (175, 13, 274, 23)
+        (176, 13, 274, 23)
     );
     let type_stage = plan
         .coverage_report

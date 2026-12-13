@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod claim;
 pub mod policy;
 pub mod selection;
 pub mod status;

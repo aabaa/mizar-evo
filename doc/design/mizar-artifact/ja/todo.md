@@ -26,6 +26,7 @@ source task が始まる前に file を追加する。モジュール名は
 | registration_summary | `registration_summary.md`（task 6） | `src/registration_summary.rs` | [x] |
 | proof_witness | `proof_witness.md`（task 8） | `src/proof_witness.rs` | [x] |
 | verified_artifact | `verified_artifact.md`（task 10） | `src/verified_artifact.rs` | [x] |
+| claim | [manifest.md](./manifest.md#claim-closure-transport) | `src/claim.rs` | [x] |
 | manifest | `manifest.md`（task 12） | `src/manifest.rs` | [~] |
 
 `mizar-artifact` はパイプラインの安定した外部射影を所有する: artifact

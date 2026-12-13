@@ -1538,6 +1538,352 @@ impl ScopedCargoPolicyFixture {
             })
             .collect::<Vec<_>>()
     }
+
+    fn claim(
+        &self,
+        policy: &mizar_proof::policy::VerifierPolicy,
+    ) -> Result<mizar_proof::claim::EvaluatedClaimClosure, String> {
+        let (inputs, _) = native_disk_lookup_context(&self.submission, &self.ids);
+        inputs.current_native_module_claim_closure(
+            &self.submission.session,
+            &self.snapshots,
+            &self.lanes,
+            inputs.snapshot.source_versions[0].source_id,
+            policy,
+        )
+    }
+}
+
+#[test]
+fn current_claim_real_assumption_accepts_exact_scoped_consumer_approval() {
+    let theorem = "assumed theorem T: for X being set holds X = X;";
+    let fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    let dev = fixture.claim(&fixture.policy(None, &[]).unwrap()).unwrap();
+    assert_eq!(dev.record().decisions[0].disposition, "conditional");
+    assert_eq!(dev.record().decisions[0].assumptions.len(), 1);
+    assert!(
+        dev.record()
+            .records
+            .iter()
+            .all(|record| record.evidence_hash.is_none())
+    );
+    let approval = dev.record().decisions[0].assumptions[0].clone();
+    let strict = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
+    let strict = fixture.policy(Some(&strict), &[]).unwrap();
+    assert_eq!(
+        fixture.claim(&strict).unwrap().record().decisions[0].disposition,
+        "no_claim"
+    );
+
+    let allowance = format!(
+        "allow=[{{identity={:?},fingerprint={:?}}}]",
+        approval.0, approval.1
+    );
+    let approved = ScopedCargoPolicyFixture::new(
+        theorem,
+        &format!("[workspace.metadata.mizar.profile.publish.assumptions]\n{allowance}"),
+        &format!("[package.metadata.mizar.profile.publish.assumptions]\n{allowance}"),
+        BuildTargets::default(),
+    );
+    let consumer = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
+    let policy = approved.policy(Some(&consumer), &[]).unwrap();
+    assert_eq!(policy.claim_allowances(), &[approval]);
+    let closure = approved.claim(&policy).unwrap();
+    assert_eq!(closure.record().decisions[0].disposition, "conditional");
+    assert!(closure.record().decisions[0].unfinished.is_empty());
+}
+
+#[test]
+fn current_claim_allowances_refuse_stale_unknown_duplicate_and_dependency_authority() {
+    let theorem = "assumed theorem T: for X being set holds X = X;";
+    let mut fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+    let dev = fixture.claim(&fixture.policy(None, &[]).unwrap()).unwrap();
+    let approval = dev.record().decisions[0].assumptions[0].clone();
+    let publish = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
+    let exact = publish
+        .clone()
+        .with_claim_allowances(vec![approval.clone()]);
+    let exact_policy = fixture.policy(Some(&exact), &[]).unwrap();
+    assert_eq!(
+        fixture.claim(&exact_policy).unwrap().record().decisions[0].disposition,
+        "conditional"
+    );
+    for allowances in [
+        vec![(approval.0.clone(), "00".repeat(32))],
+        vec![("unknown declaration".into(), approval.1.clone())],
+        vec![approval.clone(), approval.clone()],
+    ] {
+        assert!(
+            fixture
+                .policy(
+                    Some(&publish.clone().with_claim_allowances(allowances)),
+                    &[]
+                )
+                .is_err()
+        );
+    }
+    let stale = format!(
+        "allow=[{{identity={:?},fingerprint={:?}}}]",
+        approval.0,
+        "00".repeat(32)
+    );
+    let exact = format!(
+        "allow=[{{identity={:?},fingerprint={:?}}}]",
+        approval.0, approval.1
+    );
+    let conflicting = ScopedCargoPolicyFixture::new(
+        theorem,
+        &format!("[workspace.metadata.mizar.profile.publish.assumptions]\n{exact}"),
+        &format!("[package.metadata.mizar.profile.publish.assumptions]\n{stale}"),
+        BuildTargets::default(),
+    );
+    assert!(
+        conflicting
+            .policy(Some(&publish), &[])
+            .unwrap_err()
+            .contains("conflicting scoped")
+    );
+
+    // Capture an exact approval present only in a dependency's Cargo scope.
+    let dependency = fixture.fixture.root.join("foundation/Cargo.toml");
+    let original = fs::read_to_string(&dependency).unwrap();
+    fs::write(
+        &dependency,
+        format!("{original}\n[package.metadata.mizar.profile.publish.assumptions]\n{exact}\n"),
+    )
+    .unwrap();
+    let (mut draft, mut input) = fixture.fixture.submit_request(vec![], vec![]);
+    draft.generation = mizar_driver::request::BuildRequestGeneration::new(
+        fixture.submission.session.request().generation.get() + 1,
+    );
+    let plan = fixture.submission.build_plan.as_ref().unwrap();
+    input.lockfile = plan.lockfile.clone();
+    draft.source_inputs.versions.clear();
+    draft.dependency_inputs.lockfile_hash =
+        mizar_build::planner::lockfile_content_hash(&plan.lockfile);
+    draft.verifier_config = VerifierConfigInput::new(
+        mizar_build::planner::read_active_workspace_config(plan)
+            .unwrap()
+            .0,
+    );
+    let captured = fixture
+        .submission
+        .session
+        .captured()
+        .native_sources()
+        .unwrap();
+    let session = draft
+        .capture_sources(
+            &fixture.ids,
+            &fixture.snapshots,
+            vec![(captured[0].0.clone(), captured[0].2.clone())],
+        )
+        .unwrap();
+    fixture.submission = CompilerDriver::new(source_registry())
+        .submit_captured(
+            session,
+            &fixture.ids,
+            &fixture.snapshots,
+            input,
+            Default::default(),
+        )
+        .unwrap();
+    assert!(fixture.lanes.mark_current(&fixture.submission.session));
+    let policy = fixture.policy(Some(&publish), &[]).unwrap();
+    assert!(policy.claim_allowances().is_empty());
+    assert_eq!(
+        fixture.claim(&policy).unwrap().record().decisions[0].disposition,
+        "no_claim"
+    );
+}
+
+#[test]
+fn current_claim_status_audit_manifest_requires_current_source_and_policy() {
+    use mizar_artifact::{
+        claim::{CLAIM_CLOSURE_SCHEMA_FAMILY, claim_closure_json},
+        manifest::{
+            ArtifactManifest, DevelopmentArtifactEntry, ManifestCommitOptions, ManifestProvenance,
+            ManifestTransaction, PackageIdentity, current_schema_version,
+        },
+        module_summary::ModuleSummaryIdentity,
+        registration_summary::{ArtifactHashClass, ArtifactHashRef},
+        store::{
+            PublishedArtifactPath, SchemaVersion, artifact_hash_domain, write_published_artifact,
+        },
+    };
+    for status in ["assumed", "open", "draft"] {
+        let source = format!("{status} theorem T: for X being set holds X = X;");
+        let fixture = ScopedCargoPolicyFixture::new(&source, "", "", BuildTargets::default());
+        let policy = fixture.policy(None, &[]).unwrap();
+        let closure = fixture.claim(&policy).unwrap();
+        let record = closure.record();
+        assert_eq!(
+            record.decisions[0].disposition,
+            if status == "assumed" {
+                "conditional"
+            } else {
+                "no_claim"
+            }
+        );
+        assert!(
+            record
+                .records
+                .iter()
+                .all(|record| record.evidence_hash.is_none())
+        );
+        if status != "assumed" {
+            assert_eq!(record.decisions[0].unfinished, record.targets);
+            let target = record
+                .records
+                .iter()
+                .find(|record| record.kind == "guarantee")
+                .unwrap();
+            let attempt = mizar_proof::policy::VerifierPolicy::development()
+                .with_claim_allowances(vec![(target.identity.clone(), target.fingerprint.clone())]);
+            assert!(
+                fixture.policy(Some(&attempt), &[]).is_err(),
+                "an allowance cannot waive an unfinished {status} obligation"
+            );
+        }
+        let (inputs, _) = native_disk_lookup_context(&fixture.submission, &fixture.ids);
+        let module = ModuleSummaryIdentity {
+            package_id: "alpha".into(),
+            package_version: Some("0.1.0".into()),
+            lockfile_identity: None,
+            module_path: "main".into(),
+            language_edition: "2025".into(),
+        };
+        let root = fixture.fixture.root.join("alpha/claim-audit");
+        fs::create_dir(&root).unwrap();
+        let schema = SchemaVersion::new(1, 0);
+        let path = PublishedArtifactPath::new("claims.json").unwrap();
+        let write = write_published_artifact(
+            &root,
+            &path,
+            &claim_closure_json(record).unwrap(),
+            &artifact_hash_domain(CLAIM_CLOSURE_SCHEMA_FAMILY, schema),
+            &[],
+        )
+        .unwrap();
+        let seed = ArtifactManifest {
+            schema_version: current_schema_version(),
+            package: PackageIdentity {
+                package_id: module.package_id.clone(),
+                package_version: module.package_version.clone(),
+                lockfile_identity: None,
+            },
+            artifact_root: "claim-audit".into(),
+            lockfile_hash: ArtifactHashRef::source_owner_fingerprint(
+                "mizar-build/parsed-lock-content/v2",
+                inputs.snapshot.lockfile_hash,
+            )
+            .unwrap(),
+            toolchain: inputs.snapshot.toolchain.identity().to_owned(),
+            language_edition: "2025".into(),
+            verifier_config_hash: ArtifactHashRef::source_owner_fingerprint(
+                "mizar-build/package-config-content/v1",
+                inputs.snapshot.verifier_config_hash,
+            )
+            .unwrap(),
+            modules: vec![],
+            development_artifacts: vec![DevelopmentArtifactEntry {
+                kind: CLAIM_CLOSURE_SCHEMA_FAMILY.into(),
+                path: path.as_str().into(),
+                artifact_hash: Some(ArtifactHashRef::new(
+                    ArtifactHashClass::Artifact,
+                    CLAIM_CLOSURE_SCHEMA_FAMILY,
+                    schema,
+                    write.artifact_hash,
+                )),
+                diagnostic_hash: None,
+                related_module: Some(module.clone()),
+            }],
+            provenance: ManifestProvenance {
+                generated_by: "source-derived-claim-test".into(),
+                manifest_policy: "audit-only".into(),
+                transaction_format: "mizar-artifact/manifest-transaction-v1".into(),
+            },
+        };
+        let commit = ManifestTransaction::begin(&root, seed, None)
+            .unwrap()
+            .commit(ManifestCommitOptions::default())
+            .unwrap();
+        assert!(
+            commit.manifest().modules.is_empty(),
+            "assumptions and unfinished obligations fabricate no main or Kernel witness"
+        );
+        let validate = |selected| {
+            inputs.validate_current_native_claim_closure(
+                &fixture.submission.session,
+                &fixture.snapshots,
+                &fixture.lanes,
+                inputs.snapshot.source_versions[0].source_id,
+                selected,
+                &root,
+                &module,
+            )
+        };
+        closure
+            .validate_stored(validate(&policy).unwrap().record())
+            .unwrap();
+        for field in 0..3 {
+            let mut conflicting = commit.manifest().clone();
+            match field {
+                0 => conflicting.package.package_version = Some("99.0.0".into()),
+                1 => conflicting.package.lockfile_identity = Some("foreign-lock".into()),
+                _ => conflicting.language_edition = "2026".into(),
+            }
+            mizar_artifact::manifest::write_manifest_file(&root, &conflicting).unwrap();
+            assert!(
+                validate(&policy).is_err(),
+                "conflicting enclosing identity {field}"
+            );
+        }
+        mizar_artifact::manifest::write_manifest_file(&root, commit.manifest()).unwrap();
+        validate(&policy).unwrap();
+        let changed = fixture
+            .policy(
+                Some(
+                    &mizar_proof::policy::VerifierPolicy::development()
+                        .with_optional_checks(Some(true)),
+                ),
+                &[],
+            )
+            .unwrap();
+        assert!(
+            validate(&changed).is_err(),
+            "stored policy binding is exact"
+        );
+        let mut foreign = module.clone();
+        foreign.package_version = Some("99.0.0".into());
+        assert!(
+            inputs
+                .validate_current_native_claim_closure(
+                    &fixture.submission.session,
+                    &fixture.snapshots,
+                    &fixture.lanes,
+                    inputs.snapshot.source_versions[0].source_id,
+                    &policy,
+                    &root,
+                    &foreign
+                )
+                .is_err()
+        );
+        let obsolete = mizar_driver::request::DriverLanes::default();
+        assert!(
+            inputs
+                .validate_current_native_claim_closure(
+                    &fixture.submission.session,
+                    &fixture.snapshots,
+                    &obsolete,
+                    inputs.snapshot.source_versions[0].source_id,
+                    &policy,
+                    &root,
+                    &module
+                )
+                .is_err()
+        );
+    }
 }
 
 #[test]
@@ -1763,7 +2109,7 @@ fn scoped_policy_allowance_and_stale_inputs_fail_closed() {
         allowed
             .policy(None, &[])
             .unwrap_err()
-            .contains("canonical claim admission")
+            .contains("duplicate, unresolved or stale claim allowance")
     );
 
     let stale_cargo = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
@@ -2779,6 +3125,18 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
             )
             .unwrap_err();
         assert!(
+            selected
+                .current_native_module_claim_closure(
+                    session,
+                    registry,
+                    selected_lanes,
+                    selected_source,
+                    &policy
+                )
+                .is_err(),
+            "{case}"
+        );
+        assert!(
             error.contains(if case == "wrong source" {
                 "one captured source"
             } else {
@@ -2788,6 +3146,17 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
         );
     }
     assert!(lanes.mark_current(&foreign.session));
+    assert!(
+        inputs
+            .current_native_module_claim_closure(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                source,
+                &policy
+            )
+            .is_err()
+    );
     assert!(
         inputs
             .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
@@ -2864,6 +3233,18 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
             )
             .unwrap_err();
         assert!(
+            selected
+                .current_native_module_claim_closure(
+                    &session,
+                    &snapshots,
+                    &lanes,
+                    selected.snapshot.source_versions[0].source_id,
+                    &policy
+                )
+                .is_err(),
+            "{state}"
+        );
+        assert!(
             error.contains(if state == "missing native capture" {
                 "native config content context mismatch"
             } else {
@@ -2897,6 +3278,17 @@ fn current_native_module_inputs_refuse_foreign_missing_and_obsolete_authority() 
         .unwrap();
     let mut lanes = mizar_driver::request::DriverLanes::default();
     assert!(lanes.mark_current(&submission.session));
+    assert!(
+        inputs
+            .current_native_module_claim_closure(
+                &submission.session,
+                &snapshots,
+                &lanes,
+                source,
+                &policy
+            )
+            .is_err()
+    );
     assert!(
         inputs
             .current_native_module_inputs(&submission.session, &snapshots, &lanes, source, &policy)
@@ -3032,7 +3424,7 @@ exit "$status"
     };
     let control = PathBuf::from(control);
     for mutate in [false, true] {
-        for operation in ["policy", "inputs", "reuse", "refusal"] {
+        for operation in ["policy", "inputs", "reuse", "claim", "refusal"] {
             let _ = fs::remove_file(control.join("count"));
             let _ = fs::remove_file(control.join("mutate"));
             let fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
@@ -3073,6 +3465,7 @@ exit "$status"
                         None,
                     )
                     .map(|_| ()),
+                "claim" => fixture.claim(&policy).map(|_| ()),
                 _ => unreachable!(),
             };
             assert_eq!(

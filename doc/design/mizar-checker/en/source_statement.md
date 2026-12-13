@@ -3,7 +3,7 @@
 Current API: R5 deletes the raw statement/reference/witness and old proof-local declaration producer entrypoints, installers, classifiers and exclusive fixture tests in every configuration. Authenticated original-source transport and shared live lower APIs remain. Task-numbered sections below record historical contracts, not additional current APIs.
 
 The owner metadata enums also represent `SourceTheoremRole::Lemma` and
-`SourceTheoremStatus::{Open, Assumed}` for the opt-in theorem-skeleton checker.
+`SourceTheoremStatus::{Open, Assumed, Draft}` for the opt-in theorem-skeleton checker.
 
 > Canonical language: English. Japanese companion:
 > [../ja/source_statement.md](../ja/source_statement.md).

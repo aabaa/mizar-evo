@@ -1083,7 +1083,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
     );
     assert_eq!(
         (plan.cases.len(), plan.manifest.requirements.len()),
-        (641, 547)
+        (642, 547)
     );
     assert_eq!(
         plan.cases.iter().fold((0, 0), |(pass, fail), case| {
@@ -1093,7 +1093,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
                 _ => (pass, fail),
             }
         }),
-        (365, 276)
+        (366, 276)
     );
     assert_eq!(
         (
@@ -1102,7 +1102,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
             active_type_elaboration_cases(&plan).count(),
             crate::active_proof_verification_cases(&plan).count(),
         ),
-        (175, 13, 274, 23)
+        (176, 13, 274, 23)
     );
     let type_stage = plan
         .coverage_report

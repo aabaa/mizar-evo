@@ -59,6 +59,7 @@ The active policy is a stable record with these policy-relevant fields:
 | `policy_assumption` | Whether explicit policy assumptions are rejected or recordable as non-trusted policy status. |
 | `kernel_evidence_formats` | Kernel-checkable evidence formats that may be scheduled, currently formula/substitution evidence and built-in kernel evidence representations. |
 | `checker_schema_version` | Kernel/proof checker schema version required by the policy. |
+| `claim_allowances` | Exact consumer theorem identity and dependency-sensitive fingerprint pairs; matched only against current source-derived assumption authority. Empty preserves legacy policy fingerprints. |
 | `instance_search_limits` | Optional explicit finder work-count bounds; [configuration-only carrier](#instance-search-limits). |
 
 ### Instance Search Limits
@@ -615,3 +616,19 @@ Before an executable experiment, establish one authentic positive setup: typed i
 Verified termination does not promise completion within steps/time/depth budgets. Failed execution, exhaustion, conversion or replay publishes no unchecked fact and proves no abstract non-return. Reuse revalidates actuals, context, executable/dependency identities and effective policy/replay mode under existing witness/Cache owners.
 
 Present evidence does not demonstrate a need for new justification spelling or a proof-state interface. Existing specified composition points are the first comparison surface once producers exist; executable sufficiency is untested. A later extension proposal must identify a concrete inexpressible task and its smallest delta, returning language or major architecture choices to the owner before implementation. No route/default/runtime architecture is selected here. Measure identical allowed premises, accepted coverage, failures, latency distributions, throughput, CPU/RSS and unavailable phases alongside ordinary `by` controls.
+
+## Claim closure
+
+Proof derives guarantee-specific records from freshly checked source and exact
+Kernel evidence. Local status, raw dependency slices and used_axioms are not
+closure-completeness authority. The builtin-set theorem family accounts for its
+checked type guards; imported, registration, Template/Reflection and native
+producers remain unavailable. Assumed and unfinished theorem guarantees depend on
+source-authenticated assumption and unfinished-obligation records respectively.
+Traverse those records to retain exact dependency paths and method; consumer
+approvals resolve canonical theorem identity and dependency-sensitive meaning.
+Independent minima reject solver-trusted ordinary evidence. An admitted deliberate
+assumption remains disclosed and conditional; an unfinished obligation gives no
+proved claim. Revalidate stored records against current source and policy.
+Local tests exercise genuine source paths, exact approvals and corruption;
+eliminated reflexivity citations do not supply theorem-premise coverage.

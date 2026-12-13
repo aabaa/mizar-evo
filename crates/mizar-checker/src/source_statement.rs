@@ -231,6 +231,7 @@ pub enum SourceTheoremStatus {
     Unmodified,
     Open,
     Assumed,
+    Draft,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -3720,6 +3721,7 @@ fn theorem_status_key(status: SourceTheoremStatus) -> &'static str {
         SourceTheoremStatus::Unmodified => "unmodified",
         SourceTheoremStatus::Open => "open",
         SourceTheoremStatus::Assumed => "assumed",
+        SourceTheoremStatus::Draft => "draft",
     }
 }
 

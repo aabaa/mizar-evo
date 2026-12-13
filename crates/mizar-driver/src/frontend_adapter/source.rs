@@ -12,13 +12,7 @@ type NativeFrontendCachePayload = (
 );
 
 fn native_policy_symbol_identity(symbol: &mizar_resolve::resolved_ast::SymbolId) -> String {
-    serde_json::json!([
-        symbol.module().package().as_str(),
-        symbol.module().path().as_str(),
-        symbol.local().as_str(),
-        symbol.fqn().as_str()
-    ])
-    .to_string()
+    mizar_proof::claim::source_claim_identity(symbol)
 }
 
 /// Immutable point-current inputs for the closed native theorem module profile.
@@ -146,7 +140,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             lanes,
             source,
             (consumer, false),
-            |_, check, env, context, packages| {
+            |arena, check, env, context, packages| {
                 // Exact SymbolId equality, including module and local identity, precedes projection.
                 for target in targets {
                     if !check
@@ -165,6 +159,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     .collect::<Vec<_>>();
                 self.resolve_native_policy(
                     session,
+                    arena,
                     check,
                     env,
                     (
@@ -179,9 +174,14 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         Ok(policy)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "bind checked source and scoped Cargo policy"
+    )]
     fn resolve_native_policy(
         self,
         session: &crate::request::BuildSession,
+        arena: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
         check: &mizar_checker::type_checker::SourceTheoremCheck<'_>,
         env: &mizar_resolve::env::SymbolEnv,
         (source_index, packages): (usize, &BTreeMap<CargoPackageKey, CargoPackage>),
@@ -269,22 +269,40 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
         let scopes = [&package.workspace_policy, &package.policy];
         let mut minimum = consumer.require_kernel_certificates() || profile == "publish";
         let mut optional = None;
+        mizar_proof::claim::validate_source_claim_allowances(
+            arena,
+            check,
+            env,
+            consumer.claim_allowances(),
+        )?;
+        let mut allowances = consumer
+            .claim_allowances()
+            .iter()
+            .cloned()
+            .collect::<BTreeMap<_, _>>();
         for scope in scopes {
             minimum |= scope.base.proof_evidence;
             let named = scope.profiles.get(profile);
             minimum |= named.is_some_and(|policy| policy.proof_evidence);
-            if !scope.base.allow.is_empty() || named.is_some_and(|policy| !policy.allow.is_empty())
+            for (identity, fingerprint) in scope
+                .base
+                .allow
+                .iter()
+                .chain(named.into_iter().flat_map(|policy| &policy.allow))
             {
-                return Err(
-                    "assumption allowance requires unavailable canonical claim admission"
-                        .to_owned(),
-                );
+                if let Some(existing) = allowances.insert(identity.clone(), fingerprint.clone())
+                    && existing != *fingerprint
+                {
+                    return Err("conflicting scoped claim allowances".to_owned());
+                }
             }
             optional = named
                 .and_then(|policy| policy.optional_checks)
                 .or(scope.base.optional_checks)
                 .or(optional);
         }
+        let allowances = allowances.into_iter().collect::<Vec<_>>();
+        mizar_proof::claim::validate_source_claim_allowances(arena, check, env, &allowances)?;
         let optional = consumer.optional_checks().or(optional).unwrap_or(false);
         let mut requested_packages = request_targets
             .packages
@@ -317,7 +335,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             requested_modules,
             profile,
             minimum,
-            optional
+            optional,
+            allowances
         ]);
         let context = mizar_session::hash_text(&format!(
             "mizar-driver/effective-native-policy/v1\n{binding}"
@@ -326,7 +345,8 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             .clone()
             .with_profile_id(profile)
             .with_require_kernel_certificates(minimum)
-            .with_optional_checks(Some(optional));
+            .with_optional_checks(Some(optional))
+            .with_claim_allowances(allowances);
         if minimum {
             policy = policy
                 .with_external_evidence(ExternalEvidenceMode::Reject)
@@ -375,6 +395,99 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             },
         )?;
         Ok(CurrentModuleInputs { context, footprint })
+    }
+
+    /// Evaluates claim decisions from the current protected native source capture.
+    pub fn current_native_module_claim_closure<A: mizar_session::SessionIdAllocator>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+    ) -> Result<mizar_proof::claim::EvaluatedClaimClosure, String> {
+        let (_, closure) = self.reconstruct_current_module(
+            session,
+            snapshots,
+            lanes,
+            source,
+            (policy, true),
+            |arena, check, env, context, _| {
+                mizar_proof::claim::evaluate_source_claim_closure(
+                    arena,
+                    check,
+                    env,
+                    (
+                        context.snapshot.id,
+                        context.snapshot.source_versions[context.source_index].source_hash,
+                    ),
+                    policy,
+                    policy.effective_targets().unwrap_or(&[]),
+                )
+            },
+        )?;
+        Ok(closure)
+    }
+
+    /// Requires the stored typed sidecar to equal freshly evaluated current claim decisions.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "retain the protected current-source context"
+    )]
+    pub fn validate_current_native_claim_closure<A: mizar_session::SessionIdAllocator>(
+        self,
+        session: &crate::request::BuildSession,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        lanes: &crate::request::DriverLanes,
+        source: mizar_session::SourceId,
+        policy: &mizar_proof::policy::VerifierPolicy,
+        artifact_root: &std::path::Path,
+        module: &mizar_artifact::module_summary::ModuleSummaryIdentity,
+    ) -> Result<mizar_proof::claim::EvaluatedClaimClosure, String> {
+        let (_, closure) = self.reconstruct_current_module(
+            session,
+            snapshots,
+            lanes,
+            source,
+            (policy, true),
+            |arena, check, env, context, _| {
+                let version = &context.snapshot.source_versions[context.source_index];
+                let package = unique(
+                    self.build_plan
+                        .packages
+                        .iter()
+                        .filter(|package| package.package_id == version.package_id),
+                )
+                .ok_or("claim closure requires one current package")?;
+                if module.package_id != version.package_id.as_str()
+                    || module.module_path != version.module_path.as_str()
+                    || module.package_version.as_deref()
+                        != Some(package.version.to_string().as_str())
+                    || module.lockfile_identity.is_some()
+                    || module.language_edition != version.edition.as_str()
+                {
+                    return Err("claim closure module does not match current source".to_owned());
+                }
+                let closure = mizar_proof::claim::evaluate_source_claim_closure(
+                    arena,
+                    check,
+                    env,
+                    (context.snapshot.id, version.source_hash),
+                    policy,
+                    policy.effective_targets().unwrap_or(&[]),
+                )?;
+                let stored = mizar_artifact::claim::read_manifest_claim_closure(
+                    artifact_root,
+                    module,
+                    version.source_hash,
+                    policy.policy_fingerprint().hash(),
+                    &closure.record().targets,
+                )?;
+                closure.validate_stored(&stored)?;
+                Ok(closure)
+            },
+        )?;
+        Ok(closure)
     }
 
     /// Replays eligible retained evidence against independently reconstructed current targets.
@@ -621,6 +734,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                     .with_optional_checks(optional);
                 let expected = self.resolve_native_policy(
                     session,
+                    &arena,
                     &check,
                     &env,
                     (source_index, packages),

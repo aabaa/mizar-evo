@@ -24,6 +24,7 @@ unit test を child module へ移動する。
 
 | モジュール | 仕様 | ソース | 状態 |
 |---|---|---|---|
+| claim | [policy.md](./policy.md#claim-closure) | `src/claim.rs` | [x] |
 | policy | `policy.md`（task 2） | `src/policy.rs`; private tests in `src/policy/tests.rs` | [x] |
 | selection | `selection.md`（task 5） | `src/selection.rs`; private tests in `src/selection/tests.rs` | [x] |
 | status | `status.md`（task 8） | `src/status.rs`; private tests in `src/status/tests.rs` | [x] |

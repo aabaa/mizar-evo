@@ -593,3 +593,10 @@ A08 は native theorem/Algorithm-state の obligation を supplied evidence、bo
 検証済み停止性は steps/time/depth budget 内の完了を保証しない。実行失敗、枯渇、変換/replay 失敗は未検査 fact を公開せず、抽象的 non-return も証明しない。再利用は既存 witness/Cache owner の下で actual、context、executable/dependency identity、実効 policy/replay mode を再検証する。
 
 現状の証拠は新 justification 表記や proof-state interface の必要性を示していない。producer が揃えば既存の仕様上の合成点を最初の比較対象とし、実行上の十分性は未検証のまま。後続の拡張案は表現不能な具体的 task と最小 delta を特定し、言語または主要 architecture の選択は実装前に owner に戻す。ここでは route/default/runtime architecture を選択しない。同一の許可 premise で accepted coverage、失敗、latency 分布、throughput、CPU/RSS、測定不能 phase と通常の `by` control を比較する。
+
+## Claim closure
+
+`claim_allowances` は consumer の正確な theorem identity と意味の fingerprint の組であり、現在のソース由来の仮定レコードだけに照合する。空の値は既存の policy fingerprint を保持する。
+
+Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を導出する。仮定の明示的許可は条件付きのままとし、未完了の義務は証明済みの主張を与えない。保存レコードは現在の入力と方針で再検査する。
+[Canonical English](../en/policy.md#claim-closure).

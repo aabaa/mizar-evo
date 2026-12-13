@@ -27,6 +27,7 @@ and 18 and internal 02 and 06.
 | registration_summary | `registration_summary.md` (task 6) | `src/registration_summary.rs` | [x] |
 | proof_witness | `proof_witness.md` (task 8) | `src/proof_witness.rs` | [x] |
 | verified_artifact | `verified_artifact.md` (task 10) | `src/verified_artifact.rs` | [x] |
+| claim | [manifest.md](./manifest.md#claim-closure-transport) | `src/claim.rs` | [x] |
 | manifest | `manifest.md` (task 12) | `src/manifest.rs` | [~] |
 
 `mizar-artifact` owns the stable external projections of the pipeline:

@@ -6705,6 +6705,7 @@ fn repository_parse_only_cases_separate_active_runner_seeds_from_future_metadata
             "pass_parser_conclusions_iterative_001",
             "pass_parser_consider_reconsider_001",
             "pass_parser_definition_attributes_001",
+            "pass_parser_draft_theorem_001",
             "pass_parser_empty_justifications_001",
             "pass_parser_exhaustive_identifier_001",
             "pass_parser_export_visibility_001",
@@ -7308,8 +7309,8 @@ fn repository_parse_only_runner_executes_active_minimal_parser_seeds() {
     let report = run_parse_only_corpus(&config).unwrap();
 
     assert_eq!(report.error_count(), 0, "{:#?}", report.diagnostics);
-    assert_eq!(report.results.len(), 175);
-    assert_eq!(report.passed_count(), 175);
+    assert_eq!(report.results.len(), 176);
+    assert_eq!(report.passed_count(), 176);
     assert_eq!(report.failed_count(), 0);
     assert!(report.results.iter().any(|result| {
         result.id.0 == "pass_parser_active_pattern_spellings_001"
@@ -10722,8 +10723,8 @@ fn parse_only_cli_reports_active_runner_summary() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("parse-only cases: 175"));
-    assert!(stdout.contains("passed: 175"));
+    assert!(stdout.contains("parse-only cases: 176"));
+    assert!(stdout.contains("passed: 176"));
     assert!(stdout.contains("failed: 0"));
 }
 

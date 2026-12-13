@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn parser_recovers_to_draft_theorem_preserving_modifier_span() {
+    let source_id = source_id(95);
+    let tokens = token_sequence(
+        source_id,
+        &[
+            ("bad", ParserTokenKind::Identifier),
+            ("draft", ParserTokenKind::ReservedWord),
+            ("theorem", ParserTokenKind::ReservedWord),
+            ("T", ParserTokenKind::Identifier),
+            (":", ParserTokenKind::ReservedSymbol),
+            ("X", ParserTokenKind::Identifier),
+            ("=", ParserTokenKind::ReservedSymbol),
+            ("X", ParserTokenKind::Identifier),
+            (";", ParserTokenKind::ReservedSymbol),
+        ],
+    );
+    let modifier_range = tokens[1].span;
+    let theorem_range = range(
+        source_id,
+        modifier_range.start,
+        tokens.last().unwrap().span.end,
+    );
+    let output = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        tokens,
+        Vec::new(),
+    ));
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    let ast = output
+        .ast
+        .expect("draft theorem survives top-level recovery");
+    let item = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::TheoremItem));
+    assert_eq!(item.range, theorem_range);
+    let modifier = ast.node(item.children[0]).unwrap();
+    assert_eq!(modifier.token_text(), Some("draft"));
+    assert_eq!(modifier.range, modifier_range);
+    assert!(matches!(
+        ast.node(item.children[4]).unwrap().kind,
+        SurfaceNodeKind::FormulaExpression
+    ));
+}
+
+#[test]
 fn parser_recovers_stray_close_before_complete_legacy_statements() {
     use ParserTokenKind::{Identifier, ReservedSymbol, UserSymbol};
 

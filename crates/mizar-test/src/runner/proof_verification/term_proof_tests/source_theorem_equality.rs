@@ -1299,10 +1299,16 @@ fn source_theorem_equality_producer_preserves_reserved_boundaries() -> Result<()
 
 #[test]
 fn source_theorem_equality_producer_rejects_foreign_and_unsupported_sources() {
-    use mizar_checker::type_checker::TermFormulaChecker;
+    use mizar_checker::{
+        source_statement::SourceTheoremStatus,
+        type_checker::{
+            SourceVariableSemanticsChecker, TermFormulaChecker, check_source_theorem_metadata,
+        },
+    };
     use mizar_resolve::{
         declarations::DeclarationShellCollector,
         env::{NamespacePath, SymbolEnv, SymbolEnvIndexes},
+        labels::{LabelResolver, ProofLabelSourceCollector},
         names::{SourceVariableScopeInput, SourceVariableScopeResolver},
         resolved_ast::{ModuleId, SurfaceResolvedArena},
         symbols::SignatureProjectionExtractor,
@@ -1440,6 +1446,7 @@ fn source_theorem_equality_producer_rejects_foreign_and_unsupported_sources() {
         text.replace("theorem T", "public open theorem T"),
         "open theorem T: for X being set holds X = X;".into(),
         "assumed theorem T: for X being set holds X = X;".into(),
+        "draft theorem T: for X being set holds X = X;".into(),
         "theorem T: 0 = 0 by computation(steps: 8);".into(),
         unused_reserve.clone(),
         format!("import mml.test; {text}"),
@@ -1487,6 +1494,98 @@ fn source_theorem_equality_producer_rejects_foreign_and_unsupported_sources() {
             env.env(),
             occurrence_input,
         );
+        if let Some(status) = match changed.split_whitespace().next() {
+            Some("open") => Some(SourceTheoremStatus::Open),
+            Some("assumed") => Some(SourceTheoremStatus::Assumed),
+            Some("draft") => Some(SourceTheoremStatus::Draft),
+            _ => None,
+        } {
+            let (_, inference, typed) = result.unwrap();
+            assert_eq!(
+                (inference.terms().len(), inference.formulas().len()),
+                (2, 1)
+            );
+            assert!(inference.facts().is_empty() && typed.facts().is_empty());
+            for (_, term) in inference.terms().iter() {
+                assert_eq!(
+                    term.status,
+                    mizar_checker::type_checker::TermStatus::Inferred
+                );
+                let entry = inference.type_entries().get(term.type_entry).unwrap();
+                let mizar_checker::typed_ast::TypeEntryActual::Known(id) = entry.actual else {
+                    panic!("known builtin type")
+                };
+                assert_eq!(
+                    inference.normalized_types().get(id).unwrap().head,
+                    mizar_checker::type_checker::TypeHeadRef::BuiltinSet
+                );
+            }
+            assert!(
+                inference
+                    .formulas()
+                    .iter()
+                    .all(|(_, formula)| formula.status
+                        == mizar_checker::type_checker::FormulaStatus::Checked)
+            );
+            let modifier = altered.node_views().find(|view| matches!(view.kind(), K::Token(token) if token.text.as_ref() == changed.split_whitespace().next().unwrap())).unwrap();
+            let original = typed
+                .nodes()
+                .node(mizar_checker::typed_ast::TypedNodeId::new(
+                    modifier.id().index(),
+                ))
+                .unwrap();
+            assert_eq!(original.kind.as_str(), format!("{:?}", modifier.kind()));
+            assert_eq!(
+                original.anchor,
+                mizar_session::SourceAnchor::Range(modifier.range())
+            );
+            let (_, _, metadata, _) =
+                check_source_theorem_metadata(&altered_source, env.env(), occurrence_input)
+                    .unwrap();
+            assert!(metadata.facts().is_empty() && metadata.initial_obligations().is_empty());
+            let namespace = NamespacePath::new(module.path().as_str());
+            let owner = env.env().symbols().iter().next().unwrap();
+            let labels = ProofLabelSourceCollector::new(
+                &altered,
+                &module,
+                namespace.clone(),
+                owner.contribution(),
+                &altered_source,
+            )
+            .and_then(|collector| collector.collect_with_theorem_owners(env.env()))
+            .unwrap();
+            let resolved = LabelResolver::new(labels.projections()).resolve(
+                &module,
+                &namespace,
+                labels.references(),
+            );
+            let checked = SourceVariableSemanticsChecker::check_theorem_skeletons(
+                &altered_source,
+                &metadata,
+                occurrence_input,
+                env.env(),
+                &labels,
+                &resolved,
+                None,
+            )
+            .unwrap();
+            assert_eq!(checked.owners().len(), 1);
+            assert_eq!(checked.owners()[0].0.status, status);
+            assert_eq!(
+                checked.owners()[0].0.source_range,
+                altered
+                    .node_views()
+                    .find(|view| matches!(view.kind(), K::TheoremItem))
+                    .unwrap()
+                    .range()
+            );
+            assert!(
+                mizar_core::elaborator::lower_source_theorem_skeletons(&checked, None)
+                    .and_then(|core| generate_core_vcs(&core, snapshot_id(777)))
+                    .is_err()
+            );
+            continue;
+        }
         if changed == unused_reserve {
             // EN04 §4.3: the unused default does not exclude an explicitly typed quantifier.
             assert!(

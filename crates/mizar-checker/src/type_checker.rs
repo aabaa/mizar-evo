@@ -10306,12 +10306,21 @@ impl TermFormulaChecker {
                     }
                 }
             }
-            if !reserved
-                && matches!(current.kind(), K::TheoremItem | K::LemmaItem)
-                && let [_, _, _, header, _, _] = current.children()
-                && node(*header)?.kind() == &K::FormulaExpression
-            {
-                let mut cursor = *header;
+            if !reserved && matches!(current.kind(), K::TheoremItem | K::LemmaItem) {
+                let header = match current.children() {
+                    [_, _, _, header, _, _] if node(*header)?.kind() == &K::FormulaExpression => {
+                        *header
+                    }
+                    [status, _, _, _, header, _]
+                        if current.kind() == &K::TheoremItem
+                            && matches!(node(*status)?.kind(), K::Token(token) if token.kind == SurfaceTokenKind::ReservedWord && matches!(token.text.as_ref(), "open" | "assumed" | "draft"))
+                            && node(*header)?.kind() == &K::FormulaExpression =>
+                    {
+                        *header
+                    }
+                    _ => continue,
+                };
+                let mut cursor = header;
                 for _ in 0..source.arena().len() {
                     let current = node(cursor)?;
                     cursor = match (current.kind(), current.children()) {
@@ -10326,7 +10335,7 @@ impl TermFormulaChecker {
                                 ) | K::PrefixFormula(SurfaceFormulaPrefixOperator::Not)
                             ) || matches!(kind, K::BinaryFormula(operator) if !operator.repeated) =>
                         {
-                            headers.insert(*header);
+                            headers.insert(header);
                             break;
                         }
                         _ => return Err(invalid()),
@@ -10356,7 +10365,7 @@ impl TermFormulaChecker {
                 SurfaceTokenKind::ReservedWord
                     if [
                         "theorem", "lemma", "for", "be", "being", "set", "holds", "proof", "let",
-                        "thus", "end", "by", "public", "private",
+                        "thus", "end", "by", "public", "private", "open", "assumed", "draft",
                     ]
                     .contains(&token.text.as_ref())
                         || (!reserved && token.text.as_ref() == "object")
@@ -10486,6 +10495,17 @@ impl TermFormulaChecker {
                 }
                 (K::VisibleItem, ["VisibilityMarker", "TheoremItem" | "LemmaItem"])
                 | (K::VisibilityMarker, ["public" | "private"]) => true,
+                (
+                    K::TheoremItem,
+                    [
+                        "open" | "assumed" | "draft",
+                        "theorem",
+                        "identifier",
+                        ":",
+                        "FormulaExpression",
+                        ";",
+                    ],
+                ) => !reserved && headers.contains(&current.children()[4]),
                 (K::TheoremItem | K::LemmaItem, [keyword, rest @ ..]) => {
                     !reserved
                         && *keyword
@@ -21231,6 +21251,9 @@ impl SourceVariableSemanticsChecker {
             } else if step5c10_token(typed, raw.first().copied(), "ReservedWord", "assumed") {
                 cursor += 1;
                 SourceTheoremStatus::Assumed
+            } else if step5c10_token(typed, raw.first().copied(), "ReservedWord", "draft") {
+                cursor += 1;
+                SourceTheoremStatus::Draft
             } else {
                 SourceTheoremStatus::Unmodified
             };
