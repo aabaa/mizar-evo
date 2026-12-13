@@ -22,8 +22,18 @@ recovery base or scope with Muse for separate review and approval under [#30][re
 The [reviewed TODO][plan] at `7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f`
 sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
+<<<<<<< HEAD
 The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102) allows SAT-EVAL (ATP).
 SAT-CHECK (Kernel) requires owner selection and its own reviewed contract.
+=======
+[Phase 5a repairs][repair] take priority,
+including R-TRUST and the separate R-ATP reliability work. Keep experiments off
+recovery resources. Follow the [current local recovery and GO order](todo.md#ready-order).
+
+SAT-EVAL (ATP) requires R0 and Phase 5b GO for implementation. SAT-CHECK (Kernel) requires
+SAT-EVAL including owner selection. Both still need their own independently
+reviewed contract pairs even with no additional contract prerequisites.
+>>>>>>> fb7a5680
 M1b starts from M1a and S-IMPORT. SAT-CHECK joins at final verification.
 For the [first source pair][pair], keep a primitive-only membership prelude.
 Refuse unsupported competing forms. M-PROOF with M-ROOT, S-TRACE and S-CACHE

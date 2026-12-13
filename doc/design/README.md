@@ -8,9 +8,9 @@
 > [autonomous_crate_development.md](./autonomous_crate_development.md).
 > Outer-orchestrator dispatch form:
 > [codex_dispatch_template.md](./codex_dispatch_template.md).
-> Phase 4 planning handoff (Phase 5a recovery requires independent review and
-> owner authorization; Phase 5b ordinary work requires R0):
-> [spec_phase4_handoff.md](./spec_phase4_handoff.md); approved design: [spec_phase4_19a_decisions.md](./spec_phase4_19a_decisions.md).
+> See the [Phase 4 handoff](./spec_phase4_handoff.md) and [approved design](./spec_phase4_19a_decisions.md).
+> Phase 5a recovery requires independent review and Owner authorization.
+> Phase 5b requires [R0 and separate GO](todo.md#ready-order).
 
 This directory contains implementation-facing design documents. English
 documents are canonical; Japanese companions are provided where a language-pair
@@ -169,11 +169,10 @@ are companions when both are present.
 
 ## 4. Canonical Task Contracts (`task_contracts/`)
 
-Author one English contract; generate its tracked Japanese pointer only after
-generation and lint comparison are implemented and verified. Until then maintain
-the existing paired files.
+[Dispatch Boundary](./autonomous_crate_development.md#dispatch-boundary)
+defines when to reuse existing references.
 [Canonical Task Contracts](./autonomous_crate_development.md#canonical-task-contracts)
-defines both paths, limits, links and ownership. Preserve historical
+defines paired paths, links and ownership. Preserve historical
 appendices and redirects under the [migration policy](./autonomous_crate_development.md#migration-policy).
 
 ## 5. Frozen Archives (`archive/`)

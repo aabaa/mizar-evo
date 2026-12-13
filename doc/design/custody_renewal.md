@@ -1,10 +1,12 @@
 # Custody renewal protocol
 
-**Proposal for [Issue 30 §3](https://github.com/aabaa/mizar-evo/issues/30) and
-[Draft 34](https://github.com/aabaa/mizar-evo/pull/34).** The 13 December 2026
-03:12 JST decision accepts the repairs and directs preparation. The
-[receipt model](ci_receipt_model.md) still governs. Nothing here installs
-controls, grants signing or publication authority, passes R0 or starts Phase 5b.
+**Historical proposal only.** The [Owner stop order](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7665708638)
+and [draft hold](https://github.com/aabaa/mizar-evo/pull/34#issuecomment-7665711312)
+retire this entire plan and its single-owner follow-up. The proposal App,
+brokers, separate authority services, hosted lab, one-use migration,
+atomic publication experiments, delegation and first-publication Class A
+demo have no delivery milestones. Preserve the records below. Follow the
+[receipt model](ci_receipt_model.md) for active controls and the proposed replacement.
 
 ## Decide who may renew
 

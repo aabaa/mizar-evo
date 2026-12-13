@@ -10,55 +10,45 @@ expectation files, and traceability metadata.
 
 ## Task Workflow
 
+Observe the [Owner activation boundary](ci_receipt_model.md#status-and-authority).
 Apply the [declared tier](#gate-tiering). Full work follows these steps.
-Adopt document and operational simplifications first. Each tooling-dependent
-rule takes effect individually after implementation and verification; until
-then retain its explicit fallback here or in the owning document.
 
-1. Identify authority, test intent and owners. Use chat only for localized
-   changes allowed below. Freeze the reviewed contract before implementation.
-   Require independent specification and test-intent review, including
-   soundness of ordinary semantics. Require a dedicated independent soundness
-   review for important Kernel, evidence, trust-boundary or acceptance changes,
-   or changes whose soundness is difficult to judge. Resolve findings before
-   editing. Reuse a passed freeze
-   review only while the contract and its authority remain unchanged.
-2. Implement. Give two independent read-only reviewers the same immutable
-   tree, base diff (including the freeze), contract and evidence. Start them
-   in parallel without sharing conclusions. One checks sufficiency against
-   the specification and source pass/fail matrix, including negative,
-   wrong-phase, Kernel and determinism cases. The other checks implementation,
-   regressions, ownership, design and ordinary semantic soundness. When step 1
-   requires a dedicated soundness reviewer, have that reviewer examine the
-   actual protected diff against the reviewed trust boundary.
-   Authors cannot review their own work.
-3. Wait for all assigned reports before editing. Apply the
-   [volume and consistency rules](#volume-and-scope-review). Resolve findings
-   under [Review Standards](#review-standards). Recheck tier and triggers on
-   each delta. Repeat affected reviews on the new snapshot, both if impact
-   overlaps or is unclear. Any changed authority or contract reopens step 1.
-4. Apply [Verification Cadence](#verification-cadence) and the
-   [independent final review](#final-review). Commit and report under
-   [AGENTS.md](../../AGENTS.md#commits-and-push).
+1. Identify authority, test intent and owners under [Dispatch Boundary](#dispatch-boundary).
+   Use chat only for localized changes allowed below. Reuse a passed review
+   while the contract and authority are unchanged. For new or changed contracts,
+   independently review the specification, test intent and soundness, resolve
+   findings and freeze before implementation. Authors cannot review their own work.
+   For mathematical soundness, Kernel, evidence, acceptance or trust-boundary
+   changes, or when soundness is difficult to judge, require dedicated
+   independent specialist review before implementation. Reuse that review
+   only under the same conditions.
+2. Implement and apply [Verification Cadence](#verification-cadence).
+   Give one independent read-only reviewer the immutable
+   tree, complete diff including tests and any freeze, scope and evidence.
+   In one assessment check intent and sufficiency against the specification
+   and source pass/fail matrix (including negative, wrong-phase, Kernel and
+   determinism cases), implementation, regressions, ownership, design,
+   semantic soundness, [scope and consistency](#volume-and-scope-review)
+   and [final evidence](#final-review). Do not split these topics into
+   separate agents, reports or approvals. Where step 1 requires a specialist,
+   also have that specialist check the actual diff against the trust boundary.
+3. Wait for assigned reviews before fixing findings. Apply [Review Standards](#review-standards).
+   Recheck tier and triggers on each delta. Reverify and independently
+   recheck affected changes and evidence on the new snapshot. Reopen step 1
+   for a changed contract or authority. Escalate unresolved risk. Commit and
+   report under [AGENTS.md](../../AGENTS.md#commits-and-push).
 
 ### Deferred tooling
 
-Use the [delivery plan](todo.md#ready-order) for timing. Each change needs
-its own independent verification before activation. Keep the fallbacks below
-on missing or inconclusive evidence. Historical IDs confer no dispatch rights.
-
-| Owner and earliest input | Change and activation check | Fallback |
-|---|---|---|
-| mizar-test, S-TRACE after R0 | Ship the [JA renderer and lint](#canonical-task-contracts) together after byte, link and drift tests. | Maintain paired files and check links manually. |
-| Muse, external orchestration after R0 | Compare commit-derived reports and next dispatches with [checkpoints](../../AGENTS.md#commits-and-push) and actual landing, failure and publication records. | Assemble both manually. |
-| Muse, external custody after R0 using R-ENV pins | Verify [solver preflight](ci_receipt_model.md#solver-preflight) automation against genuine jobs, missing tools and self-skips in sealed and weekly environments. | Check manually from R-ENV onward. No credit on failure. |
-| Muse, external custody after R0 | Prove [signed-log lint equivalence](ci_receipt_model.md#reusing-a-signed-full-run) on authenticated matching and mismatched runs, including ambiguous target names. | Run both standalone lints. |
-| mizar-test, S-PERF after R0 | Use [matched experiments](performance_optimization_roadmap.md#development-test-costs) for library and lint costs. Require measured gain and unchanged coverage and failure detection. | Keep current tests and costs. |
+The internal Japanese contract renderer, its dedicated lint and automated
+dispatch and report generation are outside delivery and release requirements.
+Use existing references and logs. Revisit only if observed costs justify it.
+Keep S-TRACE coverage checks and [S-PERF experiments](performance_optimization_roadmap.md#development-test-costs).
 
 ## Dispatch Boundary
 
 An outer orchestrator (Muse, or the user acting in that role) dispatches one
-unit per run to the parent agent (Codex): a single task contract, which may
+unit per run to the parent agent (Codex). One task may
 bundle identical-shape slices. This section overrides every other clause of
 this protocol on task selection, continuation, push timing, and parent
 settings; `AGENTS.md` owns the dispatch fields and the final-response form,
@@ -68,18 +58,21 @@ orchestrator's fill-in form.
 - Muse selects and sequences tasks, applies [Gate Tiering](#gate-tiering),
   carries verification state and controls integration and push timing.
   Use [batch integration](#batch-integration) for ready independent units.
-- Dispatch freeze and implementation together by default. After independent
-  review and documentation checks, pin the English contract's Git blob ID
-  in the existing review packet before coding. Compare against the final
-  staged blob and commit once. A mismatch blocks completion until refrozen
-  and re-reviewed. If the contract requires a separate commit, a decision
-  is needed or the pin cannot be retained, preserve a separate reviewed
-  freeze commit. Only a pending owner decision calls for a freeze-only run.
-  Count the pair once. Never implement past an unresolved decision.
+- For routine work, cite the approved specification and TODO row or existing
+  contract defining behavior, scope and acceptance tests. These references
+  suffice without a new EN/JA pair, separate freeze commit or blob check.
+  Resolve ambiguity before implementation.
+- Require a [reviewed contract](#canonical-task-contracts) for new or changed
+  semantics, cross-crate interfaces and soundness-sensitive work. For a new
+  or revised contract, pin its English blob after review and documentation
+  checks, then compare against the staged blob. Re-review and refreeze any
+  mismatch. Commit once unless the contract requires separation, the pin
+  cannot be retained or an Owner decision is pending. Only the last case
+  calls for a freeze-only run.
 - The parent owns only the dispatched unit and remains "the parent" for
   sub-agents, reviews, verification, and commits. It never selects another
   task; it commits, reports, and ends the run.
-- Report to Muse if the contract is unidentified, a
+- Report to Muse if the scope is unidentified, a
   [stop condition](#autonomous-design-decisions-and-stop-conditions) applies
   or required verification cannot proceed. Do not select other work.
 - The dispatch's model and reasoning setting take precedence over the defaults
@@ -132,7 +125,7 @@ Before editing, identify the exact clauses, each case's purpose, old/new
 expected results, and the smallest affected fixture/assertion scope. Record
 durable boundaries in the task contract or owner document; keep concrete
 proposals and causal evidence outside `doc/` and reference them in the commit.
-Independent specification and test-intent reviews must confirm the correction
+Independent review of the specification and test intent must confirm the correction
 from the specification, preserving unrelated assertions and required coverage.
 Apply the dedicated soundness-review triggers in [Task Workflow](#task-workflow),
 and independently recompute changed hashes from their owning algorithms. Observed implementation
@@ -329,8 +322,8 @@ obligation, not merely by source module.
 
 The crate plan is the ordered compact crate-level index. Every task placed in
 that index has a paired contract: the English plan links the English contract
-and the Japanese plan links `../../task_contracts/ja/<ID>.md`. Small localized
-work that does not require a contract is not added as a crate-plan task row.
+and the Japanese plan links `../../task_contracts/ja/<ID>.md`. Omit routine
+work that uses existing references from this index.
 Do not copy purpose, task readiness, status, audit impact, or the complete task
 contract into the plan; those facts belong to the contract. Crate-level
 responsibility and readiness remain plan-owned.
@@ -372,9 +365,8 @@ For `repo_metadata_conflict`, report only. Do not repair it automatically.
 
 ## Canonical Task Contracts
 
-Author one English contract for any task that needs a freeze, crosses
-owner documents or fixes an API, test, file, diagnostic, count or hash.
-Track its generated Japanese pointer alongside the contract.
+When [dispatch](#dispatch-boundary) requires a contract, keep its English
+text and Japanese pointer together.
 
 ```text
 doc/design/task_contracts/en/<task-id>.md
@@ -382,8 +374,8 @@ doc/design/task_contracts/ja/<task-id>.md
 ```
 
 `<task-id>` must match `[A-Za-z0-9][A-Za-z0-9._-]*` and be identical in both
-trees. Keep each file within the [budgets](#volume-and-scope-review).
-On creation or authorized update, derive the JA file automatically from
+trees. Preserve the [documentation ratchet](#documentation-volume-ledger).
+On creation or authorized update, derive the JA file from
 the EN heading, ID and owner links in source order. Copy the complete
 `# Task <id>:` heading. Follow it with `canonical English:` and a relative
 link labelled `英語契約`, then one relative JA plan link per line labelled
@@ -393,13 +385,8 @@ for unpaired owners. Omit consumer links. Retain the EN
 `Canonical language: English` marker, reciprocal pointer and owner index
 links. Reject ambiguous owners.
 
-Use one renderer for automatic pre-freeze output and the in-memory
-comparison in `mizar-test` contract lint. Require byte equality (UTF-8,
-LF, final newline), paired paths, valid links, fragments and backlinks.
-Fix drift at the EN source. This rule takes effect only after generation and
-the lint comparison are implemented together and independently verified.
-Until then the existing paired-file
-requirements apply. Preserve unique legacy content and redirects under
+Check paired paths, links, fragments and backlinks. Preserve unique
+legacy content and redirects under
 [Migration policy](#migration-policy).
 
 The contract cannot override language semantics, test intent, diagnostics
@@ -439,40 +426,30 @@ refuses new byte ranges, `-byte` sizes, and Surface row counts). Module,
 harness, and plan documents are otherwise updated when the family opens and
 closes, not per slice.
 
-Keep run evidence and handoff out of contracts. The
-[task checkpoint](../../AGENTS.md#commits-and-push) references the logs.
-Preserve the [documentation ratchet](#documentation-volume-ledger).
-
 ### Single-owner documentation rule
 
-Each derived fact has one live owner. The task contract owns orchestration and
-indexes owner-local details; it does not become a second copy of module design.
-The synchronized English/Japanese pair counts as one logical derived owner.
-Module documents own durable public/private API, invariants, validation,
-ownership, and module-local test design; harness documents own only their
-private routes and consumer deltas; traceability documents own manifest relationships,
-coverage audits own coverage status and follow-up ownership, boundary audits
-own module-layout decisions, bilingual audits own parity evidence, and todo
-documents own concise sequencing status. Crate-plan task entries contain only
-the ordered task/contract links; the other mandatory crate-level plan sections
-continue to own responsibility, specification/test inventory, gaps, audit
-expectations, readiness, and exit criteria.
+Each derived fact has one live owner. An EN/JA pair counts as one.
+Contracts own orchestration and index owner details. Modules own durable
+APIs, invariants, validation, responsibilities and local test design.
+Harness documents cover private routes and consumer deltas. Traceability
+owns manifest relationships. Coverage, boundary and bilingual audits own
+status and follow-up, module layout and parity evidence respectively.
+TODOs sequence work. Keep [crate plans](#crate-plan-template) and
+lint-required inventories and public-enum policies with their owners.
 
-Update only documents whose owned state changes. There is no required fan-out
-file count, and repeated boilerplate is not synchronization evidence. Measured
-verification counts and hashes stay outside design documents. Leave
-unaffected audits untouched.
+Edit only affected sections in place. Replace duplicate explanations,
+even if reworded, with links where useful. Remove obsolete instructions,
+boilerplate and details evident from code. Preserve rationale, exceptions, test
+obligations, traceability, EN/JA correspondence, links and frozen history.
+Retain and flag disagreements or unclear ownership. Keep execution history
+in Git and existing logs via the [checkpoint](../../AGENTS.md#commits-and-push).
 Contracts link to owner documents; module, harness, audit, and traceability
 documents never link back to a contract. A contract is linked only from
 `doc/design/todo.md`, crate plans, crate todos, and the coverage audit.
 
-Stable module inventories and public-enum policies remain in their existing
-owner documents when required by repository lint.
-
 ### Migration policy
 
-Apply the contract structure to new tasks. Historical task appendices are
-frozen logs and need not be rewritten. An ordinary semantic task does not
+Historical task appendices are frozen logs. An ordinary semantic task does not
 rewrite them. Migrate an active or reopened task only as a separate
 documentation task: first move every unique contract, API, test-intent,
 classification, deferral, traceability, and verification fact to its designated
@@ -529,7 +506,7 @@ deletion or change semantic/coverage ownership.
 Share one snapshot across the assigned roles. The review packet contains
 
 - canonical authority and exact specification/test references
-- the frozen English contract identity, companion pointer and diff
+- scope references or the frozen English contract identity, pointer and diff
 - linked owner-document and implementation/test diffs
 - gap classifications, scope exclusions, audit/traceability impact, and
   verification status
@@ -550,51 +527,31 @@ small:
 
 - Locate with `rg -n` and read bounded line ranges. Never print a whole large
   source, test, or log file; read logs through failure markers or `tail`.
-- Delegate broad inventories to a deterministic-inventory sub-agent that
-  returns conclusions, not file dumps.
 - Wait on a background long test with one blocking wait on its process, and
   on sub-agents with one long blocking wait, not repeated sleeps or log
   polling; every poll re-sends the whole parent context.
 
 ## Volume And Scope Review
 
-Check both concerns on every diff. The implementation reviewer (combined
-reviewer for pattern, equivalence reviewer for light) covers each in the
-existing report unless a separate read-only reviewer is required below.
-Apply each trigger independently. Uncertainty requires separate review.
+Include both checks in the independent review of every diff at every tier.
+Escalate unresolved concerns under [Task Workflow](#task-workflow).
 
-- **Volume.** Require separate review for any budget overrun, new file
-  other than a routine contract, generated pointer or ordinary test file,
-  public type, field or API, suspected single-use abstraction, duplicate
-  representation or documentation fan-out. Retain the pattern sampling
-  rule below. Remove lines, files, tests or paragraphs unsupported by
-  the specification, `.miz` test, expectation or frozen contract.
-  Those routine additions alone never trigger separate review; all other
-  triggers still apply. Confirmed excess blocks completion. Prior approval
-  rules still apply.
-- **Consistency.** Require separate review for semantic, trust or soundness
-  work. Otherwise fold only when the parent compares changed paths and the
-  contract with owner documents and the reviewer confirms no change to
+- **Volume.** Check new files, public types, fields, APIs, single-use
+  abstractions and duplication. Remove unsupported changes. Counts and
+  ratios guide review and alone require neither delegation nor Owner
+  approval. The [automated ratchet](#documentation-volume-ledger) still applies.
+- **Consistency.** The parent and reviewer compare changed paths and the
+  agreed scope with owner documents. Check and reconcile any changes to
   durable public or private invariants, accepted inputs or refusals,
   diagnostics, owner or consumer boundaries, exit criteria, trust effects,
   trace or coverage (including ownership and deferrals). Review affected
   source, owner text, bilingual links and audit together. Apply the
   [single-owner rule](#single-owner-documentation-rule).
 
-Check these budgets against the actual diff and `volume:` totals.
-
-| Measure | Limit without prior user approval |
-|---|---:|
-| task-contract length, per language | 60 lines and 660 words |
-| documentation lines added per task, all commits | 200 |
-| documentation added versus production added | 2 : 1; test-only exception below |
-| production lines added per task | 300 without a presented plan |
-
-For a task with changes confined to tests, fixtures, test infrastructure outside
-production code, and necessary derived documentation, replace the ratio with a
-60-line derived-documentation cap. Documentation-only tasks are excluded. All
-other frozen scope, contract/ledger, single-owner, authority, review, and
-verification requirements remain unchanged.
+Use `volume:` to flag additions above 200 documentation lines or twice the
+production additions. For tests, fixtures and test infrastructure alone,
+use 60 derived documentation lines instead of the ratio. Skip the ratio for
+documentation-only work.
 
 ## Documentation Volume Ledger
 
@@ -619,48 +576,29 @@ and serialize builds sharing a target directory. Before full or solver
 checks apply the [solver requirements](ci_receipt_model.md#solver-preflight),
 including their activation boundary.
 
-- **Each changed task.** Use the commands in [AGENTS.md](../../AGENTS.md#verification).
-  Run fmt, Clippy, both `lint_policy` suites, new and changed regressions,
-  affected owner, unit and corpus checks and a short real E2E for executable
-  changes. For documentation alone (including a freeze), run both lints,
-  affected ledger checks and local link/fragment checks. For pattern use
-  [Pattern gates](#pattern-gates-bounded-repeat-of-a-reviewed-family).
-  Every tier remains subject to the triggers below.
-- **Relevant changes:** run the affected long tests immediately when their
-  obligations are changed: proof/kernel/acceptance, evidence participants,
-  policy, identity/hash, canonical bytes/schema, snapshot/cache/replay,
-  broad recovery, or test harness/selection. If impact cannot be bounded,
-  run the full suite. Dependency reachability alone does not make every long
-  matrix mandatory for a localized parser change; select by test obligation.
-- **At most ten changed tasks:** full `cargo test` must pass before completing
-  the tenth task since the last full success. Count repository-changing tasks,
-  including documentation changes; exclude read-only investigation and review
-  retries. Task splitting, conversation restarts, and branch changes do not
-  reset the outstanding count or discard inherited unverified changes.
-  Under two-lane operation the count is the orchestrator's count of
-  tasks landed on local `main`; a lane-branch unit counts when it lands
-  there. When a landing makes the count ten the orchestrator dispatches
-  no further changing unit to `main` and seals that revision; one unit
-  already awaiting integration may land first, so a sealed batch holds
-  ten or eleven tasks. Muse requests publication at this cadence and
-  verifies that exact sealed revision.
-- **Integration and exit:** full `cargo test` must pass on the tree being
-  integrated before any push, merge, release, crate exit or milestone
-  exit, even when fewer than ten tasks have accumulated. A local
-  intermediate task commit may remain pending full regression.
-  Landing a local lane branch on unpushed local `main` by rebase and
-  fast-forward is a task landing, not a merge under this clause: it
-  owes the per-task checks on the integrated tree, and the full run
-  when the unit and the commits it was rebased over changed the same
-  file, when the rebase needed conflict repair, or when a
-  relevant-change trigger applies.
-- **Failure or missing state:** stop adding feature changes after full failure;
-  investigate from the last full success, repair, and obtain full success.
-  Missing or ambiguous full-success/count evidence blocks further feature
-  work and deferral until full success covers all outstanding changes.
-  Only such a success resets the count.
-- **Policy change:** a change to verification policy or test selection
-  requires full `cargo test` immediately.
+- **Each change.** Run [fmt and affected-crate Clippy](../../AGENTS.md#verification),
+  new and changed regressions, affected owner, unit and corpus tests and
+  a short real E2E for executable changes. Check affected documentation and
+  ledger lints and local links and fragments whenever their inputs change.
+  Apply [pattern checks](#pattern-gates-bounded-repeat-of-a-reviewed-family)
+  where relevant. Run broader checks early for unclear impact or risk triggers.
+- **Regression.** Run affected long tests when their obligations change.
+  Run unfiltered `cargo test` with genuine solvers by the tenth changed task
+  since the last covering local full success. Require it immediately for
+  recovery, high-risk or unbounded changes, significant conflict resolutions,
+  crate and milestone exits and release candidates. High risk includes proof,
+  Kernel, acceptance, trust, verification policy and test selection changes.
+  Review evidence, identity, schema, cache, replay and harness changes for
+  those risks. Apply [test integrity and independent weekly checks](ci_receipt_model.md#local-development).
+- **Cadence.** Muse counts each changed task, including documentation, once
+  at local landing. Carry the count across branches, sessions and failed
+  runs. Reset only on a full success covering all outstanding local changes.
+- **Failure or missing state.** Promptly check whether reported failures
+  apply to the local tip. Missing publication history and failures confined
+  to old main block publication only. A local failure or missing required
+  local evidence stops feature work until the affected checks pass with
+  complete evidence. Require a covering full success before resuming if
+  the local full run failed or the local baseline or count is uncertain.
 - **Other work.** Name the trigger or report focused checks with full
   regression pending. A review round alone never triggers full regression.
   Name any unbounded obligation. Keep reasons and deadlines for deferred
@@ -670,28 +608,31 @@ including their activation boundary.
 
 Muse may stage several reviewed tasks from isolated worktrees for one
 integration point. Use existing dependency order and commit IDs. Require
-compatible contracts, independent write sets and passing task gates.
+compatible scopes, independent write sets and passing task gates.
 Retain each task's tier, reviews, checkpoint and count. A family bundle
 inside one dispatch is one task. A batch of N tasks still counts N.
 
 Assemble commits in order on an isolated local integration branch.
-Cut the batch at any immediate trigger or cadence boundary. Split out
-conflicts and dependencies for affected review. Same-file rebases and
-conflict repairs still require full testing. Review interactions across
-the base-to-tip diff. New semantic or trust effects require full promotion;
-apply the dedicated soundness-review triggers in [Task Workflow](#task-workflow).
+Split at any immediate trigger or the tenth task since the last covering
+local full success. With nine outstanding, check the first task of a batch
+in full before landing it or proceeding to the rest. Isolate conflicts and
+dependencies for affected review. Review interactions across the base-to-tip
+diff. New semantic or trust effects require full promotion. Apply the
+dedicated soundness-review triggers in [Task Workflow](#task-workflow).
 
-For one local fast-forward, run the union of all per-task landing checks
-and interaction tests once on the final tip before landing. Deduplicate
-only identical checks under [Evidence reuse](#evidence-reuse). If any
+Before each local landing, run workspace-wide Clippy, both `lint_policy`
+suites, the union of focused checks and interaction tests once on the exact
+combined tip. Reuse matching [evidence](#evidence-reuse). If any
 intermediate revision lands separately it owes its own checks. Never
-pool results from different trees. A merge still requires full regression.
+pool results from different trees.
 
-Seal the final source and base once for publication. Apply
-[local admission](ci_receipt_model.md#verification-stages) to that exact
-result. On failure, stop, isolate the offending change from the last good
-revision and recheck the repaired integration. Recompute coverage after
-any change of base, tree or inputs. No partial publication or count reset.
+Require full success on that exact tip before landing only when due under
+[Verification Cadence](#verification-cadence). A routine local batch, merge,
+fast-forward or same-file rebase alone does not trigger full regression.
+Keep unrelated ready work moving around a pending decision. On failure,
+isolate the change from the last good revision and verify the repair.
+[Publication](ci_receipt_model.md#verification-stages) remains separate.
+Pushes still require full regression and Owner authorization.
 
 ### Evidence reuse
 
@@ -702,8 +643,7 @@ Compare lockfile, dependencies, toolchain, host/target, profile, features,
 flags, environment, solver pins and probes, resource and thread settings,
 command, selection, policy and test inventory. Require an immutable snapshot,
 complete matching log, expected cases and actual successful exit.
-If evidence is missing, stale, ambiguous
-or different, run the check anew. A build cache hit proves no result.
+Repeat only missing or invalidated checks. A build cache hit proves no result.
 
 After a fix, reassess the affected obligations and check the resulting
 tree. Reuse across reviewers or simultaneous triggers never extends a
@@ -711,8 +651,8 @@ result to another tree. The sole cross-command exception is
 [lint coverage within a signed full run](ci_receipt_model.md#reusing-a-signed-full-run).
 Compare the actual target invocations and conditions in that case.
 Keep distinct corpus commands, assertions, fmt, Clippy and E2E.
-A worker full run can satisfy local cadence only. Publication and weekly
-reconciliation retain their own custody requirements.
+A worker full run can satisfy local cadence only. Keep weekly execution
+independent and preserve separate publication requirements.
 
 ### Focused selection
 
@@ -724,7 +664,7 @@ commands compatible: `resolver` and `evidence` mean `heavy`; all others mean
 
 | Scope | `quick` | `standard` | `heavy` |
 |---|---|---|---|
-| `docs` | — | `mizar-test` lint only. Also run Checker lint and applicable links/ledgers. | — |
+| `docs` | — | `mizar-test` lint only. Apply [cadence](#verification-cadence) for other checks. | — |
 | `parser` | syntax/parser/frontend library tests | all three crates, parse-only/syntax-smoke corpus, short Driver publication | — |
 | `verifier` | checker/kernel/proof/VC library tests | all four crates, proof-verification corpus, Driver positive/refusal cases | — |
 | `resolver` | resolver library tests | resolver crate, declaration-symbol corpus, genuine Driver binding/refusal cases | edit-versus-clean matrix |
@@ -796,19 +736,15 @@ for identical shape and bundle them under the rule above.
 Pattern-tier requirements (all mandatory):
 
 1. identify the predecessor and each added shape in the contract or ledger,
-2. one independent combined implementation and test-sufficiency review
-   for the unit. A departure from the pattern requires full promotion,
-3. apply the [conditional checks](#volume-and-scope-review). Require a
-   separate volume review at least once per three slices and with each
-   bundle, earlier on a trigger. Retain independent consistency review
-   for changes to owner documents,
+2. one independent [combined review](#task-workflow) for the unit.
+   A departure from the pattern requires full promotion,
+3. include [volume and consistency](#volume-and-scope-review) in that
+   assessment, including changes to owner documents,
 4. required verification under [Verification Cadence](#verification-cadence),
-   which for a pattern slice is `cargo fmt --check`, Clippy, the owner
-   module's test group, the family's oracle and metamorphic cases, and the
-   ledger lints; the corpus, Driver, and documentation groups run once per
-   three pattern slices or with separate volume review, whichever comes first, and
-   with every bundle. The family's focused checks bound the impact, so full
-   `cargo test` follows the cadence triggers only;
+   including the owner module's test group, family oracle and metamorphic
+   cases and ledger lints. Run additional corpus, Driver and documentation
+   groups every three pattern slices, on a volume concern or with any bundle,
+   whichever comes first.
 5. one task commit naming the tier, predecessor and all included slices.
 
 ### Light gates (zero-credit structural transport)
@@ -827,7 +763,7 @@ Light-tier requirements (all mandatory):
    expectations, `spec_trace` rows/status, or production Rust behavior;
 2. every removed or moved fact retains exactly one live owner (single-owner
    rule), with language-local redirects where the rulebook requires them;
-3. one independent equivalence review with [conditional checks](#volume-and-scope-review)
+3. one independent equivalence review including [scope and consistency](#volume-and-scope-review)
    and finding-specific re-review as needed,
 4. required verification under [Verification Cadence](#verification-cadence)
    passes, including affected doc/ledger and local link/fragment checks;
@@ -865,12 +801,13 @@ all hard gates pass:
 
 Use gate decisions in place of numeric quality ratings for all future
 work, including older exit instructions. Preserve historical evidence.
-For full work, an independent read-only reviewer decides pass or open
+The same independent reviewer can close the final check in the combined
+assessment. For full work, that reviewer decides pass or open
 on each hard gate against the final tree and the frozen scope. Check the
-review dispositions, budget and verification evidence, including any full
+review dispositions, scope and verification evidence, including any full
 trigger. Record residual risks with reason, owner and unblock condition.
 Blocking or high findings, expectation drift, unapproved semantic or
-trust changes, missing reviews or checks, unapproved excess, misplaced
+trust changes, missing reviews or checks, unsupported changes, misplaced
 run evidence or a changed freeze leave the task open. Only intermediate
 tasks without a due trigger may leave periodic regression pending.
 Reassess any changed result before closing.
@@ -882,7 +819,7 @@ Link it from the response and pull request. Keep it outside `doc/`.
 
 - Identify the candidate, milestone, inclusions, exclusions and decision.
 - Link each hard gate to its pass/open disposition and evidence. Include
-  the exact-tree full run, signed evidence and corpus plan
+  the exact-tree full run, signed evidence for publication and corpus plan
   (`cargo run -p mizar-test -- plan --tests-root tests --manifest tests/coverage/spec_trace.toml`).
 - Identify human review paths in `doc/spec/en/` and `tests/**/*.miz`.
   Summarize changed expectations by test, intent, outcome, phase,
@@ -914,7 +851,7 @@ expansion, and lower-stage changes to the parent without unauthorized edits;
 they must not invent semantics or derive new test intent.
 
 Sub-agent lifecycle: start each sub-agent from a fresh packet for one review
-phase or one implementation packet of one task. Close it once the parent has
+assignment or one implementation packet of one task. Close it once the parent has
 integrated its result, and never reuse it for a later task. Only the parent
 delegates; sub-agents do not spawn sub-agents. Replace a sub-agent that needs
 compaction with a fresh one holding a narrower packet.

@@ -13,13 +13,13 @@ A dispatch comes from Muse, or from the user acting in that role (including a
 request ending with "Codex agent を使い、AGENTS.md のワークフローに従って、
 完了まで進めてください。"). It covers one unit under the protocol's
 [Dispatch Boundary](doc/design/autonomous_crate_development.md#dispatch-boundary).
-Freeze before implementation. A unit including both counts once. Muse may
+Fix scope before implementation. A unit including a freeze counts once. Muse may
 integrate several completed units together without combining dispatches.
 
 A dispatch carries:
 
-- the task contract path (or task id and scope for a chat-specified change)
-  and its authority paths;
+- the task id, scope and authority paths, including the applicable TODO row
+  or contract and acceptance tests;
 - the gate tier, when already decided; a full tier for a further slice of a
   family with a full-tier predecessor names the pattern criterion it fails;
 - the previous verification checkpoint (last full success and outstanding
@@ -27,7 +27,7 @@ A dispatch carries:
 - `push: yes|no`;
 - the model and reasoning setting.
 
-Derive missing fields from the contract and `git log -5 --format=full`.
+Derive missing fields from those references and `git log -5 --format=full`.
 Name derived fields in the response. Never infer permission to push or
 assume a clean verification state. Apply the missing-state rule in
 [Verification Cadence](doc/design/autonomous_crate_development.md#verification-cadence).
@@ -40,7 +40,7 @@ assume a clean verification state. Apply the missing-state rule in
 - Resolve implementation and test-infrastructure gaps autonomously under the
   existing specification, test intent, and scope. Stop only when a protocol
   [stop condition](doc/design/autonomous_crate_development.md#autonomous-design-decisions-and-stop-conditions)
-  applies or the contract cannot be identified from the dispatch; then report
+  applies or the scope cannot be identified from the dispatch; then report
   instead of substituting other work.
 - The dispatch's model and reasoning setting override every default. The
   protocol's routing table governs only sub-agents inside the task.
@@ -55,8 +55,8 @@ assume a clean verification state. Apply the missing-state rule in
   use. Inline first; abstract only at three or more real call sites.
 - For changes exceeding 300 production lines or adding a public seam, present
   the plan first; this alone does not require approval.
-- Record decisions and boundaries in design documents. Keep execution
-  evidence in the checkpoint below. Preserve the documentation ratchet.
+- Apply the [single-owner rule](doc/design/autonomous_crate_development.md#single-owner-documentation-rule)
+  in edited sections. Preserve the documentation ratchet.
 - Declare the gate tier (full, pattern, or light) before implementation. A
   further slice of a reviewed family is pattern tier unless it fails a named
   pattern criterion. A slice updates its family ledger row; module and harness
@@ -78,29 +78,24 @@ Codex is the parent: it owns integration, final verification, staging, and
 committing. Follow [model routing](doc/design/autonomous_crate_development.md#delegation-and-model-routing)
 and give each sub-agent a self-contained [review packet](doc/design/autonomous_crate_development.md#economical-review-packets)
 with a clear write scope and no pre-stated conclusion. A sub-agent serves one
-review phase or implementation packet, is closed after integration, and never
-spawns sub-agents. Each review phase gets at most two re-reviews; then the
-parent decides. Keep the parent context small:
+review assignment or implementation packet, is closed after integration, and
+never spawns sub-agents. Use one independent reviewer through final checks
+for ordinary work. Keep the specialist and escalation rules in Task Workflow.
+Keep the parent context small:
 
 - `AGENTS.md` is already in context; do not print it. Locate protocol
   sections with `rg -n '^##'` and read only those the tier needs.
 - Locate with `rg -n`, then read at most about 150 lines per range; cap each
   tool output at about 4,000 tokens.
-- Delegate source inventories across more than two files to an inventory
-  sub-agent, and production changes beyond about 150 lines to an
-  implementation sub-agent; the parent integrates.
-- Give a test sub-agent the contract's complete test matrix in its first
-  packet; later messages carry only findings or packet corrections. Split a
-  matrix of more than six cases into two parallel packets with disjoint
-  files or appended modules.
+- Delegate or split work when parallelism or context isolation helps. Give
+  each writer a disjoint scope and test authors the full applicable matrix
+  up front. Follow up only for findings or packet corrections.
 - When every case of the test matrix depends on one shared fixture that no
   existing test constructs, establish that fixture and confirm that one case
   passes its setup before writing the other cases or starting a further test
   packet. If establishing it needs work outside the unit's scope, the
   protocol's stop conditions apply at that point: report it without writing
   the remaining cases.
-- Follow [Task Workflow](doc/design/autonomous_crate_development.md#task-workflow)
-  for the review order, parallel read-only work and conditional checks.
 - Wait for sub-agents with `wait_agent` and a timeout of at least 300 seconds,
   and for a long command with one blocking wait on its process; never loop
   `sleep` and log `tail`.
@@ -119,6 +114,7 @@ stops, usage limits, and protocol stop conditions.
 
 ```sh
 cargo fmt --check
+cargo clippy -p "$crate" --all-targets --all-features -- -D warnings
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test -p mizar-checker --test lint_policy
 cargo test -p mizar-test --test lint_policy
@@ -133,11 +129,11 @@ Parent and sub-agents share `target/`, where Cargo serializes builds; do not
 start a build whose result is not needed yet.
 
 Use [Verification Cadence](doc/design/autonomous_crate_development.md#verification-cadence)
-to select commands above, affected groups and E2E, apply the
-[solver preflight](doc/design/ci_receipt_model.md#solver-preflight) and
-determine whether existing evidence qualifies. Keep full logs outside `doc/`.
-A full failure stops feature work. Only the orchestrator can admit a
-[sealed publication](doc/design/ci_receipt_model.md#verification-stages).
+to select checks for each affected crate and integration, reuse evidence
+and distinguish local blockers from publication-only failures.
+Apply the [Owner's local rules](doc/design/ci_receipt_model.md#local-development)
+and [solver preflight](doc/design/ci_receipt_model.md#solver-preflight).
+Keep full logs outside `doc/`.
 
 ## Documentation
 
@@ -146,10 +142,9 @@ A full failure stops feature work. Only the orchestrator can admit a
   existing paired trees keep their pairing; other `doc/design/` documents are
   English-only with pointer stubs. Details: `.claude/CLAUDE.md` and
   `doc/design/documentation_compaction_rules.md`.
-- Author task contracts in English. Generate the tracked Japanese pointer
-  under [Canonical Task Contracts](doc/design/autonomous_crate_development.md#canonical-task-contracts).
-- Each derived fact has one live owner; other documents link to it. Historical
-  task sections are frozen logs migrated only through
+- Follow [Canonical Task Contracts](doc/design/autonomous_crate_development.md#canonical-task-contracts)
+  when a contract is required. Historical task sections are frozen logs
+  migrated only through
   `doc/design/task_contracts/legacy_compactions.tsv`.
 
 ## Commits And Push
@@ -165,7 +160,7 @@ Generate fields from the dispatch, review results, gate logs and diff.
 Reference long records by path. Never amend a sealed commit to add evidence.
 
 ```text
-Task: <id, tier, reviewed EN blob or chat reference, predecessor/slices if applicable>
+Task: <id, tier, authority references or reviewed EN blob, predecessor/slices if applicable>
 Reviews: <roles, dispositions, removals or triggered exceptions, residual risk reference>
 Checks: <checked tree, command/result/log references, heavy decisions>
 Verification: <last full revision or self, outstanding count, trigger, full result or pending>
@@ -179,17 +174,14 @@ task budgets when a separate freeze is required. For a lane, reference the
 inherited checkpoint and mark landing pending. Muse derives subsequent state
 from landed tasks and the latest covering full result in its existing log.
 
-Only `push: yes` authorizes publication through Muse's custody procedure.
+`push: yes` only requests publication through Muse. Require separate Owner
+authorization and [publication controls](doc/design/ci_receipt_model.md#verification-stages).
 Lane dispatches carry neither push nor a batch cadence trigger. Report a
 blocked requested push as incomplete.
 
 ## Final Response
 
-Automated response and next-dispatch generation takes effect only after its
-implementation and verification. Until then compose the same fields manually
-from the checkpoint; retain all evidence and verification-state fields.
-
-Render this view from the checkpoint and publication outcome. For a stop
+Use the checkpoint and publication outcome. For a stop
 without a commit, use the available run evidence and identify missing data.
 Use one line per field and nothing else.
 

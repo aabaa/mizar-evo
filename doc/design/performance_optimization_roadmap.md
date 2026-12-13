@@ -1,6 +1,6 @@
 # Performance optimization roadmap
 
-Canonical language: English. Planning inventory, not a second dispatch queue. The [top-level TODO Sequential Execution Plan](./todo.md#sequential-execution-plan) is the sole ordering authority; package rankings and earlier lane/VC53-E1 sequencing are historical inputs, not dispatch authorization. Phase 5a recovery requires independent review and owner authorization; Phase 5b ordinary development requires R0. Owner-gated scope remains excluded. Audit base: `5593498e1d43240af96368732b2dfc93392f65a6` (2026-11-23). Findings are static observations, not measured speedups. Rows are work packages, not permission to dispatch unfrozen implementation contracts. Reconcile current local/in-flight work, verify each finding against current code and freeze a paired owner contract before dispatch. Existing owner tasks take precedence over duplicate work.
+Canonical language: English. Planning inventory, not a second dispatch queue. The [top-level TODO Sequential Execution Plan](./todo.md#sequential-execution-plan) is the sole ordering authority; package rankings and earlier lane/VC53-E1 sequencing are historical inputs, not dispatch authorization. Phase 5a recovery requires independent review and owner authorization; Phase 5b ordinary development requires R0 and explicit GO. Owner-gated scope remains excluded. Audit base: `5593498e1d43240af96368732b2dfc93392f65a6` (2026-11-23). Findings are static observations, not measured speedups. Rows are work packages, not permission to dispatch unfrozen implementation contracts. Reconcile current local/in-flight work, verify each finding against current code and freeze a paired owner contract before dispatch. Existing owner tasks take precedence over duplicate work.
 
 > Phase 4 owner-approved [Batch 19A decisions](spec_phase4_19a_decisions.md) supersede conflicting historical MVM/backend and sequencing targets. Reuse existing PERF contracts only after reconciliation in 19B. Measure real vertical source routes, dependency footprint versus total library size, cold/warm/edit, RSS, copy/compile/run/evidence costs. For independent SAT and proof-time Rust, start supervised subprocesses and separate startup/IPC/search/witness/check timings; preserve future resident workers/pools and Metis-like small-FOL evidence generation without enlarging TCB. Avoid speculative frameworks; optimize based on measurements. 19C investigates costly development-test targets without weakening tests. Existing release gates and the Phase 5a/5b boundary remain.
 
@@ -8,7 +8,7 @@ Canonical language: English. Planning inventory, not a second dispatch queue. Th
 
 - Preserve FOL semantics, acceptance policy, independent Kernel checking, canonical external outputs, diagnostics and provenance. No skipped trust checks, fabricated proof status, coverage changes or arbitrary new resource limits for speed.
 - Reuse immutable producer results; do not replay upstream computation merely to cross a process-local owner boundary. Disk/untrusted payloads require validated context and structural/semantic authority as appropriate.
-- Measure before and after on identical workloads; distinguish cold/warm/edit, test compile/run and product runtime. Record results outside doc; no numeric speed gate before baselines. Preserve local receipt rules and active test obligations.
+- Measure before and after on identical workloads; distinguish cold/warm/edit, test compile/run and product runtime. Record results outside doc; no numeric speed gate before baselines. Preserve active test obligations and [local verification](ci_receipt_model.md#local-development).
 - Package dependencies below describe readiness, not a second execution order. B (structural debt) informs dependent implementation; C (Step 6/7 integration) follows actual producers, with C05 coordinated with C01/C03. D/E remain measured optimization work. Use the top-level Sequential Execution Plan for dispatch and the Phase 5a/5b boundary for authorization.
 
 ## Existing work to reuse
@@ -180,7 +180,7 @@ unfiltered full runs separately.
 4. For edit cost only, compare a measured family split with `doc_profiles`
    as precedent. Require a reviewed one-to-one case mapping, identical
    assertions, outputs, ignored inventory and ordinary full selection.
-   Reconcile any changed qualified names with custody before admission.
+   Reconcile changed qualified names against the reviewed baseline.
    Keep feedback profiles local.
 
 Change one factor at a time in isolated matched runs. Repeat each arm at
