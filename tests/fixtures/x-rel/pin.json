@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "source_origin": {
+    "repository": "https://github.com/aabaa/mizar-evo-base",
+    "revision": "92133a5f69dbb8c5c1ccfcdd359ab6754eb3d04c",
+    "package": "evo_foundation",
+    "version": "0.1.0",
+    "transport_owner": "Base only; this Processor fixture is byte-identical transport",
+    "predecessor": "173426c29117f8e0931cf5eadb45036711a680c7"
+  },
+  "toolchain": {
+    "mizar_edition": "2025",
+    "mizar_requirement": "=0.1.0",
+    "rust_edition": "2024"
+  },
+  "sha256": {
+    "license": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+    "subset": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+    "truth": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+    "interface": "ee5e78b6a1735834529d95fb66e68ec92c14ca54dfb9997b1a9bab15db8d9570",
+    "context": "01565f988eae6bbef3bae75d6e19f0325a39278f4b536b241738ef1c306e9311",
+    "relations": "47d905a18d4155400a09653c787bba32207177d047c429adcfafce085cf507cf",
+    "relations_inventory": "a2d9a9b22ec9f4d61637a76df1fced6ad1874e298edecd4d780008aa79b9203d"
+  },
+  "status": "content identity only; no proof admission or authenticated interface authority",
+  "files": {
+    "Cargo.lock": "9f315e0ac3cfa9510238c30261f38d40a040159c5fd8caac47d7a498e8d5e2d2",
+    "Cargo.toml": "97ae9155103ab3032725aea1b888233b0ae82edfaa05b0147b15966f5f8e4f61",
+    "LICENSE": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+    "foundation/Cargo.toml": "4c0c8fc46d78e3b4da415c8f6d312add004e15e23b3afef79e023c4245393bf8",
+    "foundation/interface.json": "ee5e78b6a1735834529d95fb66e68ec92c14ca54dfb9997b1a9bab15db8d9570",
+    "foundation/src/lib.rs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "foundation/src/subset.miz": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+    "foundation/src/truth.miz": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+    "foundation/src/relations.miz": "47d905a18d4155400a09653c787bba32207177d047c429adcfafce085cf507cf",
+    "foundation/relations.json": "a2d9a9b22ec9f4d61637a76df1fced6ad1874e298edecd4d780008aa79b9203d"
+  },
+  "dependency_assumptions": {
+    "workspace_members": [
+      "foundation"
+    ],
+    "foundation_dependencies": [],
+    "identity": "Cargo metadata resolution key; absolute local source identities are not portable"
+  }
+}

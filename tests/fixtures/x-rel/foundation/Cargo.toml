@@ -1,0 +1,9 @@
+[package]
+name = "evo_foundation"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[package.metadata.mizar]
+edition = "2025"
+toolchain = "=0.1.0"
