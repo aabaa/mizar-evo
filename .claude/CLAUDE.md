@@ -15,7 +15,7 @@
 ## Documentation Volume
 
 - Record decisions and boundaries in design documents. Use the [task checkpoint](../AGENTS.md#commits-and-push) for run evidence. Preserve the [documentation ratchet](../doc/design/autonomous_crate_development.md#documentation-volume-ledger).
-- Author the [English task contract](../doc/design/autonomous_crate_development.md#canonical-task-contracts). Generate the tracked Japanese pointer once generation and its lint comparison are implemented and verified; until then maintain the existing paired files.
+- Follow [Dispatch Boundary](../doc/design/autonomous_crate_development.md#dispatch-boundary) for reuse and [Canonical Task Contracts](../doc/design/autonomous_crate_development.md#canonical-task-contracts) for required pairs.
 
 ## Commit Message Suggestions
 

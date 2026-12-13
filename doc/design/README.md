@@ -169,11 +169,10 @@ are companions when both are present.
 
 ## 4. Canonical Task Contracts (`task_contracts/`)
 
-Author one English contract; generate its tracked Japanese pointer only after
-generation and lint comparison are implemented and verified. Until then maintain
-the existing paired files.
+[Dispatch Boundary](./autonomous_crate_development.md#dispatch-boundary)
+defines when to reuse existing references.
 [Canonical Task Contracts](./autonomous_crate_development.md#canonical-task-contracts)
-defines both paths, limits, links and ownership. Preserve historical
+defines paired paths, links and ownership. Preserve historical
 appendices and redirects under the [migration policy](./autonomous_crate_development.md#migration-policy).
 
 ## 5. Frozen Archives (`archive/`)
