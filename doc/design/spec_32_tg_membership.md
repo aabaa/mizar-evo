@@ -16,6 +16,28 @@ In Mizar 8.1.15 / MML 5.94.1493, [HIDDEN](https://mizar.uwb.edu.pl/version/8.1.1
 
 Record exactly which ordinary TG principles are trusted in the pinned Foundation interface. Audit sethood, extensionality, pairing, union, regularity, replacement and the Tarski universe axiom against that basis. Identify derived results separately, including separation, empty set, finite ordinals and the precise dependent image laws used. For example TARSKI:2, defs 1–5 and scheme 1 distinguish extensionality, constructions and functional replacement. Require checked hypotheses, existence and uniqueness where applicable, conservative constructor/projection and representation proofs and source-to-logic correspondence. This list grants no new axiom, universe restriction, proof or legacy transfer.
 
+## TG authority pin prerequisite
+
+**Proposed for Owner review; no exact pin approved here.** The
+[TG-PIN ready-order entry](todo.md#ready-order) separates this prerequisite
+from S-LOCAL, whose freeze and implementation remain parked. The language
+prelude precedes Foundation (§12.3); Base source cannot create its authority.
+
+Present the following unresolved inputs together for an exact Owner decision:
+
+| Input | Required review material; current disposition |
+|---|---|
+| Language/TG interface | Immutable language edition and authenticated interface revision, source locations and content binding; exact pin not supplied. |
+| Primitive declarations | Authoritative object/set identities, designated `miz_core.in` root and object × set signature; exact identity tuple not supplied. `TGMembership` is only the specification's coherence target label. |
+| Trusted basis | Inventory of trusted principles versus derived results and the required hypotheses/evidence under the obligations above; no exact inventory accepted. |
+| Foundation correspondence | X-BASE's separate source/dependency/declaration pin must agree with the approved language interface; no source or proof admission follows from this proposal. |
+
+The requested decision is approval of that complete, immutable authority
+record, including explicit unresolved proof obligations. This preparation
+does not fill missing inputs or authorize new axioms. Missing, changed or
+incompatible inputs keep S-LOCAL parked; a changed pin requires renewed review.
+The existing first-source handoff and later admission owners remain unchanged.
+
 ## Bounded impact at [planning input](https://github.com/aabaa/mizar-evo/commit/7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f)
 
 | Surface or judgment | Target and regression boundary |
