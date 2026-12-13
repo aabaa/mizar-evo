@@ -1627,3 +1627,881 @@ fn numeric_source_gate_refuses_stale_coordinates_and_incompatible_representation
     assert!(numeric_snapshot_matches_pin(&root));
     fs::remove_dir_all(root).unwrap();
 }
+
+// X-DATA uses lexical summaries collected from the actual inherited modules.
+struct FiniteImports(Vec<mizar_lexer::ModuleLexicalSummary>);
+
+impl LexicalSummaryProvider for FiniteImports {
+    fn resolve_imports(
+        &self,
+        request: &LexicalEnvironmentRequest<'_>,
+    ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+        let imports = request
+            .import_stubs
+            .iter()
+            .enumerate()
+            .map(|(stub_ordinal, stub)| {
+                let module_id = mizar_lexer::ModuleId::new(stub.path.spelling.to_string());
+                assert!(self.0.iter().any(|summary| summary.module_id == module_id));
+                mizar_frontend::lexical_env::ResolvedImportEntry {
+                    stub_ordinal,
+                    stub_span: stub.span,
+                    import: mizar_lexer::ResolvedImport { module_id },
+                }
+            })
+            .collect();
+        Ok(ResolvedImports {
+            imports,
+            summaries: self.0.clone(),
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
+fn finite_root() -> PathBuf {
+    fixture_root().parent().unwrap().join("x-data")
+}
+
+fn finite_imports(root: &Path) -> FiniteImports {
+    FiniteImports(
+        ["numeric", "relations", "subset", "truth"]
+            .into_iter()
+            .map(|name| {
+                let source =
+                    fs::read_to_string(root.join(format!("foundation/src/{name}.miz"))).unwrap();
+                let module = mizar_lexer::ModuleId::new(format!("evo_foundation.{name}"));
+                let local = mizar_lexer::collect_local_lexical_declarations(
+                    &mizar_lexer::scan_raw(&source).unwrap(),
+                    module.clone(),
+                );
+                mizar_lexer::ModuleLexicalSummary::from_exported_symbols(
+                    module,
+                    local
+                        .user_symbols
+                        .into_iter()
+                        .map(|symbol| mizar_lexer::ExportedSymbolShape {
+                            spelling: symbol.spelling,
+                            symbol_id: symbol.symbol_id,
+                            source_module: symbol.source_module,
+                            export_rank: symbol.export_rank,
+                            kind: symbol.kind,
+                            arity: symbol.arity,
+                            operator: symbol.operator,
+                        })
+                        .collect(),
+                )
+                .unwrap()
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn finite_combined_sources_reach_locked_cargo_session_and_real_imports() {
+    let root = finite_root();
+    for predecessor in [relation_root(), numeric_fixture_root()] {
+        let pin: Value =
+            serde_json::from_slice(&fs::read(predecessor.join("pin.json")).unwrap()).unwrap();
+        for path in pin["files"].as_object().unwrap().keys() {
+            assert_eq!(
+                fs::read(root.join(path)).unwrap(),
+                fs::read(predecessor.join(path)).unwrap(),
+                "inherited {path}"
+            );
+        }
+    }
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let resolved = packages(&root);
+    assert_eq!(resolved, packages(&root));
+    assert_eq!(resolved.len(), 1);
+    let package = resolved.values().next().unwrap();
+    assert!(package.dependencies.is_empty());
+    assert_eq!(
+        package
+            .files
+            .iter()
+            .map(|file| file.source_relative_path.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "finite.miz",
+            "numeric.miz",
+            "relations.miz",
+            "subset.miz",
+            "truth.miz"
+        ]
+    );
+    let mut repeated = Vec::new();
+    for _ in 0..2 {
+        let mut loaded = Vec::new();
+        for file in &package.files {
+            let path = package.root.join(&file.normalized_path);
+            let module = file.source_relative_path.trim_end_matches(".miz");
+            let output = Frontend::new(
+                FrontendSourceLoader::new(DiskSourceLoader::new(&package.root)),
+                finite_imports(&root),
+                MizarParserSeam,
+            )
+            .run(
+                SourceUnitRequest {
+                    snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                        "mizar-session-build-snapshot-v1:{}",
+                        "03".repeat(32)
+                    ))
+                    .unwrap(),
+                    input: SourceInput {
+                        package_id: package.package_id.clone(),
+                        module_path: ModulePath::new(format!("evo_foundation.{module}")),
+                        normalized_path: normalize_source_path(&package.root, &path).unwrap(),
+                        edition: package.edition.clone(),
+                        origin: SourceOriginInput::Disk { path: path.clone() },
+                    },
+                },
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap();
+            assert!(
+                output.diagnostics.is_empty(),
+                "{module}: {:?}",
+                output.diagnostics
+            );
+            assert_eq!(output.source.package_id, package.package_id);
+            assert_eq!(
+                output.source.module_path.as_str(),
+                format!("evo_foundation.{module}")
+            );
+            assert_eq!(output.source.origin, SourceOrigin::Disk);
+            let ast = output.ast.as_ref().unwrap();
+            assert_eq!(ast.source_id, output.source.source_id);
+            assert!(ast.token_nodes().iter().all(|id| {
+                let range = ast.node(*id).unwrap().range;
+                range.source_id == output.source.source_id
+                    && range.end <= output.source.source_text.len()
+            }));
+            if module == "finite" {
+                assert_eq!(output.preprocessed.import_stubs.len(), 2);
+                assert!(
+                    output
+                        .tokens
+                        .tokens
+                        .iter()
+                        .any(|token| token.text.as_ref() == "Nat")
+                );
+            }
+            assert_eq!(
+                output.source.source_text.as_bytes(),
+                fs::read(path).unwrap()
+            );
+            assert_eq!(
+                output.source.source_hash,
+                hash_text(&output.source.source_text)
+            );
+            loaded.push((
+                output.source.source_text,
+                output.source.source_hash,
+                output.source.package_id,
+                output.source.module_path,
+                output.source.normalized_path,
+                output.source.edition,
+                output.source.origin,
+            ));
+        }
+        repeated.push(loaded);
+    }
+    assert_eq!(repeated[0], repeated[1]);
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+}
+
+// Filled from the reviewed Base commit and its exact transported manifest.
+const FINITE_REVISION: &str = "34f59e1bc38fc75ecb254069abfc86c12578d6de";
+const FINITE_PIN_SHA256: &str = "8b968f14b17f8601ba6279b5e47960e6cd3c94a27bcb36c63dfb9cb485aa2c50";
+
+fn finite_packet(root: &Path) -> Value {
+    serde_json::from_slice(&fs::read(root.join("foundation/finite-interface.json")).unwrap())
+        .unwrap()
+}
+
+fn finite_statement<'a>(packet: &'a Value, label: &str) -> &'a str {
+    packet["declarations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|declaration| declaration["label"] == label)
+        .unwrap()["statement"]
+        .as_str()
+        .unwrap()
+}
+
+fn finite_snapshot_matches_pin(root: &Path) -> bool {
+    let Ok(raw) = fs::read(root.join("pin.json")) else {
+        return false;
+    };
+    if sha256(&raw) != FINITE_PIN_SHA256 {
+        return false;
+    }
+    let pin: Value = serde_json::from_slice(&raw).unwrap();
+    pin["source_origin"]["revision"] == FINITE_REVISION
+        && pin["source_origin"]["package"] == "evo_foundation"
+        && pin["source_origin"]["version"] == "0.1.0"
+        && pin["files"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(path, digest)| {
+                fs::read(root.join(path))
+                    .is_ok_and(|bytes| sha256(&bytes) == digest.as_str().unwrap())
+            })
+        && fs::read_dir(root.join("foundation/src")).is_ok_and(|entries| {
+            let mut modules = entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".miz"))
+                .collect::<Vec<_>>();
+            modules.sort();
+            modules
+                == [
+                    "finite.miz",
+                    "numeric.miz",
+                    "relations.miz",
+                    "subset.miz",
+                    "truth.miz",
+                ]
+        })
+}
+
+#[test]
+fn finite_packet_has_unique_coordinates_closed_dependencies_and_inherited_identity() {
+    let root = finite_root();
+    assert!(finite_snapshot_matches_pin(&root));
+    let packet = finite_packet(&root);
+    assert_eq!(packet["ownership"]["package"], "evo_foundation");
+    assert_eq!(packet["ownership"]["version"], "0.1.0");
+    assert_eq!(packet["ownership"]["module"], "evo_foundation.finite");
+    for (name, predecessor) in [
+        ("x-rel", relation_root()),
+        ("x-num", numeric_fixture_root()),
+    ] {
+        let raw = fs::read(predecessor.join("pin.json")).unwrap();
+        let old: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(packet["predecessors"][name]["pin_sha256"], sha256(&raw));
+        assert_eq!(
+            packet["predecessors"][name]["revision"],
+            old["source_origin"]["revision"]
+        );
+        assert_eq!(packet["predecessors"][name]["files"], old["files"]);
+    }
+    let source = fs::read_to_string(root.join("foundation/src/finite.miz")).unwrap();
+    assert_eq!(packet["source_files"][0]["bytes"], source.len());
+    assert_eq!(
+        packet["source_files"][0]["sha256"],
+        sha256(source.as_bytes())
+    );
+    let mut labels = std::collections::BTreeSet::new();
+    let mut names = std::collections::BTreeSet::new();
+    for declaration in packet["declarations"].as_array().unwrap() {
+        let label = declaration["label"].as_str().unwrap();
+        assert!(labels.insert(label));
+        assert!(names.insert(declaration["name"].as_str().unwrap()));
+        assert_eq!(declaration["module"], "evo_foundation.finite");
+        assert_eq!(declaration["path"], "foundation/src/finite.miz");
+        let line = source
+            .lines()
+            .nth(declaration["line"].as_u64().unwrap() as usize - 1)
+            .unwrap();
+        assert_eq!(declaration["column"], 3);
+        assert_eq!(line.trim(), declaration["source_head"].as_str().unwrap());
+        assert!(source.contains(declaration["statement"].as_str().unwrap()));
+        let parameters = declaration["parameters"].as_array().unwrap();
+        let signature = declaration["source_head"]
+            .as_str()
+            .unwrap()
+            .split_once(": ")
+            .unwrap()
+            .1;
+        let arguments = signature
+            .strip_prefix(declaration["name"].as_str().unwrap())
+            .unwrap();
+        let arguments = if let Some(arguments) = arguments.strip_prefix('(') {
+            arguments.split_once(')').unwrap().0
+        } else {
+            ""
+        };
+        assert_eq!(
+            parameters
+                .iter()
+                .map(|p| p["name"].as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(","),
+            arguments
+        );
+        let context = format!(
+            "{} {}",
+            declaration["statement"].as_str().unwrap(),
+            parameters
+                .iter()
+                .map(|p| p["type"].as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let tokens: std::collections::BTreeSet<_> = context
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .collect();
+        let dependencies = declaration["dependencies"].as_array().unwrap();
+        for (id, imported) in packet["imported_declarations"].as_object().unwrap() {
+            assert_eq!(
+                dependencies.iter().any(|d| d == id),
+                tokens.contains(imported["name"].as_str().unwrap()),
+                "exact imported dependency {label}: {id}"
+            );
+        }
+        let expected_guard = parameters
+            .iter()
+            .map(|parameter| {
+                let name = parameter["name"].as_str().unwrap();
+                let typ = parameter["type"].as_str().unwrap();
+                if matches!(typ, "set" | "object") {
+                    format!("G_{typ}({name})")
+                } else {
+                    format!("{typ}({name})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" & ");
+        assert_eq!(
+            declaration["input_guard"],
+            if expected_guard.is_empty() {
+                "true"
+            } else {
+                &expected_guard
+            }
+        );
+        if declaration["kind"] == "func" {
+            assert_eq!(declaration["result_guard"], "G_set(it)");
+        }
+        let prefix = &source[..source
+            .find(declaration["source_head"].as_str().unwrap())
+            .unwrap()];
+        let block = prefix.rsplit_once("definition").unwrap().1;
+        for parameter in parameters {
+            assert!(block.contains(parameter["name"].as_str().unwrap()));
+            assert!(block.contains(&format!("be {};", parameter["type"].as_str().unwrap())));
+        }
+        for dependency in declaration["dependencies"].as_array().unwrap() {
+            let dependency = dependency.as_str().unwrap();
+            assert!(
+                labels.contains(dependency)
+                    || packet["imported_declarations"].get(dependency).is_some()
+                    || packet["core_dependencies"].get(dependency).is_some(),
+                "dependency before use: {label}: {dependency}"
+            );
+            assert_ne!(dependency, label);
+        }
+    }
+    for (id, imported) in packet["imported_declarations"].as_object().unwrap() {
+        let source = fs::read_to_string(root.join(imported["path"].as_str().unwrap())).unwrap();
+        let line = source
+            .lines()
+            .nth(imported["line"].as_u64().unwrap() as usize - 1)
+            .unwrap();
+        let label = imported["label"].as_str().unwrap();
+        assert!(id.ends_with(&format!("#{label}")));
+        assert!(line.contains(&format!(" {label}:")));
+        assert_eq!(imported["column"], 3);
+        let owner_file = if id.starts_with("evo_foundation.numeric#") {
+            "numeric-interface.json"
+        } else {
+            "relations.json"
+        };
+        let owner: Value =
+            serde_json::from_slice(&fs::read(root.join("foundation").join(owner_file)).unwrap())
+                .unwrap();
+        let declaration = owner["declarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["label"] == label)
+            .unwrap();
+        let name = declaration
+            .get("name")
+            .or_else(|| declaration.get("head"))
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .split('(')
+            .next()
+            .unwrap();
+        assert_eq!(imported["name"], name);
+    }
+    for dependency in packet["core_dependencies"].as_object().unwrap().values() {
+        let inventory: Value = serde_json::from_slice(
+            &fs::read(root.join(dependency["path"].as_str().unwrap())).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            inventory
+                .pointer(dependency["pointer"].as_str().unwrap())
+                .is_some()
+        );
+    }
+    let mut constructed = std::collections::BTreeSet::new();
+    // This is a dependency order check, not a proof of the pending recipes.
+    for name in [
+        "bounds",
+        "pairs_tuples",
+        "sequences",
+        "sets_maps",
+        "sums",
+        "unicode",
+        "strings",
+    ] {
+        let recipe = &packet["derivations"][name];
+        for dependency in recipe["depends_on"].as_array().unwrap() {
+            let dependency = dependency.as_str().unwrap();
+            assert!(dependency.starts_with("inherited:") || constructed.contains(dependency));
+        }
+        assert!(!recipe["construction"].as_str().unwrap().is_empty());
+        constructed.insert(name);
+    }
+    assert!(
+        finite_statement(&packet, "FinitePairCorrespondence")
+            .contains("numeric_pair(a,b) = ordered_pair(a,b)")
+    );
+    assert!(source.contains("let a, b be set;"));
+    assert!(
+        packet["derivations"]["pairs_tuples"]["construction"]
+            .as_str()
+            .unwrap()
+            .contains("only a set-guarded correspondence")
+    );
+    assert_eq!(packet["admission"]["new_axioms"], json!([]));
+    assert_eq!(packet["admission"]["credit"], json!([]));
+}
+
+#[test]
+fn finite_graph_guards_cover_empty_lengths_slices_tuples_sums_and_exact_keys() {
+    let root = finite_root();
+    let packet = finite_packet(&root);
+    for (label, fragments) in [
+        (
+            "FiniteSequenceDef",
+            vec![
+                "f is relation_graph",
+                "f is single_valued",
+                "graph_domain(f) = n",
+                "x in A",
+            ],
+        ),
+        ("FiniteArrayDef", vec!["finite_sequence(f,A,n)"]),
+        ("FiniteIndexDef", vec!["finite_sequence(f,A,n) & i in n"]),
+        (
+            "FiniteSliceDef",
+            vec![
+                "numeric_nat_le(lo,hi)",
+                "numeric_nat_le(hi,n)",
+                "finite_sequence(g,A,numeric_nat_sub(hi,lo))",
+                "ordered_pair(numeric_nat_add(lo,i),x) in f",
+            ],
+        ),
+        ("FiniteSetDef", vec!["ex n being Nat", "graph_range(f) = S"]),
+        (
+            "FiniteMapDef",
+            vec![
+                "finite_set(K)",
+                "f is single_valued",
+                "graph_domain(f) = K",
+                "x in A",
+            ],
+        ),
+        (
+            "FiniteOptionDef",
+            vec!["z = finite_none or", "x in A & z = finite_some(x)"],
+        ),
+        (
+            "FiniteResultDef",
+            vec!["x in A & z = finite_ok(x)", "y in B & z = finite_err(y)"],
+        ),
+    ] {
+        for fragment in fragments {
+            assert!(
+                finite_statement(&packet, label).contains(fragment),
+                "{label}: {fragment}"
+            );
+        }
+    }
+    // Independent finite graph examples inspect guard meaning, not source admission.
+    let sequence = |graph: &[(usize, usize)], carrier: &[usize], n: usize| {
+        (0..n).all(|i| graph.iter().any(|&(j, _)| i == j))
+            && graph.iter().all(|&(i, x)| {
+                i < n && carrier.contains(&x) && graph.iter().all(|&(j, y)| i != j || x == y)
+            })
+    };
+    for (graph, carrier, n, valid) in [
+        (vec![], vec![], 0, true),
+        (vec![], vec![], 1, false),
+        (vec![(0, 7), (1, 8)], vec![7, 8], 2, true),
+        (vec![(0, 7), (2, 8)], vec![7, 8], 3, false),
+        (vec![(0, 7), (2, 8)], vec![7, 8], 2, false),
+        (vec![(0, 7), (0, 7)], vec![7], 1, true),
+        (vec![(0, 7), (0, 8)], vec![7, 8], 1, false),
+    ] {
+        assert_eq!(sequence(&graph, &carrier, n), valid);
+    }
+    let f = [(0, 7), (1, 8), (2, 9)];
+    for (lo, hi, valid) in [
+        (0, 0, true),
+        (0, 3, true),
+        (1, 3, true),
+        (3, 3, true),
+        (2, 1, false),
+        (0, 4, false),
+    ] {
+        assert_eq!(lo <= hi && hi <= f.len(), valid);
+        if valid {
+            let translated: Vec<_> = f
+                .iter()
+                .filter(|&&(i, _)| lo <= i && i < hi)
+                .map(|&(i, x)| (i - lo, x))
+                .collect();
+            assert!(sequence(&translated, &[7, 8, 9], hi - lo));
+        }
+    }
+    for arity in 2..=12 {
+        let mut expected = format!("ordered_pair(a{},a{})", arity - 2, arity - 1);
+        for i in (0..arity - 2).rev() {
+            expected = format!("ordered_pair(a{i},{expected})");
+        }
+        assert!(finite_statement(&packet, &format!("FiniteTuple{arity}Def")).ends_with(&expected));
+    }
+    for (label, expected) in [
+        ("FiniteNoneDef", "ordered_pair(0,0)"),
+        ("FiniteSomeDef", "ordered_pair(1,x)"),
+        ("FiniteOkDef", "ordered_pair(0,x)"),
+        ("FiniteErrDef", "ordered_pair(1,x)"),
+    ] {
+        assert!(finite_statement(&packet, label).ends_with(expected));
+    }
+    assert!(
+        packet["derivations"]["sums"]["construction"]
+            .as_str()
+            .unwrap()
+            .contains("inhabited iff A or B is nonempty")
+    );
+    assert!(
+        packet["derivations"]["sequences"]["construction"]
+            .as_str()
+            .unwrap()
+            .contains("positive, evaluation at zero forces A nonempty")
+    );
+    let scratch = scratch_from(&root, "finite-guards");
+    for (from, to) in [
+        ("f is single_valued &", ""),
+        ("graph_domain(f) = K", "graph_domain(f) = A"),
+        ("numeric_nat_le(hi,n)", "numeric_nat_le(n,hi)"),
+        (
+            "numeric_pair(a,b) = ordered_pair(a,b)",
+            "numeric_pair(a,b) = ordered_pair(b,a)",
+        ),
+    ] {
+        let source = fs::read_to_string(root.join("foundation/src/finite.miz")).unwrap();
+        assert!(source.contains(from));
+        fs::write(
+            scratch.join("foundation/src/finite.miz"),
+            source.replace(from, to),
+        )
+        .unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch));
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn finite_representation_inventory_preserves_unicode_and_utf8_byte_contracts() {
+    let root = finite_root();
+    let packet = finite_packet(&root);
+    let representations = packet["representations"].as_array().unwrap();
+    assert_eq!(representations.len(), 22);
+    let mut families = std::collections::BTreeSet::new();
+    for representation in representations {
+        assert!(families.insert(representation["family"].as_str().unwrap()));
+        for field in [
+            "rust",
+            "validity",
+            "interpretation",
+            "operations",
+            "provider_obligation",
+        ] {
+            assert!(!representation[field].as_str().unwrap().is_empty());
+        }
+        finite_statement(&packet, representation["declaration"].as_str().unwrap());
+    }
+    for family in [
+        "Option",
+        "Result",
+        "Array",
+        "Seq",
+        "OrderedSet",
+        "HashSet",
+        "OrderedMap",
+        "HashMap",
+        "Byte",
+        "Character",
+        "String",
+    ] {
+        assert!(families.contains(family));
+    }
+    for n in 2..=12 {
+        assert!(families.contains(format!("Tuple{n}").as_str()));
+    }
+    assert!(finite_statement(&packet, "FiniteByteDef").contains("x in 256"));
+    let scalar = finite_statement(&packet, "FiniteScalarDef");
+    for guard in [
+        "x in 1114112",
+        "numeric_nat_le(55296,x)",
+        "x in 57344",
+        "not",
+    ] {
+        assert!(scalar.contains(guard));
+    }
+    for (code, valid) in [
+        (0, true),
+        (0xd7ff, true),
+        (0xd800, false),
+        (0xdfff, false),
+        (0xe000, true),
+        (0x10ffff, true),
+        (0x110000, false),
+    ] {
+        assert_eq!(char::from_u32(code).is_some(), valid);
+    }
+    let utf8 = finite_statement(&packet, "FiniteUtf8ScalarDef");
+    for guard in [
+        "finite_scalar(c)",
+        "c in 128",
+        "numeric_nat_le(128,c)",
+        "c in 2048",
+        "numeric_nat_le(2048,c)",
+        "c in 65536",
+        "numeric_nat_le(65536,c)",
+        "c in 1114112",
+        "d1 in 64",
+        "numeric_nat_add(192,d0)",
+        "numeric_nat_add(224,d0)",
+        "numeric_nat_add(240,d0)",
+    ] {
+        assert!(utf8.contains(guard), "{guard}");
+    }
+    let text = "Aé𝄞";
+    assert_eq!(text.as_bytes(), &[0x41, 0xc3, 0xa9, 0xf0, 0x9d, 0x84, 0x9e]);
+    assert_eq!(text.len(), 7);
+    assert_eq!(text.chars().count(), 3);
+    for (lo, hi, expected) in [
+        (0, 0, Some("")),
+        (1, 3, Some("é")),
+        (3, 7, Some("𝄞")),
+        (1, 7, Some("é𝄞")),
+        (2, 3, None),
+        (3, 6, None),
+        (7, 8, None),
+    ] {
+        assert_eq!(text.get(lo..hi), expected);
+    }
+    assert!(
+        finite_statement(&packet, "FiniteStringBoundaryDef").contains("lo in graph_range(offsets)")
+    );
+    assert_eq!(
+        finite_statement(&packet, "FiniteStringByteSliceDef")
+            .matches("finite_string_boundary")
+            .count(),
+        2
+    );
+    let string = representations
+        .iter()
+        .find(|r| r["family"] == "String")
+        .unwrap();
+    assert!(
+        string["operations"]
+            .as_str()
+            .unwrap()
+            .contains("len counts encoded bytes")
+    );
+    let scratch = scratch_from(&root, "finite-representation");
+    for family in ["Option", "Result", "Array", "Byte", "Character", "String"] {
+        let mut changed = packet.clone();
+        let row = changed["representations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["family"] == family)
+            .unwrap();
+        row["validity"] = json!("all host values without validation");
+        fs::write(
+            scratch.join("foundation/finite-interface.json"),
+            serde_json::to_vec(&changed).unwrap(),
+        )
+        .unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch));
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn finite_trait_and_value_obligations_refuse_weakened_or_ambient_records() {
+    let root = finite_root();
+    let packet = finite_packet(&root);
+    for (field, fragments) in [
+        ("Eq", vec!["agrees with mathematical equality"]),
+        (
+            "Hash",
+            vec![
+                "equal keys have equal hashes",
+                "explicit seed/state",
+                "no ambient entropy",
+            ],
+        ),
+        ("Ord", vec!["total order consistent with equality"]),
+        (
+            "Clone",
+            vec!["mathematical value", "independence of subsequent updates"],
+        ),
+        (
+            "borrows",
+            vec![
+                "read-only borrows remain stable",
+                "returned values outlive local storage",
+            ],
+        ),
+        (
+            "updates",
+            vec![
+                "old nested values",
+                "pre-state reads",
+                "no mandatory deep copies",
+            ],
+        ),
+        ("equality", vec!["extensional", "hides traversal"]),
+    ] {
+        for fragment in fragments {
+            assert!(
+                packet["value_obligations"][field]
+                    .as_str()
+                    .unwrap()
+                    .contains(fragment)
+            );
+        }
+        let scratch = scratch_from(&root, "finite-obligation");
+        let mut changed = packet.clone();
+        changed["value_obligations"][field] = json!("Rust trait checking alone suffices");
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        fs::write(scratch.join("foundation/finite-interface.json"), &bytes).unwrap();
+        let mut pin: Value =
+            serde_json::from_slice(&fs::read(scratch.join("pin.json")).unwrap()).unwrap();
+        pin["files"]["foundation/finite-interface.json"] = json!(sha256(&bytes));
+        fs::write(scratch.join("pin.json"), serde_json::to_vec(&pin).unwrap()).unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch));
+        fs::remove_dir_all(scratch).unwrap();
+    }
+    for family in ["HashSet", "HashMap"] {
+        let row = packet["representations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["family"] == family)
+            .unwrap();
+        assert!(
+            row["validity"]
+                .as_str()
+                .unwrap()
+                .contains("deterministic hasher or explicit boundary seed/state")
+        );
+    }
+}
+
+#[test]
+fn finite_pin_refuses_missing_changed_rehashed_identity_and_duplicate_owners() {
+    let root = finite_root();
+    assert!(finite_snapshot_matches_pin(&root));
+    let scratch = scratch_from(&root, "finite-tamper");
+    let pin_raw = fs::read(root.join("pin.json")).unwrap();
+    let pin: Value = serde_json::from_slice(&pin_raw).unwrap();
+    for path in pin["files"].as_object().unwrap().keys() {
+        let original = fs::read(root.join(path)).unwrap();
+        fs::remove_file(scratch.join(path)).unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch), "missing {path}");
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(scratch.join(path), &changed).unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch), "changed {path}");
+        let mut rehashed = pin.clone();
+        rehashed["files"][path] = json!(sha256(&changed));
+        fs::write(
+            scratch.join("pin.json"),
+            serde_json::to_vec(&rehashed).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !finite_snapshot_matches_pin(&scratch),
+            "self-rehashed {path}"
+        );
+        fs::write(scratch.join("pin.json"), &pin_raw).unwrap();
+        fs::write(scratch.join(path), original).unwrap();
+    }
+    let packet = finite_packet(&root);
+    for mutation in 0..5 {
+        let mut changed = packet.clone();
+        match mutation {
+            0 => changed["declarations"][0]["line"] = json!(999),
+            1 => changed["predecessors"]["x-rel"]["revision"] = json!(NUMERIC_REVISION),
+            2 => changed["predecessors"]["x-num"]["revision"] = json!(RELATION_REVISION),
+            3 => changed["ownership"]["version"] = json!("0.2.0"),
+            _ => changed["declarations"]
+                .as_array_mut()
+                .unwrap()
+                .push(packet["declarations"][0].clone()),
+        }
+        fs::write(
+            scratch.join("foundation/finite-interface.json"),
+            serde_json::to_vec(&changed).unwrap(),
+        )
+        .unwrap();
+        assert!(!finite_snapshot_matches_pin(&scratch));
+    }
+    fs::write(
+        scratch.join("foundation/finite-interface.json"),
+        fs::read(root.join("foundation/finite-interface.json")).unwrap(),
+    )
+    .unwrap();
+    fs::copy(
+        scratch.join("foundation/src/finite.miz"),
+        scratch.join("foundation/src/duplicate.miz"),
+    )
+    .unwrap();
+    assert!(!finite_snapshot_matches_pin(&scratch));
+    fs::remove_file(scratch.join("foundation/src/duplicate.miz")).unwrap();
+    assert!(finite_snapshot_matches_pin(&scratch));
+    fs::create_dir_all(scratch.join("probe/src")).unwrap();
+    fs::write(scratch.join("probe/src/lib.rs"), "").unwrap();
+    fs::write(scratch.join("probe/src/main.miz"), "").unwrap();
+    fs::write(
+        scratch.join("Cargo.toml"),
+        "[workspace]\nmembers=['probe']\nexclude=['foundation']\nresolver='3'\n",
+    )
+    .unwrap();
+    let mut identity = None;
+    for alias in ["finite_first", "finite_renamed"] {
+        fs::write(scratch.join("probe/Cargo.toml"),format!("[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n{alias}={{package='evo_foundation',path='../foundation'}}\n")).unwrap();
+        refresh_local_lock(&scratch);
+        let resolved = packages(&scratch);
+        let probe = resolved
+            .iter()
+            .find(|(key, _)| key.name == "probe")
+            .unwrap()
+            .1;
+        let key = probe.dependencies[alias].clone();
+        assert_eq!(key.name, "evo_foundation");
+        assert_eq!(resolved[&key].package_id.as_str(), key.source);
+        if let Some(previous) = &identity {
+            assert_eq!(previous, &key);
+        }
+        identity = Some(key);
+        assert!(!finite_snapshot_matches_pin(&scratch));
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}
