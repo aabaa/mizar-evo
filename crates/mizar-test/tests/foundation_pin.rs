@@ -1157,11 +1157,59 @@ fn missing_stale_valid_lock_and_release_mismatch_refuse_without_rewriting() {
 
 #[test]
 fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
+    use mizar_resolve::resolved_ast::{BuiltinId, TG_INTERFACE_RECORD};
+
     let root = scratch("correspondence");
     assert!(snapshot_matches_pin(&root));
     let path = root.join("foundation/interface.json");
     let raw = fs::read(&path).unwrap();
     let packet: Value = serde_json::from_slice(&raw).unwrap();
+    // Reconstruct the immutable Owner proposal independently of the embedded spelling.
+    let proposal = include_str!("../../../doc/design/spec_32_tg_membership.md")
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let approved: Value = serde_json::from_str(proposal).unwrap();
+    assert_eq!(
+        format!("{}\n", serde_json::to_string(&approved).unwrap()),
+        TG_INTERFACE_RECORD
+    );
+    assert_eq!(
+        sha256(TG_INTERFACE_RECORD.as_bytes()),
+        "e4b1eb2f3c3dff9793dbc888cc5a0fd262153f4cf332c2d0308e71485ba9f3f0"
+    );
+    assert_eq!(approved["edition"], "2026");
+    assert_eq!(approved["module"], "miz_core");
+    assert_eq!(
+        approved["declarations"]["in"]["kind"],
+        "non-Template-predicate"
+    );
+    assert_eq!(approved["declarations"]["in"]["result"], "formula");
+    assert_eq!(approved["static"]["widening"], json!([["set", "object"]]));
+    for selector in ["object", "set"] {
+        assert_eq!(approved["declarations"][selector]["guard"], "true");
+        assert_eq!(approved["declarations"][selector]["interpretation"], "U");
+        let source_type = packet["context"]["static_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ty| ty["id"] == selector)
+            .unwrap();
+        assert_eq!(source_type["guard"], format!("G_{selector}(x)"));
+        assert!(BuiltinId::tg(selector).is_some());
+    }
+    assert_eq!(
+        packet["context"]["primitive"]["parameters"],
+        approved["declarations"]["in"]["arguments"]
+    );
+    assert!(BuiltinId::tg("in").is_some());
+    // Shape correspondence cannot upgrade the pinned legacy edition to authority.
+    assert_eq!(packet["context"]["language_edition"], "2025");
+    assert_ne!(packet["context"]["language_edition"], approved["edition"]);
+    assert_eq!(packet["boundaries"]["authenticated_interface"], false);
     assert_eq!(packet["certification_reference"]["mizar"], "8.1.15");
     assert_eq!(packet["certification_reference"]["mml"], "5.94.1493");
     assert_eq!(packet["mml_reference"]["release"], "8.1.15_5.106.1517");

@@ -18,6 +18,13 @@ Record exactly which ordinary TG principles are trusted in the pinned Foundation
 
 ## TG authority pin prerequisite
 
+**Disposition:** the [final Owner decision](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+approves the exact record below at blob `d4ae156278005fdc2706ef880b9a304e5cdba560`.
+The proposal and its canonical content remain unchanged; pending-decision wording
+below describes the proposal before that decision. The
+[embedding GO](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7681365716)
+retains production binding, Foundation correspondence and Kernel admission obligations.
+
 **Interface approved; final authority pending.** Owner [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063)
 and [Issue 30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7671533248)
 release S-LOCAL freeze and local implementation under the reviewed interface.

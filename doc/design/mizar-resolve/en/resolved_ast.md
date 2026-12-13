@@ -64,6 +64,23 @@ phases can inspect either source shape or reference outcomes directly.
 
 ## Stable Identity
 
+### TG builtin prerequisite
+
+`BuiltinId::tg` derives only `object`, `set` and `in` from the processor's
+immutable `TG_INTERFACE_RECORD`. The canonical record and domain-separated
+digest bind the [Owner-approved record](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+to the compiled distribution; caller-provided bytes or hashes cannot replace it.
+The key includes edition, digest, virtual module and selector. Changed embedded
+content or an unknown selector yields no key. `BuiltinId::new` remains an
+ordinary identity constructor and supplies no authority.
+
+This is a record/key prerequisite, not source binding or TG inference.
+The existing theorem type route retains its legacy keys until edition-aware
+source integration exists. The pinned Foundation source is edition 2025 and
+does not satisfy this edition-2026 authority. Qualification, aliases, shadowing,
+membership selection, checking and semantic dependency propagation remain open;
+no proof, export, cache reuse or coverage credit follows from a key.
+
 ### `ModuleId`
 
 `ModuleId` is canonical and alias-independent. It consists of package identity

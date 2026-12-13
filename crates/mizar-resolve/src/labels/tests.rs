@@ -5406,6 +5406,7 @@ fn source_theorem_builtin_type_reference_candidates_preserve_original_batch() {
                 "object" => "builtin:type:object",
                 _ => unreachable!(),
             };
+            assert_ne!(crate::resolved_ast::BuiltinId::new(builtin), crate::resolved_ast::BuiltinId::tg(spelling).unwrap());
             assert_eq!(entry.resolution(), &crate::resolved_ast::NameResolution::ResolvedBuiltin(crate::resolved_ast::BuiltinRef::new(crate::resolved_ast::BuiltinId::new(builtin), range(ast.source_id, start, end), spelling)));
             candidates.push(crate::names::NameReferenceCandidate::unqualified(entry.site().clone(), entry.origin().clone(), start));
         }

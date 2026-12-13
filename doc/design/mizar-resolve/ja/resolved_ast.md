@@ -63,6 +63,23 @@ source shape と reference outcome のどちらも直接 inspect できるよう
 
 ## 安定 identity
 
+### TG builtin 前提
+
+`BuiltinId::tg` は Processor 内の不変な `TG_INTERFACE_RECORD` から
+`object`、`set`、`in` のみを導出する。正規化レコードとドメイン分離 digest が
+[Owner 承認済みレコード](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+を配布物に結び付ける。呼出側のバイト列や hash では置き換えられない。
+key は edition、digest、仮想 module、selector を含む。埋込み内容の変更や
+未知の selector には key を返さない。`BuiltinId::new` は通常の identity
+コンストラクタであり、authority を付与しない。
+
+これは record/key の前提であり、source binding や TG inference ではない。
+edition を考慮する source 統合までは既存 theorem type route の legacy key を
+維持する。固定済み Foundation source の edition 2025 は、この edition 2026
+authority に適合しない。qualification、alias、shadowing、membership 選択、
+checking、semantic dependency 伝播は未完了であり、key は proof、export、
+cache reuse、coverage credit を付与しない。
+
 ### `ModuleId`
 
 `ModuleId` は canonical かつ alias-independent である。package identity と

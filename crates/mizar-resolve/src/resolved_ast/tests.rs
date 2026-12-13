@@ -9,6 +9,81 @@ use mizar_syntax::{
 };
 
 #[test]
+fn tg_builtin_keys_bind_the_exact_approved_record() {
+    let mut hash = mizar_session::domain_hasher("mizar/tg-interface/v1");
+    hash.update(TG_INTERFACE_RECORD.as_bytes());
+    assert_eq!(
+        mizar_session::lower_hex(hash.finalize().as_bytes()),
+        "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435"
+    );
+    let keys = [
+        (
+            "object",
+            "builtin:tg:2026:4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435:miz_core:object",
+        ),
+        (
+            "set",
+            "builtin:tg:2026:4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435:miz_core:set",
+        ),
+        (
+            "in",
+            "builtin:tg:2026:4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435:miz_core:in",
+        ),
+    ];
+    for (selector, expected) in keys {
+        let key = BuiltinId::tg(selector).unwrap();
+        assert_eq!(key.as_str(), expected);
+        assert_eq!(key, BuiltinId::tg(selector).unwrap());
+        assert_ne!(key, BuiltinId::new(format!("builtin:type:{selector}")));
+        assert_ne!(key, BuiltinId::new(format!("miz_core.{selector}")));
+    }
+    assert_ne!(BuiltinId::tg("object"), BuiltinId::tg("set"));
+}
+
+#[test]
+fn tg_builtin_keys_refuse_changed_record_and_ordinary_selectors() {
+    for (before, after) in [
+        ("2026", "2025"),
+        ("miz_core", "ordinary"),
+        ("member(x,A)", "member(A,x)"),
+        (
+            "\"arguments\":[\"object\",\"set\"]",
+            "\"arguments\":[\"set\",\"object\"]",
+        ),
+        ("\"guard\":\"true\"", "\"guard\":\"false\""),
+        (
+            "\"pairing\":\"exists p (Pair(p,a,b))\"",
+            "\"pairing\":\"false\"",
+        ),
+        (
+            "\"edition\":\"2026\"",
+            "\"edition\":\"2026\",\"edition\":\"2026\"",
+        ),
+    ] {
+        let changed = TG_INTERFACE_RECORD.replace(before, after);
+        assert_ne!(changed, TG_INTERFACE_RECORD);
+        for selector in ["object", "set", "in"] {
+            assert!(BuiltinId::tg_from_record(&changed, selector).is_none());
+        }
+    }
+    for record in ["", "{}\n", TG_INTERFACE_RECORD.trim_end()] {
+        assert!(BuiltinId::tg_from_record(record, "in").is_none());
+    }
+    for selector in [
+        "",
+        "In",
+        "miz_core.in",
+        "C.in",
+        "not in",
+        "in ",
+        "TGMembership",
+        "=",
+    ] {
+        assert!(BuiltinId::tg(selector).is_none());
+    }
+}
+
+#[test]
 fn module_and_symbol_ids_are_deterministic_and_alias_independent() {
     let module = module_id("pkg", "algebra.group");
     let same_module = module_id("pkg", "algebra.group");

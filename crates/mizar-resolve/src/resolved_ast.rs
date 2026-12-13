@@ -129,6 +129,12 @@ impl PartialOrd for SymbolId {
     }
 }
 
+/// Owner-approved canonical TG semantic record embedded in the processor distribution.
+///
+/// This immutable record supplies identities, not source binding or inference permission.
+pub const TG_INTERFACE_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member(x,A) <=> member(x,B))) => A=B","pairing":"exists p (Pair(p,a,b))","regularity":"(exists x (member(x,A))) => exists B (member(B,A) & not exists x (member(x,A) & member(x,B)))","replacement":{"domain":"Partial functional relations are permitted; no totality is assumed. A claimed total image additionally requires forall x (member(x,A) => exists y (phi(x,y,p))).","formula":"(forall x,y,z ((phi(x,y,p) & phi(x,z,p)) => y=z)) => exists B (forall y (member(y,B) <=> exists x (member(x,A) & phi(x,y,p))))","parameters":"For each finite tuple p of distinct parameter variables and each first-order formula phi(x,y,p) over equality and member with no other free variables: x,y and parameters are distinct; A,B,z are fresh for phi and the parameters; rename bound variables to avoid capture. This is a schema over formulas, not quantification over predicates."},"tarski":"exists M (member(N,M) & (forall X,Y ((member(X,M) & Sub(Y,X)) => member(Y,M))) & (forall X (member(X,M) => exists Z (member(Z,M) & forall Y (Sub(Y,X) => member(Y,Z))))) & (forall X (Sub(X,M) => (Equip(X,M) | member(X,M)))))","union":"exists B (forall x (member(x,B) <=> exists Y (member(Y,A) & member(x,Y))))"},"declarations":{"in":{"arguments":["object","set"],"coherence_label":"TGMembership","interpretation":"member","kind":"non-Template-predicate","result":"formula"},"object":{"guard":"true","interpretation":"U","kind":"static-radix"},"set":{"guard":"true","interpretation":"U","kind":"static-radix"}},"derived_only":["separation","empty-set","finite-ordinals","dependent-images","constructor/projection existence and uniqueness","representation and source-to-logic correspondence"],"edition":"2026","logic":"Classical first-order logic with logical equality as identity; nonempty domain U; every value is an ordinary TG set; all formula variables range over U.","macros":{"Edge(f,a,b)":"exists p (member(p,f) & KPair(p,a,b))","Equip(A,B)":"exists f ((forall p (member(p,f) => exists a,b (member(a,A) & member(b,B) & KPair(p,a,b)))) & (forall a (member(a,A) => exists b (member(b,B) & Edge(f,a,b)))) & (forall b (member(b,B) => exists a (member(a,A) & Edge(f,a,b)))) & (forall a,b,c ((Edge(f,a,b) & Edge(f,a,c)) => b=c)) & (forall a,b,c ((Edge(f,a,c) & Edge(f,b,c)) => a=b)))","KPair(p,a,b)":"exists s,t (Pair(s,a,a) & Pair(t,a,b) & Pair(p,s,t))","Pair(p,a,b)":"forall x (member(x,p) <=> (x=a | x=b))","Sub(A,B)":"forall x (member(x,A) => member(x,B))"},"module":"miz_core","notation":"forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.","schema":"mizar/tg-interface/v1","selection":"Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.","source_blobs":{"03.type_system.md":"d7ca585a5496ff2062f8a4025862b36182f32ef5","09.predicates.md":"dbca5739b36e2cad15630f7a76c13ac89b50a269","12.modules_and_namespaces.md":"f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895","14.formulas.md":"1dedb2cac9e821fa49ba1db4791b025812b12739","23.package_management_and_build_system.md":"29f5855757aad3789443ba4001035f683f5702ad"},"source_revision":"27c42f256423e76a8768336aaa92c67cfa055086","static":{"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}}
+"#;
+
 /// Stable builtin identity for resolver-visible builtins.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BuiltinId(String);
@@ -137,6 +143,33 @@ impl BuiltinId {
     /// Creates a builtin identity.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
+    }
+
+    /// Returns a designated key from the approved compiled TG record.
+    ///
+    /// Ordinary identity construction and equal spelling confer no TG authority.
+    /// Source edition, declaration correspondence and inference admission remain separate.
+    pub fn tg(selector: &str) -> Option<Self> {
+        Self::tg_from_record(TG_INTERFACE_RECORD, selector)
+    }
+
+    fn tg_from_record(record: &str, selector: &str) -> Option<Self> {
+        use mizar_artifact::store::parse_canonical_json_bytes;
+        use mizar_session::{domain_hasher, lower_hex};
+
+        if !matches!(selector, "object" | "set" | "in") {
+            return None;
+        }
+        parse_canonical_json_bytes(record.as_bytes(), "builtin:miz_core").ok()?;
+        let mut hasher = domain_hasher("mizar/tg-interface/v1");
+        hasher.update(record.as_bytes());
+        let digest = lower_hex(hasher.finalize().as_bytes());
+        if digest != "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435" {
+            return None;
+        }
+        Some(Self::new(format!(
+            "builtin:tg:2026:{digest}:miz_core:{selector}"
+        )))
     }
 
     /// Returns the builtin identity spelling.
