@@ -10998,6 +10998,184 @@ pub fn source_registration_obligation_identity(
     Ok((identity, slice))
 }
 
+/// One complete local registration input. Only the current resolved source,
+/// typed arena and symbol environment are authoritative, as in normal checking.
+#[derive(PartialEq, Eq)]
+pub struct RegistrationSatProblem {
+    core: mizar_core::core_ir::CoreIr,
+    snapshot: mizar_session::BuildSnapshotId,
+    vc: mizar_vc::vc_ir::VcIr,
+    handoff: mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    candidate: Vec<u8>,
+    problem: mizar_kernel::sat_encoding::EncodedSatProblem,
+}
+
+/// Evidence for the exact SAT step only. This cannot project a proof status.
+pub struct RegistrationRefutation {
+    input: RegistrationSatProblem,
+    method: &'static str,
+    checker_version: u16,
+    proof: Vec<u8>,
+}
+
+impl RegistrationSatProblem {
+    /// Rebuild the authoritative registration without invoking an ATP or SAT solver.
+    pub fn reconstruct(
+        source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        nodes: &mizar_checker::typed_ast::TypedArena,
+        symbols: &mizar_resolve::env::SymbolEnv,
+        snapshot: mizar_session::BuildSnapshotId,
+        vc_id: VcId,
+        candidate: &[u8],
+        policy: &VerifierPolicy,
+    ) -> Result<Self, String> {
+        use crate::policy::{
+            DEFAULT_CHECKER_SCHEMA_VERSION, KernelEvidenceFormat, POLICY_SCHEMA_VERSION,
+        };
+        use mizar_kernel::{
+            certificate_parser::{ClauseTautologyPolicy, Fingerprint, KernelProfileRecord},
+            checker::prepare_registration_sat,
+            clause::{SymbolKind, Term},
+            formula_evidence::{Formula, FormulaEvidenceParseContext, parse_formula_evidence},
+        };
+        use mizar_vc::{
+            discharge::{DischargeInput, DischargePolicy, try_discharge},
+            generator::generate_source_existential_registration,
+            kernel_evidence_handoff::build_source_existential_kernel_handoff,
+            vc_ir::{GenerationSchemaVersion, VcSchemaVersion, VcStatus},
+        };
+        const INVALID: &str = "registration.sat.invalid_candidate";
+        if policy.schema_version() != POLICY_SCHEMA_VERSION
+            || policy.checker_schema_version() != DEFAULT_CHECKER_SCHEMA_VERSION
+            || !policy
+                .kernel_evidence_formats()
+                .contains(&KernelEvidenceFormat::FormulaSubstitution)
+        {
+            return Err("registration.sat.unsupported_policy".into());
+        }
+        let checked =
+            mizar_checker::registration_resolution::check_source_existential_registration_proof(
+                source, nodes, symbols,
+            )?;
+        let core = mizar_core::elaborator::lower_source_existential_registration(&checked)?;
+        let original = generate_source_existential_registration(
+            &core,
+            snapshot,
+            &GenerationSchemaVersion::new("source-existential-registration-v1"),
+            &VcSchemaVersion::new("vc-v1"),
+        )?;
+        let discharge = try_discharge(DischargeInput {
+            vc_set: &original,
+            policy: &DischargePolicy::default(),
+        })
+        .map_err(|error| error.to_string())?;
+        let vcs = discharge.vc_set();
+        let vc = vcs
+            .vc(vc_id)
+            .filter(|vc| vc.status == VcStatus::NeedsAtp)
+            .ok_or(INVALID)?;
+        let limit = vc
+            .proof_hint
+            .as_ref()
+            .and_then(|hint| hint.max_axioms)
+            .unwrap_or(128);
+        if vc.premises.len() > limit as usize {
+            return Err(mizar_atp::problem::AtpProblemError::AxiomBudgetExceeded {
+                assembled: vc.premises.len(),
+                max_axioms: limit,
+            }
+            .to_string());
+        }
+        let handoff = build_source_existential_kernel_handoff(&core, vcs, vc_id)?;
+        let (target, context) = source_kernel_context(&handoff, INVALID)?;
+        let mut parse = FormulaEvidenceParseContext::v1(
+            Fingerprint::new(target.algorithm_id, target.digest.clone()),
+            KernelProfileRecord::v1(1, ClauseTautologyPolicy::Reject),
+        );
+        let original = parse_formula_evidence(&handoff.encode_local_evidence(None)?, &parse)
+            .map_err(|error| format!("{error:?}"))?;
+        parse.accepted_schema_versions = [2].into();
+        let parsed =
+            parse_formula_evidence(candidate, &parse).map_err(|error| format!("{error:?}"))?;
+        // v2 adds one reflexivity instance for the closed witness actually
+        // substituted into every definition. No other payload may change.
+        let [(1, Formula::Atom(equality))] = parsed.equality_instances() else {
+            return Err(INVALID.into());
+        };
+        let [choice @ Term::Application { symbol, arguments }, other] =
+            equality.arguments.as_slice()
+        else {
+            return Err(INVALID.into());
+        };
+        if equality.symbol.kind != SymbolKind::Equality
+            || choice != other
+            || symbol.kind != SymbolKind::FunctorPredicate
+            || !arguments.is_empty()
+            || original.substitutions().is_empty()
+            || original.substitutions().iter().any(|s| {
+                !matches!(s.payload.replacements.as_slice(),
+                [replacement] if replacement.actual_term == *choice)
+            })
+            || parsed.symbol_manifest() != original.symbol_manifest()
+            || parsed.variable_manifest() != original.variable_manifest()
+            || parsed.formulas().len() != vc.premises.len()
+            || parsed.formulas() != original.formulas()
+            || parsed.substitutions() != original.substitutions()
+            || parsed.provenance() != original.provenance()
+            || parsed.final_goal() != original.final_goal()
+        {
+            return Err(INVALID.into());
+        }
+        let problem = prepare_registration_sat(&target, &parsed, &context)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(Self {
+            core,
+            snapshot,
+            vc: vc.clone(),
+            handoff,
+            candidate: candidate.to_vec(),
+            problem,
+        })
+    }
+
+    #[must_use]
+    pub fn problem(&self) -> &mizar_kernel::sat_encoding::EncodedSatProblem {
+        &self.problem
+    }
+
+    /// Check untrusted bytes, including saved proofs, against this fresh input.
+    pub fn check(self, proof: &[u8]) -> Result<RegistrationRefutation, String> {
+        mizar_kernel::sat_checker::check_lrat(&self.problem, proof)?;
+        Ok(RegistrationRefutation {
+            input: self,
+            method: RegistrationRefutation::METHOD,
+            checker_version: RegistrationRefutation::CHECKER_VERSION,
+            proof: proof.to_vec(),
+        })
+    }
+}
+
+impl RegistrationRefutation {
+    const METHOD: &'static str = "text-lrat/ordered-rup/v1";
+    const CHECKER_VERSION: u16 = 1;
+
+    #[must_use]
+    pub fn proof(&self) -> &[u8] {
+        &self.proof
+    }
+
+    /// Require the current reconstruction even if the old DIMACS still refutes.
+    pub fn replay(&self, current: &RegistrationSatProblem) -> Result<(), String> {
+        if self.method != Self::METHOD
+            || self.checker_version != Self::CHECKER_VERSION
+            || self.input != *current
+        {
+            return Err("registration.sat.foreign_refutation".into());
+        }
+        mizar_kernel::sat_checker::check_lrat(current.problem(), &self.proof).map_err(String::from)
+    }
+}
+
 /// Freshly checks one authentic NeedsAtp registration candidate under the current policy.
 /// The returned check and classification do not authorize activation or publication.
 pub fn check_source_registration_candidate(
@@ -11455,14 +11633,39 @@ fn check_source_kernel_handoff(
     parsed: &mizar_kernel::formula_evidence::ParsedKernelEvidence,
     invalid: &str,
 ) -> Result<(KernelCheckResult, Option<u16>), String> {
+    use mizar_kernel::checker::{
+        KernelCheckPolicy, KernelEvidenceCheckInput, KernelEvidenceCheckKind,
+        KernelEvidenceCheckLimits, check_kernel_evidence_with_schema,
+    };
+    let (target, context) = source_kernel_context(handoff, invalid)?;
+    Ok(check_kernel_evidence_with_schema(
+        KernelEvidenceCheckInput {
+            target_vc_fingerprint: &target,
+            evidence: parsed,
+            formula_context: Some(&context),
+            check_kind: KernelEvidenceCheckKind::ProofObligation,
+            policy: KernelCheckPolicy::default(),
+            limits: KernelEvidenceCheckLimits::default(),
+        },
+    ))
+}
+
+fn source_kernel_context(
+    handoff: &mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
+    invalid: &str,
+) -> Result<
+    (
+        mizar_kernel::rejection::TargetVcFingerprint,
+        mizar_kernel::checker::FormulaEvidenceContext,
+    ),
+    String,
+> {
     use mizar_kernel::{
         certificate_parser::Fingerprint,
         checker::{
-            FormulaEvidenceContext, ImportedFactContextLimits, KernelCheckPolicy,
-            KernelContextIdentityEntry, KernelContextIdentityPayload, KernelContextIdentitySource,
-            KernelEvidenceCheckInput, KernelEvidenceCheckKind, KernelEvidenceCheckLimits,
-            KernelFormulaProducerRef, KernelVcGeneratedFormulaId,
-            check_kernel_evidence_with_schema,
+            FormulaEvidenceContext, ImportedFactContextLimits, KernelContextIdentityEntry,
+            KernelContextIdentityPayload, KernelContextIdentitySource, KernelFormulaProducerRef,
+            KernelVcGeneratedFormulaId,
         },
         rejection::TargetVcFingerprint,
     };
@@ -11525,15 +11728,7 @@ fn check_source_kernel_handoff(
         ImportedFactContextLimits::default(),
     )
     .map_err(|error| format!("registration.proof.context:{error:?}"))?;
-    let result = check_kernel_evidence_with_schema(KernelEvidenceCheckInput {
-        target_vc_fingerprint: &target,
-        evidence: parsed,
-        formula_context: Some(&context),
-        check_kind: KernelEvidenceCheckKind::ProofObligation,
-        policy: KernelCheckPolicy::default(),
-        limits: KernelEvidenceCheckLimits::default(),
-    });
-    Ok(result)
+    Ok((target, context))
 }
 
 /// Freshly selects one source-bound candidate under the supplied policy.

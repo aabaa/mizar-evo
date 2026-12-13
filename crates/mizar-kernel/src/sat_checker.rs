@@ -1,4 +1,7 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use batsat::{BasicSolver, Lit, SolverInterface, SolverOpts, lbool};
 
@@ -6,7 +9,7 @@ use crate::{
     rejection::{
         RejectionCategory, RejectionDetail, RejectionLocation, RejectionRecord, TargetVcFingerprint,
     },
-    sat_encoding::{EncodedSatProblem, SatLiteral},
+    sat_encoding::{EncodedSatProblem, SatLiteral, SatVariable},
 };
 
 #[cfg(test)]
@@ -17,6 +20,203 @@ const DEFAULT_MAX_CLAUSES: usize = 4_000_000;
 const DEFAULT_MAX_LITERALS: usize = 16_000_000;
 const DEFAULT_MAX_LITERALS_PER_CLAUSE: usize = 65_536;
 const DEFAULT_MAX_CANONICAL_BYTES: usize = 64 * 1024 * 1024;
+
+pub const MAX_LRAT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LRAT_TOKENS: usize = 2_000_000;
+const MAX_LRAT_RECORDS: usize = 100_000;
+const MAX_LRAT_ID: u64 = 5_000_000;
+const MAX_LRAT_VARIABLES: usize = 1_000_000;
+const MAX_LRAT_CLAUSES: usize = 1_000_000;
+const MAX_LRAT_LITERALS: usize = 1_000_000;
+const MAX_LRAT_CLAUSE_LITERALS: usize = 65_536;
+const MAX_LRAT_HINTS: usize = 2_000_000;
+const MAX_LRAT_WORK: usize = 10_000_000;
+
+const INVALID_LRAT: &str = "invalid LRAT proof";
+const LRAT_LIMIT: &str = "LRAT resource limit exceeded";
+
+/// Independently checks a text LRAT RUP proof against this exact encoded CNF.
+///
+/// This checker does no search and accepts only ordered positive RUP hints.
+pub fn check_lrat(problem: &EncodedSatProblem, proof: &[u8]) -> Result<(), &'static str> {
+    check_lrat_with_limits(problem, proof, LratLimits::default())
+}
+
+#[derive(Clone, Copy)]
+struct LratLimits {
+    max_bytes: usize,
+    max_tokens: usize,
+    max_records: usize,
+    max_id: u64,
+    max_variables: usize,
+    max_clauses: usize,
+    max_literals: usize,
+    max_clause_literals: usize,
+    max_hints: usize,
+    max_work: usize,
+}
+
+impl Default for LratLimits {
+    fn default() -> Self {
+        Self {
+            max_bytes: MAX_LRAT_BYTES,
+            max_tokens: MAX_LRAT_TOKENS,
+            max_records: MAX_LRAT_RECORDS,
+            max_id: MAX_LRAT_ID,
+            max_variables: MAX_LRAT_VARIABLES,
+            max_clauses: MAX_LRAT_CLAUSES,
+            max_literals: MAX_LRAT_LITERALS,
+            max_clause_literals: MAX_LRAT_CLAUSE_LITERALS,
+            max_hints: MAX_LRAT_HINTS,
+            max_work: MAX_LRAT_WORK,
+        }
+    }
+}
+
+/// Cumulative clause and literal caps also bound live storage. Deletion never
+/// refunds a budget or makes a clause ID available again.
+fn check_lrat_with_limits(
+    problem: &EncodedSatProblem,
+    proof: &[u8],
+    mut limits: LratLimits,
+) -> Result<(), &'static str> {
+    use std::borrow::Cow;
+    fn charge(remaining: &mut usize, count: usize) -> Result<(), &'static str> {
+        *remaining = remaining.checked_sub(count).ok_or(LRAT_LIMIT)?;
+        Ok(())
+    }
+
+    if proof.len() > limits.max_bytes {
+        return Err(LRAT_LIMIT);
+    }
+    let proof = std::str::from_utf8(proof).map_err(|_| INVALID_LRAT)?;
+    let positive = |token: &str| -> Result<u64, &'static str> {
+        if token.starts_with(['0', '+']) || token.len() > 20 {
+            return Err(INVALID_LRAT);
+        }
+        token.parse::<u64>().map_err(|_| INVALID_LRAT)
+    };
+    let id = |token: &str| {
+        let value = positive(token)?;
+        if value > limits.max_id {
+            Err(LRAT_LIMIT)
+        } else {
+            Ok(value)
+        }
+    };
+
+    let mut active = BTreeMap::<u64, Cow<'_, [SatLiteral]>>::new();
+    let mut variables = BTreeSet::new();
+    let mut last = 0;
+    charge(&mut limits.max_clauses, problem.clauses().len())?;
+    for clause in problem.clauses() {
+        last += 1;
+        if last > limits.max_id || clause.literals.len() > limits.max_clause_literals {
+            return Err(LRAT_LIMIT);
+        }
+        charge(&mut limits.max_literals, clause.literals.len())?;
+        charge(&mut limits.max_work, 1 + clause.literals.len())?;
+        for literal in &clause.literals {
+            if literal.variable.0 == 0 {
+                return Err(INVALID_LRAT);
+            }
+            if literal.variable.0 as usize > limits.max_variables {
+                return Err(LRAT_LIMIT);
+            }
+            variables.insert(literal.variable);
+        }
+        active.insert(last, Cow::Borrowed(&clause.literals));
+    }
+
+    let mut empty = false;
+    for line in proof.lines() {
+        charge(&mut limits.max_records, 1)?;
+        let mut fields = line.split_ascii_whitespace();
+        let mut next = || -> Result<&str, &'static str> {
+            let token = fields.next().ok_or(INVALID_LRAT)?;
+            charge(&mut limits.max_tokens, 1)?;
+            Ok(token)
+        };
+        let step = id(next()?)?;
+        let mut token = next()?;
+        if token == "d" {
+            if step != last || last == 0 {
+                return Err(INVALID_LRAT);
+            }
+            token = next()?;
+            if token == "0" {
+                return Err(INVALID_LRAT);
+            }
+            while token != "0" {
+                charge(&mut limits.max_work, 1)?;
+                active.remove(&id(token)?).ok_or(INVALID_LRAT)?;
+                token = next()?;
+            }
+        } else {
+            if step <= last {
+                return Err(INVALID_LRAT);
+            }
+            charge(&mut limits.max_clauses, 1)?;
+            let mut clause = Vec::new();
+            let mut assignment = BTreeMap::new();
+            while token != "0" {
+                if clause.len() >= limits.max_clause_literals {
+                    return Err(LRAT_LIMIT);
+                }
+                charge(&mut limits.max_literals, 1)?;
+                charge(&mut limits.max_work, 1)?;
+                let magnitude = positive(token.strip_prefix('-').unwrap_or(token))?;
+                let variable = SatVariable(u32::try_from(magnitude).map_err(|_| INVALID_LRAT)?);
+                let positive = !token.starts_with('-');
+                if !variables.contains(&variable)
+                    || assignment.insert(variable, !positive).is_some()
+                {
+                    return Err(INVALID_LRAT);
+                }
+                clause.push(SatLiteral { variable, positive });
+                token = next()?;
+            }
+            // Each named clause must be unit under the current assignment,
+            // except the final hint, which must be falsified.
+            let mut conflict = false;
+            loop {
+                token = next()?;
+                if token == "0" {
+                    break;
+                }
+                if conflict {
+                    return Err(INVALID_LRAT);
+                }
+                charge(&mut limits.max_hints, 1)?;
+                let hint = active.get(&id(token)?).ok_or(INVALID_LRAT)?;
+                charge(&mut limits.max_work, 1 + hint.len())?;
+                let mut unit = None;
+                for literal in hint.iter() {
+                    match assignment.get(&literal.variable) {
+                        Some(&value) if value != literal.positive => {}
+                        None if unit.is_none() => unit = Some(literal),
+                        _ => return Err(INVALID_LRAT),
+                    }
+                }
+                if let Some(literal) = unit {
+                    assignment.insert(literal.variable, literal.positive);
+                } else {
+                    conflict = true;
+                }
+            }
+            if !conflict {
+                return Err(INVALID_LRAT);
+            }
+            last = step;
+            empty |= clause.is_empty();
+            active.insert(step, Cow::Owned(clause));
+        }
+        if fields.next().is_some() {
+            return Err(INVALID_LRAT);
+        }
+    }
+    if empty { Ok(()) } else { Err(INVALID_LRAT) }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SatCheckContext {

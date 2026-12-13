@@ -1888,3 +1888,238 @@ mod captured_worker_tests {
         });
     }
 }
+
+#[cfg(target_os = "linux")]
+fn registration_test_command(script: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("/bin/sh");
+    command.env_clear().args(["-c", script]);
+    command
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn registration_supervisor_preserves_exact_proof_and_bounds_both_streams() {
+    use mizar_atp::backend::BackendCancellationToken;
+    use std::time::Duration;
+    let cancel = BackendCancellationToken::new();
+    let proof = b"3 0 1 2 0\n";
+    assert_eq!(
+        supervise_registration_producer(
+            registration_test_command("printf '3 0 1 2 0\ns UNSATISFIABLE\n'; exit 20"),
+            Vec::new(),
+            &cancel,
+            Duration::from_secs(3),
+        )
+        .unwrap(),
+        proof
+    );
+    // The producer fills stdout before consuming input: serial pipe handling
+    // would deadlock. Its exact-at-limit bytes must reach the checker unchanged.
+    let mut input = vec![b' '; 128 * 1024];
+    input.push(b'\n');
+    // Count the entire pipe in blocks. A shell read loop issues a syscall per byte.
+    let consume = format!(r#"test "$(/usr/bin/wc -c)" -eq {} || exit 1"#, input.len());
+    let script = format!(
+        "printf '%{}s' ''; {consume}; printf 's UNSATISFIABLE\\n'; exit 20",
+        mizar_kernel::sat_checker::MAX_LRAT_BYTES,
+    );
+    let proof = supervise_registration_producer(
+        registration_test_command(&script),
+        input.clone(),
+        &cancel,
+        Duration::from_secs(3),
+    )
+    .unwrap();
+    assert_eq!(proof, vec![b' '; mizar_kernel::sat_checker::MAX_LRAT_BYTES]);
+    for script in [
+        format!(
+            "printf '%{}s' ''; printf 's UNSATISFIABLE\\n'; exit 20",
+            mizar_kernel::sat_checker::MAX_LRAT_BYTES + 1
+        ),
+        format!(
+            "printf '%{}s' '' >&2; exit 20",
+            REGISTRATION_STDERR_BYTES + 1
+        ),
+    ] {
+        assert!(
+            supervise_registration_producer(
+                registration_test_command(&script),
+                Vec::new(),
+                &cancel,
+                Duration::from_secs(3)
+            )
+            .unwrap_err()
+            .contains("output limit")
+        );
+    }
+    // Concurrent stderr capture must also drain a full pipe without waiting on
+    // stdin. Any stderr makes the run ineligible, including exact-at-limit logs.
+    let script = format!(
+        "printf '%{REGISTRATION_STDERR_BYTES}s' '' >&2; {consume}; printf 's UNSATISFIABLE\\n'; exit 20"
+    );
+    assert!(
+        supervise_registration_producer(
+            registration_test_command(&script),
+            input,
+            &cancel,
+            Duration::from_secs(3)
+        )
+        .unwrap_err()
+        .contains("did not finish UNSAT")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn registration_supervisor_refuses_status_crash_exhaustion_and_io_faults() {
+    use mizar_atp::backend::BackendCancellationToken;
+    use std::time::Duration;
+    let cancel = BackendCancellationToken::new();
+    assert!(registration_unprivileged(
+        "Name:\tworker\nUid:\t1\t1\t1\t1\n"
+    ));
+    for status in [
+        "",
+        "Uid: 0 1 1 1",
+        "Uid: 1 0 1 1",
+        "Uid: 1 1 1",
+        "Uid: 1 x 1 1",
+    ] {
+        assert!(!registration_unprivileged(status));
+    }
+    for script in [
+        "printf 's SATISFIABLE\\n'; exit 10",
+        "printf 's UNKNOWN\\n'; exit 0",
+        "printf 's UNSATISFIABLE\\n'; exit 1",
+        "kill -KILL $$",
+        "ulimit -v 1; exec /bin/true",
+        "exit 20",
+        "printf 's UNSATISFIABLE'; exit 20",
+        "printf 's UNSATISFIABLE\\nextra'; exit 20",
+        "printf 's UNSATISFIABLE\\n'; printf warning >&2; exit 20",
+    ] {
+        assert!(
+            supervise_registration_producer(
+                registration_test_command(script),
+                Vec::new(),
+                &cancel,
+                Duration::from_secs(3)
+            )
+            .is_err(),
+            "{script}"
+        );
+    }
+    assert!(
+        supervise_registration_producer(
+            registration_test_command("printf 's UNSATISFIABLE\\n'; exit 20"),
+            vec![b' '; REGISTRATION_DIMACS_BYTES],
+            &cancel,
+            Duration::from_secs(3),
+        )
+        .unwrap_err()
+        .contains("input I/O")
+    );
+    assert!(
+        supervise_registration_producer(
+            std::process::Command::new("/nonexistent/mizar-registration-producer"),
+            Vec::new(),
+            &cancel,
+            Duration::from_secs(3),
+        )
+        .unwrap_err()
+        .contains("spawn")
+    );
+    let mut unavailable = std::process::Command::new("/usr/bin/bwrap");
+    unavailable.arg("--mizar-unsupported-isolation");
+    assert!(
+        supervise_registration_producer(unavailable, Vec::new(), &cancel, Duration::from_secs(3))
+            .is_err()
+    );
+
+    struct BrokenReader;
+    impl std::io::Read for BrokenReader {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("injected read failure"))
+        }
+    }
+    assert!(
+        registration_capture(BrokenReader, 1)
+            .unwrap_err()
+            .contains("I/O")
+    );
+    assert_eq!(registration_capture(&b"x"[..], 1).unwrap(), b"x");
+    assert!(registration_capture(&b"xx"[..], 1).is_err());
+    assert!(registration_producer_pin(std::path::Path::new("/dev/null")).is_err());
+    assert!(registration_producer_pin(std::path::Path::new("/bin/sh")).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn registration_supervisor_cancels_times_out_and_reaps_the_owned_child() {
+    use mizar_atp::backend::BackendCancellationToken;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    let cancelled = BackendCancellationToken::new();
+    cancelled.cancel();
+    assert!(
+        supervise_registration_producer(
+            std::process::Command::new("/nonexistent/not-spawned"),
+            Vec::new(),
+            &cancelled,
+            Duration::from_secs(3),
+        )
+        .unwrap_err()
+        .contains("cancelled")
+    );
+    assert!(
+        supervise_registration_producer(
+            registration_test_command("exit 20"),
+            vec![0; REGISTRATION_DIMACS_BYTES + 1],
+            &BackendCancellationToken::new(),
+            Duration::from_secs(3),
+        )
+        .unwrap_err()
+        .contains("input limit")
+    );
+    for cancellation in [false, true] {
+        let path = std::env::temp_dir().join(format!(
+            "mizar-sat-child-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut command =
+            registration_test_command("printf '%s' \"$$\" > \"$1\"; exec /usr/bin/sleep 30");
+        command.arg("registration-child").arg(&path);
+        let cancel = BackendCancellationToken::new();
+        let notifier = cancel.clone();
+        let thread = std::thread::spawn(move || {
+            if cancellation {
+                std::thread::sleep(Duration::from_millis(250));
+                notifier.cancel();
+            }
+        });
+        let start = Instant::now();
+        // A blocked input worker must finish after the owned child is killed.
+        let result = supervise_registration_producer(
+            command,
+            vec![b' '; REGISTRATION_DIMACS_BYTES],
+            &cancel,
+            Duration::from_millis(if cancellation { 3000 } else { 250 }),
+        );
+        thread.join().unwrap();
+        assert!(
+            result
+                .unwrap_err()
+                .contains(if cancellation { "cancelled" } else { "timeout" })
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let pid = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "owned child was not reaped"
+        );
+    }
+}

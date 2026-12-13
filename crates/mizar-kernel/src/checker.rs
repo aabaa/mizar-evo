@@ -27,7 +27,9 @@ use crate::{
     sat_checker::{
         SatCheckContext, SatCheckLimits, SatCheckReport, SatCheckResult, check_sat_problem,
     },
-    sat_encoding::{SatEncodingContext, SatEncodingLimits, encode_formula_evidence},
+    sat_encoding::{
+        EncodedSatProblem, SatEncodingContext, SatEncodingLimits, encode_formula_evidence,
+    },
     substitution_checker::{
         CheckedSubstitution, SubstitutionCheckInput, SubstitutionContext, SubstitutionReplayLimits,
         checked_substitutions_for_input, replay_substitutions,
@@ -2283,9 +2285,51 @@ pub fn check_kernel_evidence_batch(
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-fn check_kernel_evidence_inner(
+/// Prepare a generated-only proof obligation, without running either SAT route.
+/// The caller must reconstruct the source handoff and match the complete candidate.
+pub fn prepare_registration_sat(
+    target: &TargetVcFingerprint,
+    evidence: &ParsedKernelEvidence,
+    context: &FormulaEvidenceContext,
+) -> KernelCheckServiceResult<EncodedSatProblem> {
+    let formulas = evidence.formulas();
+    if evidence.schema_version() != 2
+        || formulas.is_empty()
+        || formulas
+            .iter()
+            .any(|row| !matches!(row.source, FormulaSource::GeneratedVcFact { .. }))
+        || !context.imported_axioms().is_empty()
+        || !context.imported_theorems().is_empty()
+        || context.context_identity().is_none_or(|identity| {
+            identity.entries().len() != formulas.len()
+                || identity.entries().iter().any(|row| {
+                    !matches!(
+                        row.producer_formula_ref(),
+                        KernelFormulaProducerRef::Generated(_)
+                    )
+                })
+        })
+    {
+        return Err(rejection(
+            target,
+            RejectionDetail::MissingProvenance,
+            RejectionLocation::new().with_field_path("registration.context"),
+        ));
+    }
+    prepare_sat_problem(KernelEvidenceCheckInput {
+        target_vc_fingerprint: target,
+        evidence,
+        formula_context: Some(context),
+        check_kind: KernelEvidenceCheckKind::ProofObligation,
+        policy: KernelCheckPolicy::default(),
+        limits: KernelEvidenceCheckLimits::default(),
+    })
+    .map(|(problem, _)| problem)
+}
+
+fn prepare_sat_problem(
     input: KernelEvidenceCheckInput<'_>,
-) -> KernelCheckServiceResult<KernelCheckResult> {
+) -> KernelCheckServiceResult<(EncodedSatProblem, FormulaImportCheckReport)> {
     let mut budget = KernelPipelineBudget::new(input.limits.max_pipeline_steps);
     budget.step_target(input.target_vc_fingerprint, "target_vc")?;
     validate_evidence_target_binding(input)?;
@@ -2302,6 +2346,13 @@ fn check_kernel_evidence_inner(
     )?;
 
     budget.step_target(input.target_vc_fingerprint, "sat_checker")?;
+    Ok((encoded, formula_report))
+}
+
+fn check_kernel_evidence_inner(
+    input: KernelEvidenceCheckInput<'_>,
+) -> KernelCheckServiceResult<KernelCheckResult> {
+    let (encoded, formula_report) = prepare_sat_problem(input)?;
     let sat_report = match check_sat_problem(
         &encoded,
         &SatCheckContext::v1().with_limits(input.limits.sat_checker),

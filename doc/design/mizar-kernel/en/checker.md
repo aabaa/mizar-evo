@@ -259,6 +259,10 @@ The module does not own:
 - choosing among multiple backend candidates.
 - ATP translation, backend proof-method parsing, or backend log trust.
 
+## Registration SAT preparation
+
+`prepare_registration_sat` shares the normal target, polarity, context, import and encoding checks up to the SAT boundary. It requires a v2 proof obligation with generated premises only, complete generated context rows and no imports. The [source owner](../../mizar-proof/en/status.md#registration-refutations) authenticates their content. The immutable encoding carries no acceptance by itself. Only the normal service invokes BatSat.
+
 ## Corrected Input And Context
 
 The post-closeout normal input is:

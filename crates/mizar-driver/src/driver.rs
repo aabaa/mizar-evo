@@ -57,6 +57,288 @@ use watch::{
     watch_mode_gaps,
 };
 
+#[cfg(target_os = "linux")]
+const REGISTRATION_DIMACS_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const REGISTRATION_STDERR_BYTES: usize = 64 * 1024;
+#[cfg(target_os = "linux")]
+const REGISTRATION_UNSAT: &[u8] = b"s UNSATISFIABLE\n";
+
+/// Produce an isolated CaDiCaL 3.0.0 refutation and independently check it.
+/// Unsupported isolation and every producer fault return no evidence.
+pub fn prove_registration_sat(
+    input: mizar_proof::status::RegistrationSatProblem,
+    cadical: &std::path::Path,
+    cancel: &mizar_atp::backend::BackendCancellationToken,
+) -> Result<mizar_proof::status::RegistrationRefutation, String> {
+    #[cfg(target_os = "linux")]
+    {
+        // RLIMIT_NPROC does not apply to real UID 0. Refuse unknown or
+        // privileged credentials before setting up any producer process.
+        let status =
+            std::fs::read_to_string("/proc/thread-self/status").map_err(|e| e.to_string())?;
+        if !registration_unprivileged(&status) {
+            return Err("registration producer requires an unprivileged user".into());
+        }
+        let dimacs = registration_dimacs(input.problem())?;
+        let producer = cadical.canonicalize().map_err(|e| e.to_string())?;
+        registration_producer_pin(&producer)?;
+        let mut command = std::process::Command::new("/usr/bin/bwrap");
+        command
+            .env_clear()
+            .current_dir("/")
+            .args([
+                "--unshare-all",
+                "--unshare-user",
+                "--disable-userns",
+                "--new-session",
+                "--as-pid-1",
+                "--die-with-parent",
+                "--cap-drop",
+                "ALL",
+                "--clearenv",
+                "--ro-bind",
+                "/usr/lib",
+                "/usr/lib",
+                "--ro-bind",
+                "/usr/lib64",
+                "/usr/lib64",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--ro-bind",
+                "/usr/bin/prlimit",
+                "/limit",
+                "--ro-bind",
+            ])
+            .arg(&producer)
+            .args([
+                "/producer",
+                "--remount-ro",
+                "/",
+                "--",
+                "/limit",
+                "--nproc=1:1",
+                "--cpu=4:4",
+                "--as=536870912:536870912",
+                "--nofile=32:32",
+                "--fsize=0:0",
+                "--core=0:0",
+                "--",
+                "/producer",
+                "-q",
+                "--no-witness",
+                "--seed=0",
+                "--no-factor",
+                "--lrat",
+                "--no-binary",
+                "-",
+                "-",
+            ]);
+        let proof = supervise_registration_producer(
+            command,
+            dimacs,
+            cancel,
+            std::time::Duration::from_secs(10),
+        )?;
+        registration_producer_pin(&producer)?;
+        if cancel.is_cancelled() {
+            return Err("registration producer cancelled".into());
+        }
+        let checked = input.check(&proof)?;
+        if cancel.is_cancelled() {
+            return Err("registration producer cancelled".into());
+        }
+        Ok(checked)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (input, cadical, cancel);
+        Err("registration producer isolation requires supported Linux".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn registration_unprivileged(status: &str) -> bool {
+    let Some(row) = status.lines().find_map(|line| line.strip_prefix("Uid:")) else {
+        return false;
+    };
+    let mut ids = row.split_ascii_whitespace();
+    (0..4).all(|_| {
+        ids.next()
+            .is_some_and(|id| id.parse::<u32>().is_ok_and(|n| n != 0))
+    }) && ids.next().is_none()
+}
+
+#[cfg(target_os = "linux")]
+fn registration_producer_pin(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    // The path and runtime deployment are owned by the trusted caller. Even a
+    // replaced image runs only inside the empty, read-only namespace; recheck
+    // the pin before admitting its output, never execute it to query a version.
+    const BYTES: u64 = 1_715_128;
+    const PIN: &str = "6c0e0e398b7206a04a231eaab6371d5bbc93654b98a399a900baabe990179f94";
+    if !std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .is_file()
+    {
+        return Err("registration producer must be a regular file".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() != BYTES {
+        return Err("registration producer is not the pinned CaDiCaL 3.0.0 file".into());
+    }
+    let bytes = registration_capture(file.take(BYTES + 1), BYTES as usize)?;
+    if bytes.len() != BYTES as usize || blake3::hash(&bytes).to_hex().as_str() != PIN {
+        return Err("registration producer CaDiCaL 3.0.0 digest mismatch".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn registration_dimacs(
+    problem: &mizar_kernel::sat_encoding::EncodedSatProblem,
+) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let variables = problem
+        .clauses()
+        .iter()
+        .flat_map(|c| &c.literals)
+        .map(|l| l.variable.0)
+        .max()
+        .unwrap_or(0);
+    let mut bytes = Vec::new();
+    writeln!(bytes, "p cnf {variables} {}", problem.clauses().len()).map_err(|e| e.to_string())?;
+    for clause in problem.clauses() {
+        for literal in &clause.literals {
+            let text = format!(
+                "{}{} ",
+                if literal.positive { "" } else { "-" },
+                literal.variable.0
+            );
+            if literal.variable.0 == 0 || text.len() > REGISTRATION_DIMACS_BYTES - bytes.len() {
+                return Err("registration DIMACS input limit or invalid variable".into());
+            }
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        if bytes.len() > REGISTRATION_DIMACS_BYTES - 2 {
+            return Err("registration DIMACS input limit".into());
+        }
+        bytes.extend_from_slice(b"0\n");
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn registration_capture(mut stream: impl std::io::Read, limit: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let count = stream
+            .read(&mut buffer)
+            .map_err(|e| format!("producer I/O: {e}"))?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if count > limit.saturating_sub(bytes.len()) {
+            return Err("registration producer output limit".into());
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn supervise_registration_producer(
+    mut command: std::process::Command,
+    dimacs: Vec<u8>,
+    cancel: &mizar_atp::backend::BackendCancellationToken,
+    wall_limit: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    use std::{io::Write, process::Stdio, sync::mpsc, time::Instant};
+    if dimacs.len() > REGISTRATION_DIMACS_BYTES || cancel.is_cancelled() {
+        return Err("registration producer cancelled or input limit".into());
+    }
+    let start = Instant::now();
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("producer spawn: {e}"))?;
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let result = (|| {
+            let mut stdin = child.stdin.take().ok_or("missing producer stdin")?;
+            let stdout = child.stdout.take().ok_or("missing producer stdout")?;
+            let stderr = child.stderr.take().ok_or("missing producer stderr")?;
+            let input_done = send.clone();
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let result = stdin
+                        .write_all(&dimacs)
+                        .map(|()| Vec::new())
+                        .map_err(|e| format!("producer input I/O: {e}"));
+                    drop(stdin);
+                    let _ = input_done.send((0, result));
+                })
+                .map_err(|e| e.to_string())?;
+            let output_done = send.clone();
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let result = registration_capture(
+                        stdout,
+                        mizar_kernel::sat_checker::MAX_LRAT_BYTES + REGISTRATION_UNSAT.len(),
+                    );
+                    let _ = output_done.send((1, result));
+                })
+                .map_err(|e| e.to_string())?;
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let result = registration_capture(stderr, REGISTRATION_STDERR_BYTES);
+                    let _ = send.send((2, result));
+                })
+                .map_err(|e| e.to_string())?;
+            let mut outputs: [Option<Vec<u8>>; 3] = [None, None, None];
+            loop {
+                if cancel.is_cancelled() {
+                    return Err("registration producer cancelled".into());
+                }
+                if start.elapsed() >= wall_limit {
+                    return Err("registration producer wall timeout".into());
+                }
+                for (index, output) in receive.try_iter() {
+                    outputs[index] = Some(output?);
+                }
+                let status = child.try_wait().map_err(|e| e.to_string())?;
+                if let Some(status) = status
+                    && outputs.iter().all(Option::is_some)
+                {
+                    let mut proof = outputs[1].take().ok_or("missing producer output")?;
+                    if status.code() != Some(20)
+                        || !proof.ends_with(REGISTRATION_UNSAT)
+                        || outputs[2].as_ref().is_none_or(|stderr| !stderr.is_empty())
+                    {
+                        return Err("registration producer did not finish UNSAT".into());
+                    }
+                    proof.truncate(proof.len() - REGISTRATION_UNSAT.len());
+                    return Ok(proof);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        })();
+        // The production PID namespace destroys every descendant when its init
+        // dies. Always kill and reap the owned child before joining I/O workers,
+        // including partial worker startup and every failure return.
+        let _ = child.kill();
+        let reaped = child.wait().map_err(|e| format!("producer reap: {e}"));
+        result.and_then(|proof| reaped.map(|_| proof))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSubmission {
     pub session: BuildSession,

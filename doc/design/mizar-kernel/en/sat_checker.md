@@ -94,6 +94,12 @@ false`, `rnd_init_act = false`, `phase_saving = 2`, `luby_restart = true`,
 `restart_first = 100`, and `restart_inc = 2.0`. These deterministic heuristic
 controls are tested but not exposed through `SatCheckContext` or evidence.
 
+## Independent registration checking
+
+SAT-CHECK implements the ordered RUP rules below in `check_lrat`. This separate entry point receives the [prepared problem](checker.md#registration-sat-preparation) and untrusted proof bytes. Success establishes UNSAT for that encoding only. The historical diagnostic prerequisite below does not apply.
+
+Consume one record per line with canonical decimal tokens. Charge the proof, records, tokens, IDs, variables, clauses, literals, width, hints and work against `LratLimits` before use. Counts are cumulative across deletions. Sparse IDs are keys, never array sizes. Require a nonempty deletion list and check every record after the first empty addition too.
+
 ## Certificate Evaluation Design
 
 This design covers private diagnostic evaluation only. The normal service retains trusted BatSat re-search under language specification 21.7. The experiment first uses that service to validate genuine registration candidate target, profile, polarity, context and imports, then reuses `encode_formula_evidence` to obtain the exact immutable problem. It does not independently replace admission, publish certificate-based status or duplicate FOL/equality checking. A later production migration needs separately reviewed admission sharing and specification authorization.

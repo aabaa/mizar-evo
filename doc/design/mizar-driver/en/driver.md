@@ -55,6 +55,10 @@ acceptance, artifact serialization, or LSP protocol conversion.
 - `mizar-lsp` JSON-RPC payloads, document-version handling, range conversion,
   code actions, or editor commands.
 
+## Registration witness production
+
+`prove_registration_sat` takes a [prepared registration](../../mizar-proof/en/status.md#registration-refutations), an installed CaDiCaL 3.0.0 executable and cancellation token. The caller controls the deployment path and trusted system runtime. Match the SAT-EVAL binary pin before and after use. No executable is distributed. Require a non-root Linux caller (the process limit exempts root), bubblewrap, private namespaces, a read-only runtime, no new namespaces or children, and prlimit. Allow 512 MiB, four CPU seconds, ten wall seconds, 32 descriptors and zero file output. Pipe at most 4 MiB each of ordered DIMACS and text LRAT, drain stderr concurrently up to 64 KiB and refuse any diagnostic. Disable factoring. Only a clean UNSAT exit with matching final status reaches independent replay. No file or fallback channel exists.
+
 ## Lane-current caller ensures check
 
 `CompilerDriver::check_current_source_unary_caller_ensures(session, snapshots, source, policy)` selects only its stored session by ID. Unknown sessions refuse; the existing combined lane/registry publication decision must be Current before and after one unchanged [BuildSession check](request.md#current-captured-caller-ensures-check), including lower errors. Current boolean/error results pass through unchanged. This point check adds no later editor/currentness, receipt, status or publication authority and requires no output publisher.

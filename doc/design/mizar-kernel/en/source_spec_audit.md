@@ -149,6 +149,7 @@ Covered top-level public items:
 - `check_kernel_evidence`
 - `check_kernel_evidence_batch`
 - `check_kernel_evidence_with_schema`
+- `prepare_registration_sat`
 - `ObjectInhabitationCheck`
 - `check_object_inhabitation_result`
 - `check_object_inhabitation_witness`
@@ -194,6 +195,8 @@ Correspondence summary:
   `KERNEL_CONTEXT_IDENTITY_SCHEMA_VERSION` and the context-identity payload
   types bind local-hypothesis, cited-premise, and generated-VC-fact formula
   entries to immutable task-28 context rows before SAT encoding.
+- [Registration SAT preparation](./checker.md#registration-sat-preparation)
+  uses the same replay and encoding without calling the solver.
 - `KernelCheckInput`, `KernelCheckPolicy`, `KernelCheckLimits`,
   `KernelCheckResult`, `KernelCheckStatus`, checked output records, service
   result alias, `check_kernel_certificate`, and `check_kernel_batch` retain
@@ -378,18 +381,22 @@ Covered top-level public items:
 - `SatCheckReport`
 - `SatCheckResult`
 - `check_sat_problem`
+- `MAX_LRAT_BYTES`
+- `check_lrat`
 
 Correspondence summary:
 
 - SAT check context, deterministic input limits, checked report, result enum,
   and `check_sat_problem` implement the task-27 trusted wrapper over the exact
   audited in-process Rust SAT dependency.
-- The module checks only `sat_encoding::EncodedSatProblem` values derived by
+- [Independent registration checking](./sat_checker.md#independent-registration-checking)
+  checks bounded LRAT input against the original clauses by ordered unit propagation.
+- The trusted wrapper checks only `sat_encoding::EncodedSatProblem` values derived by
   the kernel. It accepts only dependency UNSAT as wrapper evidence, reports SAT
   as non-acceptance, maps unsupported step-budget requests to deterministic
   resource rejection, and maps dependency/internal inconsistencies to
   `invalid_sat_refutation`.
-- The module does not expose `batsat` types, model/proof/DRAT/unsat-core
+- The trusted wrapper does not expose `batsat` types, model/proof/DRAT/unsat-core
   material, DIMACS parsing/printing, solver command lines, heuristic knobs,
   callback surfaces, wall-clock timeouts, or backend proof methods. Task 28
   owns service acceptance wiring.
