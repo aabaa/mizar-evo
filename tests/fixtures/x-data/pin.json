@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "task": "X-DATA",
+  "source_origin": {
+    "repository": "https://github.com/aabaa/mizar-evo-base",
+    "revision": "34f59e1bc38fc75ecb254069abfc86c12578d6de",
+    "package": "evo_foundation",
+    "version": "0.1.0",
+    "transport_owner": "Base only; Processor fixture is exact byte transport"
+  },
+  "predecessors": {
+    "x-rel": {
+      "revision": "92133a5f69dbb8c5c1ccfcdd359ab6754eb3d04c",
+      "pin_sha256": "7767027cb82405684ae152e775c5f235b409fd141f52cf9b129942eb07bc290c",
+      "files": {
+        "Cargo.lock": "9f315e0ac3cfa9510238c30261f38d40a040159c5fd8caac47d7a498e8d5e2d2",
+        "Cargo.toml": "97ae9155103ab3032725aea1b888233b0ae82edfaa05b0147b15966f5f8e4f61",
+        "LICENSE": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+        "foundation/Cargo.toml": "4c0c8fc46d78e3b4da415c8f6d312add004e15e23b3afef79e023c4245393bf8",
+        "foundation/interface.json": "ee5e78b6a1735834529d95fb66e68ec92c14ca54dfb9997b1a9bab15db8d9570",
+        "foundation/src/lib.rs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "foundation/src/subset.miz": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+        "foundation/src/truth.miz": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+        "foundation/src/relations.miz": "47d905a18d4155400a09653c787bba32207177d047c429adcfafce085cf507cf",
+        "foundation/relations.json": "a2d9a9b22ec9f4d61637a76df1fced6ad1874e298edecd4d780008aa79b9203d"
+      }
+    },
+    "x-num": {
+      "revision": "d5b7216fceffc8c48957013c207cd7655de3b202",
+      "pin_sha256": "678853c7011e7826a1c5064a8fd862be7d96ee6da11e057fc93484861cd81b5a",
+      "files": {
+        "Cargo.lock": "9f315e0ac3cfa9510238c30261f38d40a040159c5fd8caac47d7a498e8d5e2d2",
+        "Cargo.toml": "97ae9155103ab3032725aea1b888233b0ae82edfaa05b0147b15966f5f8e4f61",
+        "LICENSE": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+        "foundation/Cargo.toml": "4c0c8fc46d78e3b4da415c8f6d312add004e15e23b3afef79e023c4245393bf8",
+        "foundation/interface.json": "ee5e78b6a1735834529d95fb66e68ec92c14ca54dfb9997b1a9bab15db8d9570",
+        "foundation/src/lib.rs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "foundation/src/subset.miz": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+        "foundation/src/truth.miz": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+        "foundation/src/numeric.miz": "97703731ad145930572059aceaa120ecf18ed534c0db34c4579ce9dec39cf9f7",
+        "foundation/numeric-interface.json": "97bf8146a56a177e31d09cda9e97600d1f3e8d8a4f880891013c84c7da6a18c9"
+      }
+    }
+  },
+  "files": {
+    "Cargo.lock": "9f315e0ac3cfa9510238c30261f38d40a040159c5fd8caac47d7a498e8d5e2d2",
+    "Cargo.toml": "97ae9155103ab3032725aea1b888233b0ae82edfaa05b0147b15966f5f8e4f61",
+    "LICENSE": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+    "foundation/Cargo.toml": "4c0c8fc46d78e3b4da415c8f6d312add004e15e23b3afef79e023c4245393bf8",
+    "foundation/interface.json": "ee5e78b6a1735834529d95fb66e68ec92c14ca54dfb9997b1a9bab15db8d9570",
+    "foundation/src/lib.rs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "foundation/src/subset.miz": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+    "foundation/src/truth.miz": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+    "foundation/src/relations.miz": "47d905a18d4155400a09653c787bba32207177d047c429adcfafce085cf507cf",
+    "foundation/relations.json": "a2d9a9b22ec9f4d61637a76df1fced6ad1874e298edecd4d780008aa79b9203d",
+    "foundation/src/numeric.miz": "97703731ad145930572059aceaa120ecf18ed534c0db34c4579ce9dec39cf9f7",
+    "foundation/numeric-interface.json": "97bf8146a56a177e31d09cda9e97600d1f3e8d8a4f880891013c84c7da6a18c9",
+    "foundation/src/finite.miz": "d6226c1e8eb62d50db04a179d4af58302a75e25e700d18aade062552d5c7209e",
+    "foundation/finite-interface.json": "e757f6b8405fd97c27f7a57a994a755f2c3c306b422b946b6d350a4ee4e6f56c"
+  },
+  "status": "identity only; no declaration/proof/native/coverage admission"
+}
