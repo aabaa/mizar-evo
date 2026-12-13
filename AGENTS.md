@@ -78,9 +78,10 @@ Codex is the parent: it owns integration, final verification, staging, and
 committing. Follow [model routing](doc/design/autonomous_crate_development.md#delegation-and-model-routing)
 and give each sub-agent a self-contained [review packet](doc/design/autonomous_crate_development.md#economical-review-packets)
 with a clear write scope and no pre-stated conclusion. A sub-agent serves one
-review phase or implementation packet, is closed after integration, and never
-spawns sub-agents. Each review phase gets at most two re-reviews; then the
-parent decides. Keep the parent context small:
+review assignment or implementation packet, is closed after integration, and
+never spawns sub-agents. Use one independent reviewer through final checks
+for ordinary work. Keep the specialist and escalation rules in Task Workflow.
+Keep the parent context small:
 
 - `AGENTS.md` is already in context; do not print it. Locate protocol
   sections with `rg -n '^##'` and read only those the tier needs.
@@ -100,7 +101,7 @@ parent decides. Keep the parent context small:
   protocol's stop conditions apply at that point: report it without writing
   the remaining cases.
 - Follow [Task Workflow](doc/design/autonomous_crate_development.md#task-workflow)
-  for the review order, parallel read-only work and conditional checks.
+  for review order and conditional checks.
 - Wait for sub-agents with `wait_agent` and a timeout of at least 300 seconds,
   and for a long command with one blocking wait on its process; never loop
   `sleep` and log `tail`.
@@ -136,7 +137,9 @@ Use [Verification Cadence](doc/design/autonomous_crate_development.md#verificati
 to select commands above, affected groups and E2E, apply the
 [solver preflight](doc/design/ci_receipt_model.md#solver-preflight) and
 determine whether existing evidence qualifies. Keep full logs outside `doc/`.
-A full failure stops feature work. Follow the Owner's
+Stop feature work on local full failure or missing required local evidence.
+Promptly check old-main failures against the local tip. Failures confined to
+old main and missing publication history block publication only. Follow the Owner's
 [activation and local review rules](doc/design/ci_receipt_model.md#local-development)
 for test changes, integration and evidence. Keep publication separate.
 

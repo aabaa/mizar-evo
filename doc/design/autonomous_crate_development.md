@@ -17,30 +17,29 @@ rule takes effect individually after implementation and verification; until
 then retain its explicit fallback here or in the owning document.
 
 1. Identify authority, test intent and owners. Use chat only for localized
-   changes allowed below. Freeze the reviewed contract before implementation.
-   Require independent specification and test-intent review, including
-   soundness of ordinary semantics. Require a dedicated independent soundness
-   review for important Kernel, evidence, trust-boundary or acceptance changes,
-   or changes whose soundness is difficult to judge. Resolve findings before
-   editing. Reuse a passed freeze
-   review only while the contract and its authority remain unchanged.
-2. Implement. Give two independent read-only reviewers the same immutable
-   tree, base diff (including the freeze), contract and evidence. Start them
-   in parallel without sharing conclusions. One checks sufficiency against
-   the specification and source pass/fail matrix, including negative,
-   wrong-phase, Kernel and determinism cases. The other checks implementation,
-   regressions, ownership, design and ordinary semantic soundness. When step 1
-   requires a dedicated soundness reviewer, have that reviewer examine the
-   actual protected diff against the reviewed trust boundary.
-   Authors cannot review their own work.
-3. Wait for all assigned reports before editing. Apply the
-   [volume and consistency rules](#volume-and-scope-review). Resolve findings
-   under [Review Standards](#review-standards). Recheck tier and triggers on
-   each delta. Repeat affected reviews on the new snapshot, both if impact
-   overlaps or is unclear. Any changed authority or contract reopens step 1.
-4. Apply [Verification Cadence](#verification-cadence) and the
-   [independent final review](#final-review). Commit and report under
-   [AGENTS.md](../../AGENTS.md#commits-and-push).
+   changes allowed below. Reuse a passed contract review while the contract
+   and authority are unchanged. Otherwise obtain independent review of the
+   specification, test intent and soundness, resolve findings and freeze
+   before implementation. Authors cannot review their own work.
+   For mathematical soundness, Kernel, evidence, acceptance or trust-boundary
+   changes, or when soundness is difficult to judge, require dedicated
+   independent specialist review before implementation. Reuse that review
+   only under the same conditions.
+2. Implement and apply [Verification Cadence](#verification-cadence).
+   Give one independent read-only reviewer the immutable
+   tree, complete diff including tests and freeze, contract and evidence.
+   In one assessment check intent and sufficiency against the specification
+   and source pass/fail matrix (including negative, wrong-phase, Kernel and
+   determinism cases), implementation, regressions, ownership, design,
+   semantic soundness, [scope and consistency](#volume-and-scope-review)
+   and [final evidence](#final-review). Do not split these topics into
+   separate agents, reports or approvals. Where step 1 requires a specialist,
+   also have that specialist check the actual diff against the trust boundary.
+3. Wait for assigned reviews before fixing findings. Apply [Review Standards](#review-standards).
+   Recheck tier and triggers on each delta. Reverify and independently
+   recheck affected changes and evidence on the new snapshot. Reopen step 1
+   for a changed contract or authority. Escalate unresolved risk. Commit and
+   report under [AGENTS.md](../../AGENTS.md#commits-and-push).
 
 ### Deferred tooling
 
@@ -131,7 +130,7 @@ Before editing, identify the exact clauses, each case's purpose, old/new
 expected results, and the smallest affected fixture/assertion scope. Record
 durable boundaries in the task contract or owner document; keep concrete
 proposals and causal evidence outside `doc/` and reference them in the commit.
-Independent specification and test-intent reviews must confirm the correction
+Independent review of the specification and test intent must confirm the correction
 from the specification, preserving unrelated assertions and required coverage.
 Apply the dedicated soundness-review triggers in [Task Workflow](#task-workflow),
 and independently recompute changed hashes from their owning algorithms. Observed implementation
@@ -557,23 +556,18 @@ small:
 
 ## Volume And Scope Review
 
-Check both concerns on every diff. The implementation reviewer (combined
-reviewer for pattern, equivalence reviewer for light) covers each in the
-existing report unless a separate read-only reviewer is required below.
-Apply each trigger independently. Uncertainty requires separate review.
+Include both checks in the independent review of every diff at every tier.
+Escalate unresolved concerns under [Task Workflow](#task-workflow).
 
-- **Volume.** Require separate review for any budget overrun, new file
+- **Volume.** Check especially for any budget overrun, new file
   other than a routine contract, generated pointer or ordinary test file,
   public type, field or API, suspected single-use abstraction, duplicate
-  representation or documentation fan-out. Retain the pattern sampling
-  rule below. Remove lines, files, tests or paragraphs unsupported by
-  the specification, `.miz` test, expectation or frozen contract.
-  Those routine additions alone never trigger separate review; all other
-  triggers still apply. Confirmed excess blocks completion. Prior approval
-  rules still apply.
-- **Consistency.** Require separate review for semantic, trust or soundness
-  work. Otherwise fold only when the parent compares changed paths and the
-  contract with owner documents and the reviewer confirms no change to
+  representation or documentation fan-out. Remove lines, files, tests or
+  paragraphs unsupported by the specification, `.miz` test, expectation or
+  frozen contract. Confirmed excess blocks completion. Prior approval rules
+  still apply.
+- **Consistency.** The parent and reviewer compare changed paths and the
+  contract with owner documents. Check and reconcile any changes to
   durable public or private invariants, accepted inputs or refusals,
   diagnostics, owner or consumer boundaries, exit criteria, trust effects,
   trace or coverage (including ownership and deferrals). Review affected
@@ -626,20 +620,22 @@ including their activation boundary.
   [Pattern gates](#pattern-gates-bounded-repeat-of-a-reviewed-family).
   Every tier remains subject to the triggers below.
 - **Regression.** Run affected long tests when their obligations change.
-  Require unfiltered `cargo test` with genuine solvers for recovery, every
-  integration batch, high-risk or unbounded changes, release candidates,
-  crate and milestone exits, merges and pushes. High risk includes proof,
+  Run unfiltered `cargo test` with genuine solvers by the tenth changed task
+  since the last covering local full success. Require it immediately for
+  recovery, high-risk or unbounded changes, significant conflict resolutions,
+  crate and milestone exits and release candidates. High risk includes proof,
   Kernel, acceptance, trust, verification policy and test selection changes.
   Review evidence, identity, schema, cache, replay and harness changes for
   those risks. Apply [test integrity and independent weekly checks](ci_receipt_model.md#local-development).
-- **Cadence.** Muse counts changed tasks, including documentation, once at
-  local landing. Integrate by the tenth task since full success. Preserve
-  outstanding work across branches and sessions. No automatic publication.
-- **Failure or missing state:** stop adding feature changes after full failure;
-  investigate from the last full success, repair, and obtain full success.
-  Missing or ambiguous full-success/count evidence blocks further feature
-  work and deferral until full success covers all outstanding changes.
-  Only such a success resets the count.
+- **Cadence.** Muse counts each changed task, including documentation, once
+  at local landing. Carry the count across branches, sessions and failed
+  runs. Reset only on a full success covering all outstanding local changes.
+- **Failure or missing state.** Promptly check whether reported failures
+  apply to the local tip. Missing publication history and failures confined
+  to old main block publication only. A local failure or missing required
+  local evidence stops feature work until the affected checks pass with
+  complete evidence. Require a covering full success before resuming if
+  the local full run failed or the local baseline or count is uncertain.
 - **Other work.** Name the trigger or report focused checks with full
   regression pending. A review round alone never triggers full regression.
   Name any unbounded obligation. Keep reasons and deadlines for deferred
@@ -654,22 +650,26 @@ Retain each task's tier, reviews, checkpoint and count. A family bundle
 inside one dispatch is one task. A batch of N tasks still counts N.
 
 Assemble commits in order on an isolated local integration branch.
-Cut the batch at any immediate trigger or cadence boundary. Split out
-conflicts and dependencies for affected review. Same-file rebases and
-conflict repairs still require full testing. Review interactions across
-the base-to-tip diff. New semantic or trust effects require full promotion;
-apply the dedicated soundness-review triggers in [Task Workflow](#task-workflow).
+Split at any immediate trigger or the tenth task since the last covering
+local full success. With nine outstanding, check the first task of a batch
+in full before landing it or proceeding to the rest. Isolate conflicts and
+dependencies for affected review. Review interactions across the base-to-tip
+diff. New semantic or trust effects require full promotion. Apply the
+dedicated soundness-review triggers in [Task Workflow](#task-workflow).
 
-For one local fast-forward, run the union of all per-task landing checks
-and interaction tests once on the final tip before landing. Deduplicate
+Before each local landing, run the union of all per-task landing checks
+and interaction tests once on the exact combined tip. Deduplicate
 only identical checks under [Evidence reuse](#evidence-reuse). If any
 intermediate revision lands separately it owes its own checks. Never
-pool results from different trees. A merge still requires full regression.
+pool results from different trees.
 
-Require full success on the exact integrated tip before landing locally.
+Require full success on that exact tip before landing only when due under
+[Verification Cadence](#verification-cadence). A routine local batch, merge,
+fast-forward or same-file rebase alone does not trigger full regression.
 Keep unrelated ready work moving around a pending decision. On failure,
 isolate the change from the last good revision and verify the repair.
-[Publication](ci_receipt_model.md#verification-stages) is a separate decision.
+[Publication](ci_receipt_model.md#verification-stages) remains separate.
+Pushes still require full regression and Owner authorization.
 
 ### Evidence reuse
 
@@ -773,17 +773,15 @@ for identical shape and bundle them under the rule above.
 Pattern-tier requirements (all mandatory):
 
 1. identify the predecessor and each added shape in the contract or ledger,
-2. one independent combined implementation and test-sufficiency review
-   for the unit. A departure from the pattern requires full promotion,
-3. apply the [conditional checks](#volume-and-scope-review). Require a
-   separate volume review at least once per three slices and with each
-   bundle, earlier on a trigger. Retain independent consistency review
-   for changes to owner documents,
+2. one independent [combined review](#task-workflow) for the unit.
+   A departure from the pattern requires full promotion,
+3. include [volume and consistency](#volume-and-scope-review) in that
+   assessment, including changes to owner documents,
 4. required verification under [Verification Cadence](#verification-cadence),
    which for a pattern slice is `cargo fmt --check`, Clippy, the owner
    module's test group, the family's oracle and metamorphic cases, and the
    ledger lints; the corpus, Driver, and documentation groups run once per
-   three pattern slices or with separate volume review, whichever comes first, and
+   three pattern slices or on a volume concern, whichever comes first, and
    with every bundle. The family's focused checks bound the impact, so full
    `cargo test` follows the cadence triggers only;
 5. one task commit naming the tier, predecessor and all included slices.
@@ -804,7 +802,7 @@ Light-tier requirements (all mandatory):
    expectations, `spec_trace` rows/status, or production Rust behavior;
 2. every removed or moved fact retains exactly one live owner (single-owner
    rule), with language-local redirects where the rulebook requires them;
-3. one independent equivalence review with [conditional checks](#volume-and-scope-review)
+3. one independent equivalence review including [scope and consistency](#volume-and-scope-review)
    and finding-specific re-review as needed,
 4. required verification under [Verification Cadence](#verification-cadence)
    passes, including affected doc/ledger and local link/fragment checks;
@@ -842,7 +840,8 @@ all hard gates pass:
 
 Use gate decisions in place of numeric quality ratings for all future
 work, including older exit instructions. Preserve historical evidence.
-For full work, an independent read-only reviewer decides pass or open
+The same independent reviewer can close the final check in the combined
+assessment. For full work, that reviewer decides pass or open
 on each hard gate against the final tree and the frozen scope. Check the
 review dispositions, budget and verification evidence, including any full
 trigger. Record residual risks with reason, owner and unblock condition.
@@ -891,7 +890,7 @@ expansion, and lower-stage changes to the parent without unauthorized edits;
 they must not invent semantics or derive new test intent.
 
 Sub-agent lifecycle: start each sub-agent from a fresh packet for one review
-phase or one implementation packet of one task. Close it once the parent has
+assignment or one implementation packet of one task. Close it once the parent has
 integrated its result, and never reuse it for a later task. Only the parent
 delegates; sub-agents do not spawn sub-agents. Replace a sub-agent that needs
 compaction with a fresh one holding a narrower packet.

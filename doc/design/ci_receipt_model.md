@@ -6,8 +6,10 @@ Owner decisions `MIZAR-CI-ABOLISH` and `MIZAR-CI-FULLRUN-REMOVAL`
 (2026-11-23, with the weekly amendment) require local verification.
 GitHub Actions are disabled. Receipt acceptance grants no language or proof credit.
 The [Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7665708638)
-stops [renewal development](custody_renewal.md) immediately. Preserve all
-artifacts, logs and failures. This local replacement is a proposal. Until
+stops [renewal development](custody_renewal.md) immediately. The
+[amendment](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666279006)
+revises the [proposed local rules](https://github.com/aabaa/mizar-evo/pull/35#issuecomment-7666277131).
+Preserve all artifacts, logs and failures. Until
 explicit Owner activation, existing controls and the development hold remain.
 Activation leaves publication controls intact and grants no signing, migration,
 protection change, bypass, push, merge or counter reset.
@@ -18,11 +20,18 @@ References: [OEIS D9 receipt](https://github.com/aabaa/oeis-semantic-atlas/blob/
 ## Local development
 
 Apply the [recovery and GO decisions](todo.md#ready-order) before feature work.
+On explicit Owner R0 approval, use the reviewed unsigned full success on S
+`c098c7af44493c8e847f7d7c4c67de1c1d5490a0` (tree
+`7fbb157e8c3b5ec7f51bcdbf8554322186c51823`) as the local baseline only
+if the existing logs match the recovery requirements. Count subsequent
+landings separately. This result covers S alone and leaves the historical
+signed count unchanged.
+
 After GO, Muse assigns an AI implementer and a separate AI reviewer.
 Review the actual code and test diff against the specification, including
 fixtures, assertions, failure stages, thresholds and selection. Preserve
-Kernel and proof acceptance rules. Require [independent specialist review](autonomous_crate_development.md#task-workflow)
-for changes affecting mathematical soundness. Record commit, tree, commands,
+Kernel and proof acceptance rules. Apply [Task Workflow](autonomous_crate_development.md#task-workflow)
+for combined review and specialist scrutiny. Record commit, tree, commands,
 outcomes, failures and review in Git and existing run logs. Routine fixes,
 implementation and pure active additions need no individual Owner approval,
 policy renewal or signed receipt. Local evidence lacks independently signed
@@ -44,7 +53,7 @@ comparison baseline only after independent review and successful integration.
 
 | Stage | Owner and required result | Limit |
 |---|---|---|
-| Task and local integration | Worker, then Muse. Apply [Verification Cadence](autonomous_crate_development.md#verification-cadence). | Focused success can finish a task. A batch needs full success. |
+| Task and local integration | Worker, then Muse. Apply [Verification Cadence](autonomous_crate_development.md#verification-cadence). | Check the combined tip with focused and interaction tests. Require full success when due. |
 | Sealed publication | Muse verifies a fresh signed full success for the exact final source, tree and comparison base under trusted prior-main controls. | One such run can also cover simultaneous full triggers on that revision under identical conditions. Never transfer it to a different commit, even with the same tree. |
 | Weekly reconciliation | Muse runs the unfiltered suite independently on the current local integration tip and keeps its identity, logs and failures. Preserve scheduled main checks. | No substitution in either direction, even on identical inputs. |
 
