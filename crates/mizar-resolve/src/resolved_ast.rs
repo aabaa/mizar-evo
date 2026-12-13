@@ -3,6 +3,7 @@
 mod snapshot;
 mod validation;
 
+use mizar_artifact::store::{CanonicalJson, canonical_json_string};
 use mizar_session::{
     GeneratedSpanAnchor, Hash, ModulePath, PackageId, SourceAnchor, SourceId, SourceRange,
     domain_hasher,
@@ -83,6 +84,21 @@ impl ModuleId {
     /// Creates a canonical module identity from package and module path parts.
     pub const fn new(package: PackageId, path: ModulePath) -> Self {
         Self { package, path }
+    }
+
+    /// Returns the processor-bound virtual language-prelude module identity.
+    /// Its package component is an identity representation, not a Cargo package.
+    pub fn language_core() -> Result<Self, String> {
+        let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in")
+            .ok_or("processor TG module identity unavailable")?;
+        let (edition, digest, module) = identity.module_key();
+        let digest = digest.to_lower_hex();
+        let tuple = CanonicalJson::array([edition, &digest, module].map(CanonicalJson::string));
+        Ok(Self::new(
+            PackageId::new(canonical_json_string(&tuple)),
+            ModulePath::new(module),
+        ))
     }
 
     /// Returns the package component.
@@ -196,6 +212,20 @@ impl BuiltinId {
     /// Creates a builtin identity.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
+    }
+
+    /// Binds a declaration selector to the processor's approved TG interface.
+    /// Callers cannot choose an edition, interface digest or replacement record.
+    pub fn language_core(selector: &str) -> Result<Self, String> {
+        let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector)
+            .ok_or("unsupported language-core declaration selector")?;
+        let (edition, digest, module) = identity.module_key();
+        let digest = digest.to_lower_hex();
+        let tuple = CanonicalJson::array(
+            [edition, &digest, module, identity.selector()].map(CanonicalJson::string),
+        );
+        Ok(Self(canonical_json_string(&tuple)))
     }
 
     /// Returns the builtin identity spelling.

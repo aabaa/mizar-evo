@@ -3604,11 +3604,33 @@ impl<'a> SymbolNameResolver<'a> {
                     )
             })
             .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            unresolved_name(candidate, NameLookupClass::Symbol)
-        } else {
-            resolution_from_symbol_candidates(candidate, candidates)
+        if !candidates.is_empty() {
+            return resolution_from_symbol_candidates(candidate, candidates);
         }
+        if namespace.as_str() != "miz_core"
+            || !ModuleId::language_core().is_ok_and(|core| core == *module)
+        {
+            return unresolved_name(candidate, NameLookupClass::Symbol);
+        }
+        let Ok(expected) = BuiltinId::language_core(candidate.site().spelling()) else {
+            return unresolved_name(candidate, NameLookupClass::Symbol);
+        };
+        let mut enabled = self
+            .builtins
+            .iter()
+            .filter(|builtin| builtin.spelling() == candidate.site().spelling());
+        if enabled
+            .next()
+            .is_some_and(|builtin| builtin.builtin() == &expected)
+            && enabled.all(|builtin| builtin.builtin() == &expected)
+        {
+            return NameResolution::ResolvedBuiltin(BuiltinRef::new(
+                expected,
+                candidate.site().range(),
+                candidate.site().spelling(),
+            ));
+        }
+        unresolved_name(candidate, NameLookupClass::Symbol)
     }
 }
 
@@ -8524,8 +8546,8 @@ pub fn source_theorem_builtin_type_reference_candidates(
         return Ok(None);
     }
     let builtins = [
-        BuiltinNameProjection::new(BuiltinId::new("builtin:type:set"), "set"),
-        BuiltinNameProjection::new(BuiltinId::new("builtin:type:object"), "object"),
+        BuiltinNameProjection::new(BuiltinId::language_core("set")?, "set"),
+        BuiltinNameProjection::new(BuiltinId::language_core("object")?, "object"),
     ];
     Ok(Some(SymbolNameResolver::new(&[], &builtins).resolve(
         source.module(),

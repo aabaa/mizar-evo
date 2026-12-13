@@ -3,6 +3,16 @@
 > Canonical language: English. Japanese companion:
 > [../ja/resolved_ast.md](../ja/resolved_ast.md).
 
+## Language-prelude identity
+
+`ModuleId::language_core` and `BuiltinId::language_core` derive the virtual module
+and `object`/`set`/`in` selector keys from the checked
+[builtin TG identity](#builtin-tg-declarations), using shared canonical JSON.
+The module's package component represents virtual lookup, never Cargo authority.
+Source-only intrinsic
+membership requires original-source replay under this pin before consumption;
+persisted-output/cache migration and Foundation correspondence remain separate.
+
 ## Purpose
 
 `ResolvedAst` is the resolver-owned, source-shaped semantic snapshot for one

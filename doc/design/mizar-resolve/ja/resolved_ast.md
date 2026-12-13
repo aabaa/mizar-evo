@@ -2,6 +2,14 @@
 
 > 正本は英語です。英語版: [../en/resolved_ast.md](../en/resolved_ast.md)。
 
+## 言語 prelude の同一性
+
+`ModuleId::language_core` と `BuiltinId::language_core` は、検証済みの
+[内蔵 TG 同一性](#builtin-tg-declarations) から既存の canonical JSON により仮想モジュールと
+`object`/`set`/`in` のキーを導出する。package 成分は仮想検索の表現であり Cargo の権威ではない。
+ソースから得た組込み membership の消費には同じピンによる元ソース再検証が必要。
+永続出力・キャッシュ移行と Foundation 対応は別の責務である。
+
 ## 目的
 
 `ResolvedAst` は、1 つのモジュールに対する resolver 所有の、ソース形状を保つ

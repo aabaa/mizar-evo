@@ -55,6 +55,41 @@ fn builtin_tg_declarations_refuse_inconsistent_identity_components() {
 }
 
 #[test]
+fn language_core_keys_derive_from_the_checked_builtin_identity() {
+    let digest = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
+    let (_, interface) = builtin_tg_interface().unwrap();
+    assert_eq!(interface.to_lower_hex(), digest);
+    let module = ModuleId::language_core().unwrap();
+    assert_eq!(module.path().as_str(), "miz_core");
+    assert_eq!(
+        module.package().as_str(),
+        format!("[\"2026\",\"{digest}\",\"miz_core\"]\n")
+    );
+    let mut keys = std::collections::BTreeSet::new();
+    for selector in ["object", "set", "in"] {
+        let identity =
+            TgDeclarationIdentity::from_builtin("2026", interface, "miz_core", selector).unwrap();
+        assert_eq!(identity.module_key(), ("2026", interface, "miz_core"));
+        assert_eq!(identity.selector(), selector);
+        let key = BuiltinId::language_core(selector).unwrap();
+        assert_eq!(
+            key.as_str(),
+            format!("[\"2026\",\"{digest}\",\"miz_core\",\"{selector}\"]\n")
+        );
+        assert_eq!(key, BuiltinId::language_core(selector).unwrap());
+        assert_ne!(key, BuiltinId::new(key.as_str().replace("2026", "2027")));
+        assert_ne!(
+            key,
+            BuiltinId::new(key.as_str().replace(digest, "stale-interface"))
+        );
+        assert!(keys.insert(key));
+    }
+    for selector in ["", "TGMembership", "member", "miz_core.in", "In"] {
+        assert!(BuiltinId::language_core(selector).is_err());
+    }
+}
+
+#[test]
 fn module_and_symbol_ids_are_deterministic_and_alias_independent() {
     let module = module_id("pkg", "algebra.group");
     let same_module = module_id("pkg", "algebra.group");

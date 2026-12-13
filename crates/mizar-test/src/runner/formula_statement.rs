@@ -2305,4 +2305,242 @@ mod tests {
             );
         }
     }
+
+    fn tg_source_inputs(
+        text: &str,
+        case: &crate::harness::TestCase,
+        ids: &mizar_session::InMemorySessionIdAllocator,
+    ) -> (
+        mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        mizar_checker::typed_ast::TypedArena,
+        mizar_resolve::env::SymbolEnv,
+    ) {
+        use mizar_frontend::{
+            orchestration::Frontend,
+            source::{FrontendSourceLoader, SourceUnitRequest},
+        };
+        use mizar_session::{
+            DiskSourceLoader, Edition, ModulePath, PackageId, SourceInput, SourceOriginInput,
+        };
+        let temporary = std::process::Command::new("mktemp")
+            .arg("-d")
+            .output()
+            .unwrap();
+        assert!(temporary.status.success());
+        let root = PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
+        std::fs::create_dir(root.join("src")).unwrap();
+        let path = root.join("src/source.miz");
+        std::fs::write(&path, text).unwrap();
+        let frontend = Frontend::new(
+            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+            super::super::ParseOnlyImportProvider,
+            mizar_frontend::parsing::MizarParserSeam,
+        )
+        .run(
+            SourceUnitRequest {
+                snapshot: super::super::shared::snapshot_id(5800),
+                input: SourceInput {
+                    package_id: PackageId::new("formula-mutation"),
+                    module_path: ModulePath::new("formula_mutation"),
+                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            ids,
+        )
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(root.join("src")).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+        assert!(
+            frontend.diagnostics.is_empty(),
+            "{text}: {:?}",
+            frontend.diagnostics
+        );
+        super::super::source_registration_inputs(
+            &workspace_root(),
+            case,
+            super::FrontendRun {
+                source_text: text.into(),
+                ast: frontend.ast,
+                ast_snapshot: None,
+                diagnostics: frontend.diagnostics,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn tg_embedded_source_binding_setup() {
+        use mizar_checker::source_atomic_formula::{
+            SourceAtomicFormulaKind, SourceAtomicTermTarget,
+        };
+        use mizar_checker::type_checker::TermFormulaChecker;
+        let case = build_test_plan(&config())
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
+            .unwrap();
+        let original = std::fs::read_to_string(&case.source_path).unwrap();
+        let qualified = original.replace("z in", "z miz_core.in");
+        let aliased = format!(
+            "import miz_core as C;\n{}",
+            original.replace("z in", "z C.in")
+        );
+        let escape_shadow = aliased
+            .replace("for z being", "for miz_core being")
+            .replace("z C.in", "miz_core C.in");
+        let ids = mizar_session::InMemorySessionIdAllocator::new();
+        for text in [&original, &qualified, &aliased, &escape_shadow] {
+            let (source, nodes, symbols) = tg_source_inputs(text, &case, &ids);
+            let (reloaded, fresh_nodes, fresh_symbols) = tg_source_inputs(text, &case, &ids);
+            assert_ne!(source.source_id(), reloaded.source_id());
+            assert_eq!(source.module(), reloaded.module());
+            for (native, neutral, env) in [
+                (&source, &nodes, &symbols),
+                (&reloaded, &fresh_nodes, &fresh_symbols),
+            ] {
+                let (_, inferred, typed) =
+                    TermFormulaChecker::check_source_predicate_statements(native, env, neutral)
+                        .unwrap_or_else(|error| panic!("{text}: {error}"));
+                assert!(inferred.diagnostics().is_empty());
+                let primary = typed.source_term().unwrap();
+                let atomic = typed.source_atomic_formula().unwrap();
+                let atoms = atomic
+                    .formulas()
+                    .iter()
+                    .filter(|(_, row)| row.kind() == SourceAtomicFormulaKind::Membership)
+                    .collect::<Vec<_>>();
+                assert_eq!(atoms.len(), 2);
+                for ((formula_id, _), container) in atoms.into_iter().zip(["X", "Y"]) {
+                    let operands = atomic
+                        .edges()
+                        .iter()
+                        .filter(|(_, edge)| edge.formula() == formula_id)
+                        .map(|(_, edge)| {
+                            let SourceAtomicTermTarget::Primary(term) = edge.target() else {
+                                panic!("primitive operand");
+                            };
+                            primary.terms().get(term).unwrap().spelling()
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        operands,
+                        [
+                            if text == &escape_shadow {
+                                "miz_core"
+                            } else {
+                                "z"
+                            },
+                            container
+                        ]
+                    );
+                }
+            }
+            assert!(
+                TermFormulaChecker::check_source_predicate_statements(
+                    &source,
+                    &fresh_symbols,
+                    &nodes
+                )
+                .is_err()
+            );
+            assert!(
+                TermFormulaChecker::check_source_predicate_statements(
+                    &source,
+                    &symbols,
+                    &fresh_nodes
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn tg_embedded_source_binding_refuses_hidden_foreign_and_unmapped_roots() {
+        use mizar_checker::type_checker::TermFormulaChecker;
+        let case = build_test_plan(&config())
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
+            .unwrap();
+        let original = std::fs::read_to_string(&case.source_path).unwrap();
+        let qualified = original.replace("z in", "z miz_core.in");
+        let alias = format!(
+            "import miz_core as C;\n{}",
+            original.replace("z in", "z C.in")
+        );
+        let ids = mizar_session::InMemorySessionIdAllocator::new();
+        for text in [
+            qualified
+                .replace("for z being", "for miz_core being")
+                .replace("z miz_core.in", "miz_core miz_core.in"),
+            alias
+                .replace("for z being", "for C being")
+                .replace("z C.in", "C C.in"),
+            qualified.replace("miz_core.in", "Unknown.in"),
+            qualified.replace("miz_core.in", "miz_core.sub.in"),
+            alias.replace("as C", "as X").replace("C.in", "X.in"),
+            format!("import miz_core as C;\n{alias}"),
+            original.replace("<<=", "in"),
+            original.replace("z in X", "X in z"),
+            qualified.replace("z miz_core.in X", "z does not miz_core.in X"),
+            format!("synonym X contains z for z miz_core.in X;\n{qualified}"),
+            original.replace("let X, Y be set", "let X, Y be object"),
+            alias.replace("import miz_core", "import foundation"),
+        ] {
+            let (source, nodes, symbols) = tg_source_inputs(&text, &case, &ids);
+            assert!(
+                TermFormulaChecker::check_source_predicate_statements(&source, &symbols, &nodes)
+                    .is_err(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn tg_embedded_source_binding_rechecks_changed_operands_and_neutral_payload() {
+        use mizar_checker::{type_checker::TermFormulaChecker, typed_ast::TypedArena};
+        let case = build_test_plan(&config())
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
+            .unwrap();
+        let original = std::fs::read_to_string(&case.source_path).unwrap();
+        let ids = mizar_session::InMemorySessionIdAllocator::new();
+        let (source, nodes, symbols) = tg_source_inputs(&original, &case, &ids);
+        let mut changed = nodes
+            .iter()
+            .map(|(_, node)| node.clone())
+            .collect::<Vec<_>>();
+        changed[0].kind = "changed".into();
+        let changed = TypedArena::try_new(nodes.root(), changed).unwrap();
+        assert!(
+            TermFormulaChecker::check_source_predicate_statements(&source, &symbols, &changed)
+                .is_err()
+        );
+        let swapped = original.replace("z in X", "X in z");
+        let (changed_source, changed_nodes, changed_symbols) =
+            tg_source_inputs(&swapped, &case, &ids);
+        assert!(
+            TermFormulaChecker::check_source_predicate_statements(
+                &changed_source,
+                &changed_symbols,
+                &nodes
+            )
+            .is_err()
+        );
+        assert!(
+            TermFormulaChecker::check_source_predicate_statements(
+                &changed_source,
+                &changed_symbols,
+                &changed_nodes
+            )
+            .is_err()
+        );
+    }
 }

@@ -1,5 +1,7 @@
 # mizar-resolve TODO
 
+- [ ] [S-LOCAL](../../task_contracts/ja/S-LOCAL.md) — 承認済み prelude 束縛を検証。最終受入れは X-BASE 対応が必要。
+
 P19 source correspondence: [RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE](../../task_contracts/ja/RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE.md).
 P19 pattern intake: [RESOLVE-P19-BINDER-PATTERN-INTAKE](../../task_contracts/ja/RESOLVE-P19-BINDER-PATTERN-INTAKE.md).
 P19 computation scope evidence: [RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE](../../task_contracts/ja/RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE.md).
