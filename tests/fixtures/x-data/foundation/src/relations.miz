@@ -1,0 +1,130 @@
+:: Original MIT source. Derivation obligations are in foundation/relations.json.
+:: Reviewed source only: no proof admission or registration activation is claimed.
+
+definition
+  let X be set;
+  attr EmptySetDef: X is empty_set_like means
+    for x being object holds not x in X;
+end;
+
+definition
+  func EmptySetValueDef: empty_set -> set means
+    for x being object holds not x in it;
+end;
+
+definition
+  let A, B be set;
+  func SetUnionDef: set_union(A,B) -> set means
+    for x being object holds x in it iff x in A or x in B;
+  commutativity;
+  idempotence;
+  func SetIntersectionDef: set_intersection(A,B) -> set means
+    for x being object holds x in it iff x in A & x in B;
+  commutativity;
+  idempotence;
+end;
+
+definition
+  let a, b be object;
+  func UnorderedPairDef: unordered_pair(a,b) -> set means
+    for x being object holds x in it iff x = a or x = b;
+end;
+
+definition
+  let a, b be object;
+  func OrderedPairDef: ordered_pair(a,b) -> set equals
+    unordered_pair(unordered_pair(a,b),unordered_pair(a,a));
+end;
+
+definition
+  let A, B be set;
+  func CartesianProductDef: cartesian_product(A,B) -> set means
+    for p being object holds p in it iff
+      ex a, b being object st a in A & b in B & p = ordered_pair(a,b);
+end;
+
+definition
+  let R be set;
+  attr RelationGraphDef: R is relation_graph means
+    for p being object st p in R holds
+      ex a, b being object st p = ordered_pair(a,b);
+  attr SingleValuedDef: R is single_valued means
+    for a, b, c being object st
+      ordered_pair(a,b) in R & ordered_pair(a,c) in R holds b = c;
+end;
+
+registration
+  cluster RelationGraphExists: relation_graph set;
+  existence by EmptySetValueDef, RelationGraphDef;
+  cluster FunctionGraphExists: relation_graph single_valued set;
+  existence by EmptySetValueDef, RelationGraphDef, SingleValuedDef;
+end;
+
+definition
+  mode RelationGraphMode: RelationGraph is relation_graph set;
+  mode FunctionGraphMode: FunctionGraph is relation_graph single_valued set;
+end;
+
+definition
+  let R be set;
+  func GraphDomainDef: graph_domain(R) -> set means
+    for a being object holds a in it iff
+      ex b being object st ordered_pair(a,b) in R;
+  func GraphRangeDef: graph_range(R) -> set means
+    for b being object holds b in it iff
+      ex a being object st ordered_pair(a,b) in R;
+end;
+
+definition
+  let f be FunctionGraph;
+  let a be object;
+  func GraphValueDef: graph_value(f,a) -> set means
+    (a in graph_domain(f) implies ordered_pair(a,it) in f) &
+    (not a in graph_domain(f) implies it = empty_set);
+end;
+
+definition
+  let A, B be set;
+  let f be set;
+  attr PartialGraphDef: f is (A,B)-partial_graph means
+    f is relation_graph & f is single_valued &
+    (for a being object st a in graph_domain(f) holds a in A) &
+    (for b being object st b in graph_range(f) holds b in B);
+  attr QuasiTotalGraphDef: f is (A,B)-quasi_total_graph means
+    f is (A,B)-partial_graph &
+    (B <> empty_set implies graph_domain(f) = A) &
+    (B = empty_set implies f = empty_set);
+end;
+
+registration
+  let A, B be set;
+  cluster PartialGraphExists: (A,B)-partial_graph set;
+  existence by EmptySetValueDef, RelationGraphDef, SingleValuedDef,
+    GraphDomainDef, GraphRangeDef, PartialGraphDef;
+end;
+
+definition
+  let A, B be set;
+  mode PartialGraphMode: PartialGraph of A,B is (A,B)-partial_graph set;
+end;
+
+:: QuasiTotalGraphExists requires the independent empty/constant-graph
+:: construction in relations.json; it is a pending source obligation.
+registration
+  let A, B be set;
+  cluster QuasiTotalGraphExists: (A,B)-quasi_total_graph set;
+  existence by EmptySetValueDef, CartesianProductDef, OrderedPairDef,
+    UnorderedPairDef, RelationGraphDef, SingleValuedDef, GraphDomainDef,
+    GraphRangeDef, PartialGraphDef, QuasiTotalGraphDef;
+end;
+
+definition
+  let A, B be set;
+  mode QuasiTotalGraphMode: QuasiTotalGraph of A,B is (A,B)-quasi_total_graph set;
+end;
+
+definition
+  let A be set;
+  let f be set;
+  attr ExactDomainDef: f is A-exact_domain means graph_domain(f) = A;
+end;

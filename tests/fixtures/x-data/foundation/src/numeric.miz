@@ -1,0 +1,166 @@
+:: Original MIT Foundation numeric source; mathematical admission is deferred.
+:: This module adds no primitive, axiom, Algorithm, or native mapping.
+
+definition
+  let a, b be set;
+  func NumericPairDef: numeric_pair(a, b) -> set equals {{a}, {a, b}};
+end;
+
+definition
+  let n be set;
+  attr NumericNatDef: n is natural means
+    (for x being set st x in n holds
+      for y being object st y in x holds y in n) &
+    (for x being set st x in n holds
+      for y being set st y in x holds
+        for z being object st z in y holds z in x) &
+    (for x, y being set st x in n & y in n holds
+      x = y or x in y or y in x) &
+    (for A being set st
+      (for x being object st x in A holds x in n) &
+      (ex x being object st x in A) holds
+        ex m being set st m in A &
+          (for x being set st x in A holds x = m or x in m));
+end;
+
+registration
+  cluster NumericNatExists: natural set;
+  existence
+  proof
+    take 0;
+    thus thesis by NumericNatDef;
+  end;
+end;
+
+definition
+  mode NumericNatMode: Nat is natural set;
+end;
+
+definition
+  let n be Nat;
+  func NumericSuccDef: numeric_succ(n) -> Nat means
+    for x being object holds (x in it iff x in n or x = n);
+end;
+
+definition
+  let a, b be Nat;
+  func NumericNatAddDef: numeric_nat_add(a, b) -> Nat means
+    ex D being set st
+      (for e being object st e in D holds
+        ex i, v being Nat st i in numeric_succ(b) & e = numeric_pair(i, v)) &
+      (for i being Nat st i in numeric_succ(b) holds
+        ex v being Nat st numeric_pair(i, v) in D &
+          (for w being Nat st numeric_pair(i, w) in D holds w = v)) &
+      numeric_pair(0, a) in D & numeric_pair(b, it) in D &
+      (for i being Nat st i in b holds
+        ex x, y being Nat st numeric_pair(i, x) in D &
+          numeric_pair(numeric_succ(i), y) in D & y = numeric_succ(x));
+end;
+
+definition
+  let a, b be Nat;
+  func NumericNatMulDef: numeric_nat_mul(a, b) -> Nat means
+    ex D being set st
+      (for e being object st e in D holds
+        ex i, v being Nat st i in numeric_succ(b) & e = numeric_pair(i, v)) &
+      (for i being Nat st i in numeric_succ(b) holds
+        ex v being Nat st numeric_pair(i, v) in D &
+          (for w being Nat st numeric_pair(i, w) in D holds w = v)) &
+      numeric_pair(0, 0) in D & numeric_pair(b, it) in D &
+      (for i being Nat st i in b holds
+        ex x, y being Nat st numeric_pair(i, x) in D &
+          numeric_pair(numeric_succ(i), y) in D & y = numeric_nat_add(x, a));
+end;
+
+definition
+  let a, b be Nat;
+  assume b = a or b in a;
+  func NumericNatSubDef: numeric_nat_sub(a, b) -> Nat means
+    numeric_nat_add(b, it) = a;
+end;
+
+definition
+  let a, b be Nat;
+  pred NumericNatLeDef: numeric_nat_le(a, b) means a = b or a in b;
+end;
+
+definition
+  let z be set;
+  attr NumericIntegerDef: z is integer means
+    z is natural or
+      (ex n being Nat st n <> 0 & z = numeric_pair(0, n));
+end;
+
+registration
+  cluster NumericIntegerExists: integer set;
+  existence
+  proof
+    take 0;
+    thus thesis by NumericNatDef, NumericIntegerDef;
+  end;
+end;
+
+definition
+  mode NumericIntegerMode: Integer is integer set;
+end;
+
+:: Canonical signed parts are witnesses, never a second value representation.
+definition
+  let z be Integer;
+  let p, n be Nat;
+  pred NumericIntPartsDef: numeric_int_parts(z, p, n) means
+    (n = 0 & z = p) or
+      (p = 0 & n <> 0 & z = numeric_pair(0, n));
+end;
+
+definition
+  let x be Integer;
+  func NumericIntNegDef: numeric_int_neg(x) -> Integer means
+    ex p, n being Nat st
+      numeric_int_parts(x, p, n) & numeric_int_parts(it, n, p);
+end;
+
+definition
+  let x, y be Integer;
+  func NumericIntAddDef: numeric_int_add(x, y) -> Integer means
+    ex p, n, q, m, r, s being Nat st
+      numeric_int_parts(x, p, n) & numeric_int_parts(y, q, m) &
+      numeric_int_parts(it, r, s) &
+      numeric_nat_add(numeric_nat_add(p, q), s) =
+        numeric_nat_add(numeric_nat_add(n, m), r);
+end;
+
+definition
+  let x, y be Integer;
+  func NumericIntSubDef: numeric_int_sub(x, y) -> Integer equals
+    numeric_int_add(x, numeric_int_neg(y));
+end;
+
+definition
+  let x, y be Integer;
+  func NumericIntMulDef: numeric_int_mul(x, y) -> Integer means
+    ex p, n, q, m, r, s being Nat st
+      numeric_int_parts(x, p, n) & numeric_int_parts(y, q, m) &
+      numeric_int_parts(it, r, s) &
+      numeric_nat_add(numeric_nat_add(numeric_nat_mul(p, q), numeric_nat_mul(n, m)), s) =
+        numeric_nat_add(numeric_nat_add(numeric_nat_mul(p, m), numeric_nat_mul(n, q)), r);
+end;
+
+definition
+  let x, y be Integer;
+  pred NumericIntLeDef: numeric_int_le(x, y) means
+    ex p, n, q, m being Nat st
+      numeric_int_parts(x, p, n) & numeric_int_parts(y, q, m) &
+      numeric_nat_le(numeric_nat_add(p, m), numeric_nat_add(q, n));
+end;
+
+definition
+  let n be Nat;
+  func NumericFromNatDef: numeric_from_nat(n) -> Integer equals n;
+end;
+
+definition
+  let z be Integer;
+  assume z is natural;
+  func NumericToNatDef: numeric_to_nat(z) -> Nat means it = z;
+end;

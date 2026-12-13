@@ -1,0 +1,211 @@
+:: Original MIT finite-value source. All derivation obligations remain pending.
+:: No axiom, registration, executable mapping or admission is supplied.
+import evo_foundation.numeric, evo_foundation.relations;
+
+definition
+  let a, b be set;
+  pred FinitePairCorrespondence: finite_pair_correspondence(a,b) means
+    numeric_pair(a,b) = ordered_pair(a,b);
+end;
+
+definition
+  let f, A be set;
+  let n be Nat;
+  pred FiniteSequenceDef: finite_sequence(f,A,n) means
+    f is relation_graph & f is single_valued & graph_domain(f) = n &
+    (for x being object st x in graph_range(f) holds x in A);
+  pred FiniteArrayDef: finite_array(f,A,n) means finite_sequence(f,A,n);
+end;
+
+definition
+  let f, A be set;
+  let n, i be Nat;
+  pred FiniteIndexDef: finite_index(f,A,n,i) means
+    finite_sequence(f,A,n) & i in n;
+end;
+
+definition
+  let f, g, A be set;
+  let n, lo, hi be Nat;
+  pred FiniteSliceDef: finite_slice(f,g,A,n,lo,hi) means
+    finite_sequence(f,A,n) & numeric_nat_le(lo,hi) & numeric_nat_le(hi,n) &
+    finite_sequence(g,A,numeric_nat_sub(hi,lo)) &
+    (for i being Nat st i in numeric_nat_sub(hi,lo) holds
+      for x being object holds
+        (ordered_pair(i,x) in g iff ordered_pair(numeric_nat_add(lo,i),x) in f));
+end;
+
+definition
+  let S be set;
+  pred FiniteSetDef: finite_set(S) means
+    ex n being Nat st ex f being set st finite_sequence(f,S,n) & graph_range(f) = S;
+end;
+
+definition
+  let f, K, A be set;
+  pred FiniteMapDef: finite_map(f,K,A) means
+    finite_set(K) & f is relation_graph & f is single_valued & graph_domain(f) = K &
+    (for x being object st x in graph_range(f) holds x in A);
+end;
+
+definition
+  let a0, a1 be object;
+  func FiniteTuple2Def: finite_tuple2(a0,a1) -> set equals
+    ordered_pair(a0,a1);
+end;
+
+definition
+  let a0, a1, a2 be object;
+  func FiniteTuple3Def: finite_tuple3(a0,a1,a2) -> set equals
+    ordered_pair(a0,ordered_pair(a1,a2));
+end;
+
+definition
+  let a0, a1, a2, a3 be object;
+  func FiniteTuple4Def: finite_tuple4(a0,a1,a2,a3) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,a3)));
+end;
+
+definition
+  let a0, a1, a2, a3, a4 be object;
+  func FiniteTuple5Def: finite_tuple5(a0,a1,a2,a3,a4) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,a4))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5 be object;
+  func FiniteTuple6Def: finite_tuple6(a0,a1,a2,a3,a4,a5) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,a5)))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6 be object;
+  func FiniteTuple7Def: finite_tuple7(a0,a1,a2,a3,a4,a5,a6) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,a6))))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6, a7 be object;
+  func FiniteTuple8Def: finite_tuple8(a0,a1,a2,a3,a4,a5,a6,a7) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,ordered_pair(a6,a7)))))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6, a7, a8 be object;
+  func FiniteTuple9Def: finite_tuple9(a0,a1,a2,a3,a4,a5,a6,a7,a8) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,ordered_pair(a6,ordered_pair(a7,a8))))))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 be object;
+  func FiniteTuple10Def: finite_tuple10(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,ordered_pair(a6,ordered_pair(a7,ordered_pair(a8,a9)))))))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 be object;
+  func FiniteTuple11Def: finite_tuple11(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,ordered_pair(a6,ordered_pair(a7,ordered_pair(a8,ordered_pair(a9,a10))))))))));
+end;
+
+definition
+  let a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 be object;
+  func FiniteTuple12Def: finite_tuple12(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11) -> set equals
+    ordered_pair(a0,ordered_pair(a1,ordered_pair(a2,ordered_pair(a3,ordered_pair(a4,ordered_pair(a5,ordered_pair(a6,ordered_pair(a7,ordered_pair(a8,ordered_pair(a9,ordered_pair(a10,a11)))))))))));
+end;
+
+definition
+  func FiniteNoneDef: finite_none -> set equals ordered_pair(0,0);
+end;
+
+definition
+  let x be object;
+  func FiniteSomeDef: finite_some(x) -> set equals ordered_pair(1,x);
+  func FiniteOkDef: finite_ok(x) -> set equals ordered_pair(0,x);
+  func FiniteErrDef: finite_err(x) -> set equals ordered_pair(1,x);
+end;
+
+definition
+  let z be object;
+  let A, B be set;
+  pred FiniteOptionDef: finite_option(z,A) means
+    z = finite_none or (ex x being object st x in A & z = finite_some(x));
+  pred FiniteResultDef: finite_result(z,A,B) means
+    (ex x being object st x in A & z = finite_ok(x)) or
+    (ex y being object st y in B & z = finite_err(y));
+end;
+
+definition
+  let x be Nat;
+  pred FiniteByteDef: finite_byte(x) means x in 256;
+  pred FiniteScalarDef: finite_scalar(x) means
+    x in 1114112 & not (numeric_nat_le(55296,x) & x in 57344);
+end;
+
+definition
+  let A be set;
+  pred FiniteByteCarrierDef: finite_byte_carrier(A) means
+    for x being object holds (x in A iff ex n being Nat st x = n & finite_byte(n));
+  pred FiniteScalarCarrierDef: finite_scalar_carrier(A) means
+    for x being object holds (x in A iff ex n being Nat st x = n & finite_scalar(n));
+end;
+
+:: Base-64 digit expansion fixes canonical UTF-8 without an unspecified division.
+definition
+  let c be Nat;
+  let b be set;
+  pred FiniteUtf8ScalarDef: finite_utf8_scalar(c,b) means
+    finite_scalar(c) &
+    ((c in 128 & b = {ordered_pair(0,c)}) or
+     (numeric_nat_le(128,c) & c in 2048 &
+      ex d0, d1 being Nat st d0 in 32 & d1 in 64 &
+        c = numeric_nat_add(numeric_nat_mul(64,d0),d1) &
+        b = {ordered_pair(0,numeric_nat_add(192,d0)),ordered_pair(1,numeric_nat_add(128,d1))}) or
+     (numeric_nat_le(2048,c) & c in 65536 &
+      ex d0, d1, d2 being Nat st d0 in 16 & d1 in 64 & d2 in 64 &
+        c = numeric_nat_add(numeric_nat_add(numeric_nat_mul(4096,d0),numeric_nat_mul(64,d1)),d2) &
+        b = {ordered_pair(0,numeric_nat_add(224,d0)),ordered_pair(1,numeric_nat_add(128,d1)),
+          ordered_pair(2,numeric_nat_add(128,d2))}) or
+     (numeric_nat_le(65536,c) & c in 1114112 &
+      ex d0, d1, d2, d3 being Nat st d0 in 8 & d1 in 64 & d2 in 64 & d3 in 64 &
+        c = numeric_nat_add(numeric_nat_add(numeric_nat_add(numeric_nat_mul(262144,d0),
+          numeric_nat_mul(4096,d1)),numeric_nat_mul(64,d2)),d3) &
+        b = {ordered_pair(0,numeric_nat_add(240,d0)),ordered_pair(1,numeric_nat_add(128,d1)),
+          ordered_pair(2,numeric_nat_add(128,d2)),ordered_pair(3,numeric_nat_add(128,d3))}));
+end;
+
+:: Offsets are a length-(n+1) sequence from zero through the byte length m.
+definition
+  let s, b, offsets, Scalars, Bytes, Naturals be set;
+  let n, m be Nat;
+  pred FiniteUtf8EncodingDef: finite_utf8_encoding(s,b,offsets,Scalars,Bytes,Naturals,n,m) means
+    finite_scalar_carrier(Scalars) & finite_byte_carrier(Bytes) &
+    (for x being object holds (x in Naturals iff x is natural set)) &
+    finite_sequence(s,Scalars,n) & finite_sequence(b,Bytes,m) &
+    finite_sequence(offsets,Naturals,numeric_succ(n)) &
+    ordered_pair(0,0) in offsets & ordered_pair(n,m) in offsets &
+    (for i being Nat st i in n holds
+      ex c, lo, hi, k being Nat st ex part being set st
+        ordered_pair(i,c) in s & ordered_pair(i,lo) in offsets &
+        ordered_pair(numeric_succ(i),hi) in offsets & lo in hi &
+        finite_utf8_scalar(c,part) & finite_sequence(part,Bytes,k) &
+        hi = numeric_nat_add(lo,k) & finite_slice(b,part,Bytes,m,lo,hi));
+end;
+
+definition
+  let s be set;
+  pred FiniteStringDef: finite_string(s) means
+    ex b, offsets, Scalars, Bytes, Naturals being set st ex n, m being Nat st
+      finite_utf8_encoding(s,b,offsets,Scalars,Bytes,Naturals,n,m);
+end;
+
+definition
+  let s, b, offsets, Scalars, Bytes, Naturals be set;
+  let n, m, lo, hi be Nat;
+  pred FiniteStringBoundaryDef: finite_string_boundary(s,b,offsets,Scalars,Bytes,Naturals,n,m,lo) means
+    finite_utf8_encoding(s,b,offsets,Scalars,Bytes,Naturals,n,m) &
+    lo in graph_range(offsets);
+  pred FiniteStringByteSliceDef: finite_string_byte_slice(s,b,offsets,Scalars,Bytes,Naturals,n,m,lo,hi) means
+    finite_string_boundary(s,b,offsets,Scalars,Bytes,Naturals,n,m,lo) &
+    finite_string_boundary(s,b,offsets,Scalars,Bytes,Naturals,n,m,hi) & numeric_nat_le(lo,hi);
+end;
