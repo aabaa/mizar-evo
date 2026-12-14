@@ -822,7 +822,7 @@ pub fn read_cargo_workspace(
             })
             .transpose()?
             .unwrap_or(CURRENT_STABLE_EDITION);
-        if edition != CURRENT_STABLE_EDITION {
+        if !matches!(edition, "2025" | "2026") {
             return Err(format!("unsupported Mizar edition: {edition}"));
         }
         if let Some(req) = mizar

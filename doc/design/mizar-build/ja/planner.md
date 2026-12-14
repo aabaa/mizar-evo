@@ -4,6 +4,9 @@
 
 ## Cargo パッケージの識別
 
+Cargo の Mizar edition は明示した `2025` と `2026` に対応し、省略時は従来の
+`2025` を保つ。edition は TG・Foundation の権限を与えず、対応は別途検査する。
+
 `read_cargo_workspace` は Mizar メタデータか `src/**/*.miz` を持つパッケージを扱う。
 `CargoPackageKey` はマニフェストの名前、正確な版、解決したリビジョンを含む
 Cargo の取得元で構成する。取得元が null のパス依存には、その作業コピーの

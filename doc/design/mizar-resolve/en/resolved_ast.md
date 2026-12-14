@@ -3,6 +3,16 @@
 > Canonical language: English. Japanese companion:
 > [../ja/resolved_ast.md](../ja/resolved_ast.md).
 
+## Language-prelude identity
+
+`ModuleId::language_core` and `BuiltinId::language_core` derive the virtual module
+and `object`/`set`/`in` selector keys from the checked
+[builtin TG identity](#builtin-tg-declarations), using shared canonical JSON.
+The module's package component represents virtual lookup, never Cargo authority.
+Source-only intrinsic
+membership requires original-source replay under this pin before consumption;
+persisted-output/cache migration and Foundation correspondence remain separate.
+
 ## Purpose
 
 `ResolvedAst` is the resolver-owned, source-shaped semantic snapshot for one
@@ -75,8 +85,9 @@ the selectors `object`, `set`, `in` keep these keys separate from Cargo
 `ModuleId`/`SymbolId`. `module_key` and `selector` expose the approved tuple.
 Repeated calls are deterministic. A key alone supplies no resolved reference,
 alias routing, coherence, source compatibility or Kernel inference.
-The theorem type route retains its legacy `BuiltinId` keys; those keys do not
-confer TG authority. The pinned Foundation source remains edition 2025 and
+The theorem type route projects checked `BuiltinId::language_core` keys for
+`set` and `object`; these keys alone grant no source, proof or Kernel admission.
+The pinned Foundation source remains edition 2025 and
 cannot supply compatible source binding for the edition-2026 builtin.
 
 ### `ModuleId`

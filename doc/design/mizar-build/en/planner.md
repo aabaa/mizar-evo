@@ -4,6 +4,10 @@
 
 ## Cargo package identity
 
+Explicit Cargo Mizar editions `2025` and `2026` are supported; omission retains
+the historical `2025` default. A language edition supplies no TG or Foundation
+authority; those bindings are checked separately.
+
 `read_cargo_workspace` indexes packages with Mizar metadata or `src/**/*.miz`.
 Use `CargoPackageKey` (manifest name, exact version, Cargo source including
 any resolved revision). For path packages with null source use the opaque

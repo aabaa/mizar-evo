@@ -1899,6 +1899,161 @@ fn task33r_surface_fingerprint_distinguishes_stale_same_source_ast() {
 }
 
 #[test]
+fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key() {
+    let source = source_id();
+    let current = module_id("app", "main");
+    let namespace = NamespacePath::new("main");
+    let core = ModuleId::language_core().unwrap();
+    for selector in ["object", "set", "in"] {
+        let expected = BuiltinId::language_core(selector).unwrap();
+        let builtins = [BuiltinNameProjection::new(expected.clone(), selector)];
+        let candidates = [
+            qualified_name_candidate(
+                source,
+                current.clone(),
+                0,
+                10,
+                selector,
+                core.clone(),
+                NamespacePath::new("miz_core"),
+            ),
+            qualified_name_candidate(
+                source,
+                current.clone(),
+                1,
+                30,
+                selector,
+                ModuleId::language_core().unwrap(),
+                NamespacePath::new("miz_core"),
+            ),
+        ];
+        let resolved =
+            SymbolNameResolver::new(&[], &builtins).resolve(&current, &namespace, &candidates);
+        assert_resolved_builtin(&resolved, 0, expected.as_str());
+        assert_resolved_builtin(&resolved, 1, expected.as_str());
+        for enabled in [
+            vec![],
+            vec![BuiltinNameProjection::new(
+                BuiltinId::new("stale"),
+                selector,
+            )],
+            vec![
+                builtins[0].clone(),
+                BuiltinNameProjection::new(BuiltinId::new("conflicting"), selector),
+            ],
+            vec![
+                BuiltinNameProjection::new(BuiltinId::new("conflicting"), selector),
+                builtins[0].clone(),
+            ],
+            vec![BuiltinNameProjection::new(expected.clone(), "other")],
+        ] {
+            let refused =
+                SymbolNameResolver::new(&[], &enabled).resolve(&current, &namespace, &candidates);
+            assert_unresolved(&refused, 0, NameLookupClass::Symbol, selector);
+            assert_unresolved(&refused, 1, NameLookupClass::Symbol, selector);
+        }
+    }
+    let builtins = [BuiltinNameProjection::new(
+        BuiltinId::language_core("in").unwrap(),
+        "in",
+    )];
+    let candidates = [
+        qualified_name_candidate(
+            source,
+            current.clone(),
+            0,
+            10,
+            "in",
+            module_id("other", "miz_core"),
+            NamespacePath::new("miz_core"),
+        ),
+        qualified_name_candidate(
+            source,
+            current.clone(),
+            1,
+            30,
+            "in",
+            core.clone(),
+            NamespacePath::new("miz_core.child"),
+        ),
+        qualified_name_candidate(
+            source,
+            current.clone(),
+            2,
+            50,
+            "in",
+            ModuleId::new(core.package().clone(), ModulePath::new("miz_core.child")),
+            NamespacePath::new("miz_core"),
+        ),
+        failed_namespace_candidate(source, current.clone(), 3, 70, "in"),
+        qualified_name_candidate(
+            source,
+            current.clone(),
+            4,
+            90,
+            "member",
+            core,
+            NamespacePath::new("miz_core"),
+        ),
+    ];
+    let refused =
+        SymbolNameResolver::new(&[], &builtins).resolve(&current, &namespace, &candidates);
+    for index in [0, 1, 2] {
+        assert_unresolved(&refused, index, NameLookupClass::Symbol, "in");
+    }
+    assert_unresolved(&refused, 3, NameLookupClass::Namespace, "in");
+    assert_unresolved(&refused, 4, NameLookupClass::Symbol, "member");
+}
+
+#[test]
+fn language_core_spelling_does_not_replace_ordinary_symbol_projections() {
+    let source = source_id();
+    let current = module_id("app", "main");
+    let namespace = NamespacePath::new("main");
+    let dep = module_id("dep", "relations");
+    let projections = [
+        current_private_projection(
+            source,
+            current.clone(),
+            namespace.clone(),
+            "in",
+            "app::main::in",
+            0,
+            0,
+        ),
+        imported_projection(
+            source,
+            dep.clone(),
+            NamespacePath::new("relations"),
+            "in",
+            "dep::relations::in",
+            Visibility::Public,
+            0,
+        ),
+    ];
+    let builtins = [BuiltinNameProjection::new(
+        BuiltinId::language_core("in").unwrap(),
+        "in",
+    )];
+    let candidates = [
+        name_candidate(source, current.clone(), 1, 10, "in"),
+        qualified_name_candidate(
+            source,
+            current.clone(),
+            2,
+            30,
+            "in",
+            dep,
+            NamespacePath::new("relations"),
+        ),
+    ];
+    let resolved =
+        SymbolNameResolver::new(&projections, &builtins).resolve(&current, &namespace, &candidates);
+    assert_resolved_symbol(&resolved, 0, "app::main::in");
+    assert_resolved_symbol(&resolved, 1, "dep::relations::in");
+}
+
+#[test]
 fn unqualified_lookup_uses_declaration_point_shadowing_and_builtins() {
     let source_id = source_id();
     let current = module_id("app", "main");
