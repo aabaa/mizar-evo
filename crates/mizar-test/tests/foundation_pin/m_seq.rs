@@ -982,3 +982,365 @@ fn subset_vampire(
         Default::default(),
     ))
 }
+
+#[test]
+fn subset_sequent_development_artifact() {
+    use mizar_artifact::{
+        claim::{claim_closure_json, read_claim_closure},
+        store::*,
+    };
+    use mizar_proof::{
+        claim::{evaluate_source_sequent_claim, source_claim_identity},
+        policy::VerifierPolicy,
+    };
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    with_subset_sequent(&output, |check, core, vcs| {
+        let policy = VerifierPolicy::development().with_instance_search_limits(Some([4, 3, 0, 1]));
+        let current = evaluate_source_sequent_claim(check, vcs.snapshot(), &policy).unwrap();
+        let value = claim_closure_json(current.record()).unwrap();
+        let path = PublishedArtifactPath::new("development/claim-closure.json").unwrap();
+        let domain = artifact_hash_domain(
+            mizar_artifact::claim::CLAIM_CLOSURE_SCHEMA_FAMILY,
+            SchemaVersion::new(1, 0),
+        );
+        let written = write_published_artifact(&output.root, &path, &value, &domain, &[]).unwrap();
+        let read = read_published_artifact(
+            &output.root,
+            &path,
+            PublishedArtifactReadOptions {
+                artifact_hash_domain: Some(&domain),
+                expected_artifact_hash: Some(written.artifact_hash),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let json = canonical_json_bytes(&read.value);
+        println!("development claim {}", std::str::from_utf8(&json).unwrap());
+        let (predicate, theorem) = check.symbols();
+        let target = source_claim_identity(theorem);
+        let definition = source_claim_identity(predicate);
+        let fresh = evaluate_source_sequent_claim(check, vcs.snapshot(), &policy).unwrap();
+        let problem =
+            translate_source_sequent(check, core, vcs, subset_atp_profile(), None).unwrap();
+        let input = mizar_atp::backend::EncodedBackendProblem::encode(
+            &problem,
+            mizar_atp::problem::ConcreteFormat::Tptp,
+        )
+        .unwrap();
+        for artifact in [
+            read.value,
+            parse_canonical_json_bytes(&json, "development-claim").unwrap(),
+        ] {
+            let stored = read_claim_closure(&artifact).unwrap();
+            fresh.validate_stored(&stored).unwrap();
+            assert_eq!(stored.source_hash, output.source.source_hash);
+            assert_eq!(
+                stored.policy_fingerprint,
+                policy.policy_fingerprint().hash()
+            );
+            assert_eq!(stored.targets.as_slice(), std::slice::from_ref(&target));
+            assert!(!stored.proof_evidence);
+            assert_eq!(stored.records.len(), 5);
+            assert!(stored.decisions[0].assumptions.is_empty());
+            assert!(stored.decisions[0].unfinished.is_empty());
+            assert_eq!(stored.decisions[0].disposition, "development");
+            assert!(stored.decisions[0].paths.contains(&vec![
+                target.clone(),
+                definition.clone(),
+                check.membership().as_str().to_owned()
+            ]));
+            let claim = stored
+                .records
+                .iter()
+                .find(|r| r.identity == target)
+                .unwrap();
+            assert_eq!(claim.authority, "solver_trusted_batsat");
+            assert!(claim.evidence_hash.is_some());
+            let evidence = claim.evidence_target.as_deref().unwrap();
+            assert!(evidence.contains("assert_false_for_refutation"));
+            assert!(evidence.contains("producer=Vampire 4.9"));
+            assert!(evidence.contains("kernel_verified formula_substitution"));
+            assert!(evidence.contains("by SubsetDef"));
+            assert!(stored.decisions[0].paths.contains(&vec![
+                    target.clone(),
+                    mizar_resolve::resolved_ast::BuiltinId::language_core("set")
+                        .unwrap()
+                        .as_str()
+                        .to_owned()
+                ]));
+            assert!(evidence.starts_with(&format!(
+                "1:{}:",
+                mizar_session::lower_hex(problem.target_binding().fingerprint().digest())
+            )));
+            assert!(evidence.contains(&format!(
+                "input={} provenance={}",
+                input.input_hash().to_lower_hex(),
+                input.provenance_hash().to_lower_hex()
+            )));
+            assert!(evidence.contains("candidate=source-sequent-v1:"));
+        }
+        let mismatch = "claim closure differs from current source, evidence or policy";
+        for mutation in 0..6 {
+            let mut stored = current.record().clone();
+            let claim = stored
+                .records
+                .iter_mut()
+                .find(|r| r.identity == target)
+                .unwrap();
+            match mutation {
+                0 => claim.dependencies.clear(),
+                1 => claim.evidence_target = Some("foreign".into()),
+                2 => claim.evidence_hash = Some("00".repeat(32)),
+                3 => stored.decisions[0].disposition = "independent".into(),
+                4 => {
+                    stored
+                        .records
+                        .iter_mut()
+                        .find(|r| r.identity == definition)
+                        .unwrap()
+                        .fingerprint = "00".repeat(32)
+                }
+                _ => stored.source_hash = hash_text("stale"),
+            }
+            // A well-framed, freshly serialized replacement is still untrusted.
+            let decoded = read_claim_closure(&claim_closure_json(&stored).unwrap()).unwrap();
+            assert_eq!(fresh.validate_stored(&decoded).unwrap_err(), mismatch);
+        }
+        let other = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "74".repeat(32)
+        ))
+        .unwrap();
+        let changed = evaluate_source_sequent_claim(check, other, &policy).unwrap();
+        assert_eq!(
+            changed.validate_stored(current.record()).unwrap_err(),
+            mismatch
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn subset_sequent_kernel_checks_scoped_instances_and_equality() {
+    use mizar_atp::backend::{BackendCandidatePayload, run_source_sequent_vampire};
+    use mizar_kernel::sat_encoding::EncodedSatProblem;
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    with_subset_sequent(&output, |check, core, vcs| {
+        let run = run_source_sequent_vampire(check, core, vcs, Some([4, 3, 0, 1])).unwrap();
+        let candidate = run.candidate_evidence().unwrap();
+        let BackendCandidatePayload::FormulaSubstitutionBytes(wire) = candidate.payload() else {
+            panic!("expected scoped candidate")
+        };
+        let vc = vcs.debug_text();
+        let problem = EncodedSatProblem::from_source_sequent(check, &vc, wire).unwrap();
+        use mizar_kernel::{
+            clause::{SymbolKind, Term, VariableId},
+            formula_evidence::Formula,
+            sat_checker::{SatCheckContext, check_lrat, check_sat_problem},
+        };
+        assert!(check_sat_problem(&problem, &SatCheckContext::v1()).is_unsat());
+        assert_eq!(problem.assertions().len(), 4);
+        assert_eq!(
+            problem
+                .assertions()
+                .iter()
+                .filter(|a| !a.asserted_true)
+                .count(),
+            1
+        );
+        assert!(
+            !problem
+                .atom_variables()
+                .iter()
+                .any(|a| a.atom.symbol.kind == SymbolKind::Equality)
+        );
+        // Separate SAT-CHECK cross-check of this exact Tseitin order. The dev
+        // artifact above is based on BatSat and does not consume this witness.
+        check_lrat(&problem, SUBSET_RUP).unwrap();
+        let wire = std::str::from_utf8(wire).unwrap();
+        let replay = |s: &str| EncodedSatProblem::from_source_sequent(check, &vc, s.as_bytes());
+        let invalid = "source-sequent.kernel.invalid_instance";
+        for (from, to) in [
+            ("refute-v1", "consistent-v1"),
+            (" 12 23\n", " 23 12\n"),
+            ("fresh 3 6", "fresh 3 3"),
+            ("fresh 4 7", "fresh 4 6"),
+            ("fresh 2 9\n", ""),
+            ("fresh 2 9", "fresh 2 8"),
+            ("+ 13 6 7 9", "+ 13 7 6 9"),
+            ("+ 14 7 8 9", "+ 14 6 8 9"),
+            ("+ 13 6 7 9", "+ 13 6 7 2"),
+            ("+ 14", "+ 13"),
+            ("- 16", "+ 16"),
+            ("+ 13", "- 13"),
+            ("- 16 6 8 9", "- 16 6 9 9"),
+        ] {
+            let forged = wire.replacen(from, to, 1);
+            assert_ne!(forged, wire);
+            assert_eq!(replay(&forged).unwrap_err(), invalid, "{from} -> {to}");
+        }
+        assert_eq!(
+            EncodedSatProblem::from_source_sequent(check, &(vc.clone() + "stale"), wire.as_bytes())
+                .unwrap_err(),
+            invalid
+        );
+        assert_eq!(replay(wire.trim_end()).unwrap_err(), invalid);
+        let named = replay(&format!("{wire}reflexivity 9\n")).unwrap();
+        let equality = named
+            .assertions()
+            .iter()
+            .find(|a| a.equality_instance_id == Some(1))
+            .unwrap();
+        let Formula::Atom(atom) = &equality.formula else {
+            panic!("expected equality")
+        };
+        assert_eq!(atom.symbol.kind, SymbolKind::Equality);
+        assert_eq!(
+            atom.arguments,
+            [Term::Variable(VariableId(9)), Term::Variable(VariableId(9))]
+        );
+        assert!(equality.asserted_true && equality.source_formula_id.is_none());
+        for suffix in [
+            "reflexivity 2\n",
+            "symmetry 9\n",
+            "reflexivity 9 8\n",
+            "reflexivity 9\nfalse\n",
+        ] {
+            assert_eq!(replay(&format!("{wire}{suffix}")).unwrap_err(), invalid);
+        }
+        let renamed = subset_sequent_frontend(&TRANSITIVITY.replace('Y', "Middle"));
+        with_subset_sequent(&renamed, |other, other_core, other_vcs| {
+            let new_vc = other_vcs.debug_text();
+            assert_eq!(
+                EncodedSatProblem::from_source_sequent(other, &new_vc, wire.as_bytes())
+                    .unwrap_err(),
+                invalid
+            );
+            let run = run_source_sequent_vampire(other, other_core, other_vcs, Some([4, 3, 0, 1]))
+                .unwrap();
+            let BackendCandidatePayload::FormulaSubstitutionBytes(new) =
+                run.candidate_evidence().unwrap().payload()
+            else {
+                panic!("missing renamed candidate")
+            };
+            let renamed_problem =
+                EncodedSatProblem::from_source_sequent(other, &new_vc, new).unwrap();
+            assert_eq!(renamed_problem.clauses(), problem.clauses());
+            assert_ne!(renamed_problem.target_vc(), problem.target_vc());
+            check_lrat(&renamed_problem, SUBSET_RUP).unwrap();
+        })
+        .unwrap();
+    })
+    .unwrap();
+}
+
+const SUBSET_RUP: &[u8] =
+    b"63 0 16 32 48 62 53 49 50 3 15 51 19 31 35 47 60 57 54 13 55 29 58 45 37 11 27 41 38 9 25 39 0\n";
+
+#[test]
+fn subset_sequent_no_candidate_or_claim_for_missing_inclusion() {
+    use mizar_kernel::{
+        sat_checker::{SatCheckContext, SatCheckResult, check_lrat, check_sat_problem},
+        sat_encoding::EncodedSatProblem,
+    };
+    use mizar_proof::{claim::evaluate_source_sequent_claim, policy::VerifierPolicy};
+    let output = subset_sequent_frontend(&TRANSITIVITY.replace(" & Y c= Z", ""));
+    with_subset_sequent(&output, |check, core, vcs| {
+        let policy = VerifierPolicy::development().with_instance_search_limits(Some([4,3,0,1]));
+        assert_eq!(evaluate_source_sequent_claim(check, vcs.snapshot(), &policy).unwrap_err(),
+            "no guarded Vampire candidate for source sequent");
+        // Force the correct schedule for the weakened input through the Kernel
+        // even though search produced no proof. All guards and binders remain.
+        let problem = translate_source_sequent(check, core, vcs, subset_atp_profile(), None).unwrap();
+        let digest = mizar_session::lower_hex(problem.target_binding().fingerprint().digest());
+        let (def, goal) = check.roots();
+        let wire = format!("refute-v1 {digest} {def} {goal}\nfresh 3 6\nfresh 4 7\nfresh 5 8\nfresh 2 9\n+ 13 6 7 9\n- 14 6 8 9\n");
+        let encoded = EncodedSatProblem::from_source_sequent(check, &vcs.debug_text(), wire.as_bytes()).unwrap();
+        assert!(matches!(check_sat_problem(&encoded, &SatCheckContext::v1()), SatCheckResult::Sat(_)));
+        assert_eq!(check_lrat(&encoded, SUBSET_RUP).unwrap_err(), "invalid LRAT proof");
+    }).unwrap();
+}
+
+#[test]
+fn subset_sequent_requires_closed_citations_and_development_policy() {
+    use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+    use mizar_proof::{
+        claim::{evaluate_source_sequent_claim, source_claim_identity},
+        policy::VerifierPolicy,
+    };
+    let policy = VerifierPolicy::development().with_instance_search_limits(Some([4, 3, 0, 1]));
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    let invalid_candidate = "source-sequent.atp.invalid_candidate";
+    with_subset_sequent(&output, |check, _, vcs| {
+        for rejected in [
+            VerifierPolicy::development(),
+            policy
+                .clone()
+                .with_instance_search_limits(Some([3, 3, 0, 1])),
+            policy
+                .clone()
+                .with_instance_search_limits(Some([4, 2, 0, 1])),
+            policy
+                .clone()
+                .with_instance_search_limits(Some([4, 3, 0, 0])),
+        ] {
+            assert_eq!(
+                evaluate_source_sequent_claim(check, vcs.snapshot(), &rejected).unwrap_err(),
+                invalid_candidate
+            );
+        }
+        for rejected in [
+            policy.clone().with_kernel_evidence_formats([]),
+            policy.clone().with_require_kernel_certificates(true),
+            policy.clone().with_profile_id("publish"),
+            policy.clone().with_effective_context(
+                hash_text("consumer"),
+                vec![source_claim_identity(check.symbols().1)],
+                true,
+                None,
+            ),
+            policy.clone().with_effective_context(
+                hash_text("consumer"),
+                vec![source_claim_identity(check.symbols().0)],
+                false,
+                None,
+            ),
+        ] {
+            assert_eq!(
+                evaluate_source_sequent_claim(check, vcs.snapshot(), &rejected).unwrap_err(),
+                "source sequent requires an exact development policy"
+            );
+        }
+    })
+    .unwrap();
+    let missing = subset_sequent_frontend(&TRANSITIVITY.replace(" by SubsetDef", ""));
+    with_subset_sequent(&missing, |check, _, vcs| {
+        assert_eq!(
+            evaluate_source_sequent_claim(check, vcs.snapshot(), &policy).unwrap_err(),
+            invalid_candidate
+        );
+    })
+    .unwrap();
+    for dependency in [
+        "open theorem Pending: for X being set holds X c= X;",
+        "draft theorem Pending: for X being set holds X c= X proof sorry; end;",
+    ] {
+        let client = TRANSITIVITY.replace("by SubsetDef", "by Pending");
+        let pending = subset_sequent_frontend(&format!("{dependency}\n{client}"));
+        let expected = if dependency.contains("sorry") {
+            assert!(pending.diagnostics.iter().any(|d| {
+                d.code == DiagnosticCode::Syntax("malformed_formula_expression".into())
+                    && matches!(d.location, DiagnosticLocation::SourceRange(range)
+                        if &pending.source.source_text[range.start..range.end] == "sorry")
+            }));
+            "invalid edition-bound frontend"
+        } else {
+            assert!(pending.diagnostics.is_empty(), "{:?}", pending.diagnostics);
+            CHECKER_REFUSAL
+        };
+        assert_eq!(
+            with_subset_sequent(&pending, |_, _, _| ()).unwrap_err(),
+            expected
+        );
+    }
+}

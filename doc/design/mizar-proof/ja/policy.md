@@ -602,3 +602,12 @@ A08 は native theorem/Algorithm-state の obligation を supplied evidence、bo
 
 Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を導出する。仮定の明示的許可は条件付きのままとし、未完了の義務は証明済みの主張を与えない。保存レコードは現在の入力と方針で再検査する。
 [Canonical English](../en/policy.md#claim-closure).
+
+`evaluate_source_sequent_claim` は現在の検査済みシーケント、スナップショットと
+開発用の実効方針から Core と VC を再構築し、[実行候補](../../mizar-atp/ja/evidence.md#閉じたソースシーケント)
+を得る。Kernel が再構築した同じ問題に対する BatSat の UNSAT を要求する。
+定理の型ガードと定義への依存、定義の原始的な根、VC と極性、Vampire の版、
+コマンド、入力、由来と候補識別子を記録する。証拠ハッシュには検査済みの代入と
+正準 SAT 問題を含める。ローカルな `kernel_verified` は `solver_trusted_batsat`
+のままとする。呼出側が最新性を担い、読み戻した閉包を新しい評価と照合する。
+厳格な方針、未解決の依存、証明の穴にはこの経路を使えない。

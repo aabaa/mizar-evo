@@ -170,6 +170,217 @@ pub struct EncodedSatProblem {
 }
 
 impl EncodedSatProblem {
+    /// Replay the closed, cited source sequent. Proof supplies the current VC projection
+    /// from M-SEQ replay. Only the sealed source check supplies formulas and bindings.
+    pub fn from_source_sequent(
+        check: &mizar_core::source_sequent::SourceSequentCheck<'_>,
+        vc_projection: &str,
+        candidate: &[u8],
+    ) -> Result<Self, String> {
+        use crate::clause::{SymbolKey, SymbolKind};
+        use mizar_core::core_ir::{
+            CoreFormulaId, CoreFormulaKind as F, CoreIr, CoreTermKind, CoreVarId,
+        };
+
+        const INVALID: &str = "source-sequent.kernel.invalid_instance";
+        fn implies(left: Formula, right: Formula) -> Formula {
+            Formula::Or(vec![Formula::Not(Box::new(left)), right])
+        }
+
+        // The checked profile has one resolved predicate, primitive membership and
+        // distinct type roots. Rigid actuals never re-enter the source binder space.
+        fn ground(
+            core: &CoreIr,
+            id: CoreFormulaId,
+            scope: &BTreeMap<CoreVarId, u32>,
+            types: &BTreeMap<&str, u32>,
+        ) -> Result<Formula, &'static str> {
+            let term = |id| {
+                let CoreTermKind::Var(var) = core.terms().get(id).ok_or(INVALID)?.kind else {
+                    return Err(INVALID);
+                };
+                Ok(Term::Variable(VariableId(*scope.get(&var).ok_or(INVALID)?)))
+            };
+            let child = |id| ground(core, id, scope, types);
+            let atom = |kind, key, args| Formula::Atom(Atom::new(SymbolKey::new(kind, key), args));
+            Ok(match &core.formulas().get(id).ok_or(INVALID)?.kind {
+                F::TypePred { subject, ty } => atom(
+                    SymbolKind::BuiltinRelation,
+                    *types.get(ty.as_str()).ok_or(INVALID)?,
+                    vec![term(*subject)?],
+                ),
+                F::Membership { element, set } => atom(
+                    SymbolKind::BuiltinRelation,
+                    0,
+                    vec![term(*element)?, term(*set)?],
+                ),
+                F::Atom { args, .. } => atom(
+                    SymbolKind::Predicate,
+                    0,
+                    args.iter().copied().map(term).collect::<Result<_, _>>()?,
+                ),
+                F::And(ids) => {
+                    Formula::And(ids.iter().copied().map(child).collect::<Result<_, _>>()?)
+                }
+                F::Implies {
+                    premise,
+                    conclusion,
+                } => implies(child(*premise)?, child(*conclusion)?),
+                _ => return Err(INVALID),
+            })
+        }
+
+        if !check.cited() {
+            return Err(INVALID.into());
+        }
+        let core = mizar_core::source_sequent::lower_source_sequent(check)?;
+        let target = mizar_session::bridge_fingerprint_hash(
+            "mizar-atp/source-sequent/v1",
+            format!("{}\n{vc_projection}", core.debug_text()).as_bytes(),
+        );
+        let (definition, goal) = check.roots();
+        let mut wire = candidate
+            .strip_prefix(
+                format!("refute-v1 {} {definition} {goal}\n", target.to_lower_hex()).as_bytes(),
+            )
+            .ok_or(INVALID)?;
+        let kind = |id| core.formulas().get(id).map(|f| &f.kind).ok_or(INVALID);
+        let guarded = |id| {
+            let F::Forall { binders, body } = kind(id)? else {
+                return Err(INVALID);
+            };
+            let F::Implies {
+                premise,
+                conclusion,
+            } = kind(*body)?
+            else {
+                return Err(INVALID);
+            };
+            Ok((binders, *body, *premise, *conclusion))
+        };
+        let (params, _, guard, iff) = guarded(CoreFormulaId::new(definition))?;
+        let F::Iff { left, right } = kind(iff)? else {
+            return Err(INVALID.into());
+        };
+        let (inner, body, _, _) = guarded(*right)?;
+        let (binders, thesis, _, implication) = guarded(CoreFormulaId::new(goal))?;
+        let F::Implies {
+            premise,
+            conclusion,
+        } = kind(implication)?
+        else {
+            return Err(INVALID.into());
+        };
+        let ([a, b], [object]) = (params.as_slice(), inner.as_slice()) else {
+            return Err(INVALID.into());
+        };
+        let mut types = BTreeMap::new();
+        let mut next = 0u32;
+        for (_, _, ty, _) in check.bindings() {
+            next = next.checked_add(1).ok_or(INVALID)?;
+            types.entry(ty.as_str()).or_insert(next);
+        }
+        // All source variables are dense. Check the entire fresh stream, including
+        // the counterexample object, before using any names as rigid SAT terms.
+        let mut scope = BTreeMap::new();
+        for binder in binders.iter().chain(inner) {
+            wire = wire
+                .strip_prefix(format!("fresh {} {next}\n", binder.var.index()).as_bytes())
+                .ok_or(INVALID)?;
+            if scope.insert(binder.var, next).is_some() {
+                return Err(INVALID.into());
+            }
+            next = next.checked_add(1).ok_or(INVALID)?;
+        }
+        let witness = scope.remove(&object.var).ok_or(INVALID)?;
+        let mut assertions = Vec::new();
+        let mut assert_formula =
+            |formula: Formula, kind, source_formula_id, substitution_id, equality_instance_id| {
+                assertions.push(EncodedFormulaAssertion {
+                    assertion_kind: kind,
+                    source_formula_id,
+                    substitution_id,
+                    equality_instance_id,
+                    asserted_true: kind != ASSERTION_KIND_FINAL_GOAL,
+                    formula_fingerprint: formula_fingerprint(&formula).map_err(|_| INVALID)?,
+                    formula,
+                });
+                Ok::<_, &'static str>(())
+            };
+        assert_formula(
+            ground(&core, thesis, &scope, &types)?,
+            ASSERTION_KIND_FINAL_GOAL,
+            None,
+            None,
+            None,
+        )?;
+        let assumptions = match kind(*premise)? {
+            F::And(ids) => ids.as_slice(),
+            _ => std::slice::from_ref(premise),
+        };
+        for id in assumptions.iter().chain([conclusion]) {
+            let F::Atom { predicate, args } = kind(*id)? else {
+                return Err(INVALID.into());
+            };
+            let [x, y] = args.as_slice() else {
+                return Err(INVALID.into());
+            };
+            let actual = |term| {
+                let CoreTermKind::Var(var) = core.terms().get(term).ok_or(INVALID)?.kind else {
+                    return Err(INVALID);
+                };
+                scope.get(&var).copied().ok_or(INVALID)
+            };
+            let (x, y) = (actual(*x)?, actual(*y)?);
+            let sign = if id == conclusion { '-' } else { '+' };
+            wire = wire
+                .strip_prefix(format!("{sign} {} {x} {y} {witness}\n", id.index()).as_bytes())
+                .ok_or(INVALID)?;
+            let instance = BTreeMap::from([(a.var, x), (b.var, y), (object.var, witness)]);
+            let head = ground(&core, *left, &instance, &types)?;
+            if predicate != check.symbols().0 || head != ground(&core, *id, &scope, &types)? {
+                return Err(INVALID.into());
+            }
+            // In a countermodel the single false conclusion supplies a witness to
+            // failure of the guarded universal. All forward instances hold there.
+            let expanded = ground(&core, body, &instance, &types)?;
+            let direction = if id == conclusion {
+                implies(expanded, head)
+            } else {
+                implies(head, expanded)
+            };
+            assert_formula(
+                implies(ground(&core, guard, &instance, &types)?, direction),
+                ASSERTION_KIND_SUBSTITUTION_INSTANCE,
+                Some(u32::try_from(definition).map_err(|_| INVALID)?),
+                Some(u32::try_from(id.index()).map_err(|_| INVALID)?),
+                None,
+            )?;
+        }
+        if !wire.is_empty() {
+            if wire != format!("reflexivity {witness}\n").as_bytes() {
+                return Err(INVALID.into());
+            }
+            let term = Term::Variable(VariableId(witness));
+            assert_formula(
+                Formula::Atom(Atom::new(
+                    SymbolKey::new(SymbolKind::Equality, 0),
+                    vec![term.clone(), term],
+                )),
+                4,
+                None,
+                None,
+                Some(1),
+            )?;
+        }
+        encode_assertions(
+            &Fingerprint::new(1, target.as_bytes().to_vec()),
+            assertions,
+            &SatEncodingContext::v1(),
+        )
+        .map_err(|error| format!("{error:?}"))
+    }
+
     #[must_use]
     pub const fn schema_version(&self) -> u16 {
         self.schema_version
@@ -266,6 +477,15 @@ pub fn encode_formula_evidence(
             formula_fingerprint,
         });
     }
+    encode_assertions(evidence.target_vc(), assertions, context)
+}
+
+fn encode_assertions(
+    fingerprint: &Fingerprint,
+    mut assertions: Vec<EncodedFormulaAssertion>,
+    context: &SatEncodingContext,
+) -> SatEncodingResult<EncodedSatProblem> {
+    let target = TargetVcFingerprint::from_certificate_fingerprint(fingerprint);
     if assertions.len() > context.limits.max_assertions {
         return Err(resource_rejection(
             &target,
@@ -302,7 +522,7 @@ pub fn encode_formula_evidence(
     let clauses = builder.finish();
 
     let canonical_bytes = canonical_problem_bytes(
-        evidence.target_vc(),
+        fingerprint,
         &atom_variables,
         &assertions,
         &formula_bytes,
@@ -326,7 +546,7 @@ pub fn encode_formula_evidence(
     Ok(EncodedSatProblem {
         schema_version: SAT_PROBLEM_SCHEMA_VERSION,
         encoding_version: SAT_PROBLEM_ENCODING_VERSION,
-        target_vc: evidence.target_vc().clone(),
+        target_vc: fingerprint.clone(),
         atom_variables,
         assertions,
         clauses,

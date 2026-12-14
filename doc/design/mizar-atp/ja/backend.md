@@ -23,7 +23,7 @@ Rust source、process spawn、real backend integration、backend proof language 
 からの formula/substitution candidate extraction、kernel 呼び出し、artifact witness publication、
 portfolio、proof policy は追加しない。
 
-task-14 source は generic process runner と mock backend fixture を実装する。guarded Vampire FOF route は、別の [extraction owner](evidence.md) に従い、その runner と既存の kernel-checked instance finder を使う。下記の CVC5 value route は未検証モデルを生成する。他 backend route と下流 acceptance は deferred のままである。
+task-14 source は generic process runner と mock backend fixture を実装する。guarded Vampire FOF の各経路は [extraction owner](evidence.md) に従い、この runner を共用する。下記の CVC5 value route は未検証モデルを生成する。他 backend route と下流 acceptance は deferred のままである。
 
 ## CVC5 モデル値
 

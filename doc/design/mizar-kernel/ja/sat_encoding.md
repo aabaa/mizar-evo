@@ -35,13 +35,32 @@ trusted payload として受理してはならない。
 - diagnostics と replay check のために read-only encoded-problem accessor と canonical
   bytes を expose すること。
 
-この module は、記録された goal polarity が caller の target obligation に適切かどうかを
+解析済みの formula evidence については、この module は記録された goal polarity が caller の target obligation に適切かどうかを
 決めない。Task 30 はこの束縛を `checker` に割り当てる:
 `check_kernel_evidence` は SAT problem をこの module が encode する前に、
 `KernelEvidenceCheckKind` と一致しない `final_goal.polarity` を reject する。
 
 この module は SAT solving、ATP encoding、premise selection、formula selection、backend
-proof extraction、substitution invention、source formula projection を所有しない。
+proof extraction、substitution invention を所有しない。
+
+## 閉じたソースシーケント
+
+`EncodedSatProblem::from_source_sequent` は封印済みの検査結果から Core を再構築し、
+Proof が再検査した現在の VC の射影とともに翻訳時の対象と照合する。
+唯一の前提は引用されたガード付き同値式。SAT の原子は解決済みの唯一の述語、
+原始所属関係、各型の根、論理的等号を区別する。
+
+先頭行には `refute-v1`、対象のダイジェスト、定義と目標の ID を置く。
+`fresh` 行で目標の束縛順、次に内側の object に、ソース変数の連番に続く
+未使用の固定 ID を割り当てる。符号付きの行は目標の出現、順序付きの実引数と
+その object を指定する。Core から全行を再計算して末尾まで照合する。
+
+新鮮な目標項でガード付き目標を偽とする。反例では結論が偽なので、引数のガードの下で
+定義の全称式を偽にする object が存在する。唯一の負の出現ではこの object で
+ガード付き本体からの逆向きの含意を使い、正の各出現では同じ object で順向きの
+含意を使う。引数のガードも全て保つ。反例は導出した式も満たすため反駁で十分であり、
+符号化だけでは証明にならない。末尾の任意の `reflexivity` はこの object のみを
+指定し、Kernel が自己等号を構成する。余分な式や名前は SAT の前に拒否する。
 
 ## Task-26 instantiation scope
 
@@ -130,7 +149,7 @@ Kernel が計算した canonical formula bytes を同じ順序で保持し、最
 ## Equality Reflexivity
 
 等号 atom に自動の unit clause は追加しない。両 term が同一でも名前が必要である。
-parser が構成した[名前付き instance](./formula_evidence.md#named-equality-instances)のみを
+parser が構成した[名前付き instance](./formula_evidence.md#named-equality-instances)と上記の反射律のみを
 assertion 列へ追加する。assertion kind は 4、`equality_instance_id = Some(id)` とし、
 source/substitution id は持たず、asserted-true formula と kernel 導出 fingerprint を持つ。
 他の assertion kind に equality id はない。sort と canonical serialization は既存

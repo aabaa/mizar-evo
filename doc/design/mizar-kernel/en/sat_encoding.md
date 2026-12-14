@@ -36,15 +36,39 @@ The module owns:
 - exposing read-only encoded-problem accessors and canonical bytes for
   diagnostics and replay checks.
 
-The module does not decide whether the recorded goal polarity is appropriate
+For parsed formula evidence, the module does not decide whether the recorded goal polarity is appropriate
 for the caller's target obligation. Task 30 assigns that binding to
 `checker`: `check_kernel_evidence` rejects a `final_goal.polarity` that does
 not match `KernelEvidenceCheckKind` before this module encodes the SAT
 problem.
 
 The module does not own SAT solving, ATP encoding, premise selection, formula
-selection, substitution invention, source formula projection, or backend proof
+selection, substitution invention, or backend proof
 extraction.
+
+## Closed source sequents
+
+`EncodedSatProblem::from_source_sequent` lowers the sealed local source check again. Proof owns
+current VC replay. Its projection and the reconstructed Core bind the same
+target as translation. The only permitted premise is the cited guarded
+equivalence. Within this context, SAT atoms distinguish the single resolved
+predicate, primitive membership, each type root and logical equality.
+
+The exact line sequence starts with `refute-v1`, target digest, definition and
+goal IDs. Each `fresh` row maps a binder to the next unused rigid ID after
+the dense source bindings, in goal order followed by the inner object.
+Each signed row names a goal occurrence, both ordered actuals and that object.
+Recompute every row from Core and require complete consumption.
+
+Assert the original guarded goal false at the fresh goal terms. In any
+countermodel the conclusion is false. Under its parameter guards the
+defining universal must then fail at some fresh object. Use its guarded
+body at that object in the reverse implication for this single negative
+occurrence. Positive occurrences use the forward implication at the same
+object. Keep every parameter guard. Thus a countermodel satisfies the
+derived assertions, so refutation suffices. Encoding alone gives no proof.
+An optional final `reflexivity` names only this object. The Kernel constructs
+its self-equality. Additional formulas or names refuse before SAT.
 
 ## Task-26 Instantiation Scope
 
@@ -140,8 +164,8 @@ tree-order Tseitin emission and resource accounting are unchanged.
 ## Equality Reflexivity
 
 Equality atoms receive no automatic unit clauses, even for identical terms.
-Only the [named instances](./formula_evidence.md#named-equality-instances)
-constructed by the parser enter the assertion list. Each has assertion kind 4,
+Only the [parser’s named instances](./formula_evidence.md#named-equality-instances)
+or the scoped reflexivity above enter the assertion list. Each has assertion kind 4,
 `equality_instance_id = Some(id)`, no source/substitution id, an asserted-true
 formula and its kernel-derived fingerprint. Other assertion kinds have no
 equality id. Sorting and canonical serialization include this separate id

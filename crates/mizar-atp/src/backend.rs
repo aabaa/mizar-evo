@@ -4,8 +4,8 @@
 //! [backend.md](../../../doc/design/mizar-atp/en/backend.md). It launches
 //! untrusted backend processes, records deterministic run metadata, and offers
 //! classification and bounded source candidate transport and SAT screening.
-//! Guarded Vampire extraction delegates candidate production and checking to
-//! the existing instance finder. It does not translate backend proofs, accept
+//! Guarded Vampire extraction uses the instance finder or the checked local
+//! sequent's scoped substitutions. It does not translate backend proofs, accept
 //! proofs, publish witnesses, or trust backend proof objects, logs, unsat cores,
 //! traces, or used-axiom reports.
 
@@ -2318,6 +2318,148 @@ impl fmt::Display for BackendConfigError {
 
 impl Error for BackendConfigError {}
 
+const VAMPIRE_ARGS: [&str; 8] = [
+    "--mode",
+    "vampire",
+    "--input_syntax",
+    "tptp",
+    "--proof",
+    "tptp",
+    "--output_axiom_names",
+    "on",
+];
+
+/// Run a guarded search on the replayed, closed source sequent. The candidate
+/// names substitutions only. It has no authority to add formulas or grant status.
+pub fn run_source_sequent_vampire(
+    check: &mizar_core::source_sequent::SourceSequentCheck<'_>,
+    core: &mizar_core::core_ir::CoreIr,
+    vcs: &mizar_vc::vc_ir::VcSet,
+    limits: Option<[u64; 4]>,
+) -> Result<BackendRunResult, String> {
+    use crate::problem::{
+        EqualitySupport, LogicFragment, LogicProfile, NativePropertySupport, QuantifierPolicy,
+        SoftTypeStrategy,
+    };
+    use mizar_core::core_ir::{CoreFormulaId, CoreFormulaKind as F, CoreTermKind};
+    let invalid = || "source-sequent.atp.invalid_candidate".to_owned();
+    let profile = LogicProfile::try_new(
+        "subset-sequent",
+        LogicFragment::Fof,
+        EqualitySupport::Supported,
+        QuantifierPolicy::FirstOrder,
+        SoftTypeStrategy::ScopedGuardPredicates,
+        NativePropertySupport::Unsupported,
+        [ConcreteFormat::Tptp].into(),
+    )
+    .map_err(|e| e.to_string())?;
+    let problem = crate::translator::translate_source_sequent(check, core, vcs, profile, None)?;
+    let (definition, goal) = check.roots();
+    let kind = |i| {
+        core.formulas()
+            .get(CoreFormulaId::new(i))
+            .map(|f| &f.kind)
+            .ok_or_else(invalid)
+    };
+    let F::Forall { binders, .. } = kind(goal)? else {
+        return Err(invalid());
+    };
+    let F::Forall { binders: inner, .. } = kind(check.definiens())? else {
+        return Err(invalid());
+    };
+    let occurrences = core
+        .formulas()
+        .iter()
+        .filter_map(|(id, f)| match &f.kind {
+            F::Atom { args, .. } if id.index() > definition => Some((id.index(), args)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let Some([terms, instances, _, queries]) = limits else {
+        return Err(invalid());
+    };
+    if !check.cited()
+        || terms < (binders.len() + inner.len()) as u64
+        || instances < occurrences.len() as u64
+        || queries == 0
+    {
+        return Err(invalid());
+    }
+    let executable =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.tools/provers/vampire-4.9/vampire");
+    let timeout = Duration::from_secs(10);
+    let config = |e: BackendConfigError| e.to_string();
+    let profile = BackendProfile::new(
+        BackendProfileId::new("source-sequent").map_err(config)?,
+        BackendKind::new("vampire").map_err(config)?,
+        ConcreteFormat::Tptp,
+    )
+    .with_version_probe(
+        BackendVersionProbe::new(&executable, vec!["--version".into()], timeout).map_err(config)?,
+    );
+    let input = BackendRunInput::new(
+        BackendRunId::new("source-sequent").map_err(config)?,
+        EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)?,
+        profile,
+        BackendCommand::new(executable, VAMPIRE_ARGS.map(str::to_owned).into()).map_err(config)?,
+        // Source-qualified FOF names recur throughout the proof report.
+        BackendResourceLimits::new()
+            .with_wall_timeout(timeout)
+            .with_stdout_limit(1024 * 1024),
+        BackendIoMode::PrivateProblemFile,
+        Default::default(),
+    );
+    let result = run_guarded_vampire(input, &problem);
+    Ok(extract_vampire_candidate(result, &problem, |encoded, _| {
+        let digest = hex(encoded.target_binding().fingerprint().digest());
+        let mut wire = format!("refute-v1 {digest} {definition} {goal}\n");
+        let first = check.bindings().count();
+        for (i, binder) in binders.iter().chain(inner).enumerate() {
+            writeln!(wire, "fresh {} {}", binder.var.index(), first + i).unwrap();
+        }
+        let actual = |id| {
+            let CoreTermKind::Var(var) = core.terms().get(id).ok_or_else(invalid)?.kind else {
+                return Err(invalid());
+            };
+            binders
+                .iter()
+                .position(|b| b.var == var)
+                .map(|i| first + i)
+                .ok_or_else(invalid)
+        };
+        // Core emits the condition's occurrences before the single conclusion.
+        let witness = first + binders.len();
+        for (i, (id, args)) in occurrences.iter().enumerate() {
+            let [x, y] = args.as_slice() else {
+                return Err(invalid());
+            };
+            let sign = if i + 1 == occurrences.len() { '-' } else { '+' };
+            writeln!(
+                wire,
+                "{sign} {id} {} {} {witness}",
+                actual(*x)?,
+                actual(*y)?
+            )
+            .unwrap();
+        }
+        let hash = mizar_session::bridge_fingerprint_hash(
+            "mizar-atp/source-sequent-candidate/v1",
+            wire.as_bytes(),
+        );
+        BackendCandidateEvidence::new(
+            format!("source-sequent-v1:{}", hash.to_lower_hex()),
+            BackendCandidatePayload::FormulaSubstitutionBytes(wire.into_bytes()),
+            encoded.target_binding().clone(),
+            encoded.input_hash(),
+            encoded.provenance_hash(),
+            encoded.formula_labels().to_vec(),
+            encoded.symbol_bindings().to_vec(),
+        )
+        .map(Some)
+        .map_err(config)
+    }))
+}
+
 /// Runs only the provisioned Vampire 4.9 with genuine deterministic FOF input.
 ///
 /// The command must use `--mode vampire --input_syntax tptp --proof tptp
@@ -2330,23 +2472,25 @@ pub fn run_vampire_backend(
     handoff: &mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
     limits: Option<[u64; 4]>,
 ) -> BackendRunResult {
+    extract_vampire_evidence(
+        run_guarded_vampire(input, problem),
+        problem,
+        handoff,
+        limits,
+    )
+}
+
+fn run_guarded_vampire(
+    input: BackendRunInput,
+    problem: &crate::problem::AtpProblem,
+) -> BackendRunResult {
     let pinned = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tools/provers/vampire-4.9/vampire")
         .canonicalize();
     let configured = input.command.executable.canonicalize();
     let valid_command = pinned.is_ok()
         && pinned.as_ref().ok() == configured.as_ref().ok()
-        && input.command.args
-            == [
-                "--mode",
-                "vampire",
-                "--input_syntax",
-                "tptp",
-                "--proof",
-                "tptp",
-                "--output_axiom_names",
-                "on",
-            ]
+        && input.command.args == VAMPIRE_ARGS
         && input.command.environment.vars.is_empty()
         && input.command.executable.is_absolute()
         && input.profile.backend_kind.as_str() == "vampire"
@@ -2381,7 +2525,7 @@ pub fn run_vampire_backend(
             },
         );
     }
-    extract_vampire_evidence(run_backend_inner(input, true), problem, handoff, limits)
+    run_backend_inner(input, true)
 }
 
 fn pinned_vampire_version(record: &BackendVersionRecord) -> bool {
@@ -2398,10 +2542,23 @@ fn pinned_vampire_version(record: &BackendVersionRecord) -> bool {
 }
 
 fn extract_vampire_evidence(
-    mut result: BackendRunResult,
+    result: BackendRunResult,
     problem: &crate::problem::AtpProblem,
     handoff: &mizar_vc::kernel_evidence_handoff::VcKernelEvidenceHandoff,
     limits: Option<[u64; 4]>,
+) -> BackendRunResult {
+    extract_vampire_candidate(result, problem, |encoded, report| {
+        crate::instance_finder::find_instance_evidence(problem, encoded, handoff, limits, report)
+    })
+}
+
+fn extract_vampire_candidate(
+    mut result: BackendRunResult,
+    problem: &crate::problem::AtpProblem,
+    find: impl FnOnce(
+        &EncodedBackendProblem,
+        Option<&[String]>,
+    ) -> Result<Option<BackendCandidateEvidence>, String>,
 ) -> BackendRunResult {
     // A failed run is never handed to the finder, even if a retained prefix
     // looks successful. Stderr is never an extraction input.
@@ -2456,13 +2613,7 @@ fn extract_vampire_evidence(
             report = None;
             result.with_diagnostic("vampire_advisory_discarded", "used-input report contains an unknown or non-premise label; searching all encoded premises");
         }
-        match crate::instance_finder::find_instance_evidence(
-            problem,
-            &result.encoded_problem,
-            handoff,
-            limits,
-            report.as_deref(),
-        ) {
+        match find(&result.encoded_problem, report.as_deref()) {
             Ok(Some(candidate)) => observation = observation.with_candidate_evidence(candidate),
             Ok(None) => {}
             Err(message) => {

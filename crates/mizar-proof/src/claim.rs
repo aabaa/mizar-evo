@@ -314,6 +314,156 @@ pub fn evaluate_source_claim_closure(
     finish_claims(source, source_hash, policy, targets, records)
 }
 
+/// Rebuild the current local sequent and evaluate its development claim.
+/// The caller supplies the current checked source, snapshot and effective policy.
+/// Neither a stored result nor a caller-classified backend run is an input.
+pub fn evaluate_source_sequent_claim(
+    check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+    snapshot: BuildSnapshotId,
+    policy: &VerifierPolicy,
+) -> Result<EvaluatedClaimClosure, String> {
+    use mizar_atp::backend::{
+        BackendCandidatePayload, BackendRunStatus, run_source_sequent_vampire,
+    };
+    use mizar_kernel::sat_checker::{SatCheckContext, check_sat_problem};
+    use mizar_vc::vc_ir::{GenerationSchemaVersion, VcSchemaVersion};
+    let (predicate, theorem) = check.symbols();
+    let target = source_claim_identity(theorem);
+    if policy.schema_version() != crate::policy::POLICY_SCHEMA_VERSION
+        || policy.checker_schema_version() != crate::policy::DEFAULT_CHECKER_SCHEMA_VERSION
+        || policy.build_mode() != crate::policy::BuildMode::Development
+        || policy.requires_independent_evidence()
+        || policy
+            .effective_consumer_settings()
+            .is_some_and(|(strict, _)| strict)
+        || !policy
+            .kernel_evidence_formats()
+            .contains(&crate::policy::KernelEvidenceFormat::FormulaSubstitution)
+        || policy
+            .effective_targets()
+            .is_some_and(|ids| ids != std::slice::from_ref(&target))
+        || !policy.claim_allowances().is_empty()
+    {
+        return Err("source sequent requires an exact development policy".into());
+    }
+    let core = mizar_core::source_sequent::lower_source_sequent(check)?;
+    let vcs = mizar_vc::generator::generate_source_theorem_vcs(
+        &core,
+        snapshot,
+        &GenerationSchemaVersion::new("m-seq"),
+        &VcSchemaVersion::new("m-seq"),
+    )?;
+    let run = run_source_sequent_vampire(check, &core, &vcs, policy.instance_search_limits())?;
+    if run.status() != BackendRunStatus::Proved {
+        return Err("no guarded Vampire candidate for source sequent".into());
+    }
+    let candidate = run
+        .candidate_evidence()
+        .ok_or("missing source sequent evidence")?;
+    let BackendCandidatePayload::FormulaSubstitutionBytes(wire) = candidate.payload() else {
+        return Err("unsupported source sequent evidence".into());
+    };
+    let problem = mizar_kernel::sat_encoding::EncodedSatProblem::from_source_sequent(
+        check,
+        &vcs.debug_text(),
+        wire,
+    )?;
+    if !check_sat_problem(&problem, &SatCheckContext::v1()).is_unsat() {
+        return Err("source sequent refutation failed".into());
+    }
+    let source = check
+        .source()
+        .source_context()
+        .ok_or("missing source binding")?;
+    let mut roots = BTreeSet::from([check.membership().as_str()]);
+    let definition = source_claim_identity(predicate);
+    let (def_range, theorem_range) = check.ranges();
+    let mut dependencies = vec![definition.clone()];
+    let (_, _, _, _, binders) = check
+        .formulas()
+        .nth(check.roots().1)
+        .ok_or("missing theorem scope")?;
+    for (id, _, ty, _) in check.bindings() {
+        roots.insert(ty.as_str());
+        if binders.contains(&id) {
+            dependencies.push(ty.as_str().to_owned());
+        }
+    }
+    dependencies.sort();
+    dependencies.dedup();
+    let mut records = roots
+        .iter()
+        .map(|id| ClaimRecord {
+            identity: (*id).into(),
+            fingerprint: fingerprint([J::string(*id)]),
+            kind: "builtin".into(),
+            authority: "admitted_builtin".into(),
+            evidence_target: None,
+            evidence_hash: None,
+            dependencies: vec![],
+            declaration: None,
+            complete: true,
+        })
+        .collect::<Vec<_>>();
+    let def_fingerprint = fingerprint([
+        J::string(&definition),
+        J::string(&source.source_text[def_range.start..def_range.end]),
+        J::array(roots.iter().map(|id| J::string(*id))),
+    ]);
+    records.push(ClaimRecord {
+        identity: definition,
+        fingerprint: def_fingerprint.clone(),
+        kind: "guarantee".into(),
+        authority: "dependency".into(),
+        evidence_target: None,
+        evidence_hash: None,
+        dependencies: roots.into_iter().map(str::to_owned).collect(),
+        declaration: None,
+        complete: true,
+    });
+    let version = run
+        .version_record()
+        .and_then(|v| v.parsed_version())
+        .ok_or("missing Vampire version")?;
+    let statement = &source.source_text[theorem_range.start..theorem_range.end];
+    let evidence = format!(
+        "{}:{}:assert_false_for_refutation kernel_verified formula_substitution source-sequent-v1 producer={version} command={} input={} provenance={} candidate={} statement={statement}",
+        problem.target_vc().algorithm_id,
+        mizar_session::lower_hex(&problem.target_vc().digest),
+        run.command_fingerprint().to_lower_hex(),
+        candidate.encoded_problem_hash().to_lower_hex(),
+        candidate.provenance_hash().to_lower_hex(),
+        candidate.candidate_id()
+    );
+    records.push(ClaimRecord {
+        identity: target.clone(),
+        fingerprint: fingerprint([
+            J::string(&target),
+            J::string(statement),
+            J::string(def_fingerprint),
+        ]),
+        kind: "guarantee".into(),
+        authority: "solver_trusted_batsat".into(),
+        evidence_hash: Some(fingerprint([
+            J::string(&evidence),
+            J::string(mizar_session::lower_hex(wire)),
+            J::string(mizar_session::lower_hex(problem.canonical_bytes())),
+        ])),
+        evidence_target: Some(evidence),
+        dependencies,
+        declaration: None,
+        complete: true,
+    });
+    records.sort_by(|a, b| a.identity.cmp(&b.identity));
+    finish_claims(
+        check.source(),
+        source.source_hash,
+        policy,
+        vec![target],
+        records,
+    )
+}
+
 fn finish_claims(
     source: &SurfaceResolvedArena,
     source_hash: Hash,

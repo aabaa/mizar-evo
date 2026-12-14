@@ -1,7 +1,7 @@
 # Vampire の evidence extraction
 
 正本言語: English; [英語 companion](../en/evidence.md)。
-状態: guarded Vampire 4.9 extraction を `backend::run_vampire_backend` に実装。candidate は既存の kernel-checked finder だけから生成する。凍結済み契約は設計記録として保持する。
+Vampire 4.9 の検査付き抽出はローカルな受け渡しと閉じたソースシーケントを扱う。
 根拠: [仕様 §21.7.1–§21.7.5](../../../spec/en/21.source_code_annotation_and_atp.md#217-atp-integration)、[architecture 10](../../architecture/ja/10.atp_backend_integration.md#具体例探索による根拠の生成)、[backend contract](backend.md)。
 
 ## Guarded route と入力
@@ -21,9 +21,17 @@ SZS Proof block 内の axiom-role input record の `file(input,name)` annotation
 
 ## Finder handoff と信頼境界
 
-既存の [instance finder API と supported-input boundary](../en/instance_finder.md#api-and-boundary) だけを使い、元の structured problem、encoded problem、VC/kernel handoff を保持する。新 candidate schema は定義しない。`CandidateKernelEvidence` / `BackendCandidateEvidence` は、明示的な kernel-schema formula/substitution payload bytes または payload reference、target binding、encoded-problem hash、provenance と一致する `formula_label_refs` / `symbol_binding_refs` を含む。metadata だけでは evidence にならない（[candidate boundary](../en/backend.md#candidate-evidence-boundary)）。
+`run_vampire_backend` は既存の [instance finder API と supported-input boundary](../en/instance_finder.md#api-and-boundary) だけを使い、元の structured problem、encoded problem、VC/kernel handoff を保持する。新 candidate schema は定義しない。`CandidateKernelEvidence` / `BackendCandidateEvidence` は、明示的な kernel-schema formula/substitution payload bytes または payload reference、target binding、encoded-problem hash、provenance と一致する `formula_label_refs` / `symbol_binding_refs` を含む。metadata だけでは evidence にならない（[candidate boundary](../en/backend.md#candidate-evidence-boundary)）。
 advisory label は premise 探索だけを制限する。finder が substitution と named equality-instance candidate を生成し、kernel が equality formula を構成して candidate を独立検証する。[verifier-policy search limit](../en/instance_finder.md#search-and-limits)、認証済み入力、決定的順序を維持する。backend output から goal polarity、context-identity payload、imported-statement projection を供給せず、task-29 の upstream boundary を維持する。
 finder candidate を伴わない backend success は kernel evidence を生まず、既存 classifier では `Proved` にできない。externally attested/open の扱いは downstream policy が所有する。extraction は受理、proof status、witness publication、cache promotion を与えない。
+
+## 閉じたソースシーケント
+
+`run_source_sequent_vampire` は起動前に `translate_source_sequent` で検査済みの Core と VC を再検査する。
+固定する束縛変数ごとに一項、目標の述語出現ごとに一実例、反駁に一回を計上する。
+等号の名前は不要。上限の欠落や予算不足は拒否する。上記の実行・完全な出力の検査を共用し、
+反駁成功時のみ [候補](../../mizar-kernel/ja/sat_encoding.md#閉じたソースシーケント) を作る。
+参考ラベルによらず唯一の引用定義を保ち、Proof が現在の入力に照合する。
 
 ## 失敗と決定性
 

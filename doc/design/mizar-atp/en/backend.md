@@ -26,7 +26,7 @@ processes, integrate a real backend, parse backend proof languages, extract
 formula/substitution candidates from a real backend, call the kernel, publish
 artifact witnesses, run a portfolio, or implement proof policy.
 
-Task-14 source implements the generic process runner and mock backend fixtures. The guarded Vampire FOF route uses that runner and the existing kernel-checked instance finder, under the separate [extraction owner](evidence.md). The CVC5 value route below produces unvalidated models. Other backend routes and downstream acceptance remain deferred.
+Task-14 source implements the generic process runner and mock backend fixtures. The guarded Vampire FOF routes share that runner under the [extraction owner](evidence.md). The CVC5 value route below produces unvalidated models. Other backend routes and downstream acceptance remain deferred.
 
 ## CVC5 Model Values
 

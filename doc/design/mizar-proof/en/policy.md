@@ -634,3 +634,15 @@ assumption remains disclosed and conditional; an unfinished obligation gives no
 proved claim. Revalidate stored records against current source and policy.
 Local tests exercise genuine source paths, exact approvals and corruption;
 eliminated reflexivity citations do not supply theorem-premise coverage.
+
+`evaluate_source_sequent_claim` requires a current checked local sequent,
+snapshot and effective development policy. It rebuilds Core and VC, obtains a
+[guarded proposal](../../mizar-atp/en/evidence.md#closed-source-sequents)
+and requires Kernel reconstruction and BatSat UNSAT on that exact problem.
+Record the theorem's type guards and definition dependency, the definition's
+primitive roots, the VC and polarity, Vampire version, command, input,
+provenance and candidate identity. The evidence hash includes the checked
+substitutions and canonical SAT problem. The local `kernel_verified` result
+retains `solver_trusted_batsat` authority. The caller owns currentness.
+Read back the claim closure against a fresh evaluation. Strict profiles,
+unresolved dependencies and proof holes cannot use this route.
