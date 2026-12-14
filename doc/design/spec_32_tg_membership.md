@@ -8,7 +8,7 @@ Every value is mathematically a TG set. A static type tells the checker which de
 
 The owner inspected [the classical parser](https://github.com/MizarProject/system/blob/main/base/parser.pas#L753-L841), blob `ea7d1b91c45c86069e6741ca99df3395aeefa257`. Its general predicate, equality and negation continuations motivate the syntax. This is source evidence only. [§14.2.1](../spec/en/14.formulas.md#1421-predicate-applications) specifies the local shared-boundary expansion. No transitivity, property registration or execution strategy follows.
 
-**Owner-approved choices (2026-12-12 JST).** [§12.3](../spec/en/12.modules_and_namespaces.md#123-import-statements) names the implicit language interface `miz_core` and permits a fresh prelude alias under lexical shadowing. This makes primitive selection expressible without a Cargo dependency or hidden ranking. For `x P[a,b]` the suffix on a postfix Template and a bracket right operand can both complete. Use the existing Template-capable name priority when active, with `x P ([a,b])` for the term. Resolve dots and parentheses by existing contextual rules and reject any residual grouping ambiguity. Keep a relational call at a shared boundary subject to §20.2.1. An unlicensed evaluation order cannot run. The owner chose `miz_core` to follow the lowercase namespace convention while avoiding confusion with Rust's `core`, and accepted the Template suffix priority. Broader naming and collision rules for Rust interoperability (Cargo names and dependency aliases, Mizar namespace components, generated Rust identifiers and native-binding paths) remain a separate design-review item; this amendment does not settle or change those rules.
+**Owner-approved choices (2026-12-12 JST; name superseded by [Issue 56](https://github.com/aabaa/mizar-evo/issues/56)).** The previous §12.3 named the implicit language interface `miz_core` and permitted a fresh prelude alias under lexical shadowing. This makes primitive selection expressible without a Cargo dependency or hidden ranking. For `x P[a,b]` the suffix on a postfix Template and a bracket right operand can both complete. Use the existing Template-capable name priority when active, with `x P ([a,b])` for the term. Resolve dots and parentheses by existing contextual rules and reject any residual grouping ambiguity. Keep a relational call at a shared boundary subject to §20.2.1. An unlicensed evaluation order cannot run. The owner chose `miz_core` to follow the lowercase namespace convention while avoiding confusion with Rust's `core`, and accepted the Template suffix priority. Broader naming and collision rules for Rust interoperability (Cargo names and dependency aliases, Mizar namespace components, generated Rust identifiers and native-binding paths) remain a separate design-review item; this amendment does not settle or change those rules.
 
 ## Evidence and limits
 
@@ -18,10 +18,7 @@ Record exactly which ordinary TG principles are trusted in the pinned Foundation
 
 ## TG authority pin prerequisite
 
-**Exact authority approved; integration acceptance pending.** The
-[final Owner decision](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
-approves the immutable record reviewed in PR 41. The source and candidate
-sections below preserve that proposal; editorial updates do not repin it.
+**Replacement candidate; Owner approval required before merge.** [Issue 56](https://github.com/aabaa/mizar-evo/issues/56) replaces the prelude name with `core`, without a compatibility alias. The [previous exact approval](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312) covers only the [historical record](https://github.com/aabaa/mizar-evo/blob/6967d162f15235570056f52e0820db559f09c579/doc/design/spec_32_tg_membership.md#canonical-candidate-and-basis), not the replacement bytes below. Historical snapshots and evidence retain their old names and hashes.
 The earlier Owner [Issue 32](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7671530063)
 and [Issue 30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7671533248)
 release S-LOCAL freeze and local implementation under the reviewed interface.
@@ -31,7 +28,7 @@ prelude precedes Foundation (§12.3); Base source cannot create its authority.
 ### Candidate source binding
 
 The candidate specification revision is
-[`27c42f256423e76a8768336aaa92c67cfa055086`](https://github.com/aabaa/mizar-evo/commit/27c42f256423e76a8768336aaa92c67cfa055086).
+[`4f673c3f16f972a66a711178ea70b80e42cd84d5`](https://github.com/aabaa/mizar-evo/commit/4f673c3f16f972a66a711178ea70b80e42cd84d5).
 The following Git blobs bind the complete files at that revision; the cited
 sections locate the declarations and constraints being proposed. This is a
 source pin; the Owner separately approved language edition `2026`. It is not an authenticated TG interface.
@@ -39,13 +36,13 @@ source pin; the Owner separately approved language edition `2026`. It is not an 
 | Source and location | Git blob |
 |---|---|
 | [Type system §§3.4–5](../spec/en/03.type_system.md#34-built-in-types) | `d7ca585a5496ff2062f8a4025862b36182f32ef5` |
-| [Primitive encoding §9.9.2](../spec/en/09.predicates.md#992-built-in-predicates) | `dbca5739b36e2cad15630f7a76c13ac89b50a269` |
-| [Language prelude §12.3.2](../spec/en/12.modules_and_namespaces.md#1232-resolution-rules) | `f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895` |
-| [Membership §14.5.3](../spec/en/14.formulas.md#1453-set-membership) | `1dedb2cac9e821fa49ba1db4791b025812b12739` |
-| [Virtual-module identity §23.2](../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution) | `29f5855757aad3789443ba4001035f683f5702ad` |
+| [Primitive encoding §9.9.2](../spec/en/09.predicates.md#992-built-in-predicates) | `fe34e1335c7651e7fdf1948a86485d933158b5fd` |
+| [Language prelude §12.3.2](../spec/en/12.modules_and_namespaces.md#1232-resolution-rules) | `a03c504449cf0cc53f99b1afdfd6b622a58a33cf` |
+| [Membership §14.5.3](../spec/en/14.formulas.md#1453-set-membership) | `21463dedcfc62c595be1bdd199b264727d4a264f` |
+| [Virtual-module identity §23.2](../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution) | `c025258ca9e44e89ffec9d0ca3f7e4b9b1a73910` |
 
 The §23.2 authority tuple remains `(language edition: 2026,
-authenticated TG interface digest: missing, miz_core)`. The edition is independent of Rust edition, processor and package versions.
+authenticated TG interface digest: missing, core)`. The edition is independent of Rust edition, processor and package versions.
 The candidate content and digest below bind a proposal, not an authenticated
 interface. None of these source blobs or hashes confers authority.
 
@@ -55,18 +52,18 @@ interface. None of these source blobs or hashes confers authority.
 |---|---|
 | §3.4 built-in table, `object` row | All values of ordinary TG domain U; static object identity. |
 | §3.4 built-in table, `set` row | Mathematically all values of U, but a distinct static radix; built-in widening only set → object (§3.5). |
-| §12.3.2 language prelude, sole predicate export `miz_core.in` | One designated non-Template root, signature object × set → formula, interpreted as TG membership in that argument order (§§9.9.2, 14.5.3). |
+| §12.3.2 language prelude, sole predicate export `core.in` | One designated non-Template root, signature object × set → formula, interpreted as TG membership in that argument order (§§9.9.2, 14.5.3). |
 
-The candidate module key is `(2026, candidate digest, miz_core)`; append the
+The candidate module key is `(2026, candidate digest, core)`; append the
 exact selector `object`, `set` or `in` for its declaration key. These keys bind
-only the proposed record below. They are not installed executable IDs or an
+only the proposed record below. They are installed only in the replacement review candidate, not an
 approved semantic authority. Qualification and fresh aliases preserve the key;
 ordinary predicates retain their own keys. `TGMembership` remains a coherence
 label, not the root key or a theorem.
 
 ### Canonical candidate and basis
 
-**Proposed, unauthenticated, not embedded.** The Owner accepted the basis
+**Replacement proposed for approval; embedded only in the review candidate.** The Owner accepted the basis
 classification as a working plan. The following record makes that candidate
 exact for final review; no trusted axiom is activated by its inclusion here.
 All formulas use the designated primitive and ordinary TG domain. The
@@ -80,8 +77,11 @@ object keys, compact UTF-8, array order preserved and one final LF. Hash those
 bytes with [`domain_hasher`](../../crates/mizar-session/src/hashing.rs), domain
 `mizar/tg-interface/v1` (little-endian u64 domain length, domain bytes, then
 canonical bytes; BLAKE3). The digest field and surrounding Markdown are excluded.
-The TG-PIN task commit containing this document blob records the candidate
-digest and canonical-byte hash together. Reproduce the digest from these
+The replacement TG-PIN task commit records the old-to-new field diff, exact
+module/declaration keys, canonical-byte counts and hashes together.
+Only `module`, `source_revision` and the affected `source_blobs` change;
+all six basis entries and every other semantic field are byte-equivalent.
+No old implicit root or dual pin is installed. Reproduce the digest from these
 canonical bytes before approving that immutable binding.
 
 ```json
@@ -109,18 +109,18 @@ canonical bytes before approving that immutable binding.
     "Pair(p,a,b)": "forall x (member(x,p) <=> (x=a | x=b))",
     "Sub(A,B)": "forall x (member(x,A) => member(x,B))"
   },
-  "module": "miz_core",
+  "module": "core",
   "notation": "forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.",
   "schema": "mizar/tg-interface/v1",
   "selection": "Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.",
   "source_blobs": {
     "03.type_system.md": "d7ca585a5496ff2062f8a4025862b36182f32ef5",
-    "09.predicates.md": "dbca5739b36e2cad15630f7a76c13ac89b50a269",
-    "12.modules_and_namespaces.md": "f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895",
-    "14.formulas.md": "1dedb2cac9e821fa49ba1db4791b025812b12739",
-    "23.package_management_and_build_system.md": "29f5855757aad3789443ba4001035f683f5702ad"
+    "09.predicates.md": "fe34e1335c7651e7fdf1948a86485d933158b5fd",
+    "12.modules_and_namespaces.md": "a03c504449cf0cc53f99b1afdfd6b622a58a33cf",
+    "14.formulas.md": "21463dedcfc62c595be1bdd199b264727d4a264f",
+    "23.package_management_and_build_system.md": "c025258ca9e44e89ffec9d0ca3f7e4b9b1a73910"
   },
-  "source_revision": "27c42f256423e76a8768336aaa92c67cfa055086",
+  "source_revision": "4f673c3f16f972a66a711178ea70b80e42cd84d5",
   "static": {"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}
 }
 ```
@@ -142,7 +142,7 @@ transfer; no edition, G2 lock or certification pin changes.
 
 | Outstanding evidence | Admission owner and hold |
 |---|---|
-| Exact record, digest, primitive bindings and six basis entries | Exact Owner approval complete. Processor builtin binding is owned by resolver; Kernel review of actual encoding/inference remains required before use. |
+| Exact record, digest, primitive bindings and six basis entries | Replacement exact Owner approval pending. Processor builtin binding is owned by resolver; Kernel review of actual encoding/inference remains required before use. |
 | Separation and empty set | Foundation supplies bounded-predicate and empty-witness derivations from this basis; M-DEF and Kernel check definition/proof admission. |
 | Finite ordinals and dependent images | Foundation supplies exact definitions, set bounds, parameters, guards, functionality and totality where claimed; M-DEF and Kernel admit each dependency. |
 | Constructors, projections and representations actually used | Foundation supplies existence, uniqueness where applicable, conservativity, result guards and source-to-logic correspondence; M-DEF/Kernel and the consuming task require the evidence before use. |
@@ -150,8 +150,9 @@ transfer; no edition, G2 lock or certification pin changes.
 
 ### Owner disposition and hold
 
-The final Owner decision approves the complete immutable record, its language
-edition, digest, declaration bindings and exact basis. The resolver's
+The previous Owner decision approves only the historical immutable record.
+Issue 56 authorizes this replacement candidate; its exact record, digest and
+integrated PR require renewed Owner approval before merge. The resolver's
 [builtin identity boundary](mizar-resolve/en/resolved_ast.md#builtin-tg-declarations)
 binds the record to the processor. This does not admit Foundation declarations
 or Kernel encodings; each outstanding proof obligation retains its owner.
@@ -185,8 +186,8 @@ implementation, coverage credit or publication authority.
 - **Mixed chains.** [The active refusal](../../tests/miz/fail/parser/fail_parser_atomic_formula_mixed_chain_001.miz#L2) `x divides y = z` and `module/tests/malformed.rs:38–40` change **target** to parse acceptance. Review its sidecar, `misc.rs:1589–1635`, `metadata.rs:6557,6592,6884,7409` and trace 3046–3058 with PRED-ARG-PARENS and Task 13. Preserve missing RHS, delimiter recovery, following theorem and functor-priority controls. Audit the prior builtin node counts and Template postfix positives. No relabelling here.
 - **Resolution.** S-LOCAL/S-IMPORT must carry the prelude identity, alias visibility and predicate role separately from the user-symbol dictionary. Revisit RESOLVE-PREDICATE-TERM-ARITY and STEP5A5-G4-NOTATION-ALIASES with S-FRONT. Check local predicate synonyms, reserved exports, explicit logical actuals and imported instances without admitting `func in`. M-DEF verifies old-signature coherence, M-ROOT checks competitor and refinement joins. Include distinct signed/permuted aliases even when the root is shared.
 - **Checker and proofs.** Revisit CHECKER257C, 272B14/16, 278, STEP5C5/7, AST-TYPE/LOWER, PREATP-FORMULA-EVIDENCE and FOL-OBLIGATION-EXPORT at their [existing successors](phase4/contract-index.tsv). Inspect `type_checker.rs:13086,13318`, `source_set_term.rs:1141`, runner `source_atomic_formula.rs:1858`, Core `elaborator.rs:18490` and unsupported `binder_normalization.rs:1378`, VC `generator.rs:6269,6616,6936` and ATP `translator.rs:779`. Preserve proof-stage guarded comprehension and enumeration (trace lines 3021 and 3033), atomic parsing (3046) and primitive typing bridges (5060 and 6728). Distinguish reconsider classification (1750), inactive missing-bound seed (2775), historical ranking (4237) and numeral gap (6330). A token shortcut or an IR variant proves no end-to-end support.
-- **[Base #1](https://github.com/aabaa/mizar-evo-base/issues/1#issuecomment-7649612108).** [PR #2 revised design](https://github.com/aabaa/mizar-evo-base/blob/beb8443269d604e570cb80045496716fe4cd0298/foundation/design.md) proposes ordinary 0 and 1 and their false and true bindings. Require noncircular admission and separate pin review for M-SEQ/A-BOOL, M-DEF, A-NUM and A-DATA at the respective X-BASE, X-REL, X-NUM and X-DATA handoffs. X-STD remains downstream. [Base reconciliation](https://github.com/aabaa/mizar-evo-base/pull/2#issuecomment-7651579629) must bind `miz_core.in` under shadowing and check alias maps, signs and refinement coherence. Verify each subset-body atom and require separate proof of any refined law. Keep the first pinned prelude free of unsupported competition. Reconcile extra proof and processor estimates against actual missing support before charging them.
-- **[MML #3](https://github.com/aabaa/mizar-evo-mml/issues/3#issuecomment-7649612512).** Retain [PR #4's](https://github.com/aabaa/mizar-evo-mml/blob/8abeca87aa3c1ccf0d527e154de9bd367057b5d4/doc/design/first100.md) authentic order, members, edges, licenses and requirements. Check [native correspondence](https://github.com/aabaa/mizar-evo-mml/pull/4#issuecomment-7651579101) for TARSKI_0:1/TARSKI:1 and both relations. The [locked source index](https://github.com/aabaa/mizar-evo-mml/blob/8abeca87aa3c1ccf0d527e154de9bd367057b5d4/doc/design/first100/README.md#membership-identities) distinguishes HIDDEN A47 (44–45, `hidden.R2`, target `miz_core.in`), TARSKI A60 (100–113, `1.R2` refining that root on sets, asymmetry proof required) and PBOOLE D1 (125–129, `40.R1`, separate ordinary root, pointwise with primitive index and refined component). Retain both constructor references and prove their correspondence. Preserve vacuity at the empty index and the nonempty premise for asymmetry. Review aliases and chains per occurrence, keeping actual guards, static, view and edition differences. No changes to 100 sources or 11,630 indexed rows. Count XBOOLE_1:23 once in MML unless a shared Base need is established.
+- **[Base #1](https://github.com/aabaa/mizar-evo-base/issues/1#issuecomment-7649612108).** [PR #2 revised design](https://github.com/aabaa/mizar-evo-base/blob/beb8443269d604e570cb80045496716fe4cd0298/foundation/design.md) proposes ordinary 0 and 1 and their false and true bindings. Require noncircular admission and separate pin review for M-SEQ/A-BOOL, M-DEF, A-NUM and A-DATA at the respective X-BASE, X-REL, X-NUM and X-DATA handoffs. X-STD remains downstream. [Base reconciliation](https://github.com/aabaa/mizar-evo-base/pull/2#issuecomment-7651579629) must bind `core.in` under shadowing and check alias maps, signs and refinement coherence. Verify each subset-body atom and require separate proof of any refined law. Keep the first pinned prelude free of unsupported competition. Reconcile extra proof and processor estimates against actual missing support before charging them.
+- **[MML #3](https://github.com/aabaa/mizar-evo-mml/issues/3#issuecomment-7649612512).** Retain [PR #4's](https://github.com/aabaa/mizar-evo-mml/blob/8abeca87aa3c1ccf0d527e154de9bd367057b5d4/doc/design/first100.md) authentic order, members, edges, licenses and requirements. Check [native correspondence](https://github.com/aabaa/mizar-evo-mml/pull/4#issuecomment-7651579101) for TARSKI_0:1/TARSKI:1 and both relations. The [locked source index](https://github.com/aabaa/mizar-evo-mml/blob/8abeca87aa3c1ccf0d527e154de9bd367057b5d4/doc/design/first100/README.md#membership-identities) distinguishes HIDDEN A47 (44–45, `hidden.R2`, target `core.in`), TARSKI A60 (100–113, `1.R2` refining that root on sets, asymmetry proof required) and PBOOLE D1 (125–129, `40.R1`, separate ordinary root, pointwise with primitive index and refined component). Retain both constructor references and prove their correspondence. Preserve vacuity at the empty index and the nonempty premise for asymmetry. Review aliases and chains per occurrence, keeping actual guards, static, view and edition differences. No changes to 100 sources or 11,630 indexed rows. Count XBOOLE_1:23 once in MML unless a shared Base need is established.
 - **[Formal #60](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7651586042).** Preserve historical pins, targets and independent audit. Follow up [merged #61](https://github.com/aabaa/mizar-evo-formal/blob/e218408130ad12d399f98ac70485e5b982c96d7e/docs/migration-assurance.md) at a separately reviewed specification/fragment pin. Independently reconstruct token grouping, expansion, lexical selection under shadowing, static typing, signed correspondence and coherence from source. Check TG representations, both boundary roles, raw versus semantic Reflection and finite decisions against those judgments. Apply the [pilot readiness conditions](todo.md#first-source-pairs-to-freeze). Retain strict export, independent R, exact P ⇒ R coverage and separately checked production validity.
 - **[SAT #29](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7649613322).** [PR #31](https://github.com/aabaa/mizar-evo/blob/d4d453197487aac1a7d7355aa99c8f84e626e388/doc/design/sat_evaluation.md) at design review covers root swaps even with identical CNF. [For reconciliation](https://github.com/aabaa/mizar-evo/pull/31#issuecomment-7651580087), rebuild affected claims, atom maps and canonical CNF under reviewed pins. Retain authenticated reuse for unaffected exact claims under current policy. Validate both source roles of each shared term and reject a changed occurrence, sign, instance, operand order or refinement dependency even with byte-identical canonical CNF. Keep independent checking, producer isolation and selection after real comparisons. Carry new steps into local `evidence: true` and D07 clause/deletion controls into future contract review.
 - **Recovery.** Under [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7649613722) disjoint repairs continue. No change to R-ENV evidence, R-WORD's 133 words or authorized consumer migrations, R-DIAG summaries, R-TRUST refusals or R-ATP reliability work. On the combined diff retain both R-WORD and predicate changes to Parser grammar, SurfaceAst and coverage. Muse must re-review affected tests, scopes, bases and custody inputs and obtain owner approval for changes. Apply the [local recovery order](todo.md#ready-order) and separate [publication controls](ci_receipt_model.md#verification-stages). No direct merge or feature authority.

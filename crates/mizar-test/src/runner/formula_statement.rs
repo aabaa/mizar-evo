@@ -2384,16 +2384,27 @@ mod tests {
             .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
             .unwrap();
         let original = std::fs::read_to_string(&case.source_path).unwrap();
-        let qualified = original.replace("z in", "z miz_core.in");
-        let aliased = format!(
-            "import miz_core as C;\n{}",
-            original.replace("z in", "z C.in")
-        );
+        let qualified = original.replace("z in", "z core.in");
+        let aliased = format!("import core as C;\n{}", original.replace("z in", "z C.in"));
         let escape_shadow = aliased
-            .replace("for z being", "for miz_core being")
-            .replace("z C.in", "miz_core C.in");
+            .replace("for z being", "for core being")
+            .replace("z C.in", "core C.in");
         let ids = mizar_session::InMemorySessionIdAllocator::new();
-        for text in [&original, &qualified, &aliased, &escape_shadow] {
+        let legacy_alias = format!(
+            "import core as miz_core;\n{}",
+            original.replace("z in", "z miz_core.in")
+        );
+        let ordinary_legacy = original
+            .replace("for z being", "for miz_core being")
+            .replace("z in", "miz_core in");
+        for text in [
+            &original,
+            &qualified,
+            &aliased,
+            &escape_shadow,
+            &legacy_alias,
+            &ordinary_legacy,
+        ] {
             let (source, nodes, symbols) = tg_source_inputs(text, &case, &ids);
             let (reloaded, fresh_nodes, fresh_symbols) = tg_source_inputs(text, &case, &ids);
             assert_ne!(source.source_id(), reloaded.source_id());
@@ -2429,8 +2440,10 @@ mod tests {
                     assert_eq!(
                         operands,
                         [
-                            if text == &escape_shadow {
+                            if text == &ordinary_legacy {
                                 "miz_core"
+                            } else if text == &escape_shadow {
+                                "core"
                             } else {
                                 "z"
                             },
@@ -2468,29 +2481,29 @@ mod tests {
             .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
             .unwrap();
         let original = std::fs::read_to_string(&case.source_path).unwrap();
-        let qualified = original.replace("z in", "z miz_core.in");
-        let alias = format!(
-            "import miz_core as C;\n{}",
-            original.replace("z in", "z C.in")
-        );
+        let qualified = original.replace("z in", "z core.in");
+        let alias = format!("import core as C;\n{}", original.replace("z in", "z C.in"));
         let ids = mizar_session::InMemorySessionIdAllocator::new();
         for text in [
             qualified
-                .replace("for z being", "for miz_core being")
-                .replace("z miz_core.in", "miz_core miz_core.in"),
+                .replace("for z being", "for core being")
+                .replace("z core.in", "core core.in"),
             alias
                 .replace("for z being", "for C being")
                 .replace("z C.in", "C C.in"),
-            qualified.replace("miz_core.in", "Unknown.in"),
-            qualified.replace("miz_core.in", "miz_core.sub.in"),
+            qualified.replace("core.in", "Unknown.in"),
+            qualified.replace("core.in", "miz_core.in"),
+            alias.replace("import core", "import miz_core"),
+            qualified.replace("core.in", "core.sub.in"),
             alias.replace("as C", "as X").replace("C.in", "X.in"),
-            format!("import miz_core as C;\n{alias}"),
+            format!("import core as C;\n{alias}"),
+            format!("import core as core;\n{qualified}"),
             original.replace("<<=", "in"),
             original.replace("z in X", "X in z"),
-            qualified.replace("z miz_core.in X", "z does not miz_core.in X"),
-            format!("synonym X contains z for z miz_core.in X;\n{qualified}"),
+            qualified.replace("z core.in X", "z does not core.in X"),
+            format!("synonym X contains z for z core.in X;\n{qualified}"),
             original.replace("let X, Y be set", "let X, Y be object"),
-            alias.replace("import miz_core", "import foundation"),
+            alias.replace("import core", "import foundation"),
         ] {
             let (source, nodes, symbols) = tg_source_inputs(&text, &case, &ids);
             assert!(

@@ -63,6 +63,171 @@ pub fn source_declaration_shells(
     Ok(DeclarationShellCollector::new(&ast, source.module()).collect())
 }
 
+/// Resolves the explicit ordered type/value interface of a local constructor.
+///
+/// A missing domain denotes a type formal. A value domain points to its earlier
+/// type-formal binder or its original builtin type token, never a spelling key.
+/// Application checking and admission remain checker-owned.
+pub fn source_constructor_formals(
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    constructor: &SymbolId,
+) -> Result<Vec<(ResolvedNodeId, Option<ResolvedNodeId>)>, String> {
+    validate_source_symbol_env(source, symbols)?;
+    let invalid = || "unsupported source constructor interface".to_owned();
+    let node = |id| source.arena().node(id).ok_or_else(invalid);
+    let token = |id, text: &str| {
+        matches!(node(id)?.kind(), SurfaceNodeKind::Token(t) if t.text.as_ref() == text)
+            .then_some(())
+            .ok_or_else(invalid)
+    };
+    let identifier = |id| match node(id)?.kind() {
+        SurfaceNodeKind::Token(t) if t.kind == SurfaceTokenKind::Identifier => {
+            Ok(t.text.to_string())
+        }
+        _ => Err(invalid()),
+    };
+    let entry = symbols.symbols().get(constructor).ok_or_else(invalid)?;
+    if entry.kind() != SymbolKind::Structure || constructor.module() != source.module() {
+        return Err(invalid());
+    }
+    let owners = source
+        .arena()
+        .iter()
+        .filter(|(_, row)| {
+            row.kind() == &SurfaceNodeKind::StructureDefinition
+                && row.origin().anchor() == entry.origin().anchor()
+        })
+        .collect::<Vec<_>>();
+    let [(owner, structure)] = owners.as_slice() else {
+        return Err(invalid());
+    };
+    let blocks = source
+        .arena()
+        .iter()
+        .filter(|(_, row)| {
+            row.kind() == &SurfaceNodeKind::DefinitionBlockItem && row.children().contains(owner)
+        })
+        .collect::<Vec<_>>();
+    let [(_, block)] = blocks.as_slice() else {
+        return Err(invalid());
+    };
+    let [definition, first, second, third, actual_owner, end, semi] = block.children() else {
+        return Err(invalid());
+    };
+    if actual_owner != owner {
+        return Err(invalid());
+    }
+    token(*definition, "definition")?;
+    token(*end, "end")?;
+    token(*semi, ";")?;
+    let mut formals: Vec<(ResolvedNodeId, Option<ResolvedNodeId>)> = Vec::new();
+    let mut names = BTreeMap::new();
+    for parameter in [first, second, third] {
+        let parameter = node(*parameter)?;
+        if parameter.kind() != &SurfaceNodeKind::TemplateParameter {
+            return Err(invalid());
+        }
+        let [let_kw, binder, be, declared, semi] = parameter.children() else {
+            return Err(invalid());
+        };
+        token(*let_kw, "let")?;
+        if token(*be, "be").is_err() {
+            token(*be, "being")?;
+        }
+        token(*semi, ";")?;
+        let name = identifier(*binder)?;
+        let domain = if token(*declared, "type").is_ok() {
+            None
+        } else {
+            let expression = node(*declared)?;
+            if expression.kind() != &SurfaceNodeKind::TypeExpression {
+                return Err(invalid());
+            }
+            let [head] = expression.children() else {
+                return Err(invalid());
+            };
+            let head = node(*head)?;
+            if head.kind() != &SurfaceNodeKind::TypeHead {
+                return Err(invalid());
+            }
+            let [name_node] = head.children() else {
+                return Err(invalid());
+            };
+            Some(match node(*name_node)?.kind() {
+                SurfaceNodeKind::Token(t)
+                    if t.kind == SurfaceTokenKind::ReservedWord
+                        && matches!(t.text.as_ref(), "set" | "object") =>
+                {
+                    *name_node
+                }
+                _ => {
+                    let selected = *names.get(&identifier(*name_node)?).ok_or_else(invalid)?;
+                    if !formals
+                        .iter()
+                        .any(|(binder, domain)| *binder == selected && domain.is_none())
+                    {
+                        return Err(invalid());
+                    }
+                    selected
+                }
+            })
+        };
+        if names.insert(name, *binder).is_some() {
+            return Err(invalid());
+        }
+        formals.push((*binder, domain));
+    }
+    // Keep the complete explicit interface, including unused/erased parameters.
+    let [struct_kw, pattern, where_kw, field, end, semi] = structure.children() else {
+        return Err(invalid());
+    };
+    token(*struct_kw, "struct")?;
+    token(*where_kw, "where")?;
+    token(*end, "end")?;
+    token(*semi, ";")?;
+    let pattern = node(*pattern)?;
+    let [name, open, a, comma1, b, comma2, c, close] = pattern.children() else {
+        return Err(invalid());
+    };
+    identifier(*name)?;
+    if pattern.kind() != &SurfaceNodeKind::StructurePattern {
+        return Err(invalid());
+    }
+    for (id, text) in [(*open, "["), (*comma1, ","), (*comma2, ","), (*close, "]")] {
+        token(id, text)?;
+    }
+    for (written, (binder, _)) in [a, b, c].into_iter().zip(&formals) {
+        if identifier(*written)? != identifier(*binder)? {
+            return Err(invalid());
+        }
+    }
+    let field = node(*field)?;
+    if field.kind() != &SurfaceNodeKind::StructureField {
+        return Err(invalid());
+    }
+    let [field_kw, field_name, arrow, ty, semi] = field.children() else {
+        return Err(invalid());
+    };
+    token(*field_kw, "field")?;
+    identifier(*field_name)?;
+    token(*arrow, "->")?;
+    token(*semi, ";")?;
+    let [head] = node(*ty)?.children() else {
+        return Err(invalid());
+    };
+    let [set] = node(*head)?.children() else {
+        return Err(invalid());
+    };
+    if node(*ty)?.kind() != &SurfaceNodeKind::TypeExpression
+        || node(*head)?.kind() != &SurfaceNodeKind::TypeHead
+    {
+        return Err(invalid());
+    }
+    token(*set, "set")?;
+    Ok(formals)
+}
+
 /// Projects terminating-algorithm definition labels onto their original owners.
 ///
 /// Each pair retains the borrowed Algorithm entry and the original label token

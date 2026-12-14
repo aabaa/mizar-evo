@@ -13,4 +13,4 @@ definition
   private pred HiddenDef: hidden x means thesis;
 end;
 theorem ReservedInAliasUse: for x, y being set holds x ReservedInAlias y;
-theorem QualifiedPrimitiveIn: for x being set holds x miz_core.in R.carrier;
+theorem QualifiedPrimitiveIn: for x being set holds x core.in R.carrier;

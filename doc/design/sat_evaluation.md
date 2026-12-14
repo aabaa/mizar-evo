@@ -95,7 +95,7 @@ static `object` and `set` identities and directed widening. A sethood proof alon
 neither supplies a static registration nor ranks overloads. Use ordinary visible,
 statically applicable candidates and greatest-root selection before proof search.
 Authenticate the virtual module (language edition, TG interface digest,
-`miz_core`), its authority and designated non-Template `in` declaration
+`core`), its authority and designated non-Template `in` declaration
 (`object × set`) against the Foundation pin. Check qualification and shadowing.
 Only that root with correctly mapped operands has TG semantics. A library
 `in` uses its own admitted definition. No implicit carrier projection,
@@ -105,7 +105,7 @@ singleton-image encoding, spelling shortcut or retry after proof failure.
 conjunction. Share the last written ordinary term before alias permutation.
 Check each link independently, including fixed binary `=` and `<>`. For
 `A contains x in B` with the reversing synonym and primitive continuation,
-check `x miz_core.in A & x miz_core.in B`. Trace the same written `x` as the
+check `x core.in A & x core.in B`. Trace the same written `x` as the
 first link's right operand and the second's left, even if atoms coalesce.
 
 Bind each constituent and both boundary uses to the source occurrence,

@@ -2265,6 +2265,532 @@ pub fn check_source_algorithm_types<'a>(
     })
 }
 
+/// Checks local dependent application formation, without declaration or proof admission.
+// reason: Reuse existing output tables and source pairs without a single-use public adapter.
+#[allow(clippy::type_complexity)]
+pub fn check_source_actual_spine(
+    source: &SurfaceResolvedArena,
+    typed: &crate::typed_ast::TypedArena,
+    symbols: &SymbolEnv,
+) -> Result<
+    (
+        BindingEnv,
+        DeclarationCheckingOutput,
+        CoercionTable,
+        Vec<(ResolvedNodeId, ResolvedNodeId)>,
+    ),
+    String,
+> {
+    let invalid = || "types.unsupported_source_actual_spine".to_owned();
+    mizar_resolve::symbols::validate_source_symbol_env(source, symbols)?;
+    let node = |id| source.arena().node(id).ok_or_else(invalid);
+    let range = |id| match node(id)?.origin().anchor() {
+        SourceAnchor::Range(range) => Ok(*range),
+        _ => Err(invalid()),
+    };
+    let parts = |id, kind: &K| {
+        let n = node(id)?;
+        if n.kind() != kind {
+            return Err(invalid());
+        }
+        Ok(n.children())
+    };
+    let only = |id, kind: &K| match parts(id, kind)? {
+        [child] => Ok(*child),
+        _ => Err(invalid()),
+    };
+    let token = |id, text: &str| {
+        matches!(node(id)?.kind(), K::Token(t) if t.text.as_ref() == text)
+            .then_some(())
+            .ok_or_else(invalid)
+    };
+    let name = |id| match node(id)?.kind() {
+        K::Token(t)
+            if matches!(
+                t.kind,
+                SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol
+            ) =>
+        {
+            Ok(t.text.to_string())
+        }
+        _ => Err(invalid()),
+    };
+    let site = |id: ResolvedNodeId| TypedSiteRef::Node(TypedNodeId::new(id.index()));
+    let primitive = |id| {
+        let leaf = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
+        match node(leaf)?.kind() {
+            K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord => match t.text.as_ref() {
+                "set" => Ok(TypeHeadRef::BuiltinSet),
+                "object" => Ok(TypeHeadRef::BuiltinObject),
+                _ => Err(invalid()),
+            },
+            _ => Err(invalid()),
+        }
+    };
+    let root = source.arena().root();
+    if typed.root() != Some(TypedNodeId::new(root.index())) || typed.len() != source.arena().len() {
+        return Err(invalid());
+    }
+    for (id, row) in source.arena().iter() {
+        let expected = crate::typed_ast::TypedNode::new(
+            format!("{:?}", row.kind()),
+            row.origin().anchor().clone(),
+        )
+        .with_resolved_node(id)
+        .with_children(
+            row.children()
+                .iter()
+                .map(|id| TypedNodeId::new(id.index()))
+                .collect(),
+        );
+        if row.recovery() != mizar_resolve::resolved_ast::RecoveryState::Normal
+            || range(id)?.source_id != source.source_id()
+            || typed.node(TypedNodeId::new(id.index())) != Some(&expected)
+        {
+            return Err(invalid());
+        }
+    }
+    let units = node(root)?
+        .children()
+        .iter()
+        .copied()
+        .filter(|id| !matches!(node(*id).map(|n| n.kind()), Ok(K::Token(_))))
+        .collect::<Vec<_>>();
+    let [unit] = units.as_slice() else {
+        return Err(invalid());
+    };
+    let [block, theorem] = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)? else {
+        return Err(invalid());
+    };
+    if node(*block)?.kind() != &K::DefinitionBlockItem {
+        return Err(invalid());
+    }
+    let [theorem_kw, label, colon, formula, semi] = parts(*theorem, &K::TheoremItem)? else {
+        return Err(invalid());
+    };
+    token(*theorem_kw, "theorem")?;
+    name(*label)?;
+    token(*colon, ":")?;
+    token(*semi, ";")?;
+    let structures = symbols
+        .symbols()
+        .iter()
+        .filter(|entry| entry.kind() == SymbolKind::Structure)
+        .collect::<Vec<_>>();
+    let [constructor] = structures.as_slice() else {
+        return Err(invalid());
+    };
+    let formals =
+        mizar_resolve::symbols::source_constructor_formals(source, symbols, constructor.symbol())?;
+    let [(type_formal, None), (_, Some(dependent)), (_, Some(domain))] = formals.as_slice() else {
+        return Err(invalid());
+    };
+    if dependent != type_formal {
+        return Err(invalid());
+    }
+    token(*domain, "object")?;
+    let declaration = node(*block)?
+        .children()
+        .iter()
+        .copied()
+        .find(|id| node(*id).is_ok_and(|n| n.kind() == &K::StructureDefinition))
+        .ok_or_else(invalid)?;
+    let pattern = *parts(declaration, &K::StructureDefinition)?
+        .get(1)
+        .ok_or_else(invalid)?;
+    let constructor_name = name(
+        *parts(pattern, &K::StructurePattern)?
+            .first()
+            .ok_or_else(invalid)?,
+    )?;
+    let projection = NameSymbolProjection::current_module(
+        constructor.symbol().clone(),
+        constructor.namespace().clone(),
+        &constructor_name,
+        constructor.kind(),
+        constructor.visibility(),
+        match constructor.origin().anchor() {
+            SourceAnchor::Range(range) => *range,
+            _ => return Err(invalid()),
+        },
+        range(*block)?.end,
+    );
+    let mut normalized = NormalizedTypeTable::new();
+    let mut current = only(*formula, &K::FormulaExpression)?;
+    let mut groups = Vec::new();
+    let mut locals: Vec<(LocalTermBinding, ResolvedNodeId, NormalizedTypeId, usize)> = Vec::new();
+    let mut rows = Vec::new();
+    let mut correspondence = Vec::new();
+    let mut selected_qua = None;
+    let mut application_seen = false;
+    loop {
+        let children = parts(
+            current,
+            &K::QuantifiedFormula(SurfaceQuantifierKind::Universal),
+        )?;
+        let (for_kw, segment, body) = match children {
+            [for_kw, segment, body] => (*for_kw, *segment, *body),
+            [for_kw, segment, holds, body] => {
+                token(*holds, "holds")?;
+                (*for_kw, *segment, *body)
+            }
+            _ => return Err(invalid()),
+        };
+        token(for_kw, "for")?;
+        let segment_parts = parts(segment, &K::QuantifierVariableSegment)?;
+        let [names @ .., being, written] = segment_parts else {
+            return Err(invalid());
+        };
+        token(*being, "being")?;
+        if names.is_empty() || names.len() % 2 != 1 {
+            return Err(invalid());
+        }
+        let mut binders = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (index, id) in names.iter().enumerate() {
+            if index % 2 == 1 {
+                token(*id, ",")?;
+            } else {
+                if !seen.insert(name(*id)?) {
+                    return Err(invalid());
+                }
+                binders.push(*id);
+            }
+        }
+        let context = BindingContextId::new(groups.len() + 1);
+        let mut path = vec![1, 0];
+        path.extend(std::iter::repeat_n(0, groups.len()));
+        let scope = LocalTermScope::new(path);
+        let ty = if let Ok(head) = primitive(*written) {
+            normalized.intern(NormalizedTypeDraft {
+                head,
+                args: Vec::new(),
+                attributes: AttributeSet::empty(),
+                source: TypeSource::new("builtin", range(*written)?),
+                status: NormalizedTypeStatus::Known,
+            })
+        } else {
+            if application_seen || binders.len() != 1 {
+                return Err(invalid());
+            }
+            application_seen = true;
+            let [head, arguments] = parts(only(*written, &K::TypeExpression)?, &K::TypeHead)?
+            else {
+                return Err(invalid());
+            };
+            let head = only(only(*head, &K::QualifiedSymbol)?, &K::PathSegment)?;
+            if locals
+                .iter()
+                .any(|row| row.0.spelling() == constructor_name)
+            {
+                return Err(invalid());
+            }
+            let resolution = SymbolNameResolver::new(std::slice::from_ref(&projection), &[])
+                .resolve(
+                    source.module(),
+                    constructor.namespace(),
+                    &[NameReferenceCandidate::unqualified(
+                        ReferenceSite::new(head, range(head)?, name(head)?),
+                        node(head)?.origin().clone(),
+                        range(head)?.start,
+                    )],
+                );
+            if !matches!(resolution.table().iter().next().map(|(_, row)| row.resolution()), Some(NameResolution::Resolved(reference)) if reference.symbol() == constructor.symbol())
+            {
+                return Err(invalid());
+            }
+            let [open, type_arg, comma1, value_arg, comma2, view_arg, close] =
+                parts(*arguments, &K::TypeArguments)?
+            else {
+                return Err(invalid());
+            };
+            token(*open, "[")?;
+            token(*comma1, ",")?;
+            token(*comma2, ",")?;
+            token(*close, "]")?;
+            // Spec17.3.4 supplies foundation inhabitation only for authenticated plain builtins.
+            let type_head = primitive(*type_arg)?;
+            let selector = if type_head == TypeHeadRef::BuiltinSet {
+                "set"
+            } else {
+                "object"
+            };
+            mizar_resolve::resolved_ast::BuiltinId::language_core(selector)?;
+            let accepts_set = type_head == TypeHeadRef::BuiltinObject;
+            let type_id = normalized.intern(NormalizedTypeDraft {
+                head: type_head,
+                args: Vec::new(),
+                attributes: AttributeSet::empty(),
+                source: TypeSource::new(selector, range(*type_arg)?),
+                status: NormalizedTypeStatus::Known,
+            });
+            let value_token = only(only(*value_arg, &K::TermExpression)?, &K::TermReference)?;
+            let value = locals
+                .iter()
+                .rev()
+                .find(|row| row.0.spelling() == name(value_token).as_deref().unwrap_or(""))
+                .ok_or_else(invalid)?;
+            if value.2 != type_id
+                && !(accepts_set
+                    && normalized.get(value.2).is_some_and(|ty| {
+                        ty.head == TypeHeadRef::BuiltinSet
+                            && ty.args.is_empty()
+                            && ty.attributes.is_empty()
+                    }))
+            {
+                return Err(invalid());
+            }
+            let [subject, qua, target] =
+                parts(only(*view_arg, &K::TermExpression)?, &K::QuaExpression)?
+            else {
+                return Err(invalid());
+            };
+            token(*qua, "qua")?;
+            let view_token = only(*subject, &K::TermReference)?;
+            let view = locals
+                .iter()
+                .rev()
+                .find(|row| row.0.spelling() == name(view_token).as_deref().unwrap_or(""))
+                .ok_or_else(invalid)?;
+            if normalized.get(view.2).is_none_or(|ty| {
+                ty.head != TypeHeadRef::BuiltinSet
+                    || !ty.args.is_empty()
+                    || !ty.attributes.is_empty()
+            }) || primitive(*target)? != TypeHeadRef::BuiltinObject
+            {
+                return Err(invalid());
+            }
+            let target_id = normalized.intern(NormalizedTypeDraft {
+                head: TypeHeadRef::BuiltinObject,
+                args: Vec::new(),
+                attributes: AttributeSet::empty(),
+                source: TypeSource::new("object", range(*target)?),
+                status: NormalizedTypeStatus::Known,
+            });
+            let argument = |value: &(LocalTermBinding, ResolvedNodeId, NormalizedTypeId, usize)| {
+                NormalizedTypeArgument::Value {
+                    module: source.module().clone(),
+                    scope: value.0.scope().clone(),
+                    ordinal: value.3,
+                    ty: value.2,
+                }
+            };
+            selected_qua = Some((
+                site(only(*view_arg, &K::TermExpression)?),
+                view.1,
+                view.2,
+                target_id,
+                range(only(*view_arg, &K::TermExpression)?)?,
+            ));
+            correspondence = formals
+                .iter()
+                .map(|row| row.0)
+                .zip([*type_arg, *value_arg, *view_arg])
+                .collect();
+            normalized.intern(NormalizedTypeDraft {
+                head: TypeHeadRef::Structure(constructor.symbol().clone()),
+                args: vec![
+                    NormalizedTypeArgument::Type(type_id),
+                    argument(value),
+                    NormalizedTypeArgument::View {
+                        value: Box::new(argument(view)),
+                        target: target_id,
+                    },
+                ],
+                attributes: AttributeSet::empty(),
+                source: TypeSource::new(name(head)?, range(*written)?),
+                status: NormalizedTypeStatus::Known,
+            })
+        };
+        let first = rows.len();
+        for (ordinal, binder) in binders.into_iter().enumerate() {
+            let local = LocalTermBinding::new(
+                name(binder)?,
+                scope.clone(),
+                range(binder)?,
+                range(segment)?.end,
+            );
+            locals.push((local.clone(), binder, ty, ordinal));
+            rows.push((binder, *written, current, context, local, ty));
+        }
+        groups.push((current, scope, first..rows.len()));
+        if node(body)?.kind() == &K::QuantifiedFormula(SurfaceQuantifierKind::Universal) {
+            if application_seen {
+                return Err(invalid());
+            }
+            current = body;
+        } else {
+            let [left, equals, right] = parts(body, &K::BuiltinPredicateApplication)? else {
+                return Err(invalid());
+            };
+            token(*equals, "=")?;
+            let last = rows.last().ok_or_else(invalid)?.0;
+            for term in [left, right] {
+                let reference = only(only(*term, &K::TermExpression)?, &K::TermReference)?;
+                let selected = locals
+                    .iter()
+                    .rev()
+                    .find(|row| row.0.spelling() == name(reference).as_deref().unwrap_or(""))
+                    .ok_or_else(invalid)?;
+                if selected.1 != last {
+                    return Err(invalid());
+                }
+            }
+            break;
+        }
+    }
+    if !application_seen {
+        return Err(invalid());
+    }
+    let (normalized_types, remap) = normalized.into_canonical();
+    let mut binding_table = BindingTable::new();
+    let mut type_entries = TypeTable::new();
+    let mut facts = TypeFactTable::new();
+    let mut declarations = CheckedDeclarationTable::new();
+    let mut fact_for_binder = BTreeMap::new();
+    for (binder, written, _, context, local, ty) in &rows {
+        let mut draft =
+            BindingDraft::from_local_term(*context, BindingKind::QuantifierBinder, local);
+        draft.type_site = BindingTypeSite::Source(range(*written)?);
+        let binding = binding_table.insert(draft);
+        let ty = remap[ty];
+        let type_entry = type_entries.insert(TypeEntryDraft {
+            owner: site(*binder),
+            expected: None,
+            actual: TypeEntryActual::Known(ty),
+            status: TypeStatus::Known,
+            provenance: TypeProvenance::Declared(range(*written)?.into()),
+        });
+        let key = normalized_types.semantic_key(ty).ok_or_else(invalid)?;
+        let mut predicate = String::from("mizar-type:");
+        for byte in key {
+            write!(predicate, "{byte:02x}").map_err(|_| invalid())?;
+        }
+        let fact = facts.insert(TypeFactDraft {
+            subject: site(*binder),
+            predicate: TypePredicateRef::new(predicate),
+            polarity: Polarity::Positive,
+            provenance: FactProvenance::Assumed(TypeAssumptionId::new("quantified-guard")),
+            status: FactStatus::Assumed,
+        });
+        fact_for_binder.insert(*binder, fact);
+        declarations.insert(CheckedDeclarationDraft {
+            binding,
+            context: *context,
+            site: site(*binder),
+            kind: DeclarationKind::QuantifiedVariable,
+            type_entry: Some(type_entry),
+            type_site: Some(site(*written)),
+            facts: vec![fact],
+            status: DeclarationStatus::Checked,
+            deferred: Vec::new(),
+        });
+    }
+    let mut contexts = BindingContextTable::new();
+    contexts.insert(BindingContextDraft {
+        owner: BindingContextOwner::Module,
+        parent: None,
+        layer: BindingContextLayer::Module,
+        lexical_scope: Some(LocalTermScope::default()),
+        bindings: Vec::new(),
+        visible_bindings: Vec::new(),
+        recovery: BindingContextRecovery::Normal,
+    });
+    let mut type_contexts = LocalTypeContextTable::new();
+    type_contexts.insert(LocalTypeContextDraft {
+        owner: site(root),
+        parent: None,
+        layer: TypeContextLayer::Module,
+        bindings: Vec::new(),
+        introduced_assumptions: Vec::new(),
+        visible_facts: Vec::new(),
+        recovery: ContextRecoveryState::Normal,
+    });
+    for (index, (owner, scope, owned)) in groups.iter().enumerate() {
+        contexts.insert(BindingContextDraft {
+            owner: BindingContextOwner::SourceFormula {
+                source_range: range(*owner)?,
+            },
+            parent: Some(BindingContextId::new(index)),
+            layer: BindingContextLayer::Expression,
+            lexical_scope: Some(scope.clone()),
+            bindings: owned.clone().map(BindingId::new).collect(),
+            visible_bindings: (0..owned.end).map(BindingId::new).collect(),
+            recovery: BindingContextRecovery::Normal,
+        });
+        type_contexts.insert(LocalTypeContextDraft {
+            owner: site(*owner),
+            parent: Some(LocalTypeContextId::new(index)),
+            layer: TypeContextLayer::Expression,
+            bindings: owned
+                .clone()
+                .map(|i| BindingTypeRef::Site(site(rows[i].0)))
+                .collect(),
+            introduced_assumptions: owned.clone().map(|i| fact_for_binder[&rows[i].0]).collect(),
+            visible_facts: (0..owned.end)
+                .map(|i| fact_for_binder[&rows[i].0])
+                .collect(),
+            recovery: ContextRecoveryState::Normal,
+        });
+    }
+    let bindings = BindingEnv::try_new(BindingEnvParts {
+        source_id: source.source_id(),
+        module_id: source.module().clone(),
+        contexts,
+        bindings: binding_table,
+        diagnostics: BindingDiagnosticTable::new(),
+    })
+    .map_err(|_| invalid())?;
+    let (qua_site, binder, from, to, qua_range) = selected_qua.ok_or_else(invalid)?;
+    let mut coercions = CoercionTable::new();
+    coercions.insert(CoercionDraft {
+        site: qua_site,
+        from: Some(remap[&from]),
+        to: remap[&to],
+        kind: CoercionKind::SourceQua,
+        status: CoercionStatus::Candidate,
+        supporting_facts: vec![fact_for_binder[&binder]],
+        obligation: None,
+        provenance: CoercionProvenance::SourceQua(qua_range.into()),
+    });
+    Ok((
+        bindings,
+        DeclarationCheckingOutput {
+            normalized_types,
+            declarations,
+            contexts: type_contexts,
+            type_entries,
+            facts,
+            diagnostics: TypeDiagnosticTable::new(),
+        },
+        coercions,
+        correspondence,
+    ))
+}
+
+impl DeclarationCheckingOutput {
+    /// Reauthenticates formation and selected correspondence on the current source.
+    pub fn validate_source_actual_spine(
+        &self,
+        source: &SurfaceResolvedArena,
+        typed: &crate::typed_ast::TypedArena,
+        symbols: &SymbolEnv,
+        bindings: &BindingEnv,
+        coercions: &CoercionTable,
+        correspondence: &[(ResolvedNodeId, ResolvedNodeId)],
+    ) -> Result<(), String> {
+        let current = check_source_actual_spine(source, typed, symbols)?;
+        if &current.0 != bindings
+            || &current.1 != self
+            || &current.2 != coercions
+            || current.3 != correspondence
+        {
+            return Err("types.stale_source_actual_spine".to_owned());
+        }
+        Ok(())
+    }
+}
+
 /// Checks one source-dependent mode with a constant builtin-set RHS, without proof credit.
 pub fn check_source_dependent_mode_types(
     source: &SurfaceResolvedArena,
@@ -12344,10 +12870,10 @@ impl TermFormulaChecker {
         // summary or Cargo package. Only fresh aliases of that one module are allowed
         // in this bounded source profile; all other import forms remain unsupported.
         let core_module = mizar_resolve::resolved_ast::ModuleId::language_core()?;
-        if source.module().path().as_str() == "miz_core" {
+        if source.module().path().as_str() == "core" {
             return Err(invalid());
         }
-        let mut core_aliases = BTreeSet::from(["miz_core"]);
+        let mut core_aliases = BTreeSet::from(["core"]);
         let import_count = items
             .iter()
             .take_while(|id| node(**id).is_ok_and(|node| node.kind() == &K::ImportItem))
@@ -12365,7 +12891,7 @@ impl TermFormulaChecker {
             identifier(target)?;
             identifier(alias)?;
             tokens(&[(*as_kw, "as")])?;
-            if text(target)? != "miz_core" || !core_aliases.insert(text(alias)?) {
+            if text(target)? != "core" || !core_aliases.insert(text(alias)?) {
                 return Err(invalid());
             }
         }
@@ -18830,13 +19356,143 @@ impl NormalizedTypeTable {
     pub const fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Encodes complete semantic content, excluding allocation and source metadata.
+    pub fn semantic_key(&self, id: NormalizedTypeId) -> Option<Vec<u8>> {
+        let mut key = b"MIZAR-TYPE\x01".to_vec();
+        self.write_semantic_type(id, &mut key)?;
+        Some(key)
+    }
+
+    /// Resolves only complete canonical keys of current checked entries.
+    pub fn resolve_semantic_key(&self, key: &[u8]) -> Option<NormalizedTypeId> {
+        self.iter().find_map(|(id, _)| {
+            self.semantic_key(id)
+                .filter(|canonical| canonical == key)
+                .map(|_| id)
+        })
+    }
+
+    fn write_semantic_type(&self, id: NormalizedTypeId, key: &mut Vec<u8>) -> Option<()> {
+        let ty = self.get(id)?;
+        if ty.status != NormalizedTypeStatus::Known {
+            return None;
+        }
+        key.push(0x10);
+        match &ty.head {
+            TypeHeadRef::BuiltinObject | TypeHeadRef::BuiltinSet => {
+                let selector = if ty.head == TypeHeadRef::BuiltinObject {
+                    "object"
+                } else {
+                    "set"
+                };
+                key.push(if selector == "object" { 1 } else { 2 });
+                let builtin =
+                    mizar_resolve::resolved_ast::BuiltinId::language_core(selector).ok()?;
+                write_semantic_string(key, builtin.as_str())?;
+            }
+            TypeHeadRef::Mode(symbol) | TypeHeadRef::Structure(symbol) => {
+                key.push(if matches!(ty.head, TypeHeadRef::Mode(_)) {
+                    3
+                } else {
+                    4
+                });
+                write_semantic_symbol(key, symbol)?;
+            }
+            TypeHeadRef::Error(_) => return None,
+        }
+        write_semantic_length(key, ty.args.len())?;
+        for argument in &ty.args {
+            self.write_semantic_argument(argument, key)?;
+        }
+        for (tag, attributes) in [
+            (0x40, &ty.attributes.positive),
+            (0x41, &ty.attributes.negative),
+        ] {
+            let mut encoded = Vec::new();
+            for attribute in attributes {
+                let mut bytes = vec![0x42];
+                write_semantic_symbol(&mut bytes, &attribute.symbol)?;
+                write_semantic_length(&mut bytes, attribute.args.len())?;
+                for arg in &attribute.args {
+                    self.write_semantic_type(*arg, &mut bytes)?;
+                }
+                encoded.push(bytes);
+            }
+            encoded.sort();
+            key.push(tag);
+            write_semantic_length(key, encoded.len())?;
+            for bytes in encoded {
+                key.extend(bytes);
+            }
+        }
+        Some(())
+    }
+
+    fn write_semantic_argument(
+        &self,
+        argument: &NormalizedTypeArgument,
+        key: &mut Vec<u8>,
+    ) -> Option<()> {
+        match argument {
+            NormalizedTypeArgument::Type(id) => {
+                key.push(0x20);
+                self.write_semantic_type(*id, key)?;
+            }
+            NormalizedTypeArgument::Value {
+                module,
+                scope,
+                ordinal,
+                ty,
+            } => {
+                key.push(0x21);
+                write_semantic_module(key, module)?;
+                write_semantic_length(key, scope.path().len())?;
+                for component in scope.path() {
+                    key.extend(component.to_be_bytes());
+                }
+                write_semantic_length(key, *ordinal)?;
+                self.write_semantic_type(*ty, key)?;
+            }
+            NormalizedTypeArgument::View { value, target } => {
+                key.push(0x22);
+                self.write_semantic_argument(value, key)?;
+                self.write_semantic_type(*target, key)?;
+            }
+        }
+        Some(())
+    }
+}
+
+fn write_semantic_length(key: &mut Vec<u8>, length: usize) -> Option<()> {
+    key.extend(u64::try_from(length).ok()?.to_be_bytes());
+    Some(())
+}
+
+fn write_semantic_string(key: &mut Vec<u8>, value: &str) -> Option<()> {
+    write_semantic_length(key, value.len())?;
+    key.extend(value.as_bytes());
+    Some(())
+}
+
+fn write_semantic_module(key: &mut Vec<u8>, module: &ModuleId) -> Option<()> {
+    key.push(0x30);
+    write_semantic_string(key, module.package().as_str())?;
+    write_semantic_string(key, module.path().as_str())
+}
+
+fn write_semantic_symbol(key: &mut Vec<u8>, symbol: &SymbolId) -> Option<()> {
+    key.push(0x31);
+    write_semantic_module(key, symbol.module())?;
+    write_semantic_string(key, symbol.local().as_str())?;
+    write_semantic_string(key, symbol.fqn().as_str())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedType {
     pub id: NormalizedTypeId,
     pub head: TypeHeadRef,
-    pub args: Vec<NormalizedTypeId>,
+    pub args: Vec<NormalizedTypeArgument>,
     pub attributes: AttributeSet,
     pub source: TypeSource,
     pub status: NormalizedTypeStatus,
@@ -18845,10 +19501,26 @@ pub struct NormalizedType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NormalizedTypeDraft {
     head: TypeHeadRef,
-    args: Vec<NormalizedTypeId>,
+    args: Vec<NormalizedTypeArgument>,
     attributes: AttributeSet,
     source: TypeSource,
     status: NormalizedTypeStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum NormalizedTypeArgument {
+    Type(NormalizedTypeId),
+    Value {
+        module: ModuleId,
+        scope: LocalTermScope,
+        ordinal: usize,
+        ty: NormalizedTypeId,
+    },
+    View {
+        value: Box<NormalizedTypeArgument>,
+        target: NormalizedTypeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -19082,7 +19754,10 @@ impl NormalizationState<'_> {
             &mut self.normalized_types,
             NormalizedTypeDraft {
                 head,
-                args: normalized_args,
+                args: normalized_args
+                    .into_iter()
+                    .map(NormalizedTypeArgument::Type)
+                    .collect(),
                 attributes: attribute_set,
                 source: TypeSource::new(spelling, source_range),
                 status,
@@ -19373,7 +20048,7 @@ struct AttributeSemanticKey {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct NormalizedTypeKey {
     head: TypeHeadRef,
-    args: Vec<NormalizedTypeId>,
+    args: Vec<NormalizedTypeArgument>,
     positive: Vec<AttributeSemanticKey>,
     negative: Vec<AttributeSemanticKey>,
 }
@@ -19509,9 +20184,16 @@ impl Ord for StructuralTypeKey {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct StructuralTypeNode {
     head: TypeHeadRef,
-    args: Vec<StructuralTypeKey>,
+    args: Vec<StructuralTypeArgument>,
     positive: Vec<StructuralAttributeKey>,
     negative: Vec<StructuralAttributeKey>,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StructuralTypeArgument {
+    Type(StructuralTypeKey),
+    Value(ModuleId, LocalTermScope, usize, StructuralTypeKey),
+    View(Box<StructuralTypeArgument>, StructuralTypeKey),
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -19562,7 +20244,7 @@ impl NormalizedTypeTable {
             entry.args = entry
                 .args
                 .into_iter()
-                .map(|id| remapped_type_id(id, &remap))
+                .map(|arg| remap_type_argument(arg, &remap))
                 .collect();
             entry.attributes = canonical_attribute_set_for_group(&old_ids, &self.entries, &remap);
             entry.source = canonical_source_for_group(&old_ids, &self.entries);
@@ -19655,7 +20337,7 @@ fn structural_type_key(
         args: entry
             .args
             .iter()
-            .map(|arg| structural_type_key(*arg, entries, memo, interner))
+            .map(|arg| structural_type_argument(arg, entries, memo, interner))
             .collect(),
         positive: entry
             .attributes
@@ -19691,6 +20373,60 @@ fn structural_attribute_key(
             .iter()
             .map(|arg| structural_type_key(*arg, entries, memo, interner))
             .collect(),
+    }
+}
+
+fn structural_type_argument(
+    argument: &NormalizedTypeArgument,
+    entries: &[NormalizedType],
+    memo: &mut BTreeMap<NormalizedTypeId, StructuralTypeKey>,
+    interner: &mut BTreeSet<StructuralTypeKey>,
+) -> StructuralTypeArgument {
+    match argument {
+        NormalizedTypeArgument::Type(id) => {
+            StructuralTypeArgument::Type(structural_type_key(*id, entries, memo, interner))
+        }
+        NormalizedTypeArgument::Value {
+            module,
+            scope,
+            ordinal,
+            ty,
+        } => StructuralTypeArgument::Value(
+            module.clone(),
+            scope.clone(),
+            *ordinal,
+            structural_type_key(*ty, entries, memo, interner),
+        ),
+        NormalizedTypeArgument::View { value, target } => StructuralTypeArgument::View(
+            Box::new(structural_type_argument(value, entries, memo, interner)),
+            structural_type_key(*target, entries, memo, interner),
+        ),
+    }
+}
+
+fn remap_type_argument(
+    argument: NormalizedTypeArgument,
+    remap: &BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+) -> NormalizedTypeArgument {
+    match argument {
+        NormalizedTypeArgument::Type(id) => {
+            NormalizedTypeArgument::Type(remapped_type_id(id, remap))
+        }
+        NormalizedTypeArgument::Value {
+            module,
+            scope,
+            ordinal,
+            ty,
+        } => NormalizedTypeArgument::Value {
+            module,
+            scope,
+            ordinal,
+            ty: remapped_type_id(ty, remap),
+        },
+        NormalizedTypeArgument::View { value, target } => NormalizedTypeArgument::View {
+            value: Box::new(remap_type_argument(*value, remap)),
+            target: remapped_type_id(target, remap),
+        },
     }
 }
 
@@ -20409,7 +21145,14 @@ fn write_normalized_types(output: &mut String, types: &NormalizedTypeTable) {
         let _ = write!(output, "  normalized_type#{} head=", id.index());
         write_head(output, &ty.head);
         output.push_str(" args=");
-        write_type_ids(output, &ty.args);
+        output.push('[');
+        for (index, argument) in ty.args.iter().enumerate() {
+            if index > 0 {
+                output.push_str(", ");
+            }
+            write_type_argument(output, argument);
+        }
+        output.push(']');
         output.push_str(" attributes=");
         write_attributes(output, &ty.attributes);
         let _ = writeln!(
@@ -20575,6 +21318,32 @@ fn write_type_ids(output: &mut String, ids: &[NormalizedTypeId]) {
         let _ = write!(output, "normalized_type#{}", id.index());
     }
     output.push(']');
+}
+
+fn write_type_argument(output: &mut String, argument: &NormalizedTypeArgument) {
+    match argument {
+        NormalizedTypeArgument::Type(id) => {
+            let _ = write!(output, "normalized_type#{}", id.index());
+        }
+        NormalizedTypeArgument::Value {
+            module,
+            scope,
+            ordinal,
+            ty,
+        } => {
+            let _ = write!(
+                output,
+                "value(module={module:?}, scope={:?}, ordinal={ordinal}, type=normalized_type#{})",
+                scope.path(),
+                ty.index()
+            );
+        }
+        NormalizedTypeArgument::View { value, target } => {
+            output.push_str("view(");
+            write_type_argument(output, value);
+            let _ = write!(output, ", target=normalized_type#{})", target.index());
+        }
+    }
 }
 
 fn write_symbol_id(output: &mut String, symbol: &SymbolId) {

@@ -1,0 +1,13 @@
+definition
+  let T be type;
+  let x be T;
+  let y be object;
+  struct ActualBox[T,x,y] where
+    field item -> set;
+  end;
+end;
+
+theorem ActualUse:
+  for a,b being set
+  for sample being ActualBox[set,a,b qua object]
+  holds sample = sample;

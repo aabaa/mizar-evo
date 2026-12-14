@@ -6044,3 +6044,9 @@ sidecar に trace credit は与えない。
 保護された exhaustive fixture と既存の意味期待値は固定する。別途許可される trace/activation の変更は実際の実行可能な段階を要求する。Open request を計算として数えない。
 意味 matrix: [構文](../../mizar-parser/ja/grammar.md#reflected-syntax-input-boundary)、[形成](../../mizar-checker/ja/typed_ast.md#reflected-syntax-formation)、[構造](../../mizar-core/ja/core_ir.md#reflected-syntax-handoff)、
 [義務](../../mizar-vc/ja/generator.md#reflected-algorithm-obligations)、[import/replay](../../mizar-proof/ja/policy.md#computation-publication-boundary)、[artifact](../../mizar-artifact/ja/verified_artifact.md#computation-provenance-boundary)、[診断](../../mizar-diagnostics/ja/registry.md#reflection-diagnostic-adoption)。
+
+
+## Dependent actual formation
+
+`types.actual_spine` domain は真正 source checker を消費し、formation、完全 key、別保持の
+local correspondence を再生する。pass fixture は Structure/宣言/証明 admission を与えない。

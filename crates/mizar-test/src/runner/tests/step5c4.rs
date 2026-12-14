@@ -1,6 +1,610 @@
 use super::*;
 
 #[test]
+fn m_act_genuine_source_setup() {
+    let text = "definition\n  let T be type;\n  let x be T;\n  let y be object;\n  struct ActualBox[T,x,y] where\n    field item -> set;\n  end;\nend;\ntheorem ActualUse: for a,b being set for sample being ActualBox[set,a,b qua object] holds sample = sample;\n";
+    let frontend = super::super::formula_statement::step5c8_test_frontend(text);
+    assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+    let ast = frontend.ast.unwrap();
+    let config = step5c11_config();
+    let plan = build_test_plan(&config).unwrap();
+    let case = plan.cases.iter().find(|case| case.id.0 == "pass_type_elaboration_mode_dependent_of_params_001").unwrap();
+    let collected = resolver_symbol_collection(&config.workspace_root, case, &ast);
+    assert!(collected.detail_keys.is_empty(), "{:?}", collected.detail_keys);
+    let arena = mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(&ast, &collected.module).unwrap();
+    mizar_resolve::symbols::validate_source_symbol_env(&arena, &collected.env).unwrap();
+}
+
+fn m_act_source_inputs(
+    text: &str,
+) -> (
+    mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    mizar_checker::typed_ast::TypedArena,
+    mizar_resolve::env::SymbolEnv,
+) {
+    let config = step5c11_config();
+    let case = step5c11_plan()
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "pass_type_elaboration_actual_spine_001")
+        .unwrap();
+    let frontend = super::super::formula_statement::step5c8_test_frontend(text);
+    assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+    super::super::source_registration_inputs(&config.workspace_root, case, frontend).unwrap()
+}
+
+const M_ACT_SOURCE: &str = "definition\n  let T be type;\n  let x be T;\n  let y be object;\n  struct ActualBox[T,x,y] where\n    field item -> set;\n  end;\nend;\ntheorem ActualUse: for a,b being set for sample being ActualBox[set,a,b qua object] holds sample = sample;\n";
+
+#[test]
+fn m_act_actual_spine_positive_and_source_replay() {
+    use mizar_checker::binding_env::{BinderIdentity, BindingKind};
+    use mizar_checker::type_checker::{check_source_actual_spine, NormalizedTypeArgument};
+    use mizar_checker::typed_ast::{Polarity, TypeEntryActual};
+
+    let (source, typed, symbols) = m_act_source_inputs(M_ACT_SOURCE);
+    let before = (source.clone(), typed.clone(), symbols.clone());
+    let (bindings, declarations, coercions, correspondence) =
+        check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    assert_eq!(before, (source.clone(), typed.clone(), symbols.clone()));
+    assert!(bindings.diagnostics().is_empty());
+    assert!(declarations.diagnostics().is_empty());
+    assert_eq!(correspondence.len(), 3);
+    assert_eq!(declarations.declarations().len(), 3);
+    assert!(declarations.declarations().iter().all(|(_, declaration)| {
+        declaration.status == mizar_checker::type_checker::DeclarationStatus::Checked
+            && declaration.deferred.is_empty()
+    }));
+    assert!(declarations
+        .facts()
+        .iter()
+        .all(|(_, fact)| fact.status == mizar_checker::typed_ast::FactStatus::Assumed));
+    assert!(declarations.normalized_types().iter().all(|(_, ty)| {
+        ty.status == mizar_checker::type_checker::NormalizedTypeStatus::Known
+    }));
+    let quantified = bindings.bindings().iter().collect::<Vec<_>>();
+    assert_eq!(quantified.len(), 3);
+    for (index, spelling) in ["a", "b", "sample"].into_iter().enumerate() {
+        let (id, binding) = quantified[index];
+        assert_eq!(binding.spelling, spelling);
+        assert_eq!(binding.kind, BindingKind::QuantifierBinder);
+        let (scope, ordinal) = match &binding.identity {
+            BinderIdentity::ResolverLocal { scope, ordinal, .. } => (scope.path(), *ordinal),
+            identity => panic!("unexpected authenticated binder identity: {identity:?}"),
+        };
+        assert_eq!(
+            scope,
+            if index < 2 {
+                &[1, 0][..]
+            } else {
+                &[1, 0, 0][..]
+            }
+        );
+        assert_eq!(ordinal, binding.visible_after_ordinal);
+        let declaration = declarations
+            .declarations()
+            .iter()
+            .find(|(_, declaration)| declaration.binding == id)
+            .unwrap()
+            .1;
+        let entry = declarations
+            .type_entries()
+            .get(declaration.type_entry.unwrap())
+            .unwrap();
+        assert_eq!(entry.owner, declaration.site);
+        assert_eq!(entry.status, mizar_checker::typed_ast::TypeStatus::Known);
+        let TypeEntryActual::Known(type_id) = entry.actual else {
+            panic!("quantifier declaration lacks a checked normalized type");
+        };
+        let fact = declarations.facts().get(declaration.facts[0]).unwrap();
+        assert_eq!(fact.subject, declaration.site);
+        assert_eq!(fact.polarity, Polarity::Positive);
+        assert!(matches!(fact.provenance, mizar_checker::typed_ast::FactProvenance::Assumed(_)));
+        assert_eq!(fact.status, mizar_checker::typed_ast::FactStatus::Assumed);
+        let mut expected_predicate = String::from("mizar-type:");
+        for byte in declarations.normalized_types().semantic_key(type_id).unwrap() {
+            use std::fmt::Write as _;
+            write!(expected_predicate, "{byte:02x}").unwrap();
+        }
+        assert_eq!(fact.predicate.as_str(), expected_predicate);
+    }
+    let set_id = declarations
+        .normalized_types()
+        .iter()
+        .find(|(_, ty)| ty.head == mizar_checker::type_checker::TypeHeadRef::BuiltinSet)
+        .unwrap()
+        .0;
+    let object_id = declarations
+        .normalized_types()
+        .iter()
+        .find(|(_, ty)| ty.head == mizar_checker::type_checker::TypeHeadRef::BuiltinObject)
+        .unwrap()
+        .0;
+    let structure = declarations
+        .normalized_types()
+        .iter()
+        .find(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .unwrap()
+        .1;
+    let expected_scope = mizar_resolve::names::LocalTermScope::new(vec![1, 0]);
+    assert_eq!(
+        structure.args,
+        vec![
+            NormalizedTypeArgument::Type(set_id),
+            NormalizedTypeArgument::Value {
+                module: source.module().clone(),
+                scope: expected_scope.clone(),
+                ordinal: 0,
+                ty: set_id,
+            },
+            NormalizedTypeArgument::View {
+                value: Box::new(NormalizedTypeArgument::Value {
+                    module: source.module().clone(),
+                    scope: expected_scope,
+                    ordinal: 1,
+                    ty: set_id,
+                }),
+                target: object_id,
+            },
+        ]
+    );
+    let constructor = symbols
+        .symbols()
+        .iter()
+        .find(|entry| entry.kind() == mizar_resolve::env::SymbolKind::Structure)
+        .unwrap()
+        .symbol();
+    let formal_roles =
+        mizar_resolve::symbols::source_constructor_formals(&source, &symbols, constructor).unwrap();
+    assert_eq!(formal_roles.len(), 3);
+    assert_eq!(formal_roles[0].1, None);
+    assert_eq!(formal_roles[1].1, Some(formal_roles[0].0));
+    assert!(formal_roles[2].1.is_some());
+    let actual_start = M_ACT_SOURCE.find("ActualBox[set,a,b qua object]").unwrap();
+    let actual_nodes = [
+        (
+            mizar_syntax::SurfaceNodeKind::TypeExpression,
+            actual_start + "ActualBox[".len(),
+        ),
+        (
+            mizar_syntax::SurfaceNodeKind::TermExpression,
+            actual_start + "ActualBox[set,".len(),
+        ),
+        (
+            mizar_syntax::SurfaceNodeKind::TermExpression,
+            actual_start + "ActualBox[set,a,".len(),
+        ),
+    ]
+    .map(|(kind, start)| {
+        source
+            .arena()
+            .iter()
+            .find(|(_, node)| {
+                node.kind() == &kind
+                    && matches!(node.origin().anchor(), mizar_session::SourceAnchor::Range(range) if range.start == start)
+            })
+            .unwrap()
+            .0
+    });
+    assert_eq!(
+        correspondence.iter().map(|row| row.0).collect::<Vec<_>>(),
+        formal_roles.iter().map(|row| row.0).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        correspondence.iter().map(|row| row.1).collect::<Vec<_>>(),
+        actual_nodes
+    );
+    assert!(coercions.iter().any(|(_, entry)| {
+        entry.kind == mizar_checker::typed_ast::CoercionKind::SourceQua
+            && entry.status == mizar_checker::typed_ast::CoercionStatus::Candidate
+    }));
+    declarations
+        .validate_source_actual_spine(
+            &source,
+            &typed,
+            &symbols,
+            &bindings,
+            &coercions,
+            &correspondence,
+        )
+        .unwrap();
+    let (again_bindings, again_declarations, again_coercions, again_correspondence) =
+        check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    assert_eq!(bindings, again_bindings);
+    assert_eq!(declarations, again_declarations);
+    assert_eq!(coercions, again_coercions);
+    assert_eq!(correspondence, again_correspondence);
+    let widened = M_ACT_SOURCE.replace("ActualBox[set,a,b qua object]", "ActualBox[object,a,b qua object]");
+    let (source, typed, symbols) = m_act_source_inputs(&widened);
+    let (_, widened_output, widened_coercions, _) = check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    let table = widened_output.normalized_types();
+    let (_, application) = table.iter().find(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_))).unwrap();
+    let NormalizedTypeArgument::Type(formal_type) = application.args[0] else { panic!("missing type actual") };
+    let NormalizedTypeArgument::Value { ty: actual_type, .. } = application.args[1] else { panic!("missing value actual") };
+    assert_eq!(table.get(formal_type).unwrap().head, mizar_checker::type_checker::TypeHeadRef::BuiltinObject);
+    assert_eq!(table.get(actual_type).unwrap().head, mizar_checker::type_checker::TypeHeadRef::BuiltinSet);
+    assert_eq!(widened_coercions.len(), 1);
+
+}
+
+#[test]
+fn m_act_rejects_incomplete_and_wrong_role_actual_spines() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+
+    for source_text in [
+        M_ACT_SOURCE.replace("ActualBox[set,a,b qua object]", "ActualBox[set,a]"),
+        M_ACT_SOURCE.replace(
+            "ActualBox[set,a,b qua object]",
+            "ActualBox[set,a,b qua object,set]",
+        ),
+        M_ACT_SOURCE.replace("ActualBox[set,a,b qua object]", "ActualBox[a,set,b qua object]"),
+        M_ACT_SOURCE.replace("for a,b being set", "for a being object for b being set"),
+        M_ACT_SOURCE.replace("ActualBox[set,a,b qua object]", "ActualBox[ActualBox,a,b qua object]"),
+        M_ACT_SOURCE.replace("field item -> set", "field item -> object"),
+        M_ACT_SOURCE.replace("let x be T", "let x be object"),
+    ] {
+        let (source, typed, symbols) = m_act_source_inputs(&source_text);
+        assert!(check_source_actual_spine(&source, &typed, &symbols).is_err());
+    }
+}
+
+#[test]
+fn m_act_rejects_reverse_and_unsupported_qua_views() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+
+    let reverse_view = M_ACT_SOURCE
+        .replace("for a,b being set", "for a being set for b being object")
+        .replace("b qua object", "b qua set");
+    let unsupported_same_type_view = M_ACT_SOURCE.replace("b qua object", "b qua set");
+    for source_text in [reverse_view, unsupported_same_type_view] {
+        let (source, typed, symbols) = m_act_source_inputs(&source_text);
+        assert!(check_source_actual_spine(&source, &typed, &symbols).is_err());
+    }
+}
+
+#[test]
+fn m_act_renaming_preserves_complete_semantic_spine_key() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+
+    let renamed = M_ACT_SOURCE
+        .replace("for a,b being set", "for alpha,beta being set")
+        .replace("ActualBox[set,a,b qua object]", "ActualBox[set,alpha,beta qua object]");
+    let (source, typed, symbols) = m_act_source_inputs(M_ACT_SOURCE);
+    let (_, original, _, _) = check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    let (renamed_source, renamed_typed, renamed_symbols) = m_act_source_inputs(&renamed);
+    let (_, renamed_output, _, _) =
+        check_source_actual_spine(&renamed_source, &renamed_typed, &renamed_symbols).unwrap();
+    let mut original_keys = original
+        .normalized_types()
+        .iter()
+        .filter(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .map(|(id, _)| original.normalized_types().semantic_key(id).unwrap())
+        .collect::<Vec<_>>();
+    let mut renamed_keys = renamed_output
+        .normalized_types()
+        .iter()
+        .filter(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .map(|(id, _)| renamed_output.normalized_types().semantic_key(id).unwrap())
+        .collect::<Vec<_>>();
+    original_keys.sort();
+    renamed_keys.sort();
+    assert_eq!(original_keys, renamed_keys);
+    let shadowed = M_ACT_SOURCE.replace(
+        "for a,b being set for sample being",
+        "for a,b being set for a being set for sample being",
+    );
+    let (shadowed_source, shadowed_typed, shadowed_symbols) = m_act_source_inputs(&shadowed);
+    let (_, shadowed_output, _, _) =
+        check_source_actual_spine(&shadowed_source, &shadowed_typed, &shadowed_symbols).unwrap();
+    let shadowed_type = shadowed_output
+        .normalized_types()
+        .iter()
+        .find(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .unwrap()
+        .1;
+    assert!(matches!(
+        shadowed_type.args.get(1),
+        Some(mizar_checker::type_checker::NormalizedTypeArgument::Value { scope, ordinal: 0, .. })
+            if scope.path() == [1, 0, 0]
+    ));
+    let shadowed_key = shadowed_output
+        .normalized_types()
+        .semantic_key(shadowed_type.id)
+        .unwrap();
+    assert_ne!(original_keys[0], shadowed_key);
+    let swapped_actuals = M_ACT_SOURCE.replace(
+        "ActualBox[set,a,b qua object]",
+        "ActualBox[set,b,a qua object]",
+    );
+    let (swapped_source, swapped_typed, swapped_symbols) = m_act_source_inputs(&swapped_actuals);
+    let (_, swapped_output, _, _) =
+        check_source_actual_spine(&swapped_source, &swapped_typed, &swapped_symbols).unwrap();
+    let mut swapped_keys = swapped_output
+        .normalized_types()
+        .iter()
+        .filter(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .map(|(id, _)| swapped_output.normalized_types().semantic_key(id).unwrap())
+        .collect::<Vec<_>>();
+    swapped_keys.sort();
+    assert_ne!(original_keys, swapped_keys);
+
+    let config = step5c11_config();
+    let other_case = step5c11_plan()
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "pass_type_elaboration_mode_dependent_of_params_001")
+        .unwrap();
+    let frontend = super::super::formula_statement::step5c8_test_frontend(M_ACT_SOURCE);
+    assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+    let (other_source, other_typed, other_symbols) = super::super::source_registration_inputs(
+        &config.workspace_root,
+        other_case,
+        frontend,
+    )
+    .unwrap();
+    let (_, other_output, _, _) =
+        check_source_actual_spine(&other_source, &other_typed, &other_symbols).unwrap();
+    let mut other_keys = other_output
+        .normalized_types()
+        .iter()
+        .filter(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .map(|(id, _)| other_output.normalized_types().semantic_key(id).unwrap())
+        .collect::<Vec<_>>();
+    other_keys.sort();
+    assert_ne!(original_keys, other_keys);
+}
+
+#[test]
+fn m_act_semantic_key_lookup_requires_exact_complete_bytes() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+
+    let (source, typed, symbols) = m_act_source_inputs(M_ACT_SOURCE);
+    let (_, output, _, _) = check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    let table = output.normalized_types();
+    let (id, _) = table
+        .iter()
+        .find(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .unwrap();
+    let key = table.semantic_key(id).unwrap();
+    let (_, structure) = table.iter().find(|(candidate, _)| *candidate == id).unwrap();
+    let mizar_checker::type_checker::TypeHeadRef::Structure(symbol) = &structure.head else {
+        unreachable!();
+    };
+    assert_eq!(
+        symbol,
+        symbols
+            .symbols()
+            .iter()
+            .find(|entry| entry.kind() == mizar_resolve::env::SymbolKind::Structure)
+            .unwrap()
+            .symbol()
+    );
+    let mut expected = b"MIZAR-TYPE\x01".to_vec();
+    let write_len = |target: &mut Vec<u8>, value: usize| {
+        target.extend(u64::try_from(value).unwrap().to_be_bytes());
+    };
+    let write_string = |target: &mut Vec<u8>, value: &str| {
+        write_len(target, value.len());
+        target.extend(value.as_bytes());
+    };
+    let write_module = |target: &mut Vec<u8>, module: &mizar_resolve::resolved_ast::ModuleId| {
+        target.push(0x30);
+        write_string(target, module.package().as_str());
+        write_string(target, module.path().as_str());
+    };
+    let write_builtin_type = |target: &mut Vec<u8>, selector: &str| {
+        target.push(0x10);
+        target.push(if selector == "object" { 0x01 } else { 0x02 });
+        let builtin = mizar_resolve::resolved_ast::BuiltinId::language_core(selector).unwrap();
+        write_string(target, builtin.as_str());
+        write_len(target, 0);
+        target.extend([0x40, 0, 0, 0, 0, 0, 0, 0, 0]);
+        target.extend([0x41, 0, 0, 0, 0, 0, 0, 0, 0]);
+    };
+    expected.extend([0x10, 0x04, 0x31]);
+    write_module(&mut expected, symbol.module());
+    write_string(&mut expected, symbol.local().as_str());
+    write_string(&mut expected, symbol.fqn().as_str());
+    let argument_count_offset = expected.len();
+    write_len(&mut expected, 3);
+    let type_role_offset = expected.len();
+    expected.push(0x20);
+    write_builtin_type(&mut expected, "set");
+    let value_start = expected.len();
+    let mut scope_component_offset = 0;
+    let mut value_ordinal_offset = 0;
+    let mut view_role_offset = 0;
+    for ordinal in [0, 1] {
+        if ordinal == 1 {
+            view_role_offset = expected.len();
+        }
+        expected.push(if ordinal == 0 { 0x21 } else { 0x22 });
+        if ordinal == 1 {
+            expected.push(0x21);
+        }
+        write_module(&mut expected, source.module());
+        write_len(&mut expected, 2);
+        if ordinal == 0 {
+            scope_component_offset = expected.len();
+        }
+        expected.extend(1_u32.to_be_bytes());
+        expected.extend(0_u32.to_be_bytes());
+        if ordinal == 0 {
+            value_ordinal_offset = expected.len();
+        }
+        write_len(&mut expected, ordinal);
+        write_builtin_type(&mut expected, "set");
+        if ordinal == 1 {
+            write_builtin_type(&mut expected, "object");
+        }
+    }
+    let view_end = expected.len();
+    expected.extend([0x40, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expected.extend([0x41, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(key, expected);
+    assert_eq!(table.resolve_semantic_key(&key), Some(id));
+    for malformed in [
+        key[..key.len() - 1].to_vec(),
+        [key.as_slice(), &[0]].concat(),
+        {
+            let mut changed = key.clone();
+            changed[argument_count_offset + 7] = 2;
+            changed
+        },
+        {
+            let mut changed = key.clone();
+            changed[type_role_offset] = 0x21;
+            changed
+        },
+        {
+            let mut changed = key.clone();
+            changed[view_role_offset] = 0x20;
+            changed
+        },
+        {
+            let mut changed = key.clone();
+            changed[scope_component_offset + 3] = 2;
+            changed
+        },
+        {
+            let mut changed = key.clone();
+            changed[value_ordinal_offset + 7] = 2;
+            changed
+        },
+        {
+            let mut reordered = Vec::with_capacity(key.len());
+            reordered.extend_from_slice(&key[..value_start]);
+            reordered.extend_from_slice(&key[view_role_offset..view_end]);
+            reordered.extend_from_slice(&key[value_start..view_role_offset]);
+            reordered.extend_from_slice(&key[view_end..]);
+            reordered
+        },
+    ] {
+        assert_eq!(table.resolve_semantic_key(&malformed), None);
+    }
+}
+
+#[test]
+fn m_act_selected_correspondence_is_independent_and_authenticated() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+    use mizar_session::SessionIdAllocator;
+
+    let (source, typed, symbols) = m_act_source_inputs(M_ACT_SOURCE);
+    let (bindings, output, coercions, correspondence) =
+        check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    let mut swapped = correspondence.clone();
+    swapped.swap(0, 2);
+    assert!(output
+        .validate_source_actual_spine(&source, &typed, &symbols, &bindings, &coercions, &swapped)
+        .is_err());
+    let renamed = M_ACT_SOURCE.replace("for a,b being set", "for alpha,beta being set").replace(
+        "ActualBox[set,a,b qua object]",
+        "ActualBox[set,alpha,beta qua object]",
+    );
+    let (foreign_source, foreign_typed, foreign_symbols) = m_act_source_inputs(&renamed);
+    assert!(output
+        .validate_source_actual_spine(
+            &foreign_source,
+            &foreign_typed,
+            &foreign_symbols,
+            &bindings,
+            &coercions,
+            &correspondence,
+        )
+        .is_err());
+
+    let config = step5c11_config();
+    let case = step5c11_plan()
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "pass_type_elaboration_actual_spine_001")
+        .unwrap();
+    use mizar_frontend::{orchestration::Frontend, source::{FrontendSourceLoader, SourceUnitRequest}};
+    use mizar_session::{DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId, SourceInput, SourceOriginInput};
+    let temporary = std::process::Command::new("mktemp").arg("-d").output().unwrap();
+    assert!(temporary.status.success());
+    let root = std::path::PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/fresh.miz");
+    std::fs::write(&path, M_ACT_SOURCE).unwrap();
+    let allocator = InMemorySessionIdAllocator::new();
+    // Allocate before parsing so every original range and symbol carries the fresh ID.
+    allocator.next_source_id(super::super::shared::snapshot_id(5800)).unwrap();
+    let parsed = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+        super::super::ParseOnlyImportProvider,
+        mizar_frontend::parsing::MizarParserSeam,
+    ).run(SourceUnitRequest {
+        snapshot: super::super::shared::snapshot_id(5800),
+        input: SourceInput {
+            package_id: PackageId::new("formula-mutation"),
+            module_path: ModulePath::new("formula_mutation"),
+            normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+            edition: Edition::new("2026"),
+            origin: SourceOriginInput::Disk { path: path.clone() },
+        },
+    }, &allocator).unwrap();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let reloaded = super::super::FrontendRun {
+        source_text: M_ACT_SOURCE.into(), ast: parsed.ast, ast_snapshot: None,
+        diagnostics: parsed.diagnostics,
+    };
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root.join("src")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+    let (fresh_source, fresh_typed, fresh_symbols) = super::super::source_registration_inputs(
+        &config.workspace_root,
+        case,
+        reloaded,
+    )
+    .unwrap();
+    assert_ne!(fresh_source.source_id(), source.source_id());
+    let (_, fresh_output, _, _) =
+        check_source_actual_spine(&fresh_source, &fresh_typed, &fresh_symbols).unwrap();
+    let original_key = output
+        .normalized_types()
+        .iter()
+        .find(|(_, ty)| matches!(ty.head, mizar_checker::type_checker::TypeHeadRef::Structure(_)))
+        .map(|(id, _)| output.normalized_types().semantic_key(id).unwrap())
+        .unwrap();
+    assert!(fresh_output
+        .normalized_types()
+        .resolve_semantic_key(&original_key)
+        .is_some());
+    assert!(output
+        .validate_source_actual_spine(
+            &fresh_source,
+            &fresh_typed,
+            &fresh_symbols,
+            &bindings,
+            &coercions,
+            &correspondence,
+        )
+        .is_err());
+}
+
+#[test]
+fn m_act_rejects_recovered_actual_source_evidence() {
+    use mizar_checker::type_checker::check_source_actual_spine;
+    use mizar_checker::typed_ast::{NodeRecoveryState, TypedArena};
+
+    let (source, typed, symbols) = m_act_source_inputs(M_ACT_SOURCE);
+    let mut nodes = typed.iter().map(|(_, node)| node.clone()).collect::<Vec<_>>();
+    let actual = M_ACT_SOURCE.find("ActualBox[set,a,b qua object]").unwrap() + "ActualBox[set,".len();
+    let index = typed
+        .iter()
+        .find(|(_, node)| {
+            node.kind.as_str() == "TermReference"
+                && matches!(node.anchor, mizar_session::SourceAnchor::Range(range) if range.start == actual)
+        })
+        .unwrap()
+        .0
+        .index();
+    nodes[index].recovery = NodeRecoveryState::Recovered;
+    let recovered = TypedArena::try_new(typed.root(), nodes).unwrap();
+    assert!(check_source_actual_spine(&source, &recovered, &symbols).is_err());
+}
+
+#[test]
 fn step5c4_dependent_mode_preserves_actual_parameter_bindings_and_checked_types() {
     use mizar_checker::binding_env::{
         BinderIdentity, BindingKind, BindingLookupResult, BindingLookupSite, BindingTypeSite,

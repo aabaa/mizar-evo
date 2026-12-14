@@ -27,7 +27,8 @@ and Session; do not invent portable replacements for Cargo path identities.
 Pin ordinary TG and the certification edition's actual definitions, proofs
 and dependencies, separating primitives from derived emptiness/ordinals/Boolean.
 Reconcile MML and Formal primitive/subset references at their own pinned editions.
-Check both subset-body atoms against positive miz_core.in in written order,
+Check both historical subset-body atoms against positive miz_core.in in written order;
+Issue 56 requires explicit correspondence to the replacement core.in identity,
 distinct static object/set identities, full guards and literal order.
 Review the witness before activating the registration; neither literal
 nor the registration itself may justify existence. Evidence here is a

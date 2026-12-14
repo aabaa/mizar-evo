@@ -1915,7 +1915,7 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
                 10,
                 selector,
                 core.clone(),
-                NamespacePath::new("miz_core"),
+                NamespacePath::new("core"),
             ),
             qualified_name_candidate(
                 source,
@@ -1924,7 +1924,7 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
                 30,
                 selector,
                 ModuleId::language_core().unwrap(),
-                NamespacePath::new("miz_core"),
+                NamespacePath::new("core"),
             ),
         ];
         let resolved =
@@ -1964,8 +1964,8 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
             0,
             10,
             "in",
-            module_id("other", "miz_core"),
-            NamespacePath::new("miz_core"),
+            module_id("other", "core"),
+            NamespacePath::new("core"),
         ),
         qualified_name_candidate(
             source,
@@ -1974,7 +1974,7 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
             30,
             "in",
             core.clone(),
-            NamespacePath::new("miz_core.child"),
+            NamespacePath::new("core.child"),
         ),
         qualified_name_candidate(
             source,
@@ -1982,8 +1982,8 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
             2,
             50,
             "in",
-            ModuleId::new(core.package().clone(), ModulePath::new("miz_core.child")),
-            NamespacePath::new("miz_core"),
+            ModuleId::new(core.package().clone(), ModulePath::new("core.child")),
+            NamespacePath::new("core"),
         ),
         failed_namespace_candidate(source, current.clone(), 3, 70, "in"),
         qualified_name_candidate(
@@ -1993,7 +1993,7 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
             90,
             "member",
             core,
-            NamespacePath::new("miz_core"),
+            NamespacePath::new("core"),
         ),
     ];
     let refused =

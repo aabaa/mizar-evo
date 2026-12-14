@@ -9,7 +9,9 @@ use crate::core_ir::{
     CoreVarRole, GeneratedOriginId, GeneratedOriginKey, GeneratedOriginKind,
 };
 use mizar_checker::{
-    type_checker::{NormalizedTypeStatus, NormalizedTypeTable, TypeHeadRef},
+    type_checker::{
+        NormalizedTypeArgument, NormalizedTypeStatus, NormalizedTypeTable, TypeHeadRef,
+    },
     typed_ast::NormalizedTypeId,
 };
 use mizar_resolve::resolved_ast::SymbolId;
@@ -839,7 +841,12 @@ impl<'a> TermBank<'a> {
             {
                 return Err(state.malformed("unknown-term-type"));
             }
-            type_pending.extend(ty.args.iter().copied());
+            for argument in &ty.args {
+                match argument {
+                    NormalizedTypeArgument::Type(id) => type_pending.push(*id),
+                    _ => return Err(state.malformed("unsupported-mixed-type-arguments")),
+                }
+            }
             for attr in ty
                 .attributes
                 .positive()

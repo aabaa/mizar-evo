@@ -4235,6 +4235,32 @@ fn type_elaboration_detail_keys(
     output: FrontendRun,
     snapshot_text: &mut Option<String>,
 ) -> Vec<String> {
+    if case.expectation.domain == "types.actual_spine" {
+        if !is_active_type_elaboration(case)
+            || case.expectation.expected_outcome != crate::expectation::ExpectedOutcome::Pass
+            || case.expectation.expected_phase != Some(crate::expectation::PipelinePhase::TypeCheck)
+        {
+            return vec!["types.invalid_actual_spine_admission".to_owned()];
+        }
+        return source_registration_inputs(workspace_root, case, output)
+            .and_then(|(source, typed, symbols)| {
+                let (bindings, checked, coercions, correspondence) =
+                    mizar_checker::type_checker::check_source_actual_spine(
+                        &source, &typed, &symbols,
+                    )?;
+                checked.validate_source_actual_spine(
+                    &source,
+                    &typed,
+                    &symbols,
+                    &bindings,
+                    &coercions,
+                    &correspondence,
+                )
+            })
+            .err()
+            .into_iter()
+            .collect();
+    }
     let core_context_baseline = crate::expectation::source_core_context_snapshot_candidate(
         &case.expectation_path,
         &case.expectation,

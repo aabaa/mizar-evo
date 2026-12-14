@@ -77,7 +77,8 @@ phases can inspect either source shape or reference outcomes directly.
 ### Builtin TG declarations
 
 `builtin_tg_interface` validates the processor-embedded canonical record against
-the exact [Owner approval](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+the exact [Issue 56 replacement candidate](../../spec_32_tg_membership.md#canonical-candidate-and-basis)
+(Owner approval required before merge)
 before returning its bytes and digest. `TgDeclarationIdentity::from_builtin`
 checks expected edition/digest/module/selector against that builtin; its
 arguments constrain identity and cannot supply authority. Private fields and

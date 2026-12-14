@@ -36,7 +36,7 @@ Close the test gap in Build planner tests with real temporary Cargo inputs
 5. Reject missing and stale locks without writing one, and a foreign root.
 6. Accept matching constraints, reject incompatible or malformed metadata
    even on a dependency. Cargo edition cannot supply the Mizar edition.
-7. Reject ambiguous, invalid, own or miz_core collisions among source roots.
+7. Reject ambiguous, invalid, own or core collisions among source roots.
 8. Fail closed on invalid source coordinates and filesystem links.
 
 Require independent contract and combined diff review, fmt, Clippy,
