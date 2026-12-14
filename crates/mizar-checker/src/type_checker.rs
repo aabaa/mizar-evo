@@ -2485,6 +2485,29 @@ pub fn check_source_actual_spine(
     let [constructor] = structures.as_slice() else {
         return Err(invalid());
     };
+    if parts(*block, &K::DefinitionBlockItem)?.len() != 7 {
+        return Err(invalid());
+    }
+    let owners = source
+        .arena()
+        .iter()
+        .filter(|(_, row)| {
+            row.kind() == &K::StructureDefinition
+                && row.origin().anchor() == constructor.origin().anchor()
+        })
+        .collect::<Vec<_>>();
+    let [(_, owner)] = owners.as_slice() else {
+        return Err(invalid());
+    };
+    let [_, _, _, field, _, _] = owner.children() else {
+        return Err(invalid());
+    };
+    let [_, _, _, ty, _] = parts(*field, &K::StructureField)? else {
+        return Err(invalid());
+    };
+    if primitive(*ty)? != TypeHeadRef::BuiltinSet {
+        return Err(invalid());
+    }
     let formals =
         mizar_resolve::symbols::source_constructor_formals(source, symbols, constructor.symbol())?;
     let [(type_formal, None), (_, Some(dependent)), (_, Some(domain))] = formals.as_slice() else {
@@ -2621,7 +2644,6 @@ pub fn check_source_actual_spine(
                 "object"
             };
             mizar_resolve::resolved_ast::BuiltinId::language_core(selector)?;
-            let accepts_set = type_head == TypeHeadRef::BuiltinObject;
             let type_id = normalized.intern(NormalizedTypeDraft {
                 head: type_head,
                 args: Vec::new(),
@@ -2635,16 +2657,6 @@ pub fn check_source_actual_spine(
                 .rev()
                 .find(|row| row.0.spelling() == name(value_token).as_deref().unwrap_or(""))
                 .ok_or_else(invalid)?;
-            if value.2 != type_id
-                && !(accepts_set
-                    && normalized.get(value.2).is_some_and(|ty| {
-                        ty.head == TypeHeadRef::BuiltinSet
-                            && ty.args.is_empty()
-                            && ty.attributes.is_empty()
-                    }))
-            {
-                return Err(invalid());
-            }
             let [subject, qua, target] =
                 parts(only(*view_arg, &K::TermExpression)?, &K::QuaExpression)?
             else {
@@ -2692,20 +2704,27 @@ pub fn check_source_actual_spine(
                 .map(|row| row.0)
                 .zip([*type_arg, *value_arg, *view_arg])
                 .collect();
-            normalized.intern(NormalizedTypeDraft {
-                head: TypeHeadRef::Structure(constructor.symbol().clone()),
-                args: vec![
-                    NormalizedTypeArgument::Type(type_id),
-                    argument(value),
-                    NormalizedTypeArgument::View {
-                        value: Box::new(argument(view)),
-                        target: target_id,
-                    },
+            let actuals = vec![
+                NormalizedTypeArgument::Type(type_id),
+                argument(value),
+                NormalizedTypeArgument::View {
+                    value: Box::new(argument(view)),
+                    target: target_id,
+                },
+            ];
+            normalized.check_structure_actuals(
+                &[
+                    (type_id, None),
+                    (value.2, Some(type_id)),
+                    (view.2, Some(target_id)),
                 ],
-                attributes: AttributeSet::empty(),
-                source: TypeSource::new(name(head)?, range(*written)?),
-                status: NormalizedTypeStatus::Known,
-            })
+                &actuals,
+            )?;
+            normalized.intern_checked_structure_type(
+                TypeHeadRef::Structure(constructor.symbol().clone()),
+                actuals,
+                TypeSource::new(name(head)?, range(*written)?),
+            )
         };
         let first = rows.len();
         for (ordinal, binder) in binders.into_iter().enumerate() {
@@ -19494,6 +19513,293 @@ impl NormalizedTypeTable {
         id
     }
 
+    pub(crate) fn intern_checked_structure_type(
+        &mut self,
+        head: TypeHeadRef,
+        args: Vec<NormalizedTypeArgument>,
+        source: TypeSource,
+    ) -> NormalizedTypeId {
+        self.intern(NormalizedTypeDraft {
+            head,
+            args,
+            attributes: AttributeSet::empty(),
+            source,
+            status: NormalizedTypeStatus::Known,
+        })
+    }
+
+    pub(crate) fn check_structure_actuals(
+        &self,
+        formals: &[(NormalizedTypeId, Option<NormalizedTypeId>)],
+        actuals: &[NormalizedTypeArgument],
+    ) -> Result<(), String> {
+        let invalid = || "types.invalid_structure_actuals".to_owned();
+        if formals.len() != actuals.len() {
+            return Err(invalid());
+        }
+        let mut substitutions = BTreeMap::new();
+        for ((formal, domain), actual) in formals.iter().zip(actuals) {
+            if let Some(domain) = domain {
+                let expected = substitutions.get(domain).copied().unwrap_or(*domain);
+                let ty = match actual {
+                    NormalizedTypeArgument::Value { ty, .. }
+                    | NormalizedTypeArgument::Select { ty, .. }
+                    | NormalizedTypeArgument::Field { ty, .. } => *ty,
+                    NormalizedTypeArgument::View { target, .. }
+                    | NormalizedTypeArgument::StructuralView { target, .. } => *target,
+                    NormalizedTypeArgument::Type(_) => return Err(invalid()),
+                };
+                if ty != expected
+                    && !(self
+                        .get(ty)
+                        .is_some_and(|ty| ty.head == TypeHeadRef::BuiltinSet)
+                        && self
+                            .get(expected)
+                            .is_some_and(|ty| ty.head == TypeHeadRef::BuiltinObject))
+                {
+                    return Err(invalid());
+                }
+            } else {
+                let NormalizedTypeArgument::Type(actual) = actual else {
+                    return Err(invalid());
+                };
+                let actual_type = self.get(*actual).ok_or_else(invalid)?;
+                if actual_type.status != NormalizedTypeStatus::Known
+                    || !actual_type.args.is_empty()
+                    || !matches!(
+                        actual_type.head,
+                        TypeHeadRef::BuiltinSet
+                            | TypeHeadRef::BuiltinObject
+                            | TypeHeadRef::Formal { .. }
+                    )
+                {
+                    return Err(invalid());
+                }
+                substitutions.insert(*formal, *actual);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn structure_field_dependencies(&self, id: NormalizedTypeId) -> BTreeSet<SymbolId> {
+        fn argument(
+            table: &NormalizedTypeTable,
+            value: &NormalizedTypeArgument,
+            seen: &mut BTreeSet<NormalizedTypeId>,
+            fields: &mut BTreeSet<SymbolId>,
+        ) {
+            match value {
+                NormalizedTypeArgument::Type(id) | NormalizedTypeArgument::Value { ty: id, .. } => {
+                    visit(table, *id, seen, fields)
+                }
+                NormalizedTypeArgument::Field { selector, ty, .. } => {
+                    fields.insert(selector.clone());
+                    visit(table, *ty, seen, fields);
+                }
+                NormalizedTypeArgument::Select { value, ty, .. } => {
+                    argument(table, value, seen, fields);
+                    visit(table, *ty, seen, fields);
+                }
+                NormalizedTypeArgument::View { value, target }
+                | NormalizedTypeArgument::StructuralView { value, target, .. } => {
+                    argument(table, value, seen, fields);
+                    visit(table, *target, seen, fields);
+                }
+            }
+        }
+        fn visit(
+            table: &NormalizedTypeTable,
+            id: NormalizedTypeId,
+            seen: &mut BTreeSet<NormalizedTypeId>,
+            fields: &mut BTreeSet<SymbolId>,
+        ) {
+            if seen.insert(id)
+                && let Some(row) = table.get(id)
+            {
+                for value in &row.args {
+                    argument(table, value, seen, fields);
+                }
+            }
+        }
+        let mut fields = BTreeSet::new();
+        visit(self, id, &mut BTreeSet::new(), &mut fields);
+        fields
+    }
+
+    pub(crate) fn instantiate_structure_member(
+        &mut self,
+        formals: &[(
+            NormalizedTypeId,
+            Option<NormalizedTypeId>,
+            NormalizedTypeArgument,
+        )],
+        instance: NormalizedTypeId,
+        member: NormalizedTypeId,
+        field_values: &[(NormalizedTypeArgument, NormalizedTypeArgument)],
+        fields: &[(SymbolId, SymbolId, SymbolId)],
+    ) -> Option<NormalizedTypeId> {
+        let actuals = self.get(instance)?.args.clone();
+        if actuals.len() != formals.len() {
+            return None;
+        }
+        let mut substitutions = BTreeMap::new();
+        let mut values = field_values.to_vec();
+        for ((formal, domain, argument), actual) in formals.iter().zip(actuals) {
+            if domain.is_none() {
+                let NormalizedTypeArgument::Type(actual) = actual else {
+                    return None;
+                };
+                substitutions.insert(*formal, actual);
+            } else {
+                values.push((argument.clone(), actual));
+            }
+        }
+        self.substitute_structure_type(member, &substitutions, &values, fields)
+    }
+
+    pub(crate) fn substitute_structure_type(
+        &mut self,
+        id: NormalizedTypeId,
+        types: &BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+        values: &[(NormalizedTypeArgument, NormalizedTypeArgument)],
+        fields: &[(SymbolId, SymbolId, SymbolId)],
+    ) -> Option<NormalizedTypeId> {
+        if let Some(actual) = types.get(&id) {
+            return Some(*actual);
+        }
+        let mut row = self.get(id)?.clone();
+        row.args = row
+            .args
+            .into_iter()
+            .map(|arg| self.substitute_structure_argument(arg, types, values, fields))
+            .collect::<Option<_>>()?;
+        Some(self.intern_checked_structure_type(row.head, row.args, row.source))
+    }
+
+    pub(crate) fn substitute_structure_argument(
+        &mut self,
+        arg: NormalizedTypeArgument,
+        types: &BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+        values: &[(NormalizedTypeArgument, NormalizedTypeArgument)],
+        fields: &[(SymbolId, SymbolId, SymbolId)],
+    ) -> Option<NormalizedTypeArgument> {
+        if let Some((_, actual)) = values.iter().find(|(formal, _)| formal == &arg) {
+            return Some(actual.clone());
+        }
+        Some(match arg {
+            NormalizedTypeArgument::Type(id) => NormalizedTypeArgument::Type(
+                self.substitute_structure_type(id, types, values, fields)?,
+            ),
+            NormalizedTypeArgument::Value {
+                module,
+                scope,
+                ordinal,
+                ty,
+            } => NormalizedTypeArgument::Value {
+                module,
+                scope,
+                ordinal,
+                ty: self.substitute_structure_type(ty, types, values, fields)?,
+            },
+            NormalizedTypeArgument::Select {
+                value,
+                selector,
+                ty,
+            } => NormalizedTypeArgument::Select {
+                value: Box::new(self.substitute_structure_argument(*value, types, values, fields)?),
+                selector,
+                ty: self.substitute_structure_type(ty, types, values, fields)?,
+            },
+            NormalizedTypeArgument::Field {
+                owner,
+                selector,
+                ty,
+            } => {
+                let (owner, selector) = fields
+                    .iter()
+                    .find(|(parent, _, _)| parent == &selector)
+                    .map_or((owner, selector), |(_, child_owner, child)| {
+                        (child_owner.clone(), child.clone())
+                    });
+                NormalizedTypeArgument::Field {
+                    owner,
+                    selector,
+                    ty: self.substitute_structure_type(ty, types, values, fields)?,
+                }
+            }
+            NormalizedTypeArgument::View { value, target } => NormalizedTypeArgument::View {
+                value: Box::new(self.substitute_structure_argument(*value, types, values, fields)?),
+                target: self.substitute_structure_type(target, types, values, fields)?,
+            },
+            NormalizedTypeArgument::StructuralView {
+                value,
+                target,
+                path,
+            } => NormalizedTypeArgument::StructuralView {
+                value: Box::new(self.substitute_structure_argument(*value, types, values, fields)?),
+                target: self.substitute_structure_type(target, types, values, fields)?,
+                path,
+            },
+        })
+    }
+
+    pub(crate) fn match_structure_application(
+        &self,
+        pattern: NormalizedTypeId,
+        actual: NormalizedTypeId,
+        types: &mut BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+        values: &mut Vec<(NormalizedTypeArgument, NormalizedTypeArgument)>,
+    ) -> Option<()> {
+        let pattern_row = self.get(pattern)?;
+        let actual_row = self.get(actual)?;
+        if matches!(pattern_row.head, TypeHeadRef::Formal { .. }) {
+            if types.get(&pattern).is_some_and(|prior| *prior != actual) {
+                return None;
+            }
+            types.insert(pattern, actual);
+            return Some(());
+        }
+        if pattern_row.head != actual_row.head || pattern_row.args.len() != actual_row.args.len() {
+            return None;
+        }
+        for (pattern, actual) in pattern_row.args.iter().zip(&actual_row.args) {
+            self.match_structure_argument(pattern, actual, types, values)?;
+        }
+        Some(())
+    }
+    fn match_structure_argument(
+        &self,
+        pattern: &NormalizedTypeArgument,
+        actual: &NormalizedTypeArgument,
+        types: &mut BTreeMap<NormalizedTypeId, NormalizedTypeId>,
+        values: &mut Vec<(NormalizedTypeArgument, NormalizedTypeArgument)>,
+    ) -> Option<()> {
+        match (pattern, actual) {
+            (NormalizedTypeArgument::Type(pattern), NormalizedTypeArgument::Type(actual)) => {
+                self.match_structure_application(*pattern, *actual, types, values)
+            }
+            (NormalizedTypeArgument::Value { ty, .. }, actual)
+                if !matches!(actual, NormalizedTypeArgument::Type(_)) =>
+            {
+                if let Some((_, prior)) = values.iter().find(|(formal, _)| formal == pattern) {
+                    return (prior == actual).then_some(());
+                }
+                let actual_ty = match actual {
+                    NormalizedTypeArgument::Value { ty, .. }
+                    | NormalizedTypeArgument::Select { ty, .. }
+                    | NormalizedTypeArgument::Field { ty, .. } => *ty,
+                    NormalizedTypeArgument::View { target, .. }
+                    | NormalizedTypeArgument::StructuralView { target, .. } => *target,
+                    _ => return None,
+                };
+                self.match_structure_application(*ty, actual_ty, types, values)?;
+                values.push((pattern.clone(), actual.clone()));
+                Some(())
+            }
+            _ => (pattern == actual).then_some(()),
+        }
+    }
+
     pub fn get(&self, id: NormalizedTypeId) -> Option<&NormalizedType> {
         self.entries.get(id.index())
     }
@@ -19559,6 +19865,19 @@ impl NormalizedTypeTable {
                 });
                 write_semantic_symbol(key, symbol)?;
             }
+            TypeHeadRef::Formal {
+                module,
+                scope,
+                ordinal,
+            } => {
+                key.push(5);
+                write_semantic_module(key, module)?;
+                write_semantic_length(key, scope.path().len())?;
+                for component in scope.path() {
+                    key.extend(component.to_be_bytes());
+                }
+                write_semantic_length(key, *ordinal)?;
+            }
             TypeHeadRef::Error(_) => return None,
         }
         write_semantic_length(key, ty.args.len())?;
@@ -19613,6 +19932,39 @@ impl NormalizedTypeTable {
                 }
                 write_semantic_length(key, *ordinal)?;
                 self.write_semantic_type(*ty, key)?;
+            }
+            NormalizedTypeArgument::Select {
+                value,
+                selector,
+                ty,
+            } => {
+                key.push(0x23);
+                self.write_semantic_argument(value, key)?;
+                write_semantic_symbol(key, selector)?;
+                self.write_semantic_type(*ty, key)?;
+            }
+            NormalizedTypeArgument::Field {
+                owner,
+                selector,
+                ty,
+            } => {
+                key.push(0x24);
+                write_semantic_symbol(key, owner)?;
+                write_semantic_symbol(key, selector)?;
+                self.write_semantic_type(*ty, key)?;
+            }
+            NormalizedTypeArgument::StructuralView {
+                value,
+                target,
+                path,
+            } => {
+                key.push(0x25);
+                self.write_semantic_argument(value, key)?;
+                self.write_semantic_type(*target, key)?;
+                write_semantic_length(key, path.len())?;
+                for edge in path {
+                    write_semantic_symbol(key, edge)?;
+                }
             }
             NormalizedTypeArgument::View { value, target } => {
                 key.push(0x22);
@@ -19677,6 +20029,24 @@ pub enum NormalizedTypeArgument {
         ordinal: usize,
         ty: NormalizedTypeId,
     },
+    /// A resolved selector applied to an already checked value actual.
+    Select {
+        value: Box<NormalizedTypeArgument>,
+        selector: SymbolId,
+        ty: NormalizedTypeId,
+    },
+    /// A preceding stored field in this declaration's dependent guard.
+    Field {
+        owner: SymbolId,
+        selector: SymbolId,
+        ty: NormalizedTypeId,
+    },
+    /// An explicitly selected structural path; distinct paths remain distinct.
+    StructuralView {
+        value: Box<NormalizedTypeArgument>,
+        target: NormalizedTypeId,
+        path: Vec<SymbolId>,
+    },
     View {
         value: Box<NormalizedTypeArgument>,
         target: NormalizedTypeId,
@@ -19690,6 +20060,12 @@ pub enum TypeHeadRef {
     BuiltinSet,
     Mode(SymbolId),
     Structure(SymbolId),
+    /// A locally quantified type formal, identified by its lexical declaration.
+    Formal {
+        module: ModuleId,
+        scope: LocalTermScope,
+        ordinal: usize,
+    },
     Error(TypeHeadErrorKind),
 }
 
@@ -19904,7 +20280,7 @@ impl NormalizationState<'_> {
                     );
                     status = degrade(status);
                 }
-                TypeHeadRef::Mode(_) | TypeHeadRef::Error(_) => {}
+                TypeHeadRef::Mode(_) | TypeHeadRef::Formal { .. } | TypeHeadRef::Error(_) => {}
             }
         }
 
@@ -20354,6 +20730,13 @@ enum StructuralTypeArgument {
     Type(StructuralTypeKey),
     Value(ModuleId, LocalTermScope, usize, StructuralTypeKey),
     View(Box<StructuralTypeArgument>, StructuralTypeKey),
+    Select(Box<StructuralTypeArgument>, SymbolId, StructuralTypeKey),
+    Field(SymbolId, SymbolId, StructuralTypeKey),
+    StructuralView(
+        Box<StructuralTypeArgument>,
+        StructuralTypeKey,
+        Vec<SymbolId>,
+    ),
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -20557,6 +20940,33 @@ fn structural_type_argument(
             *ordinal,
             structural_type_key(*ty, entries, memo, interner),
         ),
+        NormalizedTypeArgument::Select {
+            value,
+            selector,
+            ty,
+        } => StructuralTypeArgument::Select(
+            Box::new(structural_type_argument(value, entries, memo, interner)),
+            selector.clone(),
+            structural_type_key(*ty, entries, memo, interner),
+        ),
+        NormalizedTypeArgument::Field {
+            owner,
+            selector,
+            ty,
+        } => StructuralTypeArgument::Field(
+            owner.clone(),
+            selector.clone(),
+            structural_type_key(*ty, entries, memo, interner),
+        ),
+        NormalizedTypeArgument::StructuralView {
+            value,
+            target,
+            path,
+        } => StructuralTypeArgument::StructuralView(
+            Box::new(structural_type_argument(value, entries, memo, interner)),
+            structural_type_key(*target, entries, memo, interner),
+            path.clone(),
+        ),
         NormalizedTypeArgument::View { value, target } => StructuralTypeArgument::View(
             Box::new(structural_type_argument(value, entries, memo, interner)),
             structural_type_key(*target, entries, memo, interner),
@@ -20582,6 +20992,33 @@ fn remap_type_argument(
             scope,
             ordinal,
             ty: remapped_type_id(ty, remap),
+        },
+        NormalizedTypeArgument::Select {
+            value,
+            selector,
+            ty,
+        } => NormalizedTypeArgument::Select {
+            value: Box::new(remap_type_argument(*value, remap)),
+            selector,
+            ty: remapped_type_id(ty, remap),
+        },
+        NormalizedTypeArgument::Field {
+            owner,
+            selector,
+            ty,
+        } => NormalizedTypeArgument::Field {
+            owner,
+            selector,
+            ty: remapped_type_id(ty, remap),
+        },
+        NormalizedTypeArgument::StructuralView {
+            value,
+            target,
+            path,
+        } => NormalizedTypeArgument::StructuralView {
+            value: Box::new(remap_type_argument(*value, remap)),
+            target: remapped_type_id(target, remap),
+            path,
         },
         NormalizedTypeArgument::View { value, target } => NormalizedTypeArgument::View {
             value: Box::new(remap_type_argument(*value, remap)),
@@ -21421,6 +21858,17 @@ fn write_head(output: &mut String, head: &TypeHeadRef) {
             output.push_str("structure=");
             write_symbol_id(output, symbol);
         }
+        TypeHeadRef::Formal {
+            module,
+            scope,
+            ordinal,
+        } => {
+            output.push_str("formal(");
+            output.push_str(module.package().as_str());
+            output.push(':');
+            output.push_str(module.path().as_str());
+            output.push_str(&format!("/{:?}/{ordinal})", scope.path()));
+        }
         TypeHeadRef::Error(kind) => {
             let _ = write!(output, "error={}", type_head_error_kind_name(*kind));
         }
@@ -21497,6 +21945,27 @@ fn write_type_argument(output: &mut String, argument: &NormalizedTypeArgument) {
                 scope.path(),
                 ty.index()
             );
+        }
+        NormalizedTypeArgument::Select {
+            value,
+            selector,
+            ty,
+        } => {
+            output.push_str(&format!("select({value:?},{selector:?},{ty:?})"));
+        }
+        NormalizedTypeArgument::Field {
+            owner,
+            selector,
+            ty,
+        } => {
+            output.push_str(&format!("field({owner:?},{selector:?},{ty:?})"));
+        }
+        NormalizedTypeArgument::StructuralView {
+            value,
+            target,
+            path,
+        } => {
+            output.push_str(&format!("structural_view({value:?},{target:?},{path:?})"));
         }
         NormalizedTypeArgument::View { value, target } => {
             output.push_str("view(");

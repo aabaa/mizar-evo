@@ -22,6 +22,30 @@ use crate::{
     },
 };
 
+/// Checks this source's entire finite-record slice under the current policy.
+/// All declarations, mappings, guards, contexts and goals are replayed from source;
+/// no candidate flag or old normalization receipt supplies evidence. The result is
+/// local to this call and grants no artifact, cache, imported-fact or image status.
+pub fn check_source_structure_views(
+    source: &mizar_syntax::SurfaceAst,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    core: &mizar_core::core_ir::CoreIr,
+    policy: &VerifierPolicy,
+) -> Result<Vec<mizar_core::core_ir::ObligationSeedId>, String> {
+    let checked =
+        mizar_checker::source_structure_semantics::SourceStructureSemanticsChecker::check_source(
+            source, symbols,
+        )?;
+    let original = mizar_core::elaborator::SourceStructureCoreNormalizer::lower_views(&checked)?;
+    if &original != core {
+        return Err("structures.proof.source_dependency_mismatch".into());
+    }
+    let result = mizar_kernel::checker::check_finite_structure(core)
+        .ok_or("structures.proof.finite_derivation_refused")?;
+    crate::policy::ProofPolicyEvaluator::new(policy.clone()).consume_finite_structure(&result)?;
+    Ok(result.goals().to_vec())
+}
+
 const USED_AXIOMS_HASH_DOMAIN: &str = "mizar-proof-trusted-used-axioms-v1";
 const PROOF_REUSE_VALIDATION_HASH_DOMAIN: &str = "mizar-proof-reuse-validation-v1";
 

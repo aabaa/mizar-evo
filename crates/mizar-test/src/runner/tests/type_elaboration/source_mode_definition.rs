@@ -1322,7 +1322,7 @@ fn task262_mode_definition_justification_and_semantic_subtrees_are_not_published
                 _ => (pass, fail),
             }
         }),
-        (367, 276)
+        (366, 277)
     );
     assert_eq!(
         (

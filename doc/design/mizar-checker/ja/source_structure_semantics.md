@@ -3,7 +3,7 @@
 > Canonical language: English. Japanese companion:
 > [../en/source_structure_semantics.md](../en/source_structure_semantics.md).
 
-この module は bounded Step 5C.2 semantic checker を所有する。syntax-free record、
+この module は Step 5C.2 と [固定継承 view](./00.crate_plan.md#task-index) を所有する。`check_source` は元構文から抽出し、`check` は証明由来情報を与えない syntax-free candidate、
 resolver-backed structure/member identity、および構造的に認証した source-local variable
 identity を受け取り、structure definition、inheritance、constructor、selector、field
 update、variable、equality claim を検査し、immutable output を公開する。
@@ -19,6 +19,14 @@ projection の primary spelling が結果型 token 由来でも、正確な reso
 canonical module/spelling encoding、identity と spelling の一意性、正しい source
 range/order、declared type、および declaration/reference の完全一致を要求する。
 
+完全な実引数は既存 normalized type table に保持し、完全な辺から証明義務より先に identity/aggregate を固定する。
+equals-selector 実装の source order と明示経路を保持する。Property は view 選択に影響せず、抽象 signature は値の等式を与えない。
+具体対応・guard・storage 不動点は未解決の Core 義務である。不完全型の構築・forgetting、暗黙の値変更、extends-set は拒否する。
+一般 Property admission、default、証明探索、overload 解決は対象外。
+局所・量化束縛は構文上の scope を保持し、前提にする制約は atomic 等式だけとする。receiver と先行 constructor field を宣言順で依存 member guard に代入する。継承を含むパラメータ付き具体 Property 実装は instance-bound な一般 Property admission まで拒否する。private source intake もこの module が所有する。
+
+抽象 signature 対応は宣言済み child guard の下で任意の結果を検査し、抽象 selector を評価しない。ソースの全称等式制約は claim の前提として保持し、広い structure guard 上の一意性を導かない。
+
 ## Public Enum Policy
 
 | Public enum | Compatibility policy |
@@ -27,6 +35,7 @@ range/order、declared type、および declaration/reference の完全一致を
 | `SourceStructureMemberKind` | `#[non_exhaustive]`; later member roles を許容する。 |
 | `SourceStructureInheritanceParent` | `#[non_exhaustive]`; later parent roots を許容する。 |
 | `SourceStructureTerm` | `#[non_exhaustive]`; later term forms を許容する。 |
+| `SourceStructureViewOperation` | `#[non_exhaustive]`; qua・外側 forgetting・storage・暗黙拡大を区別する。 |
 | `SourceStructureDiagnosticPhase` | `#[non_exhaustive]`; later phases を許容する。 |
 | `SourceStructurePayloadError` | `#[non_exhaustive]`; later payload failures を許容する。 |
 

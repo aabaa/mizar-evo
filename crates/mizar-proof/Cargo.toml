@@ -20,6 +20,7 @@ mizar-core = { path = "../mizar-core" }
 mizar-kernel = { path = "../mizar-kernel" }
 mizar-resolve = { path = "../mizar-resolve" }
 mizar-session = { path = "../mizar-session" }
+mizar-syntax = { path = "../mizar-syntax" }
 mizar-vc = { path = "../mizar-vc" }
 
 [dev-dependencies]

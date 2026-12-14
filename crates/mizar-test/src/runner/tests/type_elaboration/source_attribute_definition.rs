@@ -1093,7 +1093,7 @@ fn source_attribute_definition_route_publishes_no_semantic_outputs() {
                 _ => (pass, fail),
             }
         }),
-        (367, 276)
+        (366, 277)
     );
     assert_eq!(
         (

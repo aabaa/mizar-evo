@@ -784,10 +784,10 @@ const STEP5C2_STRUCTURE_CASES: [(&str, &str, PipelinePhase, ExpectedOutcome); 12
         ExpectedOutcome::Pass,
     ),
     (
-        "pass_type_elaboration_struct_inherit_from_set_001",
-        "tests/miz/pass/structures/pass_type_elaboration_struct_inherit_from_set_001.miz",
+        "fail_type_elaboration_struct_inherit_from_set_001",
+        "tests/miz/fail/structures/fail_type_elaboration_struct_inherit_from_set_001.miz",
         PipelinePhase::TypeCheck,
-        ExpectedOutcome::Pass,
+        ExpectedOutcome::Fail,
     ),
     (
         "fail_type_elaboration_struct_inherit_uncovered_member_001",
@@ -2948,7 +2948,7 @@ mod tests {
             None,
             Some("structures.inherit.diamond_inconsistency"),
             None,
-            None,
+            Some("type_elaboration.checker.source_structure_semantics.invalid_payload"),
             Some("structures.inherit.uncovered_base_member"),
             Some("structures.inherit.unknown_source_member"),
             None,

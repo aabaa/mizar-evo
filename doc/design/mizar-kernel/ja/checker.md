@@ -899,3 +899,7 @@ encoding、SAT-backed checking に移る。Legacy task-16 coverage は以下を�
   ATP/proof/cache/artifact coupling、unordered iteration、wall-clock/random read、
   global mutable-state read がないこと。kernel-built evidence problem に対する trusted
   in-process SAT checking は closeout 後 task 23-29 で扱う。
+
+## 構成的な有限 record
+
+`check_finite_structure` は唯一の canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider から得る認証済み TG に基づいて（Resolver candidate は受け付けず） [固定 view](../../mizar-core/en/elaborator.md) の Core 義務を検査する。対・有限和で有限集合を構成し、外延性で正規化し、Kuratowski 単射性で functional ground-key graph の一意な値を回収する。guard 仮定には正確な unique-edge 定義が必要で、不透明 key・不明確/不在射影・不正定義・未証明 guard は拒否する。抽象 Property は値の等式を与えず、field 等式から広い guard 上の外延性は導かない。借用結果は正確な Core/goal を示すだけで、source 対応・再利用可能 status は与えない。 等式仮定は正確な正規化 operand pair を保持し、仮定された等式だけを許し、その selector subject の外延的等式は導かない。

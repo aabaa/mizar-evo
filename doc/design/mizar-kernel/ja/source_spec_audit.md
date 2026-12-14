@@ -93,6 +93,8 @@ Source: `src/checker.rs`. Spec: [checker.md](./checker.md).
 
 Covered top-level public items:
 
+- `FiniteStructureCheck`
+- `check_finite_structure`
 - `SUPPORTED_NORMALIZED_CLAUSE_FINGERPRINT_ALGORITHM_ID`
 - `ImportedFactCheckLimits`
 - `ImportedFactCheckInput`

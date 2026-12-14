@@ -22,7 +22,7 @@ theorem は `PendingAutomaticProof` のままで、途中の証明事実・引�
 > 正本は英語です。英語版:
 > [../en/elaborator.md](../en/elaborator.md)。
 
-Step 5C.2 の限定 structure normalizer は generic `CoreIr` と Task-180 VC behavior を変更しません。
+`SourceStructureCoreNormalizer::lower_views` は [固定 view](../../mizar-checker/en/source_structure_semantics.md) を既存の有限集合項・guard 付き selector 定義・未解決義務に lower する。Identity 辺は項を保持し、aggregate 辺は対応する stored field だけを構成する。外側 forgetting は入れ子値を保持し、declared storage は宣言先へ再帰射影して不動点義務を作る。完全な normalized actual・選択 receiver・先行 supplied/projected 値を guard に代入する。定義は member/body の source を保持し、辺・theorem・生成 storage-use item が各義務を所有する。use guard の前提は source 上で可視な変数宣言だけから得る。親 Property の実装が継承後でも、具体値対応は辺所有の guard 付き義務として残し、対応する子の body がなければ lowering を拒否する。抽象親は signature 対応だけを要求する。field key の byte ordinal は一回の lowering 内で必要に応じて共有し、閉じた共有 node は最初の構成 source、key の pair と義務は各 source を保持する。この lowering と従来の Step 5C.2 receipt は証明・constructor-image status を与えない。
 
 状態: `mizar-core` task 7 のモジュール仕様。この文書は task 8-13 の
 task-local design であり、[architecture 06](../../architecture/ja/06.elaboration_and_core_ir.md)

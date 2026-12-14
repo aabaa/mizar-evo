@@ -693,6 +693,7 @@ dependencies = [
  "mizar-kernel",
  "mizar-resolve",
  "mizar-session",
+ "mizar-syntax",
  "mizar-vc",
 ]
 

@@ -3471,6 +3471,8 @@ Unsupported/ambiguous/mismatched sites remain absent; malformed associations ref
 
 ## Ordered dependent actuals
 
+The same normalized owner supports [fixed structure views](./source_structure_semantics.md): Formal heads retain lexical type-parameter identity; Select/Field arguments retain resolved selector/dependency ownership; StructuralView retains its complete child-to-ancestor edge path. Semantic encoding, structural ordering and remapping cover every role. The original M-ACT wrapper and refusals remain bounded as above.
+
 `check_source_actual_spine(source, typed, symbols)` authenticates the whole original
 arena, neutral typed nodes and unaugmented resolver environment. It consumes the
 [resolved interface](../../mizar-resolve/en/symbols.md#constructor-actual-roles)

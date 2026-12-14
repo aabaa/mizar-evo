@@ -3288,6 +3288,8 @@ owner認証は完全検証済みoriginal graphから既存original SurfaceAstを
 
 ## Ordered dependent actuals
 
+同じ normalized owner が [固定 structure view](./source_structure_semantics.md) を扱う。Formal head は型仮引数の lexical identity、Select/Field は解決済み selector・依存 owner、StructuralView は完全な子から祖先への辺経路を保持する。semantic encoding・構造順序・remap は全 role を扱う。従来の M-ACT wrapper と拒否範囲は上記の限定 profile を維持する。
+
 `check_source_actual_spine(source, typed, symbols)` は元 arena 全体、neutral typed node、
 元 resolver environment を認証し、[interface](../../mizar-resolve/ja/symbols.md#constructor-actual-roles)
 を消費する。対象は明示 type formal、その型に依存する value formal、object value formal、
