@@ -619,7 +619,7 @@ coverage traced to Chapter 13 and Appendix B by
 
 [Target under #32](../../../spec/en/14.formulas.md#1421-predicate-applications). Parse an ordinary or fixed first segment and then consume continuations, retaining the written boundary once. Keep fixed heads binary. An ordinary continuation must have a right list. Stop at the surrounding comma, connective, terminator or control delimiter where its grammar requires it. A bare `do` closes the condition or pattern. Only `do not` or `does not` can mark a negated segment. In `for x in S do` the loop consumes the delimiter before parsing S.
 
-Use active tokens and complete enclosing interpretations. Preserve a functor term in `P(x) = y` and a term in primitive-only `x in [a,b]`. Completed local predicate declarations and aliases determine template capability per spelling: a non-template alias such as `contains` keeps `[a,b]` as a term, while a template-capable spelling takes a complete Template suffix and leaves an incomplete suffix unconsumed. Grouping forces a bracket term, as in `x miz_core.in ([a,b])`; qualified `miz_core.in` remains primitive. Retain dotted paths separately from selectors. No selection by arity, types, or proof. Apply the same boundary inside contextual formulas and Reflection. The node and test descriptions below record Task 13 only.
+Use active tokens and complete enclosing interpretations. Preserve a functor term in `P(x) = y` and a term in primitive-only `x in [a,b]`. Completed local predicate declarations and aliases determine template capability per spelling: a non-template alias such as `contains` keeps `[a,b]` as a term, while a template-capable spelling takes a complete Template suffix and leaves an incomplete suffix unconsumed. Grouping forces a bracket term, as in `x core.in ([a,b])`; qualified `core.in` remains primitive. Retain dotted paths separately from selectors. No selection by arity, types, or proof. Apply the same boundary inside contextual formulas and Reflection. The node and test descriptions below record Task 13 only.
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -670,7 +670,7 @@ when no trailing type head can form a `TypeExpression`; uppercase or
 type-argument-bearing bodies such as `T` remain `TypeExpression` surfaces.
 This is a syntactic preservation rule, not resolver classification.
 
-`PredicateApplication` preserves ordinary and mixed chains as source-ordered `PredicateSegment` children. A segment holds left/right term lists, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token, never a `BuiltinPredicateApplication` child. Reserved `in` is a direct `PredicateHead` token, with optional `NamespacePath` and dot for `miz_core.in`. An unchained plain binary primitive keeps the compact historical `BuiltinPredicateApplication` shape without semantic selection. Task 13's rejection of mixed chains such as `a < b = c` is historical. Adjacency and overload validity remain resolver-owned, and task 31 now represents `template_args`.
+`PredicateApplication` preserves ordinary and mixed chains as source-ordered `PredicateSegment` children. A segment holds left/right term lists, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token, never a `BuiltinPredicateApplication` child. Reserved `in` is a direct `PredicateHead` token, with optional `NamespacePath` and dot for `core.in`. An unchained plain binary primitive keeps the compact historical `BuiltinPredicateApplication` shape without semantic selection. Task 13's rejection of mixed chains such as `a < b = c` is historical. Adjacency and overload validity remain resolver-owned, and task 31 now represents `template_args`.
 
 The theorem/lemma formula host is exact for task-13 shapes: represented
 `label: formula;` payloads emit `FormulaExpression` under the later concrete
@@ -1470,7 +1470,7 @@ Chapter 20 §20.9.2.
 
 ### Task 24: Predicate Definitions
 
-[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). New predicate and alternative notation heads use `pred_pattern`. Redefinitions and original predicate patterns use `pred_reference_pattern`. Accept reserved `in` only in a complete predicate role, including as an explicit logical actual (§16), an alias, or a qualified original/redefinition such as `miz_core.in`. Activate an alias only after its definition is complete. This syntax does not register reserved `in` or its loci. Keep Template loci distinct from actuals, and preserve correctness/property suffixes under §§9, 12. Reject fixed predicate declarations, qualified new names, and `func in`. Never widen the functor matcher. The earlier recovery and fixture results are historical.
+[Target under #32](../../../spec/en/09.predicates.md#910-complete-syntax-ebnf). New predicate and alternative notation heads use `pred_pattern`. Redefinitions and original predicate patterns use `pred_reference_pattern`. Accept reserved `in` only in a complete predicate role, including as an explicit logical actual (§16), an alias, or a qualified original/redefinition such as `core.in`. Activate an alias only after its definition is complete. This syntax does not register reserved `in` or its loci. Keep Template loci distinct from actuals, and preserve correctness/property suffixes under §§9, 12. Reject fixed predicate declarations, qualified new names, and `func in`. Never widen the functor matcher. The earlier recovery and fixture results are historical.
 
 Task 24 adds the `pred ... means ...;` definition form inside the task-23
 `DefinitionBlockItem` container. The parser stays syntax-only: it does not
@@ -2383,7 +2383,7 @@ Tests cover nested expr roles, Binder weakest/right association/whole qua, formu
 
 ## General Constructor Actual Boundary
 
-**Predicate actuals under #32.** Task 31 and the type/term choice below describe existing payload handling. For generic `TemplateArgument` also retain a complete `predicate_head` candidate through its delimiter, including `miz_core.in` and explicit instances. Preserve overlapping identifier roles until the formal slot is known. Admit a declaration reference only for a logical predicate slot (§§15, 16, 18). No proof-driven reparse and no extension to `TypeArguments`.
+**Predicate actuals under #32.** Task 31 and the type/term choice below describe existing payload handling. For generic `TemplateArgument` also retain a complete `predicate_head` candidate through its delimiter, including `core.in` and explicit instances. Preserve overlapping identifier roles until the formal slot is known. Admit a declaration reference only for a logical predicate slot (§§15, 16, 18). No proof-driven reparse and no extension to `TypeArguments`.
 
 The outer constructor field opener bounds ordinary qua target arguments, including recursive expr of targets. Preserve the existing stop context through unbracketed of/over and required-type policies. Explicit bracket actuals pass false to the existing Binder-aware term parser so nested constructor fields stay inside their actual.
 

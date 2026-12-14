@@ -12889,10 +12889,10 @@ impl TermFormulaChecker {
         // summary or Cargo package. Only fresh aliases of that one module are allowed
         // in this bounded source profile; all other import forms remain unsupported.
         let core_module = mizar_resolve::resolved_ast::ModuleId::language_core()?;
-        if source.module().path().as_str() == "miz_core" {
+        if source.module().path().as_str() == "core" {
             return Err(invalid());
         }
-        let mut core_aliases = BTreeSet::from(["miz_core"]);
+        let mut core_aliases = BTreeSet::from(["core"]);
         let import_count = items
             .iter()
             .take_while(|id| node(**id).is_ok_and(|node| node.kind() == &K::ImportItem))
@@ -12910,7 +12910,7 @@ impl TermFormulaChecker {
             identifier(target)?;
             identifier(alias)?;
             tokens(&[(*as_kw, "as")])?;
-            if text(target)? != "miz_core" || !core_aliases.insert(text(alias)?) {
+            if text(target)? != "core" || !core_aliases.insert(text(alias)?) {
                 return Err(invalid());
             }
         }
@@ -13522,6 +13522,16 @@ impl TermFormulaChecker {
                     if text(head)? == "in" {
                         return Err(invalid());
                     }
+                    let source_context = source.source_context().ok_or_else(invalid)?;
+                    let (_, digest) =
+                        mizar_resolve::resolved_ast::builtin_tg_interface().ok_or_else(invalid)?;
+                    mizar_resolve::resolved_ast::TgDeclarationIdentity::from_builtin(
+                        source_context.edition.as_str(),
+                        digest,
+                        "core",
+                        "in",
+                    )
+                    .ok_or_else(invalid)?;
                     let key = BuiltinId::language_core("in")?;
                     let reference = ReferenceSite::new(operator, range(operator)?, "in");
                     let origin = node(operator)?.origin().clone();

@@ -77,7 +77,8 @@ phases can inspect either source shape or reference outcomes directly.
 ### Builtin TG declarations
 
 `builtin_tg_interface` validates the processor-embedded canonical record against
-the exact [Owner approval](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312)
+the exact [Issue 56 replacement candidate](../../spec_32_tg_membership.md#canonical-candidate-and-basis)
+(Owner approval required before merge)
 before returning its bytes and digest. `TgDeclarationIdentity::from_builtin`
 checks expected edition/digest/module/selector against that builtin; its
 arguments constrain identity and cannot supply authority. Private fields and
@@ -87,14 +88,14 @@ Repeated calls are deterministic. A key alone supplies no resolved reference,
 alias routing, coherence, source compatibility or Kernel inference.
 The theorem type route projects checked `BuiltinId::language_core` keys for
 `set` and `object`; these keys alone grant no source, proof or Kernel admission.
-The pinned Foundation source remains edition 2025 and
+The historical Foundation source pin remains edition 2025 and
 cannot supply compatible source binding for the edition-2026 builtin.
 
 ### Edition-bound frontend intake
 
-`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>) -> Result<Self, String>` is a shared disk-source prerequisite. Require a genuine frontend result and an independently captured expected source; reject missing context, incompatible edition, unequal SourceUnit, diagnostics, absent/recovered AST, invalid canonical storage, inconsistent source IDs or preprocessing. Derive the module solely from the checked source and retain the existing structural lowering validation. Check edition against `TgDeclarationIdentity::from_builtin` using the processor's own digest.
+`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>, Option<&CommentMetadata>) -> Result<Self, String>` binds a disk snapshot. Require independent expected source context and the existing real-parser witness's complete output match. Reject missing context/witness, incompatible edition, unequal SourceUnit, changed raw disk bytes, diagnostics, absent/recovered AST, invalid canonical storage, inconsistent source IDs or preprocessing. Derive the module solely from checked source; retain structural lowering validation and check edition against `TgDeclarationIdentity::from_builtin` using the processor's digest.
 
-This operation does not load current disk bytes, replay parsing, authenticate fabricated frontend output, persist edition in the arena or grant proof/semantic admission. The caller owns genuine producer provenance and disk currentness. Canonical storage checks validate structure only. `lower` remains the context-free structural operation; downstream admission and Foundation correspondence remain separate.
+Retain the verified immutable `SourceUnit` privately; `source_context()` exposes it read-only. Checker requires compatible context before primitive Membership construction in `check_source_predicate_statements` and its theorem replay. Raw `lower` supplies no context and remains available for ordinary structural profiles. Snapshot admission grants no proof, Kernel or persistent-cache credit. Checker does not reread disk; fresh intake checks current bytes and rejects stale source/witness pairings. Foundation correspondence remains a separate integration obligation.
 
 ### `ModuleId`
 

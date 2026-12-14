@@ -113,7 +113,12 @@ fn step5c5_local_predicate_chains_preserve_physical_atoms_and_final_transport() 
                     .replace(" Y", " Token")
                     .replace("proof\n", "proof\n:: chain layout\n");
             }
-            let frontend = super::super::super::formula_statement::step5c8_test_frontend(&text);
+            let frontend = super::super::super::formula_statement::step5c8_test_frontend_for_case(
+                &text,
+                &config.workspace_root,
+                case,
+                &mizar_session::InMemorySessionIdAllocator::new(),
+            );
             assert!(
                 frontend.diagnostics.is_empty(),
                 "{id:?} {profile}: {:?}",
@@ -1021,7 +1026,12 @@ fn step5c5_local_predicate_chains_preserve_physical_atoms_and_final_transport() 
                         super::super::super::source_registration_inputs(
                             &config.workspace_root,
                             case,
-                            super::super::super::formula_statement::step5c8_test_frontend(&base),
+                            super::super::super::formula_statement::step5c8_test_frontend_for_case(
+                                &base,
+                                &config.workspace_root,
+                                case,
+                                &mizar_session::InMemorySessionIdAllocator::new(),
+                            ),
                         )
                         .unwrap();
                     let (_, _, foreign_typed) =
@@ -2933,10 +2943,15 @@ fn tg_embedded_qualified_membership_does_not_extend_proof_mapping() {
         .unwrap();
     let text = fs::read_to_string(&case.source_path).unwrap();
     for source in [
-        text.replace("z in", "z miz_core.in"),
-        format!("import miz_core as C;\n{}", text.replace("z in", "z C.in")),
+        text.replace("z in", "z core.in"),
+        format!("import core as C;\n{}", text.replace("z in", "z C.in")),
     ] {
-        let frontend = super::super::super::formula_statement::step5c8_test_frontend(&source);
+        let frontend = super::super::super::formula_statement::step5c8_test_frontend_for_case(
+            &source,
+            &config.workspace_root,
+            case,
+            &mizar_session::InMemorySessionIdAllocator::new(),
+        );
         assert!(frontend.diagnostics.is_empty(), "{source}");
         assert_eq!(
             phrase_theorem_output(&config.workspace_root, case, frontend).unwrap_err(),
@@ -2961,7 +2976,12 @@ fn step5c5_symbolic_source_operands_and_scopes_are_exact() {
         phrase_theorem_output(
             &config.workspace_root,
             case,
-            super::super::super::formula_statement::step5c8_test_frontend(text),
+            super::super::super::formula_statement::step5c8_test_frontend_for_case(
+                text,
+                &config.workspace_root,
+                case,
+                &mizar_session::InMemorySessionIdAllocator::new(),
+            ),
         )
     };
     for renamed in [
@@ -3283,6 +3303,17 @@ fn step5c5_phrase_authenticates_receipts_and_binding_correspondence() {
             .map(|_| ())
         };
         assert!(check(&typed).is_ok());
+        if symbolic {
+            let raw =
+                mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(&ast, source.module())
+                    .unwrap();
+            assert!(
+                SourceVariableSemanticsChecker::check_theorem_skeletons(
+                    &raw, &typed, &scope, &symbols, &labels, &resolved, None,
+                )
+                .is_err()
+            );
+        }
         for (_, entry) in inference.type_entries().iter() {
             let TypeEntryActual::Known(ty) = entry.actual else {
                 panic!("known set type")
@@ -3425,7 +3456,12 @@ fn step5c5_phrase_authenticates_receipts_and_binding_correspondence() {
             let (foreign, nodes, env) = super::super::super::source_registration_inputs(
                 &config.workspace_root,
                 case,
-                super::super::super::formula_statement::step5c8_test_frontend(&text),
+                super::super::super::formula_statement::step5c8_test_frontend_for_case(
+                    &text,
+                    &config.workspace_root,
+                    case,
+                    &mizar_session::InMemorySessionIdAllocator::new(),
+                ),
             )
             .unwrap();
             let (_, _, foreign_typed) =
@@ -3447,7 +3483,12 @@ fn step5c5_phrase_authenticates_receipts_and_binding_correspondence() {
                 .replace(&format!("thus X {head} X"), &format!("thus Z {head} Z"))
                 .replace(theorem, "OtherOwner"),
         ] {
-            let frontend = super::super::super::formula_statement::step5c8_test_frontend(&changed);
+            let frontend = super::super::super::formula_statement::step5c8_test_frontend_for_case(
+                &changed,
+                &config.workspace_root,
+                case,
+                &mizar_session::InMemorySessionIdAllocator::new(),
+            );
             let ast = frontend.ast.clone().unwrap();
             let (foreign, nodes, env) = super::super::super::source_registration_inputs(
                 &config.workspace_root,

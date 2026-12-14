@@ -21898,6 +21898,7 @@ struct StructureViewLowering<'a> {
     variables: BTreeMap<SymbolId, CoreTermId>,
     next_variable: usize,
     keys: BTreeMap<String, CoreTermId>,
+    byte_ordinals: Vec<CoreTermId>,
     types: mizar_checker::type_checker::NormalizedTypeTable,
     owners: BTreeMap<SymbolId, CoreTermId>,
 }
@@ -21912,6 +21913,7 @@ impl<'a> StructureViewLowering<'a> {
             variables: BTreeMap::new(),
             next_variable: 0,
             keys: BTreeMap::new(),
+            byte_ordinals: Vec::new(),
             parts: CoreIrParts {
                 source_id: output.source_id(),
                 module_id: output.module_id().clone(),
@@ -21970,12 +21972,11 @@ impl<'a> StructureViewLowering<'a> {
         // separates nil from cons; ordered-pair injectivity separates all lists.
         let mut tail = self.term_node(CoreTermKind::SetEnum(Vec::new()));
         for byte in name.bytes().rev() {
-            let mut ordinals = Vec::new();
-            for _ in 0..=byte {
-                let ordinal = self.term_node(CoreTermKind::SetEnum(ordinals.clone()));
-                ordinals.push(ordinal);
+            while self.byte_ordinals.len() <= usize::from(byte) {
+                let ordinal = self.term_node(CoreTermKind::SetEnum(self.byte_ordinals.clone()));
+                self.byte_ordinals.push(ordinal);
             }
-            tail = self.pair(ordinals[byte as usize], tail);
+            tail = self.pair(self.byte_ordinals[usize::from(byte)], tail);
         }
         self.keys.insert(name.to_owned(), tail);
         tail
@@ -22711,12 +22712,14 @@ impl<'a> StructureViewLowering<'a> {
                         edge.source_range(),
                         ObligationSeedKind::DefinitionCorrectness,
                     );
-                    if parent_member
-                        .implementation()
-                        .is_none_or(|(_, range)| range.end > edge.source_range().start)
-                    {
+                    if parent_member.implementation().is_none() {
                         continue;
                     }
+                    // A parent implemented after the edge still needs guarded
+                    // value correspondence. Source-order access stays in Checker.
+                    child_member
+                        .implementation()
+                        .ok_or("structure.view.missing_body")?;
                 }
                 let left = self.select(parent, view);
                 let right = self.select(child, subject);

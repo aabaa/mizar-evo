@@ -10631,7 +10631,7 @@ impl Parser {
         } else {
             !(reserved
                 && cursor == position + 3
-                && self.request.tokens[position].text.as_ref() == "miz_core")
+                && self.request.tokens[position].text.as_ref() == "core")
         };
         if template
             && self.is_reserved_symbol_at(cursor, "[")

@@ -908,6 +908,71 @@ pub(super) fn test_frontend_with_parser(
         ast: output.ast,
         ast_snapshot: None,
         diagnostics: output.diagnostics,
+        bound_source: None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn step5c8_test_frontend_for_case(
+    source: &str,
+    workspace_root: &Path,
+    case: &TestCase,
+    ids: &mizar_session::InMemorySessionIdAllocator,
+) -> FrontendRun {
+    use mizar_frontend::source::SourceUnitLoader;
+    use mizar_session::{Edition, ModulePath, PackageId, SourceInput, SourceOriginInput};
+    let temporary = std::process::Command::new("mktemp")
+        .arg("-d")
+        .output()
+        .unwrap();
+    assert!(temporary.status.success());
+    let root = std::path::PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/source.miz");
+    std::fs::write(&path, source).unwrap();
+    let loader = mizar_frontend::source::FrontendSourceLoader::new(
+        mizar_session::DiskSourceLoader::new(&root),
+    );
+    let loaded = loader
+        .load_source_unit(
+            mizar_frontend::source::SourceUnitRequest {
+                snapshot: super::shared::snapshot_id(5800),
+                input: SourceInput {
+                    package_id: PackageId::new("mizar-test-corpus"),
+                    module_path: ModulePath::new(super::shared::module_path(
+                        workspace_root,
+                        &case.source_path,
+                    )),
+                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            ids,
+        )
+        .unwrap();
+    let expected = loaded.clone();
+    let (output, witness) = mizar_frontend::orchestration::Frontend::new(
+        loader,
+        super::ParseOnlyImportProvider,
+        mizar_frontend::parsing::MizarParserSeam,
+    )
+    .run_loaded_with_comment_metadata(loaded, source)
+    .unwrap();
+    let bound_source =
+        mizar_resolve::resolved_ast::SurfaceResolvedArena::lower_edition_bound_frontend(
+            &output,
+            Some(&expected),
+            witness.as_ref(),
+        )
+        .ok();
+    std::fs::remove_dir_all(root).unwrap();
+    FrontendRun {
+        source_text: output.source.source_text,
+        ast: output.ast,
+        ast_snapshot: None,
+        diagnostics: output.diagnostics,
+        bound_source,
     }
 }
 
@@ -2315,60 +2380,14 @@ mod tests {
         mizar_checker::typed_ast::TypedArena,
         mizar_resolve::env::SymbolEnv,
     ) {
-        use mizar_frontend::{
-            orchestration::Frontend,
-            source::{FrontendSourceLoader, SourceUnitRequest},
-        };
-        use mizar_session::{
-            DiskSourceLoader, Edition, ModulePath, PackageId, SourceInput, SourceOriginInput,
-        };
-        let temporary = std::process::Command::new("mktemp")
-            .arg("-d")
-            .output()
-            .unwrap();
-        assert!(temporary.status.success());
-        let root = PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
-        std::fs::create_dir(root.join("src")).unwrap();
-        let path = root.join("src/source.miz");
-        std::fs::write(&path, text).unwrap();
-        let frontend = Frontend::new(
-            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
-            super::super::ParseOnlyImportProvider,
-            mizar_frontend::parsing::MizarParserSeam,
-        )
-        .run(
-            SourceUnitRequest {
-                snapshot: super::super::shared::snapshot_id(5800),
-                input: SourceInput {
-                    package_id: PackageId::new("formula-mutation"),
-                    module_path: ModulePath::new("formula_mutation"),
-                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
-                    edition: Edition::new("2026"),
-                    origin: SourceOriginInput::Disk { path: path.clone() },
-                },
-            },
-            ids,
-        )
-        .unwrap();
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(root.join("src")).unwrap();
-        std::fs::remove_dir(&root).unwrap();
+        let root = workspace_root();
+        let frontend = super::step5c8_test_frontend_for_case(text, &root, case, ids);
         assert!(
             frontend.diagnostics.is_empty(),
             "{text}: {:?}",
             frontend.diagnostics
         );
-        super::super::source_registration_inputs(
-            &workspace_root(),
-            case,
-            super::FrontendRun {
-                source_text: text.into(),
-                ast: frontend.ast,
-                ast_snapshot: None,
-                diagnostics: frontend.diagnostics,
-            },
-        )
-        .unwrap()
+        super::super::source_registration_inputs(&root, case, frontend).unwrap()
     }
 
     #[test]
@@ -2384,16 +2403,27 @@ mod tests {
             .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
             .unwrap();
         let original = std::fs::read_to_string(&case.source_path).unwrap();
-        let qualified = original.replace("z in", "z miz_core.in");
-        let aliased = format!(
-            "import miz_core as C;\n{}",
-            original.replace("z in", "z C.in")
-        );
+        let qualified = original.replace("z in", "z core.in");
+        let aliased = format!("import core as C;\n{}", original.replace("z in", "z C.in"));
         let escape_shadow = aliased
-            .replace("for z being", "for miz_core being")
-            .replace("z C.in", "miz_core C.in");
+            .replace("for z being", "for core being")
+            .replace("z C.in", "core C.in");
         let ids = mizar_session::InMemorySessionIdAllocator::new();
-        for text in [&original, &qualified, &aliased, &escape_shadow] {
+        let legacy_alias = format!(
+            "import core as miz_core;\n{}",
+            original.replace("z in", "z miz_core.in")
+        );
+        let ordinary_legacy = original
+            .replace("for z being", "for miz_core being")
+            .replace("z in", "miz_core in");
+        for text in [
+            &original,
+            &qualified,
+            &aliased,
+            &escape_shadow,
+            &legacy_alias,
+            &ordinary_legacy,
+        ] {
             let (source, nodes, symbols) = tg_source_inputs(text, &case, &ids);
             let (reloaded, fresh_nodes, fresh_symbols) = tg_source_inputs(text, &case, &ids);
             assert_ne!(source.source_id(), reloaded.source_id());
@@ -2429,8 +2459,10 @@ mod tests {
                     assert_eq!(
                         operands,
                         [
-                            if text == &escape_shadow {
+                            if text == &ordinary_legacy {
                                 "miz_core"
+                            } else if text == &escape_shadow {
+                                "core"
                             } else {
                                 "z"
                             },
@@ -2468,29 +2500,29 @@ mod tests {
             .find(|case| case.id.0 == "pass_proof_verification_pred_symbolic_infix_001")
             .unwrap();
         let original = std::fs::read_to_string(&case.source_path).unwrap();
-        let qualified = original.replace("z in", "z miz_core.in");
-        let alias = format!(
-            "import miz_core as C;\n{}",
-            original.replace("z in", "z C.in")
-        );
+        let qualified = original.replace("z in", "z core.in");
+        let alias = format!("import core as C;\n{}", original.replace("z in", "z C.in"));
         let ids = mizar_session::InMemorySessionIdAllocator::new();
         for text in [
             qualified
-                .replace("for z being", "for miz_core being")
-                .replace("z miz_core.in", "miz_core miz_core.in"),
+                .replace("for z being", "for core being")
+                .replace("z core.in", "core core.in"),
             alias
                 .replace("for z being", "for C being")
                 .replace("z C.in", "C C.in"),
-            qualified.replace("miz_core.in", "Unknown.in"),
-            qualified.replace("miz_core.in", "miz_core.sub.in"),
+            qualified.replace("core.in", "Unknown.in"),
+            qualified.replace("core.in", "miz_core.in"),
+            alias.replace("import core", "import miz_core"),
+            qualified.replace("core.in", "core.sub.in"),
             alias.replace("as C", "as X").replace("C.in", "X.in"),
-            format!("import miz_core as C;\n{alias}"),
+            format!("import core as C;\n{alias}"),
+            format!("import core as core;\n{qualified}"),
             original.replace("<<=", "in"),
             original.replace("z in X", "X in z"),
-            qualified.replace("z miz_core.in X", "z does not miz_core.in X"),
-            format!("synonym X contains z for z miz_core.in X;\n{qualified}"),
+            qualified.replace("z core.in X", "z does not core.in X"),
+            format!("synonym X contains z for z core.in X;\n{qualified}"),
             original.replace("let X, Y be set", "let X, Y be object"),
-            alias.replace("import miz_core", "import foundation"),
+            alias.replace("import core", "import foundation"),
         ] {
             let (source, nodes, symbols) = tg_source_inputs(&text, &case, &ids);
             assert!(

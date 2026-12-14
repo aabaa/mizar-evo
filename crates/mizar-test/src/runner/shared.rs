@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mizar_frontend::orchestration::{DiagnosticCode, Frontend, FrontendDiagnostic};
 use mizar_frontend::parsing::MizarParserSeam;
-use mizar_frontend::source::{FrontendSourceLoader, SourceUnitRequest};
+use mizar_frontend::source::{FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest};
 use mizar_resolve::declarations::{DeclarationShellCollector, DeclarationShellSet};
 use mizar_resolve::env::{NamespacePath, SymbolEnv};
 use mizar_resolve::resolved_ast::ModuleId as ResolverModuleId;
@@ -171,21 +171,33 @@ pub(super) fn run_frontend(
     ordinal: usize,
 ) -> Result<FrontendRun, String> {
     let prepared = prepare_source_package(workspace_root, case, ordinal)?;
-    let frontend = Frontend::new(
-        FrontendSourceLoader::new(DiskSourceLoader::new(&prepared.package_root)),
-        ParseOnlyImportProvider,
-        MizarParserSeam,
-    );
-    let ids = InMemorySessionIdAllocator::new();
-    let output = frontend
-        .run(prepared.request.clone(), &ids)
+    let loader = FrontendSourceLoader::new(DiskSourceLoader::new(&prepared.package_root));
+    let source = loader
+        .load_source_unit(prepared.request.clone(), &InMemorySessionIdAllocator::new())
         .map_err(|error| error.to_string())?;
+    let SourceOriginInput::Disk { path } = &prepared.request.input.origin else {
+        return Err("corpus source is not on disk".into());
+    };
+    let captured_text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let frontend = Frontend::new(loader, ParseOnlyImportProvider, MizarParserSeam);
+    let expected = source.clone();
+    let (output, witness) = frontend
+        .run_loaded_with_comment_metadata(source, &captured_text)
+        .map_err(|error| error.to_string())?;
+    let bound_source =
+        mizar_resolve::resolved_ast::SurfaceResolvedArena::lower_edition_bound_frontend(
+            &output,
+            Some(&expected),
+            witness.as_ref(),
+        )
+        .ok();
     let ast_snapshot = output.ast.as_ref().map(|ast| ast.snapshot_text());
     Ok(FrontendRun {
         source_text: output.source.source_text,
         ast: output.ast,
         ast_snapshot,
         diagnostics: output.diagnostics,
+        bound_source,
     })
 }
 
@@ -195,6 +207,7 @@ pub(super) struct FrontendRun {
     pub(super) ast: Option<SurfaceAst>,
     pub(super) ast_snapshot: Option<String>,
     pub(super) diagnostics: Vec<FrontendDiagnostic>,
+    pub(super) bound_source: Option<mizar_resolve::resolved_ast::SurfaceResolvedArena>,
 }
 
 #[derive(Debug)]

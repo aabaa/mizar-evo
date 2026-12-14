@@ -3121,8 +3121,15 @@ fn source_registration_inputs(
     if !symbols.detail_keys.is_empty() {
         return Err("registration.resolver_diagnostics".into());
     }
-    let source = mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(&ast, &symbols.module)
-        .map_err(|error| error.to_string())?;
+    let source = if let Some(source) = output.bound_source {
+        source
+            .validate_against(&ast, &symbols.module)
+            .map_err(|error| error.to_string())?;
+        source
+    } else {
+        mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(&ast, &symbols.module)
+            .map_err(|error| error.to_string())?
+    };
     if source
         .arena()
         .iter()

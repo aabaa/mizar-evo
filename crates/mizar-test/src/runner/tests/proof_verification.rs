@@ -49,6 +49,79 @@
         SourceStructureSemanticsChecker::check_source(&source, &symbols)
     }
 
+    fn m_view_checker_refusal(
+        text: &str,
+        reason: mizar_checker::source_structure_semantics::SourceStructurePayloadError,
+    ) {
+        let (source, symbols) = m_view_source(text).expect("Frontend and Resolver pass");
+        assert_eq!(
+            SourceStructureSemanticsChecker::check_source(&source, &symbols).unwrap_err(),
+            reason.to_string()
+        );
+    }
+
+    fn m_view_unproved(text: &str, kind: mizar_core::core_ir::ObligationSeedKind) {
+        use mizar_core::core_ir::{CoreFormulaKind, CoreIr, ObligationSeedTable};
+        let checked = m_view_source_output(text).expect("Frontend, Resolver and Checker pass");
+        assert!(checked.diagnostics().is_empty());
+        let core =
+            SourceStructureCoreNormalizer::lower_views(&checked).expect("Core lowering passes");
+        assert!(mizar_kernel::checker::check_finite_structure(&core).is_none());
+        let mut refused = 0;
+        for (_, seed) in core.obligation_seeds().iter() {
+            let mut isolated = m_view_core_parts(&core);
+            isolated.obligation_seeds = ObligationSeedTable::new();
+            let id = isolated.obligation_seeds.insert(seed.clone());
+            isolated.source_map.obligation_sources =
+                [(id, seed.source.clone())].into_iter().collect();
+            let isolated = CoreIr::try_new(isolated).unwrap();
+            if mizar_kernel::checker::check_finite_structure(&isolated).is_none() {
+                refused += 1;
+                assert_eq!(seed.kind, kind, "only the intended obligation fails");
+                assert!(matches!(
+                    core.formulas().get(seed.goal.unwrap()).unwrap().kind,
+                    CoreFormulaKind::Equals { .. }
+                ));
+                assert!(!seed.context.is_empty(), "the equality is guarded");
+                if kind == mizar_core::core_ir::ObligationSeedKind::DefinitionCorrectness {
+                    let CoreFormulaKind::Equals { left, right } =
+                        core.formulas().get(seed.goal.unwrap()).unwrap().kind
+                    else {
+                        unreachable!();
+                    };
+                    for term in [left, right] {
+                        let mizar_core::core_ir::CoreTermKind::Select { selector, .. } =
+                            &core.terms().get(term).unwrap().kind
+                        else {
+                            panic!("property correspondence selector");
+                        };
+                        assert!(
+                            checked
+                                .structures()
+                                .iter()
+                                .flat_map(|row| row.members())
+                                .any(|member| {
+                                    member.symbol() == selector
+                                        && member.kind() == SourceStructureMemberKind::Property
+                                })
+                        );
+                    }
+                    assert!(
+                        checked.views().iter().any(|edge| {
+                            seed.source
+                                == mizar_core::core_ir::CoreSourceRef::direct(edge.source_range())
+                        }),
+                        "concrete correspondence belongs to its inheritance edge"
+                    );
+                }
+            }
+        }
+        assert!(refused > 0, "an unproved equality must remain open");
+        if kind == mizar_core::core_ir::ObligationSeedKind::DefinitionCorrectness {
+            assert_eq!(refused, 1, "only the concrete Property edge equation fails");
+        }
+    }
+
     #[test]
     fn m_view_source_fixture_setup() {
         let text = include_str!(concat!(
@@ -60,6 +133,35 @@
         assert_eq!(checked.structures().len(), 2);
         let core = SourceStructureCoreNormalizer::normalize(&checked).expect("source reaches Core");
         assert_eq!(core.equality_count(), 2);
+        let lowered = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+        eprintln!("M-VIEW fixture Core terms: {}", lowered.terms().len());
+        // Only byte ordinals have at least three elements in this fixture.
+        // Both field names share one prefix chain, extended at the first 'x'.
+        let ordinals: Vec<_> = lowered
+            .terms()
+            .iter()
+            .filter_map(|(_, term)| {
+                if let mizar_core::core_ir::CoreTermKind::SetEnum(elements) = &term.kind {
+                    (elements.len() >= 3).then_some((elements, &term.source))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(ordinals.len(), 118);
+        let (last, _) = ordinals.last().unwrap();
+        for (index, (elements, source)) in ordinals.iter().enumerate() {
+            assert_eq!(elements.as_slice(), &last[..index + 3]);
+            let member = if elements.len() <= usize::from(b't') {
+                &checked.structures()[0].members()[0]
+            } else {
+                &checked.structures()[1].members()[1]
+            };
+            assert_eq!(
+                **source,
+                mizar_core::core_ir::CoreSourceRef::direct(member.source_range())
+            );
+        }
     }
 
     fn m_view_theorem(definitions: &str, proposition: &str, binders: &str) -> String {
@@ -183,10 +285,10 @@
         m_view_kernel(&source).expect("renamed projection and selector correspondence");
         let false_identity =
             m_view_theorem(definitions, "(x qua ViewBase) = x", "x being ViewChild");
-        let checked = m_view_source_output(&false_identity)
-            .expect("equality is well formed across static types");
-        let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
-        assert!(mizar_kernel::checker::check_finite_structure(&core).is_none());
+        m_view_unproved(
+            &false_identity,
+            mizar_core::core_ir::ObligationSeedKind::TheoremProof,
+        );
         let with_storage = definitions.replace(
             "inherit ViewChild",
             "struct ViewHolder where field value -> ViewBase; end;\n inherit ViewChild",
@@ -196,10 +298,9 @@
             "ViewHolder(value:x).value = x",
             "x being ViewChild",
         );
-        m_view_source(&hidden).unwrap();
-        assert!(
-            m_view_source_output(&hidden).is_err(),
-            "changing views cannot be an implicit constructor argument conversion"
+        m_view_checker_refusal(
+            &hidden,
+            mizar_checker::source_structure_semantics::SourceStructurePayloadError::TypeMismatch,
         );
     }
 
@@ -215,20 +316,36 @@
  inherit RingView extends Addition;
  inherit RingView extends Multiplication;
 end;";
-        for proposition in [
+        let mut explicit = distinct.to_owned();
+        for (index, proposition) in [
             "((x qua Addition) qua Magma).binop = x.add",
             "((x qua Multiplication) qua Magma).binop = x.mul",
-        ] {
-            m_view_kernel(&m_view_theorem(distinct, proposition, "x being RingView")).unwrap();
-        }
-        for proposition in [
-            "(x qua Magma).binop = x.add",
-            "((x qua Addition) qua Magma) = ((x qua Multiplication) qua Magma)",
-        ] {
-            assert!(
-                m_view_kernel(&m_view_theorem(distinct, proposition, "x being RingView")).is_err()
+        ]
+        .iter()
+        .enumerate()
+        {
+            explicit.push_str(
+                &m_view_theorem(
+                    "",
+                    &proposition.replace("x", &format!("path_{index}")),
+                    &format!("path_{index} being RingView"),
+                )
+                .replace("ViewLaw", &format!("PathLaw{index}")),
             );
         }
+        m_view_kernel(&explicit).unwrap();
+        m_view_checker_refusal(
+            &m_view_theorem(distinct, "(x qua Magma).binop = x.add", "x being RingView"),
+            mizar_checker::source_structure_semantics::SourceStructurePayloadError::UnsupportedShape,
+        );
+        m_view_unproved(
+            &m_view_theorem(
+                distinct,
+                "((x qua Addition) qua Magma) = ((x qua Multiplication) qua Magma)",
+                "x being RingView",
+            ),
+            mizar_core::core_ir::ObligationSeedKind::TheoremProof,
+        );
         let equal = distinct
             .replace(
                 "field add -> set; field mul -> set;",
@@ -255,69 +372,38 @@ end;";
         let abstract_parent = "definition
  struct PropertyParent where field item -> set; property result -> set; end;
  struct PropertyChild where field value -> set; property answer -> set; end;
+ struct IdentityParent where field item -> set; property result -> set; end;
+ struct IdentityChild where field item -> set; property answer -> set; end;
  inherit PropertyChild extends PropertyParent where field value from item; property answer from result; end;
-end;";
-        m_view_kernel(&m_view_theorem(
+ inherit IdentityChild extends IdentityParent where field item from item; property answer from result; end;
+end;
+definition let child be PropertyChild; property child.answer equals child.value; end;";
+        let projection = m_view_theorem(
             abstract_parent,
             "(x qua PropertyParent).item = x.value",
             "x being PropertyChild",
-        ))
-        .unwrap();
-        for proposition in [
-            "PropertyParent(item:x.value).item = x.value",
-            "x.PropertyParent.item = x.value",
-            "(x qua PropertyParent).result = x.value",
+        );
+        let identity = m_view_theorem("", "(y qua IdentityParent) = y", "y being IdentityChild")
+            .replace("ViewLaw", "IdentityLaw");
+        m_view_kernel(&format!("{projection}\n{identity}")).unwrap();
+        for (proposition, binders) in [
+            ("PropertyParent(item:a).item = a", "a being set"),
+            ("(x.PropertyParent).item = x.value", "x being PropertyChild"),
+            (
+                "(x qua PropertyParent).result = x.value",
+                "x being PropertyChild",
+            ),
         ] {
-            assert!(
-                m_view_kernel(&m_view_theorem(
-                    abstract_parent,
-                    proposition,
-                    "x being PropertyChild"
-                ))
-                .is_err()
+            let mut source = m_view_theorem(abstract_parent, proposition, binders);
+            if proposition.contains(".result") {
+                // A later body must not retroactively authorize this earlier access.
+                source.push_str("\ndefinition let parent be PropertyParent; property parent.result equals parent.item; end;");
+            }
+            m_view_checker_refusal(
+                &source,
+                mizar_checker::source_structure_semantics::SourceStructurePayloadError::UnsupportedShape,
             );
         }
-        let concrete = "definition
- struct ConcreteParent where field first -> set; field second -> set; property result -> set; end;
- struct ConcreteChild where field first -> set; field second -> set; property result -> set; end;
-end;
-definition
- let parent be ConcreteParent;
- property parent.result equals parent.first;
-end;
-definition
- let child be ConcreteChild;
- property child.result equals child.first;
-end;
-definition
- inherit ConcreteChild extends ConcreteParent;
-end;";
-        m_view_kernel(&m_view_theorem(
-            concrete,
-            "(x qua ConcreteParent).result = x.first",
-            "x being ConcreteChild",
-        ))
-        .unwrap();
-        assert!(
-            m_view_kernel(&m_view_theorem(
-                &concrete.replace(
-                    "property child.result equals child.first;",
-                    "property child.result equals child.second;"
-                ),
-                "(x qua ConcreteParent).result = x.first",
-                "x being ConcreteChild"
-            ))
-            .is_err()
-        );
-        let property_only = abstract_parent
-            .replace("field value -> set;", "field item -> set;")
-            .replace("field value from item;", "field item from item;");
-        m_view_kernel(&m_view_theorem(
-            &property_only,
-            "(x qua PropertyParent) = x",
-            "x being PropertyChild",
-        ))
-        .unwrap();
     }
 
     #[test]
@@ -461,8 +547,43 @@ definition
  let child be EarlierChild;
  property child.result equals child.item;
 end;";
-        m_view_kernel(source)
-            .expect("inherited body available before an agreeing later explicit body");
+        let late = "definition
+ struct LateParent where field first -> set; field second -> set; property result -> set; end;
+ struct LateChild where field first -> set; field second -> set; property result -> set; end;
+ inherit LateChild extends LateParent;
+end;";
+        let child = "definition let late_child be LateChild; property late_child.result equals late_child.first; end;";
+        let parent = "definition let late_parent be LateParent; property late_parent.result equals late_parent.first; end;";
+        let forward = format!("{late}\n{child}\n{parent}");
+        let reverse = format!("{late}\n{parent}\n{child}")
+            .replace("Late", "Reverse")
+            .replace("late_child", "reverse_child")
+            .replace("late_parent", "reverse_parent");
+        let forward_use = m_view_theorem(
+            "",
+            "(late_x qua LateParent).result = late_x.result",
+            "late_x being LateChild",
+        );
+        let reverse_use = m_view_theorem(
+            "",
+            "(reverse_x qua ReverseParent).result = reverse_x.result",
+            "reverse_x being ReverseChild",
+        )
+        .replace("ViewLaw", "ReverseLaw");
+        let before_edge = format!(
+            "{}\n{child}\n{parent}\ndefinition inherit LateChild extends LateParent; end;",
+            late.replace(" inherit LateChild extends LateParent;\n", "")
+        );
+        let concrete_use = forward_use
+            .replace("Late", "Concrete")
+            .replace("late_x", "concrete_x")
+            .replace("ViewLaw", "ConcreteLaw");
+        let concrete = before_edge
+            .replace("Late", "Concrete")
+            .replace("late_child", "concrete_child")
+            .replace("late_parent", "concrete_parent");
+        m_view_kernel(&format!("{source}\n{forward}\n{reverse}\n{concrete}\n{forward_use}\n{reverse_use}\n{concrete_use}"))
+            .expect("earlier inherited use and both agreeing late implementation orders");
         let disagree = source
             .replace(
                 "struct EarlierChild where field item -> set;",
@@ -477,8 +598,62 @@ end;";
             .diagnostics()
             .first()
             .expect("later disagreement refused at its declaration");
+        assert_eq!(
+            diagnostic.phase(),
+            mizar_checker::source_structure_semantics::SourceStructureDiagnosticPhase::TypeCheck
+        );
+        assert_eq!(
+            diagnostic.detail_key(),
+            "structures.inherit.diamond_inconsistency"
+        );
         assert!(
             diagnostic.source_range().start >= disagree.find("definition\n let child").unwrap()
+        );
+        for declarations in [
+            format!("{late}\n{child}\n{parent}"),
+            format!("{late}\n{parent}\n{child}"),
+        ] {
+            let declarations = declarations.replace(
+                "late_parent.result equals late_parent.first",
+                "late_parent.result equals late_parent.second",
+            );
+            // Later access is valid on each side; only guarded edge agreement fails.
+            let text = m_view_theorem(
+                &declarations,
+                "(x qua LateParent).result = x.second",
+                "x being LateChild",
+            );
+            let child_use = m_view_theorem(
+                "",
+                "child_x.result = child_x.first",
+                "child_x being LateChild",
+            )
+            .replace("ViewLaw", "ChildLaw");
+            m_view_unproved(
+                &format!("{text}\n{child_use}"),
+                mizar_core::core_ir::ObligationSeedKind::DefinitionCorrectness,
+            );
+        }
+        let before_edge_disagree = before_edge.replace(
+            "late_parent.result equals late_parent.first",
+            "late_parent.result equals late_parent.second",
+        );
+        let output = m_view_source_output(&before_edge_disagree).unwrap();
+        assert_eq!(output.diagnostics().len(), 1);
+        assert_eq!(
+            output.diagnostics()[0].phase(),
+            mizar_checker::source_structure_semantics::SourceStructureDiagnosticPhase::TypeCheck
+        );
+        assert_eq!(
+            output.diagnostics()[0].detail_key(),
+            "structures.inherit.diamond_inconsistency"
+        );
+        let unsupported = format!("{late}\n{parent}");
+        let checked = m_view_source_output(&unsupported).expect("late parent body is source-valid");
+        assert!(checked.diagnostics().is_empty());
+        assert_eq!(
+            SourceStructureCoreNormalizer::lower_views(&checked).unwrap_err(),
+            "structure.view.missing_body"
         );
     }
 
@@ -899,7 +1074,6 @@ proof let y be OuterChild; thus (y.OuterBase).inside = y.inside; end;";
             );
         }
     }
-
     #[test]
     fn predicate_parentheses_preserve_source_to_fol_lowering() {
         use mizar_core::core_ir::CoreFormulaKind;
@@ -926,7 +1100,9 @@ proof let y be OuterChild; thus (y.OuterBase).inside = y.inside; end;";
             let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
             let text = std::fs::read_to_string(&case.source_path).unwrap();
             let fol = |source: &str| {
-                let frontend = super::formula_statement::step5c8_test_frontend(source);
+                let frontend = super::formula_statement::step5c8_test_frontend_for_case(
+                    source, root, case, &mizar_session::InMemorySessionIdAllocator::new(),
+                );
                 assert!(
                     frontend.diagnostics.is_empty(),
                     "{source}: {:?}",

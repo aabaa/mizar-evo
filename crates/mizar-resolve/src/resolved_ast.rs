@@ -15,11 +15,12 @@ use std::fmt;
 
 use validation::{range_key, recovery_from_origin, validate_nodes, validate_resolved_ast};
 
-// Exact semantic record approved in Issue 32, comment 7681362312; this literal,
+// Replacement semantic record under Issue 56; Owner approval is required before merge.
+// This literal,
 // rather than a caller, Cargo package or filesystem path, supplies authority.
-const BUILTIN_TG_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member(x,A) <=> member(x,B))) => A=B","pairing":"exists p (Pair(p,a,b))","regularity":"(exists x (member(x,A))) => exists B (member(B,A) & not exists x (member(x,A) & member(x,B)))","replacement":{"domain":"Partial functional relations are permitted; no totality is assumed. A claimed total image additionally requires forall x (member(x,A) => exists y (phi(x,y,p))).","formula":"(forall x,y,z ((phi(x,y,p) & phi(x,z,p)) => y=z)) => exists B (forall y (member(y,B) <=> exists x (member(x,A) & phi(x,y,p))))","parameters":"For each finite tuple p of distinct parameter variables and each first-order formula phi(x,y,p) over equality and member with no other free variables: x,y and parameters are distinct; A,B,z are fresh for phi and the parameters; rename bound variables to avoid capture. This is a schema over formulas, not quantification over predicates."},"tarski":"exists M (member(N,M) & (forall X,Y ((member(X,M) & Sub(Y,X)) => member(Y,M))) & (forall X (member(X,M) => exists Z (member(Z,M) & forall Y (Sub(Y,X) => member(Y,Z))))) & (forall X (Sub(X,M) => (Equip(X,M) | member(X,M)))))","union":"exists B (forall x (member(x,B) <=> exists Y (member(Y,A) & member(x,Y))))"},"declarations":{"in":{"arguments":["object","set"],"coherence_label":"TGMembership","interpretation":"member","kind":"non-Template-predicate","result":"formula"},"object":{"guard":"true","interpretation":"U","kind":"static-radix"},"set":{"guard":"true","interpretation":"U","kind":"static-radix"}},"derived_only":["separation","empty-set","finite-ordinals","dependent-images","constructor/projection existence and uniqueness","representation and source-to-logic correspondence"],"edition":"2026","logic":"Classical first-order logic with logical equality as identity; nonempty domain U; every value is an ordinary TG set; all formula variables range over U.","macros":{"Edge(f,a,b)":"exists p (member(p,f) & KPair(p,a,b))","Equip(A,B)":"exists f ((forall p (member(p,f) => exists a,b (member(a,A) & member(b,B) & KPair(p,a,b)))) & (forall a (member(a,A) => exists b (member(b,B) & Edge(f,a,b)))) & (forall b (member(b,B) => exists a (member(a,A) & Edge(f,a,b)))) & (forall a,b,c ((Edge(f,a,b) & Edge(f,a,c)) => b=c)) & (forall a,b,c ((Edge(f,a,c) & Edge(f,b,c)) => a=b)))","KPair(p,a,b)":"exists s,t (Pair(s,a,a) & Pair(t,a,b) & Pair(p,s,t))","Pair(p,a,b)":"forall x (member(x,p) <=> (x=a | x=b))","Sub(A,B)":"forall x (member(x,A) => member(x,B))"},"module":"miz_core","notation":"forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.","schema":"mizar/tg-interface/v1","selection":"Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.","source_blobs":{"03.type_system.md":"d7ca585a5496ff2062f8a4025862b36182f32ef5","09.predicates.md":"dbca5739b36e2cad15630f7a76c13ac89b50a269","12.modules_and_namespaces.md":"f3fb5a9d428fa7e89b0d45a60d2dc0761cd99895","14.formulas.md":"1dedb2cac9e821fa49ba1db4791b025812b12739","23.package_management_and_build_system.md":"29f5855757aad3789443ba4001035f683f5702ad"},"source_revision":"27c42f256423e76a8768336aaa92c67cfa055086","static":{"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}}
+const BUILTIN_TG_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member(x,A) <=> member(x,B))) => A=B","pairing":"exists p (Pair(p,a,b))","regularity":"(exists x (member(x,A))) => exists B (member(B,A) & not exists x (member(x,A) & member(x,B)))","replacement":{"domain":"Partial functional relations are permitted; no totality is assumed. A claimed total image additionally requires forall x (member(x,A) => exists y (phi(x,y,p))).","formula":"(forall x,y,z ((phi(x,y,p) & phi(x,z,p)) => y=z)) => exists B (forall y (member(y,B) <=> exists x (member(x,A) & phi(x,y,p))))","parameters":"For each finite tuple p of distinct parameter variables and each first-order formula phi(x,y,p) over equality and member with no other free variables: x,y and parameters are distinct; A,B,z are fresh for phi and the parameters; rename bound variables to avoid capture. This is a schema over formulas, not quantification over predicates."},"tarski":"exists M (member(N,M) & (forall X,Y ((member(X,M) & Sub(Y,X)) => member(Y,M))) & (forall X (member(X,M) => exists Z (member(Z,M) & forall Y (Sub(Y,X) => member(Y,Z))))) & (forall X (Sub(X,M) => (Equip(X,M) | member(X,M)))))","union":"exists B (forall x (member(x,B) <=> exists Y (member(Y,A) & member(x,Y))))"},"declarations":{"in":{"arguments":["object","set"],"coherence_label":"TGMembership","interpretation":"member","kind":"non-Template-predicate","result":"formula"},"object":{"guard":"true","interpretation":"U","kind":"static-radix"},"set":{"guard":"true","interpretation":"U","kind":"static-radix"}},"derived_only":["separation","empty-set","finite-ordinals","dependent-images","constructor/projection existence and uniqueness","representation and source-to-logic correspondence"],"edition":"2026","logic":"Classical first-order logic with logical equality as identity; nonempty domain U; every value is an ordinary TG set; all formula variables range over U.","macros":{"Edge(f,a,b)":"exists p (member(p,f) & KPair(p,a,b))","Equip(A,B)":"exists f ((forall p (member(p,f) => exists a,b (member(a,A) & member(b,B) & KPair(p,a,b)))) & (forall a (member(a,A) => exists b (member(b,B) & Edge(f,a,b)))) & (forall b (member(b,B) => exists a (member(a,A) & Edge(f,a,b)))) & (forall a,b,c ((Edge(f,a,b) & Edge(f,a,c)) => b=c)) & (forall a,b,c ((Edge(f,a,c) & Edge(f,b,c)) => a=b)))","KPair(p,a,b)":"exists s,t (Pair(s,a,a) & Pair(t,a,b) & Pair(p,s,t))","Pair(p,a,b)":"forall x (member(x,p) <=> (x=a | x=b))","Sub(A,B)":"forall x (member(x,A) => member(x,B))"},"module":"core","notation":"forall/exists bind variables through the parenthesized formula; not, &, |, =>, <=> are logical connectives; = is logical equality; member(x,A) is positive primitive membership in that order. All free variables of each axiom are universally closed. Macro expansion is capture-avoiding, with fresh bound variables.","schema":"mizar/tg-interface/v1","selection":"Qualification and fresh prelude aliases preserve this module and root; hidden/unresolved paths fail without unqualified retry. Ordinary roots gain no TG law by spelling. Restore operand mapping and composed polarity before using primitive laws; refinements require admitted coherence and all guards. No proof-driven selection or retry.","source_blobs":{"03.type_system.md":"d7ca585a5496ff2062f8a4025862b36182f32ef5","09.predicates.md":"fe34e1335c7651e7fdf1948a86485d933158b5fd","12.modules_and_namespaces.md":"a03c504449cf0cc53f99b1afdfd6b622a58a33cf","14.formulas.md":"21463dedcfc62c595be1bdd199b264727d4a264f","23.package_management_and_build_system.md":"c025258ca9e44e89ffec9d0ca3f7e4b9b1a73910"},"source_revision":"4f673c3f16f972a66a711178ea70b80e42cd84d5","static":{"distinct_radices":["object","set"],"rule":"No reverse widening, alias equality, Structure-to-set compatibility or carrier projection follows from coextensive guards.","widening":[["set","object"]]}}
 "#;
-const BUILTIN_TG_DIGEST: &str = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
+const BUILTIN_TG_DIGEST: &str = "e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335";
 
 #[cfg(test)]
 static BUILTIN_TG_VALIDATIONS: std::sync::atomic::AtomicUsize =
@@ -56,7 +57,7 @@ impl TgDeclarationIdentity {
     #[must_use]
     pub fn from_builtin(edition: &str, digest: Hash, module: &str, selector: &str) -> Option<Self> {
         let (_, approved) = builtin_tg_interface()?;
-        if edition != "2026" || digest != approved || module != "miz_core" {
+        if edition != "2026" || digest != approved || module != "core" {
             return None;
         }
         let selector = match selector {
@@ -74,7 +75,7 @@ impl TgDeclarationIdentity {
     /// Returns the approved language-edition, interface-digest and virtual-module key.
     #[must_use]
     pub const fn module_key(self) -> (&'static str, Hash, &'static str) {
-        ("2026", self.interface_digest, "miz_core")
+        ("2026", self.interface_digest, "core")
     }
 
     /// Returns the exact declaration selector within the builtin module.
@@ -101,7 +102,7 @@ impl ModuleId {
     /// Its package component is an identity representation, not a Cargo package.
     pub fn language_core() -> Result<Self, String> {
         let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
-        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in")
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in")
             .ok_or("processor TG module identity unavailable")?;
         let (edition, digest, module) = identity.module_key();
         let digest = digest.to_lower_hex();
@@ -229,7 +230,7 @@ impl BuiltinId {
     /// Callers cannot choose an edition, interface digest or replacement record.
     pub fn language_core(selector: &str) -> Result<Self, String> {
         let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
-        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector)
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "core", selector)
             .ok_or("unsupported language-core declaration selector")?;
         let (edition, digest, module) = identity.module_key();
         let digest = digest.to_lower_hex();
@@ -665,24 +666,35 @@ pub struct SurfaceResolvedArena {
     source_id: SourceId,
     module: ModuleId,
     arena: ResolvedArena,
+    source_context: Option<mizar_frontend::source::SourceUnit>,
 }
 
 impl SurfaceResolvedArena {
-    /// Lowers a genuine disk frontend result under its captured source context.
-    /// Callers own producer provenance and disk currentness. The returned arena
-    /// remains structural: it stores no edition and grants no proof admission.
+    /// Binds a real-parser disk snapshot under its captured source context.
+    /// The witness and current raw bytes must match before context is retained.
+    /// This grants no proof credit or persisted-output/cache admission.
     pub fn lower_edition_bound_frontend(
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         expected: Option<&mizar_frontend::source::SourceUnit>,
+        witness: Option<&mizar_frontend::orchestration::CommentMetadata>,
     ) -> Result<Self, String> {
         let expected = expected.ok_or("missing source context")?;
         let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
-        TgDeclarationIdentity::from_builtin(expected.edition.as_str(), digest, "miz_core", "in")
+        TgDeclarationIdentity::from_builtin(expected.edition.as_str(), digest, "core", "in")
             .ok_or("incompatible source edition")?;
         if frontend.source != *expected {
             return Err("stale or foreign source context".into());
         }
         let invalid = || "invalid edition-bound frontend".to_owned();
+        let witness = witness.ok_or("missing source witness")?;
+        if !witness.matches_output(frontend) {
+            return Err(invalid());
+        }
+        if std::fs::read(&expected.file_path).ok().as_deref()
+            != Some(witness.original_text().as_bytes())
+        {
+            return Err("stale or foreign source context".into());
+        }
         let ast = frontend.ast.as_ref().ok_or_else(invalid)?;
         if !frontend.diagnostics.is_empty()
             || frontend.canonical_disk_bytes().is_none()
@@ -701,7 +713,9 @@ impl SurfaceResolvedArena {
             return Err(invalid());
         }
         let module = ModuleId::new(expected.package_id.clone(), expected.module_path.clone());
-        Self::lower(ast, &module).map_err(|error| error.to_string())
+        let mut lowered = Self::lower(ast, &module).map_err(|error| error.to_string())?;
+        lowered.source_context = Some(expected.clone());
+        Ok(lowered)
     }
 
     /// Lowers every stored surface node into a child-first structural arena.
@@ -731,6 +745,7 @@ impl SurfaceResolvedArena {
             source_id: ast.source_id,
             module: module.clone(),
             arena,
+            source_context: None,
         };
         lowered.validate_against(ast, module)?;
         Ok(lowered)
@@ -739,6 +754,12 @@ impl SurfaceResolvedArena {
     /// Returns the source represented by the structural arena.
     pub const fn source_id(&self) -> SourceId {
         self.source_id
+    }
+
+    /// Returns the immutable source snapshot verified by the edition-bound intake.
+    /// Context-free structural lowering never supplies this binding.
+    pub fn source_context(&self) -> Option<&mizar_frontend::source::SourceUnit> {
+        self.source_context.as_ref()
     }
 
     /// Returns the canonical module represented by the structural arena.

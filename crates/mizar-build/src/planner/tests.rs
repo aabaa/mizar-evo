@@ -3216,16 +3216,25 @@ mod cargo_workspace {
     fn reserved_invalid_and_colliding_roots_are_refused() {
         let f = Fixture::new();
         f.lock();
-        for alias in ["miz_core", "evo_stdlib", "bad-name", "theorem"] {
+        for alias in ["core", "evo_stdlib", "bad-name", "theorem"] {
             f.manifest(&format!(
                 "{alias}={{package='evo_foundation', path='foundation'}}"
             ));
             assert!(f.read().unwrap_err().contains("dependency root"), "{alias}");
         }
-        f.package("foundation", "miz_core", 1, "");
-        f.manifest("base={package='miz_core',path='foundation'}");
+        f.package("foundation", "core", 1, "");
+        f.manifest("base={package='core',path='foundation'}");
         f.lock();
         assert!(f.read().unwrap_err().contains("package root"));
+    }
+
+    #[test]
+    fn legacy_prelude_spelling_is_an_ordinary_package_and_dependency_root() {
+        let f = Fixture::new();
+        f.package("foundation", "miz_core", 1, "");
+        f.manifest("miz_core={path='foundation'}");
+        f.lock();
+        assert_eq!(f.read().unwrap().len(), 2);
     }
 
     #[test]
