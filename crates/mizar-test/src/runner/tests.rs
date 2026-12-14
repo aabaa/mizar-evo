@@ -2211,7 +2211,7 @@ pub(super) fn source_registration_owner_inputs(
         }, &ids).unwrap();
     std::fs::remove_dir_all(root).unwrap();
     let frontend = super::shared::FrontendRun { source_text: output.source.source_text,
-        ast: output.ast, ast_snapshot: None, diagnostics: output.diagnostics };
+        ast: output.ast, ast_snapshot: None, diagnostics: output.diagnostics, bound_source: None };
     let ast = frontend.ast.as_ref().unwrap();
     let module = ResolverModuleId::new(PackageId::new(package), ModulePath::new(module));
     let source = SurfaceResolvedArena::lower(ast, &module).unwrap();

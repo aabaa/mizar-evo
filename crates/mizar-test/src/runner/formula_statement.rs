@@ -908,6 +908,71 @@ pub(super) fn test_frontend_with_parser(
         ast: output.ast,
         ast_snapshot: None,
         diagnostics: output.diagnostics,
+        bound_source: None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn step5c8_test_frontend_for_case(
+    source: &str,
+    workspace_root: &Path,
+    case: &TestCase,
+    ids: &mizar_session::InMemorySessionIdAllocator,
+) -> FrontendRun {
+    use mizar_frontend::source::SourceUnitLoader;
+    use mizar_session::{Edition, ModulePath, PackageId, SourceInput, SourceOriginInput};
+    let temporary = std::process::Command::new("mktemp")
+        .arg("-d")
+        .output()
+        .unwrap();
+    assert!(temporary.status.success());
+    let root = std::path::PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/source.miz");
+    std::fs::write(&path, source).unwrap();
+    let loader = mizar_frontend::source::FrontendSourceLoader::new(
+        mizar_session::DiskSourceLoader::new(&root),
+    );
+    let loaded = loader
+        .load_source_unit(
+            mizar_frontend::source::SourceUnitRequest {
+                snapshot: super::shared::snapshot_id(5800),
+                input: SourceInput {
+                    package_id: PackageId::new("mizar-test-corpus"),
+                    module_path: ModulePath::new(super::shared::module_path(
+                        workspace_root,
+                        &case.source_path,
+                    )),
+                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            ids,
+        )
+        .unwrap();
+    let expected = loaded.clone();
+    let (output, witness) = mizar_frontend::orchestration::Frontend::new(
+        loader,
+        super::ParseOnlyImportProvider,
+        mizar_frontend::parsing::MizarParserSeam,
+    )
+    .run_loaded_with_comment_metadata(loaded, source)
+    .unwrap();
+    let bound_source =
+        mizar_resolve::resolved_ast::SurfaceResolvedArena::lower_edition_bound_frontend(
+            &output,
+            Some(&expected),
+            witness.as_ref(),
+        )
+        .ok();
+    std::fs::remove_dir_all(root).unwrap();
+    FrontendRun {
+        source_text: output.source.source_text,
+        ast: output.ast,
+        ast_snapshot: None,
+        diagnostics: output.diagnostics,
+        bound_source,
     }
 }
 
@@ -2315,60 +2380,14 @@ mod tests {
         mizar_checker::typed_ast::TypedArena,
         mizar_resolve::env::SymbolEnv,
     ) {
-        use mizar_frontend::{
-            orchestration::Frontend,
-            source::{FrontendSourceLoader, SourceUnitRequest},
-        };
-        use mizar_session::{
-            DiskSourceLoader, Edition, ModulePath, PackageId, SourceInput, SourceOriginInput,
-        };
-        let temporary = std::process::Command::new("mktemp")
-            .arg("-d")
-            .output()
-            .unwrap();
-        assert!(temporary.status.success());
-        let root = PathBuf::from(String::from_utf8(temporary.stdout).unwrap().trim());
-        std::fs::create_dir(root.join("src")).unwrap();
-        let path = root.join("src/source.miz");
-        std::fs::write(&path, text).unwrap();
-        let frontend = Frontend::new(
-            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
-            super::super::ParseOnlyImportProvider,
-            mizar_frontend::parsing::MizarParserSeam,
-        )
-        .run(
-            SourceUnitRequest {
-                snapshot: super::super::shared::snapshot_id(5800),
-                input: SourceInput {
-                    package_id: PackageId::new("formula-mutation"),
-                    module_path: ModulePath::new("formula_mutation"),
-                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
-                    edition: Edition::new("2026"),
-                    origin: SourceOriginInput::Disk { path: path.clone() },
-                },
-            },
-            ids,
-        )
-        .unwrap();
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(root.join("src")).unwrap();
-        std::fs::remove_dir(&root).unwrap();
+        let root = workspace_root();
+        let frontend = super::step5c8_test_frontend_for_case(text, &root, case, ids);
         assert!(
             frontend.diagnostics.is_empty(),
             "{text}: {:?}",
             frontend.diagnostics
         );
-        super::super::source_registration_inputs(
-            &workspace_root(),
-            case,
-            super::FrontendRun {
-                source_text: text.into(),
-                ast: frontend.ast,
-                ast_snapshot: None,
-                diagnostics: frontend.diagnostics,
-            },
-        )
-        .unwrap()
+        super::super::source_registration_inputs(&root, case, frontend).unwrap()
     }
 
     #[test]

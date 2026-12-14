@@ -37,7 +37,9 @@
             let case = plan.cases.iter().find(|case| case.id.0 == id).unwrap();
             let text = std::fs::read_to_string(&case.source_path).unwrap();
             let fol = |source: &str| {
-                let frontend = super::formula_statement::step5c8_test_frontend(source);
+                let frontend = super::formula_statement::step5c8_test_frontend_for_case(
+                    source, root, case, &mizar_session::InMemorySessionIdAllocator::new(),
+                );
                 assert!(
                     frontend.diagnostics.is_empty(),
                     "{source}: {:?}",
