@@ -618,9 +618,29 @@ pub fn check_source_theorem_metadata(
     Ok((bindings, inference, typed, metadata))
 }
 
+/// One closed call of the uniquely resolved local Boolean Algorithm.
+#[derive(Clone, Debug)]
+pub struct BooleanApplication {
+    pub site: SourceRange,
+    pub input: bool,
+    pub timeout_ms: Option<u64>,
+    pub nest: Option<u32>,
+    pub evidence: bool,
+}
+
+/// Checked syntax only. Citation indices address earlier entries in this module.
+#[derive(Clone, Debug)]
+pub struct BooleanTheorem {
+    pub symbol: SymbolId,
+    pub goal: [bool; 2],
+    pub calls: Vec<BooleanApplication>,
+    pub citations: Vec<usize>,
+}
+
 /// Authenticated, immutable source algorithm input for Core lowering.
 #[derive(Debug)]
 pub struct SourceAlgorithmCheck<'a> {
+    theorems: Vec<BooleanTheorem>,
     typed: &'a crate::typed_ast::TypedArena,
     bindings: BindingEnv,
     inference: TermFormulaInferenceOutput,
@@ -1057,6 +1077,7 @@ pub fn check_source_unary_child_call<'a>(
             return Err(invalid());
         }
         algorithms.push(SourceAlgorithmCheck {
+            theorems: Vec::new(),
             typed: typed.nodes(),
             bindings: bindings.clone(),
             inference,
@@ -1076,6 +1097,10 @@ pub fn check_source_unary_child_call<'a>(
 }
 
 impl SourceAlgorithmCheck<'_> {
+    pub fn boolean_theorems(&self) -> &[BooleanTheorem] {
+        &self.theorems
+    }
+
     /// Returns the authenticated neutral source projection.
     pub const fn typed(&self) -> &crate::typed_ast::TypedArena {
         self.typed
@@ -1264,7 +1289,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         return Err(invalid());
     };
     let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
-    let items = if boolean.is_some() {
+    let (items, proof_items) = if boolean.is_some() {
         let [import, rest @ ..] = items else {
             return Err(invalid());
         };
@@ -1281,9 +1306,10 @@ fn check_source_algorithm_types_with_mode<'a>(
         if import_tokens != ["import", "base", ".", "boolean", ";"] {
             return Err(invalid());
         }
-        rest
+        // Following theorem justifications are separate proof obligations.
+        rest.split_at_checked(1).ok_or_else(invalid)?
     } else {
-        items
+        (items, &[][..])
     };
     if let [block, claim] = items {
         let [definition, algorithm, end, semi] = parts(*block, &K::DefinitionBlockItem)? else {
@@ -1380,6 +1406,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         .map_err(|_| invalid())?;
         let inference = TermFormulaChecker::default().infer(symbols, &bindings, [], []);
         return Ok(SourceAlgorithmCheck {
+            theorems: Vec::new(),
             typed,
             bindings,
             inference,
@@ -2360,7 +2387,145 @@ fn check_source_algorithm_types_with_mode<'a>(
     }) {
         return Err(invalid());
     }
+    let mut theorems = Vec::new();
+    let mut earlier = BTreeMap::new();
+    let token = |id| match node(id)?.kind() {
+        K::Token(t) => Ok(t.text.as_ref()),
+        _ => Err(invalid()),
+    };
+    let literal = |id| {
+        let value = only(only(id, &K::TermExpression)?, &K::NumeralTerm)?;
+        match token(value)? {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err("boolean.expected_literal".to_owned()),
+        }
+    };
+    for &id in proof_items {
+        let [kw, label, colon, formula, justification, semi] = parts(id, &K::TheoremItem)? else {
+            return Err("boolean.unsupported_theorem".into());
+        };
+        tokens(&[(*kw, "theorem"), (*colon, ":"), (*semi, ";")])?;
+        let name = identifier(*label)?;
+        let anchor = node(id)?.origin().anchor();
+        let mut declarations = symbols
+            .symbols()
+            .iter()
+            .filter(|s| s.kind() == SymbolKind::Theorem && s.origin().anchor() == anchor);
+        let theorem = declarations.next().ok_or_else(invalid)?;
+        if declarations.next().is_some()
+            || theorem.primary_spelling() != name
+            || theorem.visibility() != Visibility::Public
+            || theorem.export_status() != ExportStatus::Exported
+            || symbols
+                .definitions()
+                .by_symbol(theorem.symbol())
+                .is_none_or(|d| d.conflict().is_some())
+        {
+            return Err("boolean.theorem_owner".into());
+        }
+        let [left, eq, right] = parts(
+            only(*formula, &K::FormulaExpression)?,
+            &K::BuiltinPredicateApplication,
+        )?
+        else {
+            return Err(invalid());
+        };
+        tokens(&[(*eq, "=")])?;
+        let goal = [literal(*left)?, literal(*right)?];
+        let [by, refs] = parts(*justification, &K::JustificationClause)? else {
+            return Err(invalid());
+        };
+        tokens(&[(*by, "by")])?;
+        let references = match node(*refs)?.kind() {
+            K::ReferenceList => node(*refs)?.children(),
+            K::ComputationJustification => std::slice::from_ref(refs),
+            _ => return Err(invalid()),
+        };
+        let mut citations = Vec::new();
+        let mut calls = Vec::new();
+        for (index, &reference) in references.iter().enumerate() {
+            if index % 2 == 1 {
+                tokens(&[(reference, ",")])?;
+                continue;
+            }
+            if node(reference)?.kind() == &K::Reference {
+                let cited = identifier(only(reference, &K::Reference)?)?;
+                citations.push(*earlier.get(cited).ok_or("boolean.unresolved_citation")?);
+                continue;
+            }
+            let [comp, open, payload @ .., close] = parts(reference, &K::ComputationJustification)?
+            else {
+                return Err("boolean.expected_application".into());
+            };
+            tokens(&[(*comp, "computation"), (*open, "("), (*close, ")")])?;
+            let start = calls.len();
+            let (mut timeout, mut nest, mut evidence) = (None, None, None);
+            for (i, &part) in payload.iter().enumerate() {
+                if i % 2 == 1 {
+                    tokens(&[(part, ",")])?;
+                } else if node(part)?.kind() == &K::ComputationOption {
+                    let [key, colon, value] = parts(part, &K::ComputationOption)? else {
+                        return Err(invalid());
+                    };
+                    tokens(&[(*colon, ":")])?;
+                    let value = token(*value)?;
+                    match token(*key)? {
+                        "timeout" if timeout.is_none() => {
+                            timeout = Some(value.parse().map_err(|_| "boolean.invalid_limit")?)
+                        }
+                        "nest" if nest.is_none() => {
+                            nest = Some(value.parse().map_err(|_| "boolean.invalid_limit")?)
+                        }
+                        "evidence" if evidence.is_none() => {
+                            evidence = Some(value.parse().map_err(|_| "boolean.invalid_evidence")?)
+                        }
+                        "steps" | "replay" => return Err("boolean.retired_option".into()),
+                        _ => return Err("boolean.invalid_option".into()),
+                    }
+                } else {
+                    if timeout.is_some() || nest.is_some() || evidence.is_some() {
+                        return Err("boolean.application_after_option".into());
+                    }
+                    let [head, open, arg, close] = parts(part, &K::ApplicationTerm)? else {
+                        return Err("boolean.application_arity".into());
+                    };
+                    tokens(&[(*open, "("), (*close, ")")])?;
+                    // This closed module has exactly one local Algorithm and no other
+                    // executable imports. The optional termination label is not its name.
+                    if identifier(only(*head, &K::TermReference)?)? != owner.primary_spelling() {
+                        return Err("boolean.unresolved_algorithm".into());
+                    }
+                    calls.push(BooleanApplication {
+                        site: range(part)?,
+                        input: literal(*arg)?,
+                        timeout_ms: None,
+                        nest: None,
+                        evidence: false,
+                    });
+                }
+            }
+            if start == calls.len() {
+                return Err("boolean.expected_application".into());
+            }
+            for call in &mut calls[start..] {
+                call.timeout_ms = timeout;
+                call.nest = nest;
+                call.evidence = evidence.unwrap_or(false);
+            }
+        }
+        if earlier.insert(name, theorems.len()).is_some() {
+            return Err("boolean.theorem_owner".into());
+        }
+        theorems.push(BooleanTheorem {
+            symbol: theorem.symbol().clone(),
+            goal,
+            calls,
+            citations,
+        });
+    }
     Ok(SourceAlgorithmCheck {
+        theorems,
         typed,
         bindings,
         inference,

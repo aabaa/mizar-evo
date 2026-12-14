@@ -5152,9 +5152,21 @@ pub fn check_boolean_algorithm(
     mode: &str,
     ordinals: &TgFiniteOrdinals,
 ) -> Option<[u8; 2]> {
+    crate::computation::boolean_paths(core, cfg, mode, ordinals).map(|paths| paths.map(|p| p.0))
+}
+
+pub(crate) fn boolean_profile<'a>(
+    core: &'a CoreIr,
+    cfg: &'a mizar_core::control_flow::ControlFlowOutput,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+) -> Option<(
+    &'a mizar_core::core_ir::CoreAlgorithm,
+    &'a mizar_core::control_flow::ControlFlowIr,
+)> {
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
-    use mizar_core::control_flow::{ControlFlowTerminator as Exit, build_control_flow_ir};
+    use mizar_core::control_flow::build_control_flow_ir;
     let mut algorithms = core.algorithms().iter();
     let (algorithm_id, algorithm) = algorithms.next()?;
     if algorithms.next().is_some() {
@@ -5285,56 +5297,7 @@ pub fn check_boolean_algorithm(
     if !flow.diagnostics.is_empty() || flow.blocks.len() > 8 {
         return None;
     }
-    let term_value = |id, input| match &core.terms().get(id)?.kind {
-        CoreTermKind::Var(variable) if *variable == parameter.var => Some(input),
-        CoreTermKind::Numeral(text) => ordinals.numeral(text),
-        _ => None,
-    };
-    let condition_value = |id, input| {
-        let F::Equals { left, right } = &core.formulas().get(id)?.kind else {
-            return None;
-        };
-        ordinals.equals(term_value(*left, input)?, term_value(*right, input)?)
-    };
-    let mut results = [0; 2];
-    // Exhaustive, because the full parameter guard is precisely x=0 or x=1.
-    // Each equality condition has exactly one successor. Finite visited paths
-    // are maximal only at Return; empty, cyclic or nonreturn relations refuse.
-    for input in [0, 1] {
-        let mut block = flow.entry;
-        let mut visited = BTreeSet::new();
-        loop {
-            if !visited.insert(block) {
-                return None;
-            }
-            match flow.blocks.get(block)?.terminator {
-                Exit::Goto(next) => block = next,
-                Exit::Branch {
-                    condition,
-                    then_block,
-                    else_block,
-                } => {
-                    block = if condition_value(condition, input)? {
-                        then_block
-                    } else {
-                        else_block
-                    };
-                }
-                Exit::Return(Some(term)) => {
-                    let returned = term_value(term, input)?;
-                    // Identity Boolean storage preserves this already guarded
-                    // ordinal. Result typing and Q concern that same result.
-                    if ordinals.equals(returned, input) != Some(true) {
-                        return None;
-                    }
-                    results[usize::from(input)] = returned;
-                    break;
-                }
-                _ => return None,
-            }
-        }
-    }
-    Some(results)
+    Some((algorithm, flow))
 }
 
 #[cfg(test)]

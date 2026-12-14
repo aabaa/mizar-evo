@@ -1316,3 +1316,435 @@ fn compiled_boolean_exports_and_validated_runs() {
     }
     fs::remove_file(previous.unwrap().path()).unwrap();
 }
+
+#[test]
+fn boolean_computation_claims() {
+    use mizar_artifact::{
+        claim::{CLAIM_CLOSURE_SCHEMA_FAMILY, read_claim_closure},
+        store::{
+            PublishedArtifactReadOptions, SchemaVersion, artifact_hash_domain,
+            read_published_artifact,
+        },
+    };
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::BooleanRuntime;
+    use mizar_proof::{
+        claim::{evaluate_boolean_claims, source_claim_identity},
+        policy::VerifierPolicy,
+    };
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (base, typed, env) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&base, &typed, &env, base.module(), member).unwrap();
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/a-bool/computation.miz",
+        "bool-client",
+        "computation_case",
+        None,
+    )
+    .unwrap();
+    let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &source,
+        &typed,
+        &symbols,
+        foundation.symbols(),
+        foundation.mode(),
+    )
+    .unwrap();
+    let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+    let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    let checked = check_source_boolean_algorithm(
+        &source,
+        &typed,
+        &symbols,
+        &foundation,
+        &core,
+        &cfg,
+        snapshot,
+    )
+    .unwrap();
+    assert_eq!(checked.results(), [0, 1]);
+    let proof = checked.boolean_theorems();
+    let calls = proof.iter().flat_map(|t| &t.calls).collect::<Vec<_>>();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|c| (c.input, c.timeout_ms, c.nest, c.evidence))
+            .collect::<Vec<_>>(),
+        [
+            (true, None, None, true),
+            (false, None, None, true),
+            (true, None, None, true),
+            (true, Some(0), Some(1), false),
+            (false, Some(0), Some(1), false),
+            (false, Some(30000), Some(0), false),
+            (true, None, None, false),
+            (false, None, None, true),
+        ]
+    );
+    let package = source
+        .source_context()
+        .unwrap()
+        .file_path
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let policy = VerifierPolicy::development().with_profile_id("publish");
+    let cancel = CancellationSignal::default();
+    let runtime = BooleanRuntime::stage(&checked, &policy, package, &cancel).unwrap();
+    let stopped = CancellationSignal::default();
+    stopped.request(mizar_build::cancel::CancellationReason::ExplicitRequest);
+    assert_eq!(
+        runtime
+            .publish_computations(&checked, &policy, &stopped)
+            .unwrap_err(),
+        "computation.execution.Cancelled"
+    );
+    assert!(!package.join("claims").exists());
+    let written = runtime
+        .publish_computations(&checked, &policy, &cancel)
+        .unwrap();
+    let domain = artifact_hash_domain(CLAIM_CLOSURE_SCHEMA_FAMILY, SchemaVersion::new(1, 0));
+    let stored = read_published_artifact(
+        package,
+        &written.path,
+        PublishedArtifactReadOptions {
+            artifact_hash_domain: Some(&domain),
+            expected_artifact_hash: Some(written.artifact_hash),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let closure = read_claim_closure(&stored.value).unwrap();
+    assert!(closure.proof_evidence);
+    assert_eq!(closure.profile, "publish");
+    assert_eq!(closure.targets.len(), proof.len());
+    let mut records = Vec::new();
+    let fresh = evaluate_boolean_claims(&checked, &policy, |c| {
+        let result = runtime
+            .run(&checked, &policy, c.input, c.timeout_ms, c.nest, &cancel)
+            .unwrap();
+        let record = checked.derivation(c, result)?;
+        records.push(record.clone());
+        Ok(record)
+    })
+    .unwrap();
+    fresh.validate_stored(&closure).unwrap();
+    assert_eq!(records.len(), calls.len());
+    let algorithm = core.algorithms().iter().next().unwrap().1;
+    let owner = source_claim_identity(&algorithm.symbol);
+    let e5 = |n: usize| format!("e5:{owner}:{}..{}", calls[n].site.start, calls[n].site.end);
+    let clause = |n: usize| {
+        format!(
+            "clause:{owner}:{}..{}",
+            calls[n].site.start, calls[n].site.end
+        )
+    };
+    let mode = source_claim_identity(foundation.mode());
+    let target = |i: usize| source_claim_identity(&proof[i].symbol);
+    let get = |id: &str| closure.records.iter().find(|r| r.identity == id).unwrap();
+    for (i, used) in [(0, 0), (1, 1), (2, 2), (3, 4), (5, 7)] {
+        let decision = closure
+            .decisions
+            .iter()
+            .find(|d| d.target == target(i))
+            .unwrap();
+        assert_eq!(decision.disposition, "independent");
+        assert_eq!(
+            decision.paths,
+            [
+                vec![target(i)],
+                vec![target(i), clause(used)],
+                vec![target(i), clause(used), format!("e2:{owner}")],
+                vec![target(i), clause(used), format!("e2:{owner}"), mode.clone()],
+                vec![target(i), clause(used), e5(used)],
+                vec![target(i), clause(used), e5(used), mode.clone()],
+            ]
+        );
+        let import = get(&clause(used));
+        assert_eq!(get(&target(i)).dependencies, [clause(used)]);
+        assert_eq!(import.dependencies, [format!("e2:{owner}"), e5(used)]);
+        let payload: serde_json::Value =
+            serde_json::from_str(import.evidence_target.as_ref().unwrap()).unwrap();
+        assert_eq!(payload[6], serde_json::json!(proof[i].goal));
+        assert_eq!(
+            payload[5],
+            serde_json::json!([
+                [
+                    algorithm.params[0].var.index().to_string(),
+                    calls[used].input
+                ],
+                [
+                    algorithm.result.as_ref().unwrap().var.index().to_string(),
+                    records[used].result
+                ]
+            ])
+        );
+        assert_eq!(
+            payload[4],
+            serde_json::json!([
+                algorithm.params[0].ty_guard.unwrap().index().to_string(),
+                algorithm
+                    .result
+                    .as_ref()
+                    .unwrap()
+                    .ty_guard
+                    .unwrap()
+                    .index()
+                    .to_string(),
+                algorithm.contracts.ensures[0].index().to_string()
+            ])
+        );
+    }
+    assert_eq!(get(&target(4)).dependencies, [target(0)]);
+    assert_ne!(get(&e5(0)).evidence_hash, get(&e5(2)).evidence_hash);
+    let mut forged = closure.clone();
+    forged
+        .records
+        .iter_mut()
+        .find(|r| r.identity == target(0))
+        .unwrap()
+        .dependencies = vec![clause(2)];
+    assert_eq!(
+        fresh.validate_stored(&forged).unwrap_err(),
+        "claim closure differs from current source, evidence or policy"
+    );
+    let replay = |candidate: &[mizar_kernel::computation::BooleanDerivation],
+                  consumer: &VerifierPolicy| {
+        let mut iter = candidate.iter();
+        evaluate_boolean_claims(&checked, consumer, |_| Ok(iter.next().unwrap().clone()))
+    };
+    let dev = replay(&records, &VerifierPolicy::development()).unwrap();
+    assert!(!dev.record().proof_evidence);
+    assert_eq!(
+        dev.validate_stored(&closure).unwrap_err(),
+        "claim closure differs from current source, evidence or policy"
+    );
+    assert_eq!(
+        replay(&records, &policy.clone().with_kernel_evidence_formats([])).unwrap_err(),
+        "computation.evidence_policy"
+    );
+    for reason in [
+        "input",
+        "rule",
+        "context",
+        "occurrence",
+        "transition",
+        "result",
+    ] {
+        let mut bad = records.clone();
+        match reason {
+            "input" => bad[0].input = false,
+            "rule" => bad[0].rule += 1,
+            "context" => bad[0].context = mizar_session::hash_text("foreign snapshot"),
+            "occurrence" => bad.swap(0, 2),
+            "transition" => {
+                bad[0].path.pop().unwrap();
+            }
+            "result" => bad[0].result = false,
+            _ => unreachable!(),
+        }
+        assert_eq!(replay(&bad, &policy).unwrap_err(), format!("e5.{reason}"));
+    }
+    // The earlier Yes citation already proves Mixed. This unused false call
+    // must still be attempted and accepted before any closure can be returned.
+    for failure in ["SemanticFailure", "Timeout"] {
+        let mut prior = records.iter();
+        let error = evaluate_boolean_claims(&checked, &policy, |call| {
+            if call.site == calls[5].site {
+                return Err(format!("computation.execution.{failure}"));
+            }
+            Ok(prior.next().unwrap().clone())
+        })
+        .unwrap_err();
+        assert_eq!(error, format!("computation.execution.{failure}"));
+        assert_eq!(prior.len(), 3);
+    }
+    let mut bad = records.clone();
+    bad[5].result = true;
+    assert_eq!(replay(&bad, &policy).unwrap_err(), "e5.result");
+    let stale = source.source_context().unwrap();
+    std::fs::write(&stale.file_path, format!("{}\n", stale.source_text)).unwrap();
+    assert_eq!(replay(&records, &policy).unwrap_err(), "e5.stale_source");
+}
+
+#[test]
+fn boolean_computation_source_refusals_and_branches() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_checker::type_checker::check_source_boolean_algorithm_types;
+    use mizar_driver::runtime::BooleanRuntime;
+    use mizar_frontend::orchestration::DiagnosticCode;
+    use mizar_proof::{claim::evaluate_boolean_claims, policy::VerifierPolicy};
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (base, typed, env) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&base, &typed, &env, base.module(), member).unwrap();
+    let path = std::env::temp_dir().join(format!("mizar-e5-{}.miz", std::process::id()));
+    let load = |text: String| {
+        std::fs::write(&path, text).unwrap();
+        inputs(
+            path.to_str().unwrap(),
+            "bool-client",
+            "computation_cases",
+            None,
+        )
+    };
+    let prefix = std::fs::read_to_string(root().join("tests/fixtures/a-bool/labeled.miz")).unwrap();
+    let single =
+        |payload: &str| format!("{prefix}theorem Goal: true = true by computation({payload});\n");
+    for (option, reason) in [
+        ("replay: true", "expected computation option"),
+        ("run: mandatory", "expected computation option"),
+        (
+            "evidence: 1",
+            "expected `true` or `false` after computation option `:`",
+        ),
+        (
+            "timeout: true",
+            "expected numeral after computation option `:`",
+        ),
+    ] {
+        let diagnostics = load(single(&format!("identity_bool(true), {option}"))).unwrap_err();
+        assert!(diagnostics.iter().any(|d| matches!(&d.code,DiagnosticCode::Syntax(s) if s.as_ref()=="malformed_justification") && d.message.as_ref()==reason),"{option}: {diagnostics:?}");
+    }
+    for (payload, reason) in [
+        ("IdentityBool(true)", "unresolved_algorithm"),
+        ("unknown(true)", "unresolved_algorithm"),
+        ("identity_bool(0)", "expected_literal"),
+        ("identity_bool(true,false)", "application_arity"),
+        ("identity_bool(true), steps: 8", "retired_option"),
+        (
+            "identity_bool(true), timeout: 1, timeout: 0",
+            "invalid_option",
+        ),
+        (
+            "identity_bool(true), evidence: true, evidence: false",
+            "invalid_option",
+        ),
+        ("identity_bool(true), nest: 4294967296", "invalid_limit"),
+        ("nest: 2, identity_bool(false)", "application_after_option"),
+        (
+            "identity_bool(true), evidence: true, identity_bool(false)",
+            "application_after_option",
+        ),
+        ("evidence: true", "expected_application"),
+    ] {
+        let (source, typed, symbols) = load(single(payload)).unwrap();
+        assert_eq!(
+            check_source_boolean_algorithm_types(
+                &source,
+                &typed,
+                &symbols,
+                foundation.symbols(),
+                foundation.mode()
+            )
+            .unwrap_err(),
+            format!("boolean.{reason}"),
+            "{payload}"
+        );
+    }
+    let branch = std::fs::read_to_string(root().join("tests/fixtures/a-bool/branch.miz")).unwrap();
+    let branch = format!(
+        "{branch}theorem L: false = false by computation(boolean_branch(false));
+theorem R: true = true by computation(boolean_branch(true));\n"
+    );
+    let policy = VerifierPolicy::development().with_require_kernel_certificates(true);
+    for (text, wrong) in [(single("identity_bool(false)"), true), (branch, false)] {
+        let (source, typed, symbols) = load(text).unwrap();
+        let check = check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+        let checked = check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &cfg,
+            snapshot,
+        )
+        .unwrap();
+        let cancel = CancellationSignal::default();
+        let package = source
+            .source_context()
+            .unwrap()
+            .file_path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let runtime = BooleanRuntime::stage(&checked, &policy, package, &cancel).unwrap();
+        let result = runtime.publish_computations(&checked, &policy, &cancel);
+        if wrong {
+            assert_eq!(result.unwrap_err(), "computation.unproved_goal");
+            assert!(!package.join("claims").exists());
+            continue;
+        }
+        result.unwrap();
+        let mut records = Vec::new();
+        let claims = evaluate_boolean_claims(&checked, &policy, |call| {
+            let record = checked.derivation(
+                call,
+                runtime
+                    .run(
+                        &checked,
+                        &policy,
+                        call.input,
+                        call.timeout_ms,
+                        call.nest,
+                        &cancel,
+                    )
+                    .unwrap(),
+            )?;
+            records.push(record.clone());
+            Ok(record)
+        })
+        .unwrap();
+        assert!(claims.record().proof_evidence);
+        assert_ne!(records[0].path, records[1].path);
+        records[0].path = records[1].path.clone();
+        assert_eq!(
+            checked
+                .import_boolean_clause(0, 0, &records[0])
+                .unwrap_err(),
+            "e5.transition"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}

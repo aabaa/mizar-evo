@@ -5590,7 +5590,12 @@ impl SourceVariableScopeResolver {
         let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
         let (block, boolean) = match items {
             [block] => (*block, false),
-            [import, block] if view(*import)?.kind() == &K::ImportItem => {
+            [import, block, rest @ ..]
+                if view(*import)?.kind() == &K::ImportItem
+                    && rest
+                        .iter()
+                        .all(|id| view(*id).is_ok_and(|node| node.kind() == &K::TheoremItem)) =>
+            {
                 let mut tokens = Vec::new();
                 let mut pending = vec![*import];
                 while let Some(id) = pending.pop() {

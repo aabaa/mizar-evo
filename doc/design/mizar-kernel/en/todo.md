@@ -2,6 +2,7 @@
 
 > Canonical language: English. Japanese companion: [../ja/todo.md](../ja/todo.md).
 
+- [A1b](../../task_contracts/en/A1b.md) · [Boolean E5](computation.md)
 - [ ] [KERNEL-LOGICAL-INDEPENDENCE](../../task_contracts/en/KERNEL-LOGICAL-INDEPENDENCE.md) — logical/source-specific assurance boundary; reuse P6 and the reviewed FOL export design; implementation conditional on findings.
 
 ## Status Legend

@@ -1449,12 +1449,20 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
-        if allow_computation && self.is_reserved_word_at(cursor, "computation") {
-            let computation = self.parse_computation_justification_with_definition_boundary_at(
-                cursor,
-                stop_at_definition_content_start,
-                allow_thesis_input,
-            );
+        let first =
+            (allow_computation && self.is_reserved_word_at(cursor, "computation")).then(|| {
+                self.parse_computation_justification_with_definition_boundary_at(
+                    cursor,
+                    stop_at_definition_content_start,
+                    allow_thesis_input,
+                )
+            });
+        // Preserve the singleton surface and recovery shared by existing consumers.
+        if first
+            .as_ref()
+            .is_some_and(|c| !self.is_reserved_symbol_at(c.next_position, ","))
+        {
+            let computation = first.expect("checked singleton");
             cursor = computation.next_position;
             children.push(computation.id);
             recovery_nodes.extend(computation.recovery_nodes);
@@ -1468,6 +1476,9 @@ impl Parser {
             let references = self.parse_reference_list_with_definition_boundary_at(
                 cursor,
                 stop_at_definition_content_start,
+                allow_computation,
+                allow_thesis_input,
+                first,
             );
             cursor = references.next_position;
             children.push(references.id);
@@ -1490,12 +1501,21 @@ impl Parser {
         &mut self,
         position: usize,
         stop_at_definition_content_start: bool,
+        allow_computation: bool,
+        allow_thesis_input: bool,
+        first: Option<ParsedTypeNode>,
     ) -> ParsedTypeNode {
         let mut children = Vec::new();
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
         let mut expecting_reference = true;
 
+        if let Some(first) = first {
+            children.push(first.id);
+            recovery_nodes.extend(first.recovery_nodes);
+            cursor = first.next_position;
+            expecting_reference = false;
+        }
         loop {
             if self.is_reserved_symbol_at(cursor, ",") {
                 if expecting_reference {
@@ -1517,10 +1537,22 @@ impl Parser {
                 break;
             }
 
-            if let Some(reference) = self.parse_reference_with_definition_boundary_at(
-                cursor,
-                stop_at_definition_content_start,
-            ) {
+            let reference = if allow_computation && self.is_reserved_word_at(cursor, "computation")
+            {
+                Some(
+                    self.parse_computation_justification_with_definition_boundary_at(
+                        cursor,
+                        stop_at_definition_content_start,
+                        allow_thesis_input,
+                    ),
+                )
+            } else {
+                self.parse_reference_with_definition_boundary_at(
+                    cursor,
+                    stop_at_definition_content_start,
+                )
+            };
+            if let Some(reference) = reference {
                 cursor = reference.next_position;
                 children.push(reference.id);
                 recovery_nodes.extend(reference.recovery_nodes);

@@ -2268,7 +2268,7 @@ Lexerはfailを予約する。message形式はlexical authority決定待ち。�
 オプション名 `evidence` は Identifier または UserSymbol で、値は予約語の
 `true` または `false` に限る。`replay:` は通常の回復処理で拒否する。
 ソース順・範囲・数値の検査を維持する。steps 専用の定理処理は evidence を
-`theorems.source.invalid` で拒否する。`steps` の残る撤去、順序・重複の検査と実行は A1b が扱う。
+`theorems.source.invalid` で拒否する。単一の計算の形を維持し、混合参照は順序にかかわらず ReferenceList で表す。旧 `steps` 構文に計算承認はない。
 
 ## Terminating Algorithm Label Boundary
 
