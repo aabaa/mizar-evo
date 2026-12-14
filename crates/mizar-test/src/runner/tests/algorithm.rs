@@ -128,8 +128,9 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
         base.replace("algorithm", "terminating algorithm"),
         base.replace("result = b", "b = result"),
         base.replace(" ensures result = b", ""),
-        base.replace("ensures result = b", "ensures result = b ensures result = b"),
+        base.replace("ensures result = b", "ensures result = b requires b = b"),
         base.replace("return child(b)", "return b"),
+        base.replace("ensures result = b", "ensures result = b ensures result = b"),
     ].into_iter().enumerate() {
         fs::write(&path, &text).unwrap();
         let input = SourceInput {
@@ -176,6 +177,7 @@ fn unary_caller_ensures_e1_typing_witness_draft_retains_native_capture() {
         let lowered = check_source_unary_child_call(&source, symbols, &typed)
             .and_then(|check| mizar_core::elaborator::lower_source_unary_child_call(&check));
         if index >= 6 { assert!(lowered.is_err(), "source {index}"); }
+        if index == 8 { assert_eq!(lowered.as_ref().unwrap_err(), "algorithms.unsupported_unary_child_call"); }
         let (core, request) = if index >= 4 {
             lowered.unwrap_or_else(|_| {
                 let (_, core, request) = genuine_inputs.as_ref().unwrap();
@@ -3104,8 +3106,9 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
         base.replace("algorithm", "terminating algorithm"),
         base.replace("result = b", "b = result"),
         base.replace(" ensures result = b", ""),
-        base.replace("ensures result = b", "ensures result = b ensures result = b"),
+        base.replace("ensures result = b", "ensures result = b requires b = b"),
         base.replace("return child(b)", "return b"),
+        base.replace("ensures result = b", "ensures result = b ensures result = b"),
     ].into_iter().enumerate() {
         fs::write(&path, &text).unwrap();
         let input = SourceInput {
@@ -3152,6 +3155,7 @@ fn unary_caller_ensures_e4_witness_draft_retains_native_capture() {
         let lowered = check_source_unary_child_call(&source, symbols, &typed)
             .and_then(|check| mizar_core::elaborator::lower_source_unary_child_call(&check));
         if index >= 6 { assert!(lowered.is_err(), "source {index}"); }
+        if index == 8 { assert_eq!(lowered.as_ref().unwrap_err(), "algorithms.unsupported_unary_child_call"); }
         let (core, request) = if index >= 4 {
             lowered.unwrap_or_else(|_| {
                 let (_, core, request) = genuine_inputs.as_ref().unwrap();
@@ -9144,6 +9148,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
     for (label, text) in [
         ("requires", base.replace("ensures result = b", "requires b = b")),
         ("callee_clause", base.replace("child(a) -> object do", "child(a) -> object ensures result = a do")),
+        ("out_of_order", base.replace("ensures result = b", "ensures result = b requires b = b")),
         ("duplicate", base.replace("ensures result = b", "ensures result = b ensures result = b")),
         ("reversed", base.replace("result = b", "b = result")),
         ("other_equality", base.replace("result = b", "b = b")),
@@ -9156,7 +9161,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         ("result_shadow", base.replace("let b ", "let result ").replace("caller(b)", "caller(result)").replace("result = b", "result = result").replace("child(b)", "child(result)")),
     ] {
         let (frontend, source, collected) = source_registration_owner_inputs(&text, "unary-child", "clauses", 0);
-        if label == "duplicate" {
+        if label == "out_of_order" {
             assert_eq!(frontend.diagnostics.len(), 1);
             assert_eq!(frontend.diagnostics[0].message.as_ref(), "duplicate or out-of-order algorithm verification clause");
         } else {
@@ -9166,7 +9171,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
             source.arena().iter().map(|(id, node)| TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
                 .with_resolved_node(id).with_children(node.children().iter().map(|child| TypedNodeId::new(child.index())).collect())).collect()).unwrap();
         let received = super::super::source_registration_receiver(&source, nodes);
-        if label == "duplicate" {
+        if label == "out_of_order" {
             assert_eq!(received.err().unwrap(), "typed AST source statement handoff is inconsistent");
             let error = generate_e4(&source, &typed, collected.env(), &core, &request).unwrap_err();
             assert_eq!(generate_e1(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -9257,6 +9262,7 @@ fn unary_caller_ensures_refuses_unsupported_source_clauses() {
         } else {
             let typed = received.unwrap();
             let error = check_source_unary_child_call(&source, collected.env(), &typed).unwrap_err();
+            if label == "duplicate" { assert_eq!(error, "algorithms.unsupported_unary_child_call"); }
             assert_eq!(mizar_vc::generator::generate_source_unary_child_call_caller_e2_request(
                 &source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
             assert_eq!(generate_e4(&source, &typed, collected.env(), &core, &request).unwrap_err(), error, "{label}");
@@ -12660,7 +12666,7 @@ fn algorithm_formula_rhs_preserves_direct_payloads_terms_and_statement_boundarie
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v35");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v36");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v24");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -13023,7 +13029,7 @@ fn algorithm_boolean_operands_preserve_references_predicates_and_declaration_tai
     assert_eq!(token_key.parser_lexing_plan, retained_token.parser_lexing_plan);
     assert_ne!(token_key.stable_hash(), retained_token.stable_hash());
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v35");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v36");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v28");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

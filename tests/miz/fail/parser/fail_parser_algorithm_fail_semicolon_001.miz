@@ -2,12 +2,12 @@ definition
   algorithm missing_semicolons()
   do
     if thesis do
-      fail
+      fail("stop")
     else
       return;
     end;
     while thesis do
-      fail
+      fail("stop")
     end;
     return;
   end;

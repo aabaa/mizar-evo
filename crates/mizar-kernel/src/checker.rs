@@ -5141,6 +5141,70 @@ pub fn check_tg_finite_ordinals(interface: Hash) -> Option<TgFiniteOrdinals> {
     })
 }
 
+// Fixed TG Pair/Extensionality instances on the checked ordinal witnesses.
+// FiniteRecordDerivation's canonical sets identify sets by exactly their members;
+// pair_parts proves decomposition, and project proves the unique graph edge.
+// No native tuple, caller axiom or opaque inequality enters this derivation.
+pub(crate) fn check_boolean_pairing(core: &CoreIr, ordinals: &TgFiniteOrdinals) -> Option<()> {
+    if builtin_tg_digest()? != ordinals.interface_digest() {
+        return None;
+    }
+    let mut proof = FiniteRecordDerivation::new(core);
+    let zero = proof.set(vec![]);
+    let one = proof.set(vec![zero]);
+    let bits = [zero, one];
+    if ordinals.equals(0, 1)?
+        || ordinals.member(0, 0)?
+        || ordinals.member(1, 0)?
+        || !ordinals.member(0, 1)?
+        || ordinals.member(1, 1)?
+        || !proof.ground(zero)
+        || !proof.ground(one)
+        || zero == one
+    {
+        return None;
+    }
+    let pair = |proof: &mut FiniteRecordDerivation<'_>, x, y| {
+        let singleton = proof.set(vec![x]);
+        let doubleton = proof.set(vec![x, y]);
+        proof.set(vec![singleton, doubleton])
+    };
+    let mut encodings = BTreeSet::new();
+    for x in bits {
+        for y in bits {
+            // Three approved Pair instances construct {{x},{x,y}} uniquely.
+            let tuple = pair(&mut proof, x, y);
+            if !encodings.insert(tuple) || proof.pair_parts(tuple)? != (x, y) {
+                return None;
+            }
+            let edges = vec![pair(&mut proof, zero, x), pair(&mut proof, one, y)];
+            let record = proof.set(edges);
+            if proof.project(record, zero)? != x || proof.project(record, one)? != y {
+                return None;
+            }
+            // The full four-case enumeration proves normalization is identity
+            // on each complete Boolean guard. Replacing either coordinate
+            // constructs another admitted encoding, preserving its sibling.
+            for (lane, key) in bits.iter().enumerate() {
+                for replacement in bits {
+                    let mut updated = Vec::new();
+                    for (field, old) in [(zero, x), (one, y)] {
+                        let value = if field == *key { replacement } else { old };
+                        updated.push(pair(&mut proof, field, value));
+                    }
+                    let updated = proof.set(updated);
+                    if proof.project(updated, *key)? != replacement
+                        || proof.project(updated, bits[1 - lane])? != [x, y][1 - lane]
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    (encodings.len() == 4).then_some(())
+}
+
 /// Checks the bounded Boolean identity's E2 and all-execution E4 independently.
 /// The mode interpretation is conditional on its conservative source definition;
 /// VC must authenticate that definition and the original source/obligation joins.
@@ -5152,7 +5216,44 @@ pub fn check_boolean_algorithm(
     mode: &str,
     ordinals: &TgFiniteOrdinals,
 ) -> Option<[u8; 2]> {
-    crate::computation::boolean_paths(core, cfg, mode, ordinals).map(|paths| paths.map(|p| p.0))
+    boolean_profile(core, cfg, mode, ordinals)?;
+    let paths = crate::computation::boolean_paths(core, cfg, mode, ordinals).ok()?;
+    let results = [paths[0].0?, paths[1].0?];
+    (results == [0, 1]).then_some(results)
+}
+
+pub(crate) fn boolean_guard(
+    core: &CoreIr,
+    guard: CoreFormulaId,
+    variable: CoreVarId,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+) -> bool {
+    use CoreFormulaKind as F;
+    let variable_term = |id, variable| {
+        core.terms()
+            .get(id)
+            .is_some_and(|term| term.kind == CoreTermKind::Var(variable))
+    };
+    let Some(F::And(parts)) = core.formulas().get(guard).map(|f| &f.kind) else {
+        return false;
+    };
+    let [nominal, alternatives] = parts.as_slice() else {
+        return false;
+    };
+    let Some(F::TypePred { subject, ty }) = core.formulas().get(*nominal).map(|f| &f.kind) else {
+        return false;
+    };
+    if ty.as_str() != mode || !variable_term(*subject, variable) {
+        return false;
+    }
+    let Some(F::Or(choices)) = core.formulas().get(*alternatives).map(|f| &f.kind) else {
+        return false;
+    };
+    choices.len() == 2 && choices.iter().enumerate().all(|(value, choice)| {
+            let Some(F::Equals { left, right }) = core.formulas().get(*choice).map(|f| &f.kind) else { return false; };
+            variable_term(*left, variable) && matches!(core.terms().get(*right).map(|t| &t.kind), Some(CoreTermKind::Numeral(text)) if ordinals.numeral(text) == Some(value as u8))
+        })
 }
 
 pub(crate) fn boolean_profile<'a>(
@@ -5166,92 +5267,24 @@ pub(crate) fn boolean_profile<'a>(
 )> {
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
-    use mizar_core::control_flow::build_control_flow_ir;
-    let mut algorithms = core.algorithms().iter();
-    let (algorithm_id, algorithm) = algorithms.next()?;
-    if algorithms.next().is_some() {
-        return None;
-    }
-    let [parameter] = algorithm.params.as_slice() else {
-        return None;
-    };
+    // E5 additionally requires the original direct identity contract and body.
+    let (algorithm, flow) = crate::computation::state_profile(core, cfg, mode, ordinals).ok()?;
+    let parameter = &algorithm.params[0];
     let result = algorithm.result.as_ref()?;
-    if core.has_error_nodes()
-        || !core.diagnostics().is_empty()
-        || core.items().len() != 1
-        || !core.definitions().is_empty()
-        || !core.proofs().is_empty()
-        || !core.generated().is_empty()
-        || core.terms().len() > 32
+    if core.terms().len() > 32
         || core.formulas().len() > 64
+        || flow.blocks.len() > 8
         || !algorithm.declared_terminating
-        || !algorithm.diagnostics.is_empty()
-        || !algorithm.ghost_effects.is_empty()
-        || parameter.role.as_str() != "parameter"
-        || result.role.as_str() != "result"
-        || parameter.var == result.var
         || !algorithm.contracts.requires.is_empty()
-        || !algorithm.contracts.invariants.is_empty()
-        || !algorithm.contracts.assertions.is_empty()
-        || !algorithm.contracts.decreasing.is_empty()
         || algorithm.contracts.ensures.len() != 1
     {
         return None;
-    }
-    // Refuse every compound/cyclic term before rebuilding CFG. The only values
-    // have the checked ordinary numeral interpretation or a bound variable.
-    for (_, term) in core.terms().iter() {
-        match &term.kind {
-            CoreTermKind::Var(_) => {}
-            CoreTermKind::Numeral(text) if ordinals.numeral(text).is_some() => {}
-            _ => return None,
-        }
-    }
-    // This profile is constructed in dependency order; other formula grammars
-    // and cycles are outside it, including unused malformed graphs.
-    for (id, formula) in core.formulas().iter() {
-        let children = match &formula.kind {
-            F::And(children) | F::Or(children) => children.as_slice(),
-            F::Not(child) => std::slice::from_ref(child),
-            F::TypePred { .. } | F::Equals { .. } => &[],
-            _ => return None,
-        };
-        if children.iter().any(|child| child.index() >= id.index()) {
-            return None;
-        }
     }
     let variable_term = |id, variable| {
         core.terms()
             .get(id)
             .is_some_and(|term| term.kind == CoreTermKind::Var(variable))
     };
-    let complete_guard = |guard, variable| {
-        let Some(F::And(parts)) = core.formulas().get(guard).map(|f| &f.kind) else {
-            return false;
-        };
-        let [nominal, alternatives] = parts.as_slice() else {
-            return false;
-        };
-        let Some(F::TypePred { subject, ty }) = core.formulas().get(*nominal).map(|f| &f.kind)
-        else {
-            return false;
-        };
-        if ty.as_str() != mode || !variable_term(*subject, variable) {
-            return false;
-        }
-        let Some(F::Or(choices)) = core.formulas().get(*alternatives).map(|f| &f.kind) else {
-            return false;
-        };
-        choices.len() == 2 && choices.iter().enumerate().all(|(value, choice)| {
-            let Some(F::Equals { left, right }) = core.formulas().get(*choice).map(|f| &f.kind) else { return false; };
-            variable_term(*left, variable) && matches!(core.terms().get(*right).map(|t| &t.kind), Some(CoreTermKind::Numeral(text)) if ordinals.numeral(text) == Some(value as u8))
-        })
-    };
-    if !complete_guard(parameter.ty_guard?, parameter.var)
-        || !complete_guard(result.ty_guard?, result.var)
-    {
-        return None;
-    }
     let postcondition = *algorithm.contracts.ensures.first()?;
     let F::Equals { left, right } = &core.formulas().get(postcondition)?.kind else {
         return None;
@@ -5262,18 +5295,17 @@ pub(crate) fn boolean_profile<'a>(
     let [root] = algorithm.statements.as_slice() else {
         return None;
     };
-    let statement = |id| {
-        let statement = core.algorithm_statements().get(id)?;
-        (statement.owner == algorithm_id && statement.diagnostics.is_empty())
-            .then_some(&statement.kind)
-    };
+    let statement = |id| core.algorithm_statements().get(id).map(|s| &s.kind);
     match statement(*root)? {
         S::Return(Some(_)) if core.algorithm_statements().len() == 1 => {}
         S::If {
+            condition,
             then_body,
             else_body,
-            ..
         } if core.algorithm_statements().len() == 3 => {
+            if !matches!(core.formulas().get(*condition)?.kind, F::Equals { .. }) {
+                return None;
+            }
             let ([yes], [no]) = (then_body.as_slice(), else_body.as_slice()) else {
                 return None;
             };
@@ -5287,15 +5319,6 @@ pub(crate) fn boolean_profile<'a>(
             }
         }
         _ => return None,
-    }
-    // The complete source-derived CFG is the permitted transition relation.
-    // Never remove failure/stuck paths or infer total return from E2.
-    if cfg != &build_control_flow_ir(core) {
-        return None;
-    }
-    let flow = cfg.flows.get(*cfg.flow_map.get(&algorithm_id)?)?;
-    if !flow.diagnostics.is_empty() || flow.blocks.len() > 8 {
-        return None;
     }
     Some((algorithm, flow))
 }

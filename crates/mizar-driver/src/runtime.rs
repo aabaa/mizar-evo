@@ -20,6 +20,7 @@ use std::{
 #[non_exhaustive]
 pub enum ExecutionError {
     InvalidArtifact,
+    Precondition,
     SemanticFailure,
     MandatoryRejection,
     Depth,
@@ -87,6 +88,7 @@ fn main() {
     let reply = match catch_unwind(|| enter(|| algorithm(&input))) {
         Ok(false) => "1B10",
         Ok(true) => "1B11",
+        Err(payload) if payload.is::<(&'static str,)>() => "1E1F",
         Err(payload) => match payload.downcast_ref::<Stop>() {
             Some(Stop::Failure) => "1E1F",
             Some(Stop::Mandatory) => "1E1M",
@@ -167,6 +169,9 @@ impl BooleanRuntime {
             return Err(Cancelled);
         }
         let context = binding(checked, consumer, &self.rust, &self.map)?;
+        if !checked.admits(input) {
+            return Err(Precondition);
+        }
         let mut open = OpenOptions::new();
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::custom_flags(

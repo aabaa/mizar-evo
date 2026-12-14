@@ -2111,7 +2111,9 @@ returns. The former `SnapshotStatement` for `snapshot` is retired.
 shared `as TypeExpression`, and optional syntax-level justifications.
 `AssignmentStatement` represents ordinary and `ghost` assignment to a
 syntactic `Lvalue`, preserving dotted targets without resolving selector or
-namespace roles. `ReturnStatement` covers `return` and may own a term or
+namespace roles. Tuple assignment preserves parenthesized lists of at least two
+identifier-only `Lvalue` children and a term RHS. Obsolete ghost assignment
+remains a parser surface; Checker rejects it. `ReturnStatement` covers `return` and may own a term or
 selected formula and a syntax-level justification.
 
 The retired `ClaimBlockItem` for top-level `claim name do ... end;` used to
@@ -2182,12 +2184,12 @@ Match patterns preserve a direct `TermExpression` or explicitly selected `Formul
 Task 34 adds parser-visible syntax for Chapter 20 verification clauses:
 
 ```ebnf
-algorithm_def ::= ( "terminating" "algorithm" [ identifier ":" ] | "algorithm" ) identifier
+algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ identifier ":" ] | "algorithm" ) identifier
                   [ template_loci ] algorithm_parameters [ "->" type_expression ]
-                  [ requires_clause ] [ ensures_clause ] [ decreasing_clause ]
+                  { requires_clause } { ensures_clause } [ decreasing_clause ]
                   algorithm_body ";" ;
 requires_clause  ::= "requires" formula ;
-ensures_clause   ::= "ensures" formula ;
+ensures_clause   ::= [ "unsafe" ] "ensures" formula ;
 decreasing_clause ::= "decreasing" term_list ;
 
 while_stmt ::= "while" formula "do"
@@ -2214,10 +2216,10 @@ term_list ::= term_expression { "," term_expression } ;
 `LoopDecreasingClause`, `AssertStatement`, and `TermList` preserve the clause
 source shape without generating verification conditions or checking
 termination. Header clauses are accepted in fixed order (`requires`, `ensures`,
-then header `decreasing`) with at most one instance each; duplicate or
-out-of-order header verification keywords are diagnosed and recovered to the
-algorithm body boundary. `terminating algorithm` is accepted both directly and
-through `public` / `private` visible definition wrappers.
+then header `decreasing`), permitting repeated requires and ensures but one
+decreasing clause. Out-of-order clauses and duplicate decreasing clauses recover
+to the body boundary. Optional `unsafe` tokens stay inside termination or ensures
+nodes. Terminating forms also work through visible definition wrappers.
 
 Loop verification clauses are accepted only as the leading clause block after a
 loop `do`. `while` accepts both `invariant` and `decreasing`; range and
@@ -2400,8 +2402,12 @@ Raw x qua non empty R is a complete ordinary term candidate at either site; grou
 Regression controls preserve mixed type/value ownership, task-31 wrappers, primary/operators, of/over, ordinary-qua fields and Binder formula/iterative syntax; fresh bracket value/type/recovery fixtures pin both payload sites. The derived raw attributed-qua rejection unit becomes positive syntax coverage, with separate real consumer-negative type-role/narrowing/reference tests.
 
 ## Bare algorithm failure
-Spec20.2.6/AppendixA.A20 admit `fail;` in existing algorithm statement lists, nested branches/loops and annotation hosts. Dispatch directly to the existing keyword/semicolon parser and include fail in statement-start recognition; preserve its existing missing-semicolon boundary recovery and top-level rejection. No terminating/ghost/type check, message/report parsing, new diagnostics or recovery algorithm is introduced.
-The actual lexer reserves fail. Unsupported message forms await the separate lexical authority decision. Tests use fresh parse-only pass/missing-semicolon/non-algorithm sources, inspect valid successors and source/typed/cache replay, and retain all existing oracles.
+§20.2.6/Appendix A.20 require `fail("literal");`. `FailStatement` retains the keyword,
+parentheses, string token and semicolon. Missing delimiters or a nonliteral message
+receive malformed-term diagnostics; existing semicolon recovery preserves branch
+boundaries and successors. Top-level failure remains rejected. Flat, nested,
+terminating syntax, annotation hosts, typed views and cache replay retain coverage;
+termination and ghost restrictions belong to Checker.
 
 ## Expr type syntax
 Chapter 3.3/A3: TypeHead preserves `expr`, required `of` and a recursive TypeExpression. On an explicit `expr of` target only, retain exactly an unqualified `Identifier` token spelled `boolean` with no following dot as the raw target: emit the existing one-token `TypeHead` under a one-token `TypeExpression`, preserving the original range. The expr type-end probe mirrors this exact condition. This does not broaden Chapter 3.3 `builtin_type` (`object` / `set`), shared builtin helpers, ordinary type starts, ordinary Boolean term or template-actual parsing, `UserSymbol` `boolean`, or qualified paths. Raw spelling supplies no type identity, visibility or semantic certification. Explicit expr-led of/over actuals remain type candidates; bounded-type eligibility remains unchanged. Missing `of` and operand recovery, nested required-type policies/lookahead, placement, covariance, constructor roles and reflection retain their existing owners.

@@ -189,6 +189,15 @@ E2 とは独立に検査する。同じ返却 ordinal の result guard と postc
 immutable parameter と単一の値 Return に限定され、Boolean/branch は対象外である。
 構造的 CFG の void transport はこの admission の対象外のままである。
 
+状態拡張は [finite computation](computation.md) が所有し、完全な Boolean guard を持つ
+初期化済み local、代入、入れ子分岐、複数の requires/plain ensures と semantic failure を
+認める。scalar 遷移の前に、既存の有限 record 規則と検査済み 0/1 witness による固定の
+TG Pair/extensionality 導出を検査する。四つの Kuratowski encoding は相異なり一意に分解でき、
+二キー record の射影は宣言順の成分を復元し、Boolean 成分の置換は sibling と完全 guard を
+保存する。VC が source の constructor/owning-field 順序と正確な scalarization、tuple の
+凍結 capture を認証する。host tuple 解釈や新公理を前提にしない。元の `boolean_profile`、
+`check_boolean_algorithm` と E5 admission は上記の identity-only 制限を維持する。
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var` は証明受理経路から分離した条件付き局所検査である。

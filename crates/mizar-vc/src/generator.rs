@@ -7109,7 +7109,8 @@ pub struct BooleanAlgorithmValidation<'a> {
     flow: &'a ControlFlowOutput,
     foundation: &'a BooleanFoundation,
     snapshot: BuildSnapshotId,
-    paths: [(u8, Vec<mizar_core::control_flow::BasicBlockId>); 2],
+    paths: [mizar_kernel::computation::BooleanPath; 2],
+    assumptions: Vec<SourceRange>,
     theorems: Vec<mizar_checker::type_checker::BooleanTheorem>,
     vcs: VcSet,
     spelling: String,
@@ -7160,7 +7161,17 @@ impl BooleanAlgorithmValidation<'_> {
         ))
     }
 
-    pub const fn results(&self) -> [u8; 2] {
+    /// Only normal exits have a result. An excluded input has no initial path.
+    pub fn admits(&self, input: bool) -> bool {
+        !self.paths[usize::from(input)].1.is_empty()
+    }
+
+    /// Original unsafe clauses, never used to discharge ordinary obligations.
+    pub fn assumptions(&self) -> &[SourceRange] {
+        &self.assumptions
+    }
+
+    pub const fn results(&self) -> [Option<u8>; 2] {
         [self.paths[0].0, self.paths[1].0]
     }
 
@@ -7204,6 +7215,9 @@ impl BooleanAlgorithmValidation<'_> {
         application: usize,
         record: &mizar_kernel::computation::BooleanDerivation,
     ) -> Result<mizar_kernel::computation::BooleanClause, String> {
+        if !self.assumptions.is_empty() {
+            return Err("e5.assumption".into());
+        }
         let call = self
             .theorems
             .get(theorem)
@@ -7280,19 +7294,32 @@ pub fn check_source_boolean_algorithm<'a>(
         &foundation.mode,
     )?;
     let replay = mizar_core::elaborator::lower_source_algorithms(&check)?;
-    if replay != *core || mizar_core::control_flow::build_control_flow_ir(core) != *flow {
+    if replay != *core {
         return Err(invalid());
     }
-    let generation = GenerationSchemaVersion::new("boolean-source-v1");
-    let schema = VcSchemaVersion::new("boolean-vc-v1");
-    let vcs = boolean_algorithm_requests(core, flow, snapshot, &generation, &schema)?;
+    // The Kernel independently rebuilds and compares the entire CFG, including
+    // assignment effects and joined contexts, before we consume any flow site.
     let checked = mizar_kernel::computation::boolean_paths(
         core,
         flow,
         &format!("mode:{:?}", foundation.mode),
         &foundation.ordinals,
-    )
-    .ok_or_else(|| "boolean.e2_e4_refused".to_owned())?;
+    )?;
+    let mut assumptions = Vec::new();
+    for (_, node) in typed.iter() {
+        if matches!(
+            (node.kind.as_str(), node.children.len()),
+            ("AlgorithmEnsuresClause", 3) | ("AlgorithmTerminationClause", 2)
+        ) {
+            let mizar_session::SourceAnchor::Range(range) = node.anchor else {
+                return Err(invalid());
+            };
+            assumptions.push(range);
+        }
+    }
+    let generation = GenerationSchemaVersion::new("boolean-source-v1");
+    let schema = VcSchemaVersion::new("boolean-vc-v1");
+    let vcs = boolean_algorithm_requests(core, flow, snapshot, &generation, &schema)?;
     let packages = [client_package, base_package];
     Ok(BooleanAlgorithmValidation {
         spelling: symbols
@@ -7309,6 +7336,7 @@ pub fn check_source_boolean_algorithm<'a>(
         foundation,
         snapshot,
         paths: checked,
+        assumptions,
         theorems: check.boolean_theorems().to_vec(),
         vcs,
     })
@@ -7335,11 +7363,12 @@ fn boolean_algorithm_requests(
     let flow_id = *flow.flow_map.get(&algorithm).ok_or_else(invalid)?;
     let handoff = mizar_core::control_flow::build_obligation_seed_handoff(core, flow);
     let mut vcs = raw.vcs().to_vec();
-    if vcs.is_empty()
-        || vcs
-            .iter()
-            .any(|vc| vc.kind != VcKind::AlgorithmPostcondition)
-    {
+    if vcs.iter().any(|vc| {
+        !matches!(
+            vc.kind,
+            VcKind::AlgorithmPrecondition | VcKind::AlgorithmPostcondition
+        )
+    }) {
         return Err(invalid());
     }
     let provenance = vec![VcProvenance {
@@ -7366,7 +7395,21 @@ fn boolean_algorithm_requests(
         var: result.var,
         definition: None,
     };
+    let domain = if row.contracts.requires.is_empty() {
+        VcFormulaRef::Core(input_guard)
+    } else {
+        emit(Shape::And(
+            std::iter::once(input_guard)
+                .chain(row.contracts.requires.iter().copied())
+                .map(VcFormulaRef::Core)
+                .collect(),
+        ))
+    };
     for vc in &mut vcs {
+        // The open call-site obligations are not claims of unconditional truth.
+        if vc.kind == VcKind::AlgorithmPrecondition {
+            continue;
+        }
         let entry = handoff.entries.get(vc.seed.handoff).ok_or_else(invalid)?;
         let statement = entry
             .flow_site
@@ -7391,7 +7434,7 @@ fn boolean_algorithm_requests(
                     id: ContextEntryId::new(0),
                     sort_key: "boolean-input-guard".into(),
                     kind: ContextEntryKind::CheckerFact,
-                    formula: Some(VcFormulaRef::Core(input_guard)),
+                    formula: Some(domain),
                     provenance: provenance.clone(),
                 },
                 ContextEntry {
@@ -7425,56 +7468,61 @@ fn boolean_algorithm_requests(
             local_context: &vc.local_context,
         });
     }
-    let first = vcs.first().ok_or_else(invalid)?.clone();
-    let mut total = first.clone();
-    total.id = VcId::new(vcs.len());
-    total.kind = VcKind::AlgorithmE4NormalReturn;
-    total.goal = emit(Shape::BooleanTotalReturn {
-        algorithm,
-        flow: flow_id,
-        input,
-        input_guard,
-        result_guard,
-    });
-    total.local_context = LocalContext::try_new(
-        vec![first.local_context.entries()[0].clone()],
-        first.local_context.policy_inputs().to_vec(),
-    )
-    .map_err(|error| error.to_string())?;
-    let mut termination = handoff
-        .entries
-        .iter()
-        .filter(|(_, entry)| entry.seed.kind == ObligationSeedKind::AlgorithmTermination);
-    let (termination_id, entry) = termination.next().ok_or_else(invalid)?;
-    if termination.next().is_some() {
-        return Err(invalid());
-    }
-    total.seed = SeedVcRef {
-        handoff: termination_id,
-    };
-    total.source.primary = entry.seed.source.clone();
-    total
-        .source
-        .related
-        .extend([parameter.source.clone(), result.source.clone()]);
-    total.anchor = anchor_for_seed(AnchorForSeedInput {
-        schema_version: generation,
-        seed: &entry.seed,
-        kind: &total.kind,
-        owner: AnchorOwner::Algorithm(algorithm),
-        label: total.anchor.label.clone(),
-        source: &entry.seed.source,
-        goal: total.goal,
-        local_context: &total.local_context,
-    });
-    let total_id = total.id;
-    vcs.push(total);
     let mut accounting = raw.seed_accounting().to_vec();
-    accounting
-        .iter_mut()
-        .find(|row| row.handoff == termination_id)
-        .ok_or_else(invalid)?
-        .mapping = SeedVcMapping::One { vc: total_id };
+    if row.declared_terminating {
+        let mut total = vcs
+            .iter()
+            .find(|vc| vc.kind == VcKind::AlgorithmPostcondition)
+            .ok_or_else(invalid)?
+            .clone();
+        total.id = VcId::new(vcs.len());
+        total.kind = VcKind::AlgorithmE4NormalReturn;
+        total.goal = emit(Shape::BooleanTotalReturn {
+            algorithm,
+            flow: flow_id,
+            input,
+            input_guard,
+            result_guard,
+        });
+        total.local_context = LocalContext::try_new(
+            vec![total.local_context.entries()[0].clone()],
+            total.local_context.policy_inputs().to_vec(),
+        )
+        .map_err(|error| error.to_string())?;
+        let mut termination = handoff
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.seed.kind == ObligationSeedKind::AlgorithmTermination);
+        let (termination_id, entry) = termination.next().ok_or_else(invalid)?;
+        if termination.next().is_some() {
+            return Err(invalid());
+        }
+        total.seed = SeedVcRef {
+            handoff: termination_id,
+        };
+        total.source.primary = entry.seed.source.clone();
+        total
+            .source
+            .related
+            .extend([parameter.source.clone(), result.source.clone()]);
+        total.anchor = anchor_for_seed(AnchorForSeedInput {
+            schema_version: generation,
+            seed: &entry.seed,
+            kind: &total.kind,
+            owner: AnchorOwner::Algorithm(algorithm),
+            label: total.anchor.label.clone(),
+            source: &entry.seed.source,
+            goal: total.goal,
+            local_context: &total.local_context,
+        });
+        let total_id = total.id;
+        vcs.push(total);
+        accounting
+            .iter_mut()
+            .find(|row| row.handoff == termination_id)
+            .ok_or_else(invalid)?
+            .mapping = SeedVcMapping::One { vc: total_id };
+    }
     VcSet::try_new(VcSetParts {
         schema_version: schema.clone(),
         snapshot,

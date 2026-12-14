@@ -5385,7 +5385,9 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
 
-        let terminating = self.is_reserved_word_at(cursor, "terminating");
+        let terminating = self.is_reserved_word_at(cursor, "terminating")
+            || (self.is_reserved_word_at(cursor, "unsafe")
+                && self.is_reserved_word_at(cursor + 1, "terminating"));
         if terminating {
             let termination = self.parse_algorithm_termination_clause_at(cursor);
             cursor = termination.next_position;
@@ -5470,14 +5472,20 @@ impl Parser {
     }
 
     fn parse_algorithm_termination_clause_at(&mut self, position: usize) -> ParsedTypeNode {
+        let end = position
+            + if self.is_reserved_word_at(position, "unsafe") {
+                2
+            } else {
+                1
+            };
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::AlgorithmTerminationClause,
-            range: self.covering_token_range(position, position + 1),
-            children: vec![self.token_node_ids[position]],
+            range: self.covering_token_range(position, end),
+            children: self.token_node_ids[position..end].to_vec(),
         });
         ParsedTypeNode {
             id,
-            next_position: position + 1,
+            next_position: end,
             recovery_nodes: Vec::new(),
         }
     }
@@ -5488,7 +5496,7 @@ impl Parser {
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
     ) -> usize {
-        if self.is_reserved_word_at(cursor, "requires") {
+        while self.is_reserved_word_at(cursor, "requires") {
             let clause = self.parse_algorithm_formula_clause_at(
                 cursor,
                 SurfaceNodeKind::AlgorithmRequiresClause,
@@ -5499,7 +5507,10 @@ impl Parser {
             recovery_nodes.extend(clause.recovery_nodes);
         }
 
-        if self.is_reserved_word_at(cursor, "ensures") {
+        while self.is_reserved_word_at(cursor, "ensures")
+            || (self.is_reserved_word_at(cursor, "unsafe")
+                && self.is_reserved_word_at(cursor + 1, "ensures"))
+        {
             let clause = self.parse_algorithm_formula_clause_at(
                 cursor,
                 SurfaceNodeKind::AlgorithmEnsuresClause,
@@ -5541,6 +5552,10 @@ impl Parser {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
+        if self.is_reserved_word_at(position, "unsafe") {
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        }
         cursor = self.parse_required_algorithm_formula(
             cursor,
             &mut children,
@@ -5859,12 +5874,7 @@ impl Parser {
             return Some(self.parse_continue_statement_at(position, boundary));
         }
         if self.is_reserved_word_at(position, "fail") {
-            return Some(self.parse_algorithm_keyword_semicolon_statement_at(
-                position,
-                SurfaceNodeKind::FailStatement,
-                boundary,
-                "unexpected token in fail statement",
-            ));
+            return Some(self.parse_fail_statement_at(position, boundary));
         }
         if self.is_reserved_word_at(position, "assert") {
             return Some(self.parse_assert_statement_at(position, boundary));
@@ -5885,8 +5895,9 @@ impl Parser {
         if self.is_reserved_word_at(position, "ghost") {
             return Some(self.parse_assignment_statement_at(position, true, boundary));
         }
-        if self.is_lvalue_start_at(position)
-            && self.lvalue_assignment_operator_at(position).is_some()
+        if self.is_reserved_symbol_at(position, "(")
+            || (self.is_lvalue_start_at(position)
+                && self.lvalue_assignment_operator_at(position).is_some())
         {
             return Some(self.parse_assignment_statement_at(position, false, boundary));
         }
@@ -6219,10 +6230,48 @@ impl Parser {
             cursor += 1;
         }
 
-        let lvalue = self.parse_lvalue_at(cursor);
-        cursor = lvalue.next_position;
-        children.push(lvalue.id);
-        recovery_nodes.extend(lvalue.recovery_nodes);
+        let tuple = self.is_reserved_symbol_at(cursor, "(");
+        if tuple {
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        }
+        let mut targets = 0;
+        loop {
+            let start = cursor;
+            let lvalue = self.parse_lvalue_at(cursor);
+            cursor = lvalue.next_position;
+            children.push(lvalue.id);
+            recovery_nodes.extend(lvalue.recovery_nodes);
+            targets += 1;
+            if tuple && cursor > start + 1 {
+                self.diagnose_malformed_term_expression(
+                    start,
+                    "expected identifier in tuple assignment target",
+                );
+            }
+            if !tuple || !self.is_reserved_symbol_at(cursor, ",") {
+                break;
+            }
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        }
+        if tuple {
+            if targets < 2 {
+                self.diagnose_malformed_term_expression(
+                    cursor,
+                    "expected at least two tuple assignment targets",
+                );
+            }
+            if self.is_reserved_symbol_at(cursor, ")") {
+                children.push(self.token_node_ids[cursor]);
+                cursor += 1;
+            } else {
+                self.diagnose_malformed_term_expression(
+                    cursor,
+                    "expected `)` after tuple assignment targets",
+                );
+            }
+        }
 
         if self.is_reserved_symbol_at(cursor, ":=") {
             children.push(self.token_node_ids[cursor]);
@@ -6231,9 +6280,12 @@ impl Parser {
             self.diagnose_malformed_term_expression(cursor, "expected `:=` in assignment");
         }
 
-        if let Some(term) =
+        let value = if tuple {
+            self.parse_term_expression_at(cursor)
+        } else {
             self.parse_algorithm_term_or_formula_at(cursor, FormulaOperandContext::AlgorithmRhs)
-        {
+        };
+        if let Some(term) = value {
             cursor = term.next_position;
             children.push(term.id);
             recovery_nodes.extend(term.recovery_nodes);
@@ -6835,6 +6887,62 @@ impl Parser {
 
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::AssertStatement,
+            range: self.covering_token_range(position, cursor),
+            children,
+        });
+        ParsedTypeNode {
+            id,
+            next_position: cursor.max(position + 1),
+            recovery_nodes,
+        }
+    }
+
+    fn parse_fail_statement_at(
+        &mut self,
+        position: usize,
+        boundary: AlgorithmStatementListBoundary,
+    ) -> ParsedTypeNode {
+        let mut children = vec![self.token_node_ids[position]];
+        let mut recovery_nodes = Vec::new();
+        let mut cursor = position + 1;
+        let expected = [
+            ("(", "expected `(` after `fail`"),
+            ("", "expected string literal in fail statement"),
+            (")", "expected `)` after fail message"),
+        ];
+        for (symbol, message) in expected {
+            let matches = if symbol.is_empty() {
+                self.is_string_literal_at(cursor)
+            } else {
+                self.is_reserved_symbol_at(cursor, symbol)
+            };
+            if !matches {
+                self.diagnose_malformed_term_expression(cursor, message);
+                if let Some(recovery) =
+                    self.recover_malformed_algorithm_statement_tail(cursor, boundary)
+                {
+                    cursor = recovery.next_position;
+                    children.push(recovery.id);
+                    recovery_nodes.extend(recovery.recovery_nodes);
+                }
+                if self.is_reserved_symbol_at(cursor, ")") {
+                    children.push(self.token_node_ids[cursor]);
+                    cursor += 1;
+                }
+                break;
+            }
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        }
+        cursor = self.finish_algorithm_statement_semicolon(
+            cursor,
+            &mut children,
+            &mut recovery_nodes,
+            boundary,
+            "unexpected token in fail statement",
+        );
+        let id = self.events.emit(SyntaxEvent::Node {
+            kind: SurfaceNodeKind::FailStatement,
             range: self.covering_token_range(position, cursor),
             children,
         });
@@ -15816,7 +15924,11 @@ impl Parser {
     }
 
     fn is_algorithm_definition_start_at(&self, position: usize) -> bool {
-        let algorithm = if self.is_reserved_word_at(position, "terminating") {
+        let algorithm = if self.is_reserved_word_at(position, "unsafe")
+            && self.is_reserved_word_at(position + 1, "terminating")
+        {
+            position + 2
+        } else if self.is_reserved_word_at(position, "terminating") {
             position + 1
         } else {
             position
@@ -15877,7 +15989,10 @@ impl Parser {
     fn is_algorithm_header_clause_start_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
             token.kind == ParserTokenKind::ReservedWord
-                && matches!(token.text.as_ref(), "requires" | "ensures" | "decreasing")
+                && matches!(
+                    token.text.as_ref(),
+                    "requires" | "ensures" | "decreasing" | "unsafe"
+                )
         })
     }
 
@@ -15886,7 +16001,7 @@ impl Parser {
             token.kind == ParserTokenKind::ReservedWord
                 && matches!(
                     token.text.as_ref(),
-                    "terminating" | "requires" | "ensures" | "decreasing"
+                    "terminating" | "requires" | "ensures" | "decreasing" | "unsafe"
                 )
         })
     }
@@ -15915,8 +16030,7 @@ impl Parser {
             || self.is_reserved_word_at(position, "const")
             || self.is_reserved_word_at(position, "return")
             || self.is_reserved_word_at(position, "ghost")
-            || (self.is_lvalue_start_at(position)
-                && self.lvalue_assignment_operator_at(position).is_some())
+            || self.lvalue_assignment_operator_at(position).is_some()
     }
 
     fn is_algorithm_statement_list_boundary_at(&self, position: usize) -> bool {
@@ -16012,6 +16126,18 @@ impl Parser {
 
     fn lvalue_assignment_operator_at(&self, position: usize) -> Option<usize> {
         let mut cursor = position;
+        // Recovery also consults this predicate inside formulas and annotations.
+        // A parenthesized expression alone cannot start a new statement.
+        if self.is_reserved_symbol_at(cursor, "(") {
+            cursor += 1;
+            while self.is_identifier_at(cursor) && self.is_reserved_symbol_at(cursor + 1, ",") {
+                cursor += 2;
+            }
+            return (self.is_identifier_at(cursor)
+                && self.is_reserved_symbol_at(cursor + 1, ")")
+                && self.is_reserved_symbol_at(cursor + 2, ":="))
+            .then_some(cursor + 2);
+        }
         if !self.is_identifier_at(cursor) {
             return None;
         }

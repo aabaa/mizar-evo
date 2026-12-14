@@ -1,0 +1,13 @@
+:: A-STATE, §§20.2.6, 20.13.1. Failure has no normal result.
+import base.boolean;
+definition
+  let a be Boolean;
+  algorithm positive(a) -> Boolean
+    ensures result = true
+  do
+    if a = false do
+      fail("no value");
+    end;
+    return a;
+  end;
+end;

@@ -1,10 +1,14 @@
 //! Finite Boolean execution judgments, independent of native execution.
-use crate::checker::{TgFiniteOrdinals, boolean_profile};
+use crate::checker::{TgFiniteOrdinals, boolean_guard, boolean_profile, check_boolean_pairing};
 use mizar_core::{
     control_flow::{BasicBlockId, ControlFlowIr, ControlFlowOutput, ControlFlowTerminator as Exit},
-    core_ir::{CoreAlgorithm, CoreFormulaId, CoreFormulaKind, CoreIr, CoreTermKind, CoreVarId},
+    core_ir::{
+        CoreAlgorithm, CoreAlgorithmStmtKind as S, CoreFormulaId, CoreFormulaKind, CoreIr,
+        CoreTermId, CoreTermKind, CoreVarId,
+    },
 };
 use mizar_session::{Hash, SourceRange};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Untrusted candidate. The source site and context must also be supplied independently.
 #[derive(Clone, Debug)]
@@ -17,63 +21,351 @@ pub struct BooleanDerivation {
     pub result: bool,
 }
 
-// The guarded parameter is the entire immutable state. The profile excludes
-// assignments, calls, captures, failure and attached checks before this walk.
+fn value(
+    core: &CoreIr,
+    id: CoreTermId,
+    store: &BTreeMap<CoreVarId, u8>,
+    ordinals: &TgFiniteOrdinals,
+) -> Option<u8> {
+    match &core.terms().get(id)?.kind {
+        CoreTermKind::Var(variable) => store.get(variable).copied(),
+        CoreTermKind::Numeral(text) => ordinals.numeral(text),
+        _ => None,
+    }
+}
+
+// Executable clauses are equality with any finite prefix of Not. Complete
+// storage guards are checked separately against the admitted Mode definition.
+fn formula(
+    core: &CoreIr,
+    id: CoreFormulaId,
+    store: &BTreeMap<CoreVarId, u8>,
+    ordinals: &TgFiniteOrdinals,
+) -> Option<bool> {
+    match core.formulas().get(id)?.kind {
+        CoreFormulaKind::Equals { left, right } => ordinals.equals(
+            value(core, left, store, ordinals)?,
+            value(core, right, store, ordinals)?,
+        ),
+        CoreFormulaKind::Not(child) => Some(!formula(core, child, store, ordinals)?),
+        _ => None,
+    }
+}
+
+fn term_scope(
+    core: &CoreIr,
+    id: CoreTermId,
+    scope: &BTreeMap<CoreVarId, bool>,
+    ordinals: &TgFiniteOrdinals,
+) -> bool {
+    match core.terms().get(id).map(|t| &t.kind) {
+        Some(CoreTermKind::Var(var)) => scope.contains_key(var),
+        Some(CoreTermKind::Numeral(text)) => ordinals.numeral(text).is_some(),
+        _ => false,
+    }
+}
+
+fn formula_scope(
+    core: &CoreIr,
+    id: CoreFormulaId,
+    scope: &BTreeMap<CoreVarId, bool>,
+    ordinals: &TgFiniteOrdinals,
+) -> bool {
+    match core.formulas().get(id).map(|f| &f.kind) {
+        Some(CoreFormulaKind::Equals { left, right }) => {
+            term_scope(core, *left, scope, ordinals) && term_scope(core, *right, scope, ordinals)
+        }
+        Some(CoreFormulaKind::Not(child)) => formula_scope(core, *child, scope, ordinals),
+        _ => false,
+    }
+}
+
+pub(crate) fn state_profile<'a>(
+    core: &'a CoreIr,
+    cfg: &'a ControlFlowOutput,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+) -> Result<(&'a CoreAlgorithm, &'a ControlFlowIr), &'static str> {
+    let mut algorithms = core.algorithms().iter();
+    let (algorithm_id, algorithm) = algorithms.next().ok_or("boolean.profile")?;
+    let [parameter] = algorithm.params.as_slice() else {
+        return Err("boolean.profile");
+    };
+    let result = algorithm.result.as_ref().ok_or("boolean.profile")?;
+    if algorithms.next().is_some()
+        || core.has_error_nodes()
+        || !core.diagnostics().is_empty()
+        || core.items().len() != 1
+        || !core.definitions().is_empty()
+        || !core.proofs().is_empty()
+        || !core.generated().is_empty()
+        || core.terms().len() > 512
+        || core.formulas().len() > 1024
+        || core.algorithm_statements().len() > 256
+        || !algorithm.diagnostics.is_empty()
+        || !algorithm.ghost_effects.is_empty()
+        || parameter.role.as_str() != "parameter"
+        || result.role.as_str() != "result"
+        || parameter.var == result.var
+        || !algorithm.contracts.invariants.is_empty()
+        || !algorithm.contracts.assertions.is_empty()
+        || !algorithm.contracts.decreasing.is_empty()
+    {
+        return Err("boolean.profile");
+    }
+    // Check all graphs, including unused nodes, before any recursive walk or
+    // CFG rebuilding. Formula ids increase strictly with their dependencies.
+    for (_, term) in core.terms().iter() {
+        if !matches!(&term.kind, CoreTermKind::Var(_))
+            && !matches!(&term.kind, CoreTermKind::Numeral(text) if ordinals.numeral(text).is_some())
+        {
+            return Err("boolean.profile");
+        }
+    }
+    for (id, node) in core.formulas().iter() {
+        let children = match &node.kind {
+            CoreFormulaKind::And(parts) | CoreFormulaKind::Or(parts) => parts.as_slice(),
+            CoreFormulaKind::Not(child) => std::slice::from_ref(child),
+            CoreFormulaKind::Equals { left, right }
+                if core.terms().get(*left).is_some() && core.terms().get(*right).is_some() =>
+            {
+                &[]
+            }
+            CoreFormulaKind::TypePred { subject, ty }
+                if core.terms().get(*subject).is_some() && ty.as_str() == mode =>
+            {
+                &[]
+            }
+            _ => return Err("boolean.profile"),
+        };
+        if children.iter().any(|child| child.index() >= id.index()) {
+            return Err("boolean.profile");
+        }
+    }
+    for binder in [parameter, result] {
+        if !binder
+            .ty_guard
+            .is_some_and(|guard| boolean_guard(core, guard, binder.var, mode, ordinals))
+        {
+            return Err("boolean.guard");
+        }
+    }
+    let scope = BTreeMap::from([(parameter.var, false)]);
+    if !algorithm
+        .contracts
+        .requires
+        .iter()
+        .all(|clause| formula_scope(core, *clause, &scope, ordinals))
+    {
+        return Err("boolean.profile");
+    }
+    let mut terminal_scope = scope.clone();
+    terminal_scope.insert(result.var, false);
+    if !algorithm.contracts.ensures.iter().all(|clause| {
+        Some(*clause) == result.ty_guard || formula_scope(core, *clause, &terminal_scope, ordinals)
+    }) {
+        return Err("boolean.profile");
+    }
+    let mut variables = BTreeSet::from([parameter.var, result.var]);
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![(algorithm.statements.as_slice(), scope, false)];
+    while let Some((body, mut scope, nested)) = pending.pop() {
+        for id in body {
+            if !seen.insert(*id) {
+                return Err("boolean.profile");
+            }
+            let statement = core
+                .algorithm_statements()
+                .get(*id)
+                .ok_or("boolean.profile")?;
+            if statement.owner != algorithm_id || !statement.diagnostics.is_empty() {
+                return Err("boolean.profile");
+            }
+            match &statement.kind {
+                S::Let {
+                    binder,
+                    value: Some(value),
+                    ghost: false,
+                } => {
+                    if !matches!(binder.role.as_str(), "local:var" | "local:const")
+                        || nested
+                            && (binder.role.as_str() != "local:const"
+                                || binder.source_name.is_some())
+                        || !term_scope(core, *value, &scope, ordinals)
+                        || !variables.insert(binder.var)
+                    {
+                        return Err("boolean.profile");
+                    }
+                    if !binder
+                        .ty_guard
+                        .is_some_and(|guard| boolean_guard(core, guard, binder.var, mode, ordinals))
+                    {
+                        return Err("boolean.guard");
+                    }
+                    scope.insert(binder.var, binder.role.as_str() == "local:var");
+                }
+                S::AssignLocal { target, value } => {
+                    if scope.get(target) != Some(&true)
+                        || !term_scope(core, *value, &scope, ordinals)
+                    {
+                        return Err("boolean.frame");
+                    }
+                }
+                S::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => {
+                    if !formula_scope(core, *condition, &scope, ordinals) {
+                        return Err("boolean.profile");
+                    }
+                    for branch in [then_body, else_body] {
+                        pending.push((branch.as_slice(), scope.clone(), true));
+                    }
+                }
+                S::Return(Some(term)) if term_scope(core, *term, &scope, ordinals) => {}
+                S::Fail => {}
+                _ => return Err("boolean.profile"),
+            }
+        }
+    }
+    if seen.len() != core.algorithm_statements().len()
+        || core.terms().iter().any(
+            |(_, term)| matches!(&term.kind, CoreTermKind::Var(var) if !variables.contains(var)),
+        )
+    {
+        return Err("boolean.profile");
+    }
+    check_boolean_pairing(core, ordinals).ok_or("boolean.pairing")?;
+    // Exact rebuilding covers every branch and all joins, initialization,
+    // conservative MayWrite, frame effects and contexts, even off-domain paths.
+    if cfg != &mizar_core::control_flow::build_control_flow_ir(core) {
+        return Err("boolean.frame");
+    }
+    let flow = cfg
+        .flows
+        .get(*cfg.flow_map.get(&algorithm_id).ok_or("boolean.frame")?)
+        .ok_or("boolean.frame")?;
+    if flow.algorithm != algorithm_id || !flow.diagnostics.is_empty() || flow.blocks.len() > 1024 {
+        return Err("boolean.frame");
+    }
+    Ok((algorithm, flow))
+}
+
+/// A normal result and visited blocks. An empty path excludes the input.
+/// A nonempty path without a result ends in semantic failure.
+pub type BooleanPath = (Option<u8>, Vec<BasicBlockId>);
+
+// Run only the validated finite transition relation. Every read consults the
+// current store; const copies retain their captured value across later writes.
 fn trace(
     core: &CoreIr,
     algorithm: &CoreAlgorithm,
     flow: &ControlFlowIr,
     ordinals: &TgFiniteOrdinals,
     input: u8,
-) -> Option<(u8, Vec<BasicBlockId>)> {
-    let value = |id| match &core.terms().get(id)?.kind {
-        CoreTermKind::Var(variable) if *variable == algorithm.params[0].var => Some(input),
-        CoreTermKind::Numeral(text) => ordinals.numeral(text),
-        _ => None,
-    };
+) -> Result<BooleanPath, &'static str> {
+    let mut store = BTreeMap::from([(algorithm.params[0].var, input)]);
     let mut block = flow.entry;
     let mut path = Vec::new();
     while !path.contains(&block) {
         path.push(block);
-        match flow.blocks.get(block)?.terminator {
+        let node = flow.blocks.get(block).ok_or("boolean.transition")?;
+        for id in &node.statements {
+            match &core
+                .algorithm_statements()
+                .get(*id)
+                .ok_or("boolean.transition")?
+                .kind
+            {
+                S::Let {
+                    binder,
+                    value: Some(term),
+                    ..
+                } => {
+                    let actual =
+                        value(core, *term, &store, ordinals).ok_or("boolean.transition")?;
+                    if store.insert(binder.var, actual).is_some() {
+                        return Err("boolean.frame");
+                    }
+                }
+                S::AssignLocal {
+                    target,
+                    value: term,
+                } => {
+                    let actual =
+                        value(core, *term, &store, ordinals).ok_or("boolean.transition")?;
+                    *store.get_mut(target).ok_or("boolean.frame")? = actual;
+                }
+                S::If { .. } | S::Return(_) | S::Fail => {}
+                _ => return Err("boolean.transition"),
+            }
+        }
+        match node.terminator {
             Exit::Goto(next) => block = next,
             Exit::Branch {
                 condition,
                 then_block,
                 else_block,
             } => {
-                let CoreFormulaKind::Equals { left, right } = core.formulas().get(condition)?.kind
-                else {
-                    return None;
-                };
-                block = if ordinals.equals(value(left)?, value(right)?)? {
+                block = if formula(core, condition, &store, ordinals).ok_or("boolean.transition")? {
                     then_block
                 } else {
                     else_block
                 };
             }
-            Exit::Return(Some(term)) => return Some((value(term)?, path)),
-            _ => return None,
+            Exit::Return(Some(term)) => {
+                return Ok((
+                    Some(value(core, term, &store, ordinals).ok_or("boolean.transition")?),
+                    path,
+                ));
+            }
+            Exit::Fail => return Ok((None, path)),
+            _ => return Err("boolean.transition"),
         }
     }
-    None
+    Err("boolean.transition")
 }
 
-/// E2/E4 exhaust the complete input guard. Retain paths as candidate steps only.
+/// Exhaust the complete Boolean guard, conjoining every requires and normal
+/// ensures. Empty paths mark excluded inputs; failure retains its actual path.
+/// This proves no E5 instance or import eligibility for the extended language.
 pub fn boolean_paths(
     core: &CoreIr,
     cfg: &ControlFlowOutput,
     mode: &str,
     ordinals: &TgFiniteOrdinals,
-) -> Option<[(u8, Vec<BasicBlockId>); 2]> {
-    let (algorithm, flow) = boolean_profile(core, cfg, mode, ordinals)?;
+) -> Result<[BooleanPath; 2], &'static str> {
+    let (algorithm, flow) = state_profile(core, cfg, mode, ordinals)?;
     let check = |input| {
+        let mut bindings = BTreeMap::from([(algorithm.params[0].var, input)]);
+        for clause in &algorithm.contracts.requires {
+            if !formula(core, *clause, &bindings, ordinals).ok_or("boolean.profile")? {
+                return Ok((None, Vec::new()));
+            }
+        }
         let (returned, path) = trace(core, algorithm, flow, ordinals, input)?;
-        ordinals
-            .equals(returned, input)?
-            .then_some((returned, path))
+        if let Some(returned) = returned {
+            bindings.insert(
+                algorithm.result.as_ref().ok_or("boolean.guard")?.var,
+                returned,
+            );
+            for clause in &algorithm.contracts.ensures {
+                // Core's no-plain-clause placeholder is this exact already
+                // checked complete result guard, satisfied by the returned bit.
+                if Some(*clause) == algorithm.result.as_ref().and_then(|binder| binder.ty_guard) {
+                    continue;
+                }
+                if !formula(core, *clause, &bindings, ordinals).ok_or("boolean.profile")? {
+                    return Err("boolean.e2_postcondition");
+                }
+            }
+        } else if algorithm.declared_terminating {
+            return Err("boolean.e4_failure");
+        }
+        Ok((returned, path))
     };
-    Some([check(0)?, check(1)?])
+    Ok([check(0)?, check(1)?])
 }
 
 /// T1/T8 instance in the authenticated Core. Both guards and the entire sole
@@ -123,10 +415,11 @@ pub fn check_boolean_return(
     }
     let (algorithm, flow) = boolean_profile(core, cfg, mode, ordinals).ok_or("e5.profile")?;
     let (returned, path) =
-        trace(core, algorithm, flow, ordinals, u8::from(input)).ok_or("e5.transition")?;
+        trace(core, algorithm, flow, ordinals, u8::from(input)).map_err(|_| "e5.transition")?;
     if path != record.path {
         return Err("e5.transition");
     }
+    let returned = returned.ok_or("e5.transition")?;
     if returned != u8::from(record.result) {
         return Err("e5.result");
     }

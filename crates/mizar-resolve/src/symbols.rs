@@ -5262,7 +5262,8 @@ impl<'a> SignatureProjectionExtractor<'a> {
         shell: &DeclarationShell,
         view: SurfaceNodeView<'_>,
     ) -> Option<SymbolDeclarationProjection> {
-        let spelling = preferred_symbol_spelling(view)?;
+        // A user symbol in the field type is not the declared selector.
+        let spelling = first_token_text(view, SurfaceTokenKind::Identifier)?;
         Some(
             SymbolDeclarationProjection::new(
                 shell.id(),

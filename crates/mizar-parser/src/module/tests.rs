@@ -321,6 +321,8 @@ fn assert_task34_verification_accessors_and_child_order(ast: &mizar_syntax::Surf
             "->",
             "TypeExpression",
             "AlgorithmRequiresClause",
+            "AlgorithmRequiresClause",
+            "AlgorithmEnsuresClause",
             "AlgorithmEnsuresClause",
             "AlgorithmDecreasingClause",
             "AlgorithmBody",

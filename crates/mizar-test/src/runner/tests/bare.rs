@@ -7,7 +7,10 @@ fn bare_algorithm_fail_source_projection_and_annotation_hosts() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/miz/pass/parser/pass_parser_algorithm_fail_bare_001.miz"
     ));
-    let annotated = text.replace("fail;", "@trace(\"stop\", 1)\n    fail;");
+    let annotated = text.replace(
+        "fail(\"stop\");",
+        "@trace(\"stop\", 1)\n    fail(\"stop\");",
+    );
     let kind = SyntaxKind::FailStatement;
     assert_eq!(kind as u16, 194);
     assert_eq!(SyntaxKind::from_raw(194), kind);
@@ -21,17 +24,21 @@ fn bare_algorithm_fail_source_projection_and_annotation_hosts() {
             .filter_map(|v| v.as_fail_statement())
             .collect::<Vec<_>>();
         assert_eq!(views.len(), 4);
-        for (view, (start, _)) in views.iter().zip(text.match_indices("fail;")) {
-            assert_eq!(view.range(), range(ast.source_id, start, start + 5));
+        for (view, (start, _)) in views.iter().zip(text.match_indices("fail(\"stop\");")) {
+            assert_eq!(view.range(), range(ast.source_id, start, start + 13));
             assert_eq!(view.syntax_kind(), kind);
             assert!(!view.is_recovered());
             let children = view.children();
-            assert_eq!(children.len(), 2);
-            for (id, word) in children.iter().zip(["fail", ";"]) {
+            assert_eq!(children.len(), 5);
+            for (id, word) in children.iter().zip(["fail", "(", "\"stop\"", ")", ";"]) {
                 let token = ast.node_view(*id).unwrap().as_token().unwrap();
                 assert_eq!(token.text.as_ref(), word);
                 if word == "fail" {
                     assert_eq!(token.kind, SurfaceTokenKind::ReservedWord);
+                } else if word == "\"stop\"" {
+                    assert_eq!(token.kind, SurfaceTokenKind::StringLiteral);
+                } else {
+                    assert_eq!(token.kind, SurfaceTokenKind::ReservedSymbol);
                 }
             }
         }
@@ -198,8 +205,11 @@ fn bare_algorithm_fail_frontend_storage_cache_and_source_rebinding() {
         let key = output.cache_keys.ast.as_ref().unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
+        let mut old = key.clone();
+        old.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v35");
+        assert_ne!(key.stable_hash(), old.stable_hash());
     }
 }
 
@@ -358,7 +368,7 @@ fn bare_attribute_chains_preserve_explicit_endings_terms_boundaries_and_heads() 
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range() == range(ast.source_id, after, text.trim_end().len()) && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 131);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v35");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v36");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v21");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
