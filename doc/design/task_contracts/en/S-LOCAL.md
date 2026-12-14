@@ -27,6 +27,14 @@ R2 accepts explicit 2026 Cargo metadata alongside 2025 without changing the defa
 The compatibility test's real intake rejects missing/stale/incompatible context. Raw `SurfaceResolvedArena` carries no Session edition: general edition-bound production admission and final S-LOCAL acceptance remain open.
 R3 corrects active TG-PIN/S-LOCAL status and verifies Issue 45's three instruction corrections in place, without changing dependencies or duplicating the record.
 
+### Shared edition-bound intake prerequisite
+
+The `edition-admit` dispatch adds the [resolver-owned intake](../../mizar-resolve/en/resolved_ast.md#edition-bound-frontend-intake) once for A-BOOL, M-SEQ and S-IMPORT; consumer features and dependencies remain in their existing rows.
+The additive disk-source intake follows its owner's validation and provenance boundary. It creates no admission token or enforcement across existing Checker APIs. General enforcement and final S-LOCAL acceptance remain open.
+
+Cap this prerequisite at three client shapes (Foundation membership, theorem and Algorithm) and four refusal families: missing context/AST; incompatible edition; changed source identity/content/maps/origin; diagnostics/recovery/inconsistent frontend components. Preserve the Foundation disk-change refusal and historical 2025 inputs. Verify fresh reload determinism and unchanged downstream results. Inherited exclusions remain.
+Require independent contract/sufficiency and TG specialist review before implementation, then combined actual-diff/test-integrity/final review and specialist recheck. Use the verification commands below; the exact-candidate full run is required for publication.
+
 ## Matrix and exit
 
 Establish genuine source setup first using the

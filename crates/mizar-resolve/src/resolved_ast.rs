@@ -668,6 +668,42 @@ pub struct SurfaceResolvedArena {
 }
 
 impl SurfaceResolvedArena {
+    /// Lowers a genuine disk frontend result under its captured source context.
+    /// Callers own producer provenance and disk currentness. The returned arena
+    /// remains structural: it stores no edition and grants no proof admission.
+    pub fn lower_edition_bound_frontend(
+        frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
+        expected: Option<&mizar_frontend::source::SourceUnit>,
+    ) -> Result<Self, String> {
+        let expected = expected.ok_or("missing source context")?;
+        let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
+        TgDeclarationIdentity::from_builtin(expected.edition.as_str(), digest, "miz_core", "in")
+            .ok_or("incompatible source edition")?;
+        if frontend.source != *expected {
+            return Err("stale or foreign source context".into());
+        }
+        let invalid = || "invalid edition-bound frontend".to_owned();
+        let ast = frontend.ast.as_ref().ok_or_else(invalid)?;
+        if !frontend.diagnostics.is_empty()
+            || frontend.canonical_disk_bytes().is_none()
+            || ast.node_views().any(|node| {
+                node.is_recovered() || matches!(node.kind(), SurfaceNodeKind::ErrorRecovery(_))
+            })
+        {
+            return Err(invalid());
+        }
+        let mut bridge = mizar_frontend::span_bridge::SpanBridge::new();
+        mizar_frontend::source::register_source_unit(&mut bridge, expected)
+            .map_err(|_| invalid())?;
+        let preprocessed =
+            mizar_frontend::preprocess::preprocess(expected, &mut bridge).map_err(|_| invalid())?;
+        if preprocessed != frontend.preprocessed {
+            return Err(invalid());
+        }
+        let module = ModuleId::new(expected.package_id.clone(), expected.module_path.clone());
+        Self::lower(ast, &module).map_err(|error| error.to_string())
+    }
+
     /// Lowers every stored surface node into a child-first structural arena.
     pub fn lower(ast: &SurfaceAst, module: &ModuleId) -> Result<Self, SurfaceResolvedArenaError> {
         let root = ast.root().ok_or(SurfaceResolvedArenaError::MissingRoot)?;
