@@ -17,7 +17,7 @@ pub const DEFAULT_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/parser-seam/c
 /// Cache-key version used by the stub parser seam.
 pub const STUB_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/stub-parser/no-ast-v1";
 /// Cache-key version used by the real Mizar parser seam.
-pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v35";
+pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v36";
 
 /// Parser request containing a token stream and parser inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +793,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
     }
 
@@ -845,7 +845,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_ne!(
             seam.cache_key_version().version.as_ref(),
@@ -1674,7 +1674,18 @@ mod tests {
             seam.cache_key_version(),
             output.diagnostics
         );
-        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let [diagnostic] = output.diagnostics.as_slice() else {
+            panic!(
+                "expected one bare failure diagnostic: {:?}",
+                output.diagnostics
+            );
+        };
+        assert_eq!(
+            diagnostic.code,
+            SyntaxDiagnosticCode::MalformedTermExpression
+        );
+        assert_eq!(diagnostic.message.as_ref(), "expected `(` after `fail`");
+        assert_eq!(diagnostic.primary, tokens.tokens[7].span);
         let ast = output.ast.expect("bare fail module AST");
         assert!(
             ast.nodes()
@@ -1683,7 +1694,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1732,7 +1743,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1785,7 +1796,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_eq!(
             retained.parser_version.version.as_ref(),
@@ -1850,7 +1861,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1921,7 +1932,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v35"
+            "mizar-parser/surface-ast-v36"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);

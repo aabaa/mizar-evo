@@ -1,0 +1,35 @@
+:: A-STATE, §§5.5, 20.1.3–4, 20.13.3. Both joins keep the saved observation.
+import base.boolean;
+definition
+  struct Bits where
+    field lo -> Boolean;
+    field hi -> Boolean;
+  end;
+end;
+definition
+  let a be Boolean;
+  terminating algorithm exchange(a) -> Boolean
+    ensures result = result
+    ensures not result = a
+  do
+    var x := a;
+    var y := false;
+    if a = false do
+      y := true;
+    else
+      y := false;
+    end;
+    (x,y) := {{y},{y,x}};
+    var p := Bits(hi: y, lo: x);
+    const saved := p.lo;
+    p.lo := p.hi;
+    if not p.lo = a do
+      fail("wrong update");
+    end;
+    p.hi := saved;
+    if not p.lo = a do
+      fail("lost sibling");
+    end;
+    return p.hi;
+  end;
+end;

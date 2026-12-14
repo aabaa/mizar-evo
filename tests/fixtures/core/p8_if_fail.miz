@@ -8,7 +8,7 @@ definition
     if a = a do
       return a;
     else
-      fail;
+      fail("stop");
     end;
   end;
 end;

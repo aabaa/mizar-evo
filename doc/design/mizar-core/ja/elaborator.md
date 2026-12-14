@@ -935,10 +935,9 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 `lower_source_algorithms(&SourceAlgorithmCheck) -> Result<CoreIr, String>` は封印された静的 profile または平坦な object 状態 profile を消費する。実際の仮引数・局所変数・result 同一性、記述された return 型、var/const/ghost role、初期化子、文順序と checker 由来を既存 lowering で保持する。直接変数への書込みは検査済み代入先 BindingId から型付き AssignLocal seed にし、同じ algorithm の束縛を要求する。opaque CorePlace 文字列に束縛同一性を符号化しない。ソース所有の式 map は header 等式だけを CoreContractSet.ensures に、本文 assertion を各 Assert seed に渡し、契約 result 束縛を既存の独立した暗黙 result slot に対応させる。prefix 否定等式は既存 Equals と Not(child) に下げ、両 checked formula の同一性・親子辺・範囲・由来を保持し、Assert は外側を参照する。source map と空の Core obligation 表の境界を維持し、配置と静的代入診断は CFG、値の世代と具体的な式は VC が所有する。生の resolver 権限、algorithm 承認、terminating 昇格を導入しない。
 
-A-BOOL は同じ lowering で型述語に実 Mode 同一性を保持し、仮引数と結果の完全な `x = 0 or x = 1` guard を連言する。元 false/true の出現は通常の順序数 0/1 となる。既存 return/if 文から共有 CFG を生成し、lowering は証明承認を与えない。
+Boolean の各記憶域には選択した Mode 同一性と完全な `x = 0 or x = 1` ガードを用いる。元の false/true は順序数 0/1 になる。各格納フィールドを宣言順に別の変数へ対応付ける。名前付き構築引数が逆順でも、検査済みフィールド番号で読み書き先を選ぶ。タプル代入は両方の旧値を新しい不変束縛に保存してから両方を書き込む。共有 CFG は通常の局所書込みと合流時の効果を保持する。
 
-
-有界な入れ子 `If` 分岐は return・裸の fail・さらに入れ子の if 文を受け入れ、検査済み equality/Not の条件 ID と入れ子文の所有者を保持する。resolver は推論前に algorithm 内の参照を認証する。分岐内の宣言・snapshot、message/value fail、terminating/ghost fail、loop profile との混在拡張は source profile の拒否を維持する。`Fail` は明示的 seed と Core shell を持ち、条件分岐・失敗 profile は VC consumer で拒否し、証明 credit を与えない。
+証明対象の契約には通常の節だけを含める。通常の ensures がなければ完全な結果ガードを終了時の義務とする。入れ子の `If` は検査済み equality/Not 条件と文の所有者を保持する。`Fail` はリテラルを含む文のソース位置を保持する。object プロファイルでは terminating の失敗と条件分岐の証明承認を引き続き拒否する。
 
 ## Source existential-registration proof
 

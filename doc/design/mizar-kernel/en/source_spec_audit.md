@@ -249,6 +249,7 @@ Source: `src/computation.rs`. Spec: [computation.md](./computation.md).
 Covered top-level public items:
 
 - `BooleanDerivation`
+- `BooleanPath`
 - `boolean_paths`
 - `BooleanClause`
 - `check_boolean_return`

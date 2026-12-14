@@ -281,8 +281,8 @@ fn p8_if_fail_authentic_source_formulas_ownership_and_terminal_paths() {
             .replace("return a;", "return parameter;"),
         fixture.replace("if a = a", "if not a = a"),
         fixture.replace(
-            "else\n      fail;",
-            "else if not a = a do return a; else fail;",
+            "else\n      fail(\"stop\");",
+            "else if not a = a do return a; else fail(\"stop\");",
         ),
     ] {
         let frontend = super::super::formula_statement::step5c8_test_frontend(&text);
@@ -4972,7 +4972,11 @@ fn p8_if_fail_join_conditions_and_unreachable_failure_shells() {
     for (body, positive, negative) in [
         ("if a = a do return a; end; return a;", false, true),
         ("if a = a do return a; else end; return a;", false, true),
-        ("if a = a do else fail; end; return a;", true, false),
+        (
+            "if a = a do else fail(\"stop\"); end; return a;",
+            true,
+            false,
+        ),
         ("if a = a do else end; return a;", false, false),
     ] {
         let text = format!(
@@ -5015,9 +5019,9 @@ fn p8_if_fail_join_conditions_and_unreachable_failure_shells() {
         assert_eq!(block.reachable, Reachability::Reachable);
     }
     for body in [
-        "fail;",
-        "fail; return a; assert a = a;",
-        "if a = a do fail; else fail; end;",
+        "fail(\"stop\");",
+        "fail(\"stop\"); return a; assert a = a;",
+        "if a = a do fail(\"stop\"); else fail(\"stop\"); end;",
     ] {
         let text = format!(
             "definition let a be object; algorithm branch(a) -> object ensures result = a do {body} end; end;"
@@ -5038,7 +5042,11 @@ fn p8_if_fail_join_conditions_and_unreachable_failure_shells() {
         );
         assert_eq!(
             cfg.exits.iter().filter(|(_, e)| e.kind == E::Fail).count(),
-            if body.starts_with("fail;") { 1 } else { 2 }
+            if body.starts_with("fail(\"stop\");") {
+                1
+            } else {
+                2
+            }
         );
         assert!(
             !cfg.blocks
@@ -5077,11 +5085,11 @@ fn p8_if_fail_source_profile_and_authentication_refusals() {
     )
     .unwrap();
     for changed in [
-        text.replace("fail;", "fail \"message\";"),
-        text.replace("fail;", "fail \"message\", a;"),
-        text.replace("fail;", "fail a;"),
+        text.replace("fail(\"stop\");", "fail \"message\";"),
+        text.replace("fail(\"stop\");", "fail \"message\", a;"),
+        text.replace("fail(\"stop\");", "fail a;"),
         text.replace("algorithm branch", "terminating algorithm branch"),
-        text.replace("fail;", "ghost fail;"),
+        text.replace("fail(\"stop\");", "ghost fail(\"stop\");"),
         text.replace("return a;", "const x := a; return x;"),
         text.replace("if a = a", "if missing = a"),
         text.replace("if a = a", "if a = missing"),

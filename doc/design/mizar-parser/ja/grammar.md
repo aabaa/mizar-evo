@@ -1976,6 +1976,8 @@ assignment、return を含む。過去の `SnapshotStatement` は `snapshot` を
 `as TypeExpression`、任意の syntax-level justification を持つ。
 `AssignmentStatement` は通常 assignment と `ghost` assignment を syntactic
 `Lvalue` へ表現し、selector / namespace role を解決せず dotted target を保持する。
+tuple assignment は括弧内の 2 個以上の identifier-only `Lvalue` child と term RHS を保持する。
+旧 ghost assignment は parser surface に残し、Checker が拒否する。
 `ReturnStatement` は `return` を覆い、任意で term または選択された formula と
 syntax-level justification を所有できる。
 
@@ -2045,12 +2047,12 @@ Match pattern は direct `TermExpression` または明示的に選択された `
 Task 34 は Chapter 20 の verification clause syntax を parser-visible にする。
 
 ```ebnf
-algorithm_def ::= ( "terminating" "algorithm" [ identifier ":" ] | "algorithm" ) identifier
+algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ identifier ":" ] | "algorithm" ) identifier
                   [ template_loci ] algorithm_parameters [ "->" type_expression ]
-                  [ requires_clause ] [ ensures_clause ] [ decreasing_clause ]
+                  { requires_clause } { ensures_clause } [ decreasing_clause ]
                   algorithm_body ";" ;
 requires_clause  ::= "requires" formula ;
-ensures_clause   ::= "ensures" formula ;
+ensures_clause   ::= [ "unsafe" ] "ensures" formula ;
 decreasing_clause ::= "decreasing" term_list ;
 
 while_stmt ::= "while" formula "do"
@@ -2076,10 +2078,10 @@ term_list ::= term_expression { "," term_expression } ;
 `AlgorithmEnsuresClause`、`AlgorithmDecreasingClause`、`LoopInvariantClause`、
 `LoopDecreasingClause`、`AssertStatement`、`TermList` は、verification condition の生成や
 termination check を行わず、clause の source shape を保持する。header clause は
-`requires`、`ensures`、header `decreasing` の固定順で、それぞれ高々 1 回受理する。
-重複または順序違反の header verification keyword は診断し、algorithm body boundary まで
-recover する。`terminating algorithm` は直接の definition content と `public` /
-`private` visible definition wrapper の両方で受理する。
+`requires`、`ensures`、header `decreasing` の固定順で、requires と ensures は反復、
+decreasing は 1 回受理する。順序違反と decreasing の重複は body boundary まで recover する。
+任意の `unsafe` token は termination / ensures node 内に保持する。
+terminating 形式は visible definition wrapper 経由でも受理する。
 
 Loop verification clause は loop `do` 直後の leading clause block としてのみ受理する。
 `while` は `invariant` と `decreasing` の両方を受け付ける。range / collection `for`
@@ -2252,8 +2254,11 @@ raw x qua non empty Rは両箇所で完全な通常項候補で、括弧は任�
 回帰controlは型/値の所有権、task-31 wrapper、primary/operator、of/over、通常quaのfieldとBinder formula/反復等式を維持する。新bracket値/型/recovery fixtureは両payloadを固定する。派生したraw attributed-qua拒否unitは肯定的構文検査に直し、実source consumerでtype-role/narrowing/referenceの否定検査を別に行う。
 
 ## Bare algorithm failure
-Spec20.2.6/AppendixA.A20の`fail;`を既存algorithm statement list、nested branch/loop、annotation hostで構文解析する。既存keyword/semicolon parserへ直接dispatchし、statement-start判定にfailを含める。既存のsemicolon境界recoveryとtop-level拒否を保持し、terminating/ghost/type検査、message/report解析、新診断やrecovery方式は追加しない。
-Lexerはfailを予約する。message形式はlexical authority決定待ち。新規parse-onlyのpass/semicolon欠落/algorithm外source、正常な後続node、型付きview・source/cache replayを検査し、既存oracleは保持する。
+第20.2.6節/Appendix A.20 は `fail("literal");` を要求する。`FailStatement` は keyword、
+括弧、string token、semicolon を保持する。delimiter 欠落と非 literal message は
+malformed-term diagnostic とし、既存の semicolon recovery は branch boundary と後続を保つ。
+top-level fail は拒否する。flat / nested / terminating 構文、annotation host、typed view と
+cache replay の検査を維持し、termination / ghost 制約は Checker が担当する。
 
 ## Expr type syntax
 第3.3章/A3のTypeHeadは`expr`、必須の`of`、再帰的TypeExpressionを保持します。明示された`expr of`のtargetだけで、後続tokenがdotでない未修飾の`Identifier` `boolean`をraw targetとして保持します。既存の一token `TypeHead`を一token rangeの`TypeExpression`に入れ、expr用type-end probeも同じ条件を認識します。Chapter 3.3の`builtin_type`（`object` / `set`）、shared builtin helper、通常type start、通常のBoolean term/template actual、`UserSymbol` `boolean`、qualified pathは拡張しません。raw spellingはtype identity、visibility、semantic certificationを与えません。expr-led of/over actualとbounded-type eligibility、missing `of` / operand recovery、nested required-type policy/lookahead、配置、共変性、constructor role、reflectionは既存ownerを維持します。

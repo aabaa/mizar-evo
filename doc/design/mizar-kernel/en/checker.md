@@ -98,6 +98,18 @@ conservative source-definition admission and original source/Core/CFG/obligation
 parameter and sole value Return; they do not justify Boolean or branch behavior.
 Structural CFG void transport remains outside this admission rule.
 
+The state extension is owned by [finite computation](computation.md): it admits
+initialized complete-guard Boolean locals, writes, nested branches, repeated
+requires/plain ensures and semantic failure. Before scalar transitions it checks
+a fixed TG Pair/extensionality derivation using the existing finite-record rule
+and checked 0/1 witnesses: all four Kuratowski encodings have distinct unique
+decompositions; two-key records project their declared components; each Boolean
+replacement preserves its sibling and complete guards. VC authenticates the
+source constructor/owning-field order and exact scalarization, including frozen
+tuple captures. No host tuple interpretation or new axiom supplies a premise.
+The original `boolean_profile`, `check_boolean_algorithm` and E5 admission retain
+the original identity-only restrictions above.
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var(core, algorithm, environment)` is a separate conditional

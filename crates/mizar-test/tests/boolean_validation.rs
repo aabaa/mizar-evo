@@ -362,7 +362,7 @@ fn foundation_and_algorithm_validation() {
             assert!(result.unwrap_err().contains("e2"));
         } else {
             let result = result.unwrap();
-            assert_eq!(result.results(), [0, 1]);
+            assert_eq!(result.results(), [Some(0), Some(1)]);
             assert!(result.matches(&source, &core, &flow, snapshot, result.vcs()));
             let replay = check_source_boolean_algorithm(
                 &source,
@@ -1377,7 +1377,7 @@ fn boolean_computation_claims() {
         snapshot,
     )
     .unwrap();
-    assert_eq!(checked.results(), [0, 1]);
+    assert_eq!(checked.results(), [Some(0), Some(1)]);
     let proof = checked.boolean_theorems();
     let calls = proof.iter().flat_map(|t| &t.calls).collect::<Vec<_>>();
     assert_eq!(
@@ -1747,4 +1747,294 @@ theorem R: true = true by computation(boolean_branch(true));\n"
         );
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn boolean_state_outcomes() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::BooleanRuntime;
+    use mizar_proof::policy::VerifierPolicy;
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (base, typed, env) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&base, &typed, &env, base.module(), member).unwrap();
+    let policy = VerifierPolicy::development();
+    let cancel = CancellationSignal::default();
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    use mizar_driver::runtime::ExecutionError::{Precondition, SemanticFailure};
+    use mizar_frontend::orchestration::DiagnosticCode;
+    use mizar_vc::vc_ir::{VcFormulaRef, VcGeneratedFormulaShape as Shape, VcKind};
+    let input = |name| {
+        std::fs::read_to_string(root().join(format!("tests/fixtures/a-bool/{name}.miz"))).unwrap()
+    };
+    let negation = input("negation") + "theorem Neg: true = true by computation(invert(false));\n";
+    let state = input("state");
+    let partial = input("partial");
+    let restricted = partial
+        .replace("algorithm positive", "terminating algorithm positive")
+        .replace(
+            "ensures",
+            "requires a = a\n    requires a = true\n    ensures",
+        );
+    let unsafe_source = partial
+        .replace(
+            "algorithm positive",
+            "unsafe terminating algorithm positive",
+        )
+        .replace("ensures", "unsafe ensures result = false\n    ensures")
+        + "theorem Unproved: true = true by computation(positive(true));\n";
+    let scratch = std::env::temp_dir().join(format!("mizar-state-{}.miz", std::process::id()));
+    let load = |text: &str| {
+        std::fs::write(&scratch, text).unwrap();
+        inputs(scratch.to_str().unwrap(), "bool-client", "client", None)
+    };
+    for (text, expected, total, count) in [
+        (negation.clone(), [Ok(true), Ok(false)], true, 2),
+        (state.clone(), [Ok(true), Ok(false)], true, 2),
+        (partial.clone(), [Err(SemanticFailure), Ok(true)], false, 1),
+        (restricted, [Err(Precondition), Ok(true)], true, 1),
+        (
+            unsafe_source.clone(),
+            [Err(SemanticFailure), Ok(true)],
+            false,
+            1,
+        ),
+    ] {
+        let (source, typed, symbols) = load(&text).unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        let verify = |cfg| {
+            check_source_boolean_algorithm(
+                &source,
+                &typed,
+                &symbols,
+                &foundation,
+                &core,
+                cfg,
+                snapshot,
+            )
+        };
+        let checked = verify(&cfg).unwrap();
+        assert_eq!(checked.results(), expected.map(|r| r.ok().map(u8::from)));
+        let requests = checked.vcs();
+        assert_eq!(requests, verify(&cfg).unwrap().vcs());
+        let vcs = requests.vcs();
+        assert_eq!(
+            vcs.iter()
+                .filter(|vc| vc.kind == VcKind::AlgorithmE4NormalReturn)
+                .count(),
+            usize::from(total)
+        );
+        assert_eq!(
+            vcs.iter()
+                .filter(|vc| vc.kind == VcKind::AlgorithmPostcondition)
+                .count(),
+            count
+        );
+        let (_, row) = core.algorithms().iter().next().unwrap();
+        let clauses = &row.contracts.requires;
+        assert_eq!(
+            clauses.len(),
+            if expected[0] == Err(Precondition) {
+                2
+            } else {
+                0
+            }
+        );
+        if !clauses.is_empty() {
+            let domain: Vec<_> = std::iter::once(row.params[0].ty_guard.unwrap())
+                .chain(clauses.iter().copied())
+                .map(VcFormulaRef::Core)
+                .collect();
+            for vc in vcs
+                .iter()
+                .filter(|vc| vc.kind != VcKind::AlgorithmPrecondition)
+            {
+                let Some(VcFormulaRef::Generated(id)) = vc.local_context.entries()[0].formula
+                else {
+                    panic!("missing domain")
+                };
+                assert_eq!(
+                    requests.generated_formula(id).unwrap().shape,
+                    Shape::And(domain.clone())
+                );
+            }
+        }
+        if text == unsafe_source {
+            assert_eq!(
+                checked
+                    .assumptions()
+                    .iter()
+                    .map(|r| &text[r.start..r.end])
+                    .collect::<Vec<_>>(),
+                ["unsafe terminating", "unsafe ensures result = false"]
+            );
+        } else {
+            assert!(checked.assumptions().is_empty());
+        }
+        if text == unsafe_source || text == negation {
+            let call = &checked.boolean_theorems()[0].calls[0];
+            let record = checked.derivation(call, true).unwrap();
+            assert_eq!(
+                checked.import_boolean_clause(0, 0, &record).unwrap_err(),
+                if text == unsafe_source {
+                    "e5.assumption"
+                } else {
+                    "e5.profile"
+                }
+            );
+        }
+        if text == state {
+            // Remove one conditional write only from the joined context.
+            let mut damaged = cfg.clone();
+            let (_, flow) = damaged.flows.iter_mut().next().unwrap();
+            let join = flow.blocks.iter().find(|(_, b)| {
+                b.statements.first().is_some_and(|id| matches!(&core.algorithm_statements().get(*id).unwrap().kind,
+                    mizar_core::core_ir::CoreAlgorithmStmtKind::Let {binder,..} if binder.source_name.is_none()))
+            }).unwrap().1.context_in;
+            let effects = &mut flow.contexts.get_mut(join).unwrap().assignment_effects;
+            assert_eq!(effects.len(), 4);
+            effects.pop();
+            assert_eq!(
+                check_source_boolean_algorithm(
+                    &source,
+                    &typed,
+                    &symbols,
+                    &foundation,
+                    &core,
+                    &damaged,
+                    snapshot
+                )
+                .unwrap_err(),
+                "boolean.frame"
+            );
+        }
+        let package = source
+            .source_context()
+            .unwrap()
+            .file_path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let runtime = BooleanRuntime::stage(&checked, &policy, package, &cancel).unwrap();
+        let (rust, map) = runtime.export();
+        if text == negation {
+            assert!(rust.contains("return true;") && rust.contains("return false;"));
+        } else if text != state {
+            assert!(map.iter().any(|(line, span)| {
+                &text[span.clone()] == r#"fail("no value");"#
+                    && rust
+                        .lines()
+                        .nth(line - 1)
+                        .unwrap()
+                        .contains(r#""no value""#)
+            }));
+        }
+        for (input, outcome) in [false, true].into_iter().zip(expected) {
+            assert_eq!(
+                runtime.run(&checked, &policy, input, None, None, &cancel),
+                outcome
+            );
+        }
+        std::fs::remove_file(runtime.path()).unwrap();
+    }
+    for (replacement, reason) in [
+        ("fail;", "expected `(` after `fail`"),
+        ("fail(a);", "expected string literal in fail statement"),
+        ("fail(\"a\",\"b\");", "expected `)` after fail message"),
+    ] {
+        let diagnostics = load(&partial.replace("fail(\"no value\");", replacement)).unwrap_err();
+        assert!(diagnostics.iter().any(|d| matches!(&d.code, DiagnosticCode::Syntax(s) if s.as_ref()=="malformed_term_expression")
+            && d.message.as_ref()==reason), "{replacement}: {diagnostics:?}");
+    }
+    for (from, to, reason) in [
+        ("(x,y)", "(x,x)", "repeated_tuple_target"),
+        ("{{y},{y,x}}", "{{x},{y,x}}", "invalid_tuple_decomposition"),
+        ("var x", "const x", "immutable_assignment_target"),
+        ("p.lo :=", "p.unknown :=", "unknown_field"),
+        ("p.hi := saved", "saved := x", "immutable_assignment_target"),
+        ("y := true", "a := true", "immutable_assignment_target"),
+        ("y := true", "ghost y := true", "unsupported_ghost_write"),
+        (
+            "var x := a;",
+            "var x := a as Boolean;",
+            "obsolete_declaration",
+        ),
+    ] {
+        let (source, typed, symbols) = load(&state.replace(from, to)).unwrap();
+        let checked = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        );
+        assert_eq!(checked.unwrap_err(), format!("algorithms.{reason}"), "{to}");
+    }
+    for (text, reason) in [
+        (
+            partial.replace("algorithm positive", "terminating algorithm positive"),
+            "boolean.e4_failure",
+        ),
+        (
+            state.replace("ensures not result", "ensures result"),
+            "boolean.e2_postcondition",
+        ),
+        (
+            state.replace("p.hi := saved;", "p.hi := p.lo;"),
+            "boolean.e2_postcondition",
+        ),
+        (
+            unsafe_source.replace("ensures result = true", "ensures result = false"),
+            "boolean.e2_postcondition",
+        ),
+    ] {
+        let (source, typed, symbols) = load(&text).unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        assert_eq!(
+            check_source_boolean_algorithm(
+                &source,
+                &typed,
+                &symbols,
+                &foundation,
+                &core,
+                &cfg,
+                snapshot
+            )
+            .unwrap_err(),
+            reason
+        );
+    }
+    std::fs::remove_file(scratch).unwrap();
 }

@@ -468,10 +468,10 @@ fn parser_pins_task34_verification_diagnostic_matrix() {
             ("duplicate_header", ParserTokenKind::Identifier),
             ("(", ParserTokenKind::ReservedSymbol),
             (")", ParserTokenKind::ReservedSymbol),
-            ("requires", ParserTokenKind::ReservedWord),
-            ("thesis", ParserTokenKind::ReservedWord),
-            ("requires", ParserTokenKind::ReservedWord),
-            ("thesis", ParserTokenKind::ReservedWord),
+            ("decreasing", ParserTokenKind::ReservedWord),
+            ("measure", ParserTokenKind::Identifier),
+            ("decreasing", ParserTokenKind::ReservedWord),
+            ("measure", ParserTokenKind::Identifier),
             ("do", ParserTokenKind::ReservedWord),
             ("end", ParserTokenKind::ReservedWord),
             (";", ParserTokenKind::ReservedSymbol),
@@ -480,7 +480,7 @@ fn parser_pins_task34_verification_diagnostic_matrix() {
         ],
         &[ExpectedParserDiagnostic::formula(
             "duplicate or out-of-order algorithm verification clause",
-            "requires",
+            "decreasing",
             1,
         )],
     );

@@ -105,7 +105,7 @@ All 133 words in §2.4 and Appendix A occur as frontend `ReservedWord` tokens
 in active parser sources. None are deferred. The released names `claim`,
 `conditional`, `snapshot` and `transitivity` are identifiers.
 
-Bare `fail;` is covered as parser syntax only; message/report forms remain blocked by the Chapter2.7/20.2.6 lexical conflict and reflected reports by AST-PARSE. Static failure placement, Core/VC/MVM and acceptance remain deferred.
+§§2.7 and 20.2.6 require the [literal failure form](grammar.md#bare-algorithm-failure). Broader reporting and reflection remain deferred.
 
 Expr types and Binder roots have lexical/parser-only coverage in set/grouped/body roots, delimited term lists, algorithm term roots/patterns and container values (field defaults, named constructor/update values, comprehension mappers), mathematical statement values, functor/redefinition/property term definiens, of/over constructor actuals, general mode/structure bracket actuals, generic-template actuals, ordinary formula term slots and iterative equality. Complete bracket term candidates follow the [actual boundary](grammar.md#general-constructor-actual-boundary). Explicit unambiguous computation-input candidates and direct thus/hence thesis placement follow the [call boundary](grammar.md#explicit-computation-term-call-boundary); broader ordinary algorithm inputs, ambiguous predicate partitions and semantic roles remain deferred.
 

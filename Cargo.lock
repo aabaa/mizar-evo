@@ -545,6 +545,7 @@ name = "mizar-codegen"
 version = "0.1.0"
 dependencies = [
  "mizar-core",
+ "mizar-session",
  "mizar-vc",
 ]
 

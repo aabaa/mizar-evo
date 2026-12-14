@@ -1,0 +1,14 @@
+:: A-STATE, §§20.2.1, 20.4.1, 20.13.1. Both returns must differ from the input.
+import base.boolean;
+definition
+  let a be Boolean;
+  terminating algorithm invert(a) -> Boolean
+    ensures not result = a
+  do
+    if a = false do
+      return true;
+    else
+      return false;
+    end;
+  end;
+end;

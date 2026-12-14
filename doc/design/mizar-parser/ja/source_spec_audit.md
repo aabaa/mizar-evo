@@ -102,7 +102,7 @@ active parser corpus source に `ReservedWord` token として出現し始めた
 `ReservedWord` として現れる。保留はない。`claim`、`conditional`、
 `snapshot`、`transitivity` は識別子である。
 
-Bare `fail;`はparser構文のみを対象とする。message/report形式は第2.7/20.2.6章のlexical矛盾、reflected reportはAST-PARSE待ちを保持し、静的配置検査、Core/VC/MVM、acceptanceは延期する。
+第2.7節と第20.2.6節では [文字列リテラルを伴う失敗文](../en/grammar.md#bare-algorithm-failure) が必要である。一般の報告とリフレクションは保留する。
 
 expr型とBinder rootはset右辺/括弧内/再帰本文、区切り付き項リスト、algorithmの項root/patternとcontainer値（field既定値、名前付きconstructor/update値、comprehension mapper）、数学文の項値、func/redefine/propertyのterm definiens、of/over constructor actual、一般mode/structure bracket actual、generic-template actual、通常formulaの項slotと反復等式でlexical/parserのみを対象とする。完全なbracket項候補は[actual境界](grammar.md#general-constructor-actual-boundary)に従う。明確な計算入力候補と直接thus/henceのthesis配置は[call境界](grammar.md#explicit-computation-term-call-boundary)に従い、通常algorithm入力全般・曖昧なpredicate分割・意味roleは延期する。
 

@@ -5590,12 +5590,7 @@ impl SourceVariableScopeResolver {
         let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
         let (block, boolean) = match items {
             [block] => (*block, false),
-            [import, block, rest @ ..]
-                if view(*import)?.kind() == &K::ImportItem
-                    && rest
-                        .iter()
-                        .all(|id| view(*id).is_ok_and(|node| node.kind() == &K::TheoremItem)) =>
-            {
+            [import, rest @ ..] if view(*import)?.kind() == &K::ImportItem => {
                 let mut tokens = Vec::new();
                 let mut pending = vec![*import];
                 while let Some(id) = pending.pop() {
@@ -5607,6 +5602,26 @@ impl SourceVariableScopeResolver {
                     }
                 }
                 if tokens != ["import", "base", ".", "boolean", ";"] {
+                    return Err(invalid());
+                }
+                let rest = if rest.first().is_some_and(|id| {
+                    view(*id).is_ok_and(|n| {
+                        n.children().iter().any(|child| {
+                            view(*child).is_ok_and(|n| n.kind() == &K::StructureDefinition)
+                        })
+                    })
+                }) {
+                    &rest[1..]
+                } else {
+                    rest
+                };
+                let [block, theorems @ ..] = rest else {
+                    return Err(invalid());
+                };
+                if !theorems
+                    .iter()
+                    .all(|id| view(*id).is_ok_and(|node| node.kind() == &K::TheoremItem))
+                {
                     return Err(invalid());
                 }
                 (*block, true)
@@ -5640,11 +5655,23 @@ impl SourceVariableScopeResolver {
         let (terminating, p) = if let [termination, rest @ ..] = declaration
             && view(*termination)?.kind() == &K::AlgorithmTerminationClause
         {
-            shape(
-                *termination,
-                &K::AlgorithmTerminationClause,
-                &["terminating"],
-            )?;
+            match parts(*termination, &K::AlgorithmTerminationClause)? {
+                [_] => {
+                    shape(
+                        *termination,
+                        &K::AlgorithmTerminationClause,
+                        &["terminating"],
+                    )?;
+                }
+                [_, _] if boolean => {
+                    shape(
+                        *termination,
+                        &K::AlgorithmTerminationClause,
+                        &["unsafe", "terminating"],
+                    )?;
+                }
+                _ => return Err(invalid()),
+            }
             (true, rest)
         } else {
             (false, declaration)
@@ -5684,12 +5711,39 @@ impl SourceVariableScopeResolver {
         algorithm_radix(*result_type)?;
         let header = shape(*parameters, &K::AlgorithmParameters, &["(", "", ")"])?[1];
         let statements = shape(*body, &K::AlgorithmBody, &["do", "", "end"])?[1];
-        let ensures = match clauses {
-            [] => None,
-            [ensures] => Some(shape(*ensures, &K::AlgorithmEnsuresClause, &["ensures", ""])?[1]),
-            _ => return Err(invalid()),
-        };
-        if ensures.is_some() && identifier(binder)? == "result" {
+        let mut ensures = Vec::new();
+        let mut requires = Vec::new();
+        for clause in clauses {
+            match view(*clause)?.kind() {
+                K::AlgorithmEnsuresClause => {
+                    let p = parts(*clause, &K::AlgorithmEnsuresClause)?;
+                    let expression = match p {
+                        [_, expression] => {
+                            shape(*clause, &K::AlgorithmEnsuresClause, &["ensures", ""])?;
+                            *expression
+                        }
+                        [_, _, expression] if boolean => {
+                            shape(
+                                *clause,
+                                &K::AlgorithmEnsuresClause,
+                                &["unsafe", "ensures", ""],
+                            )?;
+                            *expression
+                        }
+                        _ => return Err(invalid()),
+                    };
+                    ensures.push(expression);
+                }
+                K::AlgorithmRequiresClause if boolean && ensures.is_empty() => {
+                    requires
+                        .push(shape(*clause, &K::AlgorithmRequiresClause, &["requires", ""])?[1]);
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        if (!boolean && ensures.len() > 1)
+            || (!ensures.is_empty() && identifier(binder)? == "result")
+        {
             return Err(invalid());
         }
         let definition_scope =
@@ -5700,7 +5754,12 @@ impl SourceVariableScopeResolver {
         ]);
         let mut declarations = vec![(binder, view(parameter)?.range().end, B::DefinitionParameter)];
         let mut uses = vec![(header, header, false, R::AlgorithmParameter)];
-        let mut formulas = ensures.into_iter().map(|id| (id, true)).collect::<Vec<_>>();
+        let mut formulas = ensures
+            .iter()
+            .copied()
+            .map(|id| (id, true))
+            .chain(requires.into_iter().map(|id| (id, false)))
+            .collect::<Vec<_>>();
         let mut terms = Vec::new();
         let body_statements = parts(statements, &K::AlgorithmStatementList)?;
         let mut statement_order = body_statements.to_vec();
@@ -5787,7 +5846,7 @@ impl SourceVariableScopeResolver {
             let [initial, loop_site, returned] = body_statements else {
                 return Err(invalid());
             };
-            if ensures.is_none() || view(*returned)?.kind() != &K::ReturnStatement {
+            if ensures.is_empty() || view(*returned)?.kind() != &K::ReturnStatement {
                 return Err(invalid());
             }
             shape(*initial, &K::VariableDeclaration, &["var", "", ";"])?;
@@ -5845,7 +5904,8 @@ impl SourceVariableScopeResolver {
                         if !matches!(
                             view(*child)?.kind(),
                             K::IfStatement | K::ReturnStatement | K::FailStatement
-                        ) {
+                        ) && !(boolean && view(*child)?.kind() == &K::AssignmentStatement)
+                        {
                             return Err(invalid());
                         }
                     }
@@ -5854,7 +5914,11 @@ impl SourceVariableScopeResolver {
                     pending.extend(then_body.iter().rev().copied());
                 }
                 K::FailStatement => {
-                    shape(statement, &K::FailStatement, &["fail", ";"])?;
+                    let p = shape(statement, &K::FailStatement, &["fail", "(", "", ")", ";"])?;
+                    if !matches!(view(p[2])?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::StringLiteral)
+                    {
+                        return Err(invalid());
+                    }
                 }
                 K::VariableDeclaration => {
                     let offset = usize::from(current.children().len() == 4);
@@ -5878,14 +5942,34 @@ impl SourceVariableScopeResolver {
                     terms.push((p[2], false));
                 }
                 K::AssignmentStatement => {
-                    let p = shape(statement, &K::AssignmentStatement, &["", ":=", "", ";"])?;
-                    uses.push((
-                        p[0],
-                        only(p[0], &K::Lvalue)?,
-                        true,
-                        R::AlgorithmAssignmentTarget,
-                    ));
-                    terms.push((p[2], false));
+                    let (targets, value) = match current.children() {
+                        [target, _, value, _] => {
+                            shape(statement, &K::AssignmentStatement, &["", ":=", "", ";"])?;
+                            (vec![*target], *value)
+                        }
+                        [_, first, _, second, _, _, value, _] if boolean => {
+                            shape(
+                                statement,
+                                &K::AssignmentStatement,
+                                &["(", "", ",", "", ")", ":=", "", ";"],
+                            )?;
+                            (vec![*first, *second], *value)
+                        }
+                        _ => return Err(invalid()),
+                    };
+                    for target in targets {
+                        let token = match parts(target, &K::Lvalue)? {
+                            [token] => *token,
+                            [token, _, field] if boolean => {
+                                shape(target, &K::Lvalue, &["", ".", ""])?;
+                                identifier(*field)?;
+                                *token
+                            }
+                            _ => return Err(invalid()),
+                        };
+                        uses.push((target, token, true, R::AlgorithmAssignmentTarget));
+                    }
+                    terms.push((value, false));
                 }
                 K::AssertStatement => {
                     formulas.push((
@@ -5900,7 +5984,7 @@ impl SourceVariableScopeResolver {
                     if view(term)?.kind() == &K::ChoiceTerm {
                         let p = shape(term, &K::ChoiceTerm, &["the", ""])?;
                         radix(p[1], "set")?;
-                        if ensures.is_none() || body_statements.len() != 1 {
+                        if ensures.is_empty() || body_statements.len() != 1 {
                             return Err(invalid());
                         }
                     } else {
@@ -5921,27 +6005,71 @@ impl SourceVariableScopeResolver {
         }
         for (expression, special) in formulas {
             let outer = only(expression, &K::FormulaExpression)?;
-            let equality = if !special && matches!(view(outer)?.kind(), K::PrefixFormula(Not)) {
-                shape(outer, view(outer)?.kind(), &["not", ""])?[1]
-            } else {
-                outer
-            };
+            let equality =
+                if (!special || boolean) && matches!(view(outer)?.kind(), K::PrefixFormula(Not)) {
+                    shape(outer, view(outer)?.kind(), &["not", ""])?[1]
+                } else {
+                    outer
+                };
             let p = shape(equality, &K::BuiltinPredicateApplication, &["", "=", ""])?;
             terms.extend([(p[0], special), (p[2], special)]);
         }
-        for (expression, special) in terms {
+        let mut pending = terms;
+        while let Some((expression, special)) = pending.pop() {
             let term = only(expression, &K::TermExpression)?;
-            if boolean && view(term)?.kind() == &K::NumeralTerm {
-                let token = only(term, &K::NumeralTerm)?;
-                if !matches!(view(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
-                {
-                    return Err(invalid());
+            if boolean {
+                match view(term)?.kind() {
+                    K::NumeralTerm => {
+                        let token = only(term, &K::NumeralTerm)?;
+                        if !matches!(view(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
+                        {
+                            return Err(invalid());
+                        }
+                        continue;
+                    }
+                    K::StructureConstructor => {
+                        let p =
+                            shape(term, &K::StructureConstructor, &["", "(", "", ",", "", ")"])?;
+                        for argument in [p[2], p[4]] {
+                            pending.push((
+                                shape(argument, &K::FieldArgument, &["", ":", ""])?[2],
+                                special,
+                            ));
+                        }
+                        continue;
+                    }
+                    K::SetEnumeration => {
+                        let p = parts(term, &K::SetEnumeration)?;
+                        match p {
+                            [_, one, _] => {
+                                shape(term, &K::SetEnumeration, &["{", "", "}"])?;
+                                pending.push((*one, special));
+                            }
+                            [_, one, _, two, _] => {
+                                shape(term, &K::SetEnumeration, &["{", "", ",", "", "}"])?;
+                                pending.extend([(*one, special), (*two, special)]);
+                            }
+                            _ => return Err(invalid()),
+                        }
+                        continue;
+                    }
+                    _ => {}
                 }
-                continue;
             }
-            let token = only(term, &K::TermReference)?;
+            let token = if boolean && view(term)?.kind() == &K::SelectorAccess {
+                let p = shape(term, &K::SelectorAccess, &["", ".", ""])?;
+                identifier(p[2])?;
+                only(p[0], &K::TermReference)?
+            } else {
+                only(term, &K::TermReference)?
+            };
             if !(special && identifier(token)? == "result") {
-                uses.push((term, token, !special, R::Term));
+                uses.push((
+                    term,
+                    token,
+                    view(term)?.range().start >= view(*body)?.range().start,
+                    R::Term,
+                ));
             }
         }
         declarations.sort_by_key(|(id, ..)| ast.node_view(*id).map(|v| v.range().start));
