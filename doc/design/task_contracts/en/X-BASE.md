@@ -2,14 +2,13 @@
 Canonical language: English. [Japanese pointer](../ja/X-BASE.md).
 Full tier. Owner [mizar-build](../../mizar-build/en/00.crate_plan.md);
 consumers M-SEQ and A-BOOL. Requires S-PKG and local R0.
-
 The Processor builtin prerequisite is owned by the
 [resolver's builtin declarations](../../mizar-resolve/en/resolved_ast.md#builtin-tg-declarations).
 X-BASE retains the separate source and compatibility handoff below;
 historical declaration correspondence does not upgrade its source edition.
 
 The [2026 candidate](../../../../tests/fixtures/x-base2026/pin.json) retains the initial source ancestor in [Issue #3's preserved history](https://github.com/aabaa/mizar-evo-base/issues/3#issuecomment-7689776804).
-Keep the 2025 transport and extension pins unchanged. Bind source, lock and declarations to the approved builtin tuple.
+Keep the 2025 transport and extension pins unchanged; bind the active candidate to the [replacement TG-PIN approval](https://github.com/aabaa/mizar-evo/pull/59#issuecomment-7694594562).
 The Base packet owns the sethood/equipotence reconciliation; no axiom or theorem, literal, native or release admission follows.
 
 Apply [types §3.4](../../../spec/en/03.type_system.md#34-built-in-types), [predicates §§9.9.2–3](../../../spec/en/09.predicates.md#99-logic-encoding-details),
@@ -19,7 +18,7 @@ The [Base design](https://github.com/aabaa/mizar-evo-base/blob/f62f0752f5c122e46
 and [handoff](../../todo.md#first-source-pairs-to-freeze) define this unit.
 
 The Base revision has source/test gaps. Deliver a local Base-owned Cargo workspace with one dependency-free
-Foundation package, empty Rust library and separate subset/truth sources.
+Foundation package, empty Rust library and separate subset/boolean sources; retain the renamed source bytes and declaration labels.
 Retain the documented subset definition and noncircular truth attribute,
 existence registration and Boolean Mode order. Original source belongs to
 Base; an exact pinned test snapshot is transport, not another definition owner.
@@ -32,7 +31,7 @@ Pin ordinary TG and the certification edition's actual definitions, proofs
 and dependencies, separating primitives from derived emptiness/ordinals/Boolean.
 Reconcile MML and Formal primitive/subset references at their own pinned editions.
 Check both historical subset-body atoms against positive miz_core.in in written order;
-Issue 56 requires explicit correspondence to the replacement core.in identity,
+The [Owner amendment](https://github.com/aabaa/mizar-evo/pull/58#issuecomment-7694685456) requires explicit correspondence to core.in and evo_foundation.boolean,
 distinct static object/set identities, full guards and literal order.
 Review the witness before activating the registration; neither literal
 nor the registration itself may justify existence. Evidence here is a
