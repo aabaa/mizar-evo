@@ -437,10 +437,14 @@ impl AtpProblem {
         &self,
         hint: Option<&mizar_vc::vc_ir::ProofHint>,
     ) -> Result<(), AtpProblemError> {
-        // normalize_parts requires exactly one embedded guard and no separate
-        // axioms for this profile. Other translations emit each premise as an axiom.
+        // The original reflexivity profile has one local guard premise.
+        // Closed predicate sequents count their cited axioms instead.
         let assembled = match self.logic_profile.soft_types() {
-            SoftTypeStrategy::ScopedGuardPredicates => 1,
+            SoftTypeStrategy::ScopedGuardPredicates
+                if self.axioms.is_empty() && scoped_reflexivity(self.conjecture.formula()) =>
+            {
+                1
+            }
             _ => self.axioms.len(),
         };
         let max_axioms = hint.and_then(|hint| hint.max_axioms).unwrap_or(128);
@@ -1415,29 +1419,19 @@ fn normalize_parts(mut parts: AtpProblemParts) -> Result<AtpProblemParts, AtpPro
         &declaration_map,
     )?;
     if parts.logic_profile.soft_types() == SoftTypeStrategy::ScopedGuardPredicates {
-        let closed = match parts.conjecture.formula() {
-            Some(AtpFormulaTree::Forall { binders, body })
-                if binders.len() == 1 && binders[0].sort().is_none() =>
-            {
-                match body.as_ref() {
-                    AtpFormulaTree::Implies(guard, goal) => match (guard.as_ref(), goal.as_ref()) {
-                        (AtpFormulaTree::Atom(atom), AtpFormulaTree::Equality { left, right }) => {
-                            let variable = AtpTerm::Variable(binders[0].variable().clone());
-                            atom.arguments() == std::slice::from_ref(&variable)
-                                && left == &variable
-                                && right == &variable
-                        }
-                        _ => false,
-                    },
-                    _ => false,
-                }
-            }
-            _ => false,
-        };
-        if !closed
+        let reflexivity = parts.axioms.is_empty() && scoped_reflexivity(parts.conjecture.formula());
+        let predicates = matches!(parts.conjecture.formula(), Some(AtpFormulaTree::Forall { binders, .. }) if binders.len() >= 2)
+            && parts
+                .conjecture
+                .formula()
+                .is_some_and(closed_guarded_predicates)
+            && parts
+                .axioms
+                .iter()
+                .all(|axiom| axiom.formula().is_some_and(closed_guarded_predicates));
+        if !(reflexivity || predicates)
             || parts.logic_profile.quantifiers() != QuantifierPolicy::FirstOrder
             || parts.logic_profile.equality() != EqualitySupport::Supported
-            || !parts.axioms.is_empty()
             || !parts.properties.is_empty()
             || !parts.type_context.guards().is_empty()
         {
@@ -1696,6 +1690,84 @@ fn validate_formula(
     };
     require_provenance(owner, formula.provenance(), provenance)?;
     validate_formula_tree(tree, profile, symbol_map, declarations)
+}
+
+fn scoped_reflexivity(formula: Option<&AtpFormulaTree>) -> bool {
+    let Some(AtpFormulaTree::Forall { binders, body }) = formula else {
+        return false;
+    };
+    let [binder] = binders.as_slice() else {
+        return false;
+    };
+    let AtpFormulaTree::Implies(guard, goal) = body.as_ref() else {
+        return false;
+    };
+    let (AtpFormulaTree::Atom(atom), AtpFormulaTree::Equality { left, right }) =
+        (guard.as_ref(), goal.as_ref())
+    else {
+        return false;
+    };
+    let variable = AtpTerm::Variable(binder.variable().clone());
+    binder.sort().is_none()
+        && atom.arguments() == std::slice::from_ref(&variable)
+        && left == &variable
+        && right == &variable
+}
+
+fn closed_guarded_predicates(formula: &AtpFormulaTree) -> bool {
+    fn guard_variables(formula: &AtpFormulaTree, variables: &mut Vec<AtpSymbolName>) -> bool {
+        match formula {
+            AtpFormulaTree::Atom(atom) => match atom.arguments() {
+                [AtpTerm::Variable(variable)] => {
+                    variables.push(variable.clone());
+                    true
+                }
+                _ => false,
+            },
+            AtpFormulaTree::And(children) if !children.is_empty() => children
+                .iter()
+                .all(|child| guard_variables(child, variables)),
+            _ => false,
+        }
+    }
+    fn check(formula: &AtpFormulaTree, bound: &BTreeSet<AtpSymbolName>) -> bool {
+        match formula {
+            AtpFormulaTree::Atom(atom) => atom
+                .arguments()
+                .iter()
+                .all(|term| matches!(term,AtpTerm::Variable(variable) if bound.contains(variable))),
+            AtpFormulaTree::And(children) if !children.is_empty() => {
+                children.iter().all(|child| check(child, bound))
+            }
+            AtpFormulaTree::Implies(left, right) => check(left, bound) && check(right, bound),
+            AtpFormulaTree::Forall { binders, body } if !binders.is_empty() => {
+                let AtpFormulaTree::Implies(guard, _) = body.as_ref() else {
+                    return false;
+                };
+                let mut guards = Vec::new();
+                let names = binders
+                    .iter()
+                    .map(|binder| binder.variable().clone())
+                    .collect::<BTreeSet<_>>();
+                if names.len() != binders.len()
+                    || !names.is_disjoint(bound)
+                    || binders.iter().any(|binder| binder.sort().is_some())
+                    || !guard_variables(guard, &mut guards)
+                    || guards.len() != names.len()
+                    || guards.into_iter().collect::<BTreeSet<_>>() != names
+                {
+                    return false;
+                }
+                let mut nested = bound.clone();
+                nested.extend(names);
+                check(body, &nested)
+            }
+            _ => false,
+        }
+    }
+    matches!(formula, AtpFormulaTree::Forall { .. })
+        && formula.free_variables().is_empty()
+        && check(formula, &BTreeSet::new())
 }
 
 fn validate_type_context(

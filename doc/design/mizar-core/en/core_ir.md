@@ -350,7 +350,8 @@ Rules:
   proof path; `Branch` children keep isolated sibling scopes.
 - Citations remain symbolic references to labels, proof-like symbols
   (`Theorem`, `Lemma`, or `Scheme`) from the current module or dependency
-  summaries, or generated origins. Core does not decide ATP premise selection,
+  summaries, actual valid predicates with a matching owning formula definition,
+  or generated origins. Core does not decide ATP premise selection,
   and non-proof local symbols such as functors or modes are not valid proof
   citations. Raw `CoreIr` validation enforces the kind of local symbols present
   in the item table; external dependency-symbol citation kinds are guaranteed

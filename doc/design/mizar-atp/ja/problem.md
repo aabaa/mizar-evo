@@ -239,6 +239,17 @@ task 3 は Rust coverage を追加し、次を確認する:
 ## Scoped guard problems
 
 SoftTypeStrategy::ScopedGuardPredicates は閉じた局所 sequent の初期表現を明示し、大域 GuardPredicates と区別する。旧 mode・検証・MissingTypeContextBinding を保つ。
-通常の declaration/provenance/formula 検証後、type-context 検証前に FirstOrder/Supported equality、空 axioms/properties/type-context guards、sort なしの Forall binder 一つを要求する。body は Implies(単項 Atom(Variable(binder)), Equality(Variable(binder),Variable(binder))) に限り、他の variable/term/connective shape は拒否する。構造拒否は既存 UnsupportedProfileFeature の feature scoped-guard sequent、先行検証 error は従来どおり。
+初期の反射律分岐では、通常の declaration/provenance/formula 検証後、type-context 検証前に FirstOrder/Supported equality、空 axioms/properties/type-context guards、sort なしの Forall binder 一つを要求する。body は Implies(単項 Atom(Variable(binder)), Equality(Variable(binder),Variable(binder))) に限り、他の variable/term/connective shape は拒否する。構造拒否は既存 UnsupportedProfileFeature の feature scoped-guard sequent、先行検証 error は従来どおり。
 この限定構文検査は Core/source role/predicate 名の解釈、source proof seal、新 visitor を必要としない。通常の declaration signature と encoder の generated-binder source-kind/free-variable 検査を保つ。antecedent に局所 guard を置き、goal と同じ binder で束縛し、大域 guard 断言・parameter 定数化・guard 消去はしない。
-真正な限定統合は [source theorem producer](./translator.md#source-theorem-scoped-sequent) が担う。広い guarded sequent は未完了。直接の problem data と構築成功は受理・生成元・currentness の権限ではない。
+真正な限定統合は [source theorem](./translator.md#source-theorem-scoped-sequent) と
+[local subset-sequent](./translator.md#local-subset-sequent) の二つの producer が担う。
+より広い guarded profile は未完了。直接の problem data と構築成功は受理・生成元・currentness の権限ではない。
+
+
+scoped 表現は閉じた述語のみの sequent も扱う。全称 binder は scope 内で重複・
+shadowing せず、直近の antecedent に各変数の unary guard を正確に一つ持つ。
+自由変数、sort、等式、存在量化、global type-context guard、property は拒否する。
+conjecture は二つ以上の binder、各 axiom も閉じた guarded formula を要求する。
+既存の単一 binder 反射律は元の検査と一つの局所前提上限を保つ。
+述語経路は完全な axiom 集合を数え、定義の引用がなければ零とする。
+goal 内の束縛 guard は追加前提ではない。この構造検査は source や証明の権限を与えない。

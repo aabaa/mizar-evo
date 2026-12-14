@@ -109,6 +109,10 @@ fn checker_source_syntax_import_is_limited_to_registration_intake() {
                 source = source.replace(permitted, "");
             }
             source
+        } else if path == root.join("src/source_sequent.rs") {
+            let permitted = "use mizar_syntax::{\n    SurfaceFormulaConnective, SurfaceNodeKind as K, SurfaceQuantifierKind, SurfaceTokenKind,\n};";
+            assert_eq!(source.matches(permitted).count(), 1);
+            source.replace(permitted, "")
         } else if path == root.join("src/source_overload.rs") {
             let permitted =
                 "use mizar_syntax::{SurfaceNodeId, SurfaceNodeKind as K, SurfaceTokenKind};";
@@ -947,6 +951,7 @@ fn public_checker_api_is_documented(root: &Path, path: &Path, line: &str) -> boo
             || path == Path::new("src/source_property_implementation.rs")
             || path == Path::new("src/source_mode_definition.rs")
             || path == Path::new("src/source_set_term.rs")
+            || path == Path::new("src/source_sequent.rs")
             || path == Path::new("src/source_statement.rs")
             || path == Path::new("src/source_proof_local_declaration.rs")
             || path == Path::new("src/source_redefinition.rs")
@@ -985,6 +990,7 @@ fn public_checker_api_is_documented(root: &Path, path: &Path, line: &str) -> boo
                 | "pub mod source_property_implementation;"
                 | "pub mod source_mode_definition;"
                 | "pub mod source_set_term;"
+                | "pub mod source_sequent;"
                 | "pub mod source_statement;"
                 | "pub mod source_proof_local_declaration;"
                 | "pub mod source_redefinition;"

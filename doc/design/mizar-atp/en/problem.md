@@ -254,6 +254,19 @@ Task 3 adds Rust coverage for:
 ## Scoped guard problems
 
 SoftTypeStrategy::ScopedGuardPredicates is an explicit initial representation for a closed local sequent, separate from global GuardPredicates. Preserve all old modes, their validation and MissingTypeContextBinding behavior.
-After ordinary declaration/provenance/formula validation, before type-context validation, require FirstOrder quantifiers, Supported equality, zero axioms/properties/type-context guards and exactly one unsorted Forall binder. Its body must be Implies(unary Atom(Variable(binder)), Equality(Variable(binder),Variable(binder))); no other variable/term/connective shape is admitted. Later structural failures use existing UnsupportedProfileFeature with feature scoped-guard sequent; earlier validation retains its errors.
+For the initial reflexivity branch, after ordinary declaration/provenance/formula validation and before type-context validation, require FirstOrder quantifiers, Supported equality, zero axioms/properties/type-context guards and exactly one unsorted Forall binder. Its body must be Implies(unary Atom(Variable(binder)), Equality(Variable(binder),Variable(binder))); no other variable/term/connective shape is admitted. Later structural failures use existing UnsupportedProfileFeature with feature scoped-guard sequent; earlier validation retains its errors.
 This bounded syntax rule needs no Core/source-role/predicate-name inspection, source proof seal or new visitor. Correct declaration signatures remain required; concrete encoders retain generated-binder source-kind and free-variable checks. The antecedent carries the local guard under the same binder as the goal; do not assert a global guard, ground the parameter or simplify away the guard.
-Only the [source theorem producer](./translator.md#source-theorem-scoped-sequent) supplies the bounded genuine integration. Wider guarded sequents remain deferred; direct problem data and successful construction confer no acceptance, origin or currentness authority.
+The [source theorem](./translator.md#source-theorem-scoped-sequent) and
+[local subset-sequent](./translator.md#local-subset-sequent) producers supply the
+two bounded genuine integrations. Broader guarded profiles remain deferred; direct problem data and successful construction confer no acceptance, origin or currentness authority.
+
+
+The scoped representation also supports closed predicate-only sequents:
+all universal binders are distinct within their scope and have exactly one
+explicit unary guard in the immediate antecedent; no free or shadowed variable,
+sort, equality, existential, global type-context guard or property is admitted.
+The conjecture has at least two binders; each axiom is likewise closed and
+guarded. Existing single-binder reflexivity retains its original validation
+and one local-premise budget. The predicate route counts its complete axiom
+set, including zero when no definition is cited; bound goal guards are not
+additional premises. These structural checks confer no source or proof authority.

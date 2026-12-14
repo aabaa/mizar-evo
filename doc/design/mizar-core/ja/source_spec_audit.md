@@ -37,6 +37,7 @@ surface に blocking な `source_undocumented_behavior`、`design_drift`、
 - `control_flow`
 - `core_ir`
 - `elaborator`
+- `source_sequent`
 
 Evidence: `crates/mizar-core/tests/lint_policy.rs` の
 `public_semantic_modules_have_owning_specs` がこの list を検査し、crate が frontend
@@ -323,6 +324,11 @@ literal top-level public item:
 | Flow diagnostic は use-before-assignment と unreachable statement を stable ordering と local structured class のみで cover する。 | `ControlFlowDiagnostic`, `ControlFlowDiagnosticKind`, diagnostic source-map row、builder code の stable sorting/remapping。 | task 17 diagnostic test。 | 実装済み。public diagnostic code-space は external。 |
 | Obligation handoff は existing core seed を clone し、flow-derived deferred seed を emit するが、`VcId` 割り当てや `ObligationAnchor` 構築はしない。 | `ObligationSeedHandoff`, `ObligationHandoffEntry`, `ObligationHandoffOrigin`, `ControlFlowObligationSite`, `build_obligation_seed_handoff`。 | exact source/provenance/site/order と deferred flow seed の task 18 test、determinism suite。 | seed のみとして実装済み。VC/proof/kernel schema は external。 |
 | Public enum は downstream forward-compatible。 | `src/control_flow.rs` の public enum 上の `#[non_exhaustive]`。 | `public_core_enums_are_forward_compatible_and_documented`。 | task 21 で guard 済み。 |
+
+### `source_sequent`
+
+Source: `crates/mizar-core/src/source_sequent.rs`. Spec: [source_sequent.md](./source_sequent.md).
+public item: `SourceSequentCheck` (検査済み結果の再 export), `lower_source_sequent`.
 
 ## Cross-Cutting Test And Guard Evidence
 
