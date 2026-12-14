@@ -1,0 +1,3 @@
+[workspace]
+members = ["foundation"]
+resolver = "3"

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "source_origin": {
+    "repository": "https://github.com/aabaa/mizar-evo-base",
+    "revision": "12867d4aaacc78aa320a536c7cddffed491540e2",
+    "package": "evo_foundation",
+    "version": "0.1.0",
+    "transport_owner": "Base only; this Processor fixture is byte-identical transport"
+  },
+  "toolchain": {
+    "mizar_edition": "2026",
+    "mizar_requirement": "=0.1.0",
+    "rust_edition": "2024"
+  },
+  "sha256": {
+    "license": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+    "subset": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+    "truth": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025",
+    "interface": "6437f8a3e6dd1f5ab5f9a15f956066332867e0bea2b61c47ee3c68a1565b1bcb",
+    "context": "7d3b391fe8b62c72742d46a85f1453b3b9ff7e39ce1eceb94f0066ab1c1fc92f"
+  },
+  "status": "reviewed source candidate; exact Owner adoption pending; no proof, declaration, literal, native, solver or coverage admission",
+  "files": {
+    "Cargo.lock": "9f315e0ac3cfa9510238c30261f38d40a040159c5fd8caac47d7a498e8d5e2d2",
+    "Cargo.toml": "97ae9155103ab3032725aea1b888233b0ae82edfaa05b0147b15966f5f8e4f61",
+    "LICENSE": "1d6ff3760c796c89506548eda3497bfc134129d0a9c7b64b72df584c13ebc41e",
+    "foundation/Cargo.toml": "7e657443d6080469592b7864f4f7948e16138647b7e24e2f23dd7c3f74648db2",
+    "foundation/interface.json": "6437f8a3e6dd1f5ab5f9a15f956066332867e0bea2b61c47ee3c68a1565b1bcb",
+    "foundation/src/lib.rs": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "foundation/src/subset.miz": "5981a51bd130df2239ca66040e84593e65c5db8c806b26c44700c142f78c1f27",
+    "foundation/src/truth.miz": "82a77d530d3f9676b36ac381dceb7e9f9138e499766b9a3b9e4f83f6ab171025"
+  },
+  "dependency_assumptions": {
+    "workspace_members": [
+      "foundation"
+    ],
+    "foundation_dependencies": [],
+    "identity": "Cargo metadata resolution key; absolute local source identities are not portable"
+  },
+  "predecessor": {
+    "revision": "173426c29117f8e0931cf5eadb45036711a680c7",
+    "pin_sha256": "b69d167954155878da22d957c543b4f783d6b02b91c2827b0b8c9ca9b19e09c5",
+    "preserved_history": "100fb9a01803f1f32502c1c7d20081407f79628a"
+  },
+  "processor_builtin": {
+    "schema": "mizar/tg-interface/v1",
+    "edition": "2026",
+    "module": "miz_core",
+    "record_sha256": "e4b1eb2f3c3dff9793dbc888cc5a0fd262153f4cf332c2d0308e71485ba9f3f0",
+    "interface_digest": "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435",
+    "digest_algorithm": "BLAKE3 domain mizar/tg-interface/v1",
+    "selectors": [
+      "object",
+      "set",
+      "in"
+    ],
+    "approval": "https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312",
+    "selection": "Primitive atoms bind this exact tuple and ordered positive operands; ordinary source declarations remain separate."
+  }
+}

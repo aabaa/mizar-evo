@@ -8,6 +8,10 @@ The Processor builtin prerequisite is owned by the
 X-BASE retains the separate source and compatibility handoff below;
 historical declaration correspondence does not upgrade its source edition.
 
+The [2026 candidate](../../../../tests/fixtures/x-base2026/pin.json) retains the initial source ancestor in [Issue #3's preserved history](https://github.com/aabaa/mizar-evo-base/issues/3#issuecomment-7689776804).
+Keep the 2025 transport and extension pins unchanged. Bind source, lock and declarations to the approved builtin tuple.
+The Base packet owns the sethood/equipotence reconciliation; no axiom or theorem, literal, native or release admission follows.
+
 Apply [types §3.4](../../../spec/en/03.type_system.md#34-built-in-types), [predicates §§9.9.2–3](../../../spec/en/09.predicates.md#99-logic-encoding-details),
 [prelude §12.3](../../../spec/en/12.modules_and_namespaces.md#123-import-statements), [certification §20.5.3](../../../spec/en/20.algorithm_and_verification.md#library-certification)
 and [package identity §23.2](../../../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution).
