@@ -99,6 +99,7 @@ Covered top-level public items:
 
 - `FiniteStructureCheck`
 - `check_finite_structure`
+- `check_definitions`
 - `SUPPORTED_NORMALIZED_CLAUSE_FINGERPRINT_ALGORITHM_ID`
 - `ImportedFactCheckLimits`
 - `ImportedFactCheckInput`

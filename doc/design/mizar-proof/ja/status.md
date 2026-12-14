@@ -1179,4 +1179,6 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 直接の `mizar-syntax` 依存は、この再生に元の immutable AST だけを供給する。
 
-`check_source_structure_views` は元構文と resolver 宣言を Checker/Core で再生し、candidate 全体を照合して全 finite-record 義務を新たに検査する。現在の policy は `consume_finite_structure` で借用 Kernel 結果の checker version・processor TG identity を確認し、既存 BuiltinKernelEvidence support を使う。返却 goal ID はローカル検査であり、artifact・cache・imported fact・image evidence・再利用可能 proof status を作らない。
+`check_source_structure_views` は元構文と resolver 宣言を Checker/Core で再生し、candidate 全体を照合して全 finite-record 義務を新たに検査する。現在の policy は `consume_guarded_tg` で借用 Kernel 結果の checker version・processor TG identity を確認し、既存 BuiltinKernelEvidence support を使う。返却 goal ID はローカル検査であり、artifact・cache・imported fact・image evidence・再利用可能 proof status を作らない。
+
+`check_source_definitions` は edition を照合した source と symbol を Checker と [TG 規則](../../mizar-kernel/ja/checker.md) で検査する。同一の policy 検査後に限りローカル symbol を順に返す。登録は設置せず、呼出側の証明データも受け付けない。

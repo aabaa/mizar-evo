@@ -251,6 +251,8 @@ symbols.
 
 ## Duplicates, Conflicts, And Overloads
 
+For a functor property suffix the preceding functor shell in the same block owns the conflict partition. Repeated properties on that declaration collide. Checker verifies consecutive attachment against full syntax and proves no property at collection time.
+
 Duplicate detection is name-level and kind-family specific:
 
 - non-overloadable declarations with the same namespace, kind family, and

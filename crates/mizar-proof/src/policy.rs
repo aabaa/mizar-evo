@@ -366,18 +366,19 @@ impl ProofPolicyEvaluator {
         Ok(self.policy_fingerprint())
     }
 
-    pub(crate) fn consume_finite_structure(
+    pub(crate) fn consume_guarded_tg(
         &self,
-        result: &mizar_kernel::checker::FiniteStructureCheck<'_>,
+        schema: u16,
+        foundation: &Hash,
     ) -> Result<PolicyFingerprint, String> {
         if !self
             .policy
             .supports_kernel_format(KernelEvidenceFormat::BuiltinKernelEvidence)
-            || self.policy.checker_schema_version() != result.checker_schema_version()
+            || self.policy.checker_schema_version() != schema
             || mizar_resolve::resolved_ast::builtin_tg_interface()
                 .as_ref()
                 .map(|(_, hash)| hash)
-                != Some(result.foundation())
+                != Some(foundation)
         {
             return Err("structures.proof.native_policy_rejected".into());
         }

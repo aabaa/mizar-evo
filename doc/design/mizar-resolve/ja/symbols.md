@@ -235,6 +235,8 @@ scheme/template module symbol を創作しない。
 
 ## Duplicate、Conflict、Overload
 
+functor の性質を表す接尾節は同一ブロック内で直前の functor 宣言ごとに重複を判定する。同じ宣言での反復は衝突する。節の連続性は Checker が完全な構文で検査し、収集時には性質の証明を与えない。
+
 duplicate detection は name-level かつ kind-family specific である:
 
 - overload 不可能な declaration が同じ namespace、kind family、spelling を持つ場合、

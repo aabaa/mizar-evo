@@ -36,3 +36,30 @@ Arity and binding/type failures report `checker.arity` and
 identity. Citation checking authenticates the target declaration without
 inspecting proof bodies. This reference check returns the same occurrence table
 and supplies no proof, contract, body-validation or executable admission credit.
+
+## Local definitions
+
+`check_source_definitions` uses the same edition and symbol replay. It returns a sealed
+`DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices
+resolve to earlier symbols within that source. Formal slots follow the written
+loci. Quantifier variables have disjoint identities. The last Attribute argument
+is its subject. Modes abstract their subject over the complete RHS guard.
+Static set-to-object widening is directional even when both logical guards are true.
+
+The local profile handles binary infix predicates, named functor calls, attributed
+set types, Mode applications, explicit prior existence citations and closed theorems.
+A refinement keeps the old root. Without a target label require unique strict radix
+sharpening. A local binding named `core` hides that qualifier in applications
+and refinement targets. Reject pending self-references before adding a declaration. Preserve
+every branch with its own guard and use the complement of their union for fallback.
+No import, alias, recursive definition or executable justification is admitted here.
+See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
+
+## Public Enum Policy
+
+| Public enum | Compatibility policy |
+| --- | --- |
+| `DefinitionRole` | `#[non_exhaustive]` consumers reject unsupported roles. |
+| `DefinitionExpr` | `#[non_exhaustive]` consumers reject unsupported expressions. |
+
+No exhaustive public enum exceptions are owned by this module.

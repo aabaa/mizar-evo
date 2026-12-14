@@ -28,3 +28,18 @@ pattern 順、Algorithm は parameter 順であり、定義の外側の束縛か
 `checker.unsupported-application` とする。membership は解決済み core identity を使う。
 引用は証明本体を調べずに対象宣言を照合する。同じ occurrence table を返すこの検査は、
 証明・contract・本体の妥当性検査・実行の受理権限を与えない。
+
+## ローカル定義
+
+`check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。論理ガードが真でも静的な拡大は set から object のみである。
+
+対象は二項中置述語、名前付き functor、属性付き set、Mode 適用、先行する存在証明の引用、閉じた定理である。再定義は元の root を保ち、ラベル指定がない場合は radix が厳密に狭まる一意な対象を要求する。局所束縛 `core` は適用と再定義対象の同名の修飾子を隠す。保留中の自己参照は宣言追加前に拒否する。各枝のガードを保持し、全明示条件の論理和の否定を残余とする。import、別名、再帰、実行による正当化は扱わない。[Kernel](../../mizar-kernel/ja/checker.md) が証明を検査する。
+
+## Public Enum Policy
+
+| Public enum | Compatibility policy |
+| --- | --- |
+| `DefinitionRole` | `#[non_exhaustive]` 未対応の役割を拒否する。 |
+| `DefinitionExpr` | `#[non_exhaustive]` 未対応式を拒否する。 |
+
+この module が所有する exhaustive public enum exception はない。

@@ -564,12 +564,16 @@ fn subset_sequent_frontend(client: &str) -> SubsetSourceFixture {
 }
 
 fn subset_sequent_source_frontend(text: &str) -> SubsetSourceFixture {
+    local_source_frontend("subset", text)
+}
+
+fn local_source_frontend(module: &str, text: &str) -> SubsetSourceFixture {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let ordinal = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = scratch_from(&foundation_2026_root(), &format!("m-seq-{ordinal}"));
     let resolved = packages(&root);
     let package = resolved.first_key_value().unwrap().1;
-    let path = package.root.join("src/subset.miz");
+    let path = package.root.join(format!("src/{module}.miz"));
     fs::write(&path, text).unwrap();
     let loader = DiskSourceLoader::new(&package.root);
     let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
@@ -583,7 +587,7 @@ fn subset_sequent_source_frontend(text: &str) -> SubsetSourceFixture {
             snapshot,
             SourceInput {
                 package_id: package.package_id.clone(),
-                module_path: ModulePath::new("subset"),
+                module_path: ModulePath::new(module),
                 normalized_path: normalize_source_path(&package.root, &path).unwrap(),
                 edition: package.edition.clone(),
                 origin: SourceOriginInput::Disk { path: path.clone() },
@@ -667,14 +671,15 @@ fn subset_atp_profile() -> mizar_atp::problem::LogicProfile {
     .unwrap()
 }
 
-fn with_subset_sequent<T>(
+fn resolve_local(
     output: &SubsetSourceFixture,
-    consume: impl FnOnce(
-        &mizar_checker::source_sequent::SourceSequentCheck<'_>,
-        &mizar_core::core_ir::CoreIr,
-        &mizar_vc::vc_ir::VcSet,
-    ) -> T,
-) -> Result<T, String> {
+) -> Result<
+    (
+        mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        mizar_resolve::symbols::SymbolCollectionResult,
+    ),
+    String,
+> {
     use mizar_resolve::{
         declarations::DeclarationShellCollector, env::NamespacePath,
         resolved_ast::SurfaceResolvedArena, symbols::SignatureProjectionExtractor,
@@ -687,13 +692,29 @@ fn with_subset_sequent<T>(
     )?;
     let ast = output.ast.as_ref().ok_or("missing subset AST")?;
     let shells = DeclarationShellCollector::new(ast, source.module()).collect();
-    let symbols = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("subset"))
-        .collect(source.module());
+    let symbols = SignatureProjectionExtractor::new(
+        ast,
+        &shells,
+        NamespacePath::new(source.module().path().as_str()),
+    )
+    .collect(source.module());
     match symbols.diagnostics() {
         [] => {}
         [diagnostic] => return Err(format!("resolver.{:?}", diagnostic.class())),
         diagnostics => panic!("unexpected symbol diagnostics: {diagnostics:?}"),
     }
+    Ok((source, symbols))
+}
+
+fn with_subset_sequent<T>(
+    output: &SubsetSourceFixture,
+    consume: impl FnOnce(
+        &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+        &mizar_core::core_ir::CoreIr,
+        &mizar_vc::vc_ir::VcSet,
+    ) -> T,
+) -> Result<T, String> {
+    let (source, symbols) = resolve_local(output)?;
     let checked = mizar_checker::source_sequent::check_source_sequent(&source, symbols.env())?;
     let core = mizar_core::source_sequent::lower_source_sequent(&checked)?;
     let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
@@ -1343,4 +1364,429 @@ fn subset_sequent_requires_closed_citations_and_development_policy() {
             expected
         );
     }
+}
+
+use mizar_proof::{policy::VerifierPolicy, status::check_source_definitions};
+
+fn admit(text: &str) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    let output = local_source_frontend("relations", text);
+    assert!(
+        output.diagnostics.is_empty(),
+        "{:?} {text}",
+        output.diagnostics
+    );
+    let (source, symbols) = resolve_local(&output)?;
+    check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+}
+
+fn relations() -> String {
+    fs::read_to_string(relation_root().join("foundation/src/relations.miz")).unwrap()
+}
+
+const INTERSECTION: &str = "theorem IntersectionClient: for X, Y being set holds for z being object st z in set_intersection(X,Y) holds z in X by SetIntersectionDef;";
+const APPLICATION: &str = "theorem ApplicationClient: for f being FunctionGraph holds for a being object st a in graph_domain(f) holds ordered_pair(a,graph_value(f,a)) in f by GraphValueDef;";
+
+#[test]
+fn definition_relation_clients() {
+    assert!(relation_snapshot_matches_pin(&relation_root()));
+    let text = format!("{}\n{INTERSECTION}\n{APPLICATION}", relations());
+    let result = admit(&text).unwrap();
+    assert_eq!(result.len(), 25);
+    let relabeled = text
+        .replace("GraphValueDef", "AtDef")
+        .replace("graph_value", "apply_graph")
+        .replace(
+            "a being object st a in graph_domain(f) holds ordered_pair(a,apply_graph(f,a))",
+            "x being object st x in graph_domain(f)\n holds ordered_pair(x,apply_graph(f,x))",
+        );
+    assert_eq!(admit(&relabeled).unwrap().len(), result.len());
+}
+
+#[test]
+fn definition_refinement_requires_a_strict_unique_prior_root() {
+    // The primitive refinement names its root explicitly. The later local
+    // refinement narrows the first operand of a unique earlier relation.
+    admit(
+        "definition let A, B be set; redefine pred OnSets: A core.in B means A core.in B; coherence with TGMembership; end;\n\
+         definition let A be object; let B be set; pred Before: A relates B means A in B; end;\n\
+         definition let A, B be set; redefine pred After: A relates B means A in B; coherence with Before; end;",
+    )
+    .unwrap();
+
+    let primitive = "definition let A, B be set; redefine pred OnSets: A core.in B means A core.in B; coherence; end;";
+    admit(primitive).unwrap();
+    let restricted = "definition let a be object; let B be set; assume a in B; pred Inside: a inside_rel B means a in B; end;";
+    let refined = "definition let A,B be set; redefine pred Restricted: A inside_rel B means A in B; coherence; end;";
+    assert_eq!(
+        admit(&format!("{restricted} {refined}")).unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+    admit(&format!(
+        "{restricted} {}",
+        refined.replace("redefine", "assume A in B; redefine")
+    ))
+    .unwrap();
+    for (key, text) in [
+        (
+            "checker.definition.hidden_qualifier",
+            "definition let core,B be set; redefine pred Hidden: core core.in B means core in B; coherence; end;",
+        ),
+        (
+            "checker.refinement.target",
+            "definition let A,B be set; redefine pred Own: A core.in B means A in B; coherence with Own; end;",
+        ),
+        (
+            "checker.refinement.target",
+            "definition let A, B be set; redefine pred BadTarget: A core.in B means A core.in B; coherence with SetUnionDef; end;",
+        ),
+        (
+            "checker.refinement.not_strict",
+            "definition let A, B be set; pred WideRoot: A wide_rel B means A in B; end; definition let A, B be set; redefine pred WeakRefine: A wide_rel B means A in B; coherence; end;",
+        ),
+        (
+            "checker.refinement.ambiguous",
+            "definition let A be object; let B be set; pred LeftRoot: A joined_rel B means A in B; end; definition let A be set; let B be object; pred RightRoot: A joined_rel B means B in A; end; definition let A, B be set; redefine pred AmbiguousRefine: A joined_rel B means A in B; coherence; end;",
+        ),
+        (
+            "kernel.refinement.coherence",
+            "definition let A, B be set; redefine pred FalseRefine: A core.in B means A = B; coherence with TGMembership; end;",
+        ),
+    ] {
+        assert_eq!(admit(text).unwrap_err(), key, "{text}");
+    }
+}
+
+#[test]
+fn definition_functors_check_cycles_existence_uniqueness_and_result_types() {
+    for (key, text) in [
+        (
+            "checker.definition.circular",
+            "definition func FreshLoop: fresh_loop -> set equals fresh_loop; end;",
+        ),
+        (
+            "checker.definition.circular",
+            "definition let X be set; func Loop: self_value(X) -> set means it = self_value(X); end;",
+        ),
+        (
+            "checker.definition.unknown",
+            "definition func UnknownBody: early -> set equals later; end; definition func Later: later -> set equals later; end;",
+        ),
+        (
+            "kernel.definition.existence",
+            "definition let A be set; func NoValue: no_value(A) -> set means it <> it; existence; end;",
+        ),
+        (
+            "kernel.definition.uniqueness",
+            "definition let A, B be set; assume A <> B; func TwoValues: two_values(A,B) -> set means it = A or it = B; existence; uniqueness; end;",
+        ),
+        (
+            "checker.definition.result_type",
+            "definition let A be object; func WrongResult: wrong_result(A) -> set equals A; end;",
+        ),
+    ] {
+        assert_eq!(admit(text).unwrap_err(), key, "{text}");
+    }
+
+    admit(
+        "definition let A, B be set; func EarlierValue: earlier_value(A,B) -> set equals A; end;",
+    )
+    .unwrap();
+}
+
+#[test]
+fn definition_conditional_branches_check_overlap_and_residual_guards() {
+    let partial = "definition let A,B be set; assume A <> B & not A in B; func Partial: guarded(A,B) -> set equals A; end;";
+    let branch = "definition let A,B be set; func Split: split(A,B) -> set equals A if A = B, A if A in B otherwise guarded(A,B); end;";
+    let use_branch = "theorem Residual: for X,Y being set st X <> Y & not X in Y holds split(X,Y) = guarded(X,Y) by Split;";
+    admit(&format!("{partial} {branch} {use_branch}")).unwrap();
+    assert_eq!(
+        admit(&format!(
+            "{partial} {branch} {}",
+            use_branch.replace("by Split", "by Partial")
+        ))
+        .unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for weak in [
+        branch.replace("A in B", "B in A"),
+        branch.replace("A = B", "A <> A"),
+    ] {
+        assert_eq!(
+            admit(&format!("{partial} {weak}")).unwrap_err(),
+            "kernel.definition.application_guard"
+        );
+    }
+    admit(
+        "definition let A, B be set; assume A <> B; func ResidualValue: residual_value(A,B) -> set equals A if A = B otherwise B; end;\n\
+         definition let A, B be set; func CoherentOverlap: coherent_overlap(A,B) -> set equals A if A = B, B if B = A otherwise A; end;",
+    )
+    .unwrap();
+    let implicit = "definition let A,B be set; func GuardedMeans: guarded_means(A,B) -> set means it = A if A = B otherwise it = B; existence; uniqueness; end;";
+    admit(implicit).unwrap();
+    for (replacement, reason) in [
+        ("it <> it", "kernel.definition.existence"),
+        ("it = it", "kernel.definition.uniqueness"),
+    ] {
+        assert_eq!(
+            admit(&implicit.replace("it = B;", &format!("{replacement};"))).unwrap_err(),
+            reason
+        );
+    }
+
+    assert_eq!(
+        admit("definition let A, B be set; func ConflictingOverlap: conflicting_overlap(A,B) -> set equals A if A = A, B if A = A otherwise A; end;")
+            .unwrap_err(),
+        "kernel.definition.overlap"
+    );
+
+    assert_eq!(
+        admit("definition let A, B be set; func ConflictingMeans: conflicting_means(A,B) -> set means it = A if A = A, it = B if A = A otherwise it = A; existence; uniqueness; end;")
+            .unwrap_err(),
+        "kernel.definition.overlap"
+    );
+}
+
+#[test]
+fn definition_relation_guards_and_cited_laws() {
+    let base = relations();
+    let off = "theorem Off: for f being FunctionGraph holds for a being object st not a in graph_domain(f) holds graph_value(f,a) = empty_set by GraphValueDef;";
+    let attr = "theorem Partial: for X,Y being set holds for f being PartialGraph of X,Y holds f is (X,Y)-partial_graph by PartialGraphMode;";
+    admit(&format!("{base}\n{off}\n{attr}")).unwrap();
+    for (client, reason) in [
+        (
+            INTERSECTION
+                .replace("set_intersection", "set_union")
+                .replace("SetIntersectionDef", "SetUnionDef"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            INTERSECTION.replace("SetIntersectionDef", "SetUnionDef"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            APPLICATION.replace("st a in graph_domain(f) ", ""),
+            "kernel.theorem.unproved",
+        ),
+        (
+            APPLICATION.replace(
+                "ordered_pair(a,graph_value(f,a))",
+                "ordered_pair(graph_value(f,a),a)",
+            ),
+            "kernel.theorem.unproved",
+        ),
+        (
+            APPLICATION.replace("being FunctionGraph", "being RelationGraph"),
+            "kernel.definition.application_guard",
+        ),
+        (off.replace("not ", ""), "kernel.theorem.unproved"),
+        (
+            attr.replace("is (X,Y)", "is (Y,X)"),
+            "kernel.theorem.unproved",
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{base}\n{client}")).unwrap_err(),
+            reason,
+            "{client}"
+        );
+    }
+}
+
+#[test]
+fn definition_relation_dependencies_precede_admission() {
+    let base = relations();
+    for (from, to, reason) in [
+        (
+            "let f be FunctionGraph",
+            "let f be RelationGraph",
+            "kernel.definition.existence",
+        ),
+        (
+            "ordered_pair(a,it) in f",
+            "ordered_pair(it,a) in f",
+            "kernel.definition.existence",
+        ),
+        (
+            "x in A or x in B",
+            "x in A or x in A",
+            "kernel.definition.property",
+        ),
+        (
+            "x in A & x in B",
+            "x in A & x in it",
+            "kernel.definition.existence",
+        ),
+        (
+            "commutativity;",
+            "commutativity; commutativity;",
+            "resolver.DuplicateDeclaration",
+        ),
+        (
+            "existence by EmptySetValueDef, RelationGraphDef;",
+            "existence by EmptySetValueDef, SingleValuedDef;",
+            "kernel.registration.witness",
+        ),
+        (
+            "EmptySetValueDef, CartesianProductDef, OrderedPairDef,",
+            "EmptySetValueDef, OrderedPairDef,",
+            "kernel.registration.witness",
+        ),
+        (
+            "PartialGraph of A,B is (A,B)-partial_graph set",
+            "PartialGraph of A,B is (B,A)-partial_graph set",
+            "kernel.mode.inhabitation",
+        ),
+        (
+            "cluster FunctionGraphExists: relation_graph single_valued set;",
+            "cluster FunctionGraphExists: relation_graph set;",
+            "kernel.mode.inhabitation",
+        ),
+    ] {
+        assert!(base.contains(from));
+        assert_eq!(
+            admit(&base.replacen(from, to, 1)).unwrap_err(),
+            reason,
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn definition_formation_typing_and_inhabitation_are_separate() {
+    let empty = "definition let x be set; attr NeverDef: x is impossible means x <> x; end;";
+    admit(&format!(
+        "{empty} theorem Vacuous: for y being impossible set holds y = y;"
+    ))
+    .unwrap();
+    for (use_site, reason) in [
+        (
+            "theorem Bad: ex y being impossible set st y = y by NeverDef;",
+            "kernel.theorem.unproved",
+        ),
+        (
+            "definition let y be impossible set; func Id: identity(y) -> set equals y; end;",
+            "kernel.definition.inhabitation",
+        ),
+        (
+            "definition let y be set; func Bad: pick(y) -> impossible set equals y; end;",
+            "kernel.definition.inhabitation",
+        ),
+        (
+            "definition mode Impossible: Void is impossible set; end;",
+            "kernel.mode.inhabitation",
+        ),
+        (
+            "registration cluster FalseExists: impossible set; existence by NeverDef; end;",
+            "kernel.registration.witness",
+        ),
+        (
+            "definition mode BadMode: Bad is set; sethood; end;",
+            "kernel.mode.set_bound",
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{empty} {use_site}")).unwrap_err(),
+            reason,
+            "{use_site}"
+        );
+    }
+    let singleton = "definition let A,x be set; attr SameDef: x is A-same_as means x = A; end;
+    registration let A be set; cluster SameExists: A-same_as set; existence by SameDef; end;
+    definition let A be set; mode SameMode: Same of A is A-same_as set; sethood; end;";
+    admit(singleton).unwrap();
+    admit(&format!("{singleton} definition let A be set; func Equal: same_value(A) -> A-same_as set equals A; end;")).unwrap();
+    let exact = "theorem Carrier: for A,x being set holds x is A-same_as iff x in unordered_pair(A,A) by SameDef, UnorderedPairDef;";
+    admit(&format!("{}\n{singleton} {exact}", relations())).unwrap();
+    let bad_result =
+        "definition let A be set; func Bad: unrelated(A) -> A-same_as set equals empty_set; end;";
+    assert_eq!(
+        admit(&format!("{}\n{singleton} {bad_result}", relations())).unwrap_err(),
+        "kernel.definition.result_guard"
+    );
+    let wrong =
+        "theorem WrongCarrier: for A,x being set holds x is A-same_as iff x in A by SameDef;";
+    assert_eq!(
+        admit(&format!("{singleton} {wrong}")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    let identity = "definition let A be set; func Identity: identity(A) -> set equals A; end;";
+    admit(&format!(
+        "{identity} theorem Id: for x being set holds identity(x) = x by Identity;"
+    ))
+    .unwrap();
+    assert_eq!(
+        admit(&format!(
+            "{identity} theorem Id: for x being set holds identity(x) = x by computation(steps: 8);"
+        ))
+        .unwrap_err(),
+        "checker.definition.executable"
+    );
+}
+
+#[test]
+fn definition_admission_requires_current_source_and_policy() {
+    assert_eq!(
+        admit("theorem Hidden: for core being set holds core core.in core iff core in core;")
+            .unwrap_err(),
+        "checker.definition.hidden_qualifier"
+    );
+    admit("theorem Visible: for A being set holds (for core being set holds core = core) & (A core.in A iff A in A);").unwrap();
+    let text = relations();
+    let output = local_source_frontend("relations", &text);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let policy = VerifierPolicy::development();
+    let expected = check_source_definitions(&source, symbols.env(), &policy).unwrap();
+    assert_eq!(
+        expected,
+        check_source_definitions(&source, symbols.env(), &policy).unwrap()
+    );
+    for unsupported in [
+        policy.clone().with_checker_schema_version(2),
+        policy.clone().with_kernel_evidence_formats([]),
+    ] {
+        assert_eq!(
+            check_source_definitions(&source, symbols.env(), &unsupported).unwrap_err(),
+            "proof.definition.policy"
+        );
+    }
+    let raw = mizar_resolve::resolved_ast::SurfaceResolvedArena::lower(
+        output.ast.as_ref().unwrap(),
+        source.module(),
+    )
+    .unwrap();
+    assert_eq!(
+        check_source_definitions(&raw, symbols.env(), &policy).unwrap_err(),
+        "checker.definition.source"
+    );
+    let renamed = local_source_frontend(
+        "relations",
+        &text
+            .replace("set_union", "join_sets")
+            .replace("graph_domain", "dom_set")
+            .replace("single_valued", "functional"),
+    );
+    let (other, other_symbols) = resolve_local(&renamed).unwrap();
+    assert_eq!(
+        check_source_definitions(&other, symbols.env(), &policy).unwrap_err(),
+        "checker.definition.source"
+    );
+    assert_eq!(
+        check_source_definitions(&other, other_symbols.env(), &policy)
+            .unwrap()
+            .len(),
+        expected.len()
+    );
+    let recovered = local_source_frontend(
+        "relations",
+        "definition func Broken: broken -> set equals ; end;",
+    );
+    assert!(!recovered.diagnostics.is_empty());
+    assert_eq!(
+        resolve_local(&recovered).unwrap_err(),
+        "invalid edition-bound frontend"
+    );
+    assert_eq!(
+        admit(&format!("reserve a for set;\n{text}")).unwrap_err(),
+        "checker.definition.context"
+    );
 }
