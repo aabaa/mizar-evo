@@ -1415,6 +1415,16 @@ pub enum VcGeneratedFormulaShape {
         input: VcProgramValue,
         result: VcProgramValue,
     },
+    /// For the bounded Boolean domain, initial and maximal paths exist, every
+    /// maximal path is finite and normally returns after full result processing;
+    /// reachable stuck/failure terminals remain included in this obligation.
+    BooleanTotalReturn {
+        algorithm: CoreAlgorithmId,
+        flow: ControlFlowId,
+        input: VcProgramValue,
+        input_guard: CoreFormulaId,
+        result_guard: CoreFormulaId,
+    },
     ProgramEquals {
         left: VcProgramValue,
         right: VcProgramValue,
@@ -1454,6 +1464,7 @@ impl VcGeneratedFormulaShape {
             | Self::ProgramEquals { .. }
             | Self::ProgramTypePredicate { .. }
             | Self::AlgorithmReturns { .. }
+            | Self::BooleanTotalReturn { .. }
             | Self::Diagnostic(_) => Vec::new(),
             Self::Ref(formula) | Self::Not(formula) => vec![*formula],
             Self::And(formulas) | Self::Or(formulas) => formulas.clone(),
@@ -3227,7 +3238,8 @@ fn write_formula_shape_payload(
     match shape {
         VcGeneratedFormulaShape::ProgramEquals { .. }
         | VcGeneratedFormulaShape::ProgramTypePredicate { .. }
-        | VcGeneratedFormulaShape::AlgorithmReturns { .. } => {
+        | VcGeneratedFormulaShape::AlgorithmReturns { .. }
+        | VcGeneratedFormulaShape::BooleanTotalReturn { .. } => {
             writeln!(
                 output,
                 "shape: program-value core-payload-unresolved {shape:?}"

@@ -1310,6 +1310,7 @@ fn collect_generated_formula_refs_inner(
             | VcGeneratedFormulaShape::ProgramEquals { .. }
             | VcGeneratedFormulaShape::ProgramTypePredicate { .. }
             | VcGeneratedFormulaShape::AlgorithmReturns { .. }
+            | VcGeneratedFormulaShape::BooleanTotalReturn { .. }
             | VcGeneratedFormulaShape::Diagnostic(_) => {}
             VcGeneratedFormulaShape::Ref(inner) | VcGeneratedFormulaShape::Not(inner) => {
                 collect_generated_formula_refs_inner(vc_set, *inner, generated_formulas, active);
@@ -1570,6 +1571,7 @@ fn formula_truth_inner(
             | VcGeneratedFormulaShape::ProgramEquals { .. }
             | VcGeneratedFormulaShape::ProgramTypePredicate { .. }
             | VcGeneratedFormulaShape::AlgorithmReturns { .. }
+            | VcGeneratedFormulaShape::BooleanTotalReturn { .. }
             | VcGeneratedFormulaShape::Diagnostic(_) => FormulaTruth::Unknown,
         });
 

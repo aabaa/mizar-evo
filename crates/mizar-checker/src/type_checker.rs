@@ -1113,10 +1113,43 @@ pub fn check_source_algorithm_types<'a>(
     typed: &'a crate::typed_ast::TypedArena,
     symbols: &SymbolEnv,
 ) -> Result<SourceAlgorithmCheck<'a>, String> {
+    check_source_algorithm_types_with_mode(source, typed, symbols, None)
+}
+
+/// Checks Boolean source types provisionally; foundation and proof admission are VC-owned.
+pub fn check_source_boolean_algorithm_types<'a>(
+    source: &SurfaceResolvedArena,
+    typed: &'a crate::typed_ast::TypedArena,
+    symbols: &SymbolEnv,
+    mode_symbols: &SymbolEnv,
+    mode: &SymbolId,
+) -> Result<SourceAlgorithmCheck<'a>, String> {
+    check_source_algorithm_types_with_mode(source, typed, symbols, Some((mode_symbols, mode)))
+}
+
+fn check_source_algorithm_types_with_mode<'a>(
+    source: &SurfaceResolvedArena,
+    typed: &'a crate::typed_ast::TypedArena,
+    symbols: &SymbolEnv,
+    boolean: Option<(&SymbolEnv, &SymbolId)>,
+) -> Result<SourceAlgorithmCheck<'a>, String> {
     use crate::binding_env::{BindingLookupResult, BindingLookupSite};
     use mizar_resolve::names::{SourceVariableReferenceKind as R, SourceVariableScopeResolver};
     let invalid = || "algorithms.unsupported_source_types".to_owned();
     mizar_resolve::symbols::validate_source_symbol_env(source, symbols)?;
+    let type_head = if let Some((env, mode)) = boolean {
+        if env.symbols().get(mode).is_none_or(|entry| {
+            entry.kind() != SymbolKind::Mode || entry.primary_spelling() != "Boolean"
+        }) {
+            return Err(invalid());
+        }
+        TypeHeadInput::Symbol(mode.clone())
+    } else {
+        TypeHeadInput::BuiltinObject
+    };
+    let expected_head = boolean.map_or(TypeHeadRef::BuiltinObject, |(_, mode)| {
+        TypeHeadRef::Mode(mode.clone())
+    });
     if !SourceVariableSemanticsChecker::source_pattern_binding_env(source, symbols)
         .map_err(|_| invalid())?
         .bindings()
@@ -1231,6 +1264,27 @@ pub fn check_source_algorithm_types<'a>(
         return Err(invalid());
     };
     let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
+    let items = if boolean.is_some() {
+        let [import, rest @ ..] = items else {
+            return Err(invalid());
+        };
+        let mut import_tokens = Vec::new();
+        let mut pending = vec![*import];
+        while let Some(id) = pending.pop() {
+            let current = node(id)?;
+            if let K::Token(token) = current.kind() {
+                import_tokens.push(token.text.as_ref());
+            } else {
+                pending.extend(current.children().iter().rev().copied());
+            }
+        }
+        if import_tokens != ["import", "base", ".", "boolean", ";"] {
+            return Err(invalid());
+        }
+        rest
+    } else {
+        items
+    };
     if let [block, claim] = items {
         let [definition, algorithm, end, semi] = parts(*block, &K::DefinitionBlockItem)? else {
             return Err(invalid());
@@ -1350,13 +1404,17 @@ pub fn check_source_algorithm_types<'a>(
     let [binder, be, parameter_type] = parts(*segment, &K::QualifiedVariableSegment)? else {
         return Err(invalid());
     };
-    tokens(&[
-        (*be, "be"),
-        (
-            only(only(*parameter_type, &K::TypeExpression)?, &K::TypeHead)?,
-            "object",
-        ),
-    ])?;
+    tokens(&[(*be, "be")])?;
+    let check_type = |id| {
+        let head = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
+        if boolean.is_some() {
+            let head = only(only(head, &K::QualifiedSymbol)?, &K::PathSegment)?;
+            matches!(node(head)?.kind(), K::Token(t) if matches!(t.kind, SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol) && t.text.as_ref() == "Boolean").then_some(()).ok_or_else(invalid)
+        } else {
+            tokens(&[(head, "object")])
+        }
+    };
+    check_type(*parameter_type)?;
     let algorithm_parts = parts(*algorithm, &K::AlgorithmDefinition)?;
     let (declared_terminating, algorithm_parts) = if let [termination, rest @ ..] = algorithm_parts
         && node(*termination)?.kind() == &K::AlgorithmTerminationClause
@@ -1382,15 +1440,8 @@ pub fn check_source_algorithm_types<'a>(
     else {
         return Err(invalid());
     };
-    tokens(&[
-        (*algorithm_kw, "algorithm"),
-        (*arrow, "->"),
-        (*semi, ";"),
-        (
-            only(only(*return_type, &K::TypeExpression)?, &K::TypeHead)?,
-            "object",
-        ),
-    ])?;
+    tokens(&[(*algorithm_kw, "algorithm"), (*arrow, "->"), (*semi, ";")])?;
+    check_type(*return_type)?;
     let [open, header_parameter, close] = parts(*parameters, &K::AlgorithmParameters)? else {
         return Err(invalid());
     };
@@ -1510,6 +1561,18 @@ pub fn check_source_algorithm_types<'a>(
     } else {
         None
     };
+    let term_token = |term| {
+        if boolean.is_some() && node(term)?.kind() == &K::NumeralTerm {
+            let token = only(term, &K::NumeralTerm)?;
+            if !matches!(node(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
+            {
+                return Err(invalid());
+            }
+            Ok(token)
+        } else {
+            only(term, &K::TermReference)
+        }
+    };
     let mut runtime_choice = None;
     let mut local_names = BTreeSet::new();
     let mut snapshots = BTreeMap::new();
@@ -1534,24 +1597,12 @@ pub fn check_source_algorithm_types<'a>(
                 .chain(explicit_step.then_some(p[7]))
             {
                 let term = only(expression, &K::TermExpression)?;
-                uses.push((
-                    term,
-                    only(term, &K::TermReference)?,
-                    body_context,
-                    None,
-                    false,
-                ));
+                uses.push((term, term_token(term)?, body_context, None, false));
             }
             if explicit_step { 8 } else { 6 }
         } else {
             let term = only(p[3], &K::TermExpression)?;
-            uses.push((
-                term,
-                only(term, &K::TermReference)?,
-                body_context,
-                None,
-                false,
-            ));
+            uses.push((term, term_token(term)?, body_context, None, false));
             4
         };
         let scope = LocalTermScope::new(vec![
@@ -1676,6 +1727,27 @@ pub fn check_source_algorithm_types<'a>(
         pending.extend(else_body.iter().rev().copied());
         pending.extend(then_body.iter().rev().copied());
     }
+    if boolean.is_some() {
+        let mut lists = vec![body_statements];
+        while let Some(list) = lists.pop() {
+            let [statement] = list else {
+                return Err(invalid());
+            };
+            match node(*statement)?.kind() {
+                K::ReturnStatement if node(*statement)?.children().len() == 3 => {}
+                K::IfStatement => {
+                    let [_, _, _, yes, _, no, _, _] = node(*statement)?.children() else {
+                        return Err(invalid());
+                    };
+                    lists.extend([
+                        parts(*yes, &K::AlgorithmStatementList)?,
+                        parts(*no, &K::AlgorithmStatementList)?,
+                    ]);
+                }
+                _ => return Err(invalid()),
+            }
+        }
+    }
     for statement in &statement_order {
         match node(*statement)?.kind() {
             K::IfStatement => {}
@@ -1733,13 +1805,7 @@ pub fn check_source_algorithm_types<'a>(
                     body_scope.clone(),
                 ));
                 let term = only(*initializer, &K::TermExpression)?;
-                uses.push((
-                    term,
-                    only(term, &K::TermReference)?,
-                    body_context,
-                    Some(binding),
-                    false,
-                ));
+                uses.push((term, term_token(term)?, body_context, Some(binding), false));
             }
             K::SnapshotStatement => {
                 let [keyword, name, semi] = node(*statement)?.children() else {
@@ -1760,13 +1826,7 @@ pub fn check_source_algorithm_types<'a>(
                 let target_token = only(*target, &K::Lvalue)?;
                 let term = only(*value, &K::TermExpression)?;
                 uses.push((*target, target_token, body_context, None, false));
-                uses.push((
-                    term,
-                    only(term, &K::TermReference)?,
-                    body_context,
-                    None,
-                    false,
-                ));
+                uses.push((term, term_token(term)?, body_context, None, false));
                 assignment_targets.insert(term, *target);
             }
             K::AssertStatement => {
@@ -1789,6 +1849,9 @@ pub fn check_source_algorithm_types<'a>(
                 };
                 tokens(&[(*return_kw, "return"), (*semi, ";")])?;
                 let term = only(*value, &K::TermExpression)?;
+                if boolean.is_some() && node(term)?.kind() == &K::ChoiceTerm {
+                    return Err(invalid());
+                }
                 if node(term)?.kind() == &K::ChoiceTerm {
                     let [the, target] = parts(term, &K::ChoiceTerm)? else {
                         return Err(invalid());
@@ -1808,13 +1871,7 @@ pub fn check_source_algorithm_types<'a>(
                         return Err(invalid());
                     }
                 } else {
-                    uses.push((
-                        term,
-                        only(term, &K::TermReference)?,
-                        body_context,
-                        None,
-                        true,
-                    ));
+                    uses.push((term, term_token(term)?, body_context, None, true));
                 }
             }
             K::BreakStatement => {
@@ -1856,7 +1913,7 @@ pub fn check_source_algorithm_types<'a>(
             only(*right, &K::TermExpression)?,
         ];
         for term in operands {
-            uses.push((term, only(term, &K::TermReference)?, context, None, false));
+            uses.push((term, term_token(term)?, context, None, false));
         }
         formulas.push(
             FormulaInput::new(
@@ -2037,6 +2094,31 @@ pub fn check_source_algorithm_types<'a>(
     let mut terms = Vec::new();
     let mut lvalue_types = BTreeMap::new();
     for (_, (term, token, context, initialized_binding, is_return)) in uses {
+        if boolean.is_some()
+            && matches!(node(token)?.kind(), K::Token(t) if matches!(t.text.as_ref(), "false" | "true"))
+        {
+            let site = TypedSiteRef::Node(TypedNodeId::new(term.index()));
+            let ty = TypeExpressionInput::new(
+                TypedSiteRef::Role {
+                    node: site.node(),
+                    role: "algorithm.actual".into(),
+                },
+                range(*return_type)?,
+                "Boolean",
+                type_head.clone(),
+            );
+            let mut expected = ty.clone();
+            expected.site = TypedSiteRef::Role {
+                node: site.node(),
+                role: "algorithm.return".into(),
+            };
+            terms.push(
+                TermInput::new(site, context, range(term)?, TermKind::Numeral)
+                    .with_result_type(ty)
+                    .with_expected_type(expected),
+            );
+            continue;
+        }
         let scope = if context == loop_context {
             &loop_binding.as_ref().ok_or_else(invalid)?.2
         } else if context != body_context {
@@ -2075,8 +2157,12 @@ pub fn check_source_algorithm_types<'a>(
                     role: role.into(),
                 },
                 range(ty)?,
-                "object",
-                TypeHeadInput::BuiltinObject,
+                if boolean.is_some() {
+                    "Boolean"
+                } else {
+                    "object"
+                },
+                type_head.clone(),
             ))
         };
         let mut input = TermInput::new(
@@ -2184,7 +2270,7 @@ pub fn check_source_algorithm_types<'a>(
                     || coercion
                         .normalized_types()
                         .get(row.to)
-                        .is_none_or(|ty| ty.head != TypeHeadRef::BuiltinObject)
+                        .is_none_or(|ty| ty.head != expected_head)
                     || row.supporting_facts.len() != 1
                     || row.supporting_facts.iter().any(|id| {
                         coercion.facts().get(*id).is_none_or(|fact| {
@@ -2202,7 +2288,13 @@ pub fn check_source_algorithm_types<'a>(
                 .with_expected_type(expected),
         );
     }
-    let inference = TermFormulaChecker::default().infer(symbols, &bindings, terms, formulas);
+    let inference = TermFormulaChecker::default().infer_with_mode(
+        boolean.map_or(symbols, |(env, _)| env),
+        &bindings,
+        terms,
+        formulas,
+        boolean.map(|(_, mode)| mode),
+    );
     if !inference.diagnostics().is_empty()
         || !inference.facts().is_empty()
         || !inference.candidate_sets().is_empty()
@@ -2232,13 +2324,13 @@ pub fn check_source_algorithm_types<'a>(
                     || entry
                         .expected
                         .and_then(|id| inference.normalized_types().get(id))
-                        .is_none_or(|ty| ty.head != TypeHeadRef::BuiltinObject)
+                        .is_none_or(|ty| ty.head != expected_head)
             } else {
                 entry.expected.is_some_and(|expected| expected != actual)
                     || inference
                         .normalized_types()
                         .get(actual)
-                        .is_none_or(|ty| ty.head != TypeHeadRef::BuiltinObject)
+                        .is_none_or(|ty| ty.head != expected_head)
             }
         {
             return Err(invalid());
@@ -7052,6 +7144,15 @@ impl TypeNormalizer {
         symbols: &SymbolEnv,
         inputs: impl IntoIterator<Item = TypeExpressionInput>,
     ) -> TypeNormalizationOutput {
+        self.normalize_with_mode(symbols, inputs, None)
+    }
+
+    fn normalize_with_mode(
+        &self,
+        symbols: &SymbolEnv,
+        inputs: impl IntoIterator<Item = TypeExpressionInput>,
+        retained_mode: Option<&SymbolId>,
+    ) -> TypeNormalizationOutput {
         let mut state = NormalizationState {
             symbols,
             mode_expansions: &self.mode_expansions,
@@ -7076,7 +7177,30 @@ impl TypeNormalizer {
                 continue;
             }
 
-            let id = state.normalize_input(input);
+            // A source Algorithm may retain its exact provisional nominal mode;
+            // the complete guard is authenticated separately before VC admission.
+            let id = if retained_mode.is_some_and(|mode| {
+                input.head == TypeHeadInput::Symbol(mode.clone())
+                    && symbols
+                        .symbols()
+                        .get(mode)
+                        .is_some_and(|entry| entry.kind() == SymbolKind::Mode)
+                    && input.args.is_empty()
+                    && input.attributes.is_empty()
+            }) {
+                let TypeHeadInput::Symbol(mode) = input.head else {
+                    unreachable!()
+                };
+                state.normalized_types.intern(NormalizedTypeDraft {
+                    head: TypeHeadRef::Mode(mode),
+                    args: Vec::new(),
+                    attributes: AttributeSet::empty(),
+                    source: TypeSource::new(input.spelling, input.source_range),
+                    status: NormalizedTypeStatus::Known,
+                })
+            } else {
+                state.normalize_input(input)
+            };
             let normalized_status = state
                 .normalized_types
                 .get(id)
@@ -14531,6 +14655,17 @@ impl TermFormulaChecker {
         term_inputs: impl IntoIterator<Item = TermInput>,
         formula_inputs: impl IntoIterator<Item = FormulaInput>,
     ) -> TermFormulaInferenceOutput {
+        self.infer_with_mode(symbols, binding_env, term_inputs, formula_inputs, None)
+    }
+
+    fn infer_with_mode(
+        &self,
+        symbols: &SymbolEnv,
+        binding_env: &BindingEnv,
+        term_inputs: impl IntoIterator<Item = TermInput>,
+        formula_inputs: impl IntoIterator<Item = FormulaInput>,
+        retained_mode: Option<&SymbolId>,
+    ) -> TermFormulaInferenceOutput {
         let mut terms = term_inputs.into_iter().collect::<Vec<_>>();
         terms.sort_by_key(term_input_key);
         let mut formulas = formula_inputs.into_iter().collect::<Vec<_>>();
@@ -14543,7 +14678,9 @@ impl TermFormulaChecker {
         for formula in &formulas {
             formula.collect_type_inputs(&mut type_inputs);
         }
-        let normalized = self.normalizer.normalize(symbols, type_inputs);
+        let normalized = self
+            .normalizer
+            .normalize_with_mode(symbols, type_inputs, retained_mode);
         let type_entries_by_site = type_entries_by_site(normalized.type_entries());
 
         let mut state = TermFormulaCheckingState {

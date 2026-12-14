@@ -7714,10 +7714,14 @@ fn repository_parse_only_runner_executes_active_minimal_parser_seeds() {
                     "missing_semicolon".to_owned(),
                 ]
                 .into_iter()
-                .chain(std::iter::repeat_n(
-                    "malformed_term_expression".to_owned(),
-                    6 * 3,
-                ))
+                .chain((0..6 * 3).map(|offset| {
+                    if matches!(offset, 5 | 14) {
+                        "missing_semicolon"
+                    } else {
+                        "malformed_term_expression"
+                    }
+                    .to_owned()
+                }))
                 .collect::<Vec<_>>()
     }));
     assert!(report.results.iter().any(|result| {
