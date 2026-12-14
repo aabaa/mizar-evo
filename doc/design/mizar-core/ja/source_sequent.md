@@ -7,6 +7,8 @@
 定義の iff、閉じた量化定理、正確な引用、source map を保持する。
 root provenance は raw input map を含む取得済み source context 全体を束縛し、
 表示 formula が同じでも source identity の変化を保持する。
+import した出現の Core anchor は引用側の範囲とし、provenance には元宣言の
+symbol と source range を残す。定義の根には定理とは別に定義元の context を記録する。
 定理は自動証明待ちであり、定理 obligation を生成する。受理済み状態にはしない。
 引用した定義だけを obligation context に含める。
 既存 VC 生成器がこの通常の Core graph を消費する。ATP は問題を組み立てる前に

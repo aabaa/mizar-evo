@@ -20,11 +20,22 @@ type Formula = (FormulaKind, SourceRange, Vec<usize>, Vec<usize>);
 #[derive(Debug)]
 pub struct SourceSequentCheck<'a> {
     source: &'a SurfaceResolvedArena,
-    symbols: (SymbolId, SymbolId),
-    ranges: (SourceRange, SourceRange),
-    roots: (usize, usize),
+    context: SequentContext<'a>,
+    theorem: SymbolId,
+    theorem_range: SourceRange,
+    goal: usize,
+    citation: Option<SourceRange>,
+}
+
+#[derive(Debug)]
+struct SequentContext<'a> {
+    source: &'a SurfaceResolvedArena,
+    predicate: SymbolId,
+    label: Id,
+    head: Id,
+    range: SourceRange,
+    root: usize,
     definiens: usize,
-    cited: bool,
     membership: BuiltinId,
     parameters: Vec<usize>,
     bindings: Vec<(String, BuiltinId, SourceRange)>,
@@ -36,35 +47,43 @@ impl SourceSequentCheck<'_> {
     pub const fn source(&self) -> &SurfaceResolvedArena {
         self.source
     }
+    pub const fn definition_source(&self) -> &SurfaceResolvedArena {
+        self.context.source
+    }
     pub fn symbols(&self) -> (&SymbolId, &SymbolId) {
-        (&self.symbols.0, &self.symbols.1)
+        (&self.context.predicate, &self.theorem)
     }
     pub const fn ranges(&self) -> (SourceRange, SourceRange) {
-        self.ranges
+        (self.context.range, self.theorem_range)
     }
     pub const fn roots(&self) -> (usize, usize) {
-        self.roots
+        (self.context.root, self.goal)
     }
     pub const fn definiens(&self) -> usize {
-        self.definiens
+        self.context.definiens
     }
     pub const fn cited(&self) -> bool {
-        self.cited
+        self.citation.is_some()
+    }
+    pub const fn citation(&self) -> Option<SourceRange> {
+        self.citation
     }
     pub const fn membership(&self) -> &BuiltinId {
-        &self.membership
+        &self.context.membership
     }
     pub fn parameters(&self) -> &[usize] {
-        &self.parameters
+        &self.context.parameters
     }
     pub fn bindings(&self) -> impl Iterator<Item = (usize, &str, &BuiltinId, SourceRange)> {
-        self.bindings
+        self.context
+            .bindings
             .iter()
             .enumerate()
             .map(|(id, (name, ty, range))| (id, name.as_str(), ty, *range))
     }
     pub fn terms(&self) -> impl Iterator<Item = (usize, SourceRange, usize)> {
-        self.terms
+        self.context
+            .terms
             .iter()
             .enumerate()
             .map(|(id, (range, binding))| (id, *range, *binding))
@@ -72,13 +91,17 @@ impl SourceSequentCheck<'_> {
     pub fn formulas(
         &self,
     ) -> impl Iterator<Item = (usize, FormulaKind, SourceRange, &[usize], &[usize])> {
-        self.formulas
+        self.context
+            .formulas
             .iter()
             .enumerate()
             .map(|(id, (kind, range, children, args))| {
                 (id, *kind, *range, children.as_slice(), args.as_slice())
             })
     }
+}
+
+impl SequentContext<'_> {
     fn formula(
         &mut self,
         kind: FormulaKind,
@@ -170,7 +193,7 @@ impl Reader<'_> {
     }
     fn binders(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         segment: Id,
         kind: &K,
         separator: &str,
@@ -209,7 +232,7 @@ impl Reader<'_> {
     }
     fn term(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
     ) -> Result<usize, String> {
@@ -219,7 +242,7 @@ impl Reader<'_> {
     }
     fn atom(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
         head: &str,
@@ -266,7 +289,7 @@ impl Reader<'_> {
     }
     fn condition(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
         head: &str,
@@ -291,7 +314,7 @@ impl Reader<'_> {
     }
     fn quantify(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         binders: &[usize],
         body: usize,
         range: SourceRange,
@@ -553,6 +576,69 @@ pub fn check_source_sequent<'a>(
     let list = source_items(source, symbols)?;
     let r = Reader(source);
     let [block, theorem] = r.parts(list, &K::ItemList)?;
+    if r.range(block)?.end > r.range(theorem)?.start {
+        return Err(invalid());
+    }
+    let context = predicate_context(source, symbols, block)?;
+    check_theorem(source, symbols, theorem, context)
+}
+
+/// Check the sole exported equivalence with no theorem or imported premise.
+pub fn check_predicate_contract(
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<(), String> {
+    standalone_predicate(source, symbols).map(|_| ())
+}
+
+fn standalone_predicate<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<SequentContext<'a>, String> {
+    let block = Reader(source).only(source_items(source, symbols)?, &K::ItemList)?;
+    if symbols.symbols().iter().count() != 1 || symbols.definitions().iter().count() != 1 {
+        return Err(invalid());
+    }
+    predicate_context(source, symbols, block)
+}
+
+/// Check a single importing theorem against the original public predicate.
+pub fn check_imported_source_sequent(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<SourceSequentCheck<'_>, String> {
+    let references = check_module_references(resolver)?;
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let [import, theorem] = r.parts(source_items(source, symbols)?, &K::ItemList)?;
+    if r.kind(import)? != &K::ImportItem {
+        return Err(invalid());
+    }
+    let (_, first) = references.iter().next().ok_or_else(invalid)?;
+    let NameResolution::Resolved(target) = first.resolution() else {
+        return Err(invalid());
+    };
+    let (original, declarations) = resolver
+        .source(target.symbol().module())
+        .ok_or_else(invalid)?;
+    let context = standalone_predicate(original, declarations)?;
+    if references.iter().any(|(_, entry)| {
+        !matches!(entry.resolution(), NameResolution::Resolved(found) if found.symbol() == &context.predicate)
+    }) {
+        return Err("subset.import.foreign_reference".into());
+    }
+    let check = check_theorem(source, symbols, theorem, context)?;
+    if !check.cited() {
+        return Err("subset.import.missing_citation".into());
+    }
+    Ok(check)
+}
+
+fn predicate_context<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    block: Id,
+) -> Result<SequentContext<'a>, String> {
+    let r = Reader(source);
     let [definition_kw, parameter, definition, end, semi] =
         r.parts(block, &K::DefinitionBlockItem)?;
     r.tokens(&[(definition_kw, "definition"), (end, "end"), (semi, ";")])?;
@@ -561,7 +647,7 @@ pub fn check_source_sequent<'a>(
     let [pred, label, colon, pattern, means, body, semi] =
         r.parts(definition, &K::PredicateDefinition)?;
     r.tokens(&[(pred, "pred"), (colon, ":"), (means, "means"), (semi, ";")])?;
-    let label_text = r.identifier(label)?;
+    r.identifier(label)?;
     let [left, head, right] = r.parts(pattern, &K::PredicatePattern)?;
     let head_text = r.text(head)?;
     if head_text != "c="
@@ -570,7 +656,6 @@ pub fn check_source_sequent<'a>(
         return Err(invalid());
     }
     let definition_range = r.range(definition)?;
-    let theorem_range = r.range(theorem)?;
     let predicate = symbols
         .symbols()
         .iter()
@@ -579,33 +664,25 @@ pub fn check_source_sequent<'a>(
                 && entry.origin().anchor() == &SourceAnchor::Range(definition_range)
         })
         .ok_or_else(invalid)?;
-    let theorem_symbol = symbols
-        .symbols()
-        .iter()
-        .find(|entry| {
-            entry.kind() == SymbolKind::Theorem
-                && entry.origin().anchor() == &SourceAnchor::Range(theorem_range)
-        })
-        .ok_or_else(invalid)?;
     let declared = symbols
         .definitions()
         .by_symbol(predicate.symbol())
         .ok_or_else(invalid)?;
-    if symbols.symbols().iter().count() != 2
-        || symbols.definitions().iter().count() != 2
+    if predicate.visibility() != mizar_resolve::env::Visibility::Public
         || declared.kind() != DefinitionKind::Predicate
         || declared.conflict().is_some()
         || !predicate.relations().is_empty()
     {
         return Err(invalid());
     }
-    let mut checked = SourceSequentCheck {
+    let mut checked = SequentContext {
         source,
-        symbols: (predicate.symbol().clone(), theorem_symbol.symbol().clone()),
-        ranges: (r.range(definition)?, r.range(theorem)?),
-        roots: (0, 0),
+        predicate: predicate.symbol().clone(),
+        label,
+        head,
+        range: definition_range,
+        root: 0,
         definiens: 0,
-        cited: false,
         membership: BuiltinId::language_core("in")?,
         parameters: vec![],
         bindings: vec![],
@@ -686,7 +763,34 @@ pub fn check_source_sequent<'a>(
         vec![application, definiens],
         vec![],
     );
-    let definition_root = r.quantify(&mut checked, &parameters, equivalence, r.range(definition)?);
+    checked.root = r.quantify(&mut checked, &parameters, equivalence, r.range(definition)?);
+    Ok(checked)
+}
+
+fn check_theorem<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    theorem: Id,
+    mut checked: SequentContext<'a>,
+) -> Result<SourceSequentCheck<'a>, String> {
+    let r = Reader(source);
+    let theorem_range = r.range(theorem)?;
+    let count = if source.module() == checked.source.module() {
+        2
+    } else {
+        1
+    };
+    if symbols.symbols().iter().count() != count || symbols.definitions().iter().count() != count {
+        return Err(invalid());
+    }
+    let theorem_symbol = symbols
+        .symbols()
+        .iter()
+        .find(|entry| {
+            entry.kind() == SymbolKind::Theorem
+                && entry.origin().anchor() == &SourceAnchor::Range(theorem_range)
+        })
+        .ok_or_else(invalid)?;
     let theorem_children = r.children(theorem, &K::TheoremItem)?;
     let (theorem_kw, theorem_label, colon, formula, justification, semi) =
         match theorem_children.as_slice() {
@@ -718,6 +822,8 @@ pub fn check_source_sequent<'a>(
         .iter()
         .map(|id| (checked.bindings[*id].0.clone(), *id))
         .collect();
+    let original = Reader(checked.source);
+    let head_text = original.text(checked.head)?;
     let premise = r.condition(&mut checked, premise, &scope, head_text)?;
     let conclusion = r.atom(&mut checked, conclusion, &scope, head_text, false)?;
     let implication = checked.formula(
@@ -727,20 +833,25 @@ pub fn check_source_sequent<'a>(
         vec![],
     );
     let goal = r.quantify(&mut checked, &binders, implication, r.range(quantified)?);
-    if let Some(justification) = justification {
+    let citation = if let Some(justification) = justification {
         let [by, list] = r.parts(justification, &K::JustificationClause)?;
         r.tokens(&[(by, "by")])?;
         let reference = r.only(r.only(list, &K::ReferenceList)?, &K::Reference)?;
-        if r.identifier(reference)? != label_text {
+        if r.identifier(reference)? != original.identifier(checked.label)? {
             return Err(invalid());
         }
-        checked.cited = true;
-    }
-    if r.range(block)?.end > r.range(theorem)?.start {
-        return Err(invalid());
-    }
-    checked.roots = (definition_root, goal);
-    Ok(checked)
+        Some(r.range(reference)?)
+    } else {
+        None
+    };
+    Ok(SourceSequentCheck {
+        source,
+        context: checked,
+        theorem: theorem_symbol.symbol().clone(),
+        theorem_range,
+        goal,
+        citation,
+    })
 }
 
 /// Scoped first-order terms and formulas of the local definition sequence.

@@ -2,7 +2,7 @@
 
 Canonical language: English. [Japanese companion](../ja/source_sequent.md).
 
-`SourceSequentCheck` is an opaque immutable result of `check_source_sequent`.
+`SourceSequentCheck` is the opaque checked local or importing sequent.
 Its borrowed source must retain the real-parser witness and current disk context
 from edition-bound Frontend intake; structural lowering cannot supply it. The checker
 revalidates the complete source symbol environment and consumes the whole
@@ -17,10 +17,17 @@ includes explicit guards. Predicate expansion is a guarded iff. Citation
 controls whether that expansion is an authorized premise. Consumers lower
 only this immutable result and replay candidate data against it.
 
-No proof is accepted. General root selection, imported definitions and Kernel
+No proof is accepted. General root selection and Kernel
 candidate authentication remain with their owning phases. Test families cover
 the actual Base client, omitted inclusion, premise authorization and budget,
 competition, typing, provenance, alpha renaming and determinism.
+
+`check_predicate_contract` checks the complete standalone public definition.
+`check_imported_source_sequent` shares this definition check and the local
+theorem check. It requires one import, one theorem and one explicit citation.
+The resolved predicate occurrences and citation must all select the same
+original declaration. Preserve its source and the local citation range.
+Only the defining equivalence enters the proof context.
 
 `check_module_references` separately consumes the entry module's original use
 sites from `ModuleResolver`. Imported targets retain their declaring package

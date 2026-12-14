@@ -963,6 +963,9 @@ Future computation admission covers every direct/transitive evaluated algorithm 
 
 ## Source theorem VC generation
 
+`generate_source_sequent` lowers the checked local or importing sequent and
+returns its Core together with the complete raw `m-seq` graph for Proof and export.
+
 `generate_source_theorem_vcs(&CoreIr, BuildSnapshotId, &GenerationSchemaVersion, &VcSchemaVersion) -> Result<VcSet, String>` owns only the existing generic raw generation block in generator.rs.
 Run build_control_flow_ir, build_obligation_seed_handoff and SeedIntakeTable::try_from_handoff, preserving their existing validations and Display error text.
 Construct VcModuleRef from actual Core package/path UTF-8 byte lengths and values as `package={}:{};module={}:{}`; use actual intake, handoff and Some(flow) in CoreGenerationCandidateSet::try_from_seed_intake with the supplied generation schema.
