@@ -78,6 +78,8 @@ deterministic debug rendering に含める場合でも、その rendering は no
 
 ## Logic profile
 
+`LogicProfile::source_sequent` は出力と探索に同一のスコープ付きガード、一階量化、等号、FOF/TPTP 形式を設定する。
+
 `logic_profile` は concrete encoding の前に選択され、Mizar-side translation capability
 だけを記録する。次を記録してよい:
 

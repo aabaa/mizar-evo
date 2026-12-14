@@ -611,3 +611,4 @@ Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を
 正準 SAT 問題を含める。ローカルな `kernel_verified` は `solver_trusted_batsat`
 のままとする。呼出側が最新性を担い、読み戻した閉包を新しい評価と照合する。
 厳格な方針、未解決の依存、証明の穴にはこの経路を使えない。
+`evaluate_source_sequent_with_evidence` は同じ評価済みの主張と、その呼出しで検査した代入バイト列および SAT 問題を返す。

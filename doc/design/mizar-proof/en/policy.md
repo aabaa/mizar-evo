@@ -646,3 +646,5 @@ substitutions and canonical SAT problem. The local `kernel_verified` result
 retains `solver_trusted_batsat` authority. The caller owns currentness.
 Read back the claim closure against a fresh evaluation. Strict profiles,
 unresolved dependencies and proof holes cannot use this route.
+`evaluate_source_sequent_with_evidence` returns the same evaluated claim together
+with the exact substitution bytes and SAT problem used in that invocation.

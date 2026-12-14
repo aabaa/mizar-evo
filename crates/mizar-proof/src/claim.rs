@@ -322,11 +322,26 @@ pub fn evaluate_source_sequent_claim(
     snapshot: BuildSnapshotId,
     policy: &VerifierPolicy,
 ) -> Result<EvaluatedClaimClosure, String> {
+    evaluate_source_sequent_with_evidence(check, snapshot, policy).map(|(claim, _, _)| claim)
+}
+
+/// Retain the actual proposal and checked SAT problem alongside the fresh observation.
+pub fn evaluate_source_sequent_with_evidence(
+    check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+    snapshot: BuildSnapshotId,
+    policy: &VerifierPolicy,
+) -> Result<
+    (
+        EvaluatedClaimClosure,
+        Vec<u8>,
+        mizar_kernel::sat_encoding::EncodedSatProblem,
+    ),
+    String,
+> {
     use mizar_atp::backend::{
         BackendCandidatePayload, BackendRunStatus, run_source_sequent_vampire,
     };
     use mizar_kernel::sat_checker::{SatCheckContext, check_sat_problem};
-    use mizar_vc::vc_ir::{GenerationSchemaVersion, VcSchemaVersion};
     let (predicate, theorem) = check.symbols();
     let target = source_claim_identity(theorem);
     if policy.schema_version() != crate::policy::POLICY_SCHEMA_VERSION
@@ -346,13 +361,7 @@ pub fn evaluate_source_sequent_claim(
     {
         return Err("source sequent requires an exact development policy".into());
     }
-    let core = mizar_core::source_sequent::lower_source_sequent(check)?;
-    let vcs = mizar_vc::generator::generate_source_theorem_vcs(
-        &core,
-        snapshot,
-        &GenerationSchemaVersion::new("m-seq"),
-        &VcSchemaVersion::new("m-seq"),
-    )?;
+    let (core, vcs) = mizar_vc::generator::generate_source_sequent(check, snapshot)?;
     let run = run_source_sequent_vampire(check, &core, &vcs, policy.instance_search_limits())?;
     if run.status() != BackendRunStatus::Proved {
         return Err("no guarded Vampire candidate for source sequent".into());
@@ -455,13 +464,14 @@ pub fn evaluate_source_sequent_claim(
         complete: true,
     });
     records.sort_by(|a, b| a.identity.cmp(&b.identity));
-    finish_claims(
+    let claim = finish_claims(
         check.source(),
         source.source_hash,
         policy,
         vec![target],
         records,
-    )
+    )?;
+    Ok((claim, wire.clone(), problem))
 }
 
 fn finish_claims(

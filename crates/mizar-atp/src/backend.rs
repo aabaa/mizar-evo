@@ -2337,22 +2337,9 @@ pub fn run_source_sequent_vampire(
     vcs: &mizar_vc::vc_ir::VcSet,
     limits: Option<[u64; 4]>,
 ) -> Result<BackendRunResult, String> {
-    use crate::problem::{
-        EqualitySupport, LogicFragment, LogicProfile, NativePropertySupport, QuantifierPolicy,
-        SoftTypeStrategy,
-    };
     use mizar_core::core_ir::{CoreFormulaId, CoreFormulaKind as F, CoreTermKind};
     let invalid = || "source-sequent.atp.invalid_candidate".to_owned();
-    let profile = LogicProfile::try_new(
-        "subset-sequent",
-        LogicFragment::Fof,
-        EqualitySupport::Supported,
-        QuantifierPolicy::FirstOrder,
-        SoftTypeStrategy::ScopedGuardPredicates,
-        NativePropertySupport::Unsupported,
-        [ConcreteFormat::Tptp].into(),
-    )
-    .map_err(|e| e.to_string())?;
+    let profile = crate::problem::LogicProfile::source_sequent().map_err(|e| e.to_string())?;
     let problem = crate::translator::translate_source_sequent(check, core, vcs, profile, None)?;
     let (definition, goal) = check.roots();
     let kind = |i| {
