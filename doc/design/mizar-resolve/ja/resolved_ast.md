@@ -69,6 +69,9 @@ source shape と reference outcome のどちらも直接 inspect できるよう
 [英語版](../en/resolved_ast.md#builtin-tg-declarations)。processor 内の承認済み
 record だけが識別子を供給し、外部の引数は一致条件です。Cargo identity と区別し、
 識別子だけでは名前解決、source admission、Kernel inference を認めません。
+定理の型参照経路は従来の `BuiltinId` key を保持し、TG authority を与えません。
+固定された Foundation source は edition 2025 のままであり、edition 2026 の
+builtin に適合する source binding にはなりません。
 
 ### `ModuleId`
 

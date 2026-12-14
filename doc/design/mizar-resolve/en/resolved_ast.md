@@ -75,6 +75,9 @@ the selectors `object`, `set`, `in` keep these keys separate from Cargo
 `ModuleId`/`SymbolId`. `module_key` and `selector` expose the approved tuple.
 Repeated calls are deterministic. A key alone supplies no resolved reference,
 alias routing, coherence, source compatibility or Kernel inference.
+The theorem type route retains its legacy `BuiltinId` keys; those keys do not
+confer TG authority. The pinned Foundation source remains edition 2025 and
+cannot supply compatible source binding for the edition-2026 builtin.
 
 ### `ModuleId`
 
