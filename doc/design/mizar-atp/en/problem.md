@@ -80,6 +80,9 @@ rendering explicitly labels them non-semantic.
 
 ## Logic Profile
 
+The `LogicProfile::source_sequent` constructor fixes the same scoped guards,
+first-order quantifiers, equality and FOF/TPTP format for export and search.
+
 `logic_profile` is selected before concrete encoding and records only Mizar-side
 translation capabilities. It may state:
 

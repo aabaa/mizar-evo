@@ -1,5 +1,214 @@
 use super::*;
 
+/// Capture the complete local production sequent independently of search or validity.
+/// Neither this projection nor a matching receipt checks source correspondence.
+pub fn export_source_sequent(
+    frontend: &FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>,
+    witness: &mizar_frontend::orchestration::CommentMetadata,
+    check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+    snapshot: mizar_session::BuildSnapshotId,
+) -> Result<Vec<u8>, String> {
+    use mizar_atp::{
+        backend::EncodedBackendProblem,
+        problem::{ConcreteFormat, LogicProfile},
+    };
+    use mizar_core::core_ir::CoreFormulaKind as F;
+    use mizar_proof::claim::source_claim_identity;
+    use mizar_vc::vc_ir::{PremiseRef, SeedOriginRef, SeedVcMapping, VcFormulaRef};
+    use serde_json::json;
+
+    let source = &frontend.source;
+    let current = mizar_resolve::resolved_ast::SurfaceResolvedArena::lower_edition_bound_frontend(
+        frontend,
+        Some(source),
+        Some(witness),
+    )?;
+    if &current != check.source() || current.module() != check.definition_source().module() {
+        return Err("source-sequent.export.foreign_source".into());
+    }
+    let invalid = || "source-sequent.export.unsupported_inventory".to_owned();
+    let (core, vcs) = mizar_vc::generator::generate_source_sequent(check, snapshot)?;
+    let (seed_id, seed) = unique(core.obligation_seeds().iter()).ok_or_else(invalid)?;
+    let ([account], [vc]) = (vcs.seed_accounting(), vcs.vcs()) else {
+        return Err(invalid());
+    };
+    let goal = seed.goal.ok_or_else(invalid)?;
+    if account.origin != (SeedOriginRef::ExistingCore { seed: seed_id })
+        || account.mapping != (SeedVcMapping::One { vc: vc.id })
+        || account.handoff != vc.seed.handoff
+        || account.seed_status != mizar_core::core_ir::ObligationSeedStatus::Active
+        || vc.status != mizar_vc::vc_ir::VcStatus::Open
+        || goal.index() != check.roots().1
+        || seed.context.len() != usize::from(check.cited())
+        || vc.goal != VcFormulaRef::Core(goal)
+        || !vcs.generated_formulas().is_empty()
+        || !vc.local_context.policy_inputs().is_empty()
+        || vc.local_context.entries().len() != seed.context.len()
+        || vc.premises.len() != seed.context.len()
+    {
+        return Err(invalid());
+    }
+    let mut context = Vec::new();
+    for ((entry, premise), id) in vc
+        .local_context
+        .entries()
+        .iter()
+        .zip(&vc.premises)
+        .zip(&seed.context)
+    {
+        if entry.formula != Some(VcFormulaRef::Core(*id))
+            || *premise != PremiseRef::LocalContext(entry.id)
+            || id.index() != check.roots().0
+        {
+            return Err(invalid());
+        }
+        context.push(json!({"id": entry.id.index(), "formula": id.index(),
+            "role": "positive_cited_definition", "kind": format!("{:?}", entry.kind)}));
+    }
+    let problem = mizar_atp::translator::translate_source_sequent(
+        check,
+        &core,
+        &vcs,
+        LogicProfile::source_sequent().map_err(|e| e.to_string())?,
+        None,
+    )?;
+    let input = EncodedBackendProblem::encode(&problem, ConcreteFormat::Tptp)?;
+    let target = problem.target_binding().fingerprint();
+    let span = |r: mizar_session::SourceRange| [r.start, r.end];
+    let (predicate, theorem) = check.symbols();
+    let definition = source_claim_identity(predicate);
+    let (def_range, theorem_range) = check.ranges();
+    let (_, _, _, _, theorem_binders) = check.formulas().nth(goal.index()).ok_or_else(invalid)?;
+    let mut roots = std::collections::BTreeSet::from([check.membership().as_str()]);
+    let mut prerequisites = std::collections::BTreeSet::new();
+    let mut bindings = Vec::new();
+    for (id, name, ty, range) in check.bindings() {
+        bindings.push(json!({"id": id, "name": name, "type": ty.as_str(), "span": span(range)}));
+        if theorem_binders.contains(&id) {
+            prerequisites.insert(ty.as_str());
+        } else {
+            roots.insert(ty.as_str());
+        }
+    }
+    if check.cited() {
+        prerequisites.insert(&definition);
+    }
+    let mut terms = Vec::new();
+    for (id, range, binding) in check.terms() {
+        terms.push(json!({"id": id, "binding": binding, "span": span(range)}));
+    }
+    let mut formulas = Vec::new();
+    for (id, f) in core.formulas().iter() {
+        let node = match &f.kind {
+            F::TypePred { subject, ty } => json!(["guard", ty.as_str(), subject.index()]),
+            F::Membership { element, set } => json!([
+                "in",
+                check.membership().as_str(),
+                element.index(),
+                set.index()
+            ]),
+            F::Atom { predicate, args } => json!([
+                "atom",
+                source_claim_identity(predicate),
+                args.iter().map(|id| id.index()).collect::<Vec<_>>()
+            ]),
+            F::And(parts) => json!(["and", parts.iter().map(|id| id.index()).collect::<Vec<_>>()]),
+            F::Implies {
+                premise,
+                conclusion,
+            } => json!(["implies", premise.index(), conclusion.index()]),
+            F::Iff { left, right } => json!(["iff", left.index(), right.index()]),
+            F::Forall { binders, body } => json!([
+                "forall",
+                binders
+                    .iter()
+                    .map(|b| b.ty_guard.map(|g| [b.var.index(), g.index()]))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(invalid)?,
+                body.index()
+            ]),
+            _ => return Err(invalid()),
+        };
+        let mizar_core::core_ir::CoreSourceAnchor::SourceRange(range) = f.source.anchor else {
+            return Err(invalid());
+        };
+        formulas.push(json!({"id": id.index(), "span": span(range), "node": node}));
+    }
+    let (interface, digest) =
+        mizar_resolve::resolved_ast::builtin_tg_interface().ok_or_else(invalid)?;
+    let tokens = frontend
+        .tokens
+        .tokens
+        .iter()
+        .map(|t| json!([format!("{:?}", t.kind), t.text.as_ref(), span(t.span)]))
+        .collect::<Vec<_>>();
+    let syntax = json!({
+        "original": witness.original_text().as_bytes(),
+        "source_unit": source.canonical_disk_bytes().ok_or_else(invalid)?,
+        "preprocessing": frontend.preprocessed.canonical_bytes().ok_or_else(invalid)?,
+        "tokens": tokens, "ast": frontend.ast.as_ref().and_then(|ast| ast.canonical_bytes()).ok_or_else(invalid)?,
+        "cache_keys": frontend.cache_keys.canonical_bytes().ok_or_else(invalid)?,
+    });
+    let row = json!({
+        "seed": seed_id.index(), "handoff": account.handoff.index(), "vc": vc.id.index(),
+        "owner": seed.owner.index(), "path": seed.local_path.as_str(), "kind": format!("{:?}", vc.kind),
+        "theorem": source_claim_identity(theorem), "span": span(theorem_range),
+        "context": context, "goal": goal.index(), "polarity": "assert_false_for_refutation",
+        "prerequisites": prerequisites,
+        "target": [target.algorithm_id(), mizar_session::lower_hex(target.digest())],
+        "translation": {"profile": input.logic_profile_name(), "fof": input.input_text(),
+            "labels": input.formula_labels(), "symbols": input.symbol_bindings(),
+            "input_hash": input.input_hash().to_lower_hex(), "provenance": input.provenance_hash().to_lower_hex()},
+    });
+    serde_json::to_vec(&json!({
+        "schema": "source-sequent/v1", "syntax": syntax,
+        "snapshot": snapshot.to_published_schema_string().map_err(|e| e.to_string())?,
+        "production": {"tg_interface": interface, "tg_digest": digest.to_lower_hex(),
+            "bindings": bindings, "terms": terms, "formulas": formulas,
+            "definition": {"predicate": definition, "span": span(def_range), "parameters": check.parameters(),
+                "body": check.definiens(), "formula": check.roots().0, "prerequisites": roots},
+            "rows": [row], "vc_schema": vcs.schema_version().as_str(),
+            "generation_schema": vc.anchor.generation_schema_version.as_str()},
+        "observations": {"seed": format!("{:?}", account.seed_status), "vc": format!("{:?}", vc.status)},
+        "gaps": ["Checker: no independent definition introduction license or staged background",
+                "Formal: source correspondence and reference coverage unchecked"]
+    })).map_err(|e| e.to_string())
+}
+
+/// Rebuild the exact inventory before invoking Proof. Compare any stored observation
+/// with the complete fresh receipt, including the actual candidate and Kernel input.
+pub fn source_sequent_validity_receipt(
+    frontend: &FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>,
+    witness: &mizar_frontend::orchestration::CommentMetadata,
+    check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &mizar_proof::policy::VerifierPolicy,
+    export: &[u8],
+    stored: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
+    use mizar_artifact::{claim::claim_closure_json, store::canonical_json_bytes};
+    use serde_json::json;
+
+    let current = export_source_sequent(frontend, witness, check, snapshot)?;
+    if current != export {
+        return Err("source-sequent.export.inventory_mismatch".into());
+    }
+    let (claim, candidate, problem) =
+        mizar_proof::claim::evaluate_source_sequent_with_evidence(check, snapshot, policy)?;
+    let mut hash = mizar_session::domain_hasher("mizar-driver/source-sequent/v1");
+    hash.update(export);
+    let receipt = serde_json::to_vec(&json!({
+        "schema": "source-sequent-validity/v1", "export": hash.finalize().to_hex().as_str(),
+        "target": [problem.target_vc().algorithm_id, mizar_session::lower_hex(&problem.target_vc().digest)],
+        "candidate": candidate, "sat_problem": problem.canonical_bytes(),
+        "claim": canonical_json_bytes(&claim_closure_json(claim.record())?),
+    })).map_err(|e| e.to_string())?;
+    if stored.is_some_and(|bytes| bytes != receipt) {
+        return Err("source-sequent.export.validity_mismatch".into());
+    }
+    Ok(receipt)
+}
+
 impl<'a> crate::registry::SourceLoadInputs<'a> {
     /// Snapshots the bounded raw theorem inventory as untrusted translation-validation input.
     pub fn native_theorem_obligation_export_with_core_vc_parents(

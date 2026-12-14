@@ -450,6 +450,25 @@ Missing completeness returns unavailable; no source support or premise pool expa
 
 The Frontend-parent Core publisher is retired; use [metadata-parent publication](#native-theorem-core-metadata-publication).
 
+## Source sequent export
+
+`export_source_sequent` rechecks the disk witness and structural arena before exporting
+[local quantified obligations](../../mizar-vc/en/generator.md#local-quantified-sequent)
+as `source-sequent/v1` JSON. The syntax section retains original bytes, canonical
+SourceUnit and preprocessing maps, ordered token spans, Surface AST and Frontend keys.
+Only production assigns meanings. Zero-based terms refer to bindings, atoms to
+ordered terms and connectives to earlier formulas. Each universal lists its
+binding and guard pairs before the body. Spans index loaded UTF-8. The row binds
+the original context and goal to the translated FOF bytes, labels, symbols and target.
+Both declarations must belong to this source. An importing theorem needs the
+[locked definition and separate proof check](../../mizar-proof/en/policy.md#claim-closure).
+
+`source_sequent_validity_receipt` requires byte equality with a fresh export before
+search. Its separate `source-sequent-validity/v1` JSON links the domain-separated
+export hash to the [actual check](../../mizar-proof/en/policy.md#claim-closure).
+Stored receipts must match the entire fresh result. Callers supply the current
+snapshot and policy. Neither operation grants translation or strict credit.
+
 ## Native Theorem VC Caller
 
 ### Native VC caller tests

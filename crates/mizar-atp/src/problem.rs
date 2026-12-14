@@ -160,6 +160,19 @@ pub struct LogicProfile {
 }
 
 impl LogicProfile {
+    /// The guarded FOF profile shared by source-sequent search and export.
+    pub fn source_sequent() -> Result<Self, AtpProblemError> {
+        Self::try_new(
+            "subset-sequent",
+            LogicFragment::Fof,
+            EqualitySupport::Supported,
+            QuantifierPolicy::FirstOrder,
+            SoftTypeStrategy::ScopedGuardPredicates,
+            NativePropertySupport::Unsupported,
+            [ConcreteFormat::Tptp].into(),
+        )
+    }
+
     pub fn try_new(
         name: impl Into<AtpProfileName>,
         fragment: LogicFragment,

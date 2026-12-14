@@ -1013,6 +1013,17 @@ Coordinate the eventual minimal decoder/sample with formal #18/#19, without forc
 The first implementable profile is genuine set-typed declarative reflexivity through source→Checker/Core→raw VC, using existing Driver tests `tests/source_load/native_theorem_vcs.rs`, `native_theorem_discharge.rs`, `native_theorem_kernel.rs`, `native_theorem_candidate.rs` and `scheduled_theorem_candidate.rs` under `crates/mizar-driver/`; `mizar-test/src/runner/proof_verification/term_proof_tests/source_theorem_reflexivity.rs` supplies original/handoff/witness comparison. Establish that shared source fixture through the actual export setup before adding mutation cases. These existing tests justify the producer seams, not general source closure.
 Later tests compare original and checked bytes on pre-ATP and configured ATP routes; mutate missing/extra/wrong-origin premises, guards/goals/polarity/symbol/context, obligation/seed/prerequisite accounting, and assumed-versus-checked observations. Preserve legal scoped contradiction; generic Kernel contradiction fixtures do not substitute for a genuine source-scoped admission route. Staged definition tests require a genuine producer and cover future symbols/background, premature axiom, wrong stage, later registration at an earlier declaration and mismatched request/evidence. Until available, these stay explicit gaps. Existing `native_algorithm.rs` and `native_disk.rs` cover genuine native storage/currentness and cache rehydration boundaries; they cannot supply missing declaration-stage or native-to-FOL semantics. No source fixtures, acceptance expectations, trace credit or audit ownership change in this design.
 
+### Local quantified sequent
+
+`generate_source_sequent` shares the current checked Core and raw `m-seq` generation
+between Proof and the [Driver projection](../../mizar-driver/en/frontend_adapter.md#source-sequent-export).
+The supported inventory has one active theorem seed, one handoff and one open VC.
+Keep the complete ordered context and its premise references. The guarded definition
+is available only by citation. Its primitive prerequisites and the theorem's
+direct dependencies are distinct. No generated side rows, policy premises or
+other partitions are supported. Refuse an expanded inventory without truncation.
+Stage licenses and independent source closure remain outside this profile.
+
 ### Implemented raw reflexivity profile
 
 `SourceLoadInputs::native_theorem_obligation_export_with_core_vc_parents` in [Driver](../../../../crates/mizar-driver/src/frontend_adapter/vc.rs) returns opt-in JSON bytes after authenticating captured source and the entire raw Core/VC graph. Schema 1 uses `content_id`, immutable `content` and separate raw `observations`; the ID is BLAKE3 of `mizar-driver/obligation-export/content/v1\0` followed by serialized content. Numeric byte arrays retain the existing canonical Core/formula codecs and Kernel request codecs, with explicit IDs, origins, guards, variables and dependency edges. The supported producer is set reflexivity, including earlier citations; the original citation bodies survive alongside the stronger guard-only request. This request records no actual Kernel invocation.

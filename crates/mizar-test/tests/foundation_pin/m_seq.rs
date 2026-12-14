@@ -1366,6 +1366,348 @@ fn subset_sequent_requires_closed_citations_and_development_policy() {
     }
 }
 
+use mizar_driver::{export_source_sequent, source_sequent_validity_receipt as validity_receipt};
+
+fn export_policy() -> mizar_proof::policy::VerifierPolicy {
+    mizar_proof::policy::VerifierPolicy::development()
+        .with_instance_search_limits(Some([4, 3, 0, 1]))
+}
+
+#[test]
+fn subset_sequent_formal_export() {
+    use mizar_artifact::{claim::read_claim_closure, store::parse_canonical_json_bytes};
+    use mizar_checker::type_checker::FormulaKind as K;
+    use mizar_kernel::sat_encoding::EncodedSatProblem;
+    use mizar_proof::claim::source_claim_identity;
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    with_subset_sequent(&output, |check, core, vcs| {
+        let snapshot = vcs.snapshot();
+        let witness = output.witness.as_ref().unwrap();
+        let export = || export_source_sequent(&output, witness, check, snapshot).unwrap();
+        let bytes = export();
+        assert_eq!(bytes, export());
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data["schema"], "source-sequent/v1");
+        assert_eq!(data["observations"], json!({"seed":"Active","vc":"Open"}));
+        assert_eq!(
+            data["snapshot"],
+            snapshot.to_published_schema_string().unwrap()
+        );
+        assert!(data.get("claim").is_none() && data.get("validity").is_none());
+        let syntax = &data["syntax"];
+        assert_eq!(syntax["original"], json!(original_source().as_bytes()));
+        assert_eq!(
+            syntax["tokens"].as_array().unwrap().len(),
+            output.tokens.tokens.len()
+        );
+        let raw = |v: &Value| serde_json::from_value::<Vec<u8>>(v.clone()).unwrap();
+        let ast = mizar_syntax::SurfaceAst::from_canonical_bytes(
+            &raw(&syntax["ast"]),
+            output.source.source_id,
+        )
+        .unwrap();
+        assert_eq!(Some(ast), output.ast);
+        let p = &data["production"];
+        let (tg, digest) = mizar_resolve::resolved_ast::builtin_tg_interface().unwrap();
+        assert_eq!(p["tg_interface"], tg);
+        assert_eq!(p["tg_digest"], digest.to_lower_hex());
+        let [row] = p["rows"].as_array().unwrap().as_slice() else {
+            panic!()
+        };
+        let (seed_id, seed) = core.obligation_seeds().iter().next().unwrap();
+        assert_eq!(row["seed"], seed_id.index());
+        assert_eq!(row["handoff"], vcs.seed_accounting()[0].handoff.index());
+        assert_eq!(row["vc"], vcs.vcs()[0].id.index());
+        assert_eq!(row["goal"], seed.goal.unwrap().index());
+        assert_eq!(row["polarity"], "assert_false_for_refutation");
+        assert_eq!(row["context"].as_array().unwrap().len(), 1);
+        assert_eq!(row["context"][0]["formula"], seed.context[0].index());
+        assert_eq!(row["context"][0]["role"], "positive_cited_definition");
+        assert_eq!(p["definition"]["formula"], check.roots().0);
+        assert_eq!(p["definition"]["body"], check.definiens());
+        assert_eq!(p["terms"].as_array().unwrap().len(), core.terms().len());
+        for (id, range, binding) in check.terms() {
+            assert_eq!(
+                p["terms"][id],
+                json!({"id":id, "span":[range.start,range.end], "binding":binding})
+            );
+        }
+        assert_eq!(
+            p["formulas"].as_array().unwrap().len(),
+            core.formulas().len()
+        );
+        for (id, kind, range, children, args) in check.formulas() {
+            let formula = &p["formulas"][id];
+            assert_eq!(formula["span"], json!([range.start, range.end]));
+            let node = &formula["node"];
+            match (kind, node[0].as_str().unwrap()) {
+                (K::Quantified, "forall") => {
+                    assert_eq!(node[2], children[0]);
+                    let guards = node[1].as_array().unwrap();
+                    assert_eq!(guards.len(), args.len());
+                    for (pair, var) in guards.iter().zip(args) {
+                        assert_eq!(pair[0], *var);
+                        let guard = &p["formulas"][pair[1].as_u64().unwrap() as usize]["node"];
+                        assert_eq!(guard[0], "guard");
+                        assert_eq!(guard[1], p["bindings"][*var]["type"]);
+                        assert_eq!(
+                            p["terms"][guard[2].as_u64().unwrap() as usize]["binding"],
+                            *var
+                        );
+                    }
+                }
+                (K::TypeAssertion, "guard") => assert_eq!(node[2], args[0]),
+                (K::PredicateApplication, "atom") => assert_eq!(
+                    node,
+                    &json!(["atom", source_claim_identity(check.symbols().0), args])
+                ),
+                (K::Membership, "in") => assert_eq!(
+                    node,
+                    &json!(["in", check.membership().as_str(), args[0], args[1]])
+                ),
+                (K::Conjunction, "and") => assert_eq!(node[1], json!(children)),
+                (K::Biconditional, "iff") | (K::Implication, "implies") => {
+                    assert_eq!(json!([node[1], node[2]]), json!(children))
+                }
+                _ => panic!("unexpected FOL node {node}"),
+            }
+        }
+        let problem =
+            translate_source_sequent(check, core, vcs, subset_atp_profile(), None).unwrap();
+        let encoded = mizar_atp::backend::EncodedBackendProblem::encode(
+            &problem,
+            mizar_atp::problem::ConcreteFormat::Tptp,
+        )
+        .unwrap();
+        let translation = &row["translation"];
+        assert_eq!(raw(&translation["fof"]), encoded.input_text());
+        assert_eq!(translation["symbols"], json!(encoded.symbol_bindings()));
+        assert_eq!(translation["labels"], json!(encoded.formula_labels()));
+        let policy = export_policy();
+        let receipt =
+            |stored| validity_receipt(&output, witness, check, snapshot, &policy, &bytes, stored);
+        let first = receipt(None).unwrap();
+        assert_eq!(receipt(Some(&first)).unwrap(), first);
+        let valid: Value = serde_json::from_slice(&first).unwrap();
+        assert_eq!(valid["target"], row["target"]);
+        let mut hash = mizar_session::domain_hasher("mizar-driver/source-sequent/v1");
+        hash.update(&bytes);
+        assert_eq!(valid["export"], hash.finalize().to_hex().as_str());
+        let replay = EncodedSatProblem::from_source_sequent(
+            check,
+            &vcs.debug_text(),
+            &raw(&valid["candidate"]),
+        )
+        .unwrap();
+        assert_eq!(raw(&valid["sat_problem"]), replay.canonical_bytes());
+        let artifact = parse_canonical_json_bytes(&raw(&valid["claim"]), "export").unwrap();
+        let closure = read_claim_closure(&artifact).unwrap();
+        assert_eq!(closure.source_hash, output.source.source_hash);
+        assert_eq!(
+            closure.policy_fingerprint,
+            policy.policy_fingerprint().hash()
+        );
+        assert!(!closure.proof_evidence);
+        assert_eq!(closure.decisions[0].disposition, "development");
+        let target = source_claim_identity(check.symbols().1);
+        assert_eq!(row["theorem"], target);
+        let theorem = closure
+            .records
+            .iter()
+            .find(|r| r.identity == target)
+            .unwrap();
+        assert_eq!(theorem.authority, "solver_trusted_batsat");
+        assert!(theorem.evidence_target.as_ref().unwrap().contains(&format!(
+            "input={} provenance={}",
+            encoded.input_hash().to_lower_hex(),
+            encoded.provenance_hash().to_lower_hex()
+        )));
+        for (name, entry) in [
+            (target, row),
+            (source_claim_identity(check.symbols().0), &p["definition"]),
+        ] {
+            let record = closure.records.iter().find(|r| r.identity == name).unwrap();
+            assert_eq!(entry["prerequisites"], json!(record.dependencies));
+        }
+        println!("production export {}", std::str::from_utf8(&bytes).unwrap());
+        println!("validity receipt {}", std::str::from_utf8(&first).unwrap());
+    })
+    .unwrap();
+}
+
+#[test]
+fn subset_sequent_formal_export_refuses_changed_inventory_before_search() {
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    with_subset_sequent(&output, |check, _, vcs| {
+        let snapshot = vcs.snapshot();
+        let witness = output.witness.as_ref().unwrap();
+        let bytes = export_source_sequent(&output, witness, check, snapshot).unwrap();
+        let policy = export_policy();
+        let refuse = |data: &Value, snapshot| {
+            let wire = serde_json::to_vec(data).unwrap();
+            assert_eq!(
+                validity_receipt(&output, witness, check, snapshot, &policy, &wire, None)
+                    .unwrap_err(),
+                "source-sequent.export.inventory_mismatch"
+            );
+        };
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&data).unwrap(), bytes);
+        let p = &data["production"];
+        let original = &p["rows"][0];
+        let (definition, goal) = check.roots();
+        let mut first = original.clone();
+        first["goal"] = json!(definition);
+        first["context"] = json!([]);
+        let mut second = original.clone();
+        second["vc"] = json!(1);
+        for rows in [
+            json!([]),
+            json!([original, original]),
+            json!([first, second]),
+        ] {
+            let mut changed = data.clone();
+            changed["production"]["rows"] = rows;
+            refuse(&changed, snapshot);
+        }
+        // Merge the prerequisite and theorem into one conjunction, preserving the row count.
+        let mut merged = data.clone();
+        let formulas = merged["production"]["formulas"].as_array_mut().unwrap();
+        let id = formulas.len();
+        formulas.push(json!({"id":id, "span":original["span"], "node":["and",[definition,goal]]}));
+        merged["production"]["rows"][0]["goal"] = json!(id);
+        refuse(&merged, snapshot);
+        for (path, replacement) in [
+            ("/schema", json!("source-sequent/v0")),
+            ("/syntax/ast/0", json!(0)),
+            ("/production/terms/0/binding", json!(0)),
+            ("/production/definition/prerequisites", json!([])),
+            ("/production/rows/0/seed", json!(1)),
+            ("/production/rows/0/context", json!([])),
+            ("/production/rows/0/prerequisites", json!([])),
+            ("/production/rows/0/polarity", json!("positive")),
+            ("/production/rows/0/translation/fof/0", json!(0)),
+        ] {
+            let mut changed = data.clone();
+            let slot = changed.pointer_mut(path).unwrap();
+            assert_ne!(*slot, replacement);
+            *slot = replacement;
+            refuse(&changed, snapshot);
+        }
+        let mut changed = data.clone();
+        changed["production"]["formulas"][goal]["node"][1][0][1] = json!(definition);
+        assert_ne!(changed, data);
+        refuse(&changed, snapshot);
+        let foreign = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "74".repeat(32)
+        ))
+        .unwrap();
+        refuse(&data, foreign);
+        let strict = policy.with_require_kernel_certificates(true);
+        assert_eq!(
+            validity_receipt(&output, witness, check, snapshot, &strict, &bytes, None).unwrap_err(),
+            "source sequent requires an exact development policy"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn subset_sequent_formal_export_rebinds_syntax_and_receipts() {
+    let output = subset_sequent_frontend(TRANSITIVITY);
+    let policy = export_policy();
+    let original = with_subset_sequent(&output, |check, _, vcs| {
+        let snapshot = vcs.snapshot();
+        let witness = output.witness.as_ref().unwrap();
+        let bytes = export_source_sequent(&output, witness, check, snapshot).unwrap();
+        validity_receipt(&output, witness, check, snapshot, &policy, &bytes, None).unwrap()
+    })
+    .unwrap();
+    let text = format!(
+        "\u{feff}:: layout\r\n{}",
+        original_source().replace('Z', "Last").replace('\n', "\r\n")
+    );
+    let changed = subset_sequent_source_frontend(&text);
+    with_subset_sequent(&changed, |check, _, vcs| {
+        let snapshot = vcs.snapshot();
+        let witness = changed.witness.as_ref().unwrap();
+        let export = || export_source_sequent(&changed, witness, check, snapshot);
+        let bytes = export().unwrap();
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let syntax = &data["syntax"];
+        assert_eq!(syntax["original"], json!(text.as_bytes()));
+        assert_ne!(text, changed.source.source_text.as_ref());
+        assert!(changed.source.loading_map.is_some());
+        assert_eq!(
+            syntax["source_unit"],
+            json!(changed.source.canonical_disk_bytes().unwrap())
+        );
+        assert_eq!(
+            syntax["preprocessing"],
+            json!(changed.preprocessed.canonical_bytes().unwrap())
+        );
+        assert_eq!(data["production"]["bindings"][5]["name"], "Last");
+        let receipt =
+            |stored| validity_receipt(&changed, witness, check, snapshot, &policy, &bytes, stored);
+        let fresh = receipt(None).unwrap();
+        assert_eq!(
+            receipt(Some(&original)).unwrap_err(),
+            "source-sequent.export.validity_mismatch"
+        );
+        let mut altered: Value = serde_json::from_slice(&fresh).unwrap();
+        altered["candidate"][0] = json!(0);
+        let tampered = serde_json::to_vec(&altered).unwrap();
+        assert_eq!(
+            receipt(Some(&tampered)).unwrap_err(),
+            "source-sequent.export.validity_mismatch"
+        );
+        assert_eq!(
+            export_source_sequent(&output, output.witness.as_ref().unwrap(), check, snapshot)
+                .unwrap_err(),
+            "source-sequent.export.foreign_source"
+        );
+        fs::write(
+            &changed.source.file_path,
+            changed.source.source_text.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(export().unwrap_err(), "stale or foreign source context");
+    })
+    .unwrap();
+}
+
+#[test]
+fn subset_sequent_formal_export_preserves_nonproof() {
+    let output = subset_sequent_frontend(&TRANSITIVITY.replace(" & Y c= Z", ""));
+    with_subset_sequent(&output, |check, core, vcs| {
+        let snapshot = vcs.snapshot();
+        let witness = output.witness.as_ref().unwrap();
+        let bytes = export_source_sequent(&output, witness, check, snapshot).unwrap();
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let p = &data["production"];
+        assert_eq!(p["bindings"].as_array().unwrap().len(), 6);
+        assert_eq!(p["rows"][0]["context"][0]["formula"], check.roots().0);
+        let problem =
+            translate_source_sequent(check, core, vcs, subset_atp_profile(), None).unwrap();
+        let encoded = mizar_atp::backend::EncodedBackendProblem::encode(
+            &problem,
+            mizar_atp::problem::ConcreteFormat::Tptp,
+        )
+        .unwrap();
+        assert_eq!(
+            p["rows"][0]["translation"]["fof"],
+            json!(encoded.input_text())
+        );
+        let policy = export_policy();
+        assert_eq!(
+            validity_receipt(&output, witness, check, snapshot, &policy, &bytes, None).unwrap_err(),
+            "no guarded Vampire candidate for source sequent"
+        );
+    })
+    .unwrap();
+}
+
 use mizar_proof::{policy::VerifierPolicy, status::check_source_definitions};
 
 fn admit(text: &str) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {

@@ -605,6 +605,14 @@ impl Workspace {
 
 #[test]
 fn strict_import_checks_the_citing_theorem() {
+    use mizar_atp::{
+        backend::EncodedBackendProblem,
+        problem::{ConcreteFormat, LogicProfile},
+        translator::translate_source_sequent,
+    };
+    use mizar_kernel::sat_encoding::EncodedSatProblem;
+    use mizar_vc::vc_ir::{PremiseRef, VcFormulaRef, VcStatus};
+
     let w = Workspace::new();
     let (producer, export) = w.published();
     let resolver = w.reload(TRANSITIVITY, &producer, &export).unwrap();
@@ -625,6 +633,36 @@ fn strict_import_checks_the_citing_theorem() {
     );
     assert!(format!("{origin:?}").contains(&format!("{:?}", check.ranges().0)));
 
+    // Compare the open production obligation with both fresh strict evaluations.
+    let translation = translate_source_sequent(
+        &check,
+        &core,
+        &vcs,
+        LogicProfile::source_sequent().unwrap(),
+        None,
+    )
+    .unwrap();
+    let binding = translation.target_binding().fingerprint();
+    let input = EncodedBackendProblem::encode(&translation, ConcreteFormat::Tptp).unwrap();
+    let row = &vcs.vcs()[0];
+    assert_eq!(row.status, VcStatus::Open);
+    let [premise] = row.local_context.entries() else {
+        panic!("expected only the imported definition")
+    };
+    assert_eq!(row.premises, [PremiseRef::LocalContext(premise.id)]);
+    let (definition, goal) = check.roots();
+    let formula = |id| VcFormulaRef::Core(mizar_core::core_ir::CoreFormulaId::new(id));
+    assert_eq!(premise.formula, Some(formula(definition)));
+    assert_eq!(row.goal, formula(goal));
+    assert_eq!(
+        mizar_proof::claim::evaluate_source_sequent_with_evidence(
+            &check,
+            snapshot(),
+            &publish_policy()
+        )
+        .unwrap_err(),
+        "source sequent requires an exact publish policy"
+    );
     assert_eq!(
         mizar_proof::claim::evaluate_source_sequent_claim(
             &check,
@@ -642,6 +680,12 @@ fn strict_import_checks_the_citing_theorem() {
     let (sat, proposal, checked) = verify(Some(RUP));
     assert_eq!(wire, proposal);
     assert_eq!(problem, checked);
+    assert_eq!(problem.target_vc().algorithm_id, binding.algorithm_id());
+    assert_eq!(problem.target_vc().digest, binding.digest());
+    assert_eq!(
+        problem,
+        EncodedSatProblem::from_source_sequent(&check, &vcs.debug_text(), &wire).unwrap()
+    );
     assert_ne!(direct.record(), sat.record());
     for (claim, method) in [
         (&direct, "signed-elimination/v1"),
@@ -668,7 +712,13 @@ fn strict_import_checks_the_citing_theorem() {
             .find(|r| r.identity == target)
             .unwrap();
         assert_eq!(result.authority, "dependency");
-        assert!(result.evidence_target.as_ref().unwrap().contains(method));
+        let evidence = result.evidence_target.as_ref().unwrap();
+        assert!(evidence.contains(method));
+        assert!(evidence.contains(&format!(
+            "input={} provenance={}",
+            input.input_hash().to_lower_hex(),
+            input.provenance_hash().to_lower_hex()
+        )));
         assert!(result.evidence_hash.is_some());
     }
     let saved = read_claim_closure(&claim_closure_json(sat.record()).unwrap()).unwrap();

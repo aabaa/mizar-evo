@@ -547,13 +547,14 @@ fn publication_validates_public_closure_without_rehoming_lexical_payloads() {
         let bad_values = publication_values(&[broken]);
         let bad_provider = publication_provider(&bad_values);
         let direct = publication_output("import dep.logic;", &values);
-        assert!(
-            ImportPathResolver::new(ModuleIndexInput::new(&bad_provider))
-                .publish_frontend(&direct, &direct.source, |module, _| {
-                    publication_value(&bad_values, module)
-                })
-                .is_none()
-        );
+        let mut reads = Vec::new();
+        let published = ImportPathResolver::new(ModuleIndexInput::new(&bad_provider))
+            .publish_frontend(&direct, &direct.source, |module, _| {
+                reads.push(module.clone());
+                publication_value(&bad_values, module)
+            });
+        assert_eq!(reads, [indexed_module("dep", "logic")], "mutation {index}");
+        assert!(published.is_none(), "mutation {index}");
     }
     assert!(
         resolver
@@ -766,14 +767,13 @@ fn parsed_import_output_with_provider(
         orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
     };
     use mizar_session::{DiskSourceLoader, SourceInput, SourceOriginInput, normalize_path};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    static NEXT_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
         "mizar-resolve-parsed-imports-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        NEXT_FIXTURE_ID.fetch_add(1, Ordering::Relaxed)
     ));
     let path = root.join(format!("src/{}.miz", module_path.replace('.', "/")));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -802,6 +802,7 @@ fn parsed_import_output_with_provider(
     )
     .unwrap();
     std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(output.source.source_text.as_ref(), text);
     output
 }
 
