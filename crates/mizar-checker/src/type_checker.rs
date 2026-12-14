@@ -12340,7 +12340,36 @@ impl TermFormulaChecker {
             return Err(invalid());
         };
         let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
-        let (block, operator, theorem) = match items {
+        // The language prelude is selected by this distribution, never by an import
+        // summary or Cargo package. Only fresh aliases of that one module are allowed
+        // in this bounded source profile; all other import forms remain unsupported.
+        let core_module = mizar_resolve::resolved_ast::ModuleId::language_core()?;
+        if source.module().path().as_str() == "miz_core" {
+            return Err(invalid());
+        }
+        let mut core_aliases = BTreeSet::from(["miz_core"]);
+        let import_count = items
+            .iter()
+            .take_while(|id| node(**id).is_ok_and(|node| node.kind() == &K::ImportItem))
+            .count();
+        for import in &items[..import_count] {
+            let [keyword, declaration, semi] = parts(*import, &K::ImportItem)? else {
+                return Err(invalid());
+            };
+            tokens(&[(*keyword, "import"), (*semi, ";")])?;
+            let [path, as_kw, alias] = parts(*declaration, &K::ImportAliasDecl)? else {
+                return Err(invalid());
+            };
+            let target = only(only(*path, &K::ModulePath)?, &K::PathSegment)?;
+            let alias = only(*alias, &K::PathSegment)?;
+            identifier(target)?;
+            identifier(alias)?;
+            tokens(&[(*as_kw, "as")])?;
+            if text(target)? != "miz_core" || !core_aliases.insert(text(alias)?) {
+                return Err(invalid());
+            }
+        }
+        let (block, operator, theorem) = match &items[import_count..] {
             [block, theorem] => (block, None, theorem),
             [block, operator, theorem] => (block, Some(*operator), theorem),
             _ => return Err(invalid()),
@@ -12671,6 +12700,7 @@ impl TermFormulaChecker {
                 _ => return Err(invalid()),
             };
             tokens(&[(token, text(token)?)])?;
+            mizar_resolve::resolved_ast::BuiltinId::language_core(text(token)?)?;
             Ok(TypeExpressionInput::new(
                 owner,
                 range(id)?,
@@ -12911,12 +12941,87 @@ impl TermFormulaChecker {
             };
             let formula_id = SourceAtomicFormulaId::new(ordinal);
             let (operands, calls) = if ordinal < body_count || functor {
-                let [left, operator, right] = parts(formula, &K::BuiltinPredicateApplication)?
-                else {
-                    return Err(invalid());
+                let (left, operator, right, qualifier) = if nested.is_some()
+                    && node(formula)?.kind() == &K::PredicateApplication
+                {
+                    let segment = only(formula, &K::PredicateApplication)?;
+                    let [left, predicate_head, right] = parts(segment, &K::PredicateSegment)?
+                    else {
+                        return Err(invalid());
+                    };
+                    let [path, dot, operator] = parts(*predicate_head, &K::PredicateHead)? else {
+                        return Err(invalid());
+                    };
+                    let qualifier = only(only(*path, &K::NamespacePath)?, &K::PathSegment)?;
+                    identifier(qualifier)?;
+                    tokens(&[(*dot, "."), (*operator, "in")])?;
+                    (*left, *operator, *right, Some(text(qualifier)?))
+                } else {
+                    let [left, operator, right] = parts(formula, &K::BuiltinPredicateApplication)?
+                    else {
+                        return Err(invalid());
+                    };
+                    tokens(&[(*operator, if nested.is_some() { "in" } else { "=" })])?;
+                    (*left, *operator, *right, None)
                 };
-                tokens(&[(*operator, if nested.is_some() { "in" } else { "=" })])?;
-                (vec![*left, *right], Vec::new())
+                if nested.is_some() {
+                    use mizar_resolve::{
+                        names::{
+                            BuiltinNameProjection, NameReferenceCandidate, SymbolNameResolver,
+                        },
+                        resolved_ast::{BuiltinId, NameResolution, ReferenceSite},
+                    };
+                    // This exact profile has one local predicate and one theorem.
+                    // A same-spelling ordinary definition is outside it, not a
+                    // second route to primitive membership.
+                    if text(head)? == "in" {
+                        return Err(invalid());
+                    }
+                    let key = BuiltinId::language_core("in")?;
+                    let reference = ReferenceSite::new(operator, range(operator)?, "in");
+                    let origin = node(operator)?.origin().clone();
+                    let ordinal = range(operator)?.start;
+                    let candidate = match qualifier {
+                        None => NameReferenceCandidate::unqualified(reference, origin, ordinal),
+                        Some(qualifier)
+                            if core_aliases.contains(qualifier)
+                                && !bindings
+                                    .contexts()
+                                    .get(context)
+                                    .ok_or_else(invalid)?
+                                    .visible_bindings
+                                    .iter()
+                                    .any(|id| {
+                                        bindings
+                                            .bindings()
+                                            .get(*id)
+                                            .is_some_and(|row| row.spelling == qualifier)
+                                    }) =>
+                        {
+                            NameReferenceCandidate::qualified_module(
+                                reference,
+                                origin,
+                                ordinal,
+                                core_module.clone(),
+                            )
+                        }
+                        Some(_) => {
+                            NameReferenceCandidate::failed_namespace(reference, origin, ordinal)
+                        }
+                    };
+                    let builtins = [BuiltinNameProjection::new(key.clone(), "in")];
+                    let resolved = SymbolNameResolver::new(&[], &builtins).resolve(
+                        source.module(),
+                        &mizar_resolve::env::NamespacePath::new(source.module().path().as_str()),
+                        &[candidate],
+                    );
+                    if !matches!(resolved.table().iter().next().map(|(_, row)| row.resolution()),
+                        Some(NameResolution::ResolvedBuiltin(builtin)) if builtin.builtin() == &key)
+                    {
+                        return Err(invalid());
+                    }
+                }
+                (vec![left, right], Vec::new())
             } else {
                 let segments = parts(formula, &K::PredicateApplication)?;
                 if segments.is_empty() {

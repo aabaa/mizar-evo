@@ -1,5 +1,7 @@
 # mizar-resolve TODO
 
+- [ ] [S-LOCAL](../../task_contracts/en/S-LOCAL.md) — verify approved prelude binding; final acceptance awaits X-BASE correspondence.
+
 P19 source correspondence: [RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE](../../task_contracts/en/RESOLVE-P19-BINDER-SOURCE-CORRESPONDENCE.md).
 P19 pattern intake: [RESOLVE-P19-BINDER-PATTERN-INTAKE](../../task_contracts/en/RESOLVE-P19-BINDER-PATTERN-INTAKE.md).
 P19 computation scope evidence: [RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE](../../task_contracts/en/RESOLVE-P19-COMPUTATION-SCOPE-EVIDENCE.md).

@@ -3,6 +3,7 @@
 mod snapshot;
 mod validation;
 
+use mizar_artifact::store::{CanonicalJson, canonical_json_string};
 use mizar_session::{
     GeneratedSpanAnchor, Hash, ModulePath, PackageId, SourceAnchor, SourceId, SourceRange,
     domain_hasher,
@@ -20,14 +21,25 @@ const BUILTIN_TG_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member
 "#;
 const BUILTIN_TG_DIGEST: &str = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
 
+#[cfg(test)]
+static BUILTIN_TG_VALIDATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Returns the processor-owned TG record only when its approved binding agrees.
 /// This exposes semantic identity, not Kernel inference or source admission.
 #[must_use]
 pub fn builtin_tg_interface() -> Option<(&'static str, Hash)> {
-    let mut hasher = domain_hasher("mizar/tg-interface/v1");
-    hasher.update(BUILTIN_TG_RECORD.as_bytes());
-    let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
-    (Some(digest) == Hash::from_lower_hex(BUILTIN_TG_DIGEST)).then_some((BUILTIN_TG_RECORD, digest))
+    static VALIDATED: std::sync::OnceLock<Option<(&'static str, Hash)>> =
+        std::sync::OnceLock::new();
+    *VALIDATED.get_or_init(|| {
+        #[cfg(test)]
+        BUILTIN_TG_VALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut hasher = domain_hasher("mizar/tg-interface/v1");
+        hasher.update(BUILTIN_TG_RECORD.as_bytes());
+        let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
+        (Some(digest) == Hash::from_lower_hex(BUILTIN_TG_DIGEST))
+            .then_some((BUILTIN_TG_RECORD, digest))
+    })
 }
 
 /// A declaration of the processor builtin TG interface, separate from Cargo IDs.
@@ -83,6 +95,21 @@ impl ModuleId {
     /// Creates a canonical module identity from package and module path parts.
     pub const fn new(package: PackageId, path: ModulePath) -> Self {
         Self { package, path }
+    }
+
+    /// Returns the processor-bound virtual language-prelude module identity.
+    /// Its package component is an identity representation, not a Cargo package.
+    pub fn language_core() -> Result<Self, String> {
+        let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in")
+            .ok_or("processor TG module identity unavailable")?;
+        let (edition, digest, module) = identity.module_key();
+        let digest = digest.to_lower_hex();
+        let tuple = CanonicalJson::array([edition, &digest, module].map(CanonicalJson::string));
+        Ok(Self::new(
+            PackageId::new(canonical_json_string(&tuple)),
+            ModulePath::new(module),
+        ))
     }
 
     /// Returns the package component.
@@ -196,6 +223,20 @@ impl BuiltinId {
     /// Creates a builtin identity.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
+    }
+
+    /// Binds a declaration selector to the processor's approved TG interface.
+    /// Callers cannot choose an edition, interface digest or replacement record.
+    pub fn language_core(selector: &str) -> Result<Self, String> {
+        let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
+        let identity = TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector)
+            .ok_or("unsupported language-core declaration selector")?;
+        let (edition, digest, module) = identity.module_key();
+        let digest = digest.to_lower_hex();
+        let tuple = CanonicalJson::array(
+            [edition, &digest, module, identity.selector()].map(CanonicalJson::string),
+        );
+        Ok(Self(canonical_json_string(&tuple)))
     }
 
     /// Returns the builtin identity spelling.

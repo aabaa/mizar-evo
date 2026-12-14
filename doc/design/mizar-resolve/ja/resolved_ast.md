@@ -2,6 +2,14 @@
 
 > 正本は英語です。英語版: [../en/resolved_ast.md](../en/resolved_ast.md)。
 
+## 言語 prelude の同一性
+
+`ModuleId::language_core` と `BuiltinId::language_core` は、検証済みの
+[内蔵 TG 同一性](#builtin-tg-declarations) から既存の canonical JSON により仮想モジュールと
+`object`/`set`/`in` のキーを導出する。package 成分は仮想検索の表現であり Cargo の権威ではない。
+ソースから得た組込み membership の消費には同じピンによる元ソース再検証が必要。
+永続出力・キャッシュ移行と Foundation 対応は別の責務である。
+
 ## 目的
 
 `ResolvedAst` は、1 つのモジュールに対する resolver 所有の、ソース形状を保つ
@@ -69,7 +77,8 @@ source shape と reference outcome のどちらも直接 inspect できるよう
 [英語版](../en/resolved_ast.md#builtin-tg-declarations)。processor 内の承認済み
 record だけが識別子を供給し、外部の引数は一致条件です。Cargo identity と区別し、
 識別子だけでは名前解決、source admission、Kernel inference を認めません。
-定理の型参照経路は従来の `BuiltinId` key を保持し、TG authority を与えません。
+定理の型参照経路は検証済みの `BuiltinId::language_core` の `set` と `object` key を
+投影します。key だけでは source、proof、Kernel admission を認めません。
 固定された Foundation source は edition 2025 のままであり、edition 2026 の
 builtin に適合する source binding にはなりません。
 

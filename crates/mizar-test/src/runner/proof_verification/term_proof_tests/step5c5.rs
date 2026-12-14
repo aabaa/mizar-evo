@@ -2923,6 +2923,30 @@ fn step5c5_phrase_preserves_guarded_definition_and_open_goal() {
 }
 
 #[test]
+fn tg_embedded_qualified_membership_does_not_extend_proof_mapping() {
+    let config = config();
+    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let case = plan
+        .cases
+        .iter()
+        .find(|case| case.id.0 == STEP5C5_SYMBOLIC_ID)
+        .unwrap();
+    let text = fs::read_to_string(&case.source_path).unwrap();
+    for source in [
+        text.replace("z in", "z miz_core.in"),
+        format!("import miz_core as C;\n{}", text.replace("z in", "z C.in")),
+    ] {
+        let frontend = super::super::super::formula_statement::step5c8_test_frontend(&source);
+        assert!(frontend.diagnostics.is_empty(), "{source}");
+        assert_eq!(
+            phrase_theorem_output(&config.workspace_root, case, frontend).unwrap_err(),
+            "theorems.source.invalid",
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn step5c5_symbolic_source_operands_and_scopes_are_exact() {
     use mizar_core::core_ir::*;
     let config = config();
