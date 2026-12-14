@@ -576,7 +576,7 @@ active parse-only pass/fail corpus coverage を pin する。
 
 [#32 の目標](../../../spec/ja/14.formulas.md)．通常または固定の第一区間から継続を読み，記述された境界項は一度だけ保持する．固定記号は二項，通常の継続区間は右引数列が必須である．外側の文法に従いコンマ，結合子，終端，制御区切りで停止する．単独の `do` は条件・パターンを閉じる．区間否定は `do not` と `does not` のみ．`for x in S do` は S の解析前にループが区切りを消費する．
 
-有効トークンと外側まで完結する解釈を使う．`P(x) = y` のファンクタ項と、原始述語だけの `x in [a,b]` の項を保持する．完結した local predicate 定義と alias が spelling ごとの template capability を決める．非 template alias の `contains` は `[a,b]` を項として保ち、template-capable spelling は完結した Template suffix を取り、不完全な suffix は未消費で残す．grouping は `x miz_core.in ([a,b])` のように bracket term を選び、qualified `miz_core.in` は primitive のままである．修飾経路とセレクタを区別し，引数個数・型・証明で選び直さない．文脈別の論理式と反映でも同じ境界を用いる．以下のノードとテストは Task 13 の記録である．
+有効トークンと外側まで完結する解釈を使う．`P(x) = y` のファンクタ項と、原始述語だけの `x in [a,b]` の項を保持する．完結した local predicate 定義と alias が spelling ごとの template capability を決める．非 template alias の `contains` は `[a,b]` を項として保ち、template-capable spelling は完結した Template suffix を取り、不完全な suffix は未消費で残す．grouping は `x core.in ([a,b])` のように bracket term を選び、qualified `core.in` は primitive のままである．修飾経路とセレクタを区別し，引数個数・型・証明で選び直さない．文脈別の論理式と反映でも同じ境界を用いる．以下のノードとテストは Task 13 の記録である．
 
 ```ebnf
 formula              ::= atomic_formula ;
@@ -624,7 +624,7 @@ lowercase attribute-like body も、trailing type head によって `TypeExpress
 持つ body は `TypeExpression` surface のままである。これは syntactic preservation rule であり、
 resolver classification ではない。
 
-`PredicateApplication` は通常 / 混合 chain を順序付き `PredicateSegment` child として保持する。segment は left/right term-list、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を持ち、chain に `BuiltinPredicateApplication` child はない。予約語 `in` は `PredicateHead` 直下の token で、qualified `miz_core.in` では `NamespacePath` と dot も持つ。単独 plain binary primitive は意味選択せず、歴史的な compact `BuiltinPredicateApplication` 形を保つ。Task 13 の混合連鎖拒否は過去の挙動である。adjacency と overload validity は resolver の責務であり、task 31 以後は `template_args` を表現する。
+`PredicateApplication` は通常 / 混合 chain を順序付き `PredicateSegment` child として保持する。segment は left/right term-list、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を持ち、chain に `BuiltinPredicateApplication` child はない。予約語 `in` は `PredicateHead` 直下の token で、qualified `core.in` では `NamespacePath` と dot も持つ。単独 plain binary primitive は意味選択せず、歴史的な compact `BuiltinPredicateApplication` 形を保つ。Task 13 の混合連鎖拒否は過去の挙動である。adjacency と overload validity は resolver の責務であり、task 31 以後は `template_args` を表現する。
 
 theorem/lemma formula host は task-13 shape では exact であり、表現済み
 `label: formula;` payload は後続の concrete theorem item 配下に `FormulaExpression` を送出する。
@@ -1368,7 +1368,7 @@ Chapter 20 §20.9.2 への traceability を固定する必要がある。
 
 ### Task 24: 述語定義
 
-[#32 の目標](../../../spec/ja/09.predicates.md)．新しい述語・別表記は `pred_pattern`，再定義と元の述語は `pred_reference_pattern` を使う．予約語 `in` は明示的な論理実引数の `predicate_head`（第16章）、alias、`miz_core.in` のような qualified な元述語・再定義を含め、完結した述語の役割だけで受理する．alias は定義完了後に限って有効化する．この構文は予約語 `in` やその loci を登録しない．テンプレートの仮引数と実引数を区別し，第9・12章の正当性・性質の接尾部を保つ．固定述語の定義、qualified な新規名、`func in` は拒否する．ファンクタの照合を拡張しない．従来の回復とテスト結果は過去の記録である．
+[#32 の目標](../../../spec/ja/09.predicates.md)．新しい述語・別表記は `pred_pattern`，再定義と元の述語は `pred_reference_pattern` を使う．予約語 `in` は明示的な論理実引数の `predicate_head`（第16章）、alias、`core.in` のような qualified な元述語・再定義を含め、完結した述語の役割だけで受理する．alias は定義完了後に限って有効化する．この構文は予約語 `in` やその loci を登録しない．テンプレートの仮引数と実引数を区別し，第9・12章の正当性・性質の接尾部を保つ．固定述語の定義、qualified な新規名、`func in` は拒否する．ファンクタの照合を拡張しない．従来の回復とテスト結果は過去の記録である．
 
 Task 24 は、task-23 の `DefinitionBlockItem` container 内に
 `pred ... means ...;` definition form を追加する。parser は syntax-only のままで、
@@ -2235,7 +2235,7 @@ lexer/frontend/syntax の語彙を拡張し、terminating の任意ラベルと 
 
 ## General Constructor Actual Boundary
 
-**#32 の述語実引数．** Task 31 と以下の型・項の選択は従来の処理である．汎用 `TemplateArgument` では区切りまで完結する `predicate_head` の候補も保持し，`miz_core.in` や明示的実例を含める．仮引数の位置が決まるまで識別子の重なる役割を保つ．この宣言参照は論理述語の位置だけで受理する（第15，16，18章）．証明による再解析や `TypeArguments` の拡張は行わない．
+**#32 の述語実引数．** Task 31 と以下の型・項の選択は従来の処理である．汎用 `TemplateArgument` では区切りまで完結する `predicate_head` の候補も保持し，`core.in` や明示的実例を含める．仮引数の位置が決まるまで識別子の重なる役割を保つ．この宣言参照は論理述語の位置だけで受理する（第15，16，18章）．証明による再解析や `TypeArguments` の拡張は行わない．
 
 外側constructorのfield openerは再帰的expr of targetを含む通常qua targetの引数を区切る。非bracketのof/overとrequired-type policyは既存stop contextを維持する。明示bracket actualは既存Binder-aware term parserへfalseを渡し、入れ子constructorのfieldをactual内に保つ。
 

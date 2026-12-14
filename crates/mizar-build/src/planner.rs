@@ -811,7 +811,7 @@ pub fn read_cargo_workspace(
             continue;
         }
         validate_package_id_spelling(&package.name).map_err(|e| e.to_string())?;
-        if !is_language_identifier(&package.name) || package.name == "miz_core" {
+        if !is_language_identifier(&package.name) || package.name == "core" {
             return Err(format!("invalid Mizar package root: {}", package.name));
         }
         let edition = mizar
@@ -909,7 +909,7 @@ pub fn read_cargo_workspace(
                 .or_else(|| names.get(&(&target.name, String::new())))
                 .ok_or("missing Cargo dependency spelling")?;
             if !is_language_identifier(name)
-                || name == "miz_core"
+                || name == "core"
                 || name == &key.name
                 || inputs
                     .dependencies

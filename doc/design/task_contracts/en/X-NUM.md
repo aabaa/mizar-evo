@@ -11,7 +11,7 @@ the [X-NUM row and extension rule](../../todo.md#first-source-pairs-to-freeze), 
 Numeric signatures are library design; absent numeric sources/correspondence are source/test gaps.
 Extend the Base-owned local candidate, retaining package/version and inherited source/interface bytes.
 Transport its Git revision, locked workspace and source snapshot. Preserve distinct static object/set,
-miz_core.in, subset, Boolean and ordinary ordinal zero/one; no second definition owner.
+core.in, subset, Boolean and ordinary ordinal zero/one; no second definition owner.
 
 One common Kuratowski pair has value {{a},{a,b}}. Nat consists of finite von Neumann ordinals: transitive sets of transitive sets,
 linearly ordered by membership, with a greatest member in each nonempty subset. Zero is the inherited empty ordinal. Successor

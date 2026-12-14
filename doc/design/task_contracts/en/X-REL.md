@@ -11,8 +11,8 @@ identity](../../../spec/en/23.package_management_and_build_system.md#232-version
 reader](../../mizar-build/en/planner.md#cargo-package-identity), Session loading and existing `foundation_pin` integration harness.
 
 Deliver a local Base commit extending X-BASE revision `173426c29117f8e0931cf5eadb45036711a680c7`, an exact Processor transport, and a reviewed
-dependency/correspondence inventory for M-DEF. Preserve every inherited file and declaration identity, including both positive subset-body `miz_core.in`
-atoms, static object/set distinction, ordinary zero/one and truth. Keep Cargo package/version/source lineage and lock compatible; no dependencies. The
+dependency/correspondence inventory for M-DEF. Preserve every inherited file and declaration identity, including both historical positive subset-body `miz_core.in`
+atoms (the replacement target is `core.in` under Issue 56), static object/set distinction, ordinary zero/one and truth. Keep Cargo package/version/source lineage and lock compatible; no dependencies. The
 source/test gap is elementary set, pair, relation and function declarations. One self-contained new relation module minimizes unimplemented import
 consumers. No Processor production change is intended; a missing parser/consumer seam that needs a different task is a stop, not permission to extend this
 unit.

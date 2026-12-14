@@ -29,7 +29,7 @@ the reviewed corrections.
    Reject qualified new names, fixed declarations and func in. Never register
    reserved in or its loci. Activate predicate aliases after completion.
 3. §§2.5.3, 13.2, 16.6, 18.6, 20.2.4. Preserve explicit logical predicate
-   actuals including Schema[miz_core.in], selectors and loop delimiters.
+   actuals including Schema[core.in], selectors and loop delimiters.
    Distinguish primitive bracket terms, active Template suffixes and forced
    grouped terms. Preserve complete functor and Binder readings.
 4. [§14.2.1](../../../spec/en/14.formulas.md#1421-predicate-applications),

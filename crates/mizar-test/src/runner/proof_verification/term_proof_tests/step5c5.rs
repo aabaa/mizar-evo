@@ -2933,8 +2933,8 @@ fn tg_embedded_qualified_membership_does_not_extend_proof_mapping() {
         .unwrap();
     let text = fs::read_to_string(&case.source_path).unwrap();
     for source in [
-        text.replace("z in", "z miz_core.in"),
-        format!("import miz_core as C;\n{}", text.replace("z in", "z C.in")),
+        text.replace("z in", "z core.in"),
+        format!("import core as C;\n{}", text.replace("z in", "z C.in")),
     ] {
         let frontend = super::super::super::formula_statement::step5c8_test_frontend(&source);
         assert!(frontend.diagnostics.is_empty(), "{source}");

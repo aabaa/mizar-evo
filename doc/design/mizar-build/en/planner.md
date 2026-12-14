@@ -18,7 +18,7 @@ unchanged content or context across snapshots.
 Each importer maps exact dependency spellings to keys. Renames, Rust
 library names, features and API comparison pairs never enter a key.
 Defer module visibility to Resolve. Reject invalid or ambiguous source
-roots including collisions with the implicit `miz_core` binding.
+roots including collisions with the implicit `core` binding.
 ## Effective verification settings
 
 `read_active_workspace_config` returns the active hash and the same typed Cargo

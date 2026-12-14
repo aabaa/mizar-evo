@@ -4585,7 +4585,7 @@ fn parser_parses_task31_template_arguments_on_references_and_functors() {
                 (",", ParserTokenKind::ReservedSymbol),
                 ("Schema", ParserTokenKind::Identifier),
                 ("[", ParserTokenKind::ReservedSymbol),
-                ("miz_core", ParserTokenKind::Identifier),
+                ("core", ParserTokenKind::Identifier),
                 (".", ParserTokenKind::ReservedSymbol),
                 ("in", ParserTokenKind::ReservedWord),
                 ("]", ParserTokenKind::ReservedSymbol),
@@ -6738,8 +6738,8 @@ fn parser_parses_predicate_argument_parentheses() {
         ("x divides y = z", vec!["$x|@divides|$y", "=|$z"]),
         ("x = y divides ( z )", vec!["$x|=|$y", "@divides|$( z )"]),
         (
-            "x miz_core . in r . carrier = z",
-            vec!["$x|@miz_core . in|$r . carrier", "=|$z"],
+            "x core . in r . carrier = z",
+            vec!["$x|@core . in|$r . carrier", "=|$z"],
         ),
         ("x in y in z <> w", vec!["$x|@in|$y", "@in|$z", "<>|$w"]),
         (

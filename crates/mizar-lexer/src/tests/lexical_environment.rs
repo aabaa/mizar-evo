@@ -1183,7 +1183,7 @@ fn local_antonym_declarations_activate_only_the_alias_pattern() {
 fn reserved_membership_only_activates_the_alternative_spelling() {
     let source = concat!(
         "pred Member: x in A means thesis;\n",
-        "synonym A contains x for x miz_core.in A;\n",
+        "synonym A contains x for x core.in A;\n",
         "antonym A in x for A contains x;\n",
         "A contains x;"
     );

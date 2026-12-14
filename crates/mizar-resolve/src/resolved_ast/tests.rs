@@ -12,13 +12,12 @@ use mizar_syntax::{
 fn builtin_tg_declaration_keys_are_distinct_and_deterministic() {
     let (_, digest) = builtin_tg_interface().unwrap();
     let keys = ["object", "set", "in"].map(|selector| {
-        let key =
-            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).unwrap();
-        assert_eq!(key.module_key(), ("2026", digest, "miz_core"));
+        let key = TgDeclarationIdentity::from_builtin("2026", digest, "core", selector).unwrap();
+        assert_eq!(key.module_key(), ("2026", digest, "core"));
         assert_eq!(key.selector(), selector);
         assert_eq!(
             Some(key),
-            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector)
+            TgDeclarationIdentity::from_builtin("2026", digest, "core", selector)
         );
         key
     });
@@ -35,21 +34,14 @@ fn builtin_tg_record_is_validated_once_for_repeated_references() {
             scope.spawn(|| {
                 for _ in 0..16 {
                     assert!(
-                        TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in")
-                            .is_some()
+                        TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").is_some()
                     );
                     assert!(
-                        TgDeclarationIdentity::from_builtin("2025", digest, "miz_core", "in")
+                        TgDeclarationIdentity::from_builtin("2025", digest, "core", "in").is_none()
+                    );
+                    assert!(
+                        TgDeclarationIdentity::from_builtin("2026", digest, "core", "SubsetDef")
                             .is_none()
-                    );
-                    assert!(
-                        TgDeclarationIdentity::from_builtin(
-                            "2026",
-                            digest,
-                            "miz_core",
-                            "SubsetDef"
-                        )
-                        .is_none()
                     );
                 }
             });
@@ -65,53 +57,59 @@ fn builtin_tg_record_is_validated_once_for_repeated_references() {
 fn builtin_tg_declarations_refuse_inconsistent_identity_components() {
     let (_, digest) = builtin_tg_interface().unwrap();
     for edition in ["", "2025", "2027"] {
-        assert!(TgDeclarationIdentity::from_builtin(edition, digest, "miz_core", "in").is_none());
+        assert!(TgDeclarationIdentity::from_builtin(edition, digest, "core", "in").is_none());
     }
-    for module in ["", "C", "evo_foundation", "miz_core.child"] {
+    for module in ["", "C", "miz_core", "evo_foundation", "core.child"] {
         assert!(TgDeclarationIdentity::from_builtin("2026", digest, module, "in").is_none());
+    }
+    let stale =
+        Hash::from_lower_hex("4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435")
+            .unwrap();
+    for module in ["core", "miz_core"] {
+        for selector in ["object", "set", "in"] {
+            assert!(TgDeclarationIdentity::from_builtin("2026", stale, module, selector).is_none());
+        }
     }
     for selector in [
         "",
         "TGMembership",
         "SubsetDef",
         "C.in",
-        "miz_core.in",
+        "core.in",
         "in ",
         "In",
         "not in",
         "=",
     ] {
-        assert!(
-            TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).is_none()
-        );
+        assert!(TgDeclarationIdentity::from_builtin("2026", digest, "core", selector).is_none());
     }
     assert!(
-        TgDeclarationIdentity::from_builtin("2026", Hash::from_bytes([0; 32]), "miz_core", "in")
+        TgDeclarationIdentity::from_builtin("2026", Hash::from_bytes([0; 32]), "core", "in")
             .is_none()
     );
 }
 
 #[test]
 fn language_core_keys_derive_from_the_checked_builtin_identity() {
-    let digest = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
+    let digest = "e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335";
     let (_, interface) = builtin_tg_interface().unwrap();
     assert_eq!(interface.to_lower_hex(), digest);
     let module = ModuleId::language_core().unwrap();
-    assert_eq!(module.path().as_str(), "miz_core");
+    assert_eq!(module.path().as_str(), "core");
     assert_eq!(
         module.package().as_str(),
-        format!("[\"2026\",\"{digest}\",\"miz_core\"]\n")
+        format!("[\"2026\",\"{digest}\",\"core\"]\n")
     );
     let mut keys = std::collections::BTreeSet::new();
     for selector in ["object", "set", "in"] {
         let identity =
-            TgDeclarationIdentity::from_builtin("2026", interface, "miz_core", selector).unwrap();
-        assert_eq!(identity.module_key(), ("2026", interface, "miz_core"));
+            TgDeclarationIdentity::from_builtin("2026", interface, "core", selector).unwrap();
+        assert_eq!(identity.module_key(), ("2026", interface, "core"));
         assert_eq!(identity.selector(), selector);
         let key = BuiltinId::language_core(selector).unwrap();
         assert_eq!(
             key.as_str(),
-            format!("[\"2026\",\"{digest}\",\"miz_core\",\"{selector}\"]\n")
+            format!("[\"2026\",\"{digest}\",\"core\",\"{selector}\"]\n")
         );
         assert_eq!(key, BuiltinId::language_core(selector).unwrap());
         assert_ne!(key, BuiltinId::new(key.as_str().replace("2026", "2027")));
@@ -121,7 +119,7 @@ fn language_core_keys_derive_from_the_checked_builtin_identity() {
         );
         assert!(keys.insert(key));
     }
-    for selector in ["", "TGMembership", "member", "miz_core.in", "In"] {
+    for selector in ["", "TGMembership", "member", "core.in", "In"] {
         assert!(BuiltinId::language_core(selector).is_err());
     }
 }
