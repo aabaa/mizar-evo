@@ -1,0 +1,15 @@
+# Source sequent lowering
+
+Canonical language: English. [Japanese companion](../ja/source_sequent.md).
+
+`lower_source_sequent` consumes the immutable checker result and translates
+its scoped variables, source occurrences and checked formula edges into real
+Core tables. It preserves primitive identity, typed guards, the definitional
+iff, the closed quantified theorem, its exact citation and source map.
+Root provenance binds the complete captured source context, including raw-input
+maps, so unchanged printed formulas do not erase source identity changes.
+The theorem has a pending automatic proof and a theorem obligation, never
+an accepted status. Only a cited definition enters the obligation context.
+Existing VC generation consumes this ordinary Core graph. ATP must replay
+this lowering and VC generation before assembling a solver problem; matching
+printed formulas alone do not authenticate source or context.

@@ -2224,8 +2224,17 @@ fn validate_citation(citation: &CoreCitation, parts: &CoreIrParts) -> Result<(),
     match citation {
         CoreCitation::Label(_) => Ok(()),
         CoreCitation::Symbol(symbol) => {
-            if let Some((_, item)) = parts.items.iter().find(|(_, item)| item.symbol == *symbol) {
-                if proof_citation_kind_allowed(&item.kind) {
+            if let Some((item_id, item)) =
+                parts.items.iter().find(|(_, item)| item.symbol == *symbol)
+            {
+                let predicate_definition = item.kind == CoreItemKind::Predicate
+                    && item.status == CoreItemStatus::Valid
+                    && parts.definitions.iter().any(|(_, definition)| {
+                        definition.owner.item() == Some(item_id)
+                            && definition.symbol == *symbol
+                            && matches!(definition.body, DefinitionBody::Formula(_))
+                    });
+                if proof_citation_kind_allowed(&item.kind) || predicate_definition {
                     Ok(())
                 } else {
                     Err(CoreIrError::InvalidProofCitationSymbol {
@@ -3510,6 +3519,73 @@ mod tests {
         parts.source_map.proof_sources.insert(node, source);
 
         CoreIr::try_new(parts).expect("external symbolic citations stay durable in CoreIr");
+    }
+
+    #[test]
+    fn predicate_citation_requires_its_valid_owning_formula_definition() {
+        for mutation in 0..6 {
+            let mut parts = minimal_parts();
+            let source = direct(parts.source_id, 50, 51);
+            let predicate = symbol("SubsetDef");
+            let item = parts.items.insert(CoreItem::new(
+                predicate.clone(),
+                CoreItemKind::Predicate,
+                "public",
+                source.clone(),
+            ));
+            parts.source_map.item_sources.insert(item, source.clone());
+            if mutation == 4 {
+                parts.items.get_mut(item).unwrap().status = CoreItemStatus::Partial;
+            }
+            if mutation != 0 {
+                let definition = parts.definitions.insert(CoreDefinition {
+                    owner: CoreDefinitionOwner::for_item(if mutation == 2 {
+                        CoreItemId::new(0)
+                    } else {
+                        item
+                    }),
+                    symbol: if mutation == 3 {
+                        symbol("Foreign")
+                    } else {
+                        predicate.clone()
+                    },
+                    params: Vec::new(),
+                    body: if mutation == 5 {
+                        DefinitionBody::Term(CoreTermId::new(0))
+                    } else {
+                        DefinitionBody::Formula(CoreFormulaId::new(0))
+                    },
+                    expansion: ExpansionPolicy::Transparent,
+                    correctness: Vec::new(),
+                    generated_dependencies: Vec::new(),
+                    source: source.clone(),
+                });
+                parts
+                    .source_map
+                    .definition_sources
+                    .insert(definition, source);
+            }
+            let CoreProofNodeKind::TerminalGoal { citations, .. } = &mut parts
+                .proof_nodes
+                .get_mut(CoreProofNodeId::new(0))
+                .unwrap()
+                .kind
+            else {
+                unreachable!()
+            };
+            citations.push(CoreCitation::Symbol(predicate.clone()));
+            let result = CoreIr::try_new(parts);
+            if mutation == 1 {
+                result.expect("a completed predicate definition is citable");
+            } else {
+                assert!(
+                    matches!(result,
+                    Err(CoreIrError::InvalidProofCitationSymbol { symbol, kind })
+                    if symbol.as_ref() == &predicate && kind == CoreItemKind::Predicate),
+                    "mutation {mutation}"
+                );
+            }
+        }
     }
 
     #[test]

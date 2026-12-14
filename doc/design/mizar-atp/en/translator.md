@@ -382,3 +382,15 @@ Each payload is exact UTF-8 mizar-atp/source-theorem-sequent/v1;source=H;module=
 No new hash/type/field/helper/codec or fabricated guard/constant/source evidence is introduced. Whole discharge equality remains value association, allowing genuinely equal outputs under distinct policies. The [finder](./instance_finder.md#scoped-theorem-correspondence) consumes this bounded correspondence; currentness, Driver integration, Proof/Artifact/cache/services and general ATP completion remain deferred. Kernel evidence keeps its original local formulas and target.
 
 Append one problem-owner shape/refusal family and two genuine-source families in existing runner/proof_verification.rs. Freeze the independent complete tree/declarations/payload grammar and full TPTP/SMT text before Rust; verify both real encoders/EncodedBackendProblem target/labels/symbol/source bindings, no ground terms, repeats/input purity and source/owner/alpha/trivia/real SourceId/snapshot/schema/profile/policy variants. Cover causal upstream/foreign/discharge/absent/profile failures, equal-output policies and generic-entry rejection with empty and GuardFormula projections; preserve old tests, modes and registration routes. No backend success or new proof acceptance is claimed.
+
+
+### Local subset sequent
+
+`translate_source_sequent` replays the immutable Checker result into Core and
+regenerates the complete VC set, comparing both with the submitted inputs.
+Only the cited guarded definition is an axiom; quantified guards remain in
+formula scope. Source occurrences, primitive identities and signed formula
+roles remain in Core provenance and the target-bound ATP metadata. The
+complete premise budget is checked before a problem can reach the backend.
+The FOF result is untrusted search input; it cannot enter the existing exact
+Kernel theorem handoff or establish an accepted proof.

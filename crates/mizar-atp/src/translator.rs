@@ -651,6 +651,211 @@ pub fn translate_source_theorem_sequent(
     Ok(problem)
 }
 
+/// Translates only the exact checked local sequent; it grants no proof acceptance.
+pub fn translate_source_sequent(
+    check: &mizar_core::source_sequent::SourceSequentCheck<'_>,
+    core: &mizar_core::core_ir::CoreIr,
+    vc_set: &VcSet,
+    logic_profile: LogicProfile,
+    hint: Option<&mizar_vc::vc_ir::ProofHint>,
+) -> Result<AtpProblem, String> {
+    use crate::problem::{AtpAtom, AtpBinder, ConcreteFormat, LogicFragment};
+    use mizar_core::core_ir::{CoreFormulaKind as F, CoreTermKind};
+    let invalid = || "subset.atp.invalid_source_correspondence".to_owned();
+    if mizar_core::source_sequent::lower_source_sequent(check)? != *core {
+        return Err(invalid());
+    }
+    let [vc] = vc_set.vcs() else {
+        return Err(invalid());
+    };
+    let replay = mizar_vc::generator::generate_source_theorem_vcs(
+        core,
+        vc_set.snapshot(),
+        &vc.anchor.generation_schema_version,
+        vc_set.schema_version(),
+    )?;
+    if replay != *vc_set
+        || logic_profile.fragment() != LogicFragment::Fof
+        || logic_profile.soft_types() != SoftTypeStrategy::ScopedGuardPredicates
+        || logic_profile.quantifiers() != QuantifierPolicy::FirstOrder
+        || logic_profile.equality() != EqualitySupport::Supported
+        || !logic_profile
+            .concrete_formats()
+            .contains(&ConcreteFormat::Tptp)
+    {
+        return Err(invalid());
+    }
+    let metadata = format!("{}\n{}", core.debug_text(), vc_set.debug_text());
+    let mut provenance = vec![AtpProvenance::new(
+        AtpProvenanceId::new(0),
+        AtpSourceRef::CheckerOwnedFact(AtpSourceBinding::new("checked-source-sequent")),
+        metadata.clone(),
+    )];
+    let mut symbols = BTreeMap::new();
+    let mut terms = BTreeMap::new();
+    for (id, term) in core.terms().iter() {
+        let CoreTermKind::Var(var) = term.kind else {
+            return Err(invalid());
+        };
+        let name = format!("binding:{}", var.index());
+        symbols.insert(
+            name.clone(),
+            (
+                AtpDeclarationKind::GeneratedBinder,
+                0,
+                AtpSymbolSource::GeneratedBinder(AtpSourceBinding::new(format!(
+                    "{:?};{var:?}",
+                    core.module_id()
+                ))),
+            ),
+        );
+        terms.insert(id, AtpTerm::Variable(AtpSymbolName::new(name)));
+    }
+    let mut formulas = BTreeMap::new();
+    let term = |id| terms.get(&id).cloned().ok_or_else(invalid);
+    for (id, formula) in core.formulas().iter() {
+        let child = |id| formulas.get(&id).cloned().ok_or_else(invalid);
+        let lowered = match &formula.kind {
+            F::Membership { element, set } => {
+                let name = check.membership().as_str().to_owned();
+                symbols.insert(
+                    name.clone(),
+                    (
+                        AtpDeclarationKind::Predicate,
+                        2,
+                        AtpSymbolSource::MizarSymbol(AtpSourceBinding::new(name.clone())),
+                    ),
+                );
+                AtpFormulaTree::Atom(AtpAtom::new(name, vec![term(*element)?, term(*set)?]))
+            }
+            F::Atom { predicate, args } => {
+                let name = format!("{predicate:?}");
+                symbols.insert(
+                    name.clone(),
+                    (
+                        AtpDeclarationKind::Predicate,
+                        2,
+                        AtpSymbolSource::MizarSymbol(AtpSourceBinding::new(name.clone())),
+                    ),
+                );
+                AtpFormulaTree::Atom(AtpAtom::new(
+                    name,
+                    args.iter().map(|id| term(*id)).collect::<Result<_, _>>()?,
+                ))
+            }
+            F::TypePred { subject, ty } => {
+                let name = ty.as_str().to_owned();
+                symbols.insert(
+                    name.clone(),
+                    (
+                        AtpDeclarationKind::Predicate,
+                        1,
+                        AtpSymbolSource::MizarSymbol(AtpSourceBinding::new(name.clone())),
+                    ),
+                );
+                AtpFormulaTree::Atom(AtpAtom::new(name, vec![term(*subject)?]))
+            }
+            F::And(children) => AtpFormulaTree::And(
+                children
+                    .iter()
+                    .map(|id| child(*id))
+                    .collect::<Result<_, _>>()?,
+            ),
+            F::Implies {
+                premise,
+                conclusion,
+            } => AtpFormulaTree::Implies(Box::new(child(*premise)?), Box::new(child(*conclusion)?)),
+            F::Iff { left, right } => {
+                let (left, right) = (child(*left)?, child(*right)?);
+                AtpFormulaTree::And(vec![
+                    AtpFormulaTree::Implies(Box::new(left.clone()), Box::new(right.clone())),
+                    AtpFormulaTree::Implies(Box::new(right), Box::new(left)),
+                ])
+            }
+            F::Forall { binders, body } => AtpFormulaTree::Forall {
+                binders: binders
+                    .iter()
+                    .map(|binder| AtpBinder::new(format!("binding:{}", binder.var.index()), None))
+                    .collect(),
+                body: Box::new(child(*body)?),
+            },
+            _ => return Err(invalid()),
+        };
+        formulas.insert(id, lowered);
+    }
+    let mut declarations = Vec::new();
+    let mut symbol_map = Vec::new();
+    for (index, (name, (kind, arity, source))) in symbols.into_iter().enumerate() {
+        declarations.push(AtpDeclaration::new(
+            AtpDeclarationId::new(u32::try_from(index).map_err(|_| invalid())?),
+            kind,
+            name.clone(),
+            arity,
+            AtpProvenanceId::new(0),
+        ));
+        symbol_map.push(AtpSymbolMapEntry::new(name, source));
+    }
+    let mut axioms = Vec::new();
+    for entry in vc.local_context.entries() {
+        let Some(VcFormulaRef::Core(id)) = entry.formula else {
+            return Err(invalid());
+        };
+        let index = u32::try_from(provenance.len()).map_err(|_| invalid())?;
+        provenance.push(AtpProvenance::new(
+            AtpProvenanceId::new(index),
+            AtpSourceRef::CitedPremise(AtpSourceBinding::new(format!(
+                "{:?};context:{:?};formula:{id:?}",
+                check.symbols().0,
+                entry.id
+            ))),
+            format!("{metadata};role=positive-cited-definition;formula={id:?}"),
+        ));
+        axioms.push(AtpFormula::new(
+            AtpFormulaId::new(index),
+            formulas.get(&id).cloned().ok_or_else(invalid)?,
+            AtpProvenanceId::new(index),
+        ));
+    }
+    let VcFormulaRef::Core(goal) = vc.goal else {
+        return Err(invalid());
+    };
+    let index = u32::try_from(provenance.len()).map_err(|_| invalid())?;
+    provenance.push(AtpProvenance::new(
+        AtpProvenanceId::new(index),
+        AtpSourceRef::GeneratedVcFact(AtpSourceBinding::new(format!("{:?};goal:{goal:?}", vc.id))),
+        format!("{metadata};role=conjecture-negated-by-backend;formula={goal:?}"),
+    ));
+    let target =
+        mizar_session::bridge_fingerprint_hash("mizar-atp/source-sequent/v1", metadata.as_bytes());
+    let problem = AtpProblem::try_new(AtpProblemParts {
+        vc_id: vc.id,
+        target_binding: AtpTargetBinding::new(
+            AtpFingerprint::new(1, target.as_bytes().to_vec()).map_err(|e| e.to_string())?,
+            "checked-source-sequent",
+        )
+        .map_err(|e| e.to_string())?,
+        logic_profile,
+        expected_result: ExpectedBackendResult::Unsat,
+        declarations,
+        axioms,
+        conjecture: AtpFormula::new(
+            AtpFormulaId::new(index),
+            formulas.get(&goal).cloned().ok_or_else(invalid)?,
+            AtpProvenanceId::new(index),
+        ),
+        type_context: AtpTypeContext::new(vec![]),
+        properties: vec![],
+        symbol_map,
+        provenance,
+        diagnostics: vec![],
+    })
+    .map_err(|e| e.to_string())?;
+    problem
+        .check_axiom_budget(hint)
+        .map_err(|e| e.to_string())?;
+    Ok(problem)
+}
+
 /// Builds structured ATP input only for the replayed source-registration discharge profile.
 pub fn translate_source_existential_registration(
     core: &mizar_core::core_ir::CoreIr,

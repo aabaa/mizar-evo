@@ -351,3 +351,13 @@ translate_source_theorem_sequent(core: &CoreIr, original: &VcSet, vc_id: VcId, d
 新 hash/type/field/helper/codec、架空 guard/constant/source evidence は加えない。全 discharge 一致は値の関連付けであり、異なる policy の真正な等出力を許す。[finder](./instance_finder.md#scoped-theorem-の対応) がこの限定対応を利用する。currentness、Driver 統合、Proof/Artifact/cache/services、汎用 ATP 完了は未完了。Kernel evidence の元 local formula/target を置換しない。
 
 既存 problem-owner に shape/refusal 一 family、runner/proof_verification.rs に真正 source 二 family を追記する。Rust 前に独立した完全 tree/declaration/payload grammar と完全 TPTP/SMT text を固定し、実両 encoder/EncodedBackendProblem の target/label/symbol/source、ground term なし、反復・入力不変、実 source/owner/alpha/trivia/SourceId/snapshot/schema/profile/policy variant を検査する。因果的 upstream/foreign/discharge/absent/profile 拒否、等出力 policy、empty/GuardFormula projection での汎用入口拒否を検査し、旧 test/mode/registration を保つ。backend 成功や新 proof 受理は主張しない。
+
+
+### Local subset sequent
+
+`translate_source_sequent` は不変な Checker 結果から Core と完全な VC set を再生成し、
+提出された両入力との一致を検査する。引用した guarded 定義だけが axiom となり、
+量化 guard は formula scope 内に保持する。source occurrence、primitive identity、
+formula の符号と役割は Core provenance と target に結び付く ATP metadata に残す。
+完全な前提上限を backend に渡す前に検査する。FOF は未信頼の探索入力であり、
+既存の厳密な Kernel theorem handoff や証明受理を拡張しない。

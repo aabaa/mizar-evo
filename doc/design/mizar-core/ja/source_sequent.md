@@ -1,0 +1,14 @@
+# Source sequent lowering
+
+英語正本: [source_sequent](../en/source_sequent.md)。
+
+`lower_source_sequent` は不変な Checker 結果から、scope を持つ変数、source occurrence、
+検査済み formula edge を実際の Core table に変換する。primitive identity、型 guard、
+定義の iff、閉じた量化定理、正確な引用、source map を保持する。
+root provenance は raw input map を含む取得済み source context 全体を束縛し、
+表示 formula が同じでも source identity の変化を保持する。
+定理は自動証明待ちであり、定理 obligation を生成する。受理済み状態にはしない。
+引用した定義だけを obligation context に含める。
+既存 VC 生成器がこの通常の Core graph を消費する。ATP は問題を組み立てる前に
+lowering と VC 生成の完全一致を再検査する。表示された formula が同じだけでは
+source や context を認証できない。

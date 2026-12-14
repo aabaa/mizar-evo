@@ -330,7 +330,8 @@ enum CoreProofNodeKind {
 - `Sequence` node は順序付き proof block を保存し、1 つの proof path 上で label を伝播する。
   `Branch` child は sibling scope を分離する。
 - citation は label、current module または dependency summary にある proof-like symbol
-  （`Theorem`、`Lemma`、`Scheme`）、または generated origin への symbolic reference のまま
+  （`Theorem`、`Lemma`、`Scheme`）、同一 symbol の formula definition を実際に所有する
+  valid な predicate、または generated origin への symbolic reference のまま
   保持する。core は ATP premise selection を決めず、functor や mode など proof でない local symbol は
   proof citation として valid ではない。raw `CoreIr` validation は item table に存在する local symbol の
   kind を検証する。external dependency-symbol citation の kind は Core IR 構築前の elaborator/context

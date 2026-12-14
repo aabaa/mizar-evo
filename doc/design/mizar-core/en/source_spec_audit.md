@@ -38,6 +38,7 @@ instead of being treated as implemented behavior.
 - `control_flow`
 - `core_ir`
 - `elaborator`
+- `source_sequent`
 
 Evidence: `crates/mizar-core/tests/lint_policy.rs` checks this list through
 `public_semantic_modules_have_owning_specs`, keeps the crate off frontend and
@@ -324,6 +325,11 @@ Correspondence:
 | Flow diagnostics cover use-before-assignment and unreachable statements with stable ordering and local structured classes only. | `ControlFlowDiagnostic`, `ControlFlowDiagnosticKind`, diagnostic source-map rows, stable sorting/remapping in builder code. | Task 17 diagnostic tests. | Implemented. Public diagnostic code-space remains external. |
 | Obligation handoff clones existing core seeds and emits flow-derived deferred seeds without assigning `VcId`s or constructing `ObligationAnchor`s. | `ObligationSeedHandoff`, `ObligationHandoffEntry`, `ObligationHandoffOrigin`, `ControlFlowObligationSite`, `build_obligation_seed_handoff`. | Task 18 tests for exact source/provenance/site/order and deferred flow seeds; determinism suite. | Implemented as seeds only. VC/proof/kernel schemas remain external. |
 | Public enums are downstream forward-compatible. | `#[non_exhaustive]` on public enums in `src/control_flow.rs`. | `public_core_enums_are_forward_compatible_and_documented`. | Guarded by task 21. |
+
+### `source_sequent`
+
+Source: `crates/mizar-core/src/source_sequent.rs`. Spec: [source_sequent.md](./source_sequent.md).
+Public items: `SourceSequentCheck` (checked-result re-export), `lower_source_sequent`.
 
 ## Cross-Cutting Test And Guard Evidence
 

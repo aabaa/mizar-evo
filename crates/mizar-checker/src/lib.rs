@@ -41,6 +41,7 @@ pub mod source_proof_local_declaration;
 pub mod source_property_implementation;
 pub mod source_redefinition;
 pub mod source_registration;
+pub mod source_sequent;
 pub mod source_set_term;
 pub mod source_statement;
 pub mod source_structure;

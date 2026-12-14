@@ -3428,3 +3428,6 @@ fn finite_pin_refuses_missing_changed_rehashed_identity_and_duplicate_owners() {
     }
     fs::remove_dir_all(scratch).unwrap();
 }
+
+#[path = "foundation_pin/m_seq.rs"]
+mod m_seq;

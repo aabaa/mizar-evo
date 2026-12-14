@@ -110,10 +110,11 @@ fn public_semantic_modules_have_owning_specs() {
             "control_flow",
             "core_ir",
             "elaborator",
+            "source_sequent",
         ]
     {
         violations.push(format!(
-            "{} must expose exactly the documented task-3/task-5/task-8/task-15 modules, found {:?}",
+            "{} must expose exactly the documented task-3/task-5/task-8/task-15/M-SEQ modules, found {:?}",
             lib_path.display(),
             modules
         ));
@@ -499,6 +500,7 @@ fn source_spec_audit_covers_public_modules_and_deferred_gaps() {
             "control_flow",
             "core_ir",
             "elaborator",
+            "source_sequent",
         ]
     {
         violations.push(format!(
