@@ -16,6 +16,8 @@ Cargo パッケージ ID を分解せずに使う。グラフの照合と Sessio
 依存名は利用側ごとに元の綴りでキーに対応付ける。別名、Rust ライブラリ名、
 機能フラグ、API 比較用の組はキーに含めない。モジュールの可視性は Resolve が扱う。
 暗黙の `core` との衝突を含め、不正または曖昧なルートは拒否する。
+ローカルの既定 Rust エクスポートでは、`default_runtime_hash` がパッケージとワークスペースのマニフェスト、ロックを結び付ける。representation、binding、export の明示指定には別途の承認が必要となる。
+
 ## Effective verification settings
 
 `read_active_workspace_config` は active hash と、その計算に使った同一の型付き Cargo

@@ -722,6 +722,8 @@ grouping、非結合 `iff` rejection、repetition token preservation、`thesis` 
 quantifier、`holds` を繰り返さない nested universal quantification、
 theorem formula hosting、および missing-formula recovery を固定しなければならない。
 
+term 位置の reserved true/false は既存の NumeralTerm を保持する。parse 自体は numeral 解釈や Boolean typing を与えず、Checker と Kernel を用いる consumer が依存関係を検証する。 set 文の識別子としては引き続き不正であり、回復時にリテラル項の境界を認識しても対象識別子は受理しない。
+
 ## Task 15: Fraenkel / set-builder term
 
 Production inventory:

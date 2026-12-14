@@ -2276,6 +2276,10 @@ impl FiniteStructureCheck<'_> {
     }
 }
 
+fn builtin_tg_digest() -> Option<Hash> {
+    mizar_resolve::resolved_ast::builtin_tg_interface().map(|(_, digest)| digest)
+}
+
 /// Checks the bounded constructive finite-record argument, never an axiom flag.
 ///
 /// Every literal finite set exists by pairing and finite union (including the
@@ -2286,7 +2290,7 @@ impl FiniteStructureCheck<'_> {
 /// It never concludes inequality of opaque values or uniqueness from fields alone.
 pub fn check_finite_structure(core: &CoreIr) -> Option<FiniteStructureCheck<'_>> {
     use mizar_core::core_ir::{ObligationSeedKind as K, ObligationSeedStatus};
-    let (_, foundation) = mizar_resolve::resolved_ast::builtin_tg_interface()?;
+    let foundation = builtin_tg_digest()?;
     if core.has_error_nodes()
         || !core.diagnostics().is_empty()
         || core.obligation_seeds().is_empty()
@@ -4766,6 +4770,571 @@ fn cluster_resource_rejection(
         RejectionDetail::ResourceExhaustion,
         location,
     )
+}
+
+/// The checked ordinary ordinal fragment, independent of Boolean definitions.
+/// Only the fixed replacement/pairing derivation can construct this seal.
+#[derive(Debug)]
+pub struct TgFiniteOrdinals {
+    interface: Hash,
+    descriptions: [OrdinalFormula; 2],
+}
+
+impl TgFiniteOrdinals {
+    /// Interprets only the two ordinary finite ordinals admitted by this rule.
+    #[must_use]
+    pub fn numeral(&self, text: &str) -> Option<u8> {
+        match text {
+            "0" => Some(0),
+            "1" => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Equality uses reflexivity and the checked distinctness derivation.
+    #[must_use]
+    pub fn equals(&self, left: u8, right: u8) -> Option<bool> {
+        (left < 2 && right < 2).then_some(left == right)
+    }
+
+    /// Uses the checked descriptions, including 1 not in 1 by distinctness.
+    #[must_use]
+    pub fn member(&self, element: u8, set: u8) -> Option<bool> {
+        if element >= 2 || set >= 2 {
+            return None;
+        }
+        let OrdinalFormula::All(variable, description) = &self.descriptions[usize::from(set)]
+        else {
+            return None;
+        };
+        let OrdinalFormula::Iff(_, body) = description.as_ref() else {
+            return None;
+        };
+        let instance = body.substitute(*variable, 6 + element)?;
+        match instance.reduce() {
+            OrdinalFormula::False => Some(false),
+            OrdinalFormula::True => Some(true),
+            OrdinalFormula::Eq(a, b) if [a, b].iter().all(|v| matches!(v, 6 | 7)) => {
+                self.equals(a - 6, b - 6)
+            }
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn interface_digest(&self) -> Hash {
+        self.interface
+    }
+}
+
+// This private grammar describes only the reconstructed TG proof. It is not a
+// new caller evidence format. Terms 6 and 7 are introduced only by unique naming;
+// distinct term indices are deliberately NOT interpreted as unequal here.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum OrdinalFormula {
+    False,
+    True,
+    Eq(u8, u8),
+    Member(u8, u8),
+    Not(Box<Self>),
+    And(Box<Self>, Box<Self>),
+    Or(Box<Self>, Box<Self>),
+    Iff(Box<Self>, Box<Self>),
+    Implies(Box<Self>, Box<Self>),
+    All(u8, Box<Self>),
+    Exists(u8, Box<Self>),
+}
+
+impl OrdinalFormula {
+    fn free(&self) -> BTreeSet<u8> {
+        use OrdinalFormula::*;
+        match self {
+            False | True => BTreeSet::new(),
+            Eq(a, b) | Member(a, b) => BTreeSet::from([*a, *b]),
+            Not(p) => p.free(),
+            And(p, q) | Or(p, q) | Iff(p, q) | Implies(p, q) => {
+                p.free().union(&q.free()).copied().collect()
+            }
+            All(v, p) | Exists(v, p) => {
+                let mut variables = p.free();
+                variables.remove(v);
+                variables
+            }
+        }
+    }
+
+    fn substitute(&self, from: u8, to: u8) -> Option<Self> {
+        use OrdinalFormula::*;
+        if from >= 16 || to >= 16 {
+            return None;
+        }
+        let variable = |v| if v == from { to } else { v };
+        Some(match self {
+            False | True => self.clone(),
+            Eq(a, b) => Eq(variable(*a), variable(*b)),
+            Member(a, b) => Member(variable(*a), variable(*b)),
+            Not(p) => Not(Box::new(p.substitute(from, to)?)),
+            And(p, q) => And(
+                Box::new(p.substitute(from, to)?),
+                Box::new(q.substitute(from, to)?),
+            ),
+            Or(p, q) => Or(
+                Box::new(p.substitute(from, to)?),
+                Box::new(q.substitute(from, to)?),
+            ),
+            Iff(p, q) => Iff(
+                Box::new(p.substitute(from, to)?),
+                Box::new(q.substitute(from, to)?),
+            ),
+            Implies(p, q) => Implies(
+                Box::new(p.substitute(from, to)?),
+                Box::new(q.substitute(from, to)?),
+            ),
+            All(v, _) | Exists(v, _) if *v == from => self.clone(),
+            All(v, p) | Exists(v, p) => {
+                if *v == to && p.free().contains(&from) {
+                    return None;
+                }
+                let body = Box::new(p.substitute(from, to)?);
+                if matches!(self, All(..)) {
+                    All(*v, body)
+                } else {
+                    Exists(*v, body)
+                }
+            }
+        })
+    }
+
+    // These are equivalences of classical equality logic over the pinned nonempty U.
+    fn reduce(&self) -> Self {
+        use OrdinalFormula::*;
+        match self {
+            Eq(a, b) if a == b => True,
+            Not(p) => match p.reduce() {
+                True => False,
+                False => True,
+                p => Not(Box::new(p)),
+            },
+            And(p, q) | Or(p, q) | Iff(p, q) | Implies(p, q) => {
+                let (p, q) = (p.reduce(), q.reduce());
+                match self {
+                    And(..) => match (&p, &q) {
+                        (False, _) | (_, False) => False,
+                        (True, _) => q,
+                        (_, True) => p,
+                        _ if p == q => p,
+                        _ => And(Box::new(p), Box::new(q)),
+                    },
+                    Or(..) => match (&p, &q) {
+                        (True, _) | (_, True) => True,
+                        (False, _) => q,
+                        (_, False) => p,
+                        _ if p == q => p,
+                        _ => Or(Box::new(p), Box::new(q)),
+                    },
+                    Iff(..) if p == q => True,
+                    Iff(..) => Iff(Box::new(p), Box::new(q)),
+                    _ => match (&p, &q) {
+                        (False, _) | (_, True) => True,
+                        (True, _) => q,
+                        _ => Implies(Box::new(p), Box::new(q)),
+                    },
+                }
+            }
+            All(v, p) | Exists(v, p) => {
+                let p = p.reduce();
+                if !p.free().contains(v) {
+                    p
+                } else if matches!(self, All(..)) {
+                    All(*v, Box::new(p))
+                } else {
+                    Exists(*v, Box::new(p))
+                }
+            }
+            _ => self.clone(),
+        }
+    }
+}
+
+// Bounded exhaustive propositional checking, without interpreting distinct names
+// as unequal. Quantifiers and arbitrary extra atoms cannot enter this rule.
+fn ordinal_entails(premises: &[OrdinalFormula], conclusion: &OrdinalFormula) -> bool {
+    use OrdinalFormula::*;
+    fn atoms(p: &OrdinalFormula, out: &mut BTreeSet<OrdinalFormula>) -> Option<()> {
+        match p {
+            Eq(..) | Member(..) => {
+                out.insert(p.clone());
+            }
+            Not(p) => atoms(p, out)?,
+            And(p, q) | Or(p, q) | Iff(p, q) | Implies(p, q) => {
+                atoms(p, out)?;
+                atoms(q, out)?;
+            }
+            True | False => {}
+            _ => return None,
+        }
+        Some(())
+    }
+    fn value(p: &OrdinalFormula, values: &BTreeMap<OrdinalFormula, bool>) -> bool {
+        match p {
+            True => true,
+            False => false,
+            Eq(..) | Member(..) => values[p],
+            Not(p) => !value(p, values),
+            And(p, q) => value(p, values) && value(q, values),
+            Or(p, q) => value(p, values) || value(q, values),
+            Iff(p, q) => value(p, values) == value(q, values),
+            Implies(p, q) => !value(p, values) || value(q, values),
+            _ => false,
+        }
+    }
+    let mut variables = BTreeSet::new();
+    if premises
+        .iter()
+        .chain([conclusion])
+        .any(|p| atoms(p, &mut variables).is_none())
+        || variables.len() > 6
+    {
+        return false;
+    }
+    (0..1_u64 << variables.len()).all(|bits| {
+        let values = variables
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.clone(), bits & (1 << i) != 0))
+            .collect();
+        !premises.iter().all(|p| value(p, &values)) || value(conclusion, &values)
+    })
+}
+
+// Existence is a mandatory input. Extensionality supplies ONLY uniqueness.
+// This is the conservative-definition rule for a single nonrecursive description.
+fn name_ordinal_witness(
+    existence: OrdinalFormula,
+    witness: u8,
+    previous: &[u8],
+) -> Option<OrdinalFormula> {
+    use OrdinalFormula::*;
+    let Exists(bound, description) = existence else {
+        return None;
+    };
+    let All(element, equivalence) = description.as_ref() else {
+        return None;
+    };
+    let Iff(member, body) = equivalence.as_ref() else {
+        return None;
+    };
+    if member.as_ref() != &Member(*element, bound)
+        || bound == *element
+        || !(6..8).contains(&witness)
+        || previous.contains(&witness)
+        || description.free().contains(&witness)
+        || body
+            .free()
+            .iter()
+            .any(|v| *v != *element && !previous.contains(v))
+    {
+        return None;
+    }
+    // Arbitrary candidate sets 8 and 9 satisfy the same defining body at an
+    // arbitrary element. Generalization and TG extensionality then yield 8=9.
+    let a = Member(*element, 8);
+    let b = Member(*element, 9);
+    if !ordinal_entails(
+        &[
+            Iff(Box::new(a.clone()), body.clone()),
+            Iff(Box::new(b.clone()), body.clone()),
+        ],
+        &Iff(Box::new(a), Box::new(b)),
+    ) {
+        return None;
+    }
+    description.substitute(bound, witness)
+}
+
+/// Checks the fixed partial-replacement/Pair/extensionality derivation of 0 and 1.
+/// No caller formula, witness name, registration or additional axiom is accepted.
+/// The private quantified templates are bounded, capture-checked TG instances.
+#[must_use]
+pub fn check_tg_finite_ordinals(interface: Hash) -> Option<TgFiniteOrdinals> {
+    use OrdinalFormula::*;
+    let digest = builtin_tg_digest()?;
+    // Bind this rule to the reviewed basis, rather than a future same-spelling core.
+    if digest
+        != Hash::from_lower_hex("e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335")?
+        || interface != digest
+    {
+        return None;
+    }
+    // x=0,y=1,z=2,A=3,B=4 are distinct schema variables. A is arbitrary;
+    // nonempty U supplies a domain, and the final empty image has no free A.
+    let phi = Not(Box::new(Eq(0, 0)));
+    let functionality = All(
+        0,
+        Box::new(All(
+            1,
+            Box::new(All(
+                2,
+                Box::new(Implies(
+                    Box::new(And(Box::new(phi.clone()), Box::new(phi.clone()))),
+                    Box::new(Eq(1, 2)),
+                )),
+            )),
+        )),
+    );
+    if functionality.reduce() != True || phi.substitute(1, 2)? != phi {
+        return None;
+    }
+    // Modus ponens on the approved partial-replacement instance. The empty
+    // relation is functional without any totality premise or selected source fact.
+    let related = Exists(0, Box::new(And(Box::new(Member(0, 3)), Box::new(phi))));
+    let image = Exists(
+        4,
+        Box::new(All(
+            1,
+            Box::new(Iff(Box::new(Member(1, 4)), Box::new(related))),
+        )),
+    );
+    let empty = image.reduce();
+    if !empty.free().is_empty() {
+        return None;
+    }
+    let zero = name_ordinal_witness(empty, 6, &[])?;
+    // Approved Pair(p,zero,zero); p and the arbitrary element are fresh.
+    let singleton = Exists(
+        4,
+        Box::new(All(
+            0,
+            Box::new(Iff(
+                Box::new(Member(0, 4)),
+                Box::new(Or(Box::new(Eq(0, 6)), Box::new(Eq(0, 6)))),
+            )),
+        )),
+    )
+    .reduce();
+    let one = name_ordinal_witness(singleton, 7, &[6])?;
+    // Independently refute zero=one from the two witness laws and ordinary
+    // predicate congruence in the second membership operand.
+    let congruence = Implies(
+        Box::new(Eq(6, 7)),
+        Box::new(Iff(Box::new(Member(6, 6)), Box::new(Member(6, 7)))),
+    );
+    let All(zv, zd) = &zero else {
+        return None;
+    };
+    let All(ov, od) = &one else {
+        return None;
+    };
+    if !ordinal_entails(
+        &[
+            zd.substitute(*zv, 6)?.reduce(),
+            od.substitute(*ov, 6)?.reduce(),
+            congruence,
+        ],
+        &Not(Box::new(Eq(6, 7))),
+    ) {
+        return None;
+    }
+    Some(TgFiniteOrdinals {
+        interface,
+        descriptions: [zero, one],
+    })
+}
+
+/// Checks the bounded Boolean identity's E2 and all-execution E4 independently.
+/// The mode interpretation is conditional on its conservative source definition;
+/// VC must authenticate that definition and the original source/obligation joins.
+/// Success retains no Proof policy status and introduces no function equation.
+#[must_use]
+pub fn check_boolean_algorithm(
+    core: &CoreIr,
+    cfg: &mizar_core::control_flow::ControlFlowOutput,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+) -> Option<[u8; 2]> {
+    use CoreAlgorithmStmtKind as S;
+    use CoreFormulaKind as F;
+    use mizar_core::control_flow::{ControlFlowTerminator as Exit, build_control_flow_ir};
+    let mut algorithms = core.algorithms().iter();
+    let (algorithm_id, algorithm) = algorithms.next()?;
+    if algorithms.next().is_some() {
+        return None;
+    }
+    let [parameter] = algorithm.params.as_slice() else {
+        return None;
+    };
+    let result = algorithm.result.as_ref()?;
+    if core.has_error_nodes()
+        || !core.diagnostics().is_empty()
+        || core.items().len() != 1
+        || !core.definitions().is_empty()
+        || !core.proofs().is_empty()
+        || !core.generated().is_empty()
+        || core.terms().len() > 32
+        || core.formulas().len() > 64
+        || !algorithm.declared_terminating
+        || !algorithm.diagnostics.is_empty()
+        || !algorithm.ghost_effects.is_empty()
+        || parameter.role.as_str() != "parameter"
+        || result.role.as_str() != "result"
+        || parameter.var == result.var
+        || !algorithm.contracts.requires.is_empty()
+        || !algorithm.contracts.invariants.is_empty()
+        || !algorithm.contracts.assertions.is_empty()
+        || !algorithm.contracts.decreasing.is_empty()
+        || algorithm.contracts.ensures.len() != 1
+    {
+        return None;
+    }
+    // Refuse every compound/cyclic term before rebuilding CFG. The only values
+    // have the checked ordinary numeral interpretation or a bound variable.
+    for (_, term) in core.terms().iter() {
+        match &term.kind {
+            CoreTermKind::Var(_) => {}
+            CoreTermKind::Numeral(text) if ordinals.numeral(text).is_some() => {}
+            _ => return None,
+        }
+    }
+    // This profile is constructed in dependency order; other formula grammars
+    // and cycles are outside it, including unused malformed graphs.
+    for (id, formula) in core.formulas().iter() {
+        let children = match &formula.kind {
+            F::And(children) | F::Or(children) => children.as_slice(),
+            F::Not(child) => std::slice::from_ref(child),
+            F::TypePred { .. } | F::Equals { .. } => &[],
+            _ => return None,
+        };
+        if children.iter().any(|child| child.index() >= id.index()) {
+            return None;
+        }
+    }
+    let variable_term = |id, variable| {
+        core.terms()
+            .get(id)
+            .is_some_and(|term| term.kind == CoreTermKind::Var(variable))
+    };
+    let complete_guard = |guard, variable| {
+        let Some(F::And(parts)) = core.formulas().get(guard).map(|f| &f.kind) else {
+            return false;
+        };
+        let [nominal, alternatives] = parts.as_slice() else {
+            return false;
+        };
+        let Some(F::TypePred { subject, ty }) = core.formulas().get(*nominal).map(|f| &f.kind)
+        else {
+            return false;
+        };
+        if ty.as_str() != mode || !variable_term(*subject, variable) {
+            return false;
+        }
+        let Some(F::Or(choices)) = core.formulas().get(*alternatives).map(|f| &f.kind) else {
+            return false;
+        };
+        choices.len() == 2 && choices.iter().enumerate().all(|(value, choice)| {
+            let Some(F::Equals { left, right }) = core.formulas().get(*choice).map(|f| &f.kind) else { return false; };
+            variable_term(*left, variable) && matches!(core.terms().get(*right).map(|t| &t.kind), Some(CoreTermKind::Numeral(text)) if ordinals.numeral(text) == Some(value as u8))
+        })
+    };
+    if !complete_guard(parameter.ty_guard?, parameter.var)
+        || !complete_guard(result.ty_guard?, result.var)
+    {
+        return None;
+    }
+    let postcondition = *algorithm.contracts.ensures.first()?;
+    let F::Equals { left, right } = &core.formulas().get(postcondition)?.kind else {
+        return None;
+    };
+    if !variable_term(*left, result.var) || !variable_term(*right, parameter.var) {
+        return None;
+    }
+    let [root] = algorithm.statements.as_slice() else {
+        return None;
+    };
+    let statement = |id| {
+        let statement = core.algorithm_statements().get(id)?;
+        (statement.owner == algorithm_id && statement.diagnostics.is_empty())
+            .then_some(&statement.kind)
+    };
+    match statement(*root)? {
+        S::Return(Some(_)) if core.algorithm_statements().len() == 1 => {}
+        S::If {
+            then_body,
+            else_body,
+            ..
+        } if core.algorithm_statements().len() == 3 => {
+            let ([yes], [no]) = (then_body.as_slice(), else_body.as_slice()) else {
+                return None;
+            };
+            if yes == no
+                || yes == root
+                || no == root
+                || !matches!(statement(*yes)?, S::Return(Some(_)))
+                || !matches!(statement(*no)?, S::Return(Some(_)))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    // The complete source-derived CFG is the permitted transition relation.
+    // Never remove failure/stuck paths or infer total return from E2.
+    if cfg != &build_control_flow_ir(core) {
+        return None;
+    }
+    let flow = cfg.flows.get(*cfg.flow_map.get(&algorithm_id)?)?;
+    if !flow.diagnostics.is_empty() || flow.blocks.len() > 8 {
+        return None;
+    }
+    let term_value = |id, input| match &core.terms().get(id)?.kind {
+        CoreTermKind::Var(variable) if *variable == parameter.var => Some(input),
+        CoreTermKind::Numeral(text) => ordinals.numeral(text),
+        _ => None,
+    };
+    let condition_value = |id, input| {
+        let F::Equals { left, right } = &core.formulas().get(id)?.kind else {
+            return None;
+        };
+        ordinals.equals(term_value(*left, input)?, term_value(*right, input)?)
+    };
+    let mut results = [0; 2];
+    // Exhaustive, because the full parameter guard is precisely x=0 or x=1.
+    // Each equality condition has exactly one successor. Finite visited paths
+    // are maximal only at Return; empty, cyclic or nonreturn relations refuse.
+    for input in [0, 1] {
+        let mut block = flow.entry;
+        let mut visited = BTreeSet::new();
+        loop {
+            if !visited.insert(block) {
+                return None;
+            }
+            match flow.blocks.get(block)?.terminator {
+                Exit::Goto(next) => block = next,
+                Exit::Branch {
+                    condition,
+                    then_block,
+                    else_block,
+                } => {
+                    block = if condition_value(condition, input)? {
+                        then_block
+                    } else {
+                        else_block
+                    };
+                }
+                Exit::Return(Some(term)) => {
+                    let returned = term_value(term, input)?;
+                    // Identity Boolean storage preserves this already guarded
+                    // ordinal. Result typing and Q concern that same result.
+                    if ordinals.equals(returned, input) != Some(true) {
+                        return None;
+                    }
+                    results[usize::from(input)] = returned;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(results)
 }
 
 #[cfg(test)]

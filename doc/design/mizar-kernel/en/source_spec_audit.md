@@ -120,6 +120,9 @@ Covered top-level public items:
 - `CheckedImportedFact`
 - `ImportedFactCheckResult`
 - `check_imported_facts`
+- `TgFiniteOrdinals`
+- `check_tg_finite_ordinals`
+- `check_boolean_algorithm`
 - `check_algorithm_return_typing_schema`
 - `check_algorithm_return_typing`
 - `check_algorithm_return_single_valuedness_schema`

@@ -1,0 +1,10 @@
+:: A-BOOL: specification 13.1.4 and 20.13.1-3; base.boolean is explicit context.
+import base.boolean;
+definition
+  let a be Boolean;
+  terminating algorithm boolean_identity(a) -> Boolean
+    ensures result = a
+  do
+    return 2;
+  end;
+end;

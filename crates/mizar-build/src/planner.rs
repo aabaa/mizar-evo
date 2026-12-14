@@ -692,6 +692,56 @@ pub struct CargoPackage {
     pub workspace_member: bool,
 }
 
+/// Snapshot the closed default-export inputs before Cargo selection and on use.
+/// When rechecking, the exact bytes hashed must also reproduce the selected policy.
+pub fn default_runtime_hash(
+    root: &std::path::Path,
+    selected: Option<&CargoPackage>,
+) -> Option<mizar_session::Hash> {
+    let workspace = root
+        .ancestors()
+        .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("Cargo.lock").is_file())?;
+    let mut hash = mizar_session::domain_hasher("mizar-build/default-runtime/v1");
+    for (path, scope) in [
+        (root.join("Cargo.toml"), "package"),
+        (workspace.join("Cargo.toml"), "workspace"),
+        (workspace.join("Cargo.lock"), "lock"),
+    ] {
+        if !path.symlink_metadata().ok()?.is_file() || path.canonicalize().ok()? != path {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        if scope != "lock"
+            && let Some(package) = selected
+        {
+            let manifest = std::str::from_utf8(&bytes).ok()?.parse::<Table>().ok()?;
+            let settings = manifest
+                .get(scope)
+                .and_then(|s| s.get("metadata"))
+                .and_then(|m| m.get("mizar"));
+            if settings.is_some_and(|m| {
+                ["representation", "binding", "export"]
+                    .iter()
+                    .any(|key| m.get(*key).is_some())
+            }) {
+                return None;
+            }
+            let json = settings.map(serde_json::to_value).transpose().ok()?;
+            let expected = if scope == "package" {
+                &package.policy
+            } else {
+                &package.workspace_policy
+            };
+            if cargo_verification_settings(json.as_ref()).ok()? != *expected {
+                return None;
+            }
+        }
+        hash.update(&(bytes.len() as u64).to_le_bytes())
+            .update(&bytes);
+    }
+    Some(mizar_session::Hash::from_bytes(*hash.finalize().as_bytes()))
+}
+
 /// Read a locked, offline Cargo workspace. Session owns source text and snapshots.
 pub fn read_cargo_workspace(
     root: &WorkspaceRoot,

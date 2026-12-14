@@ -777,6 +777,8 @@ quantifiers with explicit and implicit variables, nested universal
 quantification without repeated `holds`, theorem formula hosting,
 and missing-formula recovery.
 
+Reserved true/false in term positions use the existing NumeralTerm source shape. Parsing grants neither numeral interpretation nor Boolean typing; Checker and Kernel-backed consumers establish those dependencies. They remain invalid identifier targets in set statements; recovery recognizes the literal term boundary without accepting the target.
+
 ## Task 15: Fraenkel And Set-Builder Terms
 
 Production inventory:

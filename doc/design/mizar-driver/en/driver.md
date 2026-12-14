@@ -67,6 +67,10 @@ acceptance, artifact serialization, or LSP protocol conversion.
 
 The corresponding `e1_typing`, `e1_single_valuedness`, `e1_inhabitation` and `e2` FILE-status methods apply the same stored selection and combined guards to exactly one matching BuildSession call, retaining its whole tuple/error with stale refusal precedence. These also grant point-lane association only; all five broader closures and owner-gated scope stay deferred, and VC53-E1 remains open.
 
+## Local Boolean runtime
+
+The [A1a plan](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) governs the `runtime` module. `BooleanRuntime::stage` uses the development policy, a caller-owned output directory and a fresh offline Cargo target. `export` returns the host module and line map. `run` requires the current validation, consumer policy and intact content-addressed sidecar. Its result carries no evidence. The trusted local platform requires Linux x86-64, GNU static linking, Bubblewrap with user namespaces and a systemd user manager enforcing cgroup v2 memory, swap and task ceilings. Missing isolation refuses execution.
+
 ## Public Enum Compatibility
 
 All public enums in this module are downstream-facing driver/session boundary
