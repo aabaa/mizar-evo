@@ -1000,6 +1000,9 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 
 ## Local definitions
 
+For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals)
+before using the term. The enclosing equation still requires its full result guard.
+
 `check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
 
 A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.

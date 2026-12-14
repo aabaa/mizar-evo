@@ -5448,6 +5448,12 @@ mod definitions {
     fn applications(items: &[DefinitionItem], e: &E, facts: &[E]) -> Result<(), &'static str> {
         let check = |e| applications(items, e, facts);
         match e {
+            EmptySet => {
+                // The checked empty image is the unique set with no members.
+                builtin_tg_digest()
+                    .and_then(check_tg_finite_ordinals)
+                    .ok_or("definition.foundation")?;
+            }
             App(i, args) => {
                 let row = items.get(*i).ok_or("definition.circular")?;
                 for arg in args {
