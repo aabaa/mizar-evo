@@ -3230,6 +3230,8 @@ The test consumer passes the distinct reference/application maps and original li
 
 The A-BOOL entry `check_source_boolean_algorithm_types` delegates to the same checker with the actual library Mode symbol/environment. It retains `TypeHeadRef::Mode`, complete source/typed correspondence, the explicit base.boolean import, immutable input/result identities and false/true term sites. Its private inference path preserves only that exact nominal Mode with no arguments or attributes; ordinary normalization is unchanged. This provisional typing profile requires a value return on both branches, rejects executable choice and grants no foundation or E2/E4 credit; the VC consumer authenticates the selected library before admission. For terminating Boolean Algorithms, check the optional label and colon separately from the actual public name.
 
+Following public theorems retain exact Boolean literal equations, earlier local citations and ordered applications of that same resolved Algorithm. Each computation has its own evidence, timeout and nest options after its calls. Invalid, repeated, retired and misplaced options refuse admission. The checked projection supplies no facts.
+
 
 Bounded if branches authenticate nested return/bare-fail/if statements and equality conditions through the existing binding inference. Bare fail is runtime-only in a nonterminating algorithm; branch declarations/snapshots and report payloads remain refused.
 

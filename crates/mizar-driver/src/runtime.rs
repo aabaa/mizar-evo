@@ -1,4 +1,4 @@
-//! Local compiled Boolean execution. No proof consumer or evidence authority.
+//! Local compiled Boolean execution and publication of independently checked claims.
 
 use mizar_artifact::store::{CanonicalJson as J, SchemaVersion, artifact_hash_domain};
 use mizar_build::cancel::CancellationSignal;
@@ -203,6 +203,48 @@ impl BooleanRuntime {
         }
         decode(&reply)
     }
+
+    /// Run all ordinary references, then publish only the independently checked
+    /// closure. The runner handle and executable are never proof premises.
+    pub fn publish_computations(
+        &self,
+        checked: &BooleanAlgorithmValidation<'_>,
+        consumer: &VerifierPolicy,
+        cancel: &CancellationSignal,
+    ) -> Result<mizar_artifact::store::PublishedArtifactWrite, String> {
+        use mizar_artifact::{
+            claim::{CLAIM_CLOSURE_SCHEMA_FAMILY, claim_closure_json},
+            store::{PublishedArtifactPath, write_published_artifact},
+        };
+        let closure = mizar_proof::claim::evaluate_boolean_claims(checked, consumer, |call| {
+            let result = self
+                .run(
+                    checked,
+                    consumer,
+                    call.input,
+                    call.timeout_ms,
+                    call.nest,
+                    cancel,
+                )
+                .map_err(|e| format!("computation.execution.{e:?}"))?;
+            checked.derivation(call, result)
+        })?;
+        let value = claim_closure_json(closure.record())?;
+        let domain = artifact_hash_domain(CLAIM_CLOSURE_SCHEMA_FAMILY, SchemaVersion::new(1, 0));
+        let path = PublishedArtifactPath::new(format!(
+            "claims/{}.bin",
+            domain.hash(&value, &[]).to_lower_hex()
+        ))
+        .map_err(|e| e.to_string())?;
+        if cancel.requested_reason().is_some() {
+            return Err("computation.execution.Cancelled".into());
+        }
+        if checked.runtime_context().is_none() {
+            return Err("e5.stale_source".into());
+        }
+        write_published_artifact(&self.directory, &path, &value, &domain, &[])
+            .map_err(|e| e.to_string())
+    }
 }
 
 fn binding(
@@ -211,38 +253,8 @@ fn binding(
     source: &str,
     map: &[(usize, Range<usize>)],
 ) -> Result<Hash, ExecutionError> {
-    let (package, identity) = checked.runtime_context().ok_or(InvalidArtifact)?;
-    let (core, _, _) = checked.program();
-    let (_, algorithm) = core.algorithms().iter().next().ok_or(InvalidArtifact)?;
-    let target = mizar_proof::claim::source_claim_identity(&algorithm.symbol);
-    if !matches!(consumer.profile_id(), "dev" | "development")
-        || !consumer.claim_allowances().is_empty()
-        || consumer.effective_context().is_some()
-    {
-        return Err(InvalidArtifact);
-    }
-    let mut minimum = consumer.require_kernel_certificates();
-    let mut optional = false;
-    for scope in [&package.workspace_policy, &package.policy] {
-        for settings in std::iter::once(&scope.base).chain(scope.profiles.get("dev")) {
-            if !settings.allow.is_empty() {
-                return Err(InvalidArtifact);
-            }
-            minimum |= settings.proof_evidence;
-            optional = settings.optional_checks.unwrap_or(optional);
-        }
-    }
-    let policy = consumer
-        .clone()
-        .with_profile_id("dev")
-        .with_require_kernel_certificates(minimum)
-        .with_optional_checks(Some(consumer.optional_checks().unwrap_or(optional)))
-        .with_effective_context(
-            identity,
-            vec![target],
-            consumer.require_kernel_certificates(),
-            consumer.optional_checks(),
-        );
+    let policy =
+        mizar_proof::claim::boolean_policy(checked, consumer).map_err(|_| InvalidArtifact)?;
     let fields = J::array([
         J::string(policy.policy_fingerprint().to_lower_hex()),
         J::string(TARGET),

@@ -7109,7 +7109,8 @@ pub struct BooleanAlgorithmValidation<'a> {
     flow: &'a ControlFlowOutput,
     foundation: &'a BooleanFoundation,
     snapshot: BuildSnapshotId,
-    results: [u8; 2],
+    paths: [(u8, Vec<mizar_core::control_flow::BasicBlockId>); 2],
+    theorems: Vec<mizar_checker::type_checker::BooleanTheorem>,
     vcs: VcSet,
     spelling: String,
     packages: [mizar_build::planner::CargoPackage; 2],
@@ -7160,7 +7161,64 @@ impl BooleanAlgorithmValidation<'_> {
     }
 
     pub const fn results(&self) -> [u8; 2] {
-        self.results
+        [self.paths[0].0, self.paths[1].0]
+    }
+
+    /// Only projections from this validation's original source can supply proof targets.
+    pub fn boolean_theorems(&self) -> &[mizar_checker::type_checker::BooleanTheorem] {
+        &self.theorems
+    }
+
+    pub fn source(&self) -> &mizar_resolve::resolved_ast::SurfaceResolvedArena {
+        self.source
+    }
+
+    /// Conservative definition and TG basis used by both literal guards.
+    pub fn boolean_basis(&self) -> (&mizar_resolve::resolved_ast::SymbolId, mizar_session::Hash) {
+        (
+            &self.foundation.mode,
+            self.foundation.ordinals.interface_digest(),
+        )
+    }
+
+    /// Attach a reported result to candidate steps. No evidence authority.
+    pub fn derivation(
+        &self,
+        call: &mizar_checker::type_checker::BooleanApplication,
+        result: bool,
+    ) -> Result<mizar_kernel::computation::BooleanDerivation, String> {
+        Ok(mizar_kernel::computation::BooleanDerivation {
+            rule: 1,
+            context: self.runtime_context().ok_or("e5.stale_source")?.1,
+            site: call.site,
+            input: call.input,
+            path: self.paths[usize::from(call.input)].1.clone(),
+            result,
+        })
+    }
+
+    /// Reconstruct an exact return against the authenticated source application.
+    pub fn import_boolean_clause(
+        &self,
+        theorem: usize,
+        application: usize,
+        record: &mizar_kernel::computation::BooleanDerivation,
+    ) -> Result<mizar_kernel::computation::BooleanClause, String> {
+        let call = self
+            .theorems
+            .get(theorem)
+            .and_then(|t| t.calls.get(application))
+            .ok_or("e5.occurrence")?;
+        let context = self.runtime_context().ok_or("e5.stale_source")?.1;
+        mizar_kernel::computation::check_boolean_return(
+            self.core,
+            self.flow,
+            &format!("mode:{:?}", self.foundation.mode),
+            &self.foundation.ordinals,
+            (context, call.site, call.input),
+            record,
+        )
+        .map_err(str::to_owned)
     }
     pub const fn vcs(&self) -> &VcSet {
         &self.vcs
@@ -7228,7 +7286,7 @@ pub fn check_source_boolean_algorithm<'a>(
     let generation = GenerationSchemaVersion::new("boolean-source-v1");
     let schema = VcSchemaVersion::new("boolean-vc-v1");
     let vcs = boolean_algorithm_requests(core, flow, snapshot, &generation, &schema)?;
-    let checked = mizar_kernel::checker::check_boolean_algorithm(
+    let checked = mizar_kernel::computation::boolean_paths(
         core,
         flow,
         &format!("mode:{:?}", foundation.mode),
@@ -7250,7 +7308,8 @@ pub fn check_source_boolean_algorithm<'a>(
         flow,
         foundation,
         snapshot,
-        results: checked,
+        paths: checked,
+        theorems: check.boolean_theorems().to_vec(),
         vcs,
     })
 }

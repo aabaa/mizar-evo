@@ -13,6 +13,7 @@ use mizar_checker::{
 };
 use mizar_resolve::{env::SymbolEnv, resolved_ast::SurfaceResolvedArena};
 use mizar_session::{BuildSnapshotId, Hash};
+use mizar_vc::generator::BooleanAlgorithmValidation;
 
 use crate::policy::{KernelEvidenceOrigin, KernelPolicyInput, VerifierPolicy};
 
@@ -310,6 +311,16 @@ pub fn evaluate_source_claim_closure(
             ));
         }
     }
+    finish_claims(source, source_hash, policy, targets, records)
+}
+
+fn finish_claims(
+    source: &SurfaceResolvedArena,
+    source_hash: Hash,
+    policy: &VerifierPolicy,
+    targets: Vec<String>,
+    records: Vec<ClaimRecord>,
+) -> Result<EvaluatedClaimClosure, String> {
     let proof_evidence = policy.requires_independent_evidence();
     let mut approvals = policy.claim_allowances().to_vec();
     approvals.sort();
@@ -332,6 +343,218 @@ pub fn evaluate_source_claim_closure(
     };
     mizar_artifact::claim::claim_closure_json(&closure)?;
     Ok(EvaluatedClaimClosure(closure))
+}
+
+/// Bind execution and mathematical publication to the same effective settings.
+pub fn boolean_policy(
+    checked: &BooleanAlgorithmValidation<'_>,
+    consumer: &VerifierPolicy,
+) -> Result<VerifierPolicy, String> {
+    let (package, identity) = checked.runtime_context().ok_or("e5.stale_source")?;
+    let (core, _, _) = checked.program();
+    let (_, algorithm) = core.algorithms().iter().next().ok_or("e5.stale_source")?;
+    let mut targets = checked
+        .boolean_theorems()
+        .iter()
+        .map(|t| source_claim_identity(&t.symbol))
+        .collect::<Vec<_>>();
+    targets.sort();
+    let profile = match consumer.profile_id() {
+        "dev" | "development" => "dev",
+        "publish" if !targets.is_empty() => "publish",
+        _ => return Err("computation.profile".into()),
+    };
+    if targets.is_empty() {
+        targets.push(source_claim_identity(&algorithm.symbol));
+    }
+    if !consumer.claim_allowances().is_empty() || consumer.effective_context().is_some() {
+        return Err("computation.policy_context".into());
+    }
+    let mut minimum = consumer.requires_independent_evidence();
+    let mut optional = false;
+    for scope in [&package.workspace_policy, &package.policy] {
+        for settings in std::iter::once(&scope.base).chain(scope.profiles.get(profile)) {
+            if !settings.allow.is_empty() {
+                return Err("computation.policy_context".into());
+            }
+            minimum |= settings.proof_evidence;
+            optional = settings.optional_checks.unwrap_or(optional);
+        }
+    }
+    let policy = consumer
+        .clone()
+        .with_profile_id(profile)
+        .with_require_kernel_certificates(minimum)
+        .with_optional_checks(Some(consumer.optional_checks().unwrap_or(optional)))
+        .with_effective_context(
+            identity,
+            targets,
+            consumer.require_kernel_certificates(),
+            consumer.optional_checks(),
+        );
+    Ok(policy)
+}
+
+/// The execution producer is untrusted. Reconstruct the complete return
+/// judgment for every reference, even after finding a sufficient premise.
+pub fn evaluate_boolean_claims(
+    checked: &BooleanAlgorithmValidation<'_>,
+    consumer: &VerifierPolicy,
+    mut execute: impl FnMut(
+        &mizar_checker::type_checker::BooleanApplication,
+    ) -> Result<mizar_kernel::computation::BooleanDerivation, String>,
+) -> Result<EvaluatedClaimClosure, String> {
+    use crate::policy::KernelEvidenceFormat;
+    use mizar_artifact::store::canonical_json_string;
+    let source = checked.source();
+    let policy = boolean_policy(checked, consumer)?;
+    if !policy
+        .kernel_evidence_formats()
+        .contains(&KernelEvidenceFormat::BuiltinKernelEvidence)
+        || policy.schema_version() != crate::policy::POLICY_SCHEMA_VERSION
+        || policy.checker_schema_version() != crate::policy::DEFAULT_CHECKER_SCHEMA_VERSION
+    {
+        return Err("computation.evidence_policy".into());
+    }
+    let context = policy
+        .effective_context()
+        .ok_or("e5.context")?
+        .to_lower_hex();
+    let targets = policy
+        .effective_targets()
+        .ok_or("computation.targets")?
+        .to_vec();
+    let (core, _, _) = checked.program();
+    let algorithm = &core
+        .algorithms()
+        .iter()
+        .next()
+        .ok_or("e5.profile")?
+        .1
+        .symbol;
+    let owner = source_claim_identity(algorithm);
+    let theorems = checked.boolean_theorems();
+    if theorems.is_empty() {
+        return Err("computation.targets".into());
+    }
+    // Each edge below is made from a checked premise, never from an input
+    // record or a solver status. Context includes the locked Base definition.
+    let mut records = Vec::new();
+    let mut add = |identity: String, target: J, evidence: J, premises: &[&ClaimRecord]| {
+        let meaning = fingerprint([
+            J::string(&identity),
+            target.clone(),
+            J::array(premises.iter().map(|p| J::string(&p.fingerprint))),
+        ]);
+        let record = ClaimRecord {
+            identity,
+            evidence_hash: Some(fingerprint([
+                J::string(&meaning),
+                J::string(&context),
+                evidence,
+            ])),
+            evidence_target: Some(canonical_json_string(&target)),
+            fingerprint: meaning,
+            kind: "guarantee".into(),
+            authority: "dependency".into(),
+            dependencies: premises.iter().map(|p| p.identity.clone()).collect(),
+            declaration: None,
+            complete: true,
+        };
+        records.push(record.clone());
+        record
+    };
+    let (mode, tg) = checked.boolean_basis();
+    let base = add(
+        source_claim_identity(mode),
+        J::array([J::string("boolean-mode/v1"), J::string(tg.to_lower_hex())]),
+        J::string("checked-ordinal-correspondence/v1"),
+        &[],
+    );
+    let contract = add(
+        format!("e2:{owner}"),
+        J::array([
+            J::string("boolean-e2/v1"),
+            J::string(&owner),
+            J::string(&context),
+        ]),
+        J::string("checked-boolean-cfg/v1"),
+        &[&base],
+    );
+    let mut proved = Vec::new();
+    for (i, theorem) in theorems.iter().enumerate() {
+        let mut used = None;
+        for (j, call) in theorem.calls.iter().enumerate() {
+            let record = execute(call)?;
+            let clause = checked.import_boolean_clause(i, j, &record)?;
+            let equality = clause.equality();
+            let site = format!("{}..{}", call.site.start, call.site.end);
+            let instance = J::array([
+                J::string("boolean-clause/v1"),
+                J::string(&owner),
+                J::string(&context),
+                J::string(&site),
+                J::array(clause.formulas().map(|f| J::string(f.index().to_string()))),
+                J::array(
+                    clause
+                        .bindings()
+                        .map(|(v, b)| J::array([J::string(v.index().to_string()), J::bool(b)])),
+                ),
+                J::array(equality.map(J::bool)),
+            ]);
+            let evidence = J::array([
+                J::integer(record.rule.into()),
+                J::bool(call.evidence),
+                J::array(record.path.iter().map(|b| J::string(b.index().to_string()))),
+            ]);
+            let returned = add(
+                format!("e5:{owner}:{site}"),
+                J::array([
+                    J::string("boolean-e5/v1"),
+                    J::string(&context),
+                    J::string(&owner),
+                    J::string(&site),
+                    J::bool(record.input),
+                    J::bool(record.result),
+                ]),
+                evidence,
+                &[&base],
+            );
+            let imported = add(
+                format!("clause:{owner}:{site}"),
+                instance,
+                J::string("guarded-contract-application/v1"),
+                &[&contract, &returned],
+            );
+            if equality == theorem.goal && used.is_none() {
+                used = Some(imported);
+            }
+        }
+        for &index in &theorem.citations {
+            let prior: &ClaimRecord = proved.get(index).ok_or("computation.citation")?;
+            if theorems[index].goal == theorem.goal && used.is_none() {
+                used = Some(prior.clone());
+            }
+        }
+        let premise = used.ok_or("computation.unproved_goal")?;
+        proved.push(add(
+            source_claim_identity(&theorem.symbol),
+            J::array([
+                J::string("boolean-equality/v1"),
+                J::array(theorem.goal.map(J::bool)),
+            ]),
+            J::string(&premise.identity),
+            &[&premise],
+        ));
+    }
+    records.sort_by(|a, b| a.identity.cmp(&b.identity));
+    finish_claims(
+        source,
+        source.source_context().ok_or("e5.context")?.source_hash,
+        &policy,
+        targets,
+        records,
+    )
 }
 
 fn index_records(records: &[ClaimRecord]) -> Result<BTreeMap<&str, &ClaimRecord>, String> {

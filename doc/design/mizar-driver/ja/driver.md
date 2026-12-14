@@ -68,7 +68,9 @@ artifact serialization、LSP protocol conversion は所有しない。
 
 ## ローカル Boolean 実行
 
-`runtime` モジュールは [A1a 計画](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) に従う。`BooleanRuntime::stage` は開発用ポリシー、呼出側の出力ディレクトリ、新規のオフライン Cargo ターゲットを使う。`export` はホスト用モジュールと行対応を返す。`run` は現在の検査結果、利用側ポリシー、内容アドレスで識別する未改変のサイドカーを必要とし、証明の根拠を与えない。信頼するローカル環境は Linux x86-64、GNU 静的リンク、ユーザー名前空間に対応する Bubblewrap と、cgroup v2 のメモリ・スワップ・タスク上限を適用する systemd ユーザーマネージャーを必要とする。隔離できなければ実行を拒否する。
+`runtime` モジュールは [A1a 計画](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) に従う。`BooleanRuntime::stage` は有効な局所ポリシー、呼出側の出力ディレクトリ、新規のオフライン Cargo ターゲットを使う。`export` はホスト用モジュールと行対応を返す。`run` は現在の検査結果、利用側ポリシー、内容アドレスで識別する未改変のサイドカーを必要とし、証明の根拠を与えない。信頼するローカル環境は Linux x86-64、GNU 静的リンク、ユーザー名前空間に対応する Bubblewrap と、cgroup v2 のメモリ・スワップ・タスク上限を適用する systemd ユーザーマネージャーを必要とする。隔離できなければ実行を拒否する。
+
+`publish_computations` は各適用の制限を使う。引用だけで十分でも失敗や中断時は公開しない。[Proof による評価](../../mizar-proof/ja/policy.md#claim-closure) 後、既存の Artifact ストアが内容アドレス付き主張閉包を原子的に保存する。ソフトウェアのリリースやパッケージマニフェストは扱わない。
 
 ## 公開 enum の互換性
 

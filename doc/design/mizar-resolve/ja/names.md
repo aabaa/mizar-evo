@@ -543,3 +543,5 @@ definition scopeは実definition-node indexのpath、body scopeは実body-node i
 不正module/source/recovery/environment/shape/未対応/未解決入力は既存scope errorで全体拒否する。重複／未対応はInvalidShape、未知／前方参照はUnresolvedReferenceとし、新診断は追加しない。Checkerは既存unsupported-source方針へ変換する。テストは実Frontend/AST/arena/collector、独立した宣言／参照表、構造・環境・可視性negativeと既存consumer出力を使う。
 
 Algorithm occurrence の限定 profile は正確な明示 base.boolean import と Boolean type head も受け取り、通常の object profile を維持する。reserved true/false NumeralTerm は変数参照ではない。綴りだけでは mode/foundation authority は得られず、Checker/VC が選択した source 宣言を認証する。 terminating Boolean ヘッダーの省略可能なラベルは変数出現に数えない。
+
+後続の定理は Algorithm 変数のスコープ外に置き、元の宣言と範囲を Checker に保持する。

@@ -2416,8 +2416,8 @@ Probe head boundaries without events/diagnostics until an immediate arrow confir
 In an option, `evidence` is an Identifier or UserSymbol and its value must be
 reserved `true` or `false`. Reject `replay:` via ordinary option recovery.
 Preserve source order, spans and numeric controls. The steps-only theorem
-consumer rejects evidence options with `theorems.source.invalid`. A1b owns
-remaining `steps` removal, ordering and duplicate checks, and execution.
+consumer rejects evidence options with `theorems.source.invalid`. Preserve the single computation shape and use ReferenceList for mixed references in either order.
+Legacy `steps` syntax grants no computation admission.
 
 ## Terminating Algorithm Label Boundary
 

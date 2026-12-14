@@ -1,0 +1,16 @@
+:: §§16, 20.9.2, 20.13.6–7. Each justification uses its own admitted return.
+import base.boolean;
+definition
+  let b be Boolean;
+  terminating algorithm IdentityBool: identity_bool(b) -> Boolean
+    ensures result = b
+  do
+    return b;
+  end;
+end;
+theorem Yes: true = true by computation(identity_bool(true), evidence: true);
+theorem No: false = false by computation(identity_bool(false), evidence: true);
+theorem Again: true = true by computation(identity_bool(true), evidence: true);
+theorem Both: false = false by computation(identity_bool(true), identity_bool(false), nest: 1, timeout: 0);
+theorem Mixed: true = true by Yes, computation(identity_bool(false), timeout: 30000, nest: 0, evidence: false);
+theorem First: false = false by computation(identity_bool(true)), No, computation(identity_bool(false), evidence: true);

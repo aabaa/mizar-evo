@@ -3052,6 +3052,8 @@ test consumer は参照・application の各 map と元 target link を既存 Re
 
 A-BOOL の `check_source_boolean_algorithm_types` は実 library Mode symbol/environment を渡して同じ checker を使う。`TypeHeadRef::Mode`、完全な source/typed 対応、明示 base.boolean import、不変 input/result と false/true の出現を保持する。private 推論経路は引数・属性のない指定された厳密な nominal Mode だけを保持し、通常の正規化は変更しない。両分岐の値 return を要求し、実行 choice を拒否する。これは仮の型検査であり、foundation と E2/E4 の承認は選択 library を認証する VC consumer が担う。 terminating Boolean Algorithm では、省略可能なラベルとコロンを実際の公開名と区別して検査する。
 
+後続の公開定理では Boolean リテラルの等式、先行する局所定理の引用、同じ解決済み Algorithm の順序付き適用を保持する。各計算は呼出しの後に独自の evidence、timeout、nest を持つ。不正、重複、廃止済み、順序違反の指定は拒否する。この検査で事実は承認しない。
+
 
 有界 if 分岐では、既存の束縛推論を用いて入れ子 return・bare-fail・if 文と等式条件を認証する。bare fail は nonterminating algorithm の runtime に限り、分岐内の宣言・snapshot と報告 payload は拒否する。
 

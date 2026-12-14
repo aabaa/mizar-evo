@@ -29,6 +29,7 @@ or mutable compiler-global state access.
   [certificate_parser.md](./certificate_parser.md).
 - `checker` -> source `src/checker.rs`, spec [checker.md](./checker.md).
 - `clause` -> source `src/clause.rs`, spec [clause.md](./clause.md).
+- `computation` -> source `src/computation.rs`, spec [computation.md](./computation.md).
 - `formula_evidence` -> source `src/formula_evidence.rs`, spec
   [formula_evidence.md](./formula_evidence.md).
 - `rejection` -> source `src/rejection.rs`, spec [rejection.md](./rejection.md).
@@ -240,6 +241,17 @@ Correspondence summary:
   representation and deterministic rendering.
 - `ClauseError` covers structural well-formedness and resource failures owned
   by this module.
+
+### `computation`
+
+Source: `src/computation.rs`. Spec: [computation.md](./computation.md).
+
+Covered top-level public items:
+
+- `BooleanDerivation`
+- `boolean_paths`
+- `BooleanClause`
+- `check_boolean_return`
 
 ### `formula_evidence`
 

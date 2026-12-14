@@ -27,6 +27,7 @@ cache lookup、artifact lookup、mutable compiler-global state access は追加�
   [certificate_parser.md](./certificate_parser.md).
 - `checker` -> source `src/checker.rs`, spec [checker.md](./checker.md).
 - `clause` -> source `src/clause.rs`, spec [clause.md](./clause.md).
+- `computation` -> source `src/computation.rs`, spec [computation.md](./computation.md).
 - `formula_evidence` -> source `src/formula_evidence.rs`, spec
   [formula_evidence.md](./formula_evidence.md).
 - `rejection` -> source `src/rejection.rs`, spec [rejection.md](./rejection.md).
@@ -236,6 +237,17 @@ Covered top-level public items:
   deterministic rendering を実装する。
 - `ClauseError` はこの module が所有する structural well-formedness と resource
   failure を cover する。
+
+### `computation`
+
+Source: `src/computation.rs`. Spec: [computation.md](./computation.md).
+
+Covered top-level public items:
+
+- `BooleanDerivation`
+- `boolean_paths`
+- `BooleanClause`
+- `check_boolean_return`
 
 ### `formula_evidence`
 

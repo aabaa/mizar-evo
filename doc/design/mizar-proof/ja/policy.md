@@ -596,6 +596,8 @@ A08 は native theorem/Algorithm-state の obligation を supplied evidence、bo
 
 ## Claim closure
 
+閉じた Boolean 呼出しでは `boolean_policy` が dev または publish の設定を公開定理集合に結び付ける。`evaluate_boolean_claims` は組込み証拠の許可の下で明示された返却をすべて独立に検査する。ガード付き等式の一致する射影または承認済みの先行引用だけが定理の依存辺となる。未使用の呼出しは経路外に別記する。テストは読取結果を再検査と照合し、同一入力の出現を交換する。
+
 `claim_allowances` は consumer の正確な theorem identity と意味の fingerprint の組であり、現在のソース由来の仮定レコードだけに照合する。空の値は既存の policy fingerprint を保持する。
 
 Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を導出する。仮定の明示的許可は条件付きのままとし、未完了の義務は証明済みの主張を与えない。保存レコードは現在の入力と方針で再検査する。
