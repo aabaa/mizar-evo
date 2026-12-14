@@ -112,6 +112,8 @@ stops, usage limits, and protocol stop conditions.
 
 ## Verification
 
+Apply the [documentation-only exception](doc/design/autonomous_crate_development.md#verification-cadence) to each commit and the entire PR before selecting commands.
+
 ```sh
 cargo fmt --check
 cargo clippy -p "$crate" --all-targets --all-features -- -D warnings
