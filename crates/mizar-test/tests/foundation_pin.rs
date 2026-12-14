@@ -27,8 +27,8 @@ use sha2::{Digest, Sha256};
 const PIN_SHA256: &str = "b69d167954155878da22d957c543b4f783d6b02b91c2827b0b8c9ca9b19e09c5";
 const BASE_REVISION: &str = "173426c29117f8e0931cf5eadb45036711a680c7";
 const BASE_2026_PIN_SHA256: &str =
-    "c3e50f4d6e26412a1c9dd635860fd833bc4ee57b9ab5fb7c89d87584872094a3";
-const BASE_2026_REVISION: &str = "12867d4aaacc78aa320a536c7cddffed491540e2";
+    "6e88a02c464f7a0d9455853f566837dd19cb975d1ffa13cb7d44a2a9f9834cce";
+const BASE_2026_REVISION: &str = "28693cac0365e472edeb4df3bbafebd4080bfffb";
 // Independent content gates for the reviewed extension; neither admits declarations.
 const RELATION_PIN_SHA256: &str =
     "7767027cb82405684ae152e775c5f235b409fd141f52cf9b129942eb07bc290c";
@@ -355,7 +355,7 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
     let original_manifest = fs::read_to_string(&manifest).unwrap();
     let resolved = packages(&root);
     assert_eq!(resolved, packages(&root));
-    let package = resolved.values().next().unwrap();
+    let (package_key, package) = resolved.first_key_value().unwrap();
     assert_eq!(package.edition.as_str(), "2026");
     let path = package.root.join("src/subset.miz");
     let original = fs::read_to_string(&path).unwrap();
@@ -398,6 +398,14 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
     .run_loaded(expected.clone())
     .unwrap();
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    assert_eq!(
+        format!(
+            "{}.{}",
+            package_key.name,
+            output.source.module_path.as_str()
+        ),
+        "base.subset"
+    );
     let ast = output.ast.as_ref().unwrap();
     // The common intake validates the separately captured Session context;
     // current disk bytes remain this caller's responsibility.
@@ -513,8 +521,24 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         },
         {
             let mut changed = output.source.clone();
+            changed.module_path = ModulePath::new("evo_foundation.subset");
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.module_path = ModulePath::new("evo_foundation.boolean");
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.module_path = ModulePath::new("evo_foundation.truth");
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
             changed.normalized_path =
-                normalize_source_path(&package.root, &package.root.join("src/truth.miz")).unwrap();
+                normalize_source_path(&package.root, &package.root.join("src/boolean.miz"))
+                    .unwrap();
             changed
         },
         {
@@ -765,7 +789,23 @@ fn snapshot_matches_pin(root: &Path) -> bool {
         _ => return false,
     };
     let pin: Value = serde_json::from_slice(&raw).unwrap();
+    let expected_sources = match revision {
+        BASE_REVISION => ["lib.rs", "subset.miz", "truth.miz"],
+        BASE_2026_REVISION => ["boolean.miz", "lib.rs", "subset.miz"],
+        _ => return false,
+    };
+    let Ok(entries) = fs::read_dir(root.join("foundation/src")) else {
+        return false;
+    };
+    let mut sources = entries
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>, _>>();
+    let Ok(sources) = &mut sources else {
+        return false;
+    };
+    sources.sort();
     pin["source_origin"]["revision"] == revision
+        && sources.iter().map(String::as_str).collect::<Vec<_>>() == expected_sources
         && pin["files"]
             .as_object()
             .unwrap()
@@ -1422,7 +1462,14 @@ fn locked_base_and_session_bytes_are_repeated_with_official_provenance() {
         let (key, package) = resolved.first_key_value().unwrap();
         assert_eq!(
             (&key.name[..], key.version.to_string()),
-            ("evo_foundation", "0.1.0".into())
+            (
+                if package.edition.as_str() == "2026" {
+                    "base"
+                } else {
+                    "evo_foundation"
+                },
+                "0.1.0".into()
+            )
         );
         assert_eq!(key.source, package.package_id.as_str());
         assert_eq!(package.edition.as_str(), pin["toolchain"]["mizar_edition"]);
@@ -1433,7 +1480,11 @@ fn locked_base_and_session_bytes_are_repeated_with_official_provenance() {
                 .iter()
                 .map(|f| f.source_relative_path.as_str())
                 .collect::<Vec<_>>(),
-            ["subset.miz", "truth.miz"]
+            if package.edition.as_str() == "2026" {
+                ["boolean.miz", "subset.miz"]
+            } else {
+                ["subset.miz", "truth.miz"]
+            }
         );
         let mut repeated = Vec::new();
         for _ in 0..2 {
@@ -1516,14 +1567,19 @@ fn actual_clients_parse_at_the_original_package_module_and_path() {
     for source in [fixture_root(), foundation_2026_root()] {
         let root = scratch_from(&source, "clients");
         let resolved = packages(&root);
-        let package = resolved.values().next().unwrap();
+        let (package_key, package) = resolved.first_key_value().unwrap();
+        let boolean_module = if package.edition.as_str() == "2026" {
+            "boolean"
+        } else {
+            "truth"
+        };
         for (module, client) in [
             (
                 "subset",
                 "\ntheorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;\n",
             ),
             (
-                "truth",
+                boolean_module,
                 "\ndefinition\n  let b be Boolean;\n  terminating algorithm IdentityBool: identity_bool(b) -> Boolean\n    ensures result = b\n  do\n    return b;\n  end;\nend;\n",
             ),
         ] {
@@ -1561,6 +1617,28 @@ fn actual_clients_parse_at_the_original_package_module_and_path() {
                     "{module} actual-client grammar: {:?}; tokens: {:?}",
                     output.diagnostics,
                     output.tokens
+                );
+                assert_eq!(output.source.package_id, package.package_id);
+                assert_eq!(output.source.module_path.as_str(), module);
+                assert_eq!(
+                    format!(
+                        "{}.{}",
+                        package_key.name,
+                        output.source.module_path.as_str()
+                    ),
+                    format!(
+                        "{}.{}",
+                        if package.edition.as_str() == "2026" {
+                            "base"
+                        } else {
+                            "evo_foundation"
+                        },
+                        module
+                    )
+                );
+                assert_eq!(
+                    output.source.normalized_path,
+                    normalize_source_path(&package.root, &path).unwrap()
                 );
                 let ast = output.ast.as_ref().unwrap();
                 assert_eq!(ast.source_id, output.source.source_id);
@@ -1656,6 +1734,35 @@ fn golden_source_pin_refuses_missing_changed_and_stale_inputs() {
             fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
             assert!(!snapshot_matches_pin(&root));
         }
+        if source == foundation_2026_root() {
+            let mut stale_binding = packet.clone();
+            stale_binding["context"]["primitive"]["id"] = json!("miz_core.in");
+            fs::write(&path, serde_json::to_vec(&stale_binding).unwrap()).unwrap();
+            assert!(!snapshot_matches_pin(&root), "stale miz_core binding");
+
+            for (declaration, module, source_path) in [
+                (0, "evo_foundation.subset", "foundation/src/subset.miz"),
+                (1, "evo_foundation.boolean", "foundation/src/boolean.miz"),
+                (1, "evo_foundation.truth", "foundation/src/truth.miz"),
+            ] {
+                let mut stale_module = packet.clone();
+                stale_module["declarations"][declaration]["module"] = json!(module);
+                stale_module["declarations"][declaration]["path"] = json!(source_path);
+                fs::write(&path, serde_json::to_vec(&stale_module).unwrap()).unwrap();
+                assert!(
+                    !snapshot_matches_pin(&root),
+                    "stale declaration identity {module}"
+                );
+            }
+            fs::write(&path, &raw).unwrap();
+            fs::copy(
+                root.join("foundation/src/boolean.miz"),
+                root.join("foundation/src/truth.miz"),
+            )
+            .unwrap();
+            assert!(!snapshot_matches_pin(&root), "duplicate legacy source");
+            fs::remove_file(root.join("foundation/src/truth.miz")).unwrap();
+        }
         fs::write(path, raw).unwrap();
         assert!(snapshot_matches_pin(&root));
         fs::remove_dir_all(root).unwrap();
@@ -1676,11 +1783,16 @@ fn cargo_aliases_retain_identity_but_foreign_targets_and_extra_edges_do_not() {
         )
         .unwrap();
         let header = "[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\n";
+        let package_name = if source == foundation_2026_root() {
+            "base"
+        } else {
+            "evo_foundation"
+        };
         let mut baseline = None;
         for alias in ["first", "renamed"] {
             fs::write(
                 root.join("probe/Cargo.toml"),
-                format!("{header}{alias}={{package='evo_foundation',path='../foundation'}}\n"),
+                format!("{header}{alias}={{package='{package_name}',path='../foundation'}}\n"),
             )
             .unwrap();
             refresh_local_lock(&root);
@@ -1705,7 +1817,7 @@ fn cargo_aliases_retain_identity_but_foreign_targets_and_extra_edges_do_not() {
             .unwrap();
             fs::write(
                 root.join("probe/Cargo.toml"),
-                format!("{header}renamed={{package='evo_foundation',path='../foreign'}}\n"),
+                format!("{header}renamed={{package='{package_name}',path='../foreign'}}\n"),
             )
             .unwrap();
             refresh_local_lock(&root);
@@ -1736,7 +1848,7 @@ fn cargo_aliases_retain_identity_but_foreign_targets_and_extra_edges_do_not() {
         .unwrap();
         fs::write(
             root.join("probe/Cargo.toml"),
-            format!("{header}renamed={{package='evo_foundation',path='../foundation'}}\n"),
+            format!("{header}renamed={{package='{package_name}',path='../foundation'}}\n"),
         )
         .unwrap();
         refresh_local_lock(&root);
@@ -1807,6 +1919,11 @@ fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
         if packet["context"]["language_edition"] == "2026" {
             let (record, digest) = mizar_resolve::resolved_ast::builtin_tg_interface().unwrap();
             assert_eq!(
+                packet["context"]["processor_revision"],
+                "761b768a974c0d52bd921b927223c433830cca92"
+            );
+            assert_eq!(packet["context"]["implicit_prelude"], json!(["core"]));
+            assert_eq!(
                 packet["processor_builtin"]["interface_digest"],
                 digest.to_lower_hex()
             );
@@ -1817,6 +1934,11 @@ fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
             assert_eq!(
                 packet["processor_builtin"]["selectors"],
                 json!(["object", "set", "in"])
+            );
+            assert_eq!(packet["processor_builtin"]["module"], "core");
+            assert_eq!(
+                packet["processor_builtin"]["approval"],
+                "https://github.com/aabaa/mizar-evo/pull/59#issuecomment-7694594562"
             );
             assert_eq!(
                 packet["basis_correspondence"]["basis_map"]
@@ -1829,17 +1951,40 @@ fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
                 &fs::read(fixture_root().join("foundation/interface.json")).unwrap(),
             )
             .unwrap();
-            for field in [
-                "declarations",
-                "derivations",
-                "certification_reference",
-                "mml_reference",
-                "formal_reference",
-            ] {
-                assert_eq!(packet[field], historical[field], "preserved {field}");
+            let mut expected_declarations = historical["declarations"].clone();
+            expected_declarations[0]["atoms"][0]["root"] = json!("core.in");
+            expected_declarations[0]["atoms"][1]["root"] = json!("core.in");
+            expected_declarations[0]["module"] = json!("base.subset");
+            for index in 1..=3 {
+                expected_declarations[index]["module"] = json!("base.boolean");
+                expected_declarations[index]["path"] = json!("foundation/src/boolean.miz");
             }
+            assert_eq!(packet["declarations"], expected_declarations);
+
+            let mut expected_derivations = historical["derivations"].clone();
+            expected_derivations[16]["derivation"] = json!(
+                "Original SubsetDef is conservative predicate expansion. Both body atoms resolve positively to core.in in written order (x,A),(x,B). The domain guards persist; no truth attribute, registration or literal is involved."
+            );
+            assert_eq!(packet["derivations"], expected_derivations);
+            assert_eq!(
+                packet["certification_reference"],
+                historical["certification_reference"]
+            );
+            let mut expected_mml_reference = historical["mml_reference"].clone();
+            expected_mml_reference["root_mapping"]["modern_HIDDEN"] = json!(
+                "object/set static IDs and positive object x set membership correspond mathematically to context core.in, without allocating Processor IDs"
+            );
+            assert_eq!(packet["mml_reference"], expected_mml_reference);
+            assert_eq!(packet["formal_reference"], historical["formal_reference"]);
         }
-        assert_eq!(packet["context"]["primitive"]["id"], "miz_core.in");
+        assert_eq!(
+            packet["context"]["primitive"]["id"],
+            if packet["context"]["language_edition"] == "2026" {
+                "core.in"
+            } else {
+                "miz_core.in"
+            }
+        );
         assert_eq!(packet["context"]["primitive"]["sign"], "positive");
         assert_eq!(packet["context"]["primitive"]["operand_map"], json!([0, 1]));
         assert_eq!(packet["context"]["static_types"][0]["id"], "object");
@@ -1873,7 +2018,14 @@ fn reviewed_correspondence_keeps_tg_ordinals_boolean_and_edition_boundaries() {
         assert_eq!(declarations[0]["guard"], "G_set(X) and G_set(Y)");
         let atoms = &declarations[0]["atoms"];
         for (index, operand) in ["X", "Y"].iter().enumerate() {
-            assert_eq!(atoms[index]["root"], "miz_core.in");
+            assert_eq!(
+                atoms[index]["root"],
+                if packet["context"]["language_edition"] == "2026" {
+                    "core.in"
+                } else {
+                    "miz_core.in"
+                }
+            );
             assert_eq!(atoms[index]["sign"], "positive");
             assert_eq!(atoms[index]["operands"], json!(["x", operand]));
         }
