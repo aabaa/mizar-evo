@@ -74,7 +74,7 @@ source shape と reference outcome のどちらも直接 inspect できるよう
 ### Builtin TG declarations
 
 `builtin_tg_interface` と `TgDeclarationIdentity` の正本:
-[英語版](../en/resolved_ast.md#builtin-tg-declarations)。processor 内の承認済み
+[英語版](../en/resolved_ast.md#builtin-tg-declarations)。Issue 56 の置換候補はマージ前に Owner 承認が必要です。processor 内の固定
 record だけが識別子を供給し、外部の引数は一致条件です。Cargo identity と区別し、
 識別子だけでは名前解決、source admission、Kernel inference を認めません。
 定理の型参照経路は検証済みの `BuiltinId::language_core` の `set` と `object` key を

@@ -5402,16 +5402,16 @@ fn source_theorem_builtin_type_reference_candidates_preserve_original_batch() {
             assert_eq!(entry.site(), &ReferenceSite::new(mapped, head.range(), spelling));
             assert_eq!(entry.origin(), arena.arena().node(mapped).unwrap().origin());
             let builtin = match spelling {
-                "set" => "[\"2026\",\"4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435\",\"miz_core\",\"set\"]\n",
-                "object" => "[\"2026\",\"4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435\",\"miz_core\",\"object\"]\n",
+                "set" => "[\"2026\",\"e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335\",\"core\",\"set\"]\n",
+                "object" => "[\"2026\",\"e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335\",\"core\",\"object\"]\n",
                 _ => unreachable!(),
             };
             assert_eq!(entry.resolution(), &crate::resolved_ast::NameResolution::ResolvedBuiltin(crate::resolved_ast::BuiltinRef::new(crate::resolved_ast::BuiltinId::new(builtin), range(ast.source_id, start, end), spelling)));
             candidates.push(crate::names::NameReferenceCandidate::unqualified(entry.site().clone(), entry.origin().clone(), start));
         }
         let builtins = [
-            crate::names::BuiltinNameProjection::new(crate::resolved_ast::BuiltinId::new("[\"2026\",\"4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435\",\"miz_core\",\"set\"]\n"), "set"),
-            crate::names::BuiltinNameProjection::new(crate::resolved_ast::BuiltinId::new("[\"2026\",\"4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435\",\"miz_core\",\"object\"]\n"), "object"),
+            crate::names::BuiltinNameProjection::new(crate::resolved_ast::BuiltinId::new("[\"2026\",\"e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335\",\"core\",\"set\"]\n"), "set"),
+            crate::names::BuiltinNameProjection::new(crate::resolved_ast::BuiltinId::new("[\"2026\",\"e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335\",\"core\",\"object\"]\n"), "object"),
         ];
         assert_eq!(result, crate::names::SymbolNameResolver::new(&[], &builtins).resolve(&module, &namespace, &candidates));
         assert_eq!(crate::names::source_theorem_builtin_type_reference_candidates(&ast, &arena, &env).unwrap(), Some(result));
@@ -5646,7 +5646,7 @@ fn source_theorem_resolved_ast_preserves_complete_semantic_snapshot() {
             let origin = SemanticOrigin::new(ast.source_id, module.clone(), SourceAnchor::Range(head.range()), vec![u32::try_from(head.id().index()).unwrap()]);
             let id = expected_names.insert(crate::resolved_ast::NameRefEntry::new(
                 ReferenceSite::new(mapped, head.range(), spelling),
-                crate::resolved_ast::NameResolution::ResolvedBuiltin(crate::resolved_ast::BuiltinRef::new(crate::resolved_ast::BuiltinId::new(format!("[\"2026\",\"4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435\",\"miz_core\",\"{spelling}\"]\n")), head.range(), spelling)), origin));
+                crate::resolved_ast::NameResolution::ResolvedBuiltin(crate::resolved_ast::BuiltinRef::new(crate::resolved_ast::BuiltinId::new(format!("[\"2026\",\"e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335\",\"core\",\"{spelling}\"]\n")), head.range(), spelling)), origin));
             attachments.insert(mapped, (crate::resolved_ast::NodeReferenceKey::Name(id), crate::resolved_ast::NodeResolutionState::Resolved));
         }
         for (start, end, spelling) in citations {

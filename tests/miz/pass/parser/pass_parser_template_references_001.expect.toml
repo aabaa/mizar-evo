@@ -11,4 +11,4 @@ diagnostic_codes = []
 spec_refs = [
   "spec.en.syntax.template_arguments.parser",
 ]
-notes = "Active task-31 parse-only coverage for local, qualified, and grouped reference citations with template arguments, including the explicit logical predicate actual Schema[miz_core.in]."
+notes = "Active task-31 parse-only coverage for local, qualified, and grouped reference citations with template arguments, including the explicit logical predicate actual Schema[core.in]."

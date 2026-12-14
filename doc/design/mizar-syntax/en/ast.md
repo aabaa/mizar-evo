@@ -680,7 +680,7 @@ The table includes parser-produced nodes and historical semantic-test variants:
 | `SurfaceNodeKind::AttributeTestChain` | none | `SyntaxKind::AttributeTestChain` | parser task-13 attribute-only assertion body; owns one or more task-8 `AttributeRef` children |
 | `SurfaceNodeKind::PredicateApplication` | none | `SyntaxKind::PredicateApplication` | parser task-13 ordinary or mixed predicate chain; owns ordered `PredicateSegment` children |
 | `SurfaceNodeKind::PredicateSegment` | none | `SyntaxKind::PredicateSegment` | owns left and right term-list children, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token. Chain segments contain no `BuiltinPredicateApplication` child |
-| `SurfaceNodeKind::PredicateHead` | none | `SyntaxKind::PredicateHead` | owns a predicate symbol or template-local identifier. Reserved `in` is a direct token child, with optional `NamespacePath` and dot for qualified `miz_core.in`. Complete local declarations and aliases determine template capability per spelling |
+| `SurfaceNodeKind::PredicateHead` | none | `SyntaxKind::PredicateHead` | owns a predicate symbol or template-local identifier. Reserved `in` is a direct token child, with optional `NamespacePath` and dot for qualified `core.in`. Complete local declarations and aliases determine template capability per spelling |
 | `SurfaceNodeKind::InlinePredicateApplication` | none | `SyntaxKind::InlinePredicateApplication` | parser task-13 inline predicate call shape with identifier head and parenthesized term arguments |
 | `SurfaceNodeKind::PrefixFormula(SurfaceFormulaPrefixOperator)` | operator | `SyntaxKind::PrefixFormula` | parser task-14 fixed formula prefix, currently `not` |
 | `SurfaceNodeKind::BinaryFormula(SurfaceFormulaBinaryOperator)` | `connective: SurfaceFormulaConnective`, `repeated: bool` | `SyntaxKind::BinaryFormula` | parser task-14 fixed binary connective formula for `&`, `or`, `implies`, `iff`, including token-preserving repetition forms |
@@ -928,7 +928,7 @@ type head.
 ordinary and mixed predicate chains. Each segment may own left term operands,
 optional `does not` / `do not` negation tokens, either a `PredicateHead` or a
 direct fixed token, and right term operands. In a segment, reserved `in` is a
-direct token under `PredicateHead`. Qualified `miz_core.in` also owns a
+direct token under `PredicateHead`. Qualified `core.in` also owns a
 `NamespacePath` and dot. Other predicate heads wrap a symbol or template-local
 identifier. Complete local declarations and aliases determine template
 capability per spelling. Only a complete suffix for a template-capable spelling

@@ -3607,7 +3607,7 @@ impl<'a> SymbolNameResolver<'a> {
         if !candidates.is_empty() {
             return resolution_from_symbol_candidates(candidate, candidates);
         }
-        if namespace.as_str() != "miz_core"
+        if namespace.as_str() != "core"
             || !ModuleId::language_core().is_ok_and(|core| core == *module)
         {
             return unresolved_name(candidate, NameLookupClass::Symbol);

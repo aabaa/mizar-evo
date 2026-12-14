@@ -176,20 +176,20 @@ fn processor_builtin_tg_reproduces_the_owner_approved_canonical_record() {
         format!("{}\n", serde_json::to_string(&approved).unwrap()),
         record
     );
-    assert_eq!(record.len(), 3834);
+    assert_eq!(record.len(), 3830);
     assert_eq!(
         sha256(record.as_bytes()),
-        "e4b1eb2f3c3dff9793dbc888cc5a0fd262153f4cf332c2d0308e71485ba9f3f0"
+        "4b54bff68bee5a36a2b0ab95c0666b9f5886680c6f8ebabdd2896e20def9f468"
     );
     assert_eq!(
         digest.to_lower_hex(),
-        "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435"
+        "e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335"
     );
     let parsed = parse_canonical_json_bytes(record.as_bytes(), "processor builtin TG").unwrap();
     assert_eq!(canonical_json_bytes(&parsed), record.as_bytes());
     let value: Value = serde_json::from_str(record).unwrap();
     assert_eq!(value["edition"], "2026");
-    assert_eq!(value["module"], "miz_core");
+    assert_eq!(value["module"], "core");
     assert_eq!(
         value["declarations"]["in"]["arguments"],
         json!(["object", "set"])
@@ -221,7 +221,7 @@ fn processor_builtin_tg_refuses_changed_semantic_record_digests() {
             hasher.update(bytes.as_bytes());
             let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
             assert!(
-                TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", "in").is_none(),
+                TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").is_none(),
                 "changed {section:?}/{key}"
             );
         }
@@ -229,7 +229,7 @@ fn processor_builtin_tg_refuses_changed_semantic_record_digests() {
     // Hash raw mutations: callers supply a digest, not a replacement record.
     let changed_records = [
         ("2026", "2025"),
-        ("miz_core", "ordinary"),
+        ("core", "ordinary"),
         ("member(x,A)", "member(A,x)"),
         (
             "\"arguments\":[\"object\",\"set\"]",
@@ -261,7 +261,7 @@ fn processor_builtin_tg_refuses_changed_semantic_record_digests() {
         let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
         for selector in ["object", "set", "in"] {
             assert!(
-                TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).is_none()
+                TgDeclarationIdentity::from_builtin("2026", digest, "core", selector).is_none()
             );
         }
     }
@@ -277,9 +277,8 @@ fn processor_builtin_tg_is_the_target_of_historical_foundation_correspondence() 
         serde_json::from_slice(&fs::read(root.join("foundation/interface.json")).unwrap()).unwrap();
     let (record, digest) = builtin_tg_interface().unwrap();
     let builtin: Value = serde_json::from_str(record).unwrap();
-    let binding = |selector| {
-        TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).unwrap()
-    };
+    let binding =
+        |selector| TgDeclarationIdentity::from_builtin("2026", digest, "core", selector).unwrap();
     assert_eq!(builtin["static"]["widening"], json!([["set", "object"]]));
     assert_eq!(
         builtin["declarations"]["in"]["kind"],
@@ -330,7 +329,7 @@ fn processor_builtin_tg_is_the_target_of_historical_foundation_correspondence() 
             TgDeclarationIdentity::from_builtin(
                 "2026",
                 digest,
-                "miz_core",
+                "core",
                 declaration["label"].as_str().unwrap()
             )
             .is_none()
@@ -724,7 +723,7 @@ fn processor_builtin_tg_does_not_upgrade_stale_foundation_context_or_source() {
         TgDeclarationIdentity::from_builtin(
             packet["context"]["language_edition"].as_str().unwrap(),
             digest,
-            "miz_core",
+            "core",
             "in"
         )
         .is_none()

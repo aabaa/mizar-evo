@@ -665,7 +665,7 @@ task-35 `AnnotatedRegistrationContent` まで、compatibility `Token` wrapper、
 | `SurfaceNodeKind::AttributeTestChain` | なし | `SyntaxKind::AttributeTestChain` | parser task 13 の attribute-only assertion body。1 個以上の task-8 `AttributeRef` child を所有する |
 | `SurfaceNodeKind::PredicateApplication` | なし | `SyntaxKind::PredicateApplication` | parser task 13 の通常または混合 predicate chain。順序付き `PredicateSegment` child を所有する |
 | `SurfaceNodeKind::PredicateSegment` | なし | `SyntaxKind::PredicateSegment` | left / right term-list child、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を所有する。chain に `BuiltinPredicateApplication` child はない |
-| `SurfaceNodeKind::PredicateHead` | なし | `SyntaxKind::PredicateHead` | predicate symbol または template-local identifier を所有する。予約語 `in` は直接 token child であり、qualified `miz_core.in` では `NamespacePath` と dot も持つ。完結した local definition と alias が spelling ごとの template capability を決める |
+| `SurfaceNodeKind::PredicateHead` | なし | `SyntaxKind::PredicateHead` | predicate symbol または template-local identifier を所有する。予約語 `in` は直接 token child であり、qualified `core.in` では `NamespacePath` と dot も持つ。完結した local definition と alias が spelling ごとの template capability を決める |
 | `SurfaceNodeKind::InlinePredicateApplication` | なし | `SyntaxKind::InlinePredicateApplication` | parser task 13 の identifier head と parenthesized term argument を持つ inline predicate call shape |
 | `SurfaceNodeKind::PrefixFormula(SurfaceFormulaPrefixOperator)` | operator | `SyntaxKind::PrefixFormula` | parser task 14 の fixed formula prefix。現在は `not` |
 | `SurfaceNodeKind::BinaryFormula(SurfaceFormulaBinaryOperator)` | `connective: SurfaceFormulaConnective`、`repeated: bool` | `SyntaxKind::BinaryFormula` | parser task 14 の `&`、`or`、`implies`、`iff` fixed binary connective formula。token-preserving repetition form を含む |
@@ -887,7 +887,7 @@ capture identity/typeは増やさず、quantified subtreeはopaqueのまま。
 `PredicateApplication` は通常および混合 predicate chain の source-order `PredicateSegment`
 child を所有する。各 segment は left term operand、任意の `does not` / `do not` negation token、
 `PredicateHead` または直接の固定 token、right term operand を持てる。segment 内の予約語 `in` は
-`PredicateHead` 直下の token である。qualified `miz_core.in` では `NamespacePath` と dot も持つ。
+`PredicateHead` 直下の token である。qualified `core.in` では `NamespacePath` と dot も持つ。
 その他の `PredicateHead` は symbol または template-local identifier を包む。完結した local
 definition と alias が spelling ごとの template capability を決める。template-capable spelling
 の完結した suffix だけを task-31 `TemplateArguments` として所有する。Task 13 の binary node 分離と `a < b = c` の拒否は過去の挙動である．

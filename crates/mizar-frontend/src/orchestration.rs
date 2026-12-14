@@ -1599,28 +1599,24 @@ mod tests {
             ("pred Mem: x in[t] y means x = y;", "x in[a,b]", true),
             ("pred Mem: x in[t] y means x = y;", "x in[t] y", true),
             ("pred Mem: x in[t] y means x = y;", "x in ([a,b])", false),
+            ("pred Mem: x in[t] y means x = y;", "x core.in [a,b]", false),
             (
-                "pred Mem: x in[t] y means x = y;",
-                "x miz_core.in [a,b]",
-                false,
-            ),
-            (
-                "redefine pred Mem: x miz_core.in y means x = y; coherence by Ref;",
+                "redefine pred Mem: x core.in y means x = y; coherence by Ref;",
                 "x in y",
                 false,
             ),
             (
-                "synonym y contains x for x miz_core.in y;",
+                "synonym y contains x for x core.in y;",
                 "y contains x in z",
                 false,
             ),
             (
-                "synonym y contains x for x miz_core.in y;",
+                "synonym y contains x for x core.in y;",
                 "y contains [a,b]",
                 false,
             ),
             (
-                "synonym y contains x for x miz_core.in y; synonym y encloses x for y contains x;",
+                "synonym y contains x for x core.in y; synonym y encloses x for y contains x;",
                 "y encloses [a,b]",
                 false,
             ),

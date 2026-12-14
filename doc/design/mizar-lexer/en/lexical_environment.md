@@ -377,7 +377,7 @@ Tests should cover:
 
 ## Step 5A.5 Local Notation Alias Collection
 
-Reserved `in` stays a keyword. A declaration or alternative headed by it registers neither the head nor its loci. An original headed by `in`, including `miz_core.in`, identifies a predicate alias. Exclude the original loci when selecting its alternative spelling.
+Reserved `in` stays a keyword. A declaration or alternative headed by it registers neither the head nor its loci. An original headed by `in`, including `core.in`, identifies a predicate alias. Exclude the original loci when selecting its alternative spelling.
 
 For a current-module `synonym` or `antonym`, the collector excludes enclosing
 definition parameters from both pattern spelling selections. It matches the
