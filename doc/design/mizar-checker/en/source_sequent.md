@@ -21,3 +21,18 @@ No proof is accepted. General root selection, imported definitions and Kernel
 candidate authentication remain with their owning phases. Test families cover
 the actual Base client, omitted inclusion, premise authorization and budget,
 competition, typing, provenance, alpha renaming and determinism.
+
+`check_module_references` separately consumes the entry module's original use
+sites from `ModuleResolver`. Imported targets retain their declaring package
+and module. Symbol anchors select the original predicate, theorem or Algorithm
+header. Binary predicate formals follow
+pattern order. Algorithm formals follow parameter order and obtain object/set
+types from enclosing definition bindings. Duplicate formals, templates, complex
+types and complex actual terms are outside this bounded profile. Bare actuals
+must have an enclosing binding. Only set-to-object widening is allowed.
+Arity and binding/type failures report `checker.arity` and
+`checker.operand-type`. Unsupported application shapes report
+`checker.unsupported-application`. Primitive membership uses its resolved core
+identity. Citation checking authenticates the target declaration without
+inspecting proof bodies. This reference check returns the same occurrence table
+and supplies no proof, contract, body-validation or executable admission credit.

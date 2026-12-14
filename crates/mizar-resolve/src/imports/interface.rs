@@ -1,0 +1,896 @@
+//! Locked source interfaces and the references owned by one importing module.
+
+use super::*;
+use crate::env::{NamespacePath, SymbolEntry, SymbolEnv, SymbolKind, Visibility};
+use crate::names::{
+    BuiltinNameProjection, NameReferenceCandidate, NameSymbolProjection, SymbolNameResolver,
+};
+use crate::resolved_ast::{
+    BuiltinId, NameRefTable, NameResolution, ReferenceSite, ResolvedNodeId as Id, SemanticOrigin,
+    SurfaceResolvedArena, SymbolId,
+};
+use mizar_artifact::module_summary::SourceRangeSummary;
+use mizar_syntax::SurfaceNodeKind as K;
+
+#[derive(Debug)]
+struct ModuleSource {
+    arena: SurfaceResolvedArena,
+    symbols: SymbolEnv,
+    declarations: BTreeMap<SymbolId, Id>,
+    parents: BTreeMap<Id, Id>,
+}
+
+/// Source-bound resolution of a locked entry and its reachable interfaces.
+/// The retained sources authenticate references, without admitting claims.
+#[derive(Debug)]
+pub struct ModuleResolver {
+    sources: BTreeMap<ModuleId, ModuleSource>,
+    imports: PublishedImportView,
+    summary: ModuleSummary,
+}
+
+impl ModuleResolver {
+    pub fn entry(&self) -> &ModuleId {
+        self.imports.module()
+    }
+
+    pub fn source(
+        &self,
+        module: &ModuleId,
+    ) -> Option<(&SurfaceResolvedArena, &crate::env::SymbolEnv)> {
+        self.sources
+            .get(module)
+            .map(|input| (&input.arena, &input.symbols))
+    }
+
+    pub fn imports(&self) -> &PublishedImportView {
+        &self.imports
+    }
+
+    pub fn summary(&self) -> &ModuleSummary {
+        &self.summary
+    }
+
+    /// Reproduce all supplied summaries from the locked source graph before use.
+    pub fn load(
+        workspace: &mizar_session::WorkspaceRoot,
+        entry: &ModuleId,
+        expected_source: Hash,
+        snapshot: mizar_session::BuildSnapshotId,
+        ids: &dyn mizar_session::SessionIdAllocator,
+        supplied: &BTreeMap<ModuleId, CanonicalJson>,
+    ) -> Result<Self, String> {
+        use crate::module_index::{ModuleIndex, ModuleIndexEntry, ModuleIndexLocation};
+        use mizar_artifact::module_summary::{
+            ModuleSummaryReadOptions, module_summary_json, read_module_summary,
+        };
+        use mizar_frontend::{
+            lexical_env::LexicalEnvironmentRequest,
+            orchestration::Frontend,
+            parsing::MizarParserSeam,
+            source::{FrontendSourceLoader, register_source_unit, source_unit_from_loaded},
+            span_bridge::SpanBridge,
+        };
+        use mizar_session::{
+            DiskSourceLoader, SourceInput, SourceLoader, SourceOriginInput, normalize_source_path,
+        };
+
+        let packages = mizar_build::planner::read_cargo_workspace(
+            workspace,
+            &env!("CARGO_PKG_VERSION")
+                .parse()
+                .map_err(|_| "intake.version")?,
+        )?;
+        let mut index = ModuleIndex {
+            packages: Vec::new(),
+            namespace_bindings: Vec::new(),
+            modules: Vec::new(),
+            dependency_summaries: Vec::new(),
+        };
+        let mut contexts = BTreeMap::new();
+        for (key, package) in &packages {
+            let mut roots = BTreeMap::from([(key.name.clone(), package.package_id.clone())]);
+            for (alias, dependency) in &package.dependencies {
+                roots.insert(alias.clone(), packages[dependency].package_id.clone());
+            }
+            contexts.insert(package.package_id.as_str(), (package, key, roots));
+            for file in &package.files {
+                let path = ModulePath::new(
+                    file.source_relative_path
+                        .strip_suffix(".miz")
+                        .ok_or("intake.path")?
+                        .replace('/', "."),
+                );
+                index.modules.push(ModuleIndexEntry {
+                    module: IndexedModuleId::new(package.package_id.clone(), path.clone()),
+                    package_id: package.package_id.clone(),
+                    module_path: path,
+                    edition: package.edition.clone(),
+                    location: ModuleIndexLocation::WorkspaceFile {
+                        source_root: "src".into(),
+                        normalized_path: file.normalized_path.clone(),
+                        source_relative_path: file.source_relative_path.clone(),
+                    },
+                });
+            }
+        }
+        let index = ModuleIndexInput::new(&index);
+        let resolver = |id: &ModuleId| -> Result<_, String> {
+            Ok(ImportPathResolver {
+                module_index: index,
+                cargo_roots: Some(
+                    &contexts
+                        .get(id.package().as_str())
+                        .ok_or("intake.package")?
+                        .2,
+                ),
+            })
+        };
+        let core = ModuleId::language_core()?;
+        let mut pending = vec![entry.clone()];
+        let mut inputs = BTreeMap::new();
+        let mut candidates = Vec::new();
+        while let Some(module) = pending.pop() {
+            if inputs.contains_key(&module) {
+                continue;
+            }
+            let current = index
+                .module(&indexed_module_id(&module))
+                .map_err(|_| "intake.module")?;
+            let ModuleIndexLocation::WorkspaceFile {
+                normalized_path, ..
+            } = &current.location
+            else {
+                return Err("intake.path".into());
+            };
+            let package = contexts[module.package().as_str()].0;
+            let path = package.root.join(normalized_path);
+            let loader = DiskSourceLoader::new(&package.root);
+            let loaded = loader
+                .load(
+                    snapshot,
+                    SourceInput {
+                        package_id: package.package_id.clone(),
+                        module_path: module.path().clone(),
+                        normalized_path: normalize_source_path(&package.root, &path)
+                            .map_err(|_| "intake.path")?,
+                        edition: package.edition.clone(),
+                        origin: SourceOriginInput::Disk { path: path.clone() },
+                    },
+                    ids,
+                )
+                .map_err(|error| error.to_string())?;
+            let source = source_unit_from_loaded(loaded, path);
+            if &module == entry && source.source_hash != expected_source {
+                return Err("intake.source-mismatch".into());
+            }
+            let mut bridge = SpanBridge::new();
+            register_source_unit(&mut bridge, &source).map_err(|_| "intake.source-map")?;
+            let pre = mizar_frontend::preprocess::preprocess(&source, &mut bridge)
+                .map_err(|_| "intake.preprocess")?;
+            let paths = ImportPathCandidate::from_frontend_imports(&LexicalEnvironmentRequest {
+                source_id: source.source_id,
+                import_stubs: &pre.import_stubs,
+                edition: source.edition.clone(),
+            })
+            .ok_or("path.invalid-prelude")?;
+            let resolution = resolver(&module)?.resolve(&module, &paths);
+            if let Some(failure) = resolution.unresolved().first() {
+                return Err(format!("path.{:?}", failure.class()));
+            }
+            let mut edges = resolution.module_candidates(module.clone());
+            edges.imports.retain(|edge| edge.target() != &core);
+            pending.extend(edges.imports().iter().map(|edge| edge.target.clone()));
+            candidates.push(edges);
+            inputs.insert(module, (source, loader, resolution));
+        }
+
+        let graph = ImportGraphBuilder::new(index)
+            .build(&candidates)
+            .map_err(|_| "graph.invalid-edge")?;
+        if graph.has_cycles() {
+            return Err("graph.cycle".into());
+        }
+        let (_, digest) = crate::resolved_ast::builtin_tg_interface().ok_or("intake.core")?;
+        // The virtual module has no source declarations. Only the builtin identity
+        // licenses membership, including through an explicitly forwarded alias.
+        let empty = |id: &ModuleId, hash: Hash, version: Option<String>| ModuleSummary {
+            schema_version: mizar_artifact::module_summary::current_schema_version(),
+            module: ModuleSummaryIdentity {
+                package_id: id.package().as_str().into(),
+                module_path: id.path().as_str().into(),
+                package_version: version,
+                lockfile_identity: None,
+                language_edition: "2026".into(),
+            },
+            source_hash: hash,
+            interface_hash: hash,
+            exported_symbols: vec![],
+            exported_labels: vec![],
+            reexports: vec![],
+            dependency_interfaces: vec![],
+            lexical_summary: mizar_artifact::module_summary::ModuleLexicalSummary {
+                schema_version: "mizar-resolve/exported-lexical/v1".into(),
+                fingerprint: None,
+                contributions: vec![],
+            },
+        };
+        let mut prelude = empty(&core, digest, None);
+        prelude
+            .refresh_interface_hash()
+            .map_err(|e| e.to_string())?;
+        if supplied
+            .keys()
+            .any(|id| id != &core && !inputs.contains_key(id))
+        {
+            return Err("summary.foreign-module".into());
+        }
+        if let Some(saved) = supplied.get(&core) {
+            if !inputs.values().any(|(_, _, imports)| {
+                imports
+                    .resolved()
+                    .iter()
+                    .any(|binding| binding.target() == &core)
+            }) {
+                return Err("summary.foreign-module".into());
+            }
+            // Keep the edition's own prelude even when the saved copy matches.
+            if module_summary_json(&prelude).map_err(|e| e.to_string())? != *saved {
+                return Err("summary.interface-mismatch".into());
+            }
+        }
+        let mut summaries = BTreeMap::from([(core, prelude)]);
+        let mut sources = BTreeMap::new();
+        for module in graph.graph().topological_order() {
+            let (source, loader, imports) = inputs.remove(module).ok_or("intake.module")?;
+            let text =
+                std::fs::read_to_string(&source.file_path).map_err(|_| "intake.source-mismatch")?;
+            let frontend = Frontend::new(
+                FrontendSourceLoader::new(loader),
+                ImportLexicon(&imports, &summaries),
+                MizarParserSeam,
+            );
+            let (output, witness) = frontend
+                .run_loaded_with_comment_metadata(source.clone(), &text)
+                .map_err(|e| e.to_string())?;
+            if !output.diagnostics.is_empty() {
+                return Err(format!("frontend.{:?}", output.diagnostics));
+            }
+            let arena = SurfaceResolvedArena::lower_edition_bound_frontend(
+                &output,
+                Some(&source),
+                witness.as_ref(),
+            )?;
+            let view = resolver(module)?
+                .publish(&output, &source, |id, _, _| {
+                    summaries.get(&index.resolver_module_id(id)).cloned()
+                })
+                .ok_or("export.not-imported")?;
+            if view.resolution.has_unresolved() {
+                return Err("path.invalid-prelude".into());
+            }
+            let ast = output.ast.as_ref().ok_or("intake.missing-ast")?;
+            let shells = crate::declarations::DeclarationShellCollector::new(ast, module).collect();
+            let collected = crate::symbols::SignatureProjectionExtractor::new(
+                ast,
+                &shells,
+                crate::env::NamespacePath::new(module.path().as_str()),
+            )
+            .collect(module);
+            if !collected.diagnostics().is_empty() {
+                return Err("declaration.conflict".into());
+            }
+            let mut base = empty(
+                module,
+                source.source_hash,
+                Some(contexts[module.package().as_str()].1.version.to_string()),
+            );
+            base.lexical_summary.contributions = collected
+                .export_frontend_lexical_contributions(&output, &base.module)
+                .ok_or("declaration.unsupported-notation")?;
+
+            // Use original header tokens, never the opaque local signature (it includes bodies).
+            let mut declarations = BTreeMap::new();
+            for symbol in collected.env().symbols().iter() {
+                let range = source_range(symbol.origin())?;
+                let shell = shells
+                    .declarations()
+                    .iter()
+                    .find(|shell| shell.range() == range)
+                    .ok_or("declaration.missing-origin")?;
+                let id = arena
+                    .resolved_node_for(shell.node_id())
+                    .ok_or("declaration.missing-origin")?;
+                declarations.insert(symbol.symbol().clone(), id);
+                if symbol.visibility() != Visibility::Public {
+                    continue;
+                }
+                let origin_id = symbol.symbol().local().as_str();
+                let (kind, spelling) = match symbol.kind() {
+                    SymbolKind::Predicate => {
+                        let shape = base
+                            .lexical_summary
+                            .contributions
+                            .iter()
+                            .find(|row| row.key == origin_id)
+                            .and_then(|row| {
+                                mizar_lexer::ExportedSymbolShape::from_canonical_bytes(
+                                    row.payload.as_bytes(),
+                                )
+                            })
+                            .ok_or("declaration.unsupported-notation")?;
+                        ("predicate", shape.spelling)
+                    }
+                    SymbolKind::Theorem => ("theorem", symbol.primary_spelling().to_owned()),
+                    SymbolKind::Algorithm => ("algorithm", symbol.primary_spelling().to_owned()),
+                    _ => return Err("declaration.unsupported-interface".into()),
+                };
+                let mut header = Vec::new();
+                if let Some(block) = shell.parent().and_then(|id| shells.declaration(id)) {
+                    let block = ast
+                        .node_view(block.node_id())
+                        .ok_or("declaration.missing-block")?;
+                    for parameter in block.child_views().filter(|n| {
+                        n.kind() == &K::DefinitionParameter && n.range().end <= range.start
+                    }) {
+                        header.extend(tokens(
+                            &arena,
+                            arena
+                                .resolved_node_for(parameter.id())
+                                .ok_or("declaration.missing-parameter")?,
+                        )?);
+                    }
+                }
+                let first = header.len();
+                header.extend(tokens(&arena, id)?.into_iter().take_while(|token| {
+                    !matches!(
+                        token.as_str(),
+                        "means" | "proof" | "by" | "from" | "do" | ";"
+                    )
+                }));
+                let mut row = ExportedSymbolSummary {
+                    origin_id: origin_id.to_owned(),
+                    fully_qualified_name: format!(
+                        "{}::{}::{spelling}",
+                        base.module.package_id, base.module.module_path
+                    ),
+                    namespace_path: vec![],
+                    visibility: "public".into(),
+                    declaration_kind: kind.into(),
+                    source_range: SourceRangeSummary {
+                        start_byte: range.start as u64,
+                        end_byte: range.end as u64,
+                    },
+                    rendered_signature: header.join(" "),
+                    interface_fingerprint: source.source_hash,
+                    proof_status: None,
+                };
+                row.interface_fingerprint = row
+                    .compute_interface_fingerprint(base.schema_version, &base.module)
+                    .map_err(|e| e.to_string())?;
+                if let [keyword, label, colon, ..] = &header[first..]
+                    && colon == ":"
+                    && matches!(keyword.as_str(), "pred" | "theorem")
+                {
+                    base.exported_labels.push(ExportedLabelSummary {
+                        origin_id: row.origin_id.clone(),
+                        label: label.clone(),
+                        owner_fully_qualified_name: row.fully_qualified_name.clone(),
+                        visibility: row.visibility.clone(),
+                        source_range: row.source_range,
+                        target_kind: if kind == "predicate" {
+                            "definition"
+                        } else {
+                            "theorem"
+                        }
+                        .into(),
+                    });
+                }
+                base.exported_symbols.push(row);
+            }
+            base.refresh_interface_hash().map_err(|e| e.to_string())?;
+            let mut summary = view
+                .compose_summary(base)
+                .ok_or("summary.invalid-composition")?;
+            if let Some(value) = supplied.get(module) {
+                let read = read_module_summary(value, ModuleSummaryReadOptions::default())
+                    .map_err(|_| "summary.invalid")?;
+                if read.module != summary.module {
+                    return Err("summary.foreign-module".into());
+                }
+                if read.source_hash != source.source_hash {
+                    return Err("summary.stale-source".into());
+                }
+                if module_summary_json(&summary).map_err(|e| e.to_string())? != *value {
+                    return Err("summary.interface-mismatch".into());
+                }
+                summary = read;
+            }
+            let (_, parents) = crate::names::validate_variable_surface_with_mode(ast, true)
+                .map_err(|_| "name.invalid-scope")?;
+            let parents = parents
+                .into_iter()
+                .map(|(child, parent)| {
+                    Some((
+                        arena.resolved_node_for(child)?,
+                        arena.resolved_node_for(parent)?,
+                    ))
+                })
+                .collect::<Option<_>>()
+                .ok_or("name.invalid-scope")?;
+            sources.insert(
+                module.clone(),
+                ModuleSource {
+                    arena,
+                    symbols: collected.into_env(),
+                    declarations,
+                    parents,
+                },
+            );
+            if module == entry {
+                return Ok(Self {
+                    sources,
+                    imports: view,
+                    summary,
+                });
+            }
+            summaries.insert(module.clone(), summary);
+        }
+        Err("graph.missing-entry".into())
+    }
+}
+
+struct ImportLexicon<'a>(
+    &'a ImportPathResolution,
+    &'a BTreeMap<ModuleId, ModuleSummary>,
+);
+
+impl mizar_frontend::lexical_env::LexicalSummaryProvider for ImportLexicon<'_> {
+    fn resolve_imports(
+        &self,
+        request: &mizar_frontend::lexical_env::LexicalEnvironmentRequest<'_>,
+    ) -> Result<
+        mizar_frontend::lexical_env::ResolvedImports,
+        mizar_frontend::lexical_env::FrontendLexicalEnvironmentError,
+    > {
+        use mizar_frontend::lexical_env::{
+            FrontendLexicalEnvironmentError, ModuleLexicalSummary, ResolvedImport,
+            ResolvedImportEntry, ResolvedImports,
+        };
+        let unavailable = || FrontendLexicalEnvironmentError::ProviderUnavailable {
+            message: "missing or invalid source lexical summary".into(),
+        };
+        let mut pending = self
+            .0
+            .resolved
+            .iter()
+            .map(|b| b.target.clone())
+            .collect::<Vec<_>>();
+        let mut visible = BTreeSet::new();
+        let mut shapes = Vec::new();
+        while let Some(module) = pending.pop() {
+            if !visible.insert(module.clone()) {
+                continue;
+            }
+            let summary = self.1.get(&module).ok_or_else(unavailable)?;
+            pending.extend(
+                summary
+                    .reexports
+                    .iter()
+                    .map(|edge| summary_module(&edge.target_module)),
+            );
+            for row in &summary.lexical_summary.contributions {
+                shapes.push(
+                    mizar_lexer::ExportedSymbolShape::from_canonical_bytes(row.payload.as_bytes())
+                        .ok_or_else(unavailable)?,
+                );
+            }
+        }
+        // One lexical environment retains all same-spelling candidates. Their
+        // source_module and symbol_id stay bound to the separate declarations.
+        let module_id = mizar_lexer::ModuleId::new(mizar_artifact::store::canonical_json_string(
+            &CanonicalJson::array(
+                visible
+                    .iter()
+                    .map(|id| self.1[id].module.canonical_json())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| unavailable())?,
+            ),
+        ));
+        let imports = request
+            .import_stubs
+            .iter()
+            .enumerate()
+            .map(|(stub_ordinal, stub)| ResolvedImportEntry {
+                stub_ordinal,
+                stub_span: stub.span,
+                import: ResolvedImport {
+                    module_id: module_id.clone(),
+                },
+            })
+            .collect();
+        Ok(ResolvedImports {
+            imports,
+            summaries: vec![
+                ModuleLexicalSummary::from_exported_symbols(module_id, shapes)
+                    .ok_or_else(unavailable)?,
+            ],
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
+impl ModuleResolver {
+    /// Resolves supported original-source occurrences against the locked import view.
+    pub fn references(&self) -> Result<NameRefTable, String> {
+        let invalid = || "name.unresolved: unsupported source occurrence".to_owned();
+        let (source, env) = self.source(self.entry()).ok_or_else(invalid)?;
+        let imports = self.imports();
+        let surfaces = imports
+            .visible_surfaces()
+            .ok_or_else(invalid)?
+            .collect::<Vec<_>>();
+        let core = ModuleId::language_core()?;
+        let namespace = NamespacePath::new(source.module().path().as_str());
+        let mut table = NameRefTable::new();
+        let mut occurrences = Vec::new();
+        for (id, node) in source.arena().iter() {
+            let parts = match (node.kind(), node.children()) {
+                (K::PredicateSegment, [_, head, _]) => tokens(source, *head)?,
+                (K::BuiltinPredicateApplication, [_, head, _]) if matches!(source.arena().node(*head).map(|n|n.kind()), Some(K::Token(t)) if t.text.as_ref()=="in") =>
+                {
+                    vec!["in".to_owned()]
+                }
+                (K::ApplicationTerm, [callee, ..]) => tokens(source, *callee)?,
+                (K::SelectorAccess, [base, dot, name, _, ..]) => {
+                    let mut parts = tokens(source, *base)?;
+                    parts.extend(tokens(source, *dot)?);
+                    parts.extend(tokens(source, *name)?);
+                    parts
+                }
+                (K::Reference | K::QualifiedReference, _) => tokens(source, id)?,
+                (K::InlinePredicateApplication, _) => {
+                    return Err("name.unsupported-application".into());
+                }
+                (
+                    K::PredicateSegment
+                    | K::ApplicationTerm
+                    | K::GroupedReference
+                    | K::BulkReference,
+                    _,
+                ) => return Err(invalid()),
+                _ => continue,
+            };
+            if parts.is_empty()
+                || parts.iter().enumerate().any(
+                    |(i, text)| {
+                        if i % 2 == 1 { text != "." } else { text == "." }
+                    },
+                )
+                || parts.len() % 2 == 0
+            {
+                return Err(invalid());
+            }
+            let path = parts.into_iter().step_by(2).collect::<Vec<_>>();
+            occurrences.push((source_range(node.origin())?.start, id, path));
+        }
+        occurrences.sort();
+        for (_, id, path) in occurrences {
+            let node = source.arena().node(id).ok_or_else(invalid)?;
+            let spelling = path.last().ok_or_else(invalid)?;
+            let qualified = path.len() > 1;
+            if qualified && self.binding(self.entry(), id, &path[0])?.is_some() {
+                return Err(format!("name.hidden-qualifier: {}", path[0]));
+            }
+            let citation = matches!(node.kind(), K::Reference | K::QualifiedReference);
+            let kind_matches = |entry: &SymbolEntry| match node.kind() {
+                K::ApplicationTerm | K::SelectorAccess => entry.kind() == SymbolKind::Algorithm,
+                K::Reference | K::QualifiedReference => matches!(
+                    entry.kind(),
+                    SymbolKind::Predicate | SymbolKind::Theorem | SymbolKind::Lemma
+                ),
+                _ => entry.kind() == SymbolKind::Predicate,
+            };
+            let mut selected = BTreeMap::new();
+            let mut private = false;
+            let mut builtin =
+                !citation && spelling == "in" && (!qualified || path == ["core", "in"]);
+            let at = source_range(node.origin())?;
+            let mut local_signatures = Vec::new();
+            if !qualified {
+                if matches!(node.kind(), K::ApplicationTerm)
+                    && self.binding(self.entry(), id, spelling)?.is_some()
+                {
+                    return Err(format!("name.hidden-callee: {spelling}"));
+                }
+                for local in env.symbols().iter().filter(|entry| kind_matches(entry)) {
+                    if source_range(local.origin())?.end <= at.start
+                        && self.matches(local, spelling, citation)?
+                    {
+                        selected.insert(local.symbol(), local);
+                        if !citation {
+                            local_signatures.push(self.signature(local)?);
+                        }
+                    }
+                }
+            }
+            for (binding, summary) in &surfaces {
+                if qualified && (path.len() != 2 || path[0] != binding.alias()) {
+                    continue;
+                }
+                let owner = summary_module(&summary.module);
+                if owner == core {
+                    builtin |= !citation && spelling == "in";
+                    continue;
+                }
+                let (_, imported) = self.source(&owner).ok_or_else(invalid)?;
+                for entry in imported
+                    .symbols()
+                    .iter()
+                    .filter(|entry| kind_matches(entry))
+                {
+                    if entry.visibility() == Visibility::Private {
+                        private |= self.matches(entry, spelling, citation)?;
+                        continue;
+                    }
+                    let origin = entry.symbol().local().as_str();
+                    let exported = if citation {
+                        summary
+                            .exported_labels
+                            .iter()
+                            .any(|row| row.origin_id == origin && row.label == *spelling)
+                    } else {
+                        summary.exported_symbols.iter().any(|row| {
+                            row.origin_id == origin
+                                && row.fully_qualified_name.rsplit("::").next() == Some(spelling)
+                        })
+                    };
+                    if !exported
+                        || (!local_signatures.is_empty()
+                            && local_signatures.contains(&self.signature(entry)?))
+                    {
+                        continue;
+                    }
+                    selected.insert(entry.symbol(), entry);
+                }
+            }
+            if (builtin && !selected.is_empty())
+                || (!local_signatures.is_empty() && selected.len() > 1)
+            {
+                return Err(format!("name.ambiguous: {spelling}"));
+            }
+            let mut projections = Vec::new();
+            for (symbol, entry) in selected {
+                let range = source_range(entry.origin())?;
+                projections.push(if symbol.module() == self.entry() {
+                    NameSymbolProjection::current_module(
+                        symbol.clone(),
+                        namespace.clone(),
+                        spelling,
+                        entry.kind(),
+                        entry.visibility(),
+                        range,
+                        range.start,
+                    )
+                } else {
+                    NameSymbolProjection::imported(
+                        symbol.clone(),
+                        namespace.clone(),
+                        spelling,
+                        entry.kind(),
+                        entry.visibility(),
+                        range,
+                    )
+                });
+            }
+            let builtins = if builtin {
+                vec![BuiltinNameProjection::new(
+                    BuiltinId::language_core("in")?,
+                    "in",
+                )]
+            } else {
+                Vec::new()
+            };
+            let candidate = NameReferenceCandidate::unqualified(
+                ReferenceSite::new(id, source_range(node.origin())?, spelling),
+                node.origin().clone(),
+                source_range(node.origin())?.start,
+            );
+            let resolution = SymbolNameResolver::new(&projections, &builtins).resolve(
+                source.module(),
+                &namespace,
+                &[candidate],
+            );
+            let (_, entry) = resolution.table().iter().next().ok_or_else(invalid)?;
+            match entry.resolution() {
+                NameResolution::Resolved(_) | NameResolution::ResolvedBuiltin(_) => {
+                    table.insert(entry.clone());
+                }
+                NameResolution::Ambiguous(_) => return Err(format!("name.ambiguous: {spelling}")),
+                _ if private => return Err(format!("name.private: {spelling}")),
+                _ => return Err(format!("name.unresolved: {}", path.join("."))),
+            }
+        }
+        Ok(table)
+    }
+
+    /// Original declaration for a key resolved against this graph.
+    pub fn declaration(&self, symbol: &SymbolId) -> Result<Id, String> {
+        self.sources
+            .get(symbol.module())
+            .and_then(|m| m.declarations.get(symbol).copied())
+            .ok_or_else(|| "name.missing-origin".into())
+    }
+
+    /// Locate the nearest active declaration, never a binder from a sibling scope.
+    pub fn binding_type(
+        &self,
+        module: &ModuleId,
+        site: Id,
+        name: &str,
+    ) -> Result<Option<Id>, String> {
+        let binding = self.binding(module, site, name)?;
+        if let Some(id) = binding
+            && self.sources[module]
+                .arena
+                .arena()
+                .node(id)
+                .map(|n| n.kind())
+                != Some(&K::TypeExpression)
+        {
+            return Err("name.unsupported-scope".into());
+        }
+        Ok(binding)
+    }
+
+    fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {
+        let invalid = || "name.unsupported-scope".to_owned();
+        let input = self.sources.get(module).ok_or_else(invalid)?;
+        let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
+        let mut cursor = site;
+        while let Some(parent) = input.parents.get(&cursor).copied() {
+            let mut found = None;
+            for &sibling in node(parent)?
+                .children()
+                .iter()
+                .take_while(|id| **id != cursor)
+            {
+                let previous = node(sibling)?;
+                let segments = match previous.kind() {
+                    K::QuantifierVariableSegment => std::slice::from_ref(&sibling),
+                    K::DefinitionParameter
+                    | K::LetStatement
+                    | K::ReserveItem
+                    | K::VariableDeclaration => previous.children(),
+                    K::VariableBinding | K::ReserveSegment => std::slice::from_ref(&sibling),
+                    _ => continue,
+                };
+                for &id in segments {
+                    let segment = node(id)?;
+                    if !matches!(
+                        segment.kind(),
+                        K::QuantifierVariableSegment
+                            | K::QualifiedVariableSegment
+                            | K::VariableBinding
+                            | K::ReserveSegment
+                    ) {
+                        continue;
+                    }
+                    // An inferred local still hides a module alias, even when
+                    // its type is outside the supported header profile.
+                    let mut typed = if previous.kind() == &K::VariableDeclaration {
+                        previous.children().iter().copied().find(|child| {
+                            node(*child).is_ok_and(|n| n.kind() == &K::TypeExpression)
+                        })
+                    } else {
+                        None
+                    };
+                    let mut matched = false;
+                    for &child in segment.children() {
+                        match node(child)?.kind() {
+                            K::Token(t)
+                                if t.kind == SurfaceTokenKind::Identifier
+                                    && t.text.as_ref() == name =>
+                            {
+                                if matched {
+                                    return Err(invalid());
+                                }
+                                matched = true;
+                            }
+                            K::TypeExpression => typed = Some(child),
+                            _ => {}
+                        }
+                    }
+                    if matched && found.replace(typed.unwrap_or(id)).is_some() {
+                        return Err(invalid());
+                    }
+                }
+            }
+            if found.is_some() {
+                return Ok(found);
+            }
+            cursor = parent;
+        }
+        Ok(None)
+    }
+
+    fn matches(&self, entry: &SymbolEntry, spelling: &str, citation: bool) -> Result<bool, String> {
+        if entry.kind() != SymbolKind::Predicate {
+            return Ok(entry.primary_spelling() == spelling);
+        }
+        let arena = &self.sources[entry.symbol().module()].arena;
+        let node = arena
+            .arena()
+            .node(self.declaration(entry.symbol())?)
+            .ok_or("name.missing-origin")?;
+        let token_is = |id, text: &str| matches!(arena.arena().node(id).map(|n|n.kind()), Some(K::Token(t)) if t.text.as_ref()==text);
+        if citation {
+            return Ok(
+                matches!(node.children(), [_, label, colon, ..] if token_is(*label, spelling) && token_is(*colon, ":")),
+            );
+        }
+        Ok(node
+            .children()
+            .iter()
+            .filter_map(|child| arena.arena().node(*child))
+            .any(|node| {
+                node.kind() == &K::PredicatePattern
+                    && matches!(node.children(), [_, head, _] if token_is(*head, spelling))
+            }))
+    }
+
+    fn signature(&self, entry: &SymbolEntry) -> Result<Vec<String>, String> {
+        let module = entry.symbol().module();
+        let source = &self.sources[module].arena;
+        let owner = self.declaration(entry.symbol())?;
+        let node = source.arena().node(owner).ok_or("name.missing-origin")?;
+        let mut signature = vec![];
+        for &child in node.children() {
+            let kind = source
+                .arena()
+                .node(child)
+                .ok_or("name.missing-origin")?
+                .kind();
+            match kind {
+                K::PredicatePattern | K::AlgorithmParameters => {
+                    for token in tokens(source, child)? {
+                        if let Some(ty) = self.binding_type(module, owner, &token)? {
+                            let domain = tokens(source, ty)?;
+                            if domain.len() != 1 || !matches!(domain[0].as_str(), "object" | "set")
+                            {
+                                return Err("name.unsupported-signature".into());
+                            }
+                            signature.extend(domain);
+                        } else {
+                            signature.push(token);
+                        }
+                    }
+                }
+                K::TypeExpression => signature.extend(tokens(source, child)?),
+                K::TemplateLoci => return Err("name.unsupported-signature".into()),
+                _ => {}
+            }
+        }
+        Ok(signature)
+    }
+}
+
+fn source_range(origin: &SemanticOrigin) -> Result<SourceRange, String> {
+    match origin.anchor() {
+        SourceAnchor::Range(range) => Ok(*range),
+        _ => Err("name.missing-origin".into()),
+    }
+}
+
+fn tokens(source: &SurfaceResolvedArena, id: Id) -> Result<Vec<String>, String> {
+    let mut result = Vec::new();
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        let node = source.arena().node(id).ok_or("name.missing-origin")?;
+        if let K::Token(t) = node.kind() {
+            result.push(t.text.to_string());
+        }
+        pending.extend(node.children().iter().rev());
+    }
+    Ok(result)
+}

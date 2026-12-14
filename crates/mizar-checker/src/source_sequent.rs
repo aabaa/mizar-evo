@@ -4,7 +4,8 @@ use crate::type_checker::FormulaKind;
 use mizar_resolve::{
     env::{DefinitionKind, SymbolEnv, SymbolKind},
     resolved_ast::{
-        BuiltinId, RecoveryState, ResolvedNodeId as Id, SurfaceResolvedArena, SymbolId,
+        BuiltinId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
+        SurfaceResolvedArena, SymbolId,
     },
 };
 use mizar_session::{SourceAnchor, SourceRange};
@@ -313,6 +314,201 @@ impl Reader<'_> {
         let body = check.formula(FormulaKind::Implication, range, vec![guard, body], vec![]);
         check.formula(FormulaKind::Quantified, range, vec![body], binders.to_vec())
     }
+}
+
+/// Checks bounded applications against the original declarations in a module graph.
+/// This returns checked resolution occurrences, without admitting a proof or execution.
+pub fn check_module_references(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<NameRefTable, String> {
+    let unsupported = || "checker.unsupported-application".to_owned();
+    let operand = || "checker.operand-type".to_owned();
+    let check = || {
+        let (source, _) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+        let r = Reader(source);
+        let references = resolver.references()?;
+        let primitive = |r: &Reader<'_>, ty| {
+            let token = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+            let name = r.text(token)?;
+            if !matches!(name, "object" | "set") {
+                return Err(unsupported());
+            }
+            r.tokens(&[(token, name)])?;
+            BuiltinId::language_core(name)
+        };
+        let comma_list = |r: &Reader<'_>, children: &[Id]| {
+            if !children.is_empty() && children.len().is_multiple_of(2) {
+                return Err(unsupported());
+            }
+            let mut values = Vec::new();
+            for (index, id) in children.iter().copied().enumerate() {
+                if index % 2 == 0 {
+                    values.push(id);
+                } else {
+                    r.tokens(&[(id, ",")])?;
+                }
+            }
+            Ok(values)
+        };
+        for (_, reference) in references.iter() {
+            if reference.recovery() != RecoveryState::Normal {
+                return Err(unsupported());
+            }
+            let site = reference.site().node();
+            let actuals = match r.kind(site)? {
+                K::PredicateSegment | K::BuiltinPredicateApplication => {
+                    let [left, _, right] = r.parts(site, r.kind(site)?)?;
+                    vec![left, right]
+                }
+                K::ApplicationTerm | K::SelectorAccess => {
+                    let children = r.children(site, r.kind(site)?)?;
+                    let offset = if r.kind(site)? == &K::SelectorAccess {
+                        3
+                    } else {
+                        1
+                    };
+                    let [open, args @ .., close] =
+                        children.get(offset..).ok_or_else(unsupported)?
+                    else {
+                        return Err(unsupported());
+                    };
+                    r.tokens(&[(*open, "("), (*close, ")")])?;
+                    comma_list(&r, args)?
+                }
+                K::Reference | K::QualifiedReference => vec![],
+                _ => return Err(unsupported()),
+            };
+            let expected = match reference.resolution() {
+                NameResolution::ResolvedBuiltin(builtin)
+                    if builtin.builtin() == &BuiltinId::language_core("in")?
+                        && matches!(
+                            r.kind(site)?,
+                            K::PredicateSegment | K::BuiltinPredicateApplication
+                        ) =>
+                {
+                    vec![
+                        BuiltinId::language_core("object")?,
+                        BuiltinId::language_core("set")?,
+                    ]
+                }
+                NameResolution::Resolved(target) => {
+                    let (original, symbols) = resolver
+                        .source(target.symbol().module())
+                        .ok_or_else(unsupported)?;
+                    let symbol = symbols
+                        .symbols()
+                        .get(target.symbol())
+                        .ok_or_else(unsupported)?;
+                    let declaration = resolver.declaration(target.symbol())?;
+                    let p = &Reader(original);
+                    if matches!(r.kind(site)?, K::Reference | K::QualifiedReference) {
+                        if !matches!(
+                            (symbol.kind(), p.kind(declaration)?),
+                            (SymbolKind::Predicate, K::PredicateDefinition)
+                                | (SymbolKind::Theorem, K::TheoremItem)
+                        ) {
+                            return Err(unsupported());
+                        }
+                        continue;
+                    }
+                    let formals = match (symbol.kind(), r.kind(site)?) {
+                        (SymbolKind::Predicate, K::PredicateSegment) => {
+                            let children = p.children(declaration, &K::PredicateDefinition)?;
+                            let pattern = children
+                                .into_iter()
+                                .find(|id| {
+                                    p.kind(*id).is_ok_and(|kind| kind == &K::PredicatePattern)
+                                })
+                                .ok_or_else(unsupported)?;
+                            let [left, _, right] = p.parts(pattern, &K::PredicatePattern)?;
+                            vec![left, right]
+                        }
+                        (SymbolKind::Algorithm, K::ApplicationTerm | K::SelectorAccess) => {
+                            let children = p.children(declaration, &K::AlgorithmDefinition)?;
+                            let header = if let [termination, rest @ ..] = children.as_slice()
+                                && p.kind(*termination)? == &K::AlgorithmTerminationClause
+                            {
+                                let token = p.only(*termination, &K::AlgorithmTerminationClause)?;
+                                p.tokens(&[(token, "terminating")])?;
+                                rest
+                            } else {
+                                children.as_slice()
+                            };
+                            let [keyword, header @ ..] = header else {
+                                return Err(unsupported());
+                            };
+                            p.tokens(&[(*keyword, "algorithm")])?;
+                            let header = if let [label, colon, rest @ ..] = header
+                                && p.text(*colon).is_ok_and(|text| text == ":")
+                            {
+                                p.identifier(*label)?;
+                                p.tokens(&[(*colon, ":")])?;
+                                rest
+                            } else {
+                                header
+                            };
+                            let [name, parameters, arrow, result, .., body, semi] = header else {
+                                return Err(unsupported());
+                            };
+                            p.identifier(*name)?;
+                            p.tokens(&[(*arrow, "->"), (*semi, ";")])?;
+                            primitive(p, *result)?;
+                            if p.kind(*body)? != &K::AlgorithmBody {
+                                return Err(unsupported());
+                            }
+                            let parameters = p.children(*parameters, &K::AlgorithmParameters)?;
+                            let [open, names @ .., close] = parameters.as_slice() else {
+                                return Err(unsupported());
+                            };
+                            p.tokens(&[(*open, "("), (*close, ")")])?;
+                            comma_list(p, names)?
+                        }
+                        _ => return Err(unsupported()),
+                    };
+                    let mut names = Vec::new();
+                    let mut types = Vec::new();
+                    for formal in formals {
+                        let name = p.identifier(formal)?;
+                        if names.contains(&name) {
+                            return Err(unsupported());
+                        }
+                        names.push(name);
+                        let ty = resolver
+                            .binding_type(original.module(), declaration, name)?
+                            .ok_or_else(unsupported)?;
+                        types.push(primitive(p, ty)?);
+                    }
+                    types
+                }
+                _ => return Err(unsupported()),
+            };
+            if actuals.len() != expected.len() {
+                return Err("checker.arity".to_owned());
+            }
+            for (actual, expected) in actuals.into_iter().zip(expected) {
+                let token = r.only(r.only(actual, &K::TermExpression)?, &K::TermReference)?;
+                let name = r.identifier(token)?;
+                let ty = resolver
+                    .binding_type(source.module(), site, name)?
+                    .ok_or_else(operand)?;
+                let actual = primitive(&r, ty)?;
+                if actual != expected
+                    && !(actual == BuiltinId::language_core("set")?
+                        && expected == BuiltinId::language_core("object")?)
+                {
+                    return Err(operand());
+                }
+            }
+        }
+        Ok(references)
+    };
+    check().map_err(|error| {
+        if error == invalid() {
+            unsupported()
+        } else {
+            error
+        }
+    })
 }
 
 /// Checks a complete local subset source after edition-bound Frontend intake.
