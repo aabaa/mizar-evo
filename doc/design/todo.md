@@ -277,6 +277,60 @@ A1a checks the returned values from actual generated Rust. A1b adds explicit `by
 
 The proof-time runner uses a versioned, length-delimited typed codec. Account for timeout 30000 ms and nest 1024 by default, ordinary runtime 0, explicit 0 subject to consumer limits. Root depth is one. Count reached Algorithm entries including resolved callbacks and mandatory checks, excluding ordinary Rust helpers. Test boundary, disabled and interrupted cases. Distinguish normal values, semantic failure, mandatory rejection, resource exhaustion, transport failure and unexpected panic. Isolate untrusted producers and build scripts from checker inputs and outputs, including files, network, children and resources. Validate this boundary before accepting dependent results. Ordinary host calls need no transport.
 
+#### A1a Boolean execution contract and crate plan
+
+Full tier, Phase 5b. [A-BOOL](task_contracts/en/A-BOOL.md),
+[S-PKG](task_contracts/en/S-PKG.md) and [S-POL](task_contracts/en/S-POL.md)
+supply the checked inputs. See [§20](../spec/en/20.algorithm_and_verification.md)
+above and §§20.9.1–7, [§23.0](../spec/en/23.package_management_and_build_system.md),
+§3.0 and [Q3–4](spec_phase4_19a_decisions.md). The missing execution path and
+test consumer are source and test gaps. The label in the example needs the
+existing Parser/Resolve projection carried through Boolean checking.
+
+1. Driver depends on new mizar-codegen, which consumes VC's opaque validation
+   and Core. No reverse edge. Checker retains the public Boolean signature.
+   Require the authenticated Base mode, false/0 and true/1 for Rust bool.
+   Codegen's single emission operation returns Rust module text and generated
+   locations paired with Core source ranges. Its private projection follows
+   the checked CFG, variable identities, equality, branch successors and
+   value returns. Preserve declaration names and default read (&bool) to bool.
+   Refuse unsupported shapes and mappings. No second resolver, runtime IR,
+   answer table, fixture dispatch, native binding or general literal admission.
+2. Driver stages a closed generated Cargo package and separate target offline.
+   Admit no user manifests, build scripts, dependencies or wrappers into this
+   build. Bind a local content-addressed runtime sidecar using Artifact's store
+   framing to the checked snapshot, exact public target, source and Base
+   identities, contracts, effective policy, projection, mapping, toolchain,
+   settings, platform, protocol and executable. Validate against independent
+   staging authority and the requested target before use. Execute the checked
+   bytes only. No recovery from source, cross-package installation or proof
+   publication. Ordinary Rust callers invoke the export directly.
+3. Isolate compilation and each proof-time invocation on Linux. Require fresh
+   filesystem, process and network namespaces, closed descriptors and environment,
+   bounded writable scratch, output, memory, processes and lifetime, and child
+   teardown. Exclude checker inputs and outputs. Fail closed on setup failure.
+   Trust the local OS, toolchain and supervisor. Validate containment with real
+   probes before consuming dependent results. Exercise disabled limits and
+   interruption. A wall clock ceiling on the sandbox remains independent
+   of the local execution limit.
+4. In mizar-test Boolean validation, run the example with explicit Base import
+   and the existing identity, renamed and branch fixtures on both inputs through
+   both compiled paths. Check deterministic names, branch mapping and ranges.
+   Retain wrong-literal E2 and A-BOOL refusals. Mutate handle, target, context,
+   policy, bytes and missing output. Exercise malformed frames, limits, entry
+   accounting, panic, cancellation, blocked file/network/child access and build
+   isolation in Driver tests. Bound to 20 added test functions. Test nested
+   calls and non-normal outcomes at the runtime boundary only. A-BOOL has
+   no executable call or attached check syntax in its admitted fragment.
+
+Exit requires independent intent and isolation reviews before implementation,
+combined sufficiency and specialist diff review, fmt, workspace Clippy,
+owner policy and focused checks, planning and links, and one genuine-solver
+full regression on the final candidate. Keep [coverage](spec_coverage_audit.md)
+partial. No Algorithm function symbol, result fact, computation proof, axiom,
+registration or E5. A1b owns evidence, A-MAP general mappings and A-PACK
+distribution and package integration.
+
 ## Historical execution records
 
 > All queues and priorities below are superseded by the [ready order](#ready-order). Preserve their evidence and unresolved obligations. Legacy MVM, EXEC, replay, general E1 and target-neutral extraction paths remain suspended.

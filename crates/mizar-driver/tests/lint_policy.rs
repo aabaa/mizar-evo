@@ -76,12 +76,14 @@ fn driver_dependency_boundary_is_exact_for_scaffold_task() {
     let actual = dependency_names(&dependencies);
     let expected = BTreeSet::from([
         "blake3".to_owned(),
+        "libc".to_owned(),
         "mizar-artifact".to_owned(),
         "mizar-atp".to_owned(),
         "mizar-frontend".to_owned(),
         "mizar-build".to_owned(),
         "mizar-cache".to_owned(),
         "mizar-checker".to_owned(),
+        "mizar-codegen".to_owned(),
         "mizar-core".to_owned(),
         "mizar-diagnostics".to_owned(),
         "mizar-ir".to_owned(),
@@ -149,6 +151,12 @@ fn driver_dependency_boundary_is_exact_for_scaffold_task() {
         &manifest_path,
         "mizar-checker",
         "../mizar-checker",
+    );
+    assert_dependency_path(
+        &dependencies,
+        &manifest_path,
+        "mizar-codegen",
+        "../mizar-codegen",
     );
     assert_dependency_path(&dependencies, &manifest_path, "mizar-core", "../mizar-core");
     assert_dependency_path(
@@ -259,6 +267,7 @@ fn driver_source_surface_matches_completed_tasks() {
         root.join("src/registry/catalog.rs"),
         root.join("src/registry.rs"),
         root.join("src/request.rs"),
+        root.join("src/runtime.rs"),
     ];
 
     assert_eq!(
@@ -447,6 +456,7 @@ fn phase_owner_crates_do_not_depend_on_driver_or_salsa() {
         "mizar-resolve",
         "mizar-checker",
         "mizar-core",
+        "mizar-codegen",
         "mizar-vc",
         "mizar-atp",
         "mizar-kernel",
@@ -789,6 +799,7 @@ fn lib_has_unexpected_code_line(line: &str) -> bool {
     let ignored_prefixes = ["//", "#![", "#[", "//!"];
     line != "pub mod request;"
         && line != "pub mod cli;"
+        && line != "pub mod runtime;"
         && line != "pub mod driver;"
         && line != "pub mod events;"
         && line != "mod frontend_adapter;"

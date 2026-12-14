@@ -1,0 +1,10 @@
+:: §§20.1.1, 20.9.1 and 23.0. Export the Algorithm name, not the label.
+import base.boolean;
+definition
+  let b be Boolean;
+  terminating algorithm IdentityBool: identity_bool(b) -> Boolean
+    ensures result = b
+  do
+    return b;
+  end;
+end;

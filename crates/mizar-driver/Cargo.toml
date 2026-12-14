@@ -14,11 +14,13 @@ workspace = true
 
 [dependencies]
 blake3 = "1.8.5"
+libc = "0.2"
 mizar-artifact = { path = "../mizar-artifact" }
 mizar-atp = { path = "../mizar-atp" }
 mizar-build = { path = "../mizar-build" }
 mizar-cache = { path = "../mizar-cache" }
 mizar-checker = { path = "../mizar-checker" }
+mizar-codegen = { path = "../mizar-codegen" }
 mizar-core = { path = "../mizar-core" }
 mizar-diagnostics = { path = "../mizar-diagnostics" }
 mizar-frontend = { path = "../mizar-frontend" }
