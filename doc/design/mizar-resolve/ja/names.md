@@ -541,3 +541,5 @@ intrinsic 型 use metadata だけを供給する。他の通常名/attribute/con
 definition scopeは実definition-node indexのpath、body scopeは実body-node indexを追加する。引数はDefinitionParameter末尾後、localはVariableBinding末尾後に可視となる。同body重複を拒否し、内側shadowingと`var a := a`の外側初期化参照を保持する。dense ordinalは位置やChecker idではない。
 全header identifier、initializer/代入RHS/equality/while/invariant/returnのTermReference、代入Lvalueを元identity/range/spelling/scope/targetとソース順で網羅する。ensuresの通常参照はdefinition scopeのみ。除外は実ensures特殊result、algorithm/snapshot名、組込み型head、bare-set choiceのみ。通常bodyやensuresなし引数のresultは通常解決する。偽result binderやsnapshot capture receiptを作らない。
 不正module/source/recovery/environment/shape/未対応/未解決入力は既存scope errorで全体拒否する。重複／未対応はInvalidShape、未知／前方参照はUnresolvedReferenceとし、新診断は追加しない。Checkerは既存unsupported-source方針へ変換する。テストは実Frontend/AST/arena/collector、独立した宣言／参照表、構造・環境・可視性negativeと既存consumer出力を使う。
+
+Algorithm occurrence の限定 profile は正確な明示 base.boolean import と Boolean type head も受け取り、通常の object profile を維持する。reserved true/false NumeralTerm は変数参照ではない。綴りだけでは mode/foundation authority は得られず、Checker/VC が選択した source 宣言を認証する。

@@ -17189,6 +17189,24 @@ pub fn lower_source_algorithms(
             ));
             continue;
         }
+        if term.kind == mizar_checker::type_checker::TermKind::Numeral {
+            let site = term.site.node();
+            let spelling = std::iter::once(node(site)?)
+                .chain(node(site)?.children.iter().filter_map(|id| typed.node(*id)))
+                .find_map(|token| match token.kind.as_str() {
+                    r#"Token(SurfaceToken { kind: ReservedWord, text: "false" })"# => Some("0"),
+                    r#"Token(SurfaceToken { kind: ReservedWord, text: "true" })"# => Some("1"),
+                    _ => None,
+                })
+                .ok_or_else(invalid)?;
+            term_ids.insert(site, CoreTermSeedId::new(terms.len()));
+            terms.push(CoreTermSeed::new(
+                CoreTermSeedKind::Numeral(spelling.into()),
+                CoreSourceRef::direct(range(site)?),
+                provenance(site),
+            ));
+            continue;
+        }
         let Some(TermReference::Binding(binding)) = term.reference else {
             return Err(invalid());
         };
@@ -17201,7 +17219,8 @@ pub fn lower_source_algorithms(
             return Err(invalid());
         };
         let predicate = match checked.normalized_types().get(ty).ok_or_else(invalid)?.head {
-            TypeHeadRef::BuiltinObject => "object",
+            TypeHeadRef::BuiltinObject => "object".to_owned(),
+            TypeHeadRef::Mode(ref symbol) => format!("mode:{symbol:?}"),
             _ => return Err(invalid()),
         };
         let site = term.site.node();
@@ -17335,11 +17354,51 @@ pub fn lower_source_algorithms(
         formulas.push(CoreFormulaSeed::new(
             CoreFormulaSeedKind::TypePred {
                 subject,
-                ty: CoreTypePredicate::new(*type_predicates.get(&type_site).ok_or_else(invalid)?),
+                ty: CoreTypePredicate::new(
+                    type_predicates.get(&type_site).ok_or_else(invalid)?.clone(),
+                ),
             },
             source.clone(),
             provenance(*declaration),
         ));
+        let guard = if type_predicates
+            .get(&type_site)
+            .is_some_and(|ty| ty.starts_with("mode:"))
+        {
+            let mut alternatives = Vec::new();
+            for digit in ["0", "1"] {
+                let literal = CoreTermSeedId::new(terms.len());
+                terms.push(CoreTermSeed::new(
+                    CoreTermSeedKind::Numeral(digit.into()),
+                    source.clone(),
+                    provenance(*declaration),
+                ));
+                alternatives.push(CoreFormulaSeedId::new(formulas.len()));
+                formulas.push(CoreFormulaSeed::new(
+                    CoreFormulaSeedKind::Equals {
+                        left: subject,
+                        right: literal,
+                    },
+                    source.clone(),
+                    provenance(*declaration),
+                ));
+            }
+            let body = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::Or(alternatives),
+                source.clone(),
+                provenance(*declaration),
+            ));
+            let full = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::And(vec![guard, body]),
+                source.clone(),
+                provenance(*declaration),
+            ));
+            full
+        } else {
+            guard
+        };
         binders.push((
             *declaration,
             Some(guard),
@@ -17367,7 +17426,11 @@ pub fn lower_source_algorithms(
     let result_type = checked
         .normalized_types()
         .iter()
-        .find_map(|(_, ty)| (ty.head == TypeHeadRef::BuiltinObject).then_some("object"))
+        .find_map(|(_, ty)| match &ty.head {
+            TypeHeadRef::BuiltinObject => Some("object".to_owned()),
+            TypeHeadRef::Mode(symbol) => Some(format!("mode:{symbol:?}")),
+            _ => None,
+        })
         .ok_or_else(invalid)?;
     input.variable_seeds.push(CoreVariableSeed::new(
         result_var,
@@ -17391,11 +17454,46 @@ pub fn lower_source_algorithms(
     formulas.push(CoreFormulaSeed::new(
         CoreFormulaSeedKind::TypePred {
             subject: result_term,
-            ty: CoreTypePredicate::new(result_type),
+            ty: CoreTypePredicate::new(result_type.clone()),
         },
         result_source.clone(),
         provenance(result_node),
     ));
+    let result_guard = if result_type.starts_with("mode:") {
+        let mut alternatives = Vec::new();
+        for digit in ["0", "1"] {
+            let literal = CoreTermSeedId::new(terms.len());
+            terms.push(CoreTermSeed::new(
+                CoreTermSeedKind::Numeral(digit.into()),
+                result_source.clone(),
+                provenance(result_node),
+            ));
+            alternatives.push(CoreFormulaSeedId::new(formulas.len()));
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::Equals {
+                    left: result_term,
+                    right: literal,
+                },
+                result_source.clone(),
+                provenance(result_node),
+            ));
+        }
+        let body = CoreFormulaSeedId::new(formulas.len());
+        formulas.push(CoreFormulaSeed::new(
+            CoreFormulaSeedKind::Or(alternatives),
+            result_source.clone(),
+            provenance(result_node),
+        ));
+        let full = CoreFormulaSeedId::new(formulas.len());
+        formulas.push(CoreFormulaSeed::new(
+            CoreFormulaSeedKind::And(vec![result_guard, body]),
+            result_source.clone(),
+            provenance(result_node),
+        ));
+        full
+    } else {
+        result_guard
+    };
     let mut ensures = Vec::new();
     let mut assertion_formulas = BTreeMap::new();
     let mut loop_formulas = BTreeMap::new();

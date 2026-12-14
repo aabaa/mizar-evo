@@ -629,6 +629,7 @@ version = "0.1.0"
 dependencies = [
  "batsat",
  "mizar-core",
+ "mizar-resolve",
  "mizar-session",
 ]
 
@@ -744,6 +745,7 @@ dependencies = [
 name = "mizar-vc"
 version = "0.1.0"
 dependencies = [
+ "mizar-build",
  "mizar-checker",
  "mizar-core",
  "mizar-kernel",

@@ -11917,6 +11917,8 @@ impl Parser {
             .tokens
             .get(position)
             .is_some_and(|token| token.kind == ParserTokenKind::Numeral)
+            || self.is_reserved_word_at(position, "false")
+            || self.is_reserved_word_at(position, "true")
         {
             return Some(self.parse_single_token_term_at(position, SurfaceNodeKind::NumeralTerm));
         }

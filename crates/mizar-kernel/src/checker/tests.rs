@@ -5694,3 +5694,79 @@ fn named_equality_bytes(mut bytes: Vec<u8>, names: Vec<Vec<u8>>) -> Vec<u8> {
     bytes.extend(section);
     bytes
 }
+
+#[test]
+fn tg_ordinals_are_ordinary_distinct_sets_without_boolean_premises() {
+    let digest =
+        Hash::from_lower_hex("e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335")
+            .unwrap();
+    for _ in 0..2 {
+        let ordinals = check_tg_finite_ordinals(digest).unwrap();
+        assert_eq!(ordinals.interface_digest(), digest);
+        for (text, value) in [("0", 0), ("1", 1)] {
+            assert_eq!(ordinals.numeral(text), Some(value));
+            assert_eq!(ordinals.equals(value, value), Some(true));
+        }
+        assert_eq!(ordinals.equals(0, 1), Some(false));
+        assert_eq!(ordinals.equals(1, 0), Some(false));
+        for (element, set, expected) in [(0, 0, false), (1, 0, false), (0, 1, true), (1, 1, false)]
+        {
+            assert_eq!(ordinals.member(element, set), Some(expected));
+        }
+        for unsupported in ["", "00", "01", "2", "-1", "false", "true", " 0", "0\0"] {
+            assert_eq!(ordinals.numeral(unsupported), None, "{unsupported:?}");
+        }
+        assert_eq!(ordinals.equals(2, 0), None);
+        assert_eq!(ordinals.member(0, 2), None);
+        assert_eq!(ordinals.member(u8::MAX, 0), None);
+    }
+    assert!(check_tg_finite_ordinals(Hash::from_bytes([0; 32])).is_none());
+}
+
+#[test]
+fn tg_ordinal_names_do_not_supply_inequality_or_existential_evidence() {
+    use OrdinalFormula::*;
+    let unequal = Not(Box::new(Eq(6, 7)));
+    assert!(!ordinal_entails(&[], &unequal));
+    assert!(!ordinal_entails(&[Eq(6, 6)], &unequal));
+    // Extensionality gives uniqueness, not existence or permission to name a law.
+    let description = All(0, Box::new(Iff(Box::new(Member(0, 4)), Box::new(False))));
+    assert!(name_ordinal_witness(description.clone(), 6, &[]).is_none());
+    let existence = Exists(4, Box::new(description));
+    assert!(name_ordinal_witness(existence.clone(), 6, &[6]).is_none());
+    assert!(name_ordinal_witness(existence.clone(), 4, &[]).is_none());
+    assert!(name_ordinal_witness(existence, 16, &[]).is_none());
+    let recursive = Exists(
+        4,
+        Box::new(All(
+            0,
+            Box::new(Iff(Box::new(Member(0, 4)), Box::new(Member(4, 4)))),
+        )),
+    );
+    assert!(name_ordinal_witness(recursive, 6, &[]).is_none());
+    let backwards = Exists(
+        4,
+        Box::new(All(
+            0,
+            Box::new(Iff(Box::new(Member(4, 0)), Box::new(False))),
+        )),
+    );
+    assert!(name_ordinal_witness(backwards, 6, &[]).is_none());
+}
+
+#[test]
+fn tg_ordinal_substitutions_refuse_capture_and_unbounded_propositions() {
+    use OrdinalFormula::*;
+    let scoped = All(1, Box::new(Member(0, 1)));
+    assert!(scoped.substitute(0, 1).is_none());
+    assert_eq!(scoped.substitute(1, 2), Some(scoped.clone()));
+    assert_eq!(
+        scoped.substitute(0, 2),
+        Some(All(1, Box::new(Member(2, 1))))
+    );
+    assert!(scoped.substitute(0, 16).is_none());
+    assert!(!ordinal_entails(&[scoped], &True));
+    let seven = (0..7).map(|v| Member(v, 7)).collect::<Vec<_>>();
+    assert!(!ordinal_entails(&seven, &True));
+    assert_eq!(Eq(6, 7).reduce(), Eq(6, 7));
+}
