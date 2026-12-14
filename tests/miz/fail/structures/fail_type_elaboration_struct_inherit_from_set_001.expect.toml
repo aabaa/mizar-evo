@@ -1,0 +1,16 @@
+schema_version = 1
+id = "fail_type_elaboration_struct_inherit_from_set_001"
+kind = "fail"
+stage = "type_elaboration"
+domain = "structures.inheritance"
+source = "fail_type_elaboration_struct_inherit_from_set_001.miz"
+expected_outcome = "fail"
+failure_category = "type_error"
+stable_detail_key = "type_elaboration.checker.source_structure_semantics.invalid_payload"
+expected_phase = "type_check"
+diagnostic_codes = []
+tags = ["active_type_elaboration"]
+spec_refs = [
+  "spec.en.05.structures.inherit.from_set",
+]
+notes = "M-VIEW specification-derived correction (Issue60/PR61 EN05 5.3.1): preserve the original source as an inheritance-from-set refusal; no compiler-provided carrier projection or from-it mapping. Internal source-payload refusal; no public diagnostic promotion."

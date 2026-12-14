@@ -28,6 +28,7 @@ use crate::{
 use mizar_checker::source_structure_semantics::{
     SourceStructureEqualityInput, SourceStructureMemberKind as SourceStructureSemanticMemberKind,
     SourceStructureSemanticsOutput, SourceStructureTerm, SourceStructureType,
+    SourceStructureViewOperation,
 };
 use mizar_checker::{
     binding_env::{
@@ -17189,6 +17190,24 @@ pub fn lower_source_algorithms(
             ));
             continue;
         }
+        if term.kind == mizar_checker::type_checker::TermKind::Numeral {
+            let site = term.site.node();
+            let spelling = std::iter::once(node(site)?)
+                .chain(node(site)?.children.iter().filter_map(|id| typed.node(*id)))
+                .find_map(|token| match token.kind.as_str() {
+                    r#"Token(SurfaceToken { kind: ReservedWord, text: "false" })"# => Some("0"),
+                    r#"Token(SurfaceToken { kind: ReservedWord, text: "true" })"# => Some("1"),
+                    _ => None,
+                })
+                .ok_or_else(invalid)?;
+            term_ids.insert(site, CoreTermSeedId::new(terms.len()));
+            terms.push(CoreTermSeed::new(
+                CoreTermSeedKind::Numeral(spelling.into()),
+                CoreSourceRef::direct(range(site)?),
+                provenance(site),
+            ));
+            continue;
+        }
         let Some(TermReference::Binding(binding)) = term.reference else {
             return Err(invalid());
         };
@@ -17201,7 +17220,8 @@ pub fn lower_source_algorithms(
             return Err(invalid());
         };
         let predicate = match checked.normalized_types().get(ty).ok_or_else(invalid)?.head {
-            TypeHeadRef::BuiltinObject => "object",
+            TypeHeadRef::BuiltinObject => "object".to_owned(),
+            TypeHeadRef::Mode(ref symbol) => format!("mode:{symbol:?}"),
             _ => return Err(invalid()),
         };
         let site = term.site.node();
@@ -17335,11 +17355,51 @@ pub fn lower_source_algorithms(
         formulas.push(CoreFormulaSeed::new(
             CoreFormulaSeedKind::TypePred {
                 subject,
-                ty: CoreTypePredicate::new(*type_predicates.get(&type_site).ok_or_else(invalid)?),
+                ty: CoreTypePredicate::new(
+                    type_predicates.get(&type_site).ok_or_else(invalid)?.clone(),
+                ),
             },
             source.clone(),
             provenance(*declaration),
         ));
+        let guard = if type_predicates
+            .get(&type_site)
+            .is_some_and(|ty| ty.starts_with("mode:"))
+        {
+            let mut alternatives = Vec::new();
+            for digit in ["0", "1"] {
+                let literal = CoreTermSeedId::new(terms.len());
+                terms.push(CoreTermSeed::new(
+                    CoreTermSeedKind::Numeral(digit.into()),
+                    source.clone(),
+                    provenance(*declaration),
+                ));
+                alternatives.push(CoreFormulaSeedId::new(formulas.len()));
+                formulas.push(CoreFormulaSeed::new(
+                    CoreFormulaSeedKind::Equals {
+                        left: subject,
+                        right: literal,
+                    },
+                    source.clone(),
+                    provenance(*declaration),
+                ));
+            }
+            let body = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::Or(alternatives),
+                source.clone(),
+                provenance(*declaration),
+            ));
+            let full = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::And(vec![guard, body]),
+                source.clone(),
+                provenance(*declaration),
+            ));
+            full
+        } else {
+            guard
+        };
         binders.push((
             *declaration,
             Some(guard),
@@ -17367,7 +17427,11 @@ pub fn lower_source_algorithms(
     let result_type = checked
         .normalized_types()
         .iter()
-        .find_map(|(_, ty)| (ty.head == TypeHeadRef::BuiltinObject).then_some("object"))
+        .find_map(|(_, ty)| match &ty.head {
+            TypeHeadRef::BuiltinObject => Some("object".to_owned()),
+            TypeHeadRef::Mode(symbol) => Some(format!("mode:{symbol:?}")),
+            _ => None,
+        })
         .ok_or_else(invalid)?;
     input.variable_seeds.push(CoreVariableSeed::new(
         result_var,
@@ -17391,11 +17455,46 @@ pub fn lower_source_algorithms(
     formulas.push(CoreFormulaSeed::new(
         CoreFormulaSeedKind::TypePred {
             subject: result_term,
-            ty: CoreTypePredicate::new(result_type),
+            ty: CoreTypePredicate::new(result_type.clone()),
         },
         result_source.clone(),
         provenance(result_node),
     ));
+    let result_guard = if result_type.starts_with("mode:") {
+        let mut alternatives = Vec::new();
+        for digit in ["0", "1"] {
+            let literal = CoreTermSeedId::new(terms.len());
+            terms.push(CoreTermSeed::new(
+                CoreTermSeedKind::Numeral(digit.into()),
+                result_source.clone(),
+                provenance(result_node),
+            ));
+            alternatives.push(CoreFormulaSeedId::new(formulas.len()));
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::Equals {
+                    left: result_term,
+                    right: literal,
+                },
+                result_source.clone(),
+                provenance(result_node),
+            ));
+        }
+        let body = CoreFormulaSeedId::new(formulas.len());
+        formulas.push(CoreFormulaSeed::new(
+            CoreFormulaSeedKind::Or(alternatives),
+            result_source.clone(),
+            provenance(result_node),
+        ));
+        let full = CoreFormulaSeedId::new(formulas.len());
+        formulas.push(CoreFormulaSeed::new(
+            CoreFormulaSeedKind::And(vec![result_guard, body]),
+            result_source.clone(),
+            provenance(result_node),
+        ));
+        full
+    } else {
+        result_guard
+    };
     let mut ensures = Vec::new();
     let mut assertion_formulas = BTreeMap::new();
     let mut loop_formulas = BTreeMap::new();
@@ -21808,6 +21907,45 @@ pub fn normalize_source_membership_proof(
 }
 
 impl SourceStructureCoreNormalizer {
+    /// Lowers fixed views to explicit finite TG records and open obligations.
+    /// Unlike `normalize`, this produces no discharge receipt or proof status.
+    pub fn lower_views(output: &SourceStructureSemanticsOutput) -> Result<CoreIr, String> {
+        if !output.diagnostics().is_empty() || output.structures().is_empty() {
+            return Err("structure.view.invalid_semantics".into());
+        }
+        let mut lower = StructureViewLowering::new(output);
+        lower.definitions()?;
+        lower.obligations()?;
+        let mut parts = lower.parts;
+        parts
+            .source_map
+            .item_sources
+            .extend(parts.items.iter().map(|(id, row)| (id, row.source.clone())));
+        parts
+            .source_map
+            .term_sources
+            .extend(parts.terms.iter().map(|(id, row)| (id, row.source.clone())));
+        parts.source_map.formula_sources.extend(
+            parts
+                .formulas
+                .iter()
+                .map(|(id, row)| (id, row.source.clone())),
+        );
+        parts.source_map.definition_sources.extend(
+            parts
+                .definitions
+                .iter()
+                .map(|(id, row)| (id, row.source.clone())),
+        );
+        parts.source_map.obligation_sources.extend(
+            parts
+                .obligation_seeds
+                .iter()
+                .map(|(id, row)| (id, row.source.clone())),
+        );
+        CoreIr::try_new(parts).map_err(|error| error.to_string())
+    }
+
     /// Normalizes one diagnostic-free checker output into an immutable receipt.
     pub fn normalize(
         output: &SourceStructureSemanticsOutput,
@@ -21851,6 +21989,903 @@ impl SourceStructureCoreNormalizer {
     }
 }
 
+struct StructureViewLowering<'a> {
+    current_source: SourceRange,
+    output: &'a SourceStructureSemanticsOutput,
+    parts: CoreIrParts,
+    variables: BTreeMap<SymbolId, CoreTermId>,
+    next_variable: usize,
+    keys: BTreeMap<String, CoreTermId>,
+    byte_ordinals: Vec<CoreTermId>,
+    types: mizar_checker::type_checker::NormalizedTypeTable,
+    owners: BTreeMap<SymbolId, CoreTermId>,
+}
+
+impl<'a> StructureViewLowering<'a> {
+    fn new(output: &'a SourceStructureSemanticsOutput) -> Self {
+        Self {
+            current_source: output.structures()[0].source_range(),
+            types: output.normalized_types().clone(),
+            owners: BTreeMap::new(),
+            output,
+            variables: BTreeMap::new(),
+            next_variable: 0,
+            keys: BTreeMap::new(),
+            byte_ordinals: Vec::new(),
+            parts: CoreIrParts {
+                source_id: output.source_id(),
+                module_id: output.module_id().clone(),
+                items: CoreItemTable::new(),
+                terms: CoreTermTable::new(),
+                formulas: CoreFormulaTable::new(),
+                definitions: CoreDefinitionTable::new(),
+                proofs: CoreProofTable::new(),
+                proof_nodes: CoreProofNodeTable::new(),
+                algorithms: CoreAlgorithmTable::new(),
+                algorithm_statements: CoreAlgorithmStmtTable::new(),
+                generated: GeneratedOriginTable::new(),
+                obligation_seeds: ObligationSeedTable::new(),
+                source_map: CoreSourceMap::new(),
+                diagnostics: CoreDiagnosticTable::new(),
+            },
+        }
+    }
+
+    fn source(&self) -> CoreSourceRef {
+        CoreSourceRef::direct(self.current_source)
+    }
+    fn term_node(&mut self, kind: CoreTermKind) -> CoreTermId {
+        self.parts.terms.insert(CoreTerm::new(kind, self.source()))
+    }
+    fn formula(&mut self, kind: CoreFormulaKind) -> CoreFormulaId {
+        self.parts
+            .formulas
+            .insert(CoreFormula::new(kind, self.source()))
+    }
+    fn variable(&mut self) -> (CoreBinder, CoreTermId) {
+        let var = CoreVarId::new(self.next_variable);
+        self.next_variable += 1;
+        let term = self.term_node(CoreTermKind::Var(var));
+        (
+            CoreBinder {
+                var,
+                role: CoreVarRole::new("parameter"),
+                ty_guard: None,
+                source_name: None,
+                source: self.source(),
+            },
+            term,
+        )
+    }
+    fn pair(&mut self, left: CoreTermId, right: CoreTermId) -> CoreTermId {
+        let singleton = self.term_node(CoreTermKind::SetEnum(vec![left]));
+        let doubleton = self.term_node(CoreTermKind::SetEnum(vec![left, right]));
+        self.term_node(CoreTermKind::SetEnum(vec![singleton, doubleton]))
+    }
+    fn key(&mut self, name: &str) -> CoreTermId {
+        if let Some(key) = self.keys.get(name) {
+            return *key;
+        }
+        // UTF-8 byte lists: nil={}, cons(b,t)=<ordinal(b),t>. Pair nonemptiness
+        // separates nil from cons; ordered-pair injectivity separates all lists.
+        let mut tail = self.term_node(CoreTermKind::SetEnum(Vec::new()));
+        for byte in name.bytes().rev() {
+            while self.byte_ordinals.len() <= usize::from(byte) {
+                let ordinal = self.term_node(CoreTermKind::SetEnum(self.byte_ordinals.clone()));
+                self.byte_ordinals.push(ordinal);
+            }
+            tail = self.pair(self.byte_ordinals[usize::from(byte)], tail);
+        }
+        self.keys.insert(name.to_owned(), tail);
+        tail
+    }
+    fn member(
+        &self,
+        symbol: &SymbolId,
+    ) -> Result<&mizar_checker::source_structure_semantics::SourceStructureMember, String> {
+        self.output
+            .structures()
+            .iter()
+            .flat_map(|row| row.members())
+            .find(|row| row.symbol() == symbol)
+            .ok_or_else(|| "structure.view.unknown_member".into())
+    }
+    fn select(&mut self, selector: &SymbolId, base: CoreTermId) -> CoreTermId {
+        self.term_node(CoreTermKind::Select {
+            selector: selector.clone(),
+            base,
+        })
+    }
+    fn argument_type(
+        &self,
+        argument: &mizar_checker::type_checker::NormalizedTypeArgument,
+    ) -> Result<SourceStructureType, String> {
+        use mizar_checker::type_checker::{NormalizedTypeArgument as A, TypeHeadRef as H};
+        let id = match argument {
+            A::Value { ty, .. } | A::Select { ty, .. } | A::Field { ty, .. } => *ty,
+            A::View { target, .. } | A::StructuralView { target, .. } => *target,
+            _ => return Err("structure.view.type_as_value".into()),
+        };
+        let symbol = match &self
+            .types
+            .get(id)
+            .ok_or("structure.view.missing_actual_type")?
+            .head
+        {
+            H::Structure(symbol) => Some(symbol.clone()),
+            _ => None,
+        };
+        Ok(SourceStructureType::Normalized {
+            symbol,
+            application: id,
+        })
+    }
+    fn argument(
+        &mut self,
+        argument: &mizar_checker::type_checker::NormalizedTypeArgument,
+    ) -> Result<CoreTermId, String> {
+        use mizar_checker::type_checker::NormalizedTypeArgument as A;
+        match argument {
+            A::Value { .. } => {
+                let symbol = self
+                    .output
+                    .variable_arguments()
+                    .iter()
+                    .find(|(_, value)| value == argument)
+                    .map(|(symbol, _)| symbol)
+                    .ok_or("structure.view.missing_actual_binding")?;
+                self.variables
+                    .get(symbol)
+                    .copied()
+                    .ok_or_else(|| "structure.view.missing_actual_variable".into())
+            }
+            A::Field {
+                owner, selector, ..
+            } => {
+                let subject = *self
+                    .owners
+                    .get(owner)
+                    .ok_or("structure.view.unbound_field_dependency")?;
+                Ok(self.select(selector, subject))
+            }
+            A::Select {
+                value, selector, ..
+            } => {
+                let value = self.argument(value)?;
+                Ok(self.select(selector, value))
+            }
+            A::View { value, .. } => self.argument(value),
+            A::StructuralView {
+                value,
+                target,
+                path,
+            } => {
+                let mut source = self.argument_type(value)?;
+                let mut term = self.argument(value)?;
+                for identity in path {
+                    let (index, parent) = self
+                        .output
+                        .follow_view(identity, &source, &mut self.types)
+                        .map_err(|error| error.to_string())?;
+                    term = self.edge(index, term)?;
+                    source = parent;
+                }
+                let symbol = match &self
+                    .types
+                    .get(*target)
+                    .ok_or("structure.view.missing_view_actual")?
+                    .head
+                {
+                    mizar_checker::type_checker::TypeHeadRef::Structure(symbol) => {
+                        Some(symbol.clone())
+                    }
+                    _ => None,
+                };
+                let target = SourceStructureType::Normalized {
+                    symbol,
+                    application: *target,
+                };
+                if self
+                    .output
+                    .typed_view_path(&source, &target, usize::MAX, &mut self.types)
+                    .map_err(|error| error.to_string())?
+                    .is_empty()
+                {
+                    Ok(term)
+                } else {
+                    Err("structure.view.actual_path_mismatch".into())
+                }
+            }
+            _ => Err("structure.view.type_as_value".into()),
+        }
+    }
+    fn guard(
+        &mut self,
+        ty: &SourceStructureType,
+        subject: CoreTermId,
+    ) -> Result<CoreFormulaId, String> {
+        use mizar_checker::type_checker::TypeHeadRef as H;
+        if let SourceStructureType::Normalized { application, .. } = ty {
+            let row = self
+                .types
+                .get(*application)
+                .cloned()
+                .ok_or("structure.view.missing_normalized_type")?;
+            return match row.head {
+                H::BuiltinSet => self.guard(&SourceStructureType::Set, subject),
+                H::BuiltinObject => self.guard(&SourceStructureType::Object, subject),
+                H::Structure(symbol) => {
+                    let structure = self
+                        .output
+                        .structures()
+                        .iter()
+                        .find(|row| row.symbol() == &symbol)
+                        .ok_or("structure.view.missing_generic_owner")?;
+                    let previous = self.owners.insert(symbol.clone(), subject);
+                    let mut parts = Vec::new();
+                    for argument in &row.args {
+                        if !matches!(
+                            argument,
+                            mizar_checker::type_checker::NormalizedTypeArgument::Type(_)
+                        ) {
+                            let value = self.argument(argument)?;
+                            let ty = self.argument_type(argument)?;
+                            parts.push(self.guard(&ty, value)?);
+                        }
+                    }
+                    for field in structure
+                        .members()
+                        .iter()
+                        .filter(|row| row.kind() == SourceStructureSemanticMemberKind::Field)
+                    {
+                        let selected = self.select(field.symbol(), subject);
+                        parts.push(self.formula(CoreFormulaKind::Atom {
+                            predicate: field.symbol().clone(),
+                            args: vec![subject, selected],
+                        }));
+                        let ty = self
+                            .output
+                            .instantiate_member(ty, field, None, &mut self.types)
+                            .map_err(|error| error.to_string())?;
+                        parts.push(self.guard(&ty, selected)?);
+                    }
+                    if let Some(previous) = previous {
+                        self.owners.insert(symbol, previous);
+                    } else {
+                        self.owners.remove(&symbol);
+                    }
+                    Ok(self.formula(CoreFormulaKind::And(parts)))
+                }
+                H::Formal {
+                    module,
+                    scope,
+                    ordinal,
+                } => {
+                    // An arbitrary admitted guard is a predicate parameter of this
+                    // declaration's schema, never a first-class type-valued term.
+                    let name = format!("type-formal/{:?}/{ordinal}", scope.path());
+                    let predicate = SymbolId::new(
+                        module.clone(),
+                        mizar_resolve::resolved_ast::LocalSymbolId::new(&name),
+                        mizar_resolve::resolved_ast::FullyQualifiedName::new(format!(
+                            "{}::{name}",
+                            module.path().as_str()
+                        )),
+                    );
+                    Ok(self.formula(CoreFormulaKind::Atom {
+                        predicate,
+                        args: vec![subject],
+                    }))
+                }
+                _ => Err("structure.view.unadmitted_guard".into()),
+            };
+        }
+        Ok(match ty {
+            SourceStructureType::Set => self.formula(CoreFormulaKind::TypePred {
+                subject,
+                ty: CoreTypePredicate::new("set"),
+            }),
+            SourceStructureType::Object => self.formula(CoreFormulaKind::TypePred {
+                subject,
+                ty: CoreTypePredicate::new("object"),
+            }),
+            SourceStructureType::Structure { symbol, arguments } if arguments.is_empty() => self
+                .formula(CoreFormulaKind::Atom {
+                    predicate: symbol.clone(),
+                    args: vec![subject],
+                }),
+            _ => return Err("structure.view.unresolved_actuals".into()),
+        })
+    }
+    fn definition(
+        &mut self,
+        owner: CoreItemId,
+        symbol: &SymbolId,
+        params: Vec<CoreBinder>,
+        body: CoreFormulaId,
+    ) {
+        self.parts.definitions.insert(CoreDefinition {
+            owner: CoreDefinitionOwner::for_item(owner),
+            symbol: symbol.clone(),
+            params,
+            body: DefinitionBody::Formula(body),
+            expansion: ExpansionPolicy::Opaque,
+            correctness: Vec::new(),
+            generated_dependencies: Vec::new(),
+            source: self.source(),
+        });
+    }
+    fn definitions(&mut self) -> Result<(), String> {
+        for declaration in self.output.variable_declarations() {
+            self.current_source = declaration.source_range();
+            let (_, term) = self.variable();
+            self.variables.insert(declaration.symbol().clone(), term);
+        }
+        for structure in self.output.structures() {
+            self.current_source = structure.source_range();
+            let owner = self.parts.items.insert(CoreItem::new(
+                structure.symbol().clone(),
+                CoreItemKind::Structure,
+                "private",
+                CoreSourceRef::direct(structure.source_range()),
+            ));
+            for member in structure.members() {
+                self.current_source = member
+                    .implementation()
+                    .map_or(member.source_range(), |(_, range)| range);
+                let member_owner = if member.implementation().is_some() {
+                    self.parts.items.insert(CoreItem::new(
+                        member.symbol().clone(),
+                        CoreItemKind::Functor,
+                        "private",
+                        self.source(),
+                    ))
+                } else {
+                    owner
+                };
+                let (x, subject) = self.variable();
+                let (y, value) = self.variable();
+                let body = if member.kind() == SourceStructureSemanticMemberKind::Field {
+                    let key = self.key(member.spelling());
+                    let pair = self.pair(key, value);
+                    let edge = self.formula(CoreFormulaKind::Membership {
+                        element: pair,
+                        set: subject,
+                    });
+                    let (w, other) = self.variable();
+                    let pair = self.pair(key, other);
+                    let other_edge = self.formula(CoreFormulaKind::Membership {
+                        element: pair,
+                        set: subject,
+                    });
+                    let equal = self.formula(CoreFormulaKind::Equals {
+                        left: other,
+                        right: value,
+                    });
+                    let implication = self.formula(CoreFormulaKind::Implies {
+                        premise: other_edge,
+                        conclusion: equal,
+                    });
+                    let unique = self.formula(CoreFormulaKind::Forall {
+                        binders: vec![w],
+                        body: implication,
+                    });
+                    self.formula(CoreFormulaKind::And(vec![edge, unique]))
+                } else if let Some((field, _)) = member.implementation() {
+                    let selected = self.select(field, subject);
+                    self.formula(CoreFormulaKind::Equals {
+                        left: value,
+                        right: selected,
+                    })
+                } else {
+                    continue;
+                };
+                self.definition(member_owner, member.symbol(), vec![x, y], body);
+            }
+            if !structure.parameters().is_empty() {
+                continue;
+            }
+            self.current_source = structure.source_range();
+            let (x, subject) = self.variable();
+            let mut guards = Vec::new();
+            self.owners.insert(structure.symbol().clone(), subject);
+            for member in structure
+                .members()
+                .iter()
+                .filter(|row| row.kind() == SourceStructureSemanticMemberKind::Field)
+            {
+                let selected = self.select(member.symbol(), subject);
+                guards.push(self.formula(CoreFormulaKind::Atom {
+                    predicate: member.symbol().clone(),
+                    args: vec![subject, selected],
+                }));
+                guards.push(self.guard(member.ty(), selected)?);
+            }
+            self.owners.remove(structure.symbol());
+            let body = self.formula(CoreFormulaKind::And(guards));
+            self.definition(owner, structure.symbol(), vec![x], body);
+        }
+        for edge in self.output.views() {
+            self.parts.items.insert(CoreItem::new(
+                edge.identity(),
+                CoreItemKind::GeneratedDefinition,
+                "private",
+                CoreSourceRef::direct(edge.source_range()),
+            ));
+        }
+        for claim in self.output.claims() {
+            self.parts.items.insert(CoreItem::new(
+                claim
+                    .symbol()
+                    .ok_or("structure.view.missing_theorem_owner")?
+                    .clone(),
+                CoreItemKind::Theorem,
+                "private",
+                CoreSourceRef::direct(claim.source_range()),
+            ));
+        }
+        Ok(())
+    }
+    fn aggregate(
+        &mut self,
+        target: &SourceStructureType,
+        fields: Vec<(SymbolId, CoreTermId)>,
+    ) -> Result<CoreTermId, String> {
+        let Some(symbol) = target.symbol() else {
+            return Err("structure.view.not_structure".into());
+        };
+        let structure = self
+            .output
+            .structures()
+            .iter()
+            .find(|row| row.symbol() == symbol)
+            .ok_or("structure.view.unknown_target")?;
+        let mut pairs = Vec::new();
+        for field in structure
+            .members()
+            .iter()
+            .filter(|row| row.kind() == SourceStructureSemanticMemberKind::Field)
+        {
+            let value = fields
+                .iter()
+                .find(|(symbol, _)| symbol == field.symbol())
+                .ok_or("structure.view.missing_field")?
+                .1;
+            let key = self.key(field.spelling());
+            pairs.push(self.pair(key, value));
+        }
+        Ok(self.term_node(CoreTermKind::SetEnum(pairs)))
+    }
+    fn edge(&mut self, index: usize, subject: CoreTermId) -> Result<CoreTermId, String> {
+        let edge = &self.output.views()[index];
+        if edge.is_identity() {
+            return Ok(subject);
+        }
+        let target = edge.parent().ty().ok_or("structure.view.invalid_parent")?;
+        let mut fields = Vec::new();
+        for mapping in edge
+            .mappings()
+            .iter()
+            .filter(|row| row.kind() == SourceStructureSemanticMemberKind::Field)
+        {
+            let parent = mapping
+                .parent_member()
+                .ok_or("structure.view.missing_parent_member")?;
+            let child = mapping
+                .child_member()
+                .ok_or("structure.view.missing_child_member")?;
+            fields.push((parent.clone(), self.select(child, subject)));
+        }
+        self.aggregate(&target, fields)
+    }
+    fn storage(
+        &mut self,
+        target: &SourceStructureType,
+        subject: CoreTermId,
+        recursive: bool,
+        stack: &mut Vec<SymbolId>,
+    ) -> Result<CoreTermId, String> {
+        if let SourceStructureType::Normalized { application, .. } = target
+            && matches!(
+                self.types.get(*application).map(|row| &row.head),
+                Some(mizar_checker::type_checker::TypeHeadRef::Formal { .. })
+            )
+        {
+            return Err("structure.view.missing_generic_storage_contract".into());
+        }
+        let Some(symbol) = target.symbol() else {
+            return Ok(subject);
+        };
+        if stack.contains(symbol) {
+            return Err("structure.view.recursive_storage".into());
+        }
+        stack.push(symbol.clone());
+        let structure = self
+            .output
+            .structures()
+            .iter()
+            .find(|row| row.symbol() == symbol)
+            .ok_or("structure.view.unknown_target")?;
+        if structure.members().iter().any(|row| {
+            row.kind() == SourceStructureSemanticMemberKind::Property
+                && row.implementation().is_none()
+        }) {
+            return Err("structure.view.incomplete_materialization".into());
+        }
+        let mut fields = Vec::new();
+        for member in structure
+            .members()
+            .iter()
+            .filter(|row| row.kind() == SourceStructureSemanticMemberKind::Field)
+        {
+            let selected = self.select(member.symbol(), subject);
+            // Later dependent targets observe the already converted preceding
+            // values. Outer forgetting deliberately uses the original values.
+            let mut prior = Vec::new();
+            for (field, value) in &fields {
+                let name = self.member(field)?.spelling().to_owned();
+                let key = self.key(&name);
+                prior.push(self.pair(key, *value));
+            }
+            let prior = self.term_node(CoreTermKind::SetEnum(prior));
+            let previous = self
+                .owners
+                .insert(symbol.clone(), if recursive { prior } else { subject });
+            let ty = self
+                .output
+                .instantiate_member(target, member, None, &mut self.types)
+                .map_err(|error| error.to_string())?;
+            let value = if recursive {
+                self.storage(&ty, selected, true, stack)?
+            } else {
+                selected
+            };
+            if let Some(previous) = previous {
+                self.owners.insert(symbol.clone(), previous);
+            } else {
+                self.owners.remove(symbol);
+            }
+            fields.push((member.symbol().clone(), value));
+        }
+        stack.pop();
+        self.aggregate(target, fields)
+    }
+    fn term(
+        &mut self,
+        term: &SourceStructureTerm,
+    ) -> Result<(CoreTermId, SourceStructureType), String> {
+        let previous = self.current_source;
+        self.current_source = term.source_range();
+        let result = self.term_inner(term);
+        self.current_source = previous;
+        result
+    }
+    fn term_inner(
+        &mut self,
+        term: &SourceStructureTerm,
+    ) -> Result<(CoreTermId, SourceStructureType), String> {
+        match term {
+            SourceStructureTerm::Variable { symbol, .. } => Ok((
+                *self
+                    .variables
+                    .get(symbol)
+                    .ok_or("structure.view.unknown_variable")?,
+                self.output
+                    .variables()
+                    .iter()
+                    .find(|(name, _)| name == symbol)
+                    .ok_or("structure.view.missing_domain")?
+                    .1
+                    .clone(),
+            )),
+            SourceStructureTerm::Constructor {
+                structure,
+                application,
+                type_arguments,
+                arguments,
+                ..
+            } => {
+                let target = application.map_or_else(
+                    || SourceStructureType::Structure {
+                        symbol: structure.clone(),
+                        arguments: type_arguments.clone(),
+                    },
+                    |application| SourceStructureType::Normalized {
+                        symbol: Some(structure.clone()),
+                        application,
+                    },
+                );
+                let mut fields = Vec::new();
+                for argument in arguments {
+                    fields.push((
+                        argument
+                            .member()
+                            .ok_or("structure.view.unknown_field")?
+                            .clone(),
+                        self.term(argument.value())?.0,
+                    ));
+                }
+                Ok((self.aggregate(&target, fields)?, target))
+            }
+            SourceStructureTerm::Select {
+                subject,
+                member: Some(member),
+                ..
+            } => {
+                let source_subject = subject;
+                let (subject, instance) = self.term(source_subject)?;
+                let field = self.member(member)?.clone();
+                let ty = self
+                    .output
+                    .instantiate_member(&instance, &field, Some(source_subject), &mut self.types)
+                    .map_err(|error| error.to_string())?;
+                Ok((self.select(member, subject), ty))
+            }
+            SourceStructureTerm::View {
+                subject,
+                target,
+                operation,
+                source_range,
+                ..
+            } => {
+                let (mut value, source) = self.term(subject)?;
+                if target == &SourceStructureType::Object {
+                    return Ok((value, target.clone()));
+                }
+                let path = self
+                    .output
+                    .typed_view_path(&source, target, source_range.start, &mut self.types)
+                    .map_err(|error| error.to_string())?;
+                for index in path {
+                    value = self.edge(index, value)?;
+                }
+                if matches!(
+                    operation,
+                    SourceStructureViewOperation::Forget | SourceStructureViewOperation::Storage
+                ) {
+                    value = self.storage(
+                        target,
+                        value,
+                        *operation == SourceStructureViewOperation::Storage,
+                        &mut Vec::new(),
+                    )?;
+                }
+                Ok((value, target.clone()))
+            }
+            _ => Err("structure.view.unsupported_term".into()),
+        }
+    }
+    fn obligation(
+        &mut self,
+        goal: CoreFormulaId,
+        context: Vec<CoreFormulaId>,
+        source: SourceRange,
+        kind: ObligationSeedKind,
+    ) {
+        let index = self.parts.obligation_seeds.len();
+        let owner = self
+            .parts
+            .items
+            .iter()
+            .filter_map(|(id, item)| {
+                let CoreSourceAnchor::SourceRange(range) = item.source.anchor else {
+                    return None;
+                };
+                (range.start <= source.start && source.end <= range.end)
+                    .then_some((id, range.end - range.start))
+            })
+            .min_by_key(|(_, size)| *size)
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| {
+                let name = format!("structure-use/{}", source.start);
+                let symbol = SymbolId::new(
+                    self.output.module_id().clone(),
+                    mizar_resolve::resolved_ast::LocalSymbolId::new(&name),
+                    mizar_resolve::resolved_ast::FullyQualifiedName::new(format!(
+                        "{}::{name}",
+                        self.output.module_id().path().as_str()
+                    )),
+                );
+                self.parts.items.insert(CoreItem::new(
+                    symbol,
+                    CoreItemKind::GeneratedDefinition,
+                    "private",
+                    CoreSourceRef::direct(source),
+                ))
+            });
+        self.parts.obligation_seeds.insert(ObligationSeed {
+            owner,
+            kind,
+            goal: Some(goal),
+            context,
+            local_path: LocalProofOrProgramPath::new(format!("structure/{index}")),
+            label: None,
+            semantic_origin: NormalizedSemanticOrigin::new("structure-view"),
+            provenance: Vec::new(),
+            source: CoreSourceRef::direct(source),
+            core_refs: vec![CoreNodeRef::Formula(goal)],
+            status: ObligationSeedStatus::Active,
+            diagnostics: Vec::new(),
+        });
+    }
+    fn context(&mut self, source: SourceRange) -> Result<Vec<CoreFormulaId>, String> {
+        let mut context = Vec::new();
+        for declaration in self
+            .output
+            .variable_declarations()
+            .iter()
+            .filter(|row| row.visible_at(source))
+        {
+            context.push(self.guard(declaration.ty(), self.variables[declaration.symbol()])?);
+        }
+        Ok(context)
+    }
+    fn obligations(&mut self) -> Result<(), String> {
+        for structure in self.output.structures() {
+            for property in structure
+                .members()
+                .iter()
+                .filter(|row| row.implementation().is_some())
+            {
+                self.current_source = property
+                    .implementation()
+                    .ok_or("structure.view.missing_body")?
+                    .1;
+                let (_, subject) = self.variable();
+                let domain = self.output.declaration_instance(structure, &mut self.types);
+                let context = self.guard(&domain, subject)?;
+                let result = self.select(property.symbol(), subject);
+                let ty = self
+                    .output
+                    .instantiate_member(&domain, property, None, &mut self.types)
+                    .map_err(|error| error.to_string())?;
+                self.owners.insert(structure.symbol().clone(), subject);
+                let goal = self.guard(&ty, result)?;
+                self.owners.remove(structure.symbol());
+                self.obligation(
+                    goal,
+                    vec![context],
+                    property
+                        .implementation()
+                        .ok_or("structure.view.missing_body")?
+                        .1,
+                    ObligationSeedKind::DefinitionCorrectness,
+                );
+            }
+        }
+        for (index, edge) in self.output.views().iter().enumerate() {
+            self.current_source = edge.source_range();
+            let (_, subject) = self.variable();
+            let child_instance = edge.child_type().clone();
+            let context = self.guard(&child_instance, subject)?;
+            let view = self.edge(index, subject)?;
+            let parent_instance = edge.parent().ty().ok_or("structure.view.invalid_parent")?;
+            let guard = self.guard(&parent_instance, view)?;
+            self.obligation(
+                guard,
+                vec![context],
+                edge.source_range(),
+                ObligationSeedKind::DefinitionCorrectness,
+            );
+            for mapping in edge.mappings() {
+                let parent = mapping
+                    .parent_member()
+                    .ok_or("structure.view.missing_parent")?;
+                let child = mapping
+                    .child_member()
+                    .ok_or("structure.view.missing_child")?;
+                if mapping.kind() == SourceStructureSemanticMemberKind::Property {
+                    // Signature correspondence quantifies a possible result;
+                    // it never applies an unavailable abstract selector.
+                    let (_, value) = self.variable();
+                    let child_member = self.member(child)?.clone();
+                    let parent_member = self.member(parent)?.clone();
+                    let child_ty = self
+                        .output
+                        .instantiate_member(&child_instance, &child_member, None, &mut self.types)
+                        .map_err(|error| error.to_string())?;
+                    let parent_ty = self
+                        .output
+                        .instantiate_member(&parent_instance, &parent_member, None, &mut self.types)
+                        .map_err(|error| error.to_string())?;
+                    self.owners.insert(edge.child().clone(), subject);
+                    let assumed = self.guard(&child_ty, value)?;
+                    self.owners.remove(edge.child());
+                    self.owners.insert(
+                        parent_instance
+                            .symbol()
+                            .ok_or("structure.view.invalid_parent")?
+                            .clone(),
+                        view,
+                    );
+                    let goal = self.guard(&parent_ty, value)?;
+                    self.owners.remove(
+                        parent_instance
+                            .symbol()
+                            .ok_or("structure.view.invalid_parent")?,
+                    );
+                    self.obligation(
+                        goal,
+                        vec![context, assumed],
+                        edge.source_range(),
+                        ObligationSeedKind::DefinitionCorrectness,
+                    );
+                    if parent_member.implementation().is_none() {
+                        continue;
+                    }
+                    // A parent implemented after the edge still needs guarded
+                    // value correspondence. Source-order access stays in Checker.
+                    child_member
+                        .implementation()
+                        .ok_or("structure.view.missing_body")?;
+                }
+                let left = self.select(parent, view);
+                let right = self.select(child, subject);
+                let goal = self.formula(CoreFormulaKind::Equals { left, right });
+                self.obligation(
+                    goal,
+                    vec![context],
+                    edge.source_range(),
+                    ObligationSeedKind::DefinitionCorrectness,
+                );
+            }
+        }
+        for term in self.output.terms() {
+            self.current_source = term.source_range();
+            let context = self.context(term.source_range())?;
+            let (value, ty) = self.term(term)?;
+            let goal = self.guard(&ty, value)?;
+            self.obligation(
+                goal,
+                context.clone(),
+                term.source_range(),
+                ObligationSeedKind::CheckerInitial,
+            );
+            if matches!(
+                term,
+                SourceStructureTerm::View {
+                    operation: SourceStructureViewOperation::Storage,
+                    ..
+                }
+            ) {
+                let twice = self.storage(&ty, value, true, &mut Vec::new())?;
+                let goal = self.formula(CoreFormulaKind::Equals {
+                    left: twice,
+                    right: value,
+                });
+                self.obligation(
+                    goal,
+                    context.clone(),
+                    term.source_range(),
+                    ObligationSeedKind::DefinitionCorrectness,
+                );
+            }
+        }
+        for claim in self.output.claims() {
+            self.current_source = claim.proposition().source_range();
+            let mut claim_context = self.context(claim.proposition().source_range())?;
+            for premise in claim.premises() {
+                let left = self.term(premise.left())?.0;
+                let right = self.term(premise.right())?.0;
+                claim_context.push(self.formula(CoreFormulaKind::Equals { left, right }));
+            }
+            for equality in std::iter::once(claim.proposition()).chain(claim.conclusions()) {
+                self.current_source = equality.source_range();
+                let left = self.term(equality.left())?.0;
+                let right = self.term(equality.right())?.0;
+                let goal = self.formula(CoreFormulaKind::Equals { left, right });
+                self.obligation(
+                    goal,
+                    claim_context.clone(),
+                    equality.source_range(),
+                    ObligationSeedKind::TheoremProof,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 struct StructureNormalizationState<'output> {
     output: &'output SourceStructureSemanticsOutput,
@@ -21862,6 +22897,14 @@ impl<'output> StructureNormalizationState<'output> {
     }
 
     fn validate_output_shape(&self) -> Result<(), SourceStructureCoreNormalizationError> {
+        if self
+            .output
+            .claims()
+            .iter()
+            .any(|claim| !claim.premises().is_empty())
+        {
+            return Err(SourceStructureCoreNormalizationError::UnsupportedShape);
+        }
         let structures = self.output.structures();
         let mut structure_symbols = BTreeSet::new();
         let mut member_symbols = BTreeSet::new();

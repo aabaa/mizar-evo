@@ -7,6 +7,7 @@ use mizar_core::core_ir::{
 
 const TRANSITIVITY: &str =
     "theorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;";
+const CHECKER_REFUSAL: &str = "subset.source.unsupported_or_inconsistent";
 
 fn original_source() -> String {
     format!(
@@ -249,6 +250,12 @@ fn subset_sequent_preserves_primitive_guards_and_source_occurrences() {
 
 #[test]
 fn subset_sequent_refuses_competition_and_wrong_static_operands_before_search() {
+    use mizar_frontend::{
+        lexical_env::LexicalEnvironmentDiagnosticCode, lexing::LexingDiagnosticKind,
+        orchestration::DiagnosticCode,
+    };
+    use mizar_lexer::ScopeSkeletonDiagnosticCode;
+
     let source = original_source();
     for (name, text) in [
         (
@@ -276,34 +283,40 @@ fn subset_sequent_refuses_competition_and_wrong_static_operands_before_search() 
             output.diagnostics
         );
         let error = with_subset_sequent(&output, |_, _, _| ()).unwrap_err();
-        assert!(error.contains("subset.source."), "{name}: {error}");
+        assert_eq!(error, CHECKER_REFUSAL, "{name}");
     }
     // EN04 scope rules/15.10: duplicate names are a Frontend error.
     let duplicate =
         subset_sequent_source_frontend(&source.replace("X, Y, Z being", "X, Y, Y being"));
-    assert!(
-        duplicate
-            .diagnostics
-            .iter()
-            .any(|diagnostic| format!("{:?}", diagnostic.code).contains("DuplicateBindingName"))
+    assert!(duplicate.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code
+            == DiagnosticCode::Lexing(LexingDiagnosticKind::ScopeSkeleton(
+                ScopeSkeletonDiagnosticCode::DuplicateBindingName,
+            ))
+    }));
+    assert_eq!(
+        with_subset_sequent(&duplicate, |_, _, _| ()).unwrap_err(),
+        "invalid edition-bound frontend"
     );
-    assert!(with_subset_sequent(&duplicate, |_, _, _| ()).is_err());
-    for (name, text) in [
-        ("competing-subset", source.replace("theorem SubsetTrans", "definition let A, B be set; pred Competing: A c= B means A = B; end; theorem SubsetTrans")),
-        ("competing-membership", source.replace("theorem SubsetTrans", "definition let a, A be set; pred ForeignMembership: a in A means a = a; end; theorem SubsetTrans")),
+    for (expected, text) in [
+        ("resolver.SameSignatureDefinitionConflict", source.replace("theorem SubsetTrans", "definition let A, B be set; pred Competing: A c= B means A = B; end; theorem SubsetTrans")),
+        (CHECKER_REFUSAL, source.replace("theorem SubsetTrans", "definition let a, A be set; pred ForeignMembership: a in A means a = a; end; theorem SubsetTrans")),
     ] {
         let output = subset_sequent_source_frontend(&text);
-        assert!(output.diagnostics.is_empty(), "{name}: {:?}", output.diagnostics);
-        assert!(with_subset_sequent(&output, |_, _, _| ()).is_err(), "{name} must not select a fallback root");
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        assert_eq!(with_subset_sequent(&output, |_, _, _| ()).unwrap_err(), expected);
     }
     let imported = subset_sequent_source_frontend(&format!("import core as Foreign;\n{source}"));
-    assert!(
-        imported
-            .diagnostics
-            .iter()
-            .any(|diagnostic| format!("{:?}", diagnostic.code).contains("UnresolvedImport"))
+    assert!(imported.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code
+            == DiagnosticCode::LexicalEnvironment(
+                LexicalEnvironmentDiagnosticCode::UnresolvedImport,
+            )
+    }));
+    assert_eq!(
+        with_subset_sequent(&imported, |_, _, _| ()).unwrap_err(),
+        "invalid edition-bound frontend"
     );
-    assert!(with_subset_sequent(&imported, |_, _, _| ()).is_err());
 }
 
 #[test]
@@ -332,7 +345,10 @@ fn subset_sequent_citation_and_alpha_controls_keep_exact_context() {
     let wrong =
         subset_sequent_frontend(&TRANSITIVITY.replace("by SubsetDef", "by ForeignDefinition"));
     assert!(wrong.diagnostics.is_empty());
-    assert!(with_subset_sequent(&wrong, |_, _, _| ()).is_err());
+    assert_eq!(
+        with_subset_sequent(&wrong, |_, _, _| ()).unwrap_err(),
+        CHECKER_REFUSAL
+    );
 
     let source = original_source();
     let renamed = source
@@ -619,9 +635,10 @@ fn subset_sequent_real_source_fixture() {
             mizar_resolve::env::NamespacePath::new("subset"),
         )
         .collect(structural.module());
-        assert!(
+        assert_eq!(
             mizar_checker::source_sequent::check_source_sequent(&structural, symbols.env())
-                .is_err()
+                .unwrap_err(),
+            CHECKER_REFUSAL
         );
     })
     .unwrap();
@@ -630,7 +647,10 @@ fn subset_sequent_real_source_fixture() {
         format!("{}\n:: changed after parsing\n", output.source.source_text),
     )
     .unwrap();
-    assert!(with_subset_sequent(&output, |_, _, _| ()).is_err());
+    assert_eq!(
+        with_subset_sequent(&output, |_, _, _| ()).unwrap_err(),
+        "stale or foreign source context"
+    );
 }
 
 fn subset_atp_profile() -> mizar_atp::problem::LogicProfile {
@@ -669,8 +689,10 @@ fn with_subset_sequent<T>(
     let shells = DeclarationShellCollector::new(ast, source.module()).collect();
     let symbols = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("subset"))
         .collect(source.module());
-    if !symbols.diagnostics().is_empty() {
-        return Err(format!("{:?}", symbols.diagnostics()));
+    match symbols.diagnostics() {
+        [] => {}
+        [diagnostic] => return Err(format!("resolver.{:?}", diagnostic.class())),
+        diagnostics => panic!("unexpected symbol diagnostics: {diagnostics:?}"),
     }
     let checked = mizar_checker::source_sequent::check_source_sequent(&source, symbols.env())?;
     let core = mizar_core::source_sequent::lower_source_sequent(&checked)?;

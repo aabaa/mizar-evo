@@ -5587,7 +5587,40 @@ impl SourceVariableScopeResolver {
         let [unit] = structural.as_slice() else {
             return Err(invalid());
         };
-        let block = only(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
+        let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
+        let (block, boolean) = match items {
+            [block] => (*block, false),
+            [import, block] if view(*import)?.kind() == &K::ImportItem => {
+                let mut tokens = Vec::new();
+                let mut pending = vec![*import];
+                while let Some(id) = pending.pop() {
+                    let current = view(id)?;
+                    if let K::Token(token) = current.kind() {
+                        tokens.push(token.text.as_ref());
+                    } else {
+                        pending.extend(current.children().iter().rev().copied());
+                    }
+                }
+                if tokens != ["import", "base", ".", "boolean", ";"] {
+                    return Err(invalid());
+                }
+                (*block, true)
+            }
+            _ => return Err(invalid()),
+        };
+        // This is binding transport only. Checker/VC authenticate the actual
+        // imported mode identity and its definition before semantic admission.
+        let algorithm_radix = |id| {
+            if boolean {
+                let head = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
+                let token = only(only(head, &K::QualifiedSymbol)?, &K::PathSegment)?;
+                matches!(view(token)?.kind(), K::Token(t) if matches!(t.kind, SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol) && t.text.as_ref() == "Boolean")
+                    .then_some(())
+                    .ok_or_else(invalid)
+            } else {
+                radix(id, "object")
+            }
+        };
         let p = shape(
             block,
             &K::DefinitionBlockItem,
@@ -5597,9 +5630,9 @@ impl SourceVariableScopeResolver {
         let p = shape(parameter, &K::DefinitionParameter, &["let", "", ";"])?;
         let p = shape(p[1], &K::QualifiedVariableSegment, &["", "be", ""])?;
         let binder = p[0];
-        radix(p[2], "object")?;
-        let mut p = parts(algorithm, &K::AlgorithmDefinition)?;
-        if let [termination, rest @ ..] = p
+        algorithm_radix(p[2])?;
+        let declaration = parts(algorithm, &K::AlgorithmDefinition)?;
+        let (terminating, p) = if let [termination, rest @ ..] = declaration
             && view(*termination)?.kind() == &K::AlgorithmTerminationClause
         {
             shape(
@@ -5607,10 +5640,24 @@ impl SourceVariableScopeResolver {
                 &K::AlgorithmTerminationClause,
                 &["terminating"],
             )?;
-            p = rest;
-        }
+            (true, rest)
+        } else {
+            (false, declaration)
+        };
+        let [kw, header @ ..] = p else {
+            return Err(invalid());
+        };
+        let header = if boolean
+            && terminating
+            && let [label, colon, rest @ ..] = header
+            && matches!(view(*colon)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == ":")
+        {
+            identifier(*label)?;
+            rest
+        } else {
+            header
+        };
         let [
-            kw,
             name,
             parameters,
             arrow,
@@ -5618,7 +5665,7 @@ impl SourceVariableScopeResolver {
             clauses @ ..,
             body,
             semi,
-        ] = p
+        ] = header
         else {
             return Err(invalid());
         };
@@ -5629,7 +5676,7 @@ impl SourceVariableScopeResolver {
             }
         }
         identifier(*name)?;
-        radix(*result_type, "object")?;
+        algorithm_radix(*result_type)?;
         let header = shape(*parameters, &K::AlgorithmParameters, &["(", "", ")"])?[1];
         let statements = shape(*body, &K::AlgorithmBody, &["do", "", "end"])?[1];
         let ensures = match clauses {
@@ -5879,6 +5926,14 @@ impl SourceVariableScopeResolver {
         }
         for (expression, special) in terms {
             let term = only(expression, &K::TermExpression)?;
+            if boolean && view(term)?.kind() == &K::NumeralTerm {
+                let token = only(term, &K::NumeralTerm)?;
+                if !matches!(view(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
+                {
+                    return Err(invalid());
+                }
+                continue;
+            }
             let token = only(term, &K::TermReference)?;
             if !(special && identifier(token)? == "result") {
                 uses.push((term, token, !special, R::Term));

@@ -1,0 +1,1318 @@
+use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
+use mizar_frontend::{
+    lexical_env::{
+        FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
+        ResolvedImports,
+    },
+    orchestration::Frontend,
+    parsing::MizarParserSeam,
+    source::{FrontendSourceLoader, SourceUnitRequest},
+};
+use mizar_resolve::{
+    declarations::DeclarationShellCollector,
+    env::{NamespacePath, SymbolEnv},
+    resolved_ast::SurfaceResolvedArena,
+    symbols::SignatureProjectionExtractor,
+};
+use mizar_session::{
+    BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath,
+    SourceInput, SourceOriginInput, normalize_path,
+};
+use std::path::{Path, PathBuf};
+
+struct NoImports;
+impl LexicalSummaryProvider for NoImports {
+    fn resolve_imports(
+        &self,
+        request: &LexicalEnvironmentRequest<'_>,
+    ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+        let text = std::fs::read_to_string(
+            root().join("tests/fixtures/x-base2026/foundation/src/boolean.miz"),
+        )
+        .unwrap();
+        let module = mizar_lexer::ModuleId::new("base.boolean");
+        let local = mizar_lexer::collect_local_lexical_declarations(
+            &mizar_lexer::scan_raw(&text).unwrap(),
+            module.clone(),
+        );
+        let summary = mizar_lexer::ModuleLexicalSummary::from_exported_symbols(
+            module.clone(),
+            local
+                .user_symbols
+                .into_iter()
+                .map(|s| mizar_lexer::ExportedSymbolShape {
+                    spelling: s.spelling,
+                    symbol_id: s.symbol_id,
+                    source_module: s.source_module,
+                    export_rank: s.export_rank,
+                    kind: s.kind,
+                    arity: s.arity,
+                    operator: s.operator,
+                })
+                .collect(),
+        )
+        .unwrap();
+        Ok(ResolvedImports {
+            imports: request
+                .import_stubs
+                .iter()
+                .enumerate()
+                .map(
+                    |(stub_ordinal, s)| mizar_frontend::lexical_env::ResolvedImportEntry {
+                        stub_ordinal,
+                        stub_span: s.span,
+                        import: mizar_lexer::ResolvedImport {
+                            module_id: module.clone(),
+                        },
+                    },
+                )
+                .collect(),
+            summaries: vec![summary],
+            diagnostics: vec![],
+        })
+    }
+}
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+fn inputs(
+    relative: &str,
+    package: &str,
+    module: &str,
+    base_dependency: Option<&Path>,
+) -> Result<
+    (SurfaceResolvedArena, TypedArena, SymbolEnv),
+    Vec<mizar_frontend::orchestration::FrontendDiagnostic>,
+> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static IDS: std::sync::OnceLock<InMemorySessionIdAllocator> = std::sync::OnceLock::new();
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let module = module.replace('-', "_");
+    let original = root().join(relative);
+    let (root, package_id) = if package == "base" {
+        let workspace = root().join("tests/fixtures/x-base2026");
+        let packages = mizar_build::planner::read_cargo_workspace(
+            &mizar_session::WorkspaceRoot::new(workspace.to_str().unwrap()),
+            &"0.1.0".parse().unwrap(),
+        )
+        .unwrap();
+        let (key, package) = packages.first_key_value().unwrap();
+        assert_eq!(key.name, "base");
+        (package.root.clone(), package.package_id.clone())
+    } else {
+        let temporary = std::env::temp_dir().join(format!(
+            "mizar-boolean-{}-{serial}-{module}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(temporary.join("src")).unwrap();
+        std::fs::write(temporary.join("src/lib.rs"), "").unwrap();
+        let name = if module == "boolean" {
+            "base"
+        } else {
+            "bool_client"
+        };
+        let dependency = if name == "base" {
+            String::new()
+        } else {
+            let original_base = root().join("tests/fixtures/x-base2026/foundation");
+            format!(
+                r#"
+[dependencies]
+base = {{ path = {:?} }}
+"#,
+                base_dependency.unwrap_or(&original_base).to_str().unwrap()
+            )
+        };
+        std::fs::write(
+            temporary.join("Cargo.toml"),
+            format!(
+                r#"[workspace]
+[package]
+name = {name:?}
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+toolchain = "=0.1.0"
+{dependency}"#
+            ),
+        )
+        .unwrap();
+        // The actual source file must exist before package.files is derived.
+        std::fs::copy(&original, temporary.join(format!("src/{module}.miz"))).unwrap();
+        let output = std::process::Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&temporary)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let packages = mizar_build::planner::read_cargo_workspace(
+            &mizar_session::WorkspaceRoot::new(temporary.to_str().unwrap()),
+            &"0.1.0".parse().unwrap(),
+        )
+        .unwrap();
+        let selected = packages.values().find(|p| p.workspace_member).unwrap();
+        (temporary, selected.package_id.clone())
+    };
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let path = root.join(format!("src/{module}.miz"));
+    if original != path {
+        std::fs::copy(original, &path).unwrap();
+    }
+    let frontend = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+        NoImports,
+        MizarParserSeam,
+    );
+    let output = frontend
+        .run(
+            SourceUnitRequest {
+                snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                    "mizar-session-build-snapshot-v1:{}",
+                    "ab".repeat(32)
+                ))
+                .unwrap(),
+                input: SourceInput {
+                    package_id,
+                    module_path: ModulePath::new(&module),
+                    normalized_path: normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path },
+                },
+            },
+            IDS.get_or_init(InMemorySessionIdAllocator::new),
+        )
+        .unwrap();
+    let (output, witness) = frontend
+        .run_loaded_with_comment_metadata(
+            output.source.clone(),
+            &std::fs::read_to_string(&output.source.file_path).unwrap(),
+        )
+        .unwrap();
+    if !output.diagnostics.is_empty() {
+        return Err(output.diagnostics);
+    }
+    let source = SurfaceResolvedArena::lower_edition_bound_frontend(
+        &output,
+        Some(&output.source),
+        witness.as_ref(),
+    )
+    .unwrap();
+    let ast = output.ast.as_ref().unwrap();
+    let shells = DeclarationShellCollector::new(ast, source.module()).collect();
+    let collected = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new(&module))
+        .collect(source.module());
+    assert!(
+        collected.diagnostics().is_empty(),
+        "{:?}",
+        collected.diagnostics()
+    );
+    let typed = TypedArena::try_new(
+        Some(TypedNodeId::new(source.arena().root().index())),
+        source
+            .arena()
+            .iter()
+            .map(|(id, n)| {
+                TypedNode::new(format!("{:?}", n.kind()), n.origin().anchor().clone())
+                    .with_resolved_node(id)
+                    .with_children(
+                        n.children()
+                            .iter()
+                            .map(|id| TypedNodeId::new(id.index()))
+                            .collect(),
+                    )
+            })
+            .collect(),
+    )
+    .unwrap();
+    Ok((source, typed, collected.into_env()))
+}
+#[test]
+fn genuine_identity_and_library_setup() {
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/a-bool/identity.miz",
+        "bool-client",
+        "identity",
+        None,
+    )
+    .unwrap();
+    assert_eq!(source.arena().len(), typed.len());
+    assert!(
+        mizar_checker::type_checker::check_source_algorithm_types(&source, &typed, &symbols)
+            .is_err()
+    );
+    let (library, typed, symbols) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    assert_eq!(library.arena().len(), typed.len());
+    assert!(
+        symbols
+            .symbols()
+            .iter()
+            .any(|s| s.primary_spelling() == "Boolean")
+    );
+}
+
+#[test]
+fn boolean_source_matrix() {
+    let (_, _, library) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let mode = library
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    for name in [
+        "identity",
+        "renamed",
+        "branch",
+        "wrong-literal",
+        "bare",
+        "void",
+        "fallthrough",
+        "pick",
+        "branch-gap",
+        "unsupported-numeral",
+    ] {
+        let (source, typed, symbols) = inputs(
+            &format!("tests/fixtures/a-bool/{name}.miz"),
+            "bool-client",
+            name,
+            None,
+        )
+        .unwrap();
+        let checked = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source, &typed, &symbols, &library, mode,
+        );
+        assert_eq!(
+            checked.is_ok(),
+            matches!(name, "identity" | "renamed" | "branch" | "wrong-literal"),
+            "{name}: {checked:?}"
+        );
+    }
+}
+
+#[test]
+fn foundation_and_algorithm_validation() {
+    use mizar_core::{control_flow::build_control_flow_ir, elaborator::lower_source_algorithms};
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&source, &typed, &symbols, source.module(), member)
+            .unwrap();
+    for name in ["identity", "renamed", "branch", "wrong-literal"] {
+        let (source, typed, symbols) = inputs(
+            &format!("tests/fixtures/a-bool/{name}.miz"),
+            "bool-client",
+            name,
+            None,
+        )
+        .unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = lower_source_algorithms(&check).unwrap();
+        let flow = build_control_flow_ir(&core);
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+        let result = check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &flow,
+            snapshot,
+        );
+        if name == "wrong-literal" {
+            assert!(result.unwrap_err().contains("e2"));
+        } else {
+            let result = result.unwrap();
+            assert_eq!(result.results(), [0, 1]);
+            assert!(result.matches(&source, &core, &flow, snapshot, result.vcs()));
+            let replay = check_source_boolean_algorithm(
+                &source,
+                &typed,
+                &symbols,
+                &foundation,
+                &core,
+                &flow,
+                snapshot,
+            )
+            .unwrap();
+            assert_eq!(result.vcs(), replay.vcs());
+            assert_eq!(result.vcs().debug_text(), replay.vcs().debug_text());
+            use mizar_vc::vc_ir::{
+                ContextEntryKind, QuantifierKind, SeedVcMapping, VcFormulaRef,
+                VcGeneratedFormulaShape as Shape, VcKind, VcSet, VcSetParts, VcStatus,
+            };
+            let requests = result.vcs();
+            let (algorithm, row) = core.algorithms().iter().next().unwrap();
+            let parameter = &row.params[0];
+            let declared = row.result.as_ref().unwrap();
+            let input_guard = parameter.ty_guard.unwrap();
+            let result_guard = declared.ty_guard.unwrap();
+            let flow_id = *flow.flow_map.get(&algorithm).unwrap();
+            let shape = |formula| match formula {
+                VcFormulaRef::Generated(id) => &requests.generated_formula(id).unwrap().shape,
+                _ => panic!("generated request"),
+            };
+            for vc in requests.vcs() {
+                assert_eq!(vc.status, VcStatus::Open);
+                assert!(requests.canonical_vc_fingerprint(vc.id).is_none());
+                assert_eq!(
+                    vc.local_context.entries()[0].formula,
+                    Some(VcFormulaRef::Core(input_guard))
+                );
+                if vc.kind == VcKind::AlgorithmPostcondition {
+                    let Shape::Quantified {
+                        kind: QuantifierKind::Forall,
+                        binders,
+                        body,
+                    } = shape(vc.goal)
+                    else {
+                        panic!("E2 quantifies every actual result")
+                    };
+                    assert_eq!(binders.len(), 1);
+                    assert!(
+                        matches!(vc.local_context.entries()[binders[0].index()].kind,ContextEntryKind::BinderDeclaration {var,..} if var==declared.var)
+                    );
+                    let Shape::Implies {
+                        premise,
+                        conclusion,
+                    } = shape(*body)
+                    else {
+                        panic!("normal-return conditional")
+                    };
+                    assert!(
+                        matches!(shape(*premise),Shape::AlgorithmReturns {algorithm:a,flow:f,input,result,..} if *a==algorithm && *f==flow_id && input.var==parameter.var && result.var==declared.var)
+                    );
+                    assert_eq!(
+                        shape(*conclusion),
+                        &Shape::And(vec![
+                            VcFormulaRef::Core(result_guard),
+                            VcFormulaRef::Core(row.contracts.ensures[0])
+                        ])
+                    );
+                }
+            }
+            let totals = requests
+                .vcs()
+                .iter()
+                .filter(|vc| vc.kind == VcKind::AlgorithmE4NormalReturn)
+                .collect::<Vec<_>>();
+            let [total] = totals.as_slice() else {
+                panic!("one full E4 request")
+            };
+            assert!(
+                matches!(shape(total.goal),Shape::BooleanTotalReturn {algorithm:a,flow:f,input,input_guard:g,result_guard:r} if *a==algorithm && *f==flow_id && input.var==parameter.var && *g==input_guard && *r==result_guard)
+            );
+            let handoff = mizar_core::control_flow::build_obligation_seed_handoff(&core, &flow);
+            let termination = handoff.entries.get(total.seed.handoff).unwrap();
+            assert_eq!(
+                termination.seed.kind,
+                mizar_core::core_ir::ObligationSeedKind::AlgorithmTermination
+            );
+            assert_eq!(total.source.primary, termination.seed.source);
+            assert!(
+                matches!(requests.seed_accounting_for(total.seed.handoff).unwrap().mapping,SeedVcMapping::One {vc} if vc==total.id)
+            );
+            let generic = mizar_vc::discharge::try_discharge(mizar_vc::discharge::DischargeInput {
+                vc_set: requests,
+                policy: &mizar_vc::discharge::DischargePolicy::default(),
+            })
+            .unwrap();
+            assert!(generic.evidence_records().is_empty());
+            assert!(!matches!(
+                generic.vc_set().vc(total.id).unwrap().status,
+                VcStatus::Discharged { .. }
+            ));
+            for edit in 0..3 {
+                let mut vcs = requests.vcs().to_vec();
+                let mut generated = requests.generated_formulas().to_vec();
+                match edit {
+                    0 => vcs[0].goal = VcFormulaRef::Core(input_guard),
+                    1 => {
+                        let VcFormulaRef::Generated(id) = total.goal else {
+                            unreachable!()
+                        };
+                        let Shape::BooleanTotalReturn {
+                            result_guard: guard,
+                            ..
+                        } = &mut generated[id.index()].shape
+                        else {
+                            unreachable!()
+                        };
+                        *guard = input_guard;
+                    }
+                    2 => {
+                        let mut entries = vcs[0].local_context.entries().to_vec();
+                        entries[0].formula = Some(VcFormulaRef::Core(result_guard));
+                        vcs[0].local_context = mizar_vc::vc_ir::LocalContext::try_new(
+                            entries,
+                            vcs[0].local_context.policy_inputs().to_vec(),
+                        )
+                        .unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+                let tampered = VcSet::try_new(VcSetParts {
+                    schema_version: requests.schema_version().clone(),
+                    snapshot: requests.snapshot(),
+                    source: requests.source(),
+                    module: requests.module().clone(),
+                    generated_formulas: generated,
+                    vcs,
+                    seed_accounting: requests.seed_accounting().to_vec(),
+                })
+                .unwrap();
+                assert!(
+                    !result.matches(&source, &core, &flow, snapshot, &tampered),
+                    "request mutation {edit}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn foundation_refuses_foreign_source_and_typed_projection() {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::check_source_boolean_foundation;
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    assert!(
+        check_source_boolean_foundation(&source, &typed, &symbols, source.module(), member).is_ok()
+    );
+    let (foreign, foreign_typed, foreign_symbols) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "foreign-base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    assert!(
+        check_source_boolean_foundation(
+            &foreign,
+            &foreign_typed,
+            &foreign_symbols,
+            source.module(),
+            member
+        )
+        .is_err()
+    );
+    assert!(
+        check_source_boolean_foundation(&source, &foreign_typed, &symbols, source.module(), member)
+            .is_err()
+    );
+    assert!(
+        check_source_boolean_foundation(&source, &typed, &foreign_symbols, source.module(), member)
+            .is_err()
+    );
+    let mut nodes = typed.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+    nodes[0].kind = "Token(SurfaceToken { kind: ReservedWord, text: \"object\" })".into();
+    let altered = TypedArena::try_new(typed.root(), nodes).unwrap();
+    assert!(
+        check_source_boolean_foundation(&source, &altered, &symbols, source.module(), member)
+            .is_err()
+    );
+    let object = TgDeclarationIdentity::from_builtin("2026", digest, "core", "object").unwrap();
+    assert!(
+        check_source_boolean_foundation(&source, &typed, &symbols, source.module(), object)
+            .is_err()
+    );
+}
+
+#[test]
+fn algorithm_refuses_foreign_and_stale_associations() {
+    use mizar_core::{control_flow::build_control_flow_ir, elaborator::lower_source_algorithms};
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (library, lib_typed, lib_symbols) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation = check_source_boolean_foundation(
+        &library,
+        &lib_typed,
+        &lib_symbols,
+        library.module(),
+        member,
+    )
+    .unwrap();
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/a-bool/identity.miz",
+        "bool-client",
+        "identity",
+        None,
+    )
+    .unwrap();
+    let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &source,
+        &typed,
+        &symbols,
+        foundation.symbols(),
+        foundation.mode(),
+    )
+    .unwrap();
+    let core = lower_source_algorithms(&check).unwrap();
+    let flow = build_control_flow_ir(&core);
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    let verified = check_source_boolean_algorithm(
+        &source,
+        &typed,
+        &symbols,
+        &foundation,
+        &core,
+        &flow,
+        snapshot,
+    )
+    .unwrap();
+    let other_snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "ac".repeat(32)
+    ))
+    .unwrap();
+    assert!(!verified.matches(&source, &core, &flow, other_snapshot, verified.vcs()));
+    let (foreign, foreign_typed, foreign_symbols) = inputs(
+        "tests/fixtures/a-bool/renamed.miz",
+        "bool-client",
+        "renamed",
+        None,
+    )
+    .unwrap();
+    assert!(!verified.matches(&foreign, &core, &flow, snapshot, verified.vcs()));
+    for (s, t, e) in [
+        (&foreign, &typed, &symbols),
+        (&source, &foreign_typed, &symbols),
+        (&source, &typed, &foreign_symbols),
+    ] {
+        assert!(
+            check_source_boolean_algorithm(s, t, e, &foundation, &core, &flow, snapshot).is_err()
+        );
+    }
+    let other = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &foreign,
+        &foreign_typed,
+        &foreign_symbols,
+        foundation.symbols(),
+        foundation.mode(),
+    )
+    .unwrap();
+    let other_core = lower_source_algorithms(&other).unwrap();
+    let other_flow = build_control_flow_ir(&other_core);
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &other_core,
+            &flow,
+            snapshot
+        )
+        .is_err()
+    );
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &other_flow,
+            snapshot
+        )
+        .is_err()
+    );
+    assert!(!verified.matches(&source, &other_core, &flow, snapshot, verified.vcs()));
+    assert!(!verified.matches(&source, &core, &other_flow, snapshot, verified.vcs()));
+    // A changed backing file is refused at intake while the original fixture stays intact.
+    let path = &source.source_context().unwrap().file_path;
+    let original = std::fs::read(path).unwrap();
+    std::fs::write(path, "definition end;\n").unwrap();
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &flow,
+            snapshot
+        )
+        .is_err()
+    );
+    std::fs::write(path, original).unwrap();
+}
+
+#[test]
+fn foundation_refuses_changed_body_guards_citation_and_order() {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::check_source_boolean_foundation;
+    let (genuine, _, _) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let original = std::fs::read_to_string(
+        root().join("tests/fixtures/x-base2026/foundation/src/boolean.miz"),
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let blocks = original.split("\n\n").collect::<Vec<_>>();
+    for (index, text) in [
+        original.replace("x = 0 or x = 1", "x = 0 or x = 0"),
+        original.replace("x = 0 or x = 1", "x = 1 or x = 0"),
+        original.replace("let x be object", "let x be set"),
+        original.replace("by TruthValueDef", "by BooleanDef"),
+        original.replace("Boolean is truth_value object", "Boolean is object"),
+        original.replace("x = 0 or x = 1", "x is truth_value"),
+        format!("{}\n\n{}\n\n{}", blocks[1], blocks[0], blocks[2]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = std::env::temp_dir().join(format!(
+            "mizar-boolean-mutation-{}-{index}.miz",
+            std::process::id()
+        ));
+        std::fs::write(&path, text).unwrap();
+        let setup = inputs(
+            path.to_str().unwrap(),
+            genuine.module().package().as_str(),
+            "boolean",
+            None,
+        );
+        if index >= 5 {
+            assert!(
+                setup.is_err(),
+                "circular or reordered declaration must be refused by the frontend"
+            );
+            std::fs::remove_file(path).unwrap();
+            continue;
+        }
+        let (source, typed, symbols) = setup.unwrap();
+        assert!(
+            check_source_boolean_foundation(&source, &typed, &symbols, source.module(), member)
+                .is_err(),
+            "mutation {index}"
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn kernel_rejects_changed_guards_returns_and_cfg() {
+    use mizar_core::{
+        control_flow::{ControlFlowTerminator, build_control_flow_ir},
+        core_ir::*,
+        elaborator::lower_source_algorithms,
+    };
+    use mizar_resolve::resolved_ast::builtin_tg_interface;
+    let (_, _, library) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let mode = library
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let ordinals = mizar_kernel::checker::check_tg_finite_ordinals(digest).unwrap();
+    assert_eq!(ordinals.interface_digest(), digest);
+    let mode_predicate = format!("mode:{mode:?}");
+    for name in ["identity", "branch"] {
+        let (source, typed, symbols) = inputs(
+            &format!("tests/fixtures/a-bool/{name}.miz"),
+            "bool-client",
+            name,
+            None,
+        )
+        .unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source, &typed, &symbols, &library, mode,
+        )
+        .unwrap();
+        let core = lower_source_algorithms(&check).unwrap();
+        let flow = build_control_flow_ir(&core);
+        assert_eq!(
+            mizar_kernel::checker::check_boolean_algorithm(
+                &core,
+                &flow,
+                &mode_predicate,
+                &ordinals
+            ),
+            Some([0, 1])
+        );
+        assert!(
+            mizar_kernel::checker::check_boolean_algorithm(
+                &core,
+                &flow,
+                &format!("{mode_predicate}:foreign"),
+                &ordinals
+            )
+            .is_none()
+        );
+        let (id, algorithm) = core.algorithms().iter().next().unwrap();
+        for edit in 0..7 {
+            let mut parts = CoreIrParts {
+                source_id: core.source_id(),
+                module_id: core.module_id().clone(),
+                items: core.items().clone(),
+                terms: core.terms().clone(),
+                formulas: core.formulas().clone(),
+                definitions: core.definitions().clone(),
+                proofs: core.proofs().clone(),
+                proof_nodes: core.proof_nodes().clone(),
+                algorithms: core.algorithms().clone(),
+                algorithm_statements: core.algorithm_statements().clone(),
+                generated: core.generated().clone(),
+                obligation_seeds: core.obligation_seeds().clone(),
+                source_map: core.source_map().clone(),
+                diagnostics: core.diagnostics().clone(),
+            };
+            let row = parts.algorithms.get_mut(id).unwrap();
+            match edit {
+                0 => row.params[0].ty_guard = None,
+                1 => row.result.as_mut().unwrap().ty_guard = None,
+                2 => {
+                    parts
+                        .formulas
+                        .get_mut(row.params[0].ty_guard.unwrap())
+                        .unwrap()
+                        .kind = CoreFormulaKind::True
+                }
+                3 => row.contracts.requires.push(row.params[0].ty_guard.unwrap()),
+                4 => {
+                    let returned = core
+                        .algorithm_statements()
+                        .iter()
+                        .find(|(_, s)| matches!(s.kind, CoreAlgorithmStmtKind::Return(_)))
+                        .unwrap()
+                        .0;
+                    parts.algorithm_statements.get_mut(returned).unwrap().kind =
+                        CoreAlgorithmStmtKind::Return(None);
+                }
+                5 => row.declared_terminating = false,
+                6 => {
+                    if let CoreAlgorithmStmtKind::If { else_body, .. } = &mut parts
+                        .algorithm_statements
+                        .get_mut(algorithm.statements[0])
+                        .unwrap()
+                        .kind
+                    {
+                        else_body.clear();
+                    } else {
+                        row.statements.clear();
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let changed = CoreIr::try_new(parts).unwrap();
+            let changed_flow = build_control_flow_ir(&changed);
+            assert!(
+                mizar_kernel::checker::check_boolean_algorithm(
+                    &changed,
+                    &changed_flow,
+                    &mode_predicate,
+                    &ordinals
+                )
+                .is_none(),
+                "{name} edit {edit}"
+            );
+        }
+        let mut altered_flow = flow.clone();
+        let (_, row) = altered_flow.flows.iter().next().unwrap();
+        let entry = row.entry;
+        let flow_id = *altered_flow.flow_map.get(&id).unwrap();
+        altered_flow
+            .flows
+            .get_mut(flow_id)
+            .unwrap()
+            .blocks
+            .get_mut(entry)
+            .unwrap()
+            .terminator = ControlFlowTerminator::Fail;
+        assert!(
+            mizar_kernel::checker::check_boolean_algorithm(
+                &core,
+                &altered_flow,
+                &mode_predicate,
+                &ordinals
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn stale_foundation_and_same_spelling_foreign_mode_refuse() {
+    use mizar_core::{control_flow::build_control_flow_ir, elaborator::lower_source_algorithms};
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    let (genuine, _, _) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (copied, lib_typed, library) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        genuine.module().package().as_str(),
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&copied, &lib_typed, &library, copied.module(), member)
+            .unwrap();
+    let (source, typed, symbols) = inputs(
+        "tests/fixtures/a-bool/identity.miz",
+        "bool-client",
+        "identity",
+        Some(
+            copied
+                .source_context()
+                .unwrap()
+                .file_path
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &source,
+        &typed,
+        &symbols,
+        foundation.symbols(),
+        foundation.mode(),
+    )
+    .unwrap();
+    let core = lower_source_algorithms(&check).unwrap();
+    let flow = build_control_flow_ir(&core);
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    let verified = check_source_boolean_algorithm(
+        &source,
+        &typed,
+        &symbols,
+        &foundation,
+        &core,
+        &flow,
+        snapshot,
+    )
+    .unwrap();
+    let (foreign_source, foreign_typed, foreign) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "foreign-base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let foreign_foundation = check_source_boolean_foundation(
+        &foreign_source,
+        &foreign_typed,
+        &foreign,
+        foreign_source.module(),
+        member,
+    )
+    .unwrap();
+    assert_ne!(copied.module(), foreign_source.module());
+    let foreign_mode = foreign
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    let provisional = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &source,
+        &typed,
+        &symbols,
+        &foreign,
+        foreign_mode,
+    )
+    .unwrap();
+    let foreign_core = lower_source_algorithms(&provisional).unwrap();
+    // Even a complete independently authenticated base cannot replace the
+    // different base package selected by this client's actual locked dependency.
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foreign_foundation,
+            &foreign_core,
+            &build_control_flow_ir(&foreign_core),
+            snapshot
+        )
+        .is_err()
+    );
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &foreign_core,
+            &build_control_flow_ir(&foreign_core),
+            snapshot
+        )
+        .is_err()
+    );
+    // A structurally valid request from a different source cannot reuse the seal.
+    let (other, other_typed, other_symbols) = inputs(
+        "tests/fixtures/a-bool/renamed.miz",
+        "bool-client",
+        "renamed",
+        Some(
+            copied
+                .source_context()
+                .unwrap()
+                .file_path
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let other_check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        &other,
+        &other_typed,
+        &other_symbols,
+        foundation.symbols(),
+        foundation.mode(),
+    )
+    .unwrap();
+    let other_core = lower_source_algorithms(&other_check).unwrap();
+    let other_flow = build_control_flow_ir(&other_core);
+    let other_verified = check_source_boolean_algorithm(
+        &other,
+        &other_typed,
+        &other_symbols,
+        &foundation,
+        &other_core,
+        &other_flow,
+        snapshot,
+    )
+    .unwrap();
+    assert!(!verified.matches(&source, &core, &flow, snapshot, other_verified.vcs()));
+    let path = &copied.source_context().unwrap().file_path;
+    std::fs::write(path, "definition end;\n").unwrap();
+    assert!(
+        check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &flow,
+            snapshot
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn compiled_boolean_exports_and_validated_runs() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::{BooleanRuntime, ExecutionError::InvalidArtifact};
+    use mizar_proof::policy::VerifierPolicy;
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    use std::{fs, process::Command};
+
+    let (base, typed, env) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&base, &typed, &env, base.module(), member).unwrap();
+    let policy = VerifierPolicy::development();
+    let cancel = CancellationSignal::default();
+    let mut previous: Option<BooleanRuntime> = None;
+    for (module, name) in [
+        ("labeled", "identity_bool"),
+        ("identity", "boolean_identity"),
+        ("renamed", "renamed_identity"),
+        ("branch", "boolean_branch"),
+    ] {
+        let (source, typed, symbols) = inputs(
+            &format!("tests/fixtures/a-bool/{module}.miz"),
+            "bool-client",
+            module,
+            None,
+        )
+        .unwrap();
+        let unit = source.source_context().unwrap();
+        let package = unit.file_path.parent().unwrap().parent().unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+        let checked = check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &cfg,
+            snapshot,
+        )
+        .unwrap();
+        // Neither package build.rs nor local Cargo configuration may enter staging.
+        fs::write(
+            package.join("build.rs"),
+            r#"fn main(){std::fs::write("ran", "bad").unwrap(); panic!()}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(package.join(".cargo")).unwrap();
+        fs::write(
+            package.join(".cargo/config.toml"),
+            "[build]\nrustc-wrapper = 'forbidden-wrapper'\n",
+        )
+        .unwrap();
+        let runtime = BooleanRuntime::stage(&checked, &policy, package, &cancel).unwrap();
+        assert!(!package.join("ran").exists());
+        let (rust, map) = runtime.export();
+        assert!(!rust.contains("IdentityBool"));
+        let lines = rust.lines().collect::<Vec<_>>();
+        let mapped = map
+            .iter()
+            .map(|(line, bytes)| (lines[*line - 1].trim(), &unit.source_text[bytes.clone()]))
+            .collect::<Vec<_>>();
+        assert!(mapped[0].0.contains(&format!("fn r#{name}(")) && mapped[0].1.contains(name));
+        if module == "branch" {
+            let copy =
+                BooleanRuntime::stage(&checked, &policy, &package.join("src"), &cancel).unwrap();
+            assert_eq!(runtime.export(), copy.export());
+            fs::remove_file(copy.path()).unwrap();
+            assert!(
+                mapped
+                    .iter()
+                    .any(|(r, m)| r.contains("if *input == false") && m.contains("if a = false"))
+            );
+            for statement in ["return false;", "return true;"] {
+                assert!(
+                    mapped
+                        .iter()
+                        .any(|(r, m)| *r == statement && *m == statement),
+                    "{mapped:?}"
+                );
+            }
+        } else {
+            assert!(
+                mapped
+                    .iter()
+                    .any(|(r, m)| *r == "return *input;" && m.starts_with("return "))
+            );
+        }
+        let host = format!(
+            "{rust}\nfn main() {{ let f: fn(&bool) -> bool = {module}::{name}; assert!(!f(&false)); assert!(f(&true)); }}"
+        );
+        fs::write(package.join("host.rs"), host).unwrap();
+        let compiled = Command::new("rustc")
+            .current_dir(package)
+            .args(["--edition=2024", "host.rs"])
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        assert!(
+            Command::new(package.join("host"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        for input in [false, true] {
+            assert_eq!(
+                runtime.run(&checked, &policy, input, None, None, &cancel),
+                Ok(input)
+            );
+        }
+        assert_eq!(
+            runtime.run(&checked, &policy, true, Some(0), Some(1), &cancel),
+            Ok(true)
+        );
+        assert_eq!(
+            runtime.run(
+                &checked,
+                &policy.clone().with_optional_checks(Some(true)),
+                true,
+                None,
+                None,
+                &cancel
+            ),
+            Err(InvalidArtifact)
+        );
+        if let Some(other) = previous.take() {
+            assert_eq!(
+                other.run(&checked, &policy, false, None, None, &cancel),
+                Err(InvalidArtifact)
+            );
+            fs::remove_file(other.path()).unwrap();
+        }
+        let refused = || {
+            assert_eq!(
+                runtime.run(&checked, &policy, false, None, None, &cancel),
+                Err(InvalidArtifact)
+            )
+        };
+        let path = runtime.path();
+        let bytes = fs::read(&path).unwrap();
+        for index in [0, bytes.len() - 1] {
+            let mut tampered = bytes.clone();
+            tampered[index] ^= 1;
+            fs::write(&path, tampered).unwrap();
+            refused();
+        }
+        fs::remove_file(&path).unwrap();
+        refused();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        refused();
+        let stopped = CancellationSignal::default();
+        stopped.request(mizar_build::cancel::CancellationReason::ExplicitRequest);
+        assert_eq!(
+            runtime.run(&checked, &policy, true, None, None, &stopped),
+            Err(mizar_driver::runtime::ExecutionError::Cancelled)
+        );
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, bytes).unwrap();
+        for path in [
+            unit.file_path.clone(),
+            package.join("Cargo.lock"),
+            package.join("Cargo.toml"),
+        ] {
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, b"changed").unwrap();
+            refused();
+            fs::write(&path, original).unwrap();
+        }
+        assert_eq!(
+            runtime.run(&checked, &policy, false, Some(0), Some(0), &cancel),
+            Ok(false)
+        );
+        fs::remove_file(package.join("host")).unwrap();
+        fs::remove_file(package.join(".cargo/config.toml")).unwrap();
+        let manifest = package.join("Cargo.toml");
+        let original = fs::read_to_string(&manifest).unwrap();
+        let (client, _) = checked.runtime_context().unwrap();
+        // A valid manifest edit between Cargo metadata and fingerprinting
+        // must never produce a fresh binding for the old selection.
+        for scope in ["package", "workspace"] {
+            let table = format!("[{scope}.metadata.mizar]");
+            let changed = if original.contains(&table) {
+                original.replace(&table, &format!("{table}\nproof_evidence=true"))
+            } else {
+                format!("{original}\n{table}\nproof_evidence=true\n")
+            };
+            fs::write(&manifest, changed).unwrap();
+            assert!(mizar_build::planner::default_runtime_hash(package, None).is_some());
+            assert!(mizar_build::planner::default_runtime_hash(package, Some(client)).is_none());
+            refused();
+        }
+        for field in ["representation", "binding", "export"] {
+            fs::write(
+                &manifest,
+                format!("{original}\n[[package.metadata.mizar.{field}]]\n"),
+            )
+            .unwrap();
+            assert!(mizar_build::planner::default_runtime_hash(package, Some(client)).is_none());
+        }
+        fs::write(manifest, original).unwrap();
+        previous = Some(runtime);
+    }
+    fs::remove_file(previous.unwrap().path()).unwrap();
+}

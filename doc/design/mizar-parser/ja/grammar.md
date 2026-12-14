@@ -722,6 +722,8 @@ grouping、非結合 `iff` rejection、repetition token preservation、`thesis` 
 quantifier、`holds` を繰り返さない nested universal quantification、
 theorem formula hosting、および missing-formula recovery を固定しなければならない。
 
+term 位置の reserved true/false は既存の NumeralTerm を保持する。parse 自体は numeral 解釈や Boolean typing を与えず、Checker と Kernel を用いる consumer が依存関係を検証する。 set 文の識別子としては引き続き不正であり、回復時にリテラル項の境界を認識しても対象識別子は受理しない。
+
 ## Task 15: Fraenkel / set-builder term
 
 Production inventory:
@@ -2281,3 +2283,7 @@ initializer・assignment・return は、明示的な prefix、builtin/is/connect
 Identifier tokenのbare/dotted/template call headは既存optionと並ぶdirect ApplicationTerm childを選び、callee TermReferenceはnamespace/final-name/template childを保つ。直接の引数は通常のTermExpression、または根拠により選ばれたFormulaExpression候補をソース順で保持する。prefix/builtin/is/connectiveや透明なgroupingを式の根拠とし、曖昧なbare/application候補は項として保持する。裸のuser-predicateのcomma分割と通常のalgorithm入力全般は、無効とはせず延期する。
 
 入力contextはcallのcomma/closerと境界付きBoolean operandを所有し、選択されたgrouped/prefixed formulaのpredicate priorityと、既存RHS/match/通常callの規則を保つ。by節の実際の所有者がthus/henceの場合に限り、消費した文脈入力のthesis（group/compoundも含む）を許可し、proof内の文では許可を設定し直す。禁止位置では、消費した引数ごとの最初のthesis tokenに既存MalformedFormulaExpressionを出す。operand/delimiter recoveryは外側call/optionと後続文を保つ。labelは未解決候補のままとし、期待型・引用・reflection・実行は意味担当に残す。bounded scope profileは全explicit callをInvalidShapeで拒否し、steps-only checker/Core guardを保つ。
+
+## Structure の型位置
+
+Stored-field/Property 型と型付き継承 mapping は local formal 名に既存 template type parsing を使う。bracket 付き継承 target は TypeExpression/argument の子を保持し、bare target の既存形状は保つ。`of` 実引数は `the B of x` 後の等式など builtin predicate の前で止まる。EN20 の既存 `be`/`being` storage annotation は initializer の境界となり、型の子を保持する。旧 `as` 構文はこの限定 admission の外で、structure intake が拒否する。既存構文であり、意味 admission は Checker が担う。

@@ -85,6 +85,7 @@ fn vc_manifest_dependency_boundary_is_source_authentication_minimal() {
         [(
             "dependencies".to_owned(),
             vec![
+                "mizar-build = { path = \"../mizar-build\" }",
                 "mizar-checker = { path = \"../mizar-checker\" }",
                 "mizar-core = { path = \"../mizar-core\" }",
                 "mizar-kernel = { path = \"../mizar-kernel\" }",
@@ -92,7 +93,7 @@ fn vc_manifest_dependency_boundary_is_source_authentication_minimal() {
                 "mizar-session = { path = \"../mizar-session\" }",
             ]
         )],
-        "{} must keep only Checker/Resolver source authentication, bounded Kernel checking and Core/Session dependencies",
+        "{} must keep only Build/Checker/Resolver source authentication, bounded Kernel checking and Core/Session dependencies",
         manifest_path.display()
     );
 }

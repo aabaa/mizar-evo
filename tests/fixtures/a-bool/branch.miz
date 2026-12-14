@@ -1,0 +1,14 @@
+:: A-BOOL: specification 13.1.4 and 20.13.1-3; base.boolean is explicit context.
+import base.boolean;
+definition
+  let a be Boolean;
+  terminating algorithm boolean_branch(a) -> Boolean
+    ensures result = a
+  do
+    if a = false do
+      return false;
+    else
+      return true;
+    end;
+  end;
+end;

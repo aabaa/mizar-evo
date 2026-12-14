@@ -16,6 +16,7 @@ pub mod events;
 mod frontend_adapter;
 pub mod registry;
 pub mod request;
+pub mod runtime;
 
 /// Consumer-facing entry points and the existing owner configuration types.
 pub mod facade {

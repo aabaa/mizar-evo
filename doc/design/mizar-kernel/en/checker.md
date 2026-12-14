@@ -55,6 +55,49 @@ the legacy checker. The default policy leaves this flag `false` and returns a
 deterministic `unsupported_certificate_format` rejection at
 `policy.allow_legacy_certificate_audit`.
 
+## Bounded ordinary TG ordinals
+
+`check_tg_finite_ordinals` checks the requested interface digest against the
+immutable canonical TG provider and the fixed approved digest, then reconstructs
+a fixed derived rule independently of Boolean. The sole Resolver API used is
+`builtin_tg_interface`; its deterministic memoization supplies no caller proof
+or source-admission authority. VC authenticates the source membership identity. Its sealed
+`TgFiniteOrdinals` result supports only numeral spellings 0 and 1, their equality
+and their ground membership queries. No caller formula, witness name, schema,
+registration or additional premise is accepted; other numerals/indices refuse.
+
+The private formula grammar and capture-checked substitution reconstruct the
+partial replacement instance with relation not(x=x). Reflexivity and logical
+normalization verify functionality and the empty image existential. Nonempty U
+supplies its arbitrary domain; the image description has no free domain variable.
+The exact existential description is required before extensionality proves
+uniqueness and permits a fresh conservative name. Pairing at (0,0) supplies the
+second existential and the same unique-description check admits 1. Distinct
+names remain uninterpreted until a bounded propositional check derives 0 != 1
+from empty(0), member(0,1) and equality predicate congruence. Ground queries then
+instantiate the checked descriptions; 1 not in 1 uses that proved distinctness.
+Quantifier normalization uses the approved nonempty domain. This private recipe
+is not a general FOL evidence format and does not alter SAT/legacy acceptance.
+It supplies no Boolean guard, source admission, automatic set typing, executable
+representation or Proof policy status. Those dependencies remain with consumers.
+
+## Bounded Boolean normal return
+
+`check_boolean_algorithm` conditionally checks one terminating Boolean identity
+against its actual rebuilt CFG and the admitted mode interpretation. It requires
+the exact rendered mode predicate and both complete guards (nominal mode and x=0 or x=1),
+a distinct mandatory result, sole postcondition result=input and no other
+contracts. Only a single value Return or one equality If with two value Returns
+is admitted; unsupported graphs, Pick, void, fallthrough and failure refuse.
+The two cases exhaust the input guard. Each condition has one justified successor;
+every path progresses from the real entry to a maximal Return, independently of
+E2. That same returned ordinal has the result guard and satisfies the
+postcondition. No general E1, function symbol, uniqueness premise or E5 follows.
+VC derives that predicate from the actual sealed Mode identity and owns
+conservative source-definition admission and original source/Core/CFG/obligation association. The unchanged P6 object rules require an immutable
+parameter and sole value Return; they do not justify Boolean or branch behavior.
+Structural CFG void transport remains outside this admission rule.
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var(core, algorithm, environment)` is a separate conditional
@@ -938,3 +981,7 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
   iteration, wall-clock/random read, or global mutable-state read; trusted
   in-process SAT checking over the kernel-built evidence problem is covered by
   post-closeout tasks 23-29.
+
+## Constructive finite records
+
+`check_finite_structure` checks the [fixed-view](../../mizar-core/en/elaborator.md) Core obligations against the authenticated TG basis from the sole canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider; Resolver candidates remain outside the rule. Pairing/finite union form literal finite sets; extensionality canonicalizes them, and Kuratowski injectivity recovers unique values from functional ground-key graphs. Guard assumptions must have the exact unique-edge definition. Opaque keys, ambiguous/absent projections, malformed definitions and unproved guards refuse. Abstract properties provide no value equation; field equality gives no broad-guard extensionality. The borrowed result names exact Core/goals and supplies no source association or reusable status. Equality assumptions retain exact normalized operand pairs; they permit the assumed equality, not extensional equality of their subjects.

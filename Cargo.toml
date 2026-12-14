@@ -5,6 +5,7 @@ members = [
     "crates/mizar-build",
     "crates/mizar-cache",
     "crates/mizar-checker",
+    "crates/mizar-codegen",
     "crates/mizar-core",
     "crates/mizar-diagnostics",
     "crates/mizar-doc",

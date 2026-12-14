@@ -1239,9 +1239,9 @@ section = "5.3 Inheritance"
 stage = "type_elaboration"
 status = "covered"
 required = true
-coverage = "pass"
+coverage = "fail"
 tests = [
-  "tests/miz/pass/structures/pass_type_elaboration_struct_inherit_from_set_001.expect.toml",
+  "tests/miz/fail/structures/fail_type_elaboration_struct_inherit_from_set_001.expect.toml",
 ]
 
 [[requirement]]

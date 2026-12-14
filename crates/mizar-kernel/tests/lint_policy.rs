@@ -90,6 +90,7 @@ fn kernel_manifest_dependency_boundary_is_task_one_minimal() {
             vec![
                 "batsat = { version = \"=0.6.0\", default-features = false }",
                 "mizar-core = { path = \"../mizar-core\" }",
+                "mizar-resolve = { path = \"../mizar-resolve\" }",
                 "mizar-session = { path = \"../mizar-session\" }",
             ],
         )],
@@ -559,6 +560,14 @@ fn kernel_source_stays_off_producer_policy_cache_and_artifact_boundaries() {
 
     for path in rust_source_files(&crate_root().join("src")) {
         let source = read_to_string(&path);
+        let source = if path == crate_root().join("src/checker.rs") {
+            // M-VIEW reads the existing canonical TG basis, never Resolver candidates.
+            let permitted = "mizar_resolve::resolved_ast::builtin_tg_interface()";
+            assert_eq!(source.matches(permitted).count(), 1);
+            source.replace(permitted, "")
+        } else {
+            source
+        };
         for token in forbidden {
             if source.contains(token) {
                 let display_path = path.strip_prefix(crate_root()).unwrap_or(&path);

@@ -159,7 +159,7 @@ The [current local rules](ci_receipt_model.md#local-development) and [tooling sc
 | S-LOCAL | S | resolve | 11 12 Q1-1 | local-resolution | S-PKG TG-PIN | R0 | TG-PIN | Implement the [S-LOCAL binding contract](task_contracts/en/S-LOCAL.md) in the single resolver on a real local module with given package identity. Bind the implicit core identity, symbols, scopes, declarations and binders to reproducible keys read by Checker. | TG-PIN/core approved in [PR 59](https://github.com/aabaa/mizar-evo/pull/59); 2026 X-BASE adopted in [PR 58](https://github.com/aabaa/mizar-evo/pull/58). Require genuine edition-bound source intake before primitive Membership and theorem replay; reject raw, stale, foreign, forward and ambiguous references. Preserve reload-stable keys; Kernel axioms/inference remain separate. |
 | S-POL | S | build | 20 23 Q2-5 | effective-policy | S-PKG | R0 | - | Resolve target, workspace, package and consumer settings for the same source. Pass scoped minima, allowances and independent optional_checks to Proof. | False cannot cancel a true minimum. Reject old exact-profile and public replay switches. |
 | M-SEQ | M | vc | 9 14 16 21 Q2-1 | subset-sequent | X-BASE | S-LOCAL X-BASE | - | [Local subset sequent contract](task_contracts/en/M-SEQ.md). Check unique primitive resolution in the pinned prelude. Refuse unsupported competition here until M-ROOT. Lower the Foundation subset predicate and quantified transitivity proof through Checker, Core and VC. Send all and only authorized premises with source, occurrence and polarity to real ATP. | Delete one inclusion and reach proof failure. Excess premises must reach R-TRUST before search. |
-| A-BOOL | A | vc | 13 20 Q2-6 | boolean-relation | X-BASE | S-LOCAL X-BASE | - | Check true/false as Boolean terms and a terminating identity with a branch variant. Audit inherited Kernel return rules (P6). Produce typed mandatory-result CFG, E2 normal-return and nonvacuous E4 obligations and validate the simple guards. | Reject bare return, implicit fallthrough, void, executable Pick and branch gaps. Retain proof-only choice. No general E1 or uniqueness premise. |
+| A-BOOL | A | vc | 13 20 Q2-6 | boolean-relation | X-BASE | S-LOCAL X-BASE | - | **Complete:** the [reviewed A-BOOL contract](task_contracts/en/A-BOOL.md) validates true/false as Boolean terms and terminating identity/renamed/branch cases through typed mandatory-result CFG and guarded E2/full nonvacuous E4. Existing Kernel return rules (P6) are audited. | Reject bare return, implicit fallthrough, void, executable Pick and branch gaps. Retain proof-only choice. No general E1 or uniqueness premise. |
 | S-CLAIM | S | proof | 21 23 Q2-5 Q5-2 | claim-closure | - | S-POL | - | [Claim closure](task_contracts/en/S-CLAIM.md): bootstrap from the existing DRIVER-GENUINE-REFLEXIVITY-FILE-ARTIFACT-CONSUMER source theorem and its same-result Kernel receipt. Traverse guarantee-specific dependencies, assumptions, drafts, implicit facts, approvals and method. Round-trip the decision through Artifact binary, JSON view, atomic manifest and reader. | Reject unsupported cycles, laundering local evidence into closure, schema corruption and partial writes. Missing proof data gives no claim. |
 | A1a | A | codegen | 20 23 Q3-1 Q3-3 Q4-4 | boolean-run | - | A-BOOL S-PKG S-POL | - | Freeze the mizar-codegen crate plan, dependency direction, private projection and minimal output API before kickoff. Admit minimal Boolean mapping, project existing CFG, emit Rust and source map, stage Cargo and a bound runtime sidecar. Verify both values via ordinary host API and isolated validated runner. | Reject tampered handle, wrong target and missing output. Separate panic, timeout and cancellation. No result fact, computation proof or E5 credit. |
 | A1b | A | kernel | 16 20 Q2-6 | boolean-e5 | - | A1a S-CLAIM | - | Resolve explicit applications and evidence/timeout/nest, reject public steps/replay, then independently check the finite derivation of the exact Boolean occurrence in a separate Kernel module. Import the guarded whole clause via T1–T8, use it in a theorem and publish the exact claim under policy. | Mutate input, rule, context, occurrence, transition or result. Refuse failed or incomplete explicit computation even with sufficient other citations. |
@@ -276,6 +276,60 @@ end;
 A1a checks the returned values from actual generated Rust. A1b adds explicit `by computation(identity_bool(true), evidence: true)` and the false counterpart. Verify that the proof consumes the exact imported clause and that the reader recovers its dependency. An independently trivial Boolean equality is insufficient evidence of use. Exercise distinct occurrences with the same input and swap their records. Check the relevant T1–T8 rules now and the remaining certified syntax, substitution, capture and valuation cases at A-EVID. No Algorithm name becomes a mathematical function.
 
 The proof-time runner uses a versioned, length-delimited typed codec. Account for timeout 30000 ms and nest 1024 by default, ordinary runtime 0, explicit 0 subject to consumer limits. Root depth is one. Count reached Algorithm entries including resolved callbacks and mandatory checks, excluding ordinary Rust helpers. Test boundary, disabled and interrupted cases. Distinguish normal values, semantic failure, mandatory rejection, resource exhaustion, transport failure and unexpected panic. Isolate untrusted producers and build scripts from checker inputs and outputs, including files, network, children and resources. Validate this boundary before accepting dependent results. Ordinary host calls need no transport.
+
+#### A1a Boolean execution contract and crate plan
+
+Full tier, Phase 5b. [A-BOOL](task_contracts/en/A-BOOL.md),
+[S-PKG](task_contracts/en/S-PKG.md) and [S-POL](task_contracts/en/S-POL.md)
+supply the checked inputs. See [§20](../spec/en/20.algorithm_and_verification.md)
+above and §§20.9.1–7, [§23.0](../spec/en/23.package_management_and_build_system.md),
+§3.0 and [Q3–4](spec_phase4_19a_decisions.md). The missing execution path and
+test consumer are source and test gaps. The label in the example needs the
+existing Parser/Resolve projection carried through Boolean checking.
+
+1. Driver depends on new mizar-codegen, which consumes VC's opaque validation
+   and Core. No reverse edge. Checker retains the public Boolean signature.
+   Require the authenticated Base mode, false/0 and true/1 for Rust bool.
+   Codegen's single emission operation returns Rust module text and generated
+   locations paired with Core source ranges. Its private projection follows
+   the checked CFG, variable identities, equality, branch successors and
+   value returns. Preserve declaration names and default read (&bool) to bool.
+   Refuse unsupported shapes and mappings. No second resolver, runtime IR,
+   answer table, fixture dispatch, native binding or general literal admission.
+2. Driver stages a closed generated Cargo package and separate target offline.
+   Admit no user manifests, build scripts, dependencies or wrappers into this
+   build. Bind a local content-addressed runtime sidecar using Artifact's store
+   framing to the checked snapshot, exact public target, source and Base
+   identities, contracts, effective policy, projection, mapping, toolchain,
+   settings, platform, protocol and executable. Validate against independent
+   staging authority and the requested target before use. Execute the checked
+   bytes only. No recovery from source, cross-package installation or proof
+   publication. Ordinary Rust callers invoke the export directly.
+3. Isolate compilation and each proof-time invocation on Linux. Require fresh
+   filesystem, process and network namespaces, closed descriptors and environment,
+   bounded writable scratch, output, memory, processes and lifetime, and child
+   teardown. Exclude checker inputs and outputs. Fail closed on setup failure.
+   Trust the local OS, toolchain and supervisor. Validate containment with real
+   probes before consuming dependent results. Exercise disabled limits and
+   interruption. A wall clock ceiling on the sandbox remains independent
+   of the local execution limit.
+4. In mizar-test Boolean validation, run the example with explicit Base import
+   and the existing identity, renamed and branch fixtures on both inputs through
+   both compiled paths. Check deterministic names, branch mapping and ranges.
+   Retain wrong-literal E2 and A-BOOL refusals. Mutate handle, target, context,
+   policy, bytes and missing output. Exercise malformed frames, limits, entry
+   accounting, panic, cancellation, blocked file/network/child access and build
+   isolation in Driver tests. Bound to 20 added test functions. Test nested
+   calls and non-normal outcomes at the runtime boundary only. A-BOOL has
+   no executable call or attached check syntax in its admitted fragment.
+
+Exit requires independent intent and isolation reviews before implementation,
+combined sufficiency and specialist diff review, fmt, workspace Clippy,
+owner policy and focused checks, planning and links, and one genuine-solver
+full regression on the final candidate. Keep [coverage](spec_coverage_audit.md)
+partial. No Algorithm function symbol, result fact, computation proof, axiom,
+registration or E5. A1b owns evidence, A-MAP general mappings and A-PACK
+distribution and package integration.
 
 ## Historical execution records
 

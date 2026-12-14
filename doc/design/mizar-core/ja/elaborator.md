@@ -22,7 +22,7 @@ theorem は `PendingAutomaticProof` のままで、途中の証明事実・引�
 > 正本は英語です。英語版:
 > [../en/elaborator.md](../en/elaborator.md)。
 
-Step 5C.2 の限定 structure normalizer は generic `CoreIr` と Task-180 VC behavior を変更しません。
+`SourceStructureCoreNormalizer::lower_views` は [固定 view](../../mizar-checker/en/source_structure_semantics.md) を既存の有限集合項・guard 付き selector 定義・未解決義務に lower する。Identity 辺は項を保持し、aggregate 辺は対応する stored field だけを構成する。外側 forgetting は入れ子値を保持し、declared storage は宣言先へ再帰射影して不動点義務を作る。完全な normalized actual・選択 receiver・先行 supplied/projected 値を guard に代入する。定義は member/body の source を保持し、辺・theorem・生成 storage-use item が各義務を所有する。use guard の前提は source 上で可視な変数宣言だけから得る。親 Property の実装が継承後でも、具体値対応は辺所有の guard 付き義務として残し、対応する子の body がなければ lowering を拒否する。抽象親は signature 対応だけを要求する。field key の byte ordinal は一回の lowering 内で必要に応じて共有し、閉じた共有 node は最初の構成 source、key の pair と義務は各 source を保持する。この lowering と従来の Step 5C.2 receipt は証明・constructor-image status を与えない。
 
 状態: `mizar-core` task 7 のモジュール仕様。この文書は task 8-13 の
 task-local design であり、[architecture 06](../../architecture/ja/06.elaboration_and_core_ir.md)
@@ -934,6 +934,9 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 最上位の `ForRange` または `ForCollection` 一つと後続 return は、認証済み変数入力、型 guard のない loop-local immutable binder、等式 invariant と assert 本体を保持する。bound/domain/step は将来の hidden eval-once 値への外側 scope 入力で、省略 step は既定値一を示す不在 metadata のままとする。collection 分類、processed 追跡、数値・有限型、hidden 値、CFG/VC 意味論は延期し、semantic payload consumer は shell を拒否する。
 
 `lower_source_algorithms(&SourceAlgorithmCheck) -> Result<CoreIr, String>` は封印された静的 profile または平坦な object 状態 profile を消費する。実際の仮引数・局所変数・result 同一性、記述された return 型、var/const/ghost role、初期化子、文順序と checker 由来を既存 lowering で保持する。直接変数への書込みは検査済み代入先 BindingId から型付き AssignLocal seed にし、同じ algorithm の束縛を要求する。opaque CorePlace 文字列に束縛同一性を符号化しない。ソース所有の式 map は header 等式だけを CoreContractSet.ensures に、本文 assertion を各 Assert seed に渡し、契約 result 束縛を既存の独立した暗黙 result slot に対応させる。prefix 否定等式は既存 Equals と Not(child) に下げ、両 checked formula の同一性・親子辺・範囲・由来を保持し、Assert は外側を参照する。source map と空の Core obligation 表の境界を維持し、配置と静的代入診断は CFG、値の世代と具体的な式は VC が所有する。生の resolver 権限、algorithm 承認、terminating 昇格を導入しない。
+
+A-BOOL は同じ lowering で型述語に実 Mode 同一性を保持し、仮引数と結果の完全な `x = 0 or x = 1` guard を連言する。元 false/true の出現は通常の順序数 0/1 となる。既存 return/if 文から共有 CFG を生成し、lowering は証明承認を与えない。
+
 
 有界な入れ子 `If` 分岐は return・裸の fail・さらに入れ子の if 文を受け入れ、検査済み equality/Not の条件 ID と入れ子文の所有者を保持する。resolver は推論前に algorithm 内の参照を認証する。分岐内の宣言・snapshot、message/value fail、terminating/ghost fail、loop profile との混在拡張は source profile の拒否を維持する。`Fail` は明示的 seed と Core shell を持ち、条件分岐・失敗 profile は VC consumer で拒否し、証明 credit を与えない。
 

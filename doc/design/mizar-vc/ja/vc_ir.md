@@ -668,3 +668,7 @@ method 前に真正 Core guard/write version、元 generated shape/goal/context/
 専用 payload は UTF-8 mizar-vc/source-algorithm-state-candidate-anchor/v1 と NUL、byte1、順に UTF-8 source-algorithm-state/postcondition、元の owner、syntax、core の F fields、続いて vc.hash()、goal、context.hash() の各32 bytes とする。既存 F と stable_fingerprint_hash を使用し、domain は mizar-vc-source-algorithm-state-candidate-anchor とする。
 共有するのは framing と resource の機構だけであり、return producer/profile/header/domain/hash を state として使わない。同一タスクの [Proof consumer](../../mizar-proof/ja/status.md#source-algorithm-state-obligation-identity) が本物の同一 source 入力と関連付けを所有する。helper/type/representation/codec/dependency や source 検証を追加しない。
 raw candidate は complete anchor、source/provenance/currentness/footprint、proof/termination/promotion、acceptance/witness/publication/cache/reuse/Hit/services/LSP/Steps6–8 の権限を持たない。Proof identity のテスト群が独立した全体 literal、空入力、純粋性も確認する。巨大な確保やテスト codec を追加せず、既存の framing-width/static lower 検証を継承する。
+
+## 有界 Boolean 全経路 return
+
+`VcGeneratedFormulaShape::BooleanTotalReturn` は実 Algorithm、共有 flow、不変入力、完全な input/result guard ID を保持する。各許可入力に初期構成と極大経路が存在し、全極大経路が有限で正常 return し、到達する stuck/failure terminal が証明で排除されることを要求する。存在だけの `AlgorithmReturns` より強い。[有界 source consumer](./generator.md#有界-boolean-検証) だけが元 Core/CFG と Kernel 検査へ結び付ける。汎用真偽は Unknown、意味 hash は未解決のままとする。

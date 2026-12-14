@@ -95,7 +95,21 @@ fn checker_source_syntax_import_is_limited_to_registration_intake() {
 
     for path in checker_src_files(&root) {
         let source = read_to_string(&path);
-        let source = if path == root.join("src/source_sequent.rs") {
+        let source = if path == root.join("src/source_structure_semantics.rs") {
+            let permitted = "ast: &mizar_syntax::SurfaceAst,";
+            assert_eq!(source.matches(permitted).count(), 1);
+            source.replace(permitted, "")
+        } else if path == root.join("src/source_structure_semantics_source.rs") {
+            let mut source = source;
+            for permitted in [
+                "use mizar_syntax::{SurfaceAst, SurfaceNode, SurfaceNodeId, SurfaceNodeKind};",
+                "use mizar_syntax::SurfaceQuantifierKind;",
+            ] {
+                assert_eq!(source.matches(permitted).count(), 1);
+                source = source.replace(permitted, "");
+            }
+            source
+        } else if path == root.join("src/source_sequent.rs") {
             let permitted = "use mizar_syntax::{\n    SurfaceFormulaConnective, SurfaceNodeKind as K, SurfaceQuantifierKind, SurfaceTokenKind,\n};";
             assert_eq!(source.matches(permitted).count(), 1);
             source.replace(permitted, "")
@@ -915,6 +929,9 @@ fn public_declaration_name(line: &str) -> Option<&str> {
 
 fn public_checker_api_is_documented(root: &Path, path: &Path, line: &str) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
+    if relative == Path::new("src/source_structure_semantics_source.rs") {
+        return line.trim_start() == "pub(super) fn extract_program(";
+    }
     if matches!(
         relative,
         path if path == Path::new("src/typed_ast.rs")
@@ -1228,7 +1245,12 @@ fn expected_checker_source_inventory_row(root: &Path, path: &Path) -> CheckerSou
             .file_stem()
             .and_then(|stem| stem.to_str())
             .expect("Rust source path has a UTF-8 stem");
-        let module_owner = format!("doc/design/mizar-checker/en/{stem}.md");
+        let owner_stem = if stem == "source_structure_semantics_source" {
+            "source_structure_semantics"
+        } else {
+            stem
+        };
+        let module_owner = format!("doc/design/mizar-checker/en/{owner_stem}.md");
         let workspace = root
             .parent()
             .and_then(Path::parent)

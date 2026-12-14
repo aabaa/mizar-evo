@@ -153,6 +153,42 @@ Default policy ではこの flag は `false` のままであり、
 `policy.allow_legacy_certificate_audit` に対する deterministic
 `unsupported_certificate_format` rejection を返す。
 
+## Bounded ordinary TG ordinals
+
+`check_tg_finite_ordinals` は要求された interface digest を不変の canonical TG
+provider と承認済み digest に照合し、Boolean とは独立な固定規則を再構成する。
+Resolver API は `builtin_tg_interface` だけを使い、その決定的 memoization は
+呼出側の proof/source admission の権威を与えない。source membership identity は
+VC が認証する。封印された `TgFiniteOrdinals`
+は numeral 0/1、その等号と ground membership のみを提供する。呼出側からの
+formula、witness 名、schema、registration、追加の前提を受け取らず、範囲外を拒否する。
+
+非空の U と partial replacement の関係 not(x=x) から空の image の存在を得る。
+私有の formula と捕獲を拒否する substitution により機能性と存在式を検査する。
+正確な存在記述を確認した後に限り extensionality で一意性を証明し、保守的に
+fresh な 0 を命名する。Pair(0,0) による singleton の存在にも同じ一意性検査を
+適用して 1 を命名する。異なる名前を直ちに異なる値とは解釈せず、empty(0)、
+member(0,1)、等号の predicate congruence から有限命題検査で 0 != 1 を導く。
+ground query は検査済み記述を具体化し、1 not in 1 は証明済みの相違を使う。
+量化子の簡約は承認済み非空領域に従う。一般 FOL evidence や SAT/legacy acceptance
+の変更ではなく、Boolean guard、source admission、自動 set typing、実行表現、
+Proof policy status は与えない。それらの依存関係は consumer が所有する。
+
+## Bounded Boolean normal return
+
+`check_boolean_algorithm` は実際に再構成した CFG と、admit 済みの mode 解釈を
+条件として単一の terminating Boolean identity を検査する。正確な mode predicate 表現、
+nominal mode と x=0 or x=1 の完全 guard、別の必須 result、result=input のみの
+postcondition を要求する。単一の値 Return、または等号 If と二つの値 Return のみを
+認め、範囲外の graph、Pick、void、fallthrough、failure を拒否する。guard を尽くす
+二入力で各条件の後続は一意に決まり、実 entry から最大 Return まで有限に進むことを
+E2 とは独立に検査する。同じ返却 ordinal の result guard と postcondition を確認する。
+一般 E1、function symbol、一意性の前提、E5 は与えない。VC が実際の封印された Mode
+同一性から predicate を作り、保守的な source 定義と
+元の source/Core/CFG/obligation association を所有する。従来の P6 object 規則は
+immutable parameter と単一の値 Return に限定され、Boolean/branch は対象外である。
+構造的 CFG の void transport はこの admission の対象外のままである。
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var` は証明受理経路から分離した条件付き局所検査である。
@@ -863,3 +899,7 @@ encoding、SAT-backed checking に移る。Legacy task-16 coverage は以下を�
   ATP/proof/cache/artifact coupling、unordered iteration、wall-clock/random read、
   global mutable-state read がないこと。kernel-built evidence problem に対する trusted
   in-process SAT checking は closeout 後 task 23-29 で扱う。
+
+## 構成的な有限 record
+
+`check_finite_structure` は唯一の canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider から得る認証済み TG に基づいて（Resolver candidate は受け付けず） [固定 view](../../mizar-core/en/elaborator.md) の Core 義務を検査する。対・有限和で有限集合を構成し、外延性で正規化し、Kuratowski 単射性で functional ground-key graph の一意な値を回収する。guard 仮定には正確な unique-edge 定義が必要で、不透明 key・不明確/不在射影・不正定義・未証明 guard は拒否する。抽象 Property は値の等式を与えず、field 等式から広い guard 上の外延性は導かない。借用結果は正確な Core/goal を示すだけで、source 対応・再利用可能 status は与えない。 等式仮定は正確な正規化 operand pair を保持し、仮定された等式だけを許し、その selector subject の外延的等式は導かない。

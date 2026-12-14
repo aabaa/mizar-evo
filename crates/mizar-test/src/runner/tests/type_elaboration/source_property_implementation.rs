@@ -225,7 +225,7 @@ fn task264_two_case_trace_selection_and_mixed_boundaries_are_exact() {
     assert_eq!((plan.cases.len(), plan.manifest.requirements.len()), (643, 548));
     assert_eq!(
         (plan.coverage_report.pass_fail_mix.pass, plan.coverage_report.pass_fail_mix.fail),
-        (367, 276)
+        (366, 277)
     );
     assert_eq!(
         (

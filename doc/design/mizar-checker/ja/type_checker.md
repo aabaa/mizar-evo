@@ -3050,6 +3050,9 @@ test consumer は参照・application の各 map と元 target link を既存 Re
 
 `check_source_algorithm_types(&SurfaceResolvedArena, &TypedArena, &SymbolEnv)` はソース・環境・中立 typed 表と algorithm 所有者の完全な対応を認証し、借用型の opaque `SourceAlgorithmCheck` を返す。既存 BindingEnv と項・式推論で object 仮引数、順序付き初期化 var/const/ghost-var、宣言・使用同一性、推論型と期待 return 型を保持する。平坦な契約 profile は直接変数への代入、等式または prefix not 一つで否定した等式 assert、末尾 return も受理し、代入先には値を読み出さず実際の BindingId を渡す。result は任意の等式 ensures だけに可視とし、宣言順序で shadowing・前方参照を判定し、assert と ensures の所有者を区別してどちらも仮定しない。prefix 否定は assert・限定 if 条件・限定 while guard に対応し、実 node・等式の子・個別に検査した項出現を保持する。否定した ensures/requires や式の置換による近道は認めない。封印は不変の typed・binding・inference・owner データだけを公開し、生の resolver 権限を渡さない。field 代入先、対応 loop invariant 以外の注釈、justification、他の契約、記載された有界 shell 以外の制御、入れ子 snapshot、呼出し、リテラルは未対応とする。別の空 interface profile は、仮引数なし・bare return の先行 void algorithm と後続 claim target を実 local algorithm symbol により認証し、空 binding/inference table はその algorithm のみを表す。入れ子 theorem は `check_theorem_skeletons` が所有し、証明・全域性・登録承認を与えない。
 
+A-BOOL の `check_source_boolean_algorithm_types` は実 library Mode symbol/environment を渡して同じ checker を使う。`TypeHeadRef::Mode`、完全な source/typed 対応、明示 base.boolean import、不変 input/result と false/true の出現を保持する。private 推論経路は引数・属性のない指定された厳密な nominal Mode だけを保持し、通常の正規化は変更しない。両分岐の値 return を要求し、実行 choice を拒否する。これは仮の型検査であり、foundation と E2/E4 の承認は選択 library を認証する VC consumer が担う。 terminating Boolean Algorithm では、省略可能なラベルとコロンを実際の公開名と区別して検査する。
+
+
 有界 if 分岐では、既存の束縛推論を用いて入れ子 return・bare-fail・if 文と等式条件を認証する。bare fail は nonterminating algorithm の runtime に限り、分岐内の宣言・snapshot と報告 payload は拒否する。
 
 ### Algorithm ordinary occurrence intake
@@ -3284,6 +3287,8 @@ owner認証は完全検証済みoriginal graphから既存original SurfaceAstを
 
 
 ## Ordered dependent actuals
+
+同じ normalized owner が [固定 structure view](./source_structure_semantics.md) を扱う。Formal head は型仮引数の lexical identity、Select/Field は解決済み selector・依存 owner、StructuralView は完全な子から祖先への辺経路を保持する。semantic encoding・構造順序・remap は全 role を扱う。従来の M-ACT wrapper と拒否範囲は上記の限定 profile を維持する。
 
 `check_source_actual_spine(source, typed, symbols)` は元 arena 全体、neutral typed node、
 元 resolver environment を認証し、[interface](../../mizar-resolve/ja/symbols.md#constructor-actual-roles)

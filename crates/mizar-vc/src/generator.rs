@@ -6958,6 +6958,476 @@ fn candidate_sort_key(
     ))
 }
 
+fn boolean_source_package(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+) -> Result<
+    (
+        mizar_build::planner::CargoPackageKey,
+        mizar_build::planner::CargoPackage,
+    ),
+    String,
+> {
+    let invalid = || "boolean.invalid_cargo_selection".to_owned();
+    let context = source.source_context().ok_or_else(invalid)?;
+    let workspace = context
+        .file_path
+        .ancestors()
+        .find(|path| path.join("Cargo.toml").is_file() && path.join("Cargo.lock").is_file())
+        .ok_or_else(invalid)?;
+    let packages = mizar_build::planner::read_cargo_workspace(
+        &mizar_session::WorkspaceRoot::new(workspace.to_str().ok_or_else(invalid)?),
+        &env!("CARGO_PKG_VERSION").parse().map_err(|_| invalid())?,
+    )
+    .map_err(|_| invalid())?;
+    let (key, package) = packages
+        .into_iter()
+        .find(|(_, package)| package.package_id == context.package_id)
+        .ok_or_else(invalid)?;
+    if source.module().package() != &context.package_id
+        || source.module().path() != &context.module_path
+        || package.edition != context.edition
+        || !package.files.iter().any(|file| {
+            file.normalized_path == context.normalized_path.as_str()
+                && package.root.join(&file.normalized_path) == context.file_path
+                && file
+                    .source_relative_path
+                    .strip_suffix(".miz")
+                    .is_some_and(|stem| stem.replace('/', ".") == context.module_path.as_str())
+        })
+    {
+        return Err(invalid());
+    }
+    Ok((key, package))
+}
+
+/// Admitted original Boolean declarations, retaining their selected source identity.
+#[derive(Debug)]
+pub struct BooleanFoundation {
+    package: mizar_build::planner::CargoPackageKey,
+    source: mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    symbols: mizar_resolve::env::SymbolEnv,
+    mode: mizar_resolve::resolved_ast::SymbolId,
+    ordinals: mizar_kernel::checker::TgFiniteOrdinals,
+}
+
+impl BooleanFoundation {
+    pub fn mode(&self) -> &mizar_resolve::resolved_ast::SymbolId {
+        &self.mode
+    }
+    pub fn symbols(&self) -> &mizar_resolve::env::SymbolEnv {
+        &self.symbols
+    }
+}
+
+/// Checks the selected original definition, existence citation and mode in order.
+pub fn check_source_boolean_foundation(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedArena,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    selected_module: &mizar_resolve::resolved_ast::ModuleId,
+    member: mizar_resolve::resolved_ast::TgDeclarationIdentity,
+) -> Result<BooleanFoundation, String> {
+    use mizar_checker::typed_ast::{TypedNode, TypedNodeId};
+    let invalid = || "boolean.invalid_foundation_source".to_owned();
+    let context = source.source_context().ok_or_else(invalid)?;
+    let (package, _) = boolean_source_package(source)?;
+    // This is the unchanged Base-owned graph: exact bytes authenticate body,
+    // binder freshness, ordinary guards, citation, declaration order and exports.
+    let original = "definition\n  let x be object;\n  attr TruthValueDef: x is truth_value means x = 0 or x = 1;\nend;\n\nregistration\n  cluster TruthValueExists: truth_value object;\n  existence by TruthValueDef;\nend;\n\ndefinition\n  mode BooleanDef: Boolean is truth_value object;\nend;\n";
+    if package.name != "base"
+        || source.module() != selected_module
+        || source.module().path().as_str() != "boolean"
+        || &context.package_id != selected_module.package()
+        || context.module_path.as_str() != "boolean"
+        || context.edition.as_str() != "2026"
+        || context.source_text.as_ref() != original
+        || std::fs::read(&context.file_path).ok().as_deref() != Some(original.as_bytes())
+        || typed.len() != source.arena().len()
+        || typed.root() != Some(TypedNodeId::new(source.arena().root().index()))
+    {
+        return Err(invalid());
+    }
+    mizar_resolve::symbols::validate_source_symbol_env(source, symbols).map_err(|_| invalid())?;
+    for (id, node) in source.arena().iter() {
+        let expected = TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
+            .with_resolved_node(id)
+            .with_children(
+                node.children()
+                    .iter()
+                    .map(|id| TypedNodeId::new(id.index()))
+                    .collect(),
+            );
+        if typed.node(TypedNodeId::new(id.index())) != Some(&expected) {
+            return Err(invalid());
+        }
+    }
+    // Numerals precede the fresh attribute; its body mentions neither itself nor
+    // the later registration/mode. Existence uses the already derived 0 witness.
+    let (_, interface) = mizar_resolve::resolved_ast::builtin_tg_interface().ok_or_else(invalid)?;
+    if Some(member)
+        != mizar_resolve::resolved_ast::TgDeclarationIdentity::from_builtin(
+            "2026", interface, "core", "in",
+        )
+    {
+        return Err(invalid());
+    }
+    let ordinals =
+        mizar_kernel::checker::check_tg_finite_ordinals(interface).ok_or_else(invalid)?;
+    if ordinals.numeral("0") != Some(0)
+        || ordinals.numeral("1") != Some(1)
+        || ordinals.equals(0, 1) != Some(false)
+        || ordinals.equals(0, 0) != Some(true)
+    {
+        return Err(invalid());
+    }
+    let mut modes = symbols
+        .symbols()
+        .iter()
+        .filter(|s| s.kind() == mizar_resolve::env::SymbolKind::Mode);
+    let mode = modes.next().ok_or_else(invalid)?;
+    if modes.next().is_some()
+        || mode.primary_spelling() != "Boolean"
+        || mode.symbol().module() != selected_module
+        || mode.visibility() != mizar_resolve::env::Visibility::Public
+    {
+        return Err(invalid());
+    }
+    Ok(BooleanFoundation {
+        package,
+        source: source.clone(),
+        symbols: symbols.clone(),
+        mode: mode.symbol().clone(),
+        ordinals,
+    })
+}
+
+/// Checked E2/E4 for both foundation values, tied to the original source/Core/CFG.
+#[derive(Debug)]
+pub struct BooleanAlgorithmValidation<'a> {
+    source: &'a mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    core: &'a mizar_core::core_ir::CoreIr,
+    flow: &'a ControlFlowOutput,
+    foundation: &'a BooleanFoundation,
+    snapshot: BuildSnapshotId,
+    results: [u8; 2],
+    vcs: VcSet,
+    spelling: String,
+    packages: [mizar_build::planner::CargoPackage; 2],
+    inputs: [Option<mizar_session::Hash>; 2],
+}
+
+impl BooleanAlgorithmValidation<'_> {
+    /// The authenticated body and public spelling. A termination label is not a name.
+    pub fn program(&self) -> (&mizar_core::core_ir::CoreIr, &ControlFlowOutput, &str) {
+        (self.core, self.flow, &self.spelling)
+    }
+
+    /// Recheck both original files and locked inputs without invoking the client's Cargo.
+    /// The identity binds the exact declaration, contracts and foundation in this snapshot.
+    pub fn runtime_context(
+        &self,
+    ) -> Option<(&mizar_build::planner::CargoPackage, mizar_session::Hash)> {
+        let mut hash = mizar_session::domain_hasher("mizar-vc/boolean-runtime/v1");
+        hash.update(self.snapshot.fingerprint().as_bytes());
+        for (i, source) in [self.source, &self.foundation.source]
+            .into_iter()
+            .enumerate()
+        {
+            let unit = source.source_context()?;
+            let package = &self.packages[i];
+            let manifest = self.inputs[i]?;
+            if mizar_build::planner::default_runtime_hash(&package.root, Some(package))? != manifest
+                || !unit.file_path.symlink_metadata().ok()?.is_file()
+                || unit.file_path.canonicalize().ok()? != unit.file_path
+                || std::fs::read(&unit.file_path).ok()? != unit.source_text.as_bytes()
+            {
+                return None;
+            }
+            hash.update(manifest.as_bytes());
+            for value in [
+                unit.package_id.as_str(),
+                unit.module_path.as_str(),
+                unit.edition.as_str(),
+                &unit.source_text,
+            ] {
+                hash.update(mizar_session::hash_text(value).as_bytes());
+            }
+        }
+        Some((
+            &self.packages[0],
+            mizar_session::Hash::from_bytes(*hash.finalize().as_bytes()),
+        ))
+    }
+
+    pub const fn results(&self) -> [u8; 2] {
+        self.results
+    }
+    pub const fn vcs(&self) -> &VcSet {
+        &self.vcs
+    }
+    pub fn matches(
+        &self,
+        source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        core: &mizar_core::core_ir::CoreIr,
+        flow: &ControlFlowOutput,
+        snapshot: BuildSnapshotId,
+        vcs: &VcSet,
+    ) -> bool {
+        source == self.source
+            && core == self.core
+            && flow == self.flow
+            && snapshot == self.snapshot
+            && vcs == &self.vcs
+            && self.foundation.source.source_context().is_some()
+    }
+}
+
+/// Authenticates the real lowering and shared flow before bounded Kernel checking.
+pub fn check_source_boolean_algorithm<'a>(
+    source: &'a mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    typed: &mizar_checker::typed_ast::TypedArena,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    foundation: &'a BooleanFoundation,
+    core: &'a mizar_core::core_ir::CoreIr,
+    flow: &'a ControlFlowOutput,
+    snapshot: BuildSnapshotId,
+) -> Result<BooleanAlgorithmValidation<'a>, String> {
+    let invalid = || "boolean.invalid_algorithm_association".to_owned();
+    let context = source.source_context().ok_or_else(invalid)?;
+    let library = foundation.source.source_context().ok_or_else(invalid)?;
+    // Bracket both Cargo queries. Neither query nor the later Kernel work may
+    // replace the inputs against which the runtime rechecks the selected policy.
+    let inputs = [context, library].map(|unit| {
+        let depth = std::path::Path::new(unit.normalized_path.as_str())
+            .components()
+            .count();
+        let root = unit.file_path.ancestors().nth(depth)?;
+        mizar_build::planner::default_runtime_hash(root, None)
+    });
+    let (_, client_package) = boolean_source_package(source)?;
+    let (library_package, base_package) = boolean_source_package(&foundation.source)?;
+    if client_package.dependencies.get("base") != Some(&foundation.package)
+        || library_package != foundation.package
+        || std::fs::read(&library.file_path).ok().as_deref() != Some(library.source_text.as_bytes())
+        || context.edition.as_str() != "2026"
+        || std::fs::read(&context.file_path).ok().as_deref() != Some(context.source_text.as_bytes())
+    {
+        return Err(invalid());
+    }
+    let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+        source,
+        typed,
+        symbols,
+        &foundation.symbols,
+        &foundation.mode,
+    )?;
+    let replay = mizar_core::elaborator::lower_source_algorithms(&check)?;
+    if replay != *core || mizar_core::control_flow::build_control_flow_ir(core) != *flow {
+        return Err(invalid());
+    }
+    let generation = GenerationSchemaVersion::new("boolean-source-v1");
+    let schema = VcSchemaVersion::new("boolean-vc-v1");
+    let vcs = boolean_algorithm_requests(core, flow, snapshot, &generation, &schema)?;
+    let checked = mizar_kernel::checker::check_boolean_algorithm(
+        core,
+        flow,
+        &format!("mode:{:?}", foundation.mode),
+        &foundation.ordinals,
+    )
+    .ok_or_else(|| "boolean.e2_e4_refused".to_owned())?;
+    let packages = [client_package, base_package];
+    Ok(BooleanAlgorithmValidation {
+        spelling: symbols
+            .symbols()
+            .get(&check.algorithm().1)
+            .ok_or_else(invalid)?
+            .primary_spelling()
+            .to_owned(),
+        inputs,
+        packages,
+        source,
+        core,
+        flow,
+        foundation,
+        snapshot,
+        results: checked,
+        vcs,
+    })
+}
+
+fn boolean_algorithm_requests(
+    core: &mizar_core::core_ir::CoreIr,
+    flow: &ControlFlowOutput,
+    snapshot: BuildSnapshotId,
+    generation: &GenerationSchemaVersion,
+    schema: &VcSchemaVersion,
+) -> Result<VcSet, String> {
+    use crate::vc_ir::{
+        QuantifierKind, VcGeneratedFormula, VcGeneratedFormulaId, VcGeneratedFormulaKind,
+        VcGeneratedFormulaShape as Shape, VcProgramValue,
+    };
+    let invalid = || "boolean.invalid_vc_request".to_owned();
+    let raw = generate_source_theorem_vcs(core, snapshot, generation, schema)?;
+    let (algorithm, row) = core.algorithms().iter().next().ok_or_else(invalid)?;
+    let parameter = row.params.first().ok_or_else(invalid)?;
+    let result = row.result.as_ref().ok_or_else(invalid)?;
+    let input_guard = parameter.ty_guard.ok_or_else(invalid)?;
+    let result_guard = result.ty_guard.ok_or_else(invalid)?;
+    let flow_id = *flow.flow_map.get(&algorithm).ok_or_else(invalid)?;
+    let handoff = mizar_core::control_flow::build_obligation_seed_handoff(core, flow);
+    let mut vcs = raw.vcs().to_vec();
+    if vcs.is_empty()
+        || vcs
+            .iter()
+            .any(|vc| vc.kind != VcKind::AlgorithmPostcondition)
+    {
+        return Err(invalid());
+    }
+    let provenance = vec![VcProvenance {
+        phase: VcProvenancePhase::Generator,
+        key: "boolean-source-e2-e4-v1".into(),
+        core: None,
+    }];
+    let mut formulas = raw.generated_formulas().to_vec();
+    let mut emit = |shape| {
+        let id = VcGeneratedFormulaId::new(formulas.len());
+        formulas.push(VcGeneratedFormula {
+            id,
+            kind: VcGeneratedFormulaKind::SplitGoal,
+            shape,
+            provenance: provenance.clone(),
+        });
+        VcFormulaRef::Generated(id)
+    };
+    let input = VcProgramValue {
+        var: parameter.var,
+        definition: None,
+    };
+    let output = VcProgramValue {
+        var: result.var,
+        definition: None,
+    };
+    for vc in &mut vcs {
+        let entry = handoff.entries.get(vc.seed.handoff).ok_or_else(invalid)?;
+        let statement = entry
+            .flow_site
+            .as_ref()
+            .and_then(|site| site.statement)
+            .ok_or_else(invalid)?;
+        let returns = emit(Shape::AlgorithmReturns {
+            algorithm,
+            flow: flow_id,
+            statement,
+            input,
+            result: output,
+        });
+        let processed = emit(Shape::And(vec![VcFormulaRef::Core(result_guard), vc.goal]));
+        let implication = emit(Shape::Implies {
+            premise: returns,
+            conclusion: processed,
+        });
+        vc.local_context = LocalContext::try_new(
+            vec![
+                ContextEntry {
+                    id: ContextEntryId::new(0),
+                    sort_key: "boolean-input-guard".into(),
+                    kind: ContextEntryKind::CheckerFact,
+                    formula: Some(VcFormulaRef::Core(input_guard)),
+                    provenance: provenance.clone(),
+                },
+                ContextEntry {
+                    id: ContextEntryId::new(1),
+                    sort_key: "boolean-result-binder".into(),
+                    kind: ContextEntryKind::BinderDeclaration {
+                        var: result.var,
+                        role: "result".into(),
+                    },
+                    formula: None,
+                    provenance: provenance.clone(),
+                },
+            ],
+            vc.local_context.policy_inputs().to_vec(),
+        )
+        .map_err(|error| error.to_string())?;
+        vc.premises = vec![PremiseRef::LocalContext(ContextEntryId::new(0))];
+        vc.goal = emit(Shape::Quantified {
+            kind: QuantifierKind::Forall,
+            binders: vec![ContextEntryId::new(1)],
+            body: implication,
+        });
+        vc.anchor = anchor_for_seed(AnchorForSeedInput {
+            schema_version: generation,
+            seed: &entry.seed,
+            kind: &vc.kind,
+            owner: AnchorOwner::Algorithm(algorithm),
+            label: vc.anchor.label.clone(),
+            source: &entry.seed.source,
+            goal: vc.goal,
+            local_context: &vc.local_context,
+        });
+    }
+    let first = vcs.first().ok_or_else(invalid)?.clone();
+    let mut total = first.clone();
+    total.id = VcId::new(vcs.len());
+    total.kind = VcKind::AlgorithmE4NormalReturn;
+    total.goal = emit(Shape::BooleanTotalReturn {
+        algorithm,
+        flow: flow_id,
+        input,
+        input_guard,
+        result_guard,
+    });
+    total.local_context = LocalContext::try_new(
+        vec![first.local_context.entries()[0].clone()],
+        first.local_context.policy_inputs().to_vec(),
+    )
+    .map_err(|error| error.to_string())?;
+    let mut termination = handoff
+        .entries
+        .iter()
+        .filter(|(_, entry)| entry.seed.kind == ObligationSeedKind::AlgorithmTermination);
+    let (termination_id, entry) = termination.next().ok_or_else(invalid)?;
+    if termination.next().is_some() {
+        return Err(invalid());
+    }
+    total.seed = SeedVcRef {
+        handoff: termination_id,
+    };
+    total.source.primary = entry.seed.source.clone();
+    total
+        .source
+        .related
+        .extend([parameter.source.clone(), result.source.clone()]);
+    total.anchor = anchor_for_seed(AnchorForSeedInput {
+        schema_version: generation,
+        seed: &entry.seed,
+        kind: &total.kind,
+        owner: AnchorOwner::Algorithm(algorithm),
+        label: total.anchor.label.clone(),
+        source: &entry.seed.source,
+        goal: total.goal,
+        local_context: &total.local_context,
+    });
+    let total_id = total.id;
+    vcs.push(total);
+    let mut accounting = raw.seed_accounting().to_vec();
+    accounting
+        .iter_mut()
+        .find(|row| row.handoff == termination_id)
+        .ok_or_else(invalid)?
+        .mapping = SeedVcMapping::One { vc: total_id };
+    VcSet::try_new(VcSetParts {
+        schema_version: schema.clone(),
+        snapshot,
+        source: core.source_id(),
+        module: raw.module().clone(),
+        generated_formulas: formulas,
+        vcs,
+        seed_accounting: accounting,
+    })
+    .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
