@@ -2341,6 +2341,18 @@ struct FiniteRecordDerivation<'a> {
     equalities: BTreeSet<(usize, usize)>,
 }
 
+// Kuratowski injectivity. Given the singleton member and the other
+// member of {{x},{x,y}}, recover x and y. The diagonal has one member.
+fn pair_coordinates<'a, T: Eq>(one: &'a [T], two: &'a [T]) -> Option<(&'a T, &'a T)> {
+    let [x] = one else { return None };
+    match two {
+        [y] if x == y => Some((x, y)),
+        [a, b] if x == a => Some((x, b)),
+        [a, b] if x == b => Some((x, a)),
+        _ => None,
+    }
+}
+
 impl<'a> FiniteRecordDerivation<'a> {
     fn new(core: &'a CoreIr) -> Self {
         Self {
@@ -2402,10 +2414,7 @@ impl<'a> FiniteRecordDerivation<'a> {
             let FiniteRecordValue::Set(inner) = &self.values[outer[0]] else {
                 return None;
             };
-            let [value] = inner.as_slice() else {
-                return None;
-            };
-            return Some((*value, *value));
+            return pair_coordinates(inner, inner).map(|(a, b)| (*a, *b));
         }
         if outer.len() != 2 {
             return None;
@@ -2416,15 +2425,8 @@ impl<'a> FiniteRecordDerivation<'a> {
             else {
                 continue;
             };
-            if singleton.len() != 1 || doubleton.len() != 2 {
-                continue;
-            }
-            let key = singleton[0];
-            if doubleton[0] == key {
-                return Some((key, doubleton[1]));
-            }
-            if doubleton[1] == key {
-                return Some((key, doubleton[0]));
+            if let Some((first, second)) = pair_coordinates(singleton, doubleton) {
+                return Some((*first, *second));
             }
         }
         None
@@ -5141,6 +5143,70 @@ pub fn check_tg_finite_ordinals(interface: Hash) -> Option<TgFiniteOrdinals> {
     })
 }
 
+// Fixed TG Pair/Extensionality instances on the checked ordinal witnesses.
+// FiniteRecordDerivation's canonical sets identify sets by exactly their members;
+// pair_parts proves decomposition, and project proves the unique graph edge.
+// No native tuple, caller axiom or opaque inequality enters this derivation.
+pub(crate) fn check_boolean_pairing(core: &CoreIr, ordinals: &TgFiniteOrdinals) -> Option<()> {
+    if builtin_tg_digest()? != ordinals.interface_digest() {
+        return None;
+    }
+    let mut proof = FiniteRecordDerivation::new(core);
+    let zero = proof.set(vec![]);
+    let one = proof.set(vec![zero]);
+    let bits = [zero, one];
+    if ordinals.equals(0, 1)?
+        || ordinals.member(0, 0)?
+        || ordinals.member(1, 0)?
+        || !ordinals.member(0, 1)?
+        || ordinals.member(1, 1)?
+        || !proof.ground(zero)
+        || !proof.ground(one)
+        || zero == one
+    {
+        return None;
+    }
+    let pair = |proof: &mut FiniteRecordDerivation<'_>, x, y| {
+        let singleton = proof.set(vec![x]);
+        let doubleton = proof.set(vec![x, y]);
+        proof.set(vec![singleton, doubleton])
+    };
+    let mut encodings = BTreeSet::new();
+    for x in bits {
+        for y in bits {
+            // Three approved Pair instances construct {{x},{x,y}} uniquely.
+            let tuple = pair(&mut proof, x, y);
+            if !encodings.insert(tuple) || proof.pair_parts(tuple)? != (x, y) {
+                return None;
+            }
+            let edges = vec![pair(&mut proof, zero, x), pair(&mut proof, one, y)];
+            let record = proof.set(edges);
+            if proof.project(record, zero)? != x || proof.project(record, one)? != y {
+                return None;
+            }
+            // The full four-case enumeration proves normalization is identity
+            // on each complete Boolean guard. Replacing either coordinate
+            // constructs another admitted encoding, preserving its sibling.
+            for (lane, key) in bits.iter().enumerate() {
+                for replacement in bits {
+                    let mut updated = Vec::new();
+                    for (field, old) in [(zero, x), (one, y)] {
+                        let value = if field == *key { replacement } else { old };
+                        updated.push(pair(&mut proof, field, value));
+                    }
+                    let updated = proof.set(updated);
+                    if proof.project(updated, *key)? != replacement
+                        || proof.project(updated, bits[1 - lane])? != [x, y][1 - lane]
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    (encodings.len() == 4).then_some(())
+}
+
 /// Checks the bounded Boolean identity's E2 and all-execution E4 independently.
 /// The mode interpretation is conditional on its conservative source definition;
 /// VC must authenticate that definition and the original source/obligation joins.
@@ -5152,7 +5218,44 @@ pub fn check_boolean_algorithm(
     mode: &str,
     ordinals: &TgFiniteOrdinals,
 ) -> Option<[u8; 2]> {
-    crate::computation::boolean_paths(core, cfg, mode, ordinals).map(|paths| paths.map(|p| p.0))
+    boolean_profile(core, cfg, mode, ordinals)?;
+    let paths = crate::computation::boolean_paths(core, cfg, mode, ordinals).ok()?;
+    let results = [paths[0].0?, paths[1].0?];
+    (results == [0, 1]).then_some(results)
+}
+
+pub(crate) fn boolean_guard(
+    core: &CoreIr,
+    guard: CoreFormulaId,
+    variable: CoreVarId,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+) -> bool {
+    use CoreFormulaKind as F;
+    let variable_term = |id, variable| {
+        core.terms()
+            .get(id)
+            .is_some_and(|term| term.kind == CoreTermKind::Var(variable))
+    };
+    let Some(F::And(parts)) = core.formulas().get(guard).map(|f| &f.kind) else {
+        return false;
+    };
+    let [nominal, alternatives] = parts.as_slice() else {
+        return false;
+    };
+    let Some(F::TypePred { subject, ty }) = core.formulas().get(*nominal).map(|f| &f.kind) else {
+        return false;
+    };
+    if ty.as_str() != mode || !variable_term(*subject, variable) {
+        return false;
+    }
+    let Some(F::Or(choices)) = core.formulas().get(*alternatives).map(|f| &f.kind) else {
+        return false;
+    };
+    choices.len() == 2 && choices.iter().enumerate().all(|(value, choice)| {
+            let Some(F::Equals { left, right }) = core.formulas().get(*choice).map(|f| &f.kind) else { return false; };
+            variable_term(*left, variable) && matches!(core.terms().get(*right).map(|t| &t.kind), Some(CoreTermKind::Numeral(text)) if ordinals.numeral(text) == Some(value as u8))
+        })
 }
 
 pub(crate) fn boolean_profile<'a>(
@@ -5166,92 +5269,24 @@ pub(crate) fn boolean_profile<'a>(
 )> {
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
-    use mizar_core::control_flow::build_control_flow_ir;
-    let mut algorithms = core.algorithms().iter();
-    let (algorithm_id, algorithm) = algorithms.next()?;
-    if algorithms.next().is_some() {
-        return None;
-    }
-    let [parameter] = algorithm.params.as_slice() else {
-        return None;
-    };
+    // E5 additionally requires the original direct identity contract and body.
+    let (algorithm, flow) = crate::computation::state_profile(core, cfg, mode, ordinals).ok()?;
+    let parameter = &algorithm.params[0];
     let result = algorithm.result.as_ref()?;
-    if core.has_error_nodes()
-        || !core.diagnostics().is_empty()
-        || core.items().len() != 1
-        || !core.definitions().is_empty()
-        || !core.proofs().is_empty()
-        || !core.generated().is_empty()
-        || core.terms().len() > 32
+    if core.terms().len() > 32
         || core.formulas().len() > 64
+        || flow.blocks.len() > 8
         || !algorithm.declared_terminating
-        || !algorithm.diagnostics.is_empty()
-        || !algorithm.ghost_effects.is_empty()
-        || parameter.role.as_str() != "parameter"
-        || result.role.as_str() != "result"
-        || parameter.var == result.var
         || !algorithm.contracts.requires.is_empty()
-        || !algorithm.contracts.invariants.is_empty()
-        || !algorithm.contracts.assertions.is_empty()
-        || !algorithm.contracts.decreasing.is_empty()
         || algorithm.contracts.ensures.len() != 1
     {
         return None;
-    }
-    // Refuse every compound/cyclic term before rebuilding CFG. The only values
-    // have the checked ordinary numeral interpretation or a bound variable.
-    for (_, term) in core.terms().iter() {
-        match &term.kind {
-            CoreTermKind::Var(_) => {}
-            CoreTermKind::Numeral(text) if ordinals.numeral(text).is_some() => {}
-            _ => return None,
-        }
-    }
-    // This profile is constructed in dependency order; other formula grammars
-    // and cycles are outside it, including unused malformed graphs.
-    for (id, formula) in core.formulas().iter() {
-        let children = match &formula.kind {
-            F::And(children) | F::Or(children) => children.as_slice(),
-            F::Not(child) => std::slice::from_ref(child),
-            F::TypePred { .. } | F::Equals { .. } => &[],
-            _ => return None,
-        };
-        if children.iter().any(|child| child.index() >= id.index()) {
-            return None;
-        }
     }
     let variable_term = |id, variable| {
         core.terms()
             .get(id)
             .is_some_and(|term| term.kind == CoreTermKind::Var(variable))
     };
-    let complete_guard = |guard, variable| {
-        let Some(F::And(parts)) = core.formulas().get(guard).map(|f| &f.kind) else {
-            return false;
-        };
-        let [nominal, alternatives] = parts.as_slice() else {
-            return false;
-        };
-        let Some(F::TypePred { subject, ty }) = core.formulas().get(*nominal).map(|f| &f.kind)
-        else {
-            return false;
-        };
-        if ty.as_str() != mode || !variable_term(*subject, variable) {
-            return false;
-        }
-        let Some(F::Or(choices)) = core.formulas().get(*alternatives).map(|f| &f.kind) else {
-            return false;
-        };
-        choices.len() == 2 && choices.iter().enumerate().all(|(value, choice)| {
-            let Some(F::Equals { left, right }) = core.formulas().get(*choice).map(|f| &f.kind) else { return false; };
-            variable_term(*left, variable) && matches!(core.terms().get(*right).map(|t| &t.kind), Some(CoreTermKind::Numeral(text)) if ordinals.numeral(text) == Some(value as u8))
-        })
-    };
-    if !complete_guard(parameter.ty_guard?, parameter.var)
-        || !complete_guard(result.ty_guard?, result.var)
-    {
-        return None;
-    }
     let postcondition = *algorithm.contracts.ensures.first()?;
     let F::Equals { left, right } = &core.formulas().get(postcondition)?.kind else {
         return None;
@@ -5262,18 +5297,17 @@ pub(crate) fn boolean_profile<'a>(
     let [root] = algorithm.statements.as_slice() else {
         return None;
     };
-    let statement = |id| {
-        let statement = core.algorithm_statements().get(id)?;
-        (statement.owner == algorithm_id && statement.diagnostics.is_empty())
-            .then_some(&statement.kind)
-    };
+    let statement = |id| core.algorithm_statements().get(id).map(|s| &s.kind);
     match statement(*root)? {
         S::Return(Some(_)) if core.algorithm_statements().len() == 1 => {}
         S::If {
+            condition,
             then_body,
             else_body,
-            ..
         } if core.algorithm_statements().len() == 3 => {
+            if !matches!(core.formulas().get(*condition)?.kind, F::Equals { .. }) {
+                return None;
+            }
             let ([yes], [no]) = (then_body.as_slice(), else_body.as_slice()) else {
                 return None;
             };
@@ -5288,17 +5322,910 @@ pub(crate) fn boolean_profile<'a>(
         }
         _ => return None,
     }
-    // The complete source-derived CFG is the permitted transition relation.
-    // Never remove failure/stuck paths or infer total return from E2.
-    if cfg != &build_control_flow_ir(core) {
-        return None;
-    }
-    let flow = cfg.flows.get(*cfg.flow_map.get(&algorithm_id)?)?;
-    if !flow.diagnostics.is_empty() || flow.blocks.len() > 8 {
-        return None;
-    }
     Some((algorithm, flow))
 }
 
 #[cfg(test)]
 mod tests;
+
+/// Checks the sealed sequence in the old signature at each declaration.
+/// Returns the native schema and TG basis only for immediate local policy use.
+pub fn check_definitions(
+    sequence: &mizar_core::source_sequent::DefinitionSequence<'_>,
+) -> Result<(u16, Hash), String> {
+    let basis = builtin_tg_digest().ok_or("kernel.definition.foundation")?;
+    for (i, item) in sequence.items().iter().enumerate() {
+        definitions::check(&sequence.items()[..i], item).map_err(|e| format!("kernel.{e}"))?;
+    }
+    Ok((1, basis))
+}
+
+mod definitions {
+    use super::*;
+    use E::*;
+    use mizar_core::source_sequent::{DefinitionExpr as E, DefinitionItem, DefinitionRole as K};
+
+    fn substitute(e: &E, replacements: &[(E, E)]) -> E {
+        let sub = |t: &E| Box::new(substitute(t, replacements));
+        match e {
+            Var(_) | It => replacements
+                .iter()
+                .find(|(from, _)| from == e)
+                .map_or_else(|| e.clone(), |(_, to)| to.clone()),
+            App(i, args) => App(
+                *i,
+                args.iter().map(|a| substitute(a, replacements)).collect(),
+            ),
+            Eq(a, b) => Eq(sub(a), sub(b)),
+            Member(a, b) => Member(sub(a), sub(b)),
+            Not(a) => Not(sub(a)),
+            And(a, b) => And(sub(a), sub(b)),
+            Or(a, b) => Or(sub(a), sub(b)),
+            Implies(a, b) => Implies(sub(a), sub(b)),
+            Iff(a, b) => Iff(sub(a), sub(b)),
+            All(v, p) | Exists(v, p) => {
+                let mut active = replacements
+                    .iter()
+                    .filter(|(from, _)| from != &Var(*v))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut id = *v;
+                if active.iter().any(|(_, to)| occurs(to, &Var(*v))) {
+                    id = usize::MAX;
+                    while occurs(p, &Var(id))
+                        || active
+                            .iter()
+                            .any(|(a, b)| occurs(a, &Var(id)) || occurs(b, &Var(id)))
+                    {
+                        id -= 1;
+                    }
+                    active.push((Var(*v), Var(id)));
+                }
+                let body = Box::new(substitute(p, &active));
+                if matches!(e, All(..)) {
+                    All(id, body)
+                } else {
+                    Exists(id, body)
+                }
+            }
+            _ => e.clone(),
+        }
+    }
+
+    fn replace_var(e: &E, v: usize, term: &E) -> E {
+        substitute(e, &[(Var(v), term.clone())])
+    }
+    fn instantiate(e: &E, args: &[E], it: Option<&E>) -> E {
+        let mut sub = args
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (Var(i), x.clone()))
+            .collect::<Vec<_>>();
+        if let Some(value) = it {
+            sub.push((It, value.clone()));
+        }
+        substitute(e, &sub)
+    }
+
+    // Reuse the finite TG propositional checker. Only identity reflexivity
+    // and symmetry are built in. Even a quantified subformula is an opaque atom.
+    fn boolean_consequence(premises: &[E], goal: &E) -> bool {
+        if *goal == True || premises.contains(goal) {
+            return true;
+        }
+        use OrdinalFormula as O;
+        fn lower(e: &E, atoms: &mut BTreeMap<E, u8>) -> Option<O> {
+            let mut sub = |p: &E| lower(p, atoms).map(Box::new);
+            Some(match e {
+                True => O::True,
+                Eq(a, b) if a == b => O::True,
+                Not(p) => O::Not(sub(p)?),
+                And(a, b) => O::And(sub(a)?, sub(b)?),
+                Or(a, b) => O::Or(sub(a)?, sub(b)?),
+                Implies(a, b) => O::Implies(sub(a)?, sub(b)?),
+                Iff(a, b) => O::Iff(sub(a)?, sub(b)?),
+                _ => {
+                    let key = match e {
+                        Eq(a, b) if a > b => Eq(b.clone(), a.clone()),
+                        _ => e.clone(),
+                    };
+                    let n = u8::try_from(atoms.len()).ok()?;
+                    O::Member(*atoms.entry(key).or_insert(n), 0)
+                }
+            })
+        }
+        let mut atoms = BTreeMap::new();
+        let Some(facts) = premises
+            .iter()
+            .map(|p| lower(p, &mut atoms))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        lower(goal, &mut atoms).is_some_and(|g| ordinal_entails(&facts, &g))
+    }
+
+    fn applications(items: &[DefinitionItem], e: &E, facts: &[E]) -> Result<(), &'static str> {
+        let check = |e| applications(items, e, facts);
+        match e {
+            EmptySet => {
+                // The checked empty image is the unique set with no members.
+                builtin_tg_digest()
+                    .and_then(check_tg_finite_ordinals)
+                    .ok_or("definition.foundation")?;
+            }
+            App(i, args) => {
+                let row = items.get(*i).ok_or("definition.circular")?;
+                for arg in args {
+                    check(arg)?;
+                }
+                if args.len() != row.parameters.len() + usize::from(row.kind == K::Mode)
+                    || !row
+                        .parameters
+                        .iter()
+                        .chain([&row.assumption])
+                        .all(|g| boolean_consequence(facts, &instantiate(g, args, None)))
+                {
+                    return Err("definition.application_guard");
+                }
+            }
+            Implies(a, b) => {
+                check(a)?;
+                let mut context = facts.to_vec();
+                context.push(*a.clone());
+                applications(items, b, &context)?;
+            }
+            Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Iff(a, b) => {
+                check(a)?;
+                check(b)?;
+            }
+            Not(p) | All(_, p) | Exists(_, p) => check(p)?,
+            True | Var(_) | It => {}
+            _ => return Err("definition.expression"),
+        }
+        Ok(())
+    }
+
+    fn inhabited(items: &[DefinitionItem], guard: &E, params: &[E]) -> bool {
+        match guard {
+            True => true,
+            App(i, _) if items[*i].kind == K::Mode => true,
+            _ => items.iter().any(|r| {
+                r.kind == K::Registration && r.parameters == params && unique_body(r) == Some(guard)
+            }),
+        }
+    }
+
+    // A cited formula is specialized only at a use whose full domain was
+    // checked in this sequent. Never move instances across quantified scopes.
+    fn theorem(items: &[DefinitionItem], row: &DefinitionItem) -> bool {
+        let mut goal = &row.cases[0].1;
+        let mut facts = vec![];
+        loop {
+            match goal {
+                All(_, body) => goal = body,
+                Implies(p, body) => {
+                    facts.push(*p.clone());
+                    goal = body;
+                }
+                _ => break,
+            }
+        }
+        let mut work = vec![goal];
+        while let Some(e) = work.pop() {
+            match e {
+                App(i, args) => {
+                    let def = &items[*i];
+                    if row.citations.contains(i) && def.kind == K::Functor {
+                        for (guard, body) in &def.cases {
+                            let instance = instantiate(body, args, Some(e));
+                            let law = if def.equals {
+                                Eq(e.clone().into(), instance.into())
+                            } else {
+                                instance
+                            };
+                            facts.push(Implies(instantiate(guard, args, None).into(), law.into()));
+                        }
+                    }
+                    work.extend(args);
+                }
+                Eq(a, b) | Member(a, b) | Or(a, b) | And(a, b) | Iff(a, b) => {
+                    work.push(a);
+                    work.push(b);
+                }
+                Not(p) => work.push(p),
+                _ => {}
+            }
+        }
+        prove_from(items, row, &facts, goal, 64)
+    }
+
+    pub(super) fn check(
+        items: &[DefinitionItem],
+        row: &DefinitionItem,
+    ) -> Result<(), &'static str> {
+        let mut facts = vec![];
+        for (i, g) in row.parameters.iter().enumerate() {
+            applications(items, g, &facts)?;
+            if !inhabited(items, &replace_var(g, i, &It), &row.parameters[..i]) {
+                return Err("definition.inhabitation");
+            }
+            facts.push(g.clone());
+        }
+        applications(items, &row.assumption, &facts)?;
+        facts.push(row.assumption.clone());
+        applications(items, &row.result_guard, &facts)?;
+        if !inhabited(items, &row.result_guard, &row.parameters) {
+            return Err("definition.inhabitation");
+        }
+        if let Some(root) = &row.original {
+            applications(items, root, &facts)?;
+        }
+        if !row.properties.is_empty()
+            && row.kind == K::Functor
+            && (row.equals
+                || row.cases.len() != 1
+                || row.parameters != [True, True]
+                || row.assumption != True)
+        {
+            return Err("definition.property");
+        }
+        for (i, (guard, body)) in row.cases.iter().enumerate() {
+            applications(items, guard, &facts)?;
+            let mut context = facts.clone();
+            context.push(guard.clone());
+            applications(items, body, &context)?;
+            for (other, prior) in &row.cases[..i] {
+                context.push(other.clone());
+                let agree = if row.equals { Eq } else { Iff };
+                if !boolean_consequence(&context, &agree(body.clone().into(), prior.clone().into()))
+                {
+                    return Err("definition.overlap");
+                }
+                context.pop();
+            }
+            match row.kind {
+                K::Predicate | K::Attribute => {}
+                K::Redefinition => {
+                    let original = match row.original.as_ref().ok_or("refinement.target")? {
+                        App(root, args) => {
+                            let [(_, p)] = items[*root].cases.as_slice() else {
+                                return Err("refinement.target");
+                            };
+                            instantiate(p, args, None)
+                        }
+                        other => other.clone(),
+                    };
+                    let goal = Iff(
+                        Box::new(original),
+                        Box::new(predicates(items, body, items.len() + 1)),
+                    );
+                    if !boolean_consequence(&context, &goal) {
+                        return Err("refinement.coherence");
+                    }
+                }
+                K::Registration => witness(items, row)?,
+                K::Mode => {
+                    if !inhabited(items, body, &row.parameters) {
+                        return Err("mode.inhabitation");
+                    }
+                    if !row.properties.is_empty() {
+                        let subject = usize::MAX;
+                        let expanded = predicates(
+                            items,
+                            &instantiate(body, &[], Some(&Var(subject))),
+                            items.len() + 1,
+                        );
+                        if !bounded(items, &expanded, subject) {
+                            return Err("mode.set_bound");
+                        }
+                    }
+                }
+                K::Functor => {
+                    let result = if row.equals {
+                        Some(body)
+                    } else if let Eq(x, t) = body
+                        && **x == It
+                        && !occurs(t, &It)
+                    {
+                        Some(t.as_ref())
+                    } else {
+                        None
+                    };
+                    if let Some(term) = result {
+                        if !row.properties.is_empty() {
+                            return Err("definition.property");
+                        }
+                        let guard = instantiate(&row.result_guard, &[], Some(term));
+                        if !boolean_consequence(&context, &guard)
+                            && !boolean_consequence(
+                                &context,
+                                &predicates(items, &guard, items.len() + 1),
+                            )
+                        {
+                            return Err("definition.result_guard");
+                        }
+                    } else {
+                        if row.result_guard != True {
+                            return Err("definition.result_guard");
+                        }
+                        if let Or(a, b) = body
+                            && let Eq(x, t) = a.as_ref()
+                            && let Eq(y, u) = b.as_ref()
+                            && **x == It
+                            && **y == It
+                            && !occurs(t, &It)
+                            && !occurs(u, &It)
+                        {
+                            if !boolean_consequence(&context, &Eq(t.clone(), u.clone())) {
+                                return Err("definition.uniqueness");
+                            }
+                            if !row.properties.is_empty() {
+                                return Err("definition.property");
+                            }
+                        } else {
+                            construction(items, row, body)?;
+                        }
+                    }
+                }
+                K::Theorem => {
+                    if !theorem(items, row) {
+                        return Err("theorem.unproved");
+                    }
+                }
+                _ => return Err("definition.kind"),
+            }
+        }
+        Ok(())
+    }
+    // Constructive TG instances: extensional descriptions use an independently
+    // bounded class, never extensionality alone as existence evidence.
+    fn occurs(e: &E, needle: &E) -> bool {
+        e == needle
+            || match e {
+                App(_, a) => a.iter().any(|e| occurs(e, needle)),
+                Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
+                    occurs(a, needle) || occurs(b, needle)
+                }
+                Not(a) | All(_, a) | Exists(_, a) => occurs(a, needle),
+                _ => false,
+            }
+    }
+    fn conjuncts<'a>(e: &'a E, out: &mut Vec<&'a E>) {
+        if let And(a, b) = e {
+            conjuncts(a, out);
+            conjuncts(b, out);
+        } else {
+            out.push(e);
+        }
+    }
+    fn description(body: &E) -> Option<(usize, &E)> {
+        let All(x, body) = body else { return None };
+        let Iff(lhs, rhs) = body.as_ref() else {
+            return None;
+        };
+        (lhs.as_ref() == &Member(Box::new(Var(*x)), Box::new(It)) && !occurs(rhs, &It))
+            .then_some((*x, rhs))
+    }
+    fn empty_description(body: &E) -> bool {
+        let All(x, b) = body else { return false };
+        **b == Not(Member(Var(*x).into(), It.into()).into())
+    }
+    fn unique_body(row: &DefinitionItem) -> Option<&E> {
+        (row.cases.len() == 1 && row.cases[0].0 == True && row.assumption == True)
+            .then(|| &row.cases[0].1)
+    }
+    fn pair_constructor(items: &[DefinitionItem], i: usize) -> bool {
+        let Some(row) = items.get(i) else {
+            return false;
+        };
+        if row.kind != K::Functor || row.equals || row.parameters != [True, True] {
+            return false;
+        }
+        let Some((x, rhs)) = unique_body(row).and_then(description) else {
+            return false;
+        };
+        rhs == &Or(
+            Box::new(Eq(Box::new(Var(x)), Box::new(Var(0)))),
+            Box::new(Eq(Box::new(Var(x)), Box::new(Var(1)))),
+        )
+    }
+    // The same three Pair instances as M-VIEW: {{a,b},{a,a}}. Their
+    // extensional equality is injective in both coordinates.
+    fn ordered_constructor(items: &[DefinitionItem], i: usize) -> Option<usize> {
+        let row = items.get(i)?;
+        if row.kind != K::Functor || !row.equals || row.parameters != [True, True] {
+            return None;
+        }
+        let App(p, args) = unique_body(row)? else {
+            return None;
+        };
+        if !pair_constructor(items, *p) {
+            return None;
+        }
+        let [App(q, two), App(r, one)] = args.as_slice() else {
+            return None;
+        };
+        let [x, y] = one.as_slice() else { return None };
+        if p != q || q != r || x != y {
+            return None;
+        }
+        let (a, b) = pair_coordinates(std::slice::from_ref(x), two)?;
+        (*a == Var(0) && *b == Var(1)).then_some(*p)
+    }
+    fn projection(items: &[DefinitionItem], p: &E, x: usize) -> bool {
+        let Exists(y, body) = p else { return false };
+        let Member(pair, set) = body.as_ref() else {
+            return false;
+        };
+        let App(i, args) = pair.as_ref() else {
+            return false;
+        };
+        ordered_constructor(items, *i).is_some()
+            && args.len() == 2
+            && ((args[0] == Var(x) && args[1] == Var(*y))
+                || (args[1] == Var(x) && args[0] == Var(*y)))
+            && !occurs(set, &Var(x))
+            && !occurs(set, &Var(*y))
+    }
+    fn product(items: &[DefinitionItem], p: &E, x: usize) -> bool {
+        let Exists(a, p) = p else { return false };
+        let Exists(b, p) = p.as_ref() else {
+            return false;
+        };
+        let mut atoms = Vec::new();
+        conjuncts(p, &mut atoms);
+        let mut bounds = 0;
+        let mut image = false;
+        for atom in atoms {
+            match atom {
+                Member(v, s)
+                    if (v.as_ref() == &Var(*a) || v.as_ref() == &Var(*b))
+                        && !occurs(s, &Var(x))
+                        && !occurs(s, &Var(*a))
+                        && !occurs(s, &Var(*b)) =>
+                {
+                    bounds |= if v.as_ref() == &Var(*a) { 1 } else { 2 }
+                }
+                Eq(v, t) if v.as_ref() == &Var(x) => {
+                    if let App(i, args) = t.as_ref() {
+                        image = ordered_constructor(items, *i).is_some()
+                            && args == &vec![Var(*a), Var(*b)];
+                    }
+                }
+                _ => return false,
+            }
+        }
+        bounds == 3 && image
+    }
+    fn bounded(items: &[DefinitionItem], p: &E, x: usize) -> bool {
+        match p {
+            Member(v, s) => v.as_ref() == &Var(x) && !occurs(s, &Var(x)),
+            Eq(v, t) => v.as_ref() == &Var(x) && !occurs(t, &Var(x)),
+            And(a, b) => bounded(items, a, x) || bounded(items, b, x),
+            Or(a, b) => bounded(items, a, x) && bounded(items, b, x),
+            _ => projection(items, p, x) || product(items, p, x),
+        }
+    }
+    fn predicates(items: &[DefinitionItem], e: &E, fuel: usize) -> E {
+        if fuel == 0 {
+            return e.clone();
+        }
+        match e {
+            App(i, args)
+                if items
+                    .get(*i)
+                    .is_some_and(|r| matches!(r.kind, K::Attribute | K::Mode | K::Predicate)) =>
+            {
+                unique_body(&items[*i]).map_or_else(
+                    || e.clone(),
+                    |b| predicates(items, &instantiate(b, args, args.last()), fuel - 1),
+                )
+            }
+            And(a, b) => And(
+                Box::new(predicates(items, a, fuel - 1)),
+                Box::new(predicates(items, b, fuel - 1)),
+            ),
+            _ => e.clone(),
+        }
+    }
+    fn functional(guard: &E, f: &E, pair: usize) -> bool {
+        let mut parts = Vec::new();
+        conjuncts(guard, &mut parts);
+        parts.into_iter().any(|p| {
+            let All(a, p) = p else { return false };
+            let All(b, p) = p.as_ref() else { return false };
+            let All(c, p) = p.as_ref() else { return false };
+            let Implies(test, value) = p.as_ref() else {
+                return false;
+            };
+            let edge = |x, y| {
+                Member(
+                    Box::new(App(pair, vec![Var(x), Var(y)])),
+                    Box::new(f.clone()),
+                )
+            };
+            test.as_ref() == &And(Box::new(edge(*a, *b)), Box::new(edge(*a, *c)))
+                && value.as_ref() == &Eq(Box::new(Var(*b)), Box::new(Var(*c)))
+        })
+    }
+    fn application(items: &[DefinitionItem], row: &DefinitionItem, body: &E) -> bool {
+        let And(on, off) = body else { return false };
+        let Implies(test, edge) = on.as_ref() else {
+            return false;
+        };
+        let Implies(residual, fallback) = off.as_ref() else {
+            return false;
+        };
+        if residual.as_ref() != &Not(test.clone()) || occurs(test, &It) {
+            return false;
+        }
+        let Member(a, domain) = test.as_ref() else {
+            return false;
+        };
+        let Member(pair, f) = edge.as_ref() else {
+            return false;
+        };
+        let App(k, args) = pair.as_ref() else {
+            return false;
+        };
+        if occurs(f, &It)
+            || ordered_constructor(items, *k).is_none()
+            || args != &vec![a.as_ref().clone(), It]
+        {
+            return false;
+        }
+        let Eq(result, default) = fallback.as_ref() else {
+            return false;
+        };
+        if result.as_ref() != &It || occurs(default, &It) {
+            return false;
+        }
+        let App(d, dargs) = domain.as_ref() else {
+            return false;
+        };
+        let Some(dr) = items.get(*d) else {
+            return false;
+        };
+        let Some((v, law)) = unique_body(dr).and_then(description) else {
+            return false;
+        };
+        let law = replace_var(&instantiate(law, dargs, None), v, a);
+        let Exists(b, law) = law else { return false };
+        if law.as_ref()
+            != &Member(
+                Box::new(App(*k, vec![a.as_ref().clone(), Var(b)])),
+                Box::new(f.as_ref().clone()),
+            )
+        {
+            return false;
+        }
+        row.parameters
+            .iter()
+            .chain([&row.assumption])
+            .any(|g| functional(&predicates(items, g, items.len() + 1), f, *k))
+    }
+    fn construction(
+        items: &[DefinitionItem],
+        row: &DefinitionItem,
+        body: &E,
+    ) -> Result<(), &'static str> {
+        let law = description(body);
+        if !empty_description(body)
+            && !law.is_some_and(|(x, p)| bounded(items, p, x))
+            && !application(items, row, body)
+        {
+            return Err(if body == &Eq(Box::new(It), Box::new(It)) {
+                "definition.uniqueness"
+            } else {
+                "definition.existence"
+            });
+        }
+        for property in &row.properties {
+            let Some((x, p)) = law else {
+                return Err("definition.property");
+            };
+            if row.parameters.len() != 2 {
+                return Err("definition.property");
+            }
+            let swapped = instantiate(p, &[Var(1), Var(0)], None);
+            let diagonal = instantiate(p, &[Var(0), Var(0)], None);
+            let member = Member(Box::new(Var(x)), Box::new(Var(0)));
+            let good = match property.as_str() {
+                "commutativity" => {
+                    boolean_consequence(&[], &Iff(Box::new(p.clone()), Box::new(swapped)))
+                }
+                "idempotence" => {
+                    boolean_consequence(&[], &Iff(Box::new(diagonal), Box::new(member)))
+                }
+                _ => false,
+            };
+            if !good {
+                return Err("definition.property");
+            }
+        }
+        Ok(())
+    }
+
+    fn falsehood() -> E {
+        Not(Box::new(True))
+    }
+    // Expand only the cited, already checked laws. In particular an uncited
+    // attribute, Mode or membership law remains an uninterpreted atom.
+    fn normalize(items: &[DefinitionItem], row: &DefinitionItem, e: &E, fuel: usize) -> E {
+        if fuel == 0 {
+            return e.clone();
+        }
+        let recur = |e: &E| normalize(items, row, e, fuel - 1);
+        match e {
+            App(i, args) if row.citations.contains(i) => {
+                let Some(r) = items.get(*i) else {
+                    return e.clone();
+                };
+                if matches!(r.kind, K::Attribute | K::Mode | K::Predicate)
+                    && r.parameters.iter().all(|g| *g == True)
+                    && let Some(b) = unique_body(r)
+                {
+                    return recur(&instantiate(b, args, args.last()));
+                }
+                e.clone()
+            }
+            Member(x, s) => {
+                if let App(i, args) = s.as_ref()
+                    && row.citations.contains(i)
+                    && let Some(r) = items.get(*i)
+                    && r.kind == K::Functor
+                    && !r.equals
+                    && r.parameters.iter().all(|g| *g == True)
+                    && let Some(b) = unique_body(r)
+                {
+                    if empty_description(b) {
+                        return falsehood();
+                    }
+                    if let Some((v, p)) = description(b) {
+                        return recur(&replace_var(&instantiate(p, args, None), v, x));
+                    }
+                }
+                e.clone()
+            }
+            Eq(a, b) => {
+                if a == b {
+                    return True;
+                }
+                if let (App(i, x), App(j, y)) = (a.as_ref(), b.as_ref())
+                    && i == j
+                    && x.len() == 2
+                    && y.len() == 2
+                    && row.citations.contains(i)
+                    && ordered_constructor(items, *i).is_some_and(|p| row.citations.contains(&p))
+                {
+                    return recur(&And(
+                        Box::new(Eq(Box::new(x[0].clone()), Box::new(y[0].clone()))),
+                        Box::new(Eq(Box::new(x[1].clone()), Box::new(y[1].clone()))),
+                    ));
+                }
+                if a > b {
+                    Eq(b.clone(), a.clone())
+                } else {
+                    e.clone()
+                }
+            }
+            Not(a) => {
+                let a = recur(a);
+                if a == True {
+                    falsehood()
+                } else if a == falsehood() {
+                    True
+                } else if let Not(b) = a {
+                    *b
+                } else {
+                    Not(Box::new(a))
+                }
+            }
+            And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
+                let a = recur(a);
+                let b = recur(b);
+                match e {
+                    And(..) if a == falsehood() || b == falsehood() => falsehood(),
+                    And(..) if a == True || a == b => b,
+                    And(..) if b == True => a,
+                    Or(..) if a == True || b == True => True,
+                    Or(..) if a == falsehood() || a == b => b,
+                    Or(..) if b == falsehood() => a,
+                    Implies(..) if a == falsehood() || b == True || a == b => True,
+                    Implies(..) if a == True => b,
+                    Implies(..) if b == falsehood() => recur(&Not(Box::new(a))),
+                    Iff(..) if a == b => True,
+                    Iff(..) if a == True => b,
+                    Iff(..) if b == True => a,
+                    Iff(..) if a == falsehood() => recur(&Not(Box::new(b))),
+                    Iff(..) if b == falsehood() => recur(&Not(Box::new(a))),
+                    And(..) => And(Box::new(a), Box::new(b)),
+                    Or(..) => Or(Box::new(a), Box::new(b)),
+                    Implies(..) => Implies(Box::new(a), Box::new(b)),
+                    _ => Iff(Box::new(a), Box::new(b)),
+                }
+            }
+            Exists(v, p) => {
+                let p = recur(p);
+                let mut parts = Vec::new();
+                conjuncts(&p, &mut parts);
+                for part in parts {
+                    if let Eq(a, b) = part {
+                        let t = if a.as_ref() == &Var(*v) {
+                            Some(b)
+                        } else if b.as_ref() == &Var(*v) {
+                            Some(a)
+                        } else {
+                            None
+                        };
+                        if let Some(t) = t.filter(|t| !occurs(t, &Var(*v))) {
+                            return recur(&replace_var(&p, *v, t));
+                        }
+                    }
+                }
+                if !occurs(&p, &Var(*v)) {
+                    p
+                } else {
+                    Exists(*v, Box::new(p))
+                }
+            }
+            All(v, p) => {
+                let p = recur(p);
+                if !occurs(&p, &Var(*v)) {
+                    p
+                } else {
+                    All(*v, Box::new(p))
+                }
+            }
+            _ => e.clone(),
+        }
+    }
+    fn prove_from(
+        items: &[DefinitionItem],
+        row: &DefinitionItem,
+        facts: &[E],
+        goal: &E,
+        fuel: usize,
+    ) -> bool {
+        if fuel == 0 {
+            return false;
+        }
+        let norm = |e: &E| normalize(items, row, e, 64);
+        let mut assumptions = Vec::new();
+        for fact in facts {
+            let fact = norm(fact);
+            let mut parts = Vec::new();
+            conjuncts(&fact, &mut parts);
+            assumptions.extend(parts.into_iter().cloned());
+        }
+        let mut goal = norm(goal);
+        // Equality elimination is local to this implication branch. Quantifier
+        // identifiers are globally fresh; replace_var respects their binders.
+        for i in 0..assumptions.len() {
+            if let Eq(a, b) = assumptions[i].clone() {
+                let replacement = match (a.as_ref(), b.as_ref()) {
+                    (Var(x), Var(y)) if x > y => Some((*x, b.as_ref())),
+                    (Var(_), Var(y)) => Some((*y, a.as_ref())),
+                    (Var(x), _) if !occurs(&b, &Var(*x)) => Some((*x, b.as_ref())),
+                    (_, Var(y)) if !occurs(&a, &Var(*y)) => Some((*y, a.as_ref())),
+                    _ => None,
+                };
+                if let Some((v, t)) = replacement {
+                    goal = norm(&replace_var(&goal, v, t));
+                    assumptions = assumptions
+                        .iter()
+                        .map(|p| norm(&replace_var(p, v, t)))
+                        .collect();
+                }
+            }
+        }
+        if boolean_consequence(&assumptions, &goal) {
+            return true;
+        }
+        let mut fresh = usize::MAX;
+        while occurs(&goal, &Var(fresh)) || assumptions.iter().any(|p| occurs(p, &Var(fresh))) {
+            fresh -= 1;
+        }
+        // Existential elimination opens a fresh local witness, not a registration
+        // fact. Its freshness is checked across the complete current sequent.
+        if let Some((position, v, p)) = assumptions.iter().enumerate().find_map(|(i, p)| {
+            if let Exists(v, p) = p {
+                Some((i, *v, p.as_ref().clone()))
+            } else {
+                None
+            }
+        }) {
+            assumptions.remove(position);
+            assumptions.push(replace_var(&p, v, &Var(fresh)));
+            return prove_from(items, row, &assumptions, &goal, fuel - 1);
+        }
+        let prove = |g: &E, fs: &[E]| prove_from(items, row, fs, g, fuel - 1);
+        match &goal {
+            And(a, b) => prove(a, &assumptions) && prove(b, &assumptions),
+            All(v, p) => prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
+            Implies(a, b) => {
+                assumptions.push(a.as_ref().clone());
+                prove(b, &assumptions)
+            }
+            Iff(a, b) => {
+                prove(&Implies(a.clone(), b.clone()), &assumptions)
+                    && prove(&Implies(b.clone(), a.clone()), &assumptions)
+            }
+            Eq(a, b) => {
+                // Extensionality only compares two already existing sets.
+                let x = Var(fresh);
+                let left = Member(Box::new(x.clone()), a.clone());
+                let right = Member(Box::new(x), b.clone());
+                (norm(&left) != left || norm(&right) != right)
+                    && prove(&Iff(left.into(), right.into()), &assumptions)
+            }
+            _ => false,
+        }
+    }
+
+    fn witness(items: &[DefinitionItem], row: &DefinitionItem) -> Result<(), &'static str> {
+        let Some(body) = unique_body(row) else {
+            return Err("registration.witness");
+        };
+        if row.citations.iter().any(|i| *i >= items.len()) {
+            return Err("registration.dependencies");
+        }
+        let facts: Vec<_> = row
+            .parameters
+            .iter()
+            .chain([&row.assumption])
+            .cloned()
+            .collect();
+        let test = |w: &E, extra: &[E]| {
+            let mut fs = facts.clone();
+            fs.extend_from_slice(extra);
+            prove_from(items, row, &fs, &instantiate(body, &[], Some(w)), 64)
+        };
+
+        // Fixed witness rules. A single parameter can itself witness its
+        // refinement. A graph may cite the empty set or split on the second
+        // parameter with a constant graph in the nonempty branch.
+        let cited_rows = || row.citations.iter().copied();
+        let empty = cited_rows().find(|i| {
+            items[*i].kind == K::Functor
+                && items[*i].parameters.is_empty()
+                && unique_body(&items[*i]).is_some_and(empty_description)
+        });
+        let ok = if let Some(empty) = empty {
+            let e = App(empty, vec![]);
+            let product = cited_rows().find(|i| {
+                let r = &items[*i];
+                r.kind == K::Functor
+                    && !r.equals
+                    && r.parameters == [True, True]
+                    && unique_body(r)
+                        .and_then(description)
+                        .is_some_and(|(x, p)| product(items, p, x))
+            });
+            if let Some(product) = product {
+                if row.parameters != [True, True] {
+                    return Err("registration.witness");
+                }
+                let pair = cited_rows()
+                    .find(|i| pair_constructor(items, *i))
+                    .ok_or("registration.dependencies")?;
+                let split = Eq(Var(1).into(), e.clone().into());
+                // B differs from the empty set, so extensionality supplies
+                // c in B. The single-valued constant graph is A x {c}.
+                let c = Var(usize::MAX - 2);
+                let singleton = App(pair, vec![c.clone(), c.clone()]);
+                test(&e, std::slice::from_ref(&split))
+                    && test(
+                        &App(product, vec![Var(0), singleton]),
+                        &[Not(split.into()), Member(c.into(), Var(1).into())],
+                    )
+            } else {
+                test(&e, &[])
+            }
+        } else {
+            test(&Var(0), &[])
+        };
+        ok.then_some(()).ok_or("registration.witness")
+    }
+}

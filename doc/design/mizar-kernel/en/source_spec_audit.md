@@ -99,6 +99,7 @@ Covered top-level public items:
 
 - `FiniteStructureCheck`
 - `check_finite_structure`
+- `check_definitions`
 - `SUPPORTED_NORMALIZED_CLAUSE_FINGERPRINT_ALGORITHM_ID`
 - `ImportedFactCheckLimits`
 - `ImportedFactCheckInput`
@@ -249,6 +250,7 @@ Source: `src/computation.rs`. Spec: [computation.md](./computation.md).
 Covered top-level public items:
 
 - `BooleanDerivation`
+- `BooleanPath`
 - `boolean_paths`
 - `BooleanClause`
 - `check_boolean_return`

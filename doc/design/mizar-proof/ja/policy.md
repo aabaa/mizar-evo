@@ -603,6 +603,15 @@ A08 は native theorem/Algorithm-state の obligation を supplied evidence、bo
 Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を導出する。仮定の明示的許可は条件付きのままとし、未完了の義務は証明済みの主張を与えない。保存レコードは現在の入力と方針で再検査する。
 [Canonical English](../en/policy.md#claim-closure).
 
+`publish_predicate_contract` は検査済みの定義だけの本文、固定した要約、TG digest を
+`mizar-proof/predicate-contract/v1` として Artifact に一括で書き込む。
+`evaluate_imported_source_sequent` は現行の import と契約全体の一致を確認し、
+定義の fingerprint に契約を含め、publish で引用側の定理を検査する。
+符号付き式の除去か独立した LRAT 検査で閉じる。証人を指定した場合は成功を要求し、
+証拠ハッシュにも含める。既存の依存レコードに規則の版を明記する。保存した閉包は
+新たな評価と照合する。候補と Kernel 入力はその実行に対応する。出力や妥当性だけでは
+対応関係を保証しない。
+
 `evaluate_source_sequent_claim` は現在の検査済みシーケント、スナップショットと
 開発用の実効方針から Core と VC を再構築し、[実行候補](../../mizar-atp/ja/evidence.md#閉じたソースシーケント)
 を得る。Kernel が再構築した同じ問題に対する BatSat の UNSAT を要求する。

@@ -17175,6 +17175,9 @@ pub fn lower_source_algorithms(
     let mut type_predicates = BTreeMap::new();
     let mut destinations = BTreeMap::new();
     let choice_var = CoreVarId::new(check.bindings().bindings().len() + 1);
+    // The second owning component and the simultaneous-write captures use
+    // disjoint identities beyond all source locals and implicit binders.
+    let second = |root: usize| CoreVarId::new(choice_var.index() + 2 + root);
     let mut choice_site = None;
     for (_, term) in checked.terms().iter() {
         if term.kind == mizar_checker::type_checker::TermKind::Choice {
@@ -17190,6 +17193,20 @@ pub fn lower_source_algorithms(
             ));
             continue;
         }
+        let TypeEntryActual::Known(ty) = checked
+            .type_entries()
+            .get(term.type_entry)
+            .ok_or_else(invalid)?
+            .actual
+        else {
+            return Err(invalid());
+        };
+        let predicate = match checked.normalized_types().get(ty).ok_or_else(invalid)?.head {
+            TypeHeadRef::BuiltinObject => "object".to_owned(),
+            TypeHeadRef::Mode(ref symbol) => format!("mode:{symbol:?}"),
+            _ => return Err(invalid()),
+        };
+        type_predicates.insert(term.site.node(), predicate);
         if term.kind == mizar_checker::type_checker::TermKind::Numeral {
             let site = term.site.node();
             let spelling = std::iter::once(node(site)?)
@@ -17211,34 +17228,26 @@ pub fn lower_source_algorithms(
         let Some(TermReference::Binding(binding)) = term.reference else {
             return Err(invalid());
         };
-        let TypeEntryActual::Known(ty) = checked
-            .type_entries()
-            .get(term.type_entry)
-            .ok_or_else(invalid)?
-            .actual
-        else {
-            return Err(invalid());
-        };
-        let predicate = match checked.normalized_types().get(ty).ok_or_else(invalid)?.head {
-            TypeHeadRef::BuiltinObject => "object".to_owned(),
-            TypeHeadRef::Mode(ref symbol) => format!("mode:{symbol:?}"),
+        let site = term.site.node();
+        let var = match check.field_index(site) {
+            None | Some(0) => CoreVarId::new(binding.index()),
+            Some(1) => second(binding.index()),
             _ => return Err(invalid()),
         };
-        let site = term.site.node();
         if node(site)?.kind.as_str() == "Lvalue" {
-            destinations.insert(site, CoreVarId::new(binding.index()));
+            destinations.insert(site, var);
             continue;
         }
-        type_predicates.insert(site, predicate);
         term_ids.insert(site, CoreTermSeedId::new(terms.len()));
         terms.push(CoreTermSeed::new(
-            CoreTermSeedKind::Var(CoreVarId::new(binding.index())),
+            CoreTermSeedKind::Var(var),
             CoreSourceRef::direct(range(site)?),
             provenance(site),
         ));
     }
     let mut formulas = Vec::new();
     let mut binders = Vec::new();
+    let mut slots = Vec::new();
     for (binding, entry) in check.bindings().bindings().iter() {
         if entry.kind == BindingKind::Generated {
             continue;
@@ -17331,86 +17340,35 @@ pub fn lower_source_algorithms(
             }
             _ => return Err(invalid()),
         };
-        let var = CoreVarId::new(binding.index());
         let source = CoreSourceRef::direct(entry.declaration_range);
-        input.variable_seeds.push(CoreVariableSeed::new(
-            var,
-            NormalizedVarClass::Free,
-            role,
-            NormalizedVarSort::Term,
-            provenance(*declaration),
-        ));
-        input.binder_seeds.push(CoreBinderSeed::new(
-            var,
-            source.clone(),
-            provenance(*declaration),
-        ));
-        let subject = CoreTermSeedId::new(terms.len());
-        terms.push(CoreTermSeed::new(
-            CoreTermSeedKind::Var(var),
-            source.clone(),
-            provenance(*declaration),
-        ));
-        let guard = CoreFormulaSeedId::new(formulas.len());
-        formulas.push(CoreFormulaSeed::new(
-            CoreFormulaSeedKind::TypePred {
-                subject,
-                ty: CoreTypePredicate::new(
-                    type_predicates.get(&type_site).ok_or_else(invalid)?.clone(),
-                ),
-            },
-            source.clone(),
-            provenance(*declaration),
-        ));
-        let guard = if type_predicates
-            .get(&type_site)
-            .is_some_and(|ty| ty.starts_with("mode:"))
-        {
-            let mut alternatives = Vec::new();
-            for digit in ["0", "1"] {
-                let literal = CoreTermSeedId::new(terms.len());
-                terms.push(CoreTermSeed::new(
-                    CoreTermSeedKind::Numeral(digit.into()),
-                    source.clone(),
-                    provenance(*declaration),
-                ));
-                alternatives.push(CoreFormulaSeedId::new(formulas.len()));
-                formulas.push(CoreFormulaSeed::new(
-                    CoreFormulaSeedKind::Equals {
-                        left: subject,
-                        right: literal,
-                    },
-                    source.clone(),
-                    provenance(*declaration),
-                ));
+        let root = CoreVarId::new(binding.index());
+        let mut components = vec![(*declaration, root, type_site)];
+        if node(type_site)?.kind.as_str() == "StructureConstructor" {
+            components.clear();
+            for &argument in &node(type_site)?.children {
+                if let Some(index) = check.field_index(argument) {
+                    let var = if index == 0 {
+                        root
+                    } else {
+                        second(binding.index())
+                    };
+                    components.push((argument, var, term_node(argument)?));
+                }
             }
-            let body = CoreFormulaSeedId::new(formulas.len());
-            formulas.push(CoreFormulaSeed::new(
-                CoreFormulaSeedKind::Or(alternatives),
-                source.clone(),
-                provenance(*declaration),
-            ));
-            let full = CoreFormulaSeedId::new(formulas.len());
-            formulas.push(CoreFormulaSeed::new(
-                CoreFormulaSeedKind::And(vec![guard, body]),
-                source.clone(),
-                provenance(*declaration),
-            ));
-            full
-        } else {
-            guard
-        };
-        binders.push((
-            *declaration,
-            Some(guard),
-            CoreBinder {
+            if components.len() != 2 {
+                return Err(invalid());
+            }
+        }
+        for (site, var, value) in components {
+            slots.push((
+                site,
                 var,
-                role: role.into(),
-                ty_guard: None,
-                source_name: Some(entry.spelling.clone()),
-                source,
-            },
-        ));
+                role,
+                source.clone(),
+                Some(entry.spelling.clone()),
+                type_predicates.get(&value).ok_or_else(invalid)?,
+            ));
+        }
     }
     // The seal authenticates the written object result even without a return.
     // Its implicit storage is separate from every source-declared binding.
@@ -17433,68 +17391,128 @@ pub fn lower_source_algorithms(
             _ => None,
         })
         .ok_or_else(invalid)?;
-    input.variable_seeds.push(CoreVariableSeed::new(
+    // Parameters, result, stored components and frozen tuple operands all
+    // require the same complete guard, including literal-initialized locals.
+    let mut declare = |var, class, role: &str, site, source: &CoreSourceRef, ty: &str| {
+        input.variable_seeds.push(CoreVariableSeed::new(
+            var,
+            class,
+            role,
+            NormalizedVarSort::Term,
+            provenance(site),
+        ));
+        input
+            .binder_seeds
+            .push(CoreBinderSeed::new(var, source.clone(), provenance(site)));
+        let subject = CoreTermSeedId::new(terms.len());
+        terms.push(CoreTermSeed::new(
+            CoreTermSeedKind::Var(var),
+            source.clone(),
+            provenance(site),
+        ));
+        let guard = CoreFormulaSeedId::new(formulas.len());
+        formulas.push(CoreFormulaSeed::new(
+            CoreFormulaSeedKind::TypePred {
+                subject,
+                ty: CoreTypePredicate::new(ty.to_owned()),
+            },
+            source.clone(),
+            provenance(site),
+        ));
+        let guard = if ty.starts_with("mode:") {
+            let mut alternatives = Vec::new();
+            for digit in ["0", "1"] {
+                let literal = CoreTermSeedId::new(terms.len());
+                terms.push(CoreTermSeed::new(
+                    CoreTermSeedKind::Numeral(digit.into()),
+                    source.clone(),
+                    provenance(site),
+                ));
+                alternatives.push(CoreFormulaSeedId::new(formulas.len()));
+                formulas.push(CoreFormulaSeed::new(
+                    CoreFormulaSeedKind::Equals {
+                        left: subject,
+                        right: literal,
+                    },
+                    source.clone(),
+                    provenance(site),
+                ));
+            }
+            let body = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::Or(alternatives),
+                source.clone(),
+                provenance(site),
+            ));
+            let full = CoreFormulaSeedId::new(formulas.len());
+            formulas.push(CoreFormulaSeed::new(
+                CoreFormulaSeedKind::And(vec![guard, body]),
+                source.clone(),
+                provenance(site),
+            ));
+            full
+        } else {
+            guard
+        };
+        (subject, guard)
+    };
+    for (site, var, role, source, source_name, ty) in slots {
+        let (_, guard) = declare(var, NormalizedVarClass::Free, role, site, &source, ty);
+        binders.push((
+            site,
+            Some(guard),
+            CoreBinder {
+                var,
+                role: role.into(),
+                ty_guard: None,
+                source_name,
+                source,
+            },
+        ));
+    }
+    let (_, result_guard) = declare(
         result_var,
         NormalizedVarClass::Generated,
         "result",
-        NormalizedVarSort::Term,
-        provenance(result_node),
-    ));
-    input.binder_seeds.push(CoreBinderSeed::new(
-        result_var,
-        result_source.clone(),
-        provenance(result_node),
-    ));
-    let result_term = CoreTermSeedId::new(terms.len());
-    terms.push(CoreTermSeed::new(
-        CoreTermSeedKind::Var(result_var),
-        result_source.clone(),
-        provenance(result_node),
-    ));
-    let result_guard = CoreFormulaSeedId::new(formulas.len());
-    formulas.push(CoreFormulaSeed::new(
-        CoreFormulaSeedKind::TypePred {
-            subject: result_term,
-            ty: CoreTypePredicate::new(result_type.clone()),
-        },
-        result_source.clone(),
-        provenance(result_node),
-    ));
-    let result_guard = if result_type.starts_with("mode:") {
-        let mut alternatives = Vec::new();
-        for digit in ["0", "1"] {
-            let literal = CoreTermSeedId::new(terms.len());
-            terms.push(CoreTermSeed::new(
-                CoreTermSeedKind::Numeral(digit.into()),
-                result_source.clone(),
-                provenance(result_node),
-            ));
-            alternatives.push(CoreFormulaSeedId::new(formulas.len()));
-            formulas.push(CoreFormulaSeed::new(
-                CoreFormulaSeedKind::Equals {
-                    left: result_term,
-                    right: literal,
+        result_node,
+        &result_source,
+        &result_type,
+    );
+    let mut captures = BTreeMap::new();
+    for (_, statement) in typed
+        .iter()
+        .filter(|(_, n)| n.kind.as_str() == "AssignmentStatement")
+    {
+        let [_, x, _, y, _, _, _, _] = statement.children.as_slice() else {
+            continue;
+        };
+        for &site in [x, y] {
+            let var =
+                CoreVarId::new(second(check.bindings().bindings().len()).index() + site.index());
+            let source = CoreSourceRef::direct(range(site)?);
+            let (subject, guard) = declare(
+                var,
+                NormalizedVarClass::Generated,
+                "local:const",
+                site,
+                &source,
+                &result_type,
+            );
+            captures.insert(site, subject);
+            binders.push((
+                site,
+                Some(guard),
+                CoreBinder {
+                    var,
+                    role: "local:const".into(),
+                    ty_guard: None,
+                    source_name: None,
+                    source,
                 },
-                result_source.clone(),
-                provenance(result_node),
             ));
         }
-        let body = CoreFormulaSeedId::new(formulas.len());
-        formulas.push(CoreFormulaSeed::new(
-            CoreFormulaSeedKind::Or(alternatives),
-            result_source.clone(),
-            provenance(result_node),
-        ));
-        let full = CoreFormulaSeedId::new(formulas.len());
-        formulas.push(CoreFormulaSeed::new(
-            CoreFormulaSeedKind::And(vec![result_guard, body]),
-            result_source.clone(),
-            provenance(result_node),
-        ));
-        full
-    } else {
-        result_guard
-    };
+    }
+    let mut requires = Vec::new();
     let mut ensures = Vec::new();
     let mut assertion_formulas = BTreeMap::new();
     let mut loop_formulas = BTreeMap::new();
@@ -17551,7 +17569,14 @@ pub fn lower_source_algorithms(
             })
             .ok_or_else(invalid)?;
         match kind {
-            "AlgorithmEnsuresClause" => ensures.push(*id),
+            "AlgorithmRequiresClause" => requires.push(*id),
+            "AlgorithmEnsuresClause" => {
+                // Only plain clauses become proof obligations. VC retains
+                // unsafe sites from the authenticated source as assumptions.
+                if node(owner)?.children.len() == 2 {
+                    ensures.push(*id);
+                }
+            }
             "AssertStatement" => {
                 assertion_formulas.insert(owner, *id);
             }
@@ -17699,9 +17724,63 @@ pub fn lower_source_algorithms(
             });
         }
         let provenance = provenance(*statement);
-        statements.push(match node(*statement)?.kind.as_str() {
+        let kind = node(*statement)?.kind.as_str();
+        if kind == "AssignmentStatement"
+            && let [_, x, _, y, _, _, _, _] = node(*statement)?.children.as_slice()
+        {
+            // The checker has established {{a},{a,b}} on pure Boolean reads.
+            // Both projections of this one pair are captured before either write.
+            let pair = term_node(*statement)?;
+            let [_, _, _, both, _] = node(pair)?.children.as_slice() else {
+                return Err(invalid());
+            };
+            let [_, a, _, b, _] = node(node(*both)?.children[0])?.children.as_slice() else {
+                return Err(invalid());
+            };
+            for (target, coordinate) in [(*x, *a), (*y, *b)] {
+                let term = *node(coordinate)?.children.first().ok_or_else(invalid)?;
+                statements.push(AlgorithmStmtSeed::Let {
+                    binder: local_binders.remove(&target).ok_or_else(invalid)?,
+                    value: Some(lowered.term_map[term_ids.get(&term).ok_or_else(invalid)?]),
+                    ghost: false,
+                    source: source.clone(),
+                    provenance: provenance.clone(),
+                });
+            }
+            for target in [x, y] {
+                statements.push(AlgorithmStmtSeed::AssignLocal {
+                    target: destinations.remove(target).ok_or_else(invalid)?,
+                    value: lowered.term_map[&captures.remove(target).ok_or_else(invalid)?],
+                    source: source.clone(),
+                    provenance: provenance.clone(),
+                });
+            }
+            statement_seeds.insert(*statement, statements);
+            continue;
+        }
+        statements.push(match kind {
             "VariableDeclaration" => {
                 let variable = only(*statement, "VariableBinding")?;
+                let initializer = term_node(variable)?;
+                if node(initializer)?.kind.as_str() == "StructureConstructor" {
+                    for argument in &node(initializer)?.children {
+                        if check.field_index(*argument).is_some() {
+                            statements.push(AlgorithmStmtSeed::Let {
+                                binder: local_binders.remove(argument).ok_or_else(invalid)?,
+                                value: Some(
+                                    lowered.term_map[term_ids
+                                        .get(&term_node(*argument)?)
+                                        .ok_or_else(invalid)?],
+                                ),
+                                ghost: false,
+                                source: source.clone(),
+                                provenance: provenance.clone(),
+                            });
+                        }
+                    }
+                    statement_seeds.insert(*statement, statements);
+                    continue;
+                }
                 let declaration = node(variable)?.children.first().ok_or_else(invalid)?;
                 let ghost = node(*statement)?
                     .children
@@ -17713,10 +17792,7 @@ pub fn lower_source_algorithms(
                     });
                 AlgorithmStmtSeed::Let {
                     binder: local_binders.remove(declaration).ok_or_else(invalid)?,
-                    value: Some(
-                        lowered.term_map
-                            [term_ids.get(&term_node(variable)?).ok_or_else(invalid)?],
-                    ),
+                    value: Some(lowered.term_map[term_ids.get(&initializer).ok_or_else(invalid)?]),
                     ghost,
                     source,
                     provenance,
@@ -17914,6 +17990,7 @@ pub fn lower_source_algorithms(
         || !if_formulas.is_empty()
         || !statement_seeds.is_empty()
         || !destinations.is_empty()
+        || !captures.is_empty()
         || !assertion_formulas.is_empty()
         || !local_binders.is_empty()
         || !snapshots.is_empty()
@@ -17942,7 +18019,13 @@ pub fn lower_source_algorithms(
                     source: source_with_provenance(result_source, &provenance(result_node)),
                 }),
                 contracts: CoreContractSet {
-                    ensures: ensures.iter().map(|id| lowered.formula_map[id]).collect(),
+                    requires: requires.iter().map(|id| lowered.formula_map[id]).collect(),
+                    ensures: if ensures.is_empty() && result_type.starts_with("mode:") {
+                        // With no static clause, retain the normal result guard.
+                        vec![lowered.formula_map[&result_guard]]
+                    } else {
+                        ensures.iter().map(|id| lowered.formula_map[id]).collect()
+                    },
                     ..CoreContractSet::default()
                 },
                 payload: AlgorithmPayloadSeed::Statements(statements),

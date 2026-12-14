@@ -71,6 +71,8 @@ The corresponding `e1_typing`, `e1_single_valuedness`, `e1_inhabitation` and `e2
 
 The [A1a plan](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) governs the `runtime` module. `BooleanRuntime::stage` uses the effective local policy, a caller-owned output directory and a fresh offline Cargo target. `export` returns the host module and line map. `run` requires the current validation, consumer policy and intact content-addressed sidecar. Its result carries no evidence. The trusted local platform requires Linux x86-64, GNU static linking, Bubblewrap with user namespaces and a systemd user manager enforcing cgroup v2 memory, swap and task ceilings. Missing isolation refuses execution.
 
+Codegen emits checked local bindings, assignments and nested branches with source spans. The runner rejects excluded inputs before invocation and distinguishes the literal failure payload from unexpected panics and resource limits. A failed execution supplies no Boolean value.
+
 `publish_computations` uses each source application’s limits. Failure or interruption prevents publication even with sufficient citations. The existing Artifact store atomically writes the content-addressed claim closure after [Proof evaluation](../../mizar-proof/en/policy.md#claim-closure). No software release or package manifest follows.
 
 ## Public Enum Compatibility

@@ -2,7 +2,7 @@
 
 Canonical language: English. [Japanese companion](../ja/source_sequent.md).
 
-`SourceSequentCheck` is an opaque immutable result of `check_source_sequent`.
+`SourceSequentCheck` is the opaque checked local or importing sequent.
 Its borrowed source must retain the real-parser witness and current disk context
 from edition-bound Frontend intake; structural lowering cannot supply it. The checker
 revalidates the complete source symbol environment and consumes the whole
@@ -17,7 +17,61 @@ includes explicit guards. Predicate expansion is a guarded iff. Citation
 controls whether that expansion is an authorized premise. Consumers lower
 only this immutable result and replay candidate data against it.
 
-No proof is accepted. General root selection, imported definitions and Kernel
+No proof is accepted. General root selection and Kernel
 candidate authentication remain with their owning phases. Test families cover
 the actual Base client, omitted inclusion, premise authorization and budget,
 competition, typing, provenance, alpha renaming and determinism.
+
+`check_predicate_contract` checks the complete standalone public definition.
+`check_imported_source_sequent` shares this definition check and the local
+theorem check. It requires one import, one theorem and one explicit citation.
+The resolved predicate occurrences and citation must all select the same
+original declaration. Preserve its source and the local citation range.
+Only the defining equivalence enters the proof context.
+
+`check_module_references` separately consumes the entry module's original use
+sites from `ModuleResolver`. Imported targets retain their declaring package
+and module. Symbol anchors select the original predicate, theorem or Algorithm
+header. Binary predicate formals follow
+pattern order. Algorithm formals follow parameter order and obtain object/set
+types from enclosing definition bindings. Duplicate formals, templates, complex
+types and complex actual terms are outside this bounded profile. Bare actuals
+must have an enclosing binding. Only set-to-object widening is allowed.
+Arity and binding/type failures report `checker.arity` and
+`checker.operand-type`. Unsupported application shapes report
+`checker.unsupported-application`. Primitive membership uses its resolved core
+identity. Citation checking authenticates the target declaration without
+inspecting proof bodies. This reference check returns the same occurrence table
+and supplies no proof, contract, body-validation or executable admission credit.
+
+## Local definitions
+
+`check_source_definitions` uses the same edition and symbol replay. It returns a sealed
+`DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices
+resolve to earlier symbols within that source. Formal slots follow the written
+loci. Quantifier variables have disjoint identities. The last Attribute argument
+is its subject. Modes abstract their subject over the complete RHS guard.
+Static set-to-object widening is directional even when both logical guards are true.
+
+An empty enumeration contributes the set term `DefinitionExpr::EmptySet`.
+Nonempty enumerations stop at extraction with
+`checker.definition.extraction.nonempty_enumeration`. A reference to the
+pending head fails at admission with `checker.definition.circular`.
+
+The local profile handles binary infix predicates, named functor calls, attributed
+set types, Mode applications, explicit prior existence citations and closed theorems.
+A refinement keeps the old root. Without a target label require unique strict radix
+sharpening. A local binding named `core` hides that qualifier in applications
+and refinement targets. Reject pending self-references before adding a declaration. Preserve
+every branch with its own guard and use the complement of their union for fallback.
+No import, alias, recursive definition or executable justification is admitted here.
+See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
+
+## Public Enum Policy
+
+| Public enum | Compatibility policy |
+| --- | --- |
+| `DefinitionRole` | `#[non_exhaustive]` consumers reject unsupported roles. |
+| `DefinitionExpr` | `#[non_exhaustive]` consumers reject unsupported expressions. |
+
+No exhaustive public enum exceptions are owned by this module.

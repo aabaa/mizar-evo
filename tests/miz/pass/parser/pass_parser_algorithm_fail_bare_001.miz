@@ -1,18 +1,18 @@
 definition
   algorithm stop()
   do
-    fail;
+    fail("stop");
     if thesis do
       while thesis do
-        fail;
+        fail("stop");
       end;
     else
-      fail;
+      fail("stop");
     end;
     return;
   end;
   terminating algorithm syntactic_only()
   do
-    fail;
+    fail("stop");
   end;
 end;

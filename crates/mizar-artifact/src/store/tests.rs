@@ -189,6 +189,24 @@ fn atomic_write_replaces_previous_complete_artifact() {
         first
     );
 
+    let interrupted = root.path().join("modules/.mizar-artifact-tmp-interrupted");
+    fs::write(&interrupted, b"partial").unwrap();
+    assert!(matches!(
+        commit_with_temporary_candidates(
+            &root.path().join(path.as_str()),
+            &root.path().join("modules"),
+            &super::canonical_binary_bytes(&second).unwrap(),
+            [interrupted],
+        ),
+        Err(StoreIoError::TemporaryNameExhausted { .. })
+    ));
+    assert_eq!(
+        read_published_artifact(root.path(), &path, Default::default())
+            .unwrap()
+            .value,
+        first
+    );
+
     let second_write = write_published_artifact(root.path(), &path, &second, &domain, &[])
         .expect("replacement write");
     let read = read_published_artifact(

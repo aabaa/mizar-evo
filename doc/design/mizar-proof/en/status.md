@@ -1207,4 +1207,6 @@ Negative untrusted files may be coherently edited/rehashed from real products; n
 
 The direct `mizar-syntax` dependency supplies only the immutable original AST for this replay.
 
-`check_source_structure_views` replays original syntax and resolver declarations through Checker/Core, compares the complete candidate, then freshly checks all finite-record obligations. Current policy consumes the borrowed Kernel result via `consume_finite_structure`, authenticating its checker version and processor TG identity under unchanged BuiltinKernelEvidence support. Returned goal IDs are local checks; no artifact, cache, imported fact, image evidence or reusable proof status is created.
+`check_source_structure_views` replays original syntax and resolver declarations through Checker/Core, compares the complete candidate, then freshly checks all finite-record obligations. Current policy consumes the borrowed Kernel result via `consume_guarded_tg`, authenticating its checker version and processor TG identity under unchanged BuiltinKernelEvidence support. Returned goal IDs are local checks; no artifact, cache, imported fact, image evidence or reusable proof status is created.
+
+`check_source_definitions` checks the current edition-bound source and symbols through Checker and the [native TG rule](../../mizar-kernel/en/checker.md#local-definitions). The same policy gate must succeed before it returns the ordered local symbols. It installs no registration and accepts no caller proof payload.

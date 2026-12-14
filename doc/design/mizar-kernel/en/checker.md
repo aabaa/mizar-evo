@@ -98,6 +98,18 @@ conservative source-definition admission and original source/Core/CFG/obligation
 parameter and sole value Return; they do not justify Boolean or branch behavior.
 Structural CFG void transport remains outside this admission rule.
 
+The state extension is owned by [finite computation](computation.md): it admits
+initialized complete-guard Boolean locals, writes, nested branches, repeated
+requires/plain ensures and semantic failure. Before scalar transitions it checks
+a fixed TG Pair/extensionality derivation using the existing finite-record rule
+and checked 0/1 witnesses: all four Kuratowski encodings have distinct unique
+decompositions; two-key records project their declared components; each Boolean
+replacement preserves its sibling and complete guards. VC authenticates the
+source constructor/owning-field order and exact scalarization, including frozen
+tuple captures. No host tuple interpretation or new axiom supplies a premise.
+The original `boolean_profile`, `check_boolean_algorithm` and E5 admission retain
+the original identity-only restrictions above.
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var(core, algorithm, environment)` is a separate conditional
@@ -985,3 +997,14 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 ## Constructive finite records
 
 `check_finite_structure` checks the [fixed-view](../../mizar-core/en/elaborator.md) Core obligations against the authenticated TG basis from the sole canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider; Resolver candidates remain outside the rule. Pairing/finite union form literal finite sets; extensionality canonicalizes them, and Kuratowski injectivity recovers unique values from functional ground-key graphs. Guard assumptions must have the exact unique-edge definition. Opaque keys, ambiguous/absent projections, malformed definitions and unproved guards refuse. Abstract properties provide no value equation; field equality gives no broad-guard extensionality. The borrowed result names exact Core/goals and supplies no source association or reusable status. Equality assumptions retain exact normalized operand pairs; they permit the assumed equality, not extensional equality of their subjects.
+
+## Local definitions
+
+For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals)
+before using the term. The enclosing equation still requires its full result guard.
+
+`check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
+
+A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.
+
+Check registration witnesses while the registration and dependent Mode are absent. For the conditional total graph use the empty graph when the codomain is empty and the product with a singleton member otherwise. Only cited prior laws unfold in these witnesses and theorems. A Mode requires full RHS inhabitation. Sethood requires a separate bound and exact carrier equality needs both implications. No executable or export evidence follows.

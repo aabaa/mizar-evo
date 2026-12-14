@@ -1,0 +1,60 @@
+# Task M-DEF: Guarded local definition admission
+
+Canonical language: English. [Japanese pointer](../ja/M-DEF.md).
+Full tier, ready on M-ACT, M1a, X-REL and S-FRONT. Primary owner
+[Checker](../../mizar-checker/en/00.crate_plan.md#task-index), with
+[Resolver](../../mizar-resolve/en/00.crate_plan.md), [Kernel](../../mizar-kernel/en/00.crate_plan.md) and [Proof](../../mizar-proof/en/00.crate_plan.md).
+Implement the [M-DEF row](../../todo.md#ready-order) for local theorem consumers.
+Authority is EN [3.5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
+[7.8](../../../spec/en/07.modes.md), [9.5/6/9](../../../spec/en/09.predicates.md),
+[10.3–6/12](../../../spec/en/10.functors.md), [11](../../../spec/en/11.symbol_management.md),
+[12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [16.5/6](../../../spec/en/16.theorems_and_proofs.md),
+[17.3.4](../../../spec/en/17.clusters_and_registrations.md) and [19.5](../../../spec/en/19.overload_resolution.md).
+
+## Boundary
+
+Close source, proof and consumer gaps after [X-REL](X-REL.md).
+Read its unchanged [relation declarations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz)
+as a local module in the 2026 Base fixture. Preserve the 2025 package and both pins. Reuse [edition-bound sequent intake](../../mizar-checker/en/source_sequent.md)
+and M-VIEW's guarded native [Kernel](../../mizar-kernel/en/checker.md)
+and [policy](../../mizar-proof/en/policy.md) boundary. Check declarations in order,
+with scoped, ordered substitutions, complete guards and distinct static radices.
+Consume only prior admitted dependencies. Kernel checks constructive TG rules
+against actual formulas including extensionality, pairing, union, separation,
+bounded images, graph functionality and independent witnesses. Neither the X-REL
+recipes nor labels nor source proof clauses supply axioms. Keep results local.
+No imported competition, general registration closure, alias search, recursion,
+formal export, execution, new trust, trace promotion or parked follow-up.
+Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
+
+## Matrix and exit
+
+Cap at eight source families in foundation_pin. Establish the real shared
+Frontend/Resolver source first. Assert stage and reason on each negative.
+1. Full relation module and both existing projection and application clients
+   succeed. Renaming, layout and replay preserve semantics. Union projection,
+   wrong citation, lost actual domain or wrong operand cannot prove.
+2. Check strict primitive refinement, named target and a unique earlier local
+   predicate under the old signature. Reject wrong target, competition,
+   weak domain, false equivalence, unproved application guard and self support.
+3. Reject a fresh self-reference at definition admission, forward dependencies,
+   and unsupported or inconsistent descriptions. Distinguish existence from
+   uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
+   Distinct functors can repeat a property. Duplicate suffixes on one owner still fail.
+4. Check all overlapping guards for equivalent means or equal terms and
+   prove the otherwise branch under the negation of their union. Refuse
+   conflicting overlaps, uncovered application guards and bad branch results.
+5. Prove graph application on and off domain using the exact functional guard.
+   Refuse missing functionality, wrong coordinates and unconditional results.
+6. Check attributed Modes only after independent prior registration proofs
+   (empty and constant graph cases). Reject weaker, stale, swapped or missing
+   evidence and empty-guard witnesses. Guarded quantification needs no witness.
+7. Exercise separate formation, actual typing, inhabitation, set bound, exact
+   carrier and executable requirements. No implicit evidence upgrades.
+8. Preserve S-LOCAL source/environment and policy refusals. Reject recovery,
+   unsupported context, changed dependencies and unsupported proof authority.
+
+Require independent intent and specialist reviews before freeze, fresh combined
+diff, integrity, volume and sufficiency review, specialist recheck and final gates.
+Run planning and links, fmt, affected and workspace Clippy, policy tests, focused
+source and proof regressions and one serialized exact-tree unfiltered genuine solver regression with inventory comparison. Exit on all nine gates.

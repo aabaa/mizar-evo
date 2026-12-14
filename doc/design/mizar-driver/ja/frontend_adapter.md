@@ -444,6 +444,8 @@ Frontend-parent Core publisher は廃止。現行経路は [metadata-parent publ
 構文部は元バイト、正準 SourceUnit と前処理の写像、順序付きトークン範囲、Surface AST、Frontend キーを保持し、意味は production 側だけに記録する。
 ゼロ起点で項は束縛を、原子は順序付きの項を、結合子は先行する論理式を参照する。全称量化は本体の前に束縛とガードの組を列挙する。
 範囲は読込み後の UTF-8 に対するもの。各行は元の文脈と目標を翻訳後の FOF バイト、ラベル、記号、対象に結び付ける。
+両方の宣言がこのソースに属する必要がある。インポートする定理には
+[ロックされた定義と個別の証明検査](../../mizar-proof/ja/policy.md#claim-closure) が必要となる。
 
 `source_sequent_validity_receipt` は探索前に新しい出力とのバイト一致を要求する。
 別の `source-sequent-validity/v1` JSON が領域分離した出力ハッシュと[実際の検査](../../mizar-proof/ja/policy.md#claim-closure)を結ぶ。

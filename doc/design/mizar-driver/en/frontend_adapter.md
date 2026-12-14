@@ -460,6 +460,8 @@ Only production assigns meanings. Zero-based terms refer to bindings, atoms to
 ordered terms and connectives to earlier formulas. Each universal lists its
 binding and guard pairs before the body. Spans index loaded UTF-8. The row binds
 the original context and goal to the translated FOF bytes, labels, symbols and target.
+Both declarations must belong to this source. An importing theorem needs the
+[locked definition and separate proof check](../../mizar-proof/en/policy.md#claim-closure).
 
 `source_sequent_validity_receipt` requires byte equality with a fresh export before
 search. Its separate `source-sequent-validity/v1` JSON links the domain-separated

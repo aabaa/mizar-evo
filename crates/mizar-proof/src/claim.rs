@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mizar_artifact::{
     claim::{ClaimClosure, ClaimDecision, ClaimRecord},
-    store::{CanonicalHashDomain, CanonicalJson as J, HashClass, SchemaVersion},
+    store::{
+        CanonicalHashDomain, CanonicalJson as J, HashClass, SchemaVersion, artifact_hash_domain,
+    },
 };
 use mizar_checker::{
     source_statement::{SourceStatementRecovery, SourceTheoremRole, SourceTheoremStatus},
     type_checker::{SourceTheoremCheck, SourceVariableSemanticsChecker},
 };
-use mizar_resolve::{env::SymbolEnv, resolved_ast::SurfaceResolvedArena};
+use mizar_resolve::{env::SymbolEnv, imports::ModuleResolver, resolved_ast::SurfaceResolvedArena};
 use mizar_session::{BuildSnapshotId, Hash};
 use mizar_vc::generator::BooleanAlgorithmValidation;
 
@@ -325,32 +327,126 @@ pub fn evaluate_source_sequent_claim(
     evaluate_source_sequent_with_evidence(check, snapshot, policy).map(|(claim, _, _)| claim)
 }
 
+const CONTRACT: &str = "mizar-proof/predicate-contract/v1";
+
+fn predicate_contract(
+    summary: &mizar_artifact::module_summary::ModuleSummary,
+    definition: &SurfaceResolvedArena,
+) -> Result<J, String> {
+    let source = definition
+        .source_context()
+        .ok_or("missing definition binding")?;
+    if summary.module.package_id != definition.module().package().as_str()
+        || summary.module.module_path != definition.module().path().as_str()
+        || summary.source_hash != source.source_hash
+    {
+        return Err("source-sequent.export.foreign_definition".into());
+    }
+    let (_, tg) =
+        mizar_resolve::resolved_ast::builtin_tg_interface().ok_or("missing language core")?;
+    J::object([
+        ("schema", J::string(CONTRACT)),
+        (
+            "summary",
+            mizar_artifact::module_summary::module_summary_json(summary)
+                .map_err(|e| e.to_string())?,
+        ),
+        ("definition", J::string(source.source_text.as_ref())),
+        ("tg_digest", J::string(tg.to_lower_hex())),
+    ])
+    .map_err(|e| e.to_string())
+}
+
+/// Publish the checked public equivalence and its locked interface in one replacement.
+pub fn publish_predicate_contract(
+    producer: &ModuleResolver,
+    root: &std::path::Path,
+    path: &mizar_artifact::store::PublishedArtifactPath,
+) -> Result<mizar_artifact::store::PublishedArtifactWrite, String> {
+    use mizar_artifact::store::write_published_artifact;
+    let (source, symbols) = producer
+        .source(producer.entry())
+        .ok_or("missing definition binding")?;
+    mizar_checker::source_sequent::check_predicate_contract(source, symbols)?;
+    let value = predicate_contract(producer.summary(), source)?;
+    let domain = artifact_hash_domain(CONTRACT, SchemaVersion::new(1, 0));
+    write_published_artifact(root, path, &value, &domain, &[]).map_err(|e| e.to_string())
+}
+
+type SequentEvidence = (
+    EvaluatedClaimClosure,
+    Vec<u8>,
+    mizar_kernel::sat_encoding::EncodedSatProblem,
+);
+
+/// Rebuild the complete imported premise before obtaining a fresh proposal.
+/// A supplied SAT witness selects independent replay with no fallback.
+pub fn evaluate_imported_source_sequent(
+    resolver: &ModuleResolver,
+    export: &J,
+    snapshot: BuildSnapshotId,
+    policy: &VerifierPolicy,
+    lrat: Option<&[u8]>,
+) -> Result<SequentEvidence, String> {
+    let check = mizar_checker::source_sequent::check_imported_source_sequent(resolver)?;
+    let [summary] = resolver.imports().summaries() else {
+        return Err("source-sequent.export.import_inventory".into());
+    };
+    if &predicate_contract(summary, check.definition_source())? != export {
+        return Err("source-sequent.export.contract_mismatch".into());
+    }
+    let hash = artifact_hash_domain(CONTRACT, SchemaVersion::new(1, 0)).hash(export, &[]);
+    let effective = policy.clone().with_effective_context(
+        hash,
+        vec![source_claim_identity(check.symbols().1)],
+        true,
+        policy.optional_checks(),
+    );
+    if policy.effective_context().is_some() && policy != &effective {
+        return Err("source-sequent.import.policy_context".into());
+    }
+    evaluate_sequent(&check, snapshot, &effective, Some(hash), lrat)
+}
+
 /// Retain the actual proposal and checked SAT problem alongside the fresh observation.
 pub fn evaluate_source_sequent_with_evidence(
     check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
     snapshot: BuildSnapshotId,
     policy: &VerifierPolicy,
-) -> Result<
-    (
-        EvaluatedClaimClosure,
-        Vec<u8>,
-        mizar_kernel::sat_encoding::EncodedSatProblem,
-    ),
-    String,
-> {
+) -> Result<SequentEvidence, String> {
+    evaluate_sequent(check, snapshot, policy, None, None)
+}
+
+fn evaluate_sequent(
+    check: &mizar_checker::source_sequent::SourceSequentCheck<'_>,
+    snapshot: BuildSnapshotId,
+    policy: &VerifierPolicy,
+    export: Option<Hash>,
+    lrat: Option<&[u8]>,
+) -> Result<SequentEvidence, String> {
     use mizar_atp::backend::{
         BackendCandidatePayload, BackendRunStatus, run_source_sequent_vampire,
     };
     use mizar_kernel::sat_checker::{SatCheckContext, check_sat_problem};
     let (predicate, theorem) = check.symbols();
     let target = source_claim_identity(theorem);
-    if policy.schema_version() != crate::policy::POLICY_SCHEMA_VERSION
+    let imported = predicate.module() != theorem.module();
+    let valid_mode = if imported {
+        export.is_some()
+            && policy.profile_id() == "publish"
+            && policy.build_mode() == crate::policy::BuildMode::Release
+            && policy.require_kernel_certificates()
+    } else {
+        export.is_none()
+            && policy.build_mode() == crate::policy::BuildMode::Development
+            && !policy.requires_independent_evidence()
+            && !policy
+                .effective_consumer_settings()
+                .is_some_and(|(strict, _)| strict)
+    };
+    if !valid_mode
+        || policy.schema_version() != crate::policy::POLICY_SCHEMA_VERSION
         || policy.checker_schema_version() != crate::policy::DEFAULT_CHECKER_SCHEMA_VERSION
-        || policy.build_mode() != crate::policy::BuildMode::Development
-        || policy.requires_independent_evidence()
-        || policy
-            .effective_consumer_settings()
-            .is_some_and(|(strict, _)| strict)
         || !policy
             .kernel_evidence_formats()
             .contains(&crate::policy::KernelEvidenceFormat::FormulaSubstitution)
@@ -359,7 +455,12 @@ pub fn evaluate_source_sequent_with_evidence(
             .is_some_and(|ids| ids != std::slice::from_ref(&target))
         || !policy.claim_allowances().is_empty()
     {
-        return Err("source sequent requires an exact development policy".into());
+        return Err(if imported {
+            "source sequent requires an exact publish policy"
+        } else {
+            "source sequent requires an exact development policy"
+        }
+        .into());
     }
     let (core, vcs) = mizar_vc::generator::generate_source_sequent(check, snapshot)?;
     let run = run_source_sequent_vampire(check, &core, &vcs, policy.instance_search_limits())?;
@@ -377,9 +478,18 @@ pub fn evaluate_source_sequent_with_evidence(
         &vcs.debug_text(),
         wire,
     )?;
-    if !check_sat_problem(&problem, &SatCheckContext::v1()).is_unsat() {
-        return Err("source sequent refutation failed".into());
-    }
+    let (authority, method) = if !imported {
+        if !check_sat_problem(&problem, &SatCheckContext::v1()).is_unsat() {
+            return Err("source sequent refutation failed".into());
+        }
+        ("solver_trusted_batsat", "source-sequent-v1")
+    } else if let Some(bytes) = lrat {
+        mizar_kernel::sat_checker::check_lrat(&problem, bytes)?;
+        ("dependency", "source-sequent-v1 text-lrat/ordered-rup/v1")
+    } else {
+        problem.check_source_elimination()?;
+        ("dependency", "source-sequent-v1 signed-elimination/v1")
+    };
     let source = check
         .source()
         .source_context()
@@ -416,7 +526,10 @@ pub fn evaluate_source_sequent_with_evidence(
         .collect::<Vec<_>>();
     let def_fingerprint = fingerprint([
         J::string(&definition),
-        J::string(&source.source_text[def_range.start..def_range.end]),
+        export.map_or_else(
+            || J::string(&source.source_text[def_range.start..def_range.end]),
+            |hash| J::string(hash.to_lower_hex()),
+        ),
         J::array(roots.iter().map(|id| J::string(*id))),
     ]);
     records.push(ClaimRecord {
@@ -436,7 +549,7 @@ pub fn evaluate_source_sequent_with_evidence(
         .ok_or("missing Vampire version")?;
     let statement = &source.source_text[theorem_range.start..theorem_range.end];
     let evidence = format!(
-        "{}:{}:assert_false_for_refutation kernel_verified formula_substitution source-sequent-v1 producer={version} command={} input={} provenance={} candidate={} statement={statement}",
+        "{}:{}:assert_false_for_refutation kernel_verified formula_substitution {method} producer={version} command={} input={} provenance={} candidate={} statement={statement}",
         problem.target_vc().algorithm_id,
         mizar_session::lower_hex(&problem.target_vc().digest),
         run.command_fingerprint().to_lower_hex(),
@@ -452,12 +565,16 @@ pub fn evaluate_source_sequent_with_evidence(
             J::string(def_fingerprint),
         ]),
         kind: "guarantee".into(),
-        authority: "solver_trusted_batsat".into(),
-        evidence_hash: Some(fingerprint([
-            J::string(&evidence),
-            J::string(mizar_session::lower_hex(wire)),
-            J::string(mizar_session::lower_hex(problem.canonical_bytes())),
-        ])),
+        authority: authority.into(),
+        evidence_hash: Some(fingerprint(
+            [
+                J::string(&evidence),
+                J::string(mizar_session::lower_hex(wire)),
+                J::string(mizar_session::lower_hex(problem.canonical_bytes())),
+            ]
+            .into_iter()
+            .chain(lrat.map(|bytes| J::string(mizar_session::lower_hex(bytes)))),
+        )),
         evidence_target: Some(evidence),
         dependencies,
         declaration: None,

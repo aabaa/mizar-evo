@@ -329,7 +329,7 @@ Correspondence:
 ### `source_sequent`
 
 Source: `crates/mizar-core/src/source_sequent.rs`. Spec: [source_sequent.md](./source_sequent.md).
-Public items: `SourceSequentCheck` (checked-result re-export), `lower_source_sequent`.
+Public items: `DefinitionExpr`, `DefinitionItem`, `DefinitionRole`, `DefinitionSequence`, `SourceSequentCheck` (checked-result re-export), `lower_source_sequent`.
 
 ## Cross-Cutting Test And Guard Evidence
 

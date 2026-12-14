@@ -1,10 +1,11 @@
-//! Checked source semantics for the bounded local subset sequent.
+//! Checked source semantics for local sequents and module references.
 
 use crate::type_checker::FormulaKind;
 use mizar_resolve::{
     env::{DefinitionKind, SymbolEnv, SymbolKind},
     resolved_ast::{
-        BuiltinId, RecoveryState, ResolvedNodeId as Id, SurfaceResolvedArena, SymbolId,
+        BuiltinId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
+        SurfaceResolvedArena, SymbolId,
     },
 };
 use mizar_session::{SourceAnchor, SourceRange};
@@ -19,11 +20,22 @@ type Formula = (FormulaKind, SourceRange, Vec<usize>, Vec<usize>);
 #[derive(Debug)]
 pub struct SourceSequentCheck<'a> {
     source: &'a SurfaceResolvedArena,
-    symbols: (SymbolId, SymbolId),
-    ranges: (SourceRange, SourceRange),
-    roots: (usize, usize),
+    context: SequentContext<'a>,
+    theorem: SymbolId,
+    theorem_range: SourceRange,
+    goal: usize,
+    citation: Option<SourceRange>,
+}
+
+#[derive(Debug)]
+struct SequentContext<'a> {
+    source: &'a SurfaceResolvedArena,
+    predicate: SymbolId,
+    label: Id,
+    head: Id,
+    range: SourceRange,
+    root: usize,
     definiens: usize,
-    cited: bool,
     membership: BuiltinId,
     parameters: Vec<usize>,
     bindings: Vec<(String, BuiltinId, SourceRange)>,
@@ -35,35 +47,43 @@ impl SourceSequentCheck<'_> {
     pub const fn source(&self) -> &SurfaceResolvedArena {
         self.source
     }
+    pub const fn definition_source(&self) -> &SurfaceResolvedArena {
+        self.context.source
+    }
     pub fn symbols(&self) -> (&SymbolId, &SymbolId) {
-        (&self.symbols.0, &self.symbols.1)
+        (&self.context.predicate, &self.theorem)
     }
     pub const fn ranges(&self) -> (SourceRange, SourceRange) {
-        self.ranges
+        (self.context.range, self.theorem_range)
     }
     pub const fn roots(&self) -> (usize, usize) {
-        self.roots
+        (self.context.root, self.goal)
     }
     pub const fn definiens(&self) -> usize {
-        self.definiens
+        self.context.definiens
     }
     pub const fn cited(&self) -> bool {
-        self.cited
+        self.citation.is_some()
+    }
+    pub const fn citation(&self) -> Option<SourceRange> {
+        self.citation
     }
     pub const fn membership(&self) -> &BuiltinId {
-        &self.membership
+        &self.context.membership
     }
     pub fn parameters(&self) -> &[usize] {
-        &self.parameters
+        &self.context.parameters
     }
     pub fn bindings(&self) -> impl Iterator<Item = (usize, &str, &BuiltinId, SourceRange)> {
-        self.bindings
+        self.context
+            .bindings
             .iter()
             .enumerate()
             .map(|(id, (name, ty, range))| (id, name.as_str(), ty, *range))
     }
     pub fn terms(&self) -> impl Iterator<Item = (usize, SourceRange, usize)> {
-        self.terms
+        self.context
+            .terms
             .iter()
             .enumerate()
             .map(|(id, (range, binding))| (id, *range, *binding))
@@ -71,13 +91,17 @@ impl SourceSequentCheck<'_> {
     pub fn formulas(
         &self,
     ) -> impl Iterator<Item = (usize, FormulaKind, SourceRange, &[usize], &[usize])> {
-        self.formulas
+        self.context
+            .formulas
             .iter()
             .enumerate()
             .map(|(id, (kind, range, children, args))| {
                 (id, *kind, *range, children.as_slice(), args.as_slice())
             })
     }
+}
+
+impl SequentContext<'_> {
     fn formula(
         &mut self,
         kind: FormulaKind,
@@ -169,7 +193,7 @@ impl Reader<'_> {
     }
     fn binders(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         segment: Id,
         kind: &K,
         separator: &str,
@@ -208,7 +232,7 @@ impl Reader<'_> {
     }
     fn term(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
     ) -> Result<usize, String> {
@@ -218,7 +242,7 @@ impl Reader<'_> {
     }
     fn atom(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
         head: &str,
@@ -265,7 +289,7 @@ impl Reader<'_> {
     }
     fn condition(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         id: Id,
         scope: &BTreeMap<String, usize>,
         head: &str,
@@ -290,7 +314,7 @@ impl Reader<'_> {
     }
     fn quantify(
         &self,
-        check: &mut SourceSequentCheck<'_>,
+        check: &mut SequentContext<'_>,
         binders: &[usize],
         body: usize,
         range: SourceRange,
@@ -315,11 +339,202 @@ impl Reader<'_> {
     }
 }
 
-/// Checks a complete local subset source after edition-bound Frontend intake.
-pub fn check_source_sequent<'a>(
-    source: &'a SurfaceResolvedArena,
-    symbols: &SymbolEnv,
-) -> Result<SourceSequentCheck<'a>, String> {
+/// Checks bounded applications against the original declarations in a module graph.
+/// This returns checked resolution occurrences, without admitting a proof or execution.
+pub fn check_module_references(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<NameRefTable, String> {
+    let unsupported = || "checker.unsupported-application".to_owned();
+    let operand = || "checker.operand-type".to_owned();
+    let check = || {
+        let (source, _) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+        let r = Reader(source);
+        let references = resolver.references()?;
+        let primitive = |r: &Reader<'_>, ty| {
+            let token = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+            let name = r.text(token)?;
+            if !matches!(name, "object" | "set") {
+                return Err(unsupported());
+            }
+            r.tokens(&[(token, name)])?;
+            BuiltinId::language_core(name)
+        };
+        let comma_list = |r: &Reader<'_>, children: &[Id]| {
+            if !children.is_empty() && children.len().is_multiple_of(2) {
+                return Err(unsupported());
+            }
+            let mut values = Vec::new();
+            for (index, id) in children.iter().copied().enumerate() {
+                if index % 2 == 0 {
+                    values.push(id);
+                } else {
+                    r.tokens(&[(id, ",")])?;
+                }
+            }
+            Ok(values)
+        };
+        for (_, reference) in references.iter() {
+            if reference.recovery() != RecoveryState::Normal {
+                return Err(unsupported());
+            }
+            let site = reference.site().node();
+            let actuals = match r.kind(site)? {
+                K::PredicateSegment | K::BuiltinPredicateApplication => {
+                    let [left, _, right] = r.parts(site, r.kind(site)?)?;
+                    vec![left, right]
+                }
+                K::ApplicationTerm | K::SelectorAccess => {
+                    let children = r.children(site, r.kind(site)?)?;
+                    let offset = if r.kind(site)? == &K::SelectorAccess {
+                        3
+                    } else {
+                        1
+                    };
+                    let [open, args @ .., close] =
+                        children.get(offset..).ok_or_else(unsupported)?
+                    else {
+                        return Err(unsupported());
+                    };
+                    r.tokens(&[(*open, "("), (*close, ")")])?;
+                    comma_list(&r, args)?
+                }
+                K::Reference | K::QualifiedReference => vec![],
+                _ => return Err(unsupported()),
+            };
+            let expected = match reference.resolution() {
+                NameResolution::ResolvedBuiltin(builtin)
+                    if builtin.builtin() == &BuiltinId::language_core("in")?
+                        && matches!(
+                            r.kind(site)?,
+                            K::PredicateSegment | K::BuiltinPredicateApplication
+                        ) =>
+                {
+                    vec![
+                        BuiltinId::language_core("object")?,
+                        BuiltinId::language_core("set")?,
+                    ]
+                }
+                NameResolution::Resolved(target) => {
+                    let (original, symbols) = resolver
+                        .source(target.symbol().module())
+                        .ok_or_else(unsupported)?;
+                    let symbol = symbols
+                        .symbols()
+                        .get(target.symbol())
+                        .ok_or_else(unsupported)?;
+                    let declaration = resolver.declaration(target.symbol())?;
+                    let p = &Reader(original);
+                    if matches!(r.kind(site)?, K::Reference | K::QualifiedReference) {
+                        if !matches!(
+                            (symbol.kind(), p.kind(declaration)?),
+                            (SymbolKind::Predicate, K::PredicateDefinition)
+                                | (SymbolKind::Theorem, K::TheoremItem)
+                        ) {
+                            return Err(unsupported());
+                        }
+                        continue;
+                    }
+                    let formals = match (symbol.kind(), r.kind(site)?) {
+                        (SymbolKind::Predicate, K::PredicateSegment) => {
+                            let children = p.children(declaration, &K::PredicateDefinition)?;
+                            let pattern = children
+                                .into_iter()
+                                .find(|id| {
+                                    p.kind(*id).is_ok_and(|kind| kind == &K::PredicatePattern)
+                                })
+                                .ok_or_else(unsupported)?;
+                            let [left, _, right] = p.parts(pattern, &K::PredicatePattern)?;
+                            vec![left, right]
+                        }
+                        (SymbolKind::Algorithm, K::ApplicationTerm | K::SelectorAccess) => {
+                            let children = p.children(declaration, &K::AlgorithmDefinition)?;
+                            let header = if let [termination, rest @ ..] = children.as_slice()
+                                && p.kind(*termination)? == &K::AlgorithmTerminationClause
+                            {
+                                let token = p.only(*termination, &K::AlgorithmTerminationClause)?;
+                                p.tokens(&[(token, "terminating")])?;
+                                rest
+                            } else {
+                                children.as_slice()
+                            };
+                            let [keyword, header @ ..] = header else {
+                                return Err(unsupported());
+                            };
+                            p.tokens(&[(*keyword, "algorithm")])?;
+                            let header = if let [label, colon, rest @ ..] = header
+                                && p.text(*colon).is_ok_and(|text| text == ":")
+                            {
+                                p.identifier(*label)?;
+                                p.tokens(&[(*colon, ":")])?;
+                                rest
+                            } else {
+                                header
+                            };
+                            let [name, parameters, arrow, result, .., body, semi] = header else {
+                                return Err(unsupported());
+                            };
+                            p.identifier(*name)?;
+                            p.tokens(&[(*arrow, "->"), (*semi, ";")])?;
+                            primitive(p, *result)?;
+                            if p.kind(*body)? != &K::AlgorithmBody {
+                                return Err(unsupported());
+                            }
+                            let parameters = p.children(*parameters, &K::AlgorithmParameters)?;
+                            let [open, names @ .., close] = parameters.as_slice() else {
+                                return Err(unsupported());
+                            };
+                            p.tokens(&[(*open, "("), (*close, ")")])?;
+                            comma_list(p, names)?
+                        }
+                        _ => return Err(unsupported()),
+                    };
+                    let mut names = Vec::new();
+                    let mut types = Vec::new();
+                    for formal in formals {
+                        let name = p.identifier(formal)?;
+                        if names.contains(&name) {
+                            return Err(unsupported());
+                        }
+                        names.push(name);
+                        let ty = resolver
+                            .binding_type(original.module(), declaration, name)?
+                            .ok_or_else(unsupported)?;
+                        types.push(primitive(p, ty)?);
+                    }
+                    types
+                }
+                _ => return Err(unsupported()),
+            };
+            if actuals.len() != expected.len() {
+                return Err("checker.arity".to_owned());
+            }
+            for (actual, expected) in actuals.into_iter().zip(expected) {
+                let token = r.only(r.only(actual, &K::TermExpression)?, &K::TermReference)?;
+                let name = r.identifier(token)?;
+                let ty = resolver
+                    .binding_type(source.module(), site, name)?
+                    .ok_or_else(operand)?;
+                let actual = primitive(&r, ty)?;
+                if actual != expected
+                    && !(actual == BuiltinId::language_core("set")?
+                        && expected == BuiltinId::language_core("object")?)
+                {
+                    return Err(operand());
+                }
+            }
+        }
+        Ok(references)
+    };
+    check().map_err(|error| {
+        if error == invalid() {
+            unsupported()
+        } else {
+            error
+        }
+    })
+}
+
+fn source_items(source: &SurfaceResolvedArena, symbols: &SymbolEnv) -> Result<Id, String> {
     let context = source.source_context().ok_or_else(invalid)?;
     if context.edition.as_str() != "2026"
         || context.source_id != source.source_id()
@@ -350,8 +565,80 @@ pub fn check_source_sequent<'a>(
     let [unit] = units.as_slice() else {
         return Err(invalid());
     };
-    let list = r.only(*unit, &K::CompilationUnit)?;
+    r.only(*unit, &K::CompilationUnit)
+}
+
+/// Checks a complete local subset source after edition-bound Frontend intake.
+pub fn check_source_sequent<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<SourceSequentCheck<'a>, String> {
+    let list = source_items(source, symbols)?;
+    let r = Reader(source);
     let [block, theorem] = r.parts(list, &K::ItemList)?;
+    if r.range(block)?.end > r.range(theorem)?.start {
+        return Err(invalid());
+    }
+    let context = predicate_context(source, symbols, block)?;
+    check_theorem(source, symbols, theorem, context)
+}
+
+/// Check the sole exported equivalence with no theorem or imported premise.
+pub fn check_predicate_contract(
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<(), String> {
+    standalone_predicate(source, symbols).map(|_| ())
+}
+
+fn standalone_predicate<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<SequentContext<'a>, String> {
+    let block = Reader(source).only(source_items(source, symbols)?, &K::ItemList)?;
+    if symbols.symbols().iter().count() != 1 || symbols.definitions().iter().count() != 1 {
+        return Err(invalid());
+    }
+    predicate_context(source, symbols, block)
+}
+
+/// Check a single importing theorem against the original public predicate.
+pub fn check_imported_source_sequent(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<SourceSequentCheck<'_>, String> {
+    let references = check_module_references(resolver)?;
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let [import, theorem] = r.parts(source_items(source, symbols)?, &K::ItemList)?;
+    if r.kind(import)? != &K::ImportItem {
+        return Err(invalid());
+    }
+    let (_, first) = references.iter().next().ok_or_else(invalid)?;
+    let NameResolution::Resolved(target) = first.resolution() else {
+        return Err(invalid());
+    };
+    let (original, declarations) = resolver
+        .source(target.symbol().module())
+        .ok_or_else(invalid)?;
+    let context = standalone_predicate(original, declarations)?;
+    if references.iter().any(|(_, entry)| {
+        !matches!(entry.resolution(), NameResolution::Resolved(found) if found.symbol() == &context.predicate)
+    }) {
+        return Err("subset.import.foreign_reference".into());
+    }
+    let check = check_theorem(source, symbols, theorem, context)?;
+    if !check.cited() {
+        return Err("subset.import.missing_citation".into());
+    }
+    Ok(check)
+}
+
+fn predicate_context<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    block: Id,
+) -> Result<SequentContext<'a>, String> {
+    let r = Reader(source);
     let [definition_kw, parameter, definition, end, semi] =
         r.parts(block, &K::DefinitionBlockItem)?;
     r.tokens(&[(definition_kw, "definition"), (end, "end"), (semi, ";")])?;
@@ -360,7 +647,7 @@ pub fn check_source_sequent<'a>(
     let [pred, label, colon, pattern, means, body, semi] =
         r.parts(definition, &K::PredicateDefinition)?;
     r.tokens(&[(pred, "pred"), (colon, ":"), (means, "means"), (semi, ";")])?;
-    let label_text = r.identifier(label)?;
+    r.identifier(label)?;
     let [left, head, right] = r.parts(pattern, &K::PredicatePattern)?;
     let head_text = r.text(head)?;
     if head_text != "c="
@@ -369,7 +656,6 @@ pub fn check_source_sequent<'a>(
         return Err(invalid());
     }
     let definition_range = r.range(definition)?;
-    let theorem_range = r.range(theorem)?;
     let predicate = symbols
         .symbols()
         .iter()
@@ -378,33 +664,25 @@ pub fn check_source_sequent<'a>(
                 && entry.origin().anchor() == &SourceAnchor::Range(definition_range)
         })
         .ok_or_else(invalid)?;
-    let theorem_symbol = symbols
-        .symbols()
-        .iter()
-        .find(|entry| {
-            entry.kind() == SymbolKind::Theorem
-                && entry.origin().anchor() == &SourceAnchor::Range(theorem_range)
-        })
-        .ok_or_else(invalid)?;
     let declared = symbols
         .definitions()
         .by_symbol(predicate.symbol())
         .ok_or_else(invalid)?;
-    if symbols.symbols().iter().count() != 2
-        || symbols.definitions().iter().count() != 2
+    if predicate.visibility() != mizar_resolve::env::Visibility::Public
         || declared.kind() != DefinitionKind::Predicate
         || declared.conflict().is_some()
         || !predicate.relations().is_empty()
     {
         return Err(invalid());
     }
-    let mut checked = SourceSequentCheck {
+    let mut checked = SequentContext {
         source,
-        symbols: (predicate.symbol().clone(), theorem_symbol.symbol().clone()),
-        ranges: (r.range(definition)?, r.range(theorem)?),
-        roots: (0, 0),
+        predicate: predicate.symbol().clone(),
+        label,
+        head,
+        range: definition_range,
+        root: 0,
         definiens: 0,
-        cited: false,
         membership: BuiltinId::language_core("in")?,
         parameters: vec![],
         bindings: vec![],
@@ -485,7 +763,34 @@ pub fn check_source_sequent<'a>(
         vec![application, definiens],
         vec![],
     );
-    let definition_root = r.quantify(&mut checked, &parameters, equivalence, r.range(definition)?);
+    checked.root = r.quantify(&mut checked, &parameters, equivalence, r.range(definition)?);
+    Ok(checked)
+}
+
+fn check_theorem<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    theorem: Id,
+    mut checked: SequentContext<'a>,
+) -> Result<SourceSequentCheck<'a>, String> {
+    let r = Reader(source);
+    let theorem_range = r.range(theorem)?;
+    let count = if source.module() == checked.source.module() {
+        2
+    } else {
+        1
+    };
+    if symbols.symbols().iter().count() != count || symbols.definitions().iter().count() != count {
+        return Err(invalid());
+    }
+    let theorem_symbol = symbols
+        .symbols()
+        .iter()
+        .find(|entry| {
+            entry.kind() == SymbolKind::Theorem
+                && entry.origin().anchor() == &SourceAnchor::Range(theorem_range)
+        })
+        .ok_or_else(invalid)?;
     let theorem_children = r.children(theorem, &K::TheoremItem)?;
     let (theorem_kw, theorem_label, colon, formula, justification, semi) =
         match theorem_children.as_slice() {
@@ -517,6 +822,8 @@ pub fn check_source_sequent<'a>(
         .iter()
         .map(|id| (checked.bindings[*id].0.clone(), *id))
         .collect();
+    let original = Reader(checked.source);
+    let head_text = original.text(checked.head)?;
     let premise = r.condition(&mut checked, premise, &scope, head_text)?;
     let conclusion = r.atom(&mut checked, conclusion, &scope, head_text, false)?;
     let implication = checked.formula(
@@ -526,18 +833,862 @@ pub fn check_source_sequent<'a>(
         vec![],
     );
     let goal = r.quantify(&mut checked, &binders, implication, r.range(quantified)?);
-    if let Some(justification) = justification {
+    let citation = if let Some(justification) = justification {
         let [by, list] = r.parts(justification, &K::JustificationClause)?;
         r.tokens(&[(by, "by")])?;
         let reference = r.only(r.only(list, &K::ReferenceList)?, &K::Reference)?;
-        if r.identifier(reference)? != label_text {
+        if r.identifier(reference)? != original.identifier(checked.label)? {
             return Err(invalid());
         }
-        checked.cited = true;
+        Some(r.range(reference)?)
+    } else {
+        None
+    };
+    Ok(SourceSequentCheck {
+        source,
+        context: checked,
+        theorem: theorem_symbol.symbol().clone(),
+        theorem_range,
+        goal,
+        citation,
+    })
+}
+
+/// Scoped first-order terms and formulas of the local definition sequence.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum DefinitionExpr {
+    Var(usize),
+    It,
+    EmptySet,
+    App(usize, Vec<Self>),
+    True,
+    Eq(Box<Self>, Box<Self>),
+    Member(Box<Self>, Box<Self>),
+    Not(Box<Self>),
+    And(Box<Self>, Box<Self>),
+    Or(Box<Self>, Box<Self>),
+    Implies(Box<Self>, Box<Self>),
+    Iff(Box<Self>, Box<Self>),
+    All(usize, Box<Self>),
+    Exists(usize, Box<Self>),
+}
+
+/// Checked roles with distinct native proof obligations. No resolver
+/// candidate, export or registration metadata crosses the Kernel boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DefinitionRole {
+    Predicate,
+    Functor,
+    Attribute,
+    Mode,
+    Redefinition,
+    Registration,
+    Theorem,
+}
+
+/// One declaration, registration or theorem in source order.
+#[derive(Debug)]
+pub struct DefinitionItem {
+    pub symbol: SymbolId,
+    pub kind: DefinitionRole,
+    pub parameters: Vec<DefinitionExpr>,
+    pub assumption: DefinitionExpr,
+    pub result_guard: DefinitionExpr,
+    pub cases: Vec<(DefinitionExpr, DefinitionExpr)>,
+    pub equals: bool,
+    pub original: Option<DefinitionExpr>,
+    pub citations: Vec<usize>,
+    pub properties: Vec<String>,
+}
+
+/// Opaque edition-bound candidate. No fact is active before Kernel checking.
+#[derive(Debug)]
+pub struct DefinitionSequence<'a> {
+    source: &'a SurfaceResolvedArena,
+    items: Vec<DefinitionItem>,
+}
+
+impl DefinitionSequence<'_> {
+    pub const fn source(&self) -> &SurfaceResolvedArena {
+        self.source
     }
-    if r.range(block)?.end > r.range(theorem)?.start {
-        return Err(invalid());
+    pub fn items(&self) -> &[DefinitionItem] {
+        &self.items
     }
-    checked.roots = (definition_root, goal);
-    Ok(checked)
+}
+
+use DefinitionExpr as E;
+use DefinitionRole as S;
+
+struct Root {
+    label: String,
+    head: String,
+    // Static radix is distinct from the logical guard. Only set widens.
+    sets: Vec<bool>,
+}
+
+struct Definitions<'a> {
+    r: Reader<'a>,
+    items: Vec<DefinitionItem>,
+    roots: Vec<Root>,
+    pending: Option<(S, String)>,
+    scope: Vec<(String, usize, bool)>,
+    result: bool,
+}
+
+impl Reader<'_> {
+    fn nodes(&self, id: Id) -> Result<&[Id], String> {
+        Ok(self.0.arena().node(id).ok_or_else(invalid)?.children())
+    }
+
+    fn local_name(&self, id: Id) -> Result<&str, String> {
+        self.text(self.only(self.only(id, &K::QualifiedSymbol)?, &K::PathSegment)?)
+    }
+
+    fn separated(&self, ids: &[Id]) -> Result<Vec<Id>, String> {
+        if ids.len() % 2 != 1 {
+            return Err(invalid());
+        }
+        for comma in ids.iter().skip(1).step_by(2) {
+            self.tokens(&[(*comma, ",")])?;
+        }
+        Ok(ids.iter().step_by(2).copied().collect())
+    }
+
+    fn prefix(&self, id: Id) -> Result<Vec<Id>, String> {
+        let parts = self.children(id, &K::ParameterPrefix)?;
+        match parts.as_slice() {
+            [x, dash] if self.text(*dash)? == "-" => Ok(vec![*x]),
+            [open, xs @ .., close, dash] => {
+                self.tokens(&[(*open, "("), (*close, ")"), (*dash, "-")])?;
+                self.separated(xs)
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+
+impl Definitions<'_> {
+    fn binding(&self, name: &str) -> Option<(E, bool)> {
+        self.scope
+            .iter()
+            .rev()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, v, set)| (E::Var(*v), *set))
+    }
+
+    fn bound(&self, id: Id) -> Result<(E, bool), String> {
+        self.binding(self.r.identifier(id)?)
+            .ok_or_else(|| "checker.definition.unknown".into())
+    }
+
+    fn application(&self, kind: S, name: &str, args: Vec<(E, bool)>) -> Result<E, String> {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(k, n)| *k == kind && n == name)
+        {
+            return Err("checker.definition.circular".into());
+        }
+        let mut roots = self.roots.iter().enumerate().filter(|(i, r)| {
+            r.head == name && self.items[*i].kind == kind && r.sets.len() == args.len()
+        });
+        let (index, root) = roots.next().ok_or("checker.definition.unknown")?;
+        if roots.next().is_some() {
+            return Err("checker.definition.ambiguous".into());
+        }
+        if args
+            .iter()
+            .zip(&root.sets)
+            .any(|((_, set), required)| *required && !set)
+        {
+            return Err("checker.definition.operand_type".into());
+        }
+        Ok(E::App(
+            index,
+            args.into_iter().map(|(arg, _)| arg).collect(),
+        ))
+    }
+
+    fn term(&self, id: Id) -> Result<(E, bool), String> {
+        let r = &self.r;
+        let node = r.only(id, &K::TermExpression)?;
+        let (head, args) = match r.kind(node)? {
+            K::ItTerm if self.result => return Ok((E::It, true)),
+            K::SetEnumeration => {
+                let [open, close] = r.nodes(node)? else {
+                    return Err("checker.definition.extraction.nonempty_enumeration".into());
+                };
+                r.tokens(&[(*open, "{"), (*close, "}")])?;
+                return Ok((E::EmptySet, true));
+            }
+            K::TermReference => {
+                let name = r.only(node, &K::TermReference)?;
+                if matches!(r.kind(name)?, K::Token(_)) {
+                    let name = r.text(name)?;
+                    if let Some(binding) = self.binding(name) {
+                        return Ok(binding);
+                    }
+                    (name, vec![])
+                } else {
+                    (r.local_name(name)?, vec![])
+                }
+            }
+            K::ApplicationTerm => {
+                let [head, open, terms @ .., close] = r.nodes(node)? else {
+                    return Err(invalid());
+                };
+                r.tokens(&[(*open, "("), (*close, ")")])?;
+                let name = r.only(*head, &K::TermReference)?;
+                let name = if matches!(r.kind(name)?, K::Token(_)) {
+                    r.text(name)?
+                } else {
+                    r.local_name(name)?
+                };
+                let args = r
+                    .separated(terms)?
+                    .into_iter()
+                    .map(|t| self.term(t))
+                    .collect::<Result<_, _>>()?;
+                (name, args)
+            }
+            _ => return Err(invalid()),
+        };
+        Ok((self.application(S::Functor, head, args)?, true))
+    }
+
+    fn attribute(&self, id: Id, subject: (E, bool)) -> Result<E, String> {
+        let parts = self.r.children(id, &K::AttributeRef)?;
+        let (head, params) = match parts.as_slice() {
+            [head] => (*head, vec![]),
+            [prefix, head] => (*head, self.r.prefix(*prefix)?),
+            _ => return Err(invalid()),
+        };
+        let mut args = params
+            .into_iter()
+            .map(|n| self.bound(n))
+            .collect::<Result<Vec<_>, _>>()?;
+        args.push(subject);
+        self.application(S::Attribute, self.r.local_name(head)?, args)
+    }
+
+    fn guard(&self, ty: Id, subject: E) -> Result<(E, bool), String> {
+        let r = &self.r;
+        let parts = r.children(ty, &K::TypeExpression)?;
+        let (base, attributes) = match parts.as_slice() {
+            [base] => (*base, vec![]),
+            [chain, base] => (*base, r.children(*chain, &K::AttributeChain)?),
+            _ => return Err(invalid()),
+        };
+        let parts = r.children(base, &K::TypeHead)?;
+        let (head, params) = parts.split_first().ok_or_else(invalid)?;
+        let (mut guard, set) = if let K::Token(_) = r.kind(*head)? {
+            let name = r.text(*head)?;
+            if !matches!(name, "object" | "set") || !params.is_empty() {
+                return Err(invalid());
+            }
+            r.tokens(&[(*head, name)])?;
+            BuiltinId::language_core(name)?;
+            (E::True, name == "set")
+        } else {
+            let mut args = vec![];
+            if let [params] = params {
+                let [of, terms @ ..] = r.nodes(*params)? else {
+                    return Err(invalid());
+                };
+                if r.kind(*params)? != &K::TypeArguments {
+                    return Err(invalid());
+                }
+                r.tokens(&[(*of, "of")])?;
+                for t in r.separated(terms)? {
+                    args.push(self.term(t)?);
+                }
+            } else if !params.is_empty() {
+                return Err(invalid());
+            }
+            // Modes in the bounded profile have set radix. Their subject is
+            // the final logical argument, outside the parameter interface.
+            let E::App(i, mut actuals) = self.application(S::Mode, r.local_name(*head)?, args)?
+            else {
+                unreachable!()
+            };
+            actuals.push(subject.clone());
+            (E::App(i, actuals), true)
+        };
+        for attr in attributes {
+            let fact = self.attribute(attr, (subject.clone(), set))?;
+            guard = if guard == E::True {
+                fact
+            } else {
+                E::And(guard.into(), fact.into())
+            };
+        }
+        Ok((guard, set))
+    }
+
+    fn bind(&mut self, segment: Id, formal: bool) -> Result<Vec<(usize, E)>, String> {
+        let kind = if formal {
+            K::QualifiedVariableSegment
+        } else {
+            K::QuantifierVariableSegment
+        };
+        let parts = self.r.children(segment, &kind)?;
+        let [names @ .., be, ty] = parts.as_slice() else {
+            return Err(invalid());
+        };
+        self.r
+            .tokens(&[(*be, if formal { "be" } else { "being" })])?;
+        let mut guards = vec![];
+        for id in self.r.separated(names)? {
+            let name = self.r.identifier(id)?.to_owned();
+            if self.binding(&name).is_some() {
+                return Err(invalid());
+            }
+            let v = if formal {
+                self.scope.len()
+            } else {
+                self.r.0.arena().len() + id.index()
+            };
+            let (guard, set) = self.guard(*ty, E::Var(v))?;
+            self.scope.push((name, v, set));
+            guards.push((v, guard));
+        }
+        Ok(guards)
+    }
+
+    fn predicate(
+        &self,
+        name: &str,
+        qualified: bool,
+        a: (E, bool),
+        b: (E, bool),
+    ) -> Result<E, String> {
+        if qualified && self.binding("core").is_some() {
+            return Err("checker.definition.hidden_qualifier".into());
+        }
+        if name == "in" {
+            if !qualified
+                && self
+                    .roots
+                    .iter()
+                    .zip(&self.items)
+                    .any(|(r, item)| r.head == "in" && item.kind == S::Predicate)
+            {
+                return Err("checker.definition.ambiguous".into());
+            }
+            if !b.1 {
+                return Err("checker.definition.operand_type".into());
+            }
+            BuiltinId::language_core("in")?;
+            return Ok(E::Member(a.0.into(), b.0.into()));
+        }
+        if qualified {
+            return Err("checker.refinement.target".into());
+        }
+        self.application(S::Predicate, name, vec![a, b])
+    }
+
+    fn formula(&mut self, id: Id) -> Result<E, String> {
+        let r = &self.r;
+        let parts = r.nodes(id)?.to_vec();
+        match (r.kind(id)?, parts.as_slice()) {
+            (K::FormulaExpression, [child]) | (K::ParenthesizedFormula, [_, child, _]) => {
+                self.formula(*child)
+            }
+            (K::PrefixFormula(_), [op, p]) if r.text(*op)? == "not" => {
+                Ok(E::Not(self.formula(*p)?.into()))
+            }
+            (K::BinaryFormula(op), [a, _, b]) if !op.repeated => {
+                let make = match op.connective {
+                    SurfaceFormulaConnective::And => E::And,
+                    SurfaceFormulaConnective::Or => E::Or,
+                    SurfaceFormulaConnective::Implies => E::Implies,
+                    SurfaceFormulaConnective::Iff => E::Iff,
+                };
+                Ok(make(self.formula(*a)?.into(), self.formula(*b)?.into()))
+            }
+            (K::BuiltinPredicateApplication, [a, op, b]) => {
+                let (a, b) = (self.term(*a)?, self.term(*b)?);
+                match r.text(*op)? {
+                    "=" => Ok(E::Eq(a.0.into(), b.0.into())),
+                    "<>" => Ok(E::Not(E::Eq(a.0.into(), b.0.into()).into())),
+                    "in" => self.predicate("in", false, a, b),
+                    _ => Err(invalid()),
+                }
+            }
+            (K::PredicateApplication, [segment]) => {
+                let [a, head, b] = r.parts(*segment, &K::PredicateSegment)?;
+                let head = r.children(head, &K::PredicateHead)?;
+                let (name, qualified) = match head.as_slice() {
+                    [h] => (r.local_name(*h)?, false),
+                    [path, dot, h]
+                        if r.text(*dot)? == "."
+                            && r.text(
+                                r.only(r.only(*path, &K::NamespacePath)?, &K::PathSegment)?,
+                            )? == "core" =>
+                    {
+                        (r.text(*h)?, true)
+                    }
+                    _ => return Err(invalid()),
+                };
+                self.predicate(name, qualified, self.term(a)?, self.term(b)?)
+            }
+            (K::IsAssertion, [t, is, chain]) if r.text(*is)? == "is" => {
+                self.attribute(r.only(*chain, &K::AttributeTestChain)?, self.term(*t)?)
+            }
+            (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
+                let all = *q == SurfaceQuantifierKind::Universal;
+                let start = self.scope.len();
+                let vars = self.bind(*segment, false)?;
+                let mut body = match tail {
+                    [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
+                        self.formula(*body)?
+                    }
+                    [st, p, holds, body]
+                        if all && self.r.text(*st)? == "st" && self.r.text(*holds)? == "holds" =>
+                    {
+                        E::Implies(self.formula(*p)?.into(), self.formula(*body)?.into())
+                    }
+                    _ => return Err(invalid()),
+                };
+                self.scope.truncate(start);
+                for (v, guard) in vars.into_iter().rev() {
+                    if guard != E::True {
+                        body = if all {
+                            E::Implies(guard.into(), body.into())
+                        } else {
+                            E::And(guard.into(), body.into())
+                        };
+                    }
+                    body = if all {
+                        E::All(v, body.into())
+                    } else {
+                        E::Exists(v, body.into())
+                    };
+                }
+                Ok(body)
+            }
+            _ => Err(invalid()),
+        }
+    }
+
+    fn cases(&mut self, id: Id, functor: bool, equals: bool) -> Result<Vec<(E, E)>, String> {
+        let (list, case) = if equals {
+            (K::TermDefiniens, K::TermCase)
+        } else {
+            (K::FormulaDefiniens, K::FormulaCase)
+        };
+        let parts = self.r.children(id, &list)?;
+        let mut bodies = vec![];
+        let mut remaining = E::True;
+        let value = |this: &mut Self, node| -> Result<E, String> {
+            if equals {
+                let (term, set) = this.term(node)?;
+                if !set {
+                    return Err("checker.definition.result_type".into());
+                }
+                Ok(term)
+            } else {
+                this.result = functor;
+                let body = this.formula(node)?;
+                this.result = false;
+                Ok(body)
+            }
+        };
+        let last = match parts.as_slice() {
+            [single] => *single,
+            [branches @ .., otherwise, last] if self.r.text(*otherwise)? == "otherwise" => {
+                let mut any = None;
+                for branch in self.r.separated(branches)? {
+                    let [rhs, kw, guard] = self.r.parts(branch, &case)?;
+                    self.r.tokens(&[(kw, "if")])?;
+                    let guard = self.formula(guard)?;
+                    any = Some(match any {
+                        None => guard.clone(),
+                        Some(prev) => E::Or(Box::new(prev), guard.clone().into()),
+                    });
+                    bodies.push((guard, value(self, rhs)?));
+                }
+                remaining = E::Not(Box::new(any.ok_or_else(invalid)?));
+                *last
+            }
+            _ => return Err(invalid()),
+        };
+        bodies.push((remaining, value(self, last)?));
+        Ok(bodies)
+    }
+
+    fn citations(&self, id: Id) -> Result<Vec<usize>, String> {
+        let [by, list] = self.r.parts(id, &K::JustificationClause)?;
+        self.r.tokens(&[(by, "by")])?;
+        if self.r.kind(list)? == &K::ComputationJustification {
+            return Err("checker.definition.executable".into());
+        }
+        self.r
+            .separated(&self.r.children(list, &K::ReferenceList)?)?
+            .into_iter()
+            .map(|id| {
+                let name = self.r.identifier(self.r.only(id, &K::Reference)?)?;
+                self.roots
+                    .iter()
+                    .position(|r| r.label == name)
+                    .ok_or_else(|| "checker.definition.citation".into())
+            })
+            .collect()
+    }
+
+    fn refinement(&self, head: &str, qualified: bool, coherence: Id) -> Result<E, String> {
+        let parts = self.r.children(coherence, &K::CoherenceCondition)?;
+        let target = match parts.as_slice() {
+            [kw, semi] if self.r.text(*kw)? == "coherence" && self.r.text(*semi)? == ";" => None,
+            [kw, with, name, semi]
+                if self.r.text(*kw)? == "coherence"
+                    && self.r.text(*with)? == "with"
+                    && self.r.text(*semi)? == ";" =>
+            {
+                Some(self.r.identifier(*name)?)
+            }
+            _ => return Err("checker.refinement.target".into()),
+        };
+        let mut candidates = vec![];
+        let mut weak = false;
+        let mut consider = |label: &str, sets: &[bool], expr: E| {
+            if target.is_some_and(|t| t != label)
+                || sets.len() != 2
+                || sets
+                    .iter()
+                    .zip(&self.scope)
+                    .any(|(s, (_, _, actual))| *s && !actual)
+            {
+                return;
+            }
+            if target.is_none()
+                && !sets
+                    .iter()
+                    .zip(&self.scope)
+                    .any(|(s, (_, _, actual))| !*s && *actual)
+            {
+                weak = true;
+            } else {
+                candidates.push(expr);
+            }
+        };
+        if qualified && self.binding("core").is_some() {
+            return Err("checker.definition.hidden_qualifier".into());
+        }
+        if head == "in" {
+            BuiltinId::language_core("in")?;
+            consider(
+                "TGMembership",
+                &[false, true],
+                E::Member(E::Var(0).into(), E::Var(1).into()),
+            );
+        } else if qualified {
+            return Err("checker.refinement.target".into());
+        }
+        if !qualified {
+            for (i, root) in self.roots.iter().enumerate() {
+                if root.head == head && self.items[i].kind == S::Predicate {
+                    consider(
+                        &root.label,
+                        &root.sets,
+                        E::App(i, vec![E::Var(0), E::Var(1)]),
+                    );
+                }
+            }
+        }
+        match candidates.len() {
+            1 => Ok(candidates.remove(0)),
+            0 if weak => Err("checker.refinement.not_strict".into()),
+            0 => Err("checker.refinement.target".into()),
+            _ => Err("checker.refinement.ambiguous".into()),
+        }
+    }
+
+    fn item(
+        &mut self,
+        id: Id,
+        symbols: &SymbolEnv,
+        parameters: &[E],
+        assumption: &E,
+    ) -> Result<(), String> {
+        let r = &self.r;
+        let range = r.range(id)?;
+        let symbol = symbols
+            .symbols()
+            .iter()
+            .find(|s| s.origin().anchor() == &SourceAnchor::Range(range))
+            .ok_or_else(invalid)?;
+        let kind = match symbol.kind() {
+            SymbolKind::Predicate => S::Predicate,
+            SymbolKind::Functor => S::Functor,
+            SymbolKind::Attribute => S::Attribute,
+            SymbolKind::Mode => S::Mode,
+            SymbolKind::Redefinition => S::Redefinition,
+            SymbolKind::Registration => S::Registration,
+            SymbolKind::Theorem => S::Theorem,
+            _ => return Err(invalid()),
+        };
+        let parts = r.nodes(id)?.to_vec();
+        let [_, label, colon, rest @ ..] = (if kind == S::Redefinition {
+            parts.get(1..).ok_or_else(invalid)?
+        } else {
+            &parts
+        }) else {
+            return Err(invalid());
+        };
+        r.tokens(&[(*colon, ":")])?;
+        let label = r.identifier(*label)?.to_owned();
+        if self.roots.iter().any(|root| root.label == label) {
+            return Err("checker.definition.duplicate_label".into());
+        }
+        let mut item = DefinitionItem {
+            symbol: symbol.symbol().clone(),
+            kind,
+            parameters: parameters.to_vec(),
+            assumption: assumption.clone(),
+            result_guard: E::True,
+            cases: vec![],
+            equals: false,
+            original: None,
+            citations: vec![],
+            properties: vec![],
+        };
+        let mut head = String::new();
+        let mut loci = vec![];
+        let mut qualified = false;
+        let mut body = None;
+        let mut result_ty = None;
+        match (r.kind(id)?, kind, rest) {
+            (K::FunctorDefinition, S::Functor, [pattern, arrow, ty, style, rhs, _]) => {
+                let pattern = r.children(*pattern, &K::FunctorPattern)?;
+                let name = match pattern.as_slice() {
+                    [name] => *name,
+                    [name, open, args @ .., close]
+                        if r.text(*open)? == "(" && r.text(*close)? == ")" =>
+                    {
+                        loci = r.separated(args)?;
+                        *name
+                    }
+                    _ => return Err(invalid()),
+                };
+                head = r.text(name)?.to_owned();
+                r.tokens(&[(*arrow, "->")])?;
+                result_ty = Some(*ty);
+                item.equals = match r.text(*style)? {
+                    "equals" => true,
+                    "means" => false,
+                    _ => return Err(invalid()),
+                };
+                body = Some(*rhs);
+            }
+            (K::AttributeDefinition, S::Attribute, [subject, is, pattern, means, rhs, _]) => {
+                r.tokens(&[(*is, "is"), (*means, "means")])?;
+                let pattern = r.children(*pattern, &K::AttributePattern)?;
+                let name = match pattern.as_slice() {
+                    [name] => *name,
+                    [prefix, name] => {
+                        loci = r.prefix(*prefix)?;
+                        *name
+                    }
+                    _ => return Err(invalid()),
+                };
+                loci.push(*subject);
+                head = r.text(name)?.to_owned();
+                body = Some(*rhs);
+            }
+            (K::PredicateDefinition, S::Predicate, [pattern, means, rhs, _])
+            | (K::PredicateRedefinition, S::Redefinition, [pattern, means, rhs, _, _]) => {
+                r.tokens(&[(*means, "means")])?;
+                let pattern = r.children(*pattern, &K::PredicatePattern)?;
+                let (a, name, b) = match pattern.as_slice() {
+                    [a, name, b] => (*a, *name, *b),
+                    [a, path, dot, name, b]
+                        if kind == S::Redefinition
+                            && r.text(*path)? == "core"
+                            && r.text(*dot)? == "." =>
+                    {
+                        qualified = true;
+                        (*a, *name, *b)
+                    }
+                    _ => return Err(invalid()),
+                };
+                loci = vec![a, b];
+                head = r.text(name)?.to_owned();
+                body = Some(*rhs);
+            }
+            (K::ModeDefinition, S::Mode, [pattern, is, ty, _, suffix @ ..]) => {
+                r.tokens(&[(*is, "is")])?;
+                let pattern = r.children(*pattern, &K::ModePattern)?;
+                let name = match pattern.as_slice() {
+                    [name] => *name,
+                    [name, of, args @ ..] if r.text(*of)? == "of" => {
+                        loci = r.separated(args)?;
+                        *name
+                    }
+                    _ => return Err(invalid()),
+                };
+                head = r.text(name)?.to_owned();
+                if let [property] = suffix {
+                    let [kw, semi] = r.parts(*property, &K::ModeProperty)?;
+                    r.tokens(&[(kw, "sethood"), (semi, ";")])?;
+                    item.properties.push("sethood".to_owned());
+                } else if !suffix.is_empty() {
+                    return Err(invalid());
+                }
+                result_ty = Some(*ty);
+            }
+            (K::ExistentialRegistration, S::Registration, [ty, _, proof]) => {
+                let [existence, by, semi] = r.parts(*proof, &K::CorrectnessCondition)?;
+                r.tokens(&[(existence, "existence"), (semi, ";")])?;
+                item.citations = self.citations(by)?;
+                result_ty = Some(*ty);
+            }
+            (K::TheoremItem, S::Theorem, [formula, tail @ ..]) => {
+                match tail {
+                    [by, _] => item.citations = self.citations(*by)?,
+                    [_] => {}
+                    _ => return Err(invalid()),
+                }
+                item.cases.push((E::True, self.formula(*formula)?));
+            }
+            _ => return Err(invalid()),
+        }
+        if !head.is_empty()
+            && (loci.len() != self.scope.len()
+                || loci
+                    .iter()
+                    .zip(&self.scope)
+                    .any(|(id, (name, _, _))| self.r.identifier(*id).ok() != Some(name.as_str())))
+        {
+            return Err("checker.definition.loci".into());
+        }
+        if kind == S::Redefinition {
+            item.original =
+                Some(self.refinement(&head, qualified, *rest.last().ok_or_else(invalid)?)?);
+        } else {
+            self.pending = Some((kind, head.clone()));
+        }
+        if let Some(ty) = result_ty {
+            let (guard, set) = self.guard(ty, E::It)?;
+            if !set {
+                return Err("checker.definition.result_type".into());
+            }
+            if kind == S::Functor {
+                item.result_guard = guard;
+            } else {
+                item.cases.push((E::True, guard));
+            }
+        }
+        if let Some(rhs) = body {
+            item.cases = self.cases(rhs, kind == S::Functor, item.equals)?;
+        }
+        self.pending = None;
+        self.roots.push(Root {
+            label,
+            head,
+            sets: self.scope.iter().map(|(_, _, s)| *s).collect(),
+        });
+        self.items.push(item);
+        Ok(())
+    }
+}
+
+/// Replays every local declaration against the authenticated prelude and
+/// resolved environment. Only earlier declarations enter the working signature.
+pub fn check_source_definitions<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<DefinitionSequence<'a>, String> {
+    let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
+    let r = Reader(source);
+    let mut d = Definitions {
+        r: Reader(source),
+        items: vec![],
+        roots: vec![],
+        pending: None,
+        scope: vec![],
+        result: false,
+    };
+    for id in r.children(list, &K::ItemList)? {
+        d.scope.clear();
+        if r.kind(id)? == &K::TheoremItem {
+            d.item(id, symbols, &[], &E::True)?;
+            continue;
+        }
+        if !matches!(
+            r.kind(id)?,
+            K::DefinitionBlockItem | K::RegistrationBlockItem
+        ) {
+            return Err("checker.definition.context".into());
+        }
+        let [_, content @ .., _, _] = r.nodes(id)? else {
+            return Err(invalid());
+        };
+        let mut parameters = vec![];
+        let mut assumption = E::True;
+        let mut owner = false;
+        let mut correctness = None;
+        for &part in content {
+            match r.kind(part)? {
+                K::DefinitionParameter | K::RegistrationParameter => {
+                    let [kw, segment, semi] = r.parts(part, r.kind(part)?)?;
+                    r.tokens(&[(kw, "let"), (semi, ";")])?;
+                    parameters.extend(d.bind(segment, true)?.into_iter().map(|(_, g)| g));
+                    owner = false;
+                }
+                K::AssumptionStatement if assumption == E::True => {
+                    let [kw, prop, semi] = r.parts(part, &K::AssumptionStatement)?;
+                    r.tokens(&[(kw, "assume"), (semi, ";")])?;
+                    assumption = d.formula(r.only(prop, &K::Proposition)?)?;
+                    owner = false;
+                }
+                K::PropertyClause | K::CorrectnessCondition => {
+                    let item = d
+                        .items
+                        .last_mut()
+                        .filter(|_| owner)
+                        .ok_or("checker.definition.suffix")?;
+                    let [kw, semi] = r.parts(part, r.kind(part)?)?;
+                    r.tokens(&[(semi, ";")])?;
+                    let name = r.text(kw)?.to_owned();
+                    if r.kind(part)? == &K::PropertyClause {
+                        if item.kind != S::Functor
+                            || !matches!(name.as_str(), "commutativity" | "idempotence")
+                            || item.properties.contains(&name)
+                            || d.roots.last().is_none_or(|root| root.sets != [true, true])
+                        {
+                            return Err("checker.definition.property".into());
+                        }
+                        item.properties.push(name);
+                    } else {
+                        let order = match name.as_str() {
+                            "existence" if item.kind == S::Functor && !item.equals => 0,
+                            "uniqueness" if item.kind == S::Functor && !item.equals => 1,
+                            "consistency" if item.cases.len() > 1 => 2,
+                            _ => return Err("checker.definition.suffix".into()),
+                        };
+                        if !item.properties.is_empty() || correctness.is_some_and(|n| n >= order) {
+                            return Err("checker.definition.suffix".into());
+                        }
+                        correctness = Some(order);
+                    }
+                }
+                _ => {
+                    d.item(part, symbols, &parameters, &assumption)?;
+                    owner = true;
+                    correctness = None;
+                }
+            }
+        }
+    }
+    if d.items.is_empty() {
+        return Err("checker.definition.empty".into());
+    }
+    Ok(DefinitionSequence {
+        source,
+        items: d.items,
+    })
 }

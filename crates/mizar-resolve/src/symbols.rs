@@ -5262,7 +5262,8 @@ impl<'a> SignatureProjectionExtractor<'a> {
         shell: &DeclarationShell,
         view: SurfaceNodeView<'_>,
     ) -> Option<SymbolDeclarationProjection> {
-        let spelling = preferred_symbol_spelling(view)?;
+        // A user symbol in the field type is not the declared selector.
+        let spelling = first_token_text(view, SurfaceTokenKind::Identifier)?;
         Some(
             SymbolDeclarationProjection::new(
                 shell.id(),
@@ -5689,6 +5690,17 @@ fn selector_conflict_owner(
     shell: &DeclarationShell,
     kind: SymbolKind,
 ) -> Option<DeclarationShellId> {
+    if kind == SymbolKind::Attribute && shell.kind() == DeclarationShellKind::PropertyClause {
+        // Algebraic properties belong to a declaration, not the module.
+        // Checker also validates adjacency to the owner in the full AST.
+        let block = shell.parent()?;
+        let owner = shells.declarations().iter().rev().find(|prior| {
+            prior.ordinal() < shell.ordinal()
+                && prior.parent() == Some(block)
+                && prior.kind() != DeclarationShellKind::PropertyClause
+        })?;
+        return (owner.kind() == DeclarationShellKind::FunctorDefinition).then_some(owner.id());
+    }
     if kind == SymbolKind::Redefinition
         && matches!(
             shell.kind(),

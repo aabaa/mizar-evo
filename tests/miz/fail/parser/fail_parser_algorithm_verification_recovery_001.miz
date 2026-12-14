@@ -1,7 +1,7 @@
 definition
   algorithm Duplicate()
-  requires thesis
-  requires thesis
+  decreasing measure
+  decreasing measure
   do
     assert;
     break;

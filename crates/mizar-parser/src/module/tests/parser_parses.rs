@@ -5139,6 +5139,10 @@ fn parser_parses_task34_algorithm_verification_surfaces() {
                 ("set", ParserTokenKind::ReservedWord),
                 ("requires", ParserTokenKind::ReservedWord),
                 ("thesis", ParserTokenKind::ReservedWord),
+                ("requires", ParserTokenKind::ReservedWord),
+                ("thesis", ParserTokenKind::ReservedWord),
+                ("ensures", ParserTokenKind::ReservedWord),
+                ("thesis", ParserTokenKind::ReservedWord),
                 ("ensures", ParserTokenKind::ReservedWord),
                 ("thesis", ParserTokenKind::ReservedWord),
                 ("decreasing", ParserTokenKind::ReservedWord),
@@ -5257,14 +5261,14 @@ fn parser_parses_task34_algorithm_verification_surfaces() {
             kind,
             SurfaceNodeKind::AlgorithmRequiresClause
         )),
-        1
+        2
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(
             kind,
             SurfaceNodeKind::AlgorithmEnsuresClause
         )),
-        1
+        2
     );
     assert_eq!(
         count_nodes(&ast, |kind| matches!(

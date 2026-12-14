@@ -1,0 +1,1032 @@
+//! Real locked Cargo inputs for EN §§11.2–4, 12.1–6 and 23.2–5.
+use mizar_artifact::{
+    claim::{claim_closure_json, read_claim_closure},
+    module_summary::module_summary_json,
+    store::{CanonicalJson, PublishedArtifactPath, read_published_artifact},
+};
+use mizar_build::planner::read_cargo_workspace;
+use mizar_checker::source_sequent::{check_imported_source_sequent, check_module_references};
+use mizar_proof::{
+    claim::{evaluate_imported_source_sequent, publish_predicate_contract, source_claim_identity},
+    policy::VerifierPolicy,
+};
+use mizar_resolve::{
+    imports::ModuleResolver,
+    resolved_ast::{BuiltinId, ModuleId, NameResolution, SymbolId},
+};
+use mizar_session::{
+    BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, WorkspaceRoot, hash_text,
+};
+use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+
+const SUBSET: &str = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+const CLIENT: &str = "import old.subset;
+theorem Refl: for X being set holds X c= X by SubsetDef;";
+
+struct Workspace {
+    root: PathBuf,
+    entry: ModuleId,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "mizar-imports-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        for (dir, name, version) in [
+            ("app", "app", "1.0.0"),
+            ("v1", "base", "1.0.0"),
+            ("v2", "base", "2.0.0"),
+        ] {
+            let path = root.join(dir);
+            fs::create_dir_all(path.join("src")).unwrap();
+            let dependencies = if dir == "app" {
+                r#"[dependencies]
+old = { package="base", path="../v1" }
+modern = { package="base", path="../v2" }"#
+            } else {
+                ""
+            };
+            fs::write(
+                path.join("Cargo.toml"),
+                format!(
+                    r#"[package]
+name="{name}"
+version="{version}"
+edition="2021"
+[package.metadata.mizar]
+edition="2026"
+{dependencies}
+"#
+                ),
+            )
+            .unwrap();
+            fs::write(path.join("src/lib.rs"), "").unwrap();
+            if dir != "app" {
+                fs::write(path.join("src/subset.miz"), SUBSET).unwrap();
+            }
+        }
+        fs::write(root.join("app/src/client.miz"), CLIENT).unwrap();
+        assert!(
+            Command::new(env!("CARGO"))
+                .current_dir(root.join("app"))
+                .args(["generate-lockfile", "--offline"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let packages = read_cargo_workspace(
+            &WorkspaceRoot::new(root.join("app").to_str().unwrap()),
+            &"0.1.0".parse().unwrap(),
+        )
+        .unwrap();
+        let app = packages.values().find(|p| p.workspace_member).unwrap();
+        let entry = ModuleId::new(app.package_id.clone(), ModulePath::new("client"));
+        Self { root, entry }
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.root.join(path), text).unwrap();
+    }
+
+    fn check(&self, text: &str) -> Result<Vec<SymbolId>, String> {
+        self.write("app/src/client.miz", text);
+        let resolver = self.load(text, &BTreeMap::new())?;
+        check_module_references(&resolver)?
+            .iter()
+            .map(|(_, entry)| match entry.resolution() {
+                NameResolution::Resolved(symbol) => Ok(symbol.symbol().clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn load(
+        &self,
+        expected: &str,
+        summaries: &BTreeMap<ModuleId, CanonicalJson>,
+    ) -> Result<ModuleResolver, String> {
+        self.load_entry(&self.entry, expected, summaries)
+    }
+
+    fn load_entry(
+        &self,
+        entry: &ModuleId,
+        expected: &str,
+        summaries: &BTreeMap<ModuleId, CanonicalJson>,
+    ) -> Result<ModuleResolver, String> {
+        ModuleResolver::load(
+            &WorkspaceRoot::new(self.root.join("app").to_str().unwrap()),
+            entry,
+            hash_text(expected),
+            snapshot(),
+            &InMemorySessionIdAllocator::new(),
+            summaries,
+        )
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+#[test]
+fn imported_predicate_and_label_share_the_original_declaration() {
+    let workspace = Workspace::new();
+    let resolver = workspace.load(CLIENT, &BTreeMap::new()).unwrap();
+    let checked = check_module_references(&resolver).unwrap();
+    let references = checked
+        .iter()
+        .map(|(_, r)| match r.resolution() {
+            NameResolution::Resolved(symbol) => symbol.symbol(),
+            other => panic!("{other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(references.len(), 2);
+    assert_eq!(references[0], references[1]);
+    assert_ne!(references[0].module().package(), workspace.entry.package());
+    assert_eq!(
+        workspace
+            .check(&CLIENT.replace("X c= X by SubsetDef", "Missing(X)"))
+            .unwrap_err(),
+        "name.unsupported-application"
+    );
+}
+
+#[test]
+fn versioned_keys_qualification_and_ambiguity_are_independent_of_order() {
+    let w = Workspace::new();
+    let one = w.check(CLIENT).unwrap();
+    let two = w.check(&CLIENT.replace("old.", "modern.")).unwrap();
+    assert_ne!(one[0].module().package(), two[0].module().package());
+    assert_eq!(one[0].module().path(), two[0].module().path());
+    for (input, expected, symbol) in [
+        (CLIENT.to_owned(), "1.0.0", &one[0]),
+        (CLIENT.replace("old.", "modern."), "2.0.0", &two[0]),
+    ] {
+        w.write("app/src/client.miz", &input);
+        let graph = w.load(&input, &BTreeMap::new()).unwrap();
+        let [producer] = graph.imports().summaries() else {
+            panic!("expected one producer")
+        };
+        assert_eq!(producer.module.package_version.as_deref(), Some(expected));
+        assert_eq!(
+            producer.module.package_id,
+            symbol.module().package().as_str()
+        );
+    }
+    for imports in [
+        "import old.subset as A; import modern.subset as B;",
+        "import modern.subset as B; import old.subset as A;",
+    ] {
+        let qualified = format!(
+            "{imports}
+theorem T: for X being set holds X A.c= X & X B.c= X by A.SubsetDef,B.SubsetDef;"
+        );
+        assert_eq!(
+            w.check(&qualified).unwrap(),
+            [
+                one[0].clone(),
+                two[0].clone(),
+                one[0].clone(),
+                two[0].clone()
+            ]
+        );
+        let cold = w.load(&qualified, &BTreeMap::new()).unwrap();
+        let warm = w.load(&qualified, &saved_summaries(&cold)).unwrap();
+        assert_eq!(
+            check_module_references(&warm).unwrap(),
+            check_module_references(&cold).unwrap()
+        );
+        assert_eq!(
+            w.check(&qualified.replace("A.c=", "c=")).unwrap_err(),
+            "name.ambiguous: c="
+        );
+        assert_eq!(
+            w.check(&qualified.replace("A.SubsetDef", "SubsetDef"))
+                .unwrap_err(),
+            "name.ambiguous: SubsetDef"
+        );
+    }
+}
+
+#[test]
+fn forwarding_and_ordinary_dependencies_have_distinct_visibility() {
+    let w = Workspace::new();
+    let direct = w.check(CLIENT).unwrap();
+    w.write(
+        "v1/src/laws.miz",
+        "import base.subset;
+theorem Reflexive: for X being set holds X c= X proof let X be set; thus X c= X; end;",
+    );
+    w.write(
+        "app/src/facade.miz",
+        "import old.{subset,laws}; export subset, laws;",
+    );
+    w.write("app/src/forward.miz", "import .facade as F; export F;");
+    let client = "import .forward as G; import old.subset as D;
+theorem Trans: for X,Y,Z being set st X c= Y & Y c= Z holds X G.c= Z by G.SubsetDef,G.Reflexive;";
+    let references = w.check(client).unwrap();
+    assert_eq!(references.len(), 5);
+    assert!(references[..4].iter().all(|id| id == &direct[0]));
+    assert_eq!(references[4].module().path().as_str(), "laws");
+    let resolver = w.load(client, &BTreeMap::new()).unwrap();
+    assert_eq!(resolver.summary().dependency_interfaces.len(), 4);
+    assert!(
+        resolver
+            .imports()
+            .summaries()
+            .iter()
+            .flat_map(|s| &s.exported_symbols)
+            .all(|row| row.proof_status.is_none()
+                && !row.rendered_signature.contains("proof")
+                && !row.rendered_signature.contains("thus"))
+    );
+    let citation = "import .forward as G; theorem Test: thesis by G.Reflexive;";
+    assert_eq!(w.check(citation).unwrap(), references[4..]);
+    w.write(
+        "app/src/facade.miz",
+        "import old.{subset,laws}; export subset;",
+    );
+    assert_eq!(
+        w.check(citation).unwrap_err(),
+        "name.unresolved: G.Reflexive"
+    );
+}
+
+#[test]
+fn private_and_hidden_names_do_not_retry() {
+    let w = Workspace::new();
+    let client = "import old.facts as F; theorem Client: thesis by F.Fact;";
+    w.write("v1/src/facts.miz", "public theorem Fact: thesis;");
+    assert_eq!(w.check(client).unwrap().len(), 1);
+    w.write("v1/src/facts.miz", "private theorem Fact: thesis;");
+    assert_eq!(w.check(client).unwrap_err(), "name.private: Fact");
+    w.write("app/src/facade.miz", "import old.facts; export facts;");
+    assert_eq!(
+        w.check(&client.replace("old.facts", ".facade"))
+            .unwrap_err(),
+        "name.private: Fact"
+    );
+    let qualified = "import old.subset as A; theorem Test: for X being set holds X A.c= X;";
+    let imported = w.check(qualified).unwrap();
+    assert_eq!(
+        w.check(&qualified.replace("as A", "as X")).unwrap_err(),
+        "name.unresolved: A.c="
+    );
+    assert_eq!(
+        w.check(&qualified.replace('A', "X")).unwrap_err(),
+        "name.hidden-qualifier: X"
+    );
+    let local = format!(
+        "import old.subset as A; {} theorem Test: for X being set holds X c= X & X A.c= X;",
+        SUBSET.replace("SubsetDef", "LocalDef")
+    );
+    w.write("app/src/client.miz", &local);
+    let selected = check_module_references(&w.load(&local, &BTreeMap::new()).unwrap()).unwrap();
+    let sites = selected
+        .iter()
+        .map(|(_, row)| row.resolution())
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(sites.as_slice(), [NameResolution::ResolvedBuiltin(_),NameResolution::ResolvedBuiltin(_),NameResolution::Resolved(local),NameResolution::Resolved(foreign)] if local.symbol().module() == &w.entry && foreign.symbol()==&imported[0])
+    );
+    assert_eq!(
+        w.check(&local.replace("Y be set", "Y be object"))
+            .unwrap_err(),
+        "name.ambiguous: c="
+    );
+}
+
+fn saved_summaries(cold: &ModuleResolver) -> BTreeMap<ModuleId, CanonicalJson> {
+    cold.imports()
+        .summaries()
+        .iter()
+        .map(|summary| {
+            let id = ModuleId::new(
+                mizar_session::PackageId::new(&summary.module.package_id),
+                ModulePath::new(&summary.module.module_path),
+            );
+            (id, module_summary_json(summary).unwrap())
+        })
+        .collect::<BTreeMap<_, _>>()
+}
+
+#[test]
+fn core_qualification_requires_a_visible_unshadowed_alias() {
+    let w = Workspace::new();
+    let valid =
+        "import core as C; theorem T: for X being set holds X C.in X & X core.in X & X in X;";
+    w.write("app/src/prelude.miz", "import core as P; export P;");
+    let core = ModuleId::language_core().unwrap();
+    for input in [
+        valid.to_owned(),
+        valid.replace("import core", "import .prelude"),
+    ] {
+        w.write("app/src/client.miz", &input);
+        let resolver = w.load(&input, &BTreeMap::new()).unwrap();
+        let checked = check_module_references(&resolver).unwrap();
+        assert_eq!(checked.iter().count(), 3);
+        for (_, entry) in checked.iter() {
+            assert!(
+                matches!(entry.resolution(), NameResolution::ResolvedBuiltin(id) if id.builtin()==&BuiltinId::language_core("in").unwrap())
+            );
+        }
+        let mut saved = saved_summaries(&resolver);
+        let warm = w.load(&input, &saved).unwrap();
+        assert_eq!(check_module_references(&warm).unwrap(), checked);
+        let mut altered = resolver
+            .imports()
+            .summaries()
+            .iter()
+            .find(|row| row.module.package_id == core.package().as_str())
+            .unwrap()
+            .clone();
+        altered.source_hash = hash_text("other prelude");
+        altered.refresh_interface_hash().unwrap();
+        saved.insert(core.clone(), module_summary_json(&altered).unwrap());
+        assert_eq!(
+            w.load(&input, &saved).unwrap_err(),
+            "summary.interface-mismatch"
+        );
+    }
+    for (input, error) in [
+        (
+            "import core as C; theorem T: for C being set holds C C.in C;",
+            "name.hidden-qualifier: C",
+        ),
+        (
+            "theorem T: for core being set holds core core.in core;",
+            "name.hidden-qualifier: core",
+        ),
+        (
+            "theorem T: for X being set holds X Bad.in X;",
+            "name.unresolved: Bad.in",
+        ),
+        (
+            "import old.subset as core; theorem T: thesis;",
+            "path.AliasRootConflict",
+        ),
+        (
+            "import core.unknown as C; theorem T: thesis;",
+            "path.UnknownNamespaceOrPackage",
+        ),
+        (
+            "import core as C; theorem T: for X being object holds X C.in X;",
+            "checker.operand-type",
+        ),
+    ] {
+        assert_eq!(w.check(input).unwrap_err(), error, "{input}");
+    }
+}
+
+#[test]
+fn graph_and_prelude_rejections_precede_interface_use() {
+    let w = Workspace::new();
+    w.write("app/src/peer.miz", "import old.subset as A; export A;");
+    assert_eq!(
+        w.check(&CLIENT.replace("old.subset", ".peer")).unwrap(),
+        w.check(CLIENT).unwrap()
+    );
+    for (input, error) in [
+        ("import app.client;", "graph.cycle"),
+        ("import ..peer;", "path.RelativePathEscapesPackage"),
+        ("import base.subset;", "path.UnknownNamespaceOrPackage"),
+        ("import old.peer;", "path.UnknownModule"),
+        (
+            "import old.subset as X; import modern.subset as X;",
+            "path.DuplicateAlias",
+        ),
+        (
+            "import old.subset; export modern.subset;",
+            "export.not-imported",
+        ),
+    ] {
+        assert_eq!(
+            w.check(&format!("{input} theorem T: thesis;")).unwrap_err(),
+            error,
+            "{input}"
+        );
+    }
+    w.write("app/src/peer.miz", "import .client; export client;");
+    assert_eq!(
+        w.check("import .peer; export peer;").unwrap_err(),
+        "graph.cycle"
+    );
+}
+
+#[test]
+fn imported_algorithm_uses_original_ordered_header() {
+    let w = Workspace::new();
+    let callee = "definition let x be object; let S be set;
+terminating algorithm chooseval(S,x) -> object ensures result = x do return x; end;
+end;";
+    w.write("v1/src/helper.miz", callee);
+    let client = "import old.helper as H;
+definition let a be object; let B be set;
+terminating algorithm caller(a,B) -> object ensures result = a do return chooseval(B,a); end;
+end;";
+    let call = w.check(client).unwrap();
+    assert_eq!(call.len(), 1);
+    assert_eq!(call[0].module().path().as_str(), "helper");
+    assert_eq!(
+        w.check(&client.replace("chooseval(", "H.chooseval("))
+            .unwrap(),
+        call
+    );
+    assert_eq!(
+        w.check(&client.replace("chooseval(B,a)", "chooseval(B,B)"))
+            .unwrap(),
+        call
+    );
+    assert_eq!(
+        w.check(&client.replace("chooseval(B,a)", "chooseval(a,B)"))
+            .unwrap_err(),
+        "checker.operand-type"
+    );
+    assert_eq!(
+        w.check(&client.replace("chooseval(B,a)", "chooseval(B)"))
+            .unwrap_err(),
+        "checker.arity"
+    );
+    assert_eq!(
+        w.check(&client.replace("chooseval(B,a)", "chooseval((B),a)"))
+            .unwrap_err(),
+        "checker.unsupported-application"
+    );
+    for (name, target, error) in [
+        ("H", "H.chooseval", "name.hidden-qualifier: H"),
+        ("chooseval", "chooseval", "name.hidden-callee: chooseval"),
+    ] {
+        let hidden = client.replace(
+            "return chooseval",
+            &format!("var {name} := a; return {target}"),
+        );
+        assert_eq!(w.check(&hidden).unwrap_err(), error);
+    }
+    w.write(
+        "v1/src/helper.miz",
+        &callee.replace("terminating", "private terminating"),
+    );
+    assert_eq!(w.check(client).unwrap_err(), "name.private: chooseval");
+}
+
+#[test]
+fn canonical_reload_is_bound_to_the_entire_source_closure() {
+    let w = Workspace::new();
+    let original = w.check(CLIENT).unwrap();
+    let facade = "import old.subset; export subset;";
+    w.write("app/src/facade.miz", facade);
+    let client = CLIENT.replace("old.subset", ".facade");
+    assert_eq!(w.check(&client).unwrap(), original);
+    let cold = w.load(&client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let warm = w.load(&client, &saved).unwrap();
+    assert_eq!(cold.summary(), warm.summary());
+    assert_eq!(
+        check_module_references(&cold).unwrap(),
+        check_module_references(&warm).unwrap()
+    );
+    assert_eq!(
+        w.load(CLIENT, &saved).unwrap_err(),
+        "intake.source-mismatch"
+    );
+    let mut foreign = saved.clone();
+    let leaf = original[0].module();
+    let direct = ModuleId::new(w.entry.package().clone(), ModulePath::new("facade"));
+    foreign.insert(leaf.clone(), saved[&direct].clone());
+    assert_eq!(
+        w.load(&client, &foreign).unwrap_err(),
+        "summary.foreign-module"
+    );
+    for id in [leaf, &direct] {
+        let mut altered = cold
+            .imports()
+            .summaries()
+            .iter()
+            .find(|s| s.module.module_path == id.path().as_str())
+            .unwrap()
+            .clone();
+        if id == leaf {
+            altered.exported_symbols[0]
+                .rendered_signature
+                .push_str(" bogus");
+        } else {
+            altered.reexports.clear();
+        }
+        altered.refresh_interface_hash().unwrap();
+        let mut replaced = saved.clone();
+        replaced.insert(id.clone(), module_summary_json(&altered).unwrap());
+        assert_eq!(
+            w.load(&client, &replaced).unwrap_err(),
+            "summary.interface-mismatch"
+        );
+    }
+    w.write("v1/src/subset.miz", &SUBSET.replace("SubsetDef", "Changed"));
+    let facade_only = BTreeMap::from([(direct.clone(), saved[&direct].clone())]);
+    assert_eq!(
+        w.load(&client, &facade_only).unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    w.write("v1/src/subset.miz", &format!("\n{SUBSET}"));
+    assert_eq!(w.load(&client, &saved).unwrap_err(), "summary.stale-source");
+    assert_eq!(
+        w.check(&client.replace("import .facade;", "import .facade as Renamed;"))
+            .unwrap(),
+        original
+    );
+    w.write("app/src/client.miz", &client);
+    w.write("app/src/facade.miz", &format!("\n{facade}"));
+    assert_eq!(
+        w.load(
+            &client,
+            &BTreeMap::from([(direct.clone(), saved[&direct].clone())])
+        )
+        .unwrap_err(),
+        "summary.stale-source"
+    );
+}
+
+// Saved ordered RUP witness for the M1a encoding. Its validity is checked anew.
+const RUP: &[u8] = b"63 0 16 32 48 62 53 49 50 3 15 51 19 31 35 47 60 57 54 13 55 29 58 45 37 11 27 41 38 9 25 39 0\n";
+const STALE: &str = "claim closure differs from current source, evidence or policy";
+const TRANSITIVITY: &str = "import old.subset;
+theorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;";
+
+fn snapshot() -> BuildSnapshotId {
+    BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "04".repeat(32)
+    ))
+    .unwrap()
+}
+
+fn publish_policy() -> VerifierPolicy {
+    VerifierPolicy::release()
+        .with_profile_id("publish")
+        .with_instance_search_limits(Some([4, 3, 0, 1]))
+}
+
+impl Workspace {
+    fn published(&self) -> (ModuleId, CanonicalJson) {
+        let producer = self.check(CLIENT).unwrap()[0].module().clone();
+        let module = self
+            .load_entry(&producer, SUBSET, &BTreeMap::new())
+            .unwrap();
+        let path = PublishedArtifactPath::new("subset.contract").unwrap();
+        publish_predicate_contract(&module, &self.root, &path).unwrap();
+        let export = read_published_artifact(&self.root, &path, Default::default())
+            .unwrap()
+            .value;
+        (producer, export)
+    }
+
+    fn reload(
+        &self,
+        text: &str,
+        producer: &ModuleId,
+        export: &CanonicalJson,
+    ) -> Result<ModuleResolver, String> {
+        let CanonicalJson::Object(fields) = export else {
+            panic!("expected contract")
+        };
+        self.write("app/src/client.miz", text);
+        self.load(
+            text,
+            &BTreeMap::from([(producer.clone(), fields["summary"].clone())]),
+        )
+    }
+}
+
+#[test]
+fn strict_import_checks_the_citing_theorem() {
+    use mizar_atp::{
+        backend::EncodedBackendProblem,
+        problem::{ConcreteFormat, LogicProfile},
+        translator::translate_source_sequent,
+    };
+    use mizar_kernel::sat_encoding::EncodedSatProblem;
+    use mizar_vc::vc_ir::{PremiseRef, VcFormulaRef, VcStatus};
+
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    let resolver = w.reload(TRANSITIVITY, &producer, &export).unwrap();
+    let check = check_imported_source_sequent(&resolver).unwrap();
+    let (predicate, theorem) = check.symbols();
+    assert_eq!(predicate.module(), &producer);
+    assert_eq!(theorem.module(), &w.entry);
+    assert_ne!(check.ranges().0.source_id, check.ranges().1.source_id);
+    let target = source_claim_identity(theorem);
+    let dependency = source_claim_identity(predicate);
+    let (core, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
+    assert_eq!(vcs.vcs().len(), 1);
+    assert_eq!(vcs.vcs()[0].premises.len(), 1);
+    let origin = &core.definitions().iter().next().unwrap().1.source;
+    assert_eq!(
+        origin.anchor,
+        mizar_core::core_ir::CoreSourceAnchor::SourceRange(check.citation().unwrap())
+    );
+    assert!(format!("{origin:?}").contains(&format!("{:?}", check.ranges().0)));
+
+    // Compare the open production obligation with both fresh strict evaluations.
+    let translation = translate_source_sequent(
+        &check,
+        &core,
+        &vcs,
+        LogicProfile::source_sequent().unwrap(),
+        None,
+    )
+    .unwrap();
+    let binding = translation.target_binding().fingerprint();
+    let input = EncodedBackendProblem::encode(&translation, ConcreteFormat::Tptp).unwrap();
+    let row = &vcs.vcs()[0];
+    assert_eq!(row.status, VcStatus::Open);
+    let [premise] = row.local_context.entries() else {
+        panic!("expected only the imported definition")
+    };
+    assert_eq!(row.premises, [PremiseRef::LocalContext(premise.id)]);
+    let (definition, goal) = check.roots();
+    let formula = |id| VcFormulaRef::Core(mizar_core::core_ir::CoreFormulaId::new(id));
+    assert_eq!(premise.formula, Some(formula(definition)));
+    assert_eq!(row.goal, formula(goal));
+    assert_eq!(
+        mizar_proof::claim::evaluate_source_sequent_with_evidence(
+            &check,
+            snapshot(),
+            &publish_policy()
+        )
+        .unwrap_err(),
+        "source sequent requires an exact publish policy"
+    );
+    assert_eq!(
+        mizar_proof::claim::evaluate_source_sequent_claim(
+            &check,
+            snapshot(),
+            &VerifierPolicy::development()
+        )
+        .unwrap_err(),
+        "source sequent requires an exact publish policy"
+    );
+    let verify = |proof| {
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &publish_policy(), proof)
+            .unwrap()
+    };
+    let (direct, wire, problem) = verify(None);
+    let (sat, proposal, checked) = verify(Some(RUP));
+    assert_eq!(wire, proposal);
+    assert_eq!(problem, checked);
+    assert_eq!(problem.target_vc().algorithm_id, binding.algorithm_id());
+    assert_eq!(problem.target_vc().digest, binding.digest());
+    assert_eq!(
+        problem,
+        EncodedSatProblem::from_source_sequent(&check, &vcs.debug_text(), &wire).unwrap()
+    );
+    assert_ne!(direct.record(), sat.record());
+    for (claim, method) in [
+        (&direct, "signed-elimination/v1"),
+        (&sat, "text-lrat/ordered-rup/v1"),
+    ] {
+        let record = claim.record();
+        assert!(record.proof_evidence);
+        assert_eq!(record.profile, "publish");
+        assert_eq!(record.targets, std::slice::from_ref(&target));
+        let decision = &record.decisions[0];
+        assert_eq!(decision.disposition, "independent");
+        assert!(decision.assumptions.is_empty() && decision.unfinished.is_empty());
+        for root in ["set", "object", "in"] {
+            let builtin = BuiltinId::language_core(root).unwrap();
+            assert!(decision.paths.contains(&vec![
+                target.clone(),
+                dependency.clone(),
+                builtin.as_str().into()
+            ]));
+        }
+        let result = record
+            .records
+            .iter()
+            .find(|r| r.identity == target)
+            .unwrap();
+        assert_eq!(result.authority, "dependency");
+        let evidence = result.evidence_target.as_ref().unwrap();
+        assert!(evidence.contains(method));
+        assert!(evidence.contains(&format!(
+            "input={} provenance={}",
+            input.input_hash().to_lower_hex(),
+            input.provenance_hash().to_lower_hex()
+        )));
+        assert!(result.evidence_hash.is_some());
+    }
+    let saved = read_claim_closure(&claim_closure_json(sat.record()).unwrap()).unwrap();
+    let fresh = w.reload(TRANSITIVITY, &producer, &export).unwrap();
+    evaluate_imported_source_sequent(&fresh, &export, snapshot(), &publish_policy(), Some(RUP))
+        .unwrap()
+        .0
+        .validate_stored(&saved)
+        .unwrap();
+    assert_eq!(direct.validate_stored(&saved).unwrap_err(), STALE);
+    let another = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "05".repeat(32)
+    ))
+    .unwrap();
+    for (id, policy) in [
+        (another, publish_policy()),
+        (
+            snapshot(),
+            publish_policy().with_instance_search_limits(Some([5, 3, 0, 1])),
+        ),
+    ] {
+        let claim = evaluate_imported_source_sequent(&fresh, &export, id, &policy, Some(RUP))
+            .unwrap()
+            .0;
+        assert_eq!(claim.validate_stored(&saved).unwrap_err(), STALE);
+    }
+}
+
+#[test]
+fn strict_import_requires_the_exact_witness_and_policy() {
+    use mizar_proof::policy::{
+        PortfolioEarlyStopClass, PortfolioEarlyStopInput, PortfolioEarlyStopReason,
+        ProofPolicyEvaluator,
+    };
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    let resolver = w.reload(TRANSITIVITY, &producer, &export).unwrap();
+    assert_eq!(
+        read_claim_closure(&export).unwrap_err(),
+        "$: unknown field `definition`"
+    );
+    let policy = publish_policy();
+    let early = ProofPolicyEvaluator::new(policy.clone()).portfolio_early_stop_decision(
+        &PortfolioEarlyStopInput::new(
+            Some(PortfolioEarlyStopClass::KernelVerified),
+            [PortfolioEarlyStopClass::KernelVerified],
+        ),
+    );
+    assert!(!early.may_stop());
+    assert_eq!(
+        early.reason(),
+        PortfolioEarlyStopReason::ObservedClassNotSelectable
+    );
+    let verify = |policy: &VerifierPolicy, proof: Option<&[u8]>| {
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), policy, proof)
+    };
+    for unsupported in [
+        VerifierPolicy::development(),
+        policy.clone().with_checker_schema_version(2),
+        policy.clone().with_kernel_evidence_formats([]),
+    ] {
+        assert_eq!(
+            verify(&unsupported, Some(RUP)).unwrap_err(),
+            "source sequent requires an exact publish policy"
+        );
+    }
+    let foreign =
+        policy
+            .clone()
+            .with_effective_context(hash_text("other"), vec!["other".into()], true, None);
+    assert_eq!(
+        verify(&foreign, Some(RUP)).unwrap_err(),
+        "source-sequent.import.policy_context"
+    );
+    for proof in [b"1 0 0\n".as_slice(), &RUP[..RUP.len() - 3], b""] {
+        assert_eq!(
+            verify(&policy, Some(proof)).unwrap_err(),
+            "invalid LRAT proof"
+        );
+    }
+    let current = verify(&policy, Some(RUP)).unwrap().0;
+    for fault in 0..3 {
+        let mut saved = current.record().clone();
+        let result = saved
+            .records
+            .iter_mut()
+            .find(|r| r.identity == saved.targets[0])
+            .unwrap();
+        match fault {
+            0 => result.authority = "solver_trusted_batsat".into(),
+            1 => result.dependencies.clear(),
+            _ => result.evidence_hash = Some(hash_text("foreign").to_lower_hex()),
+        }
+        let stored = read_claim_closure(&claim_closure_json(&saved).unwrap()).unwrap();
+        assert_eq!(current.validate_stored(&stored).unwrap_err(), STALE);
+    }
+}
+
+#[test]
+fn strict_import_keeps_the_missing_inclusion_unproved() {
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    let client = TRANSITIVITY.replace(" & Y c= Z", "");
+    let resolver = w.reload(&client, &producer, &export).unwrap();
+    let check = check_imported_source_sequent(&resolver).unwrap();
+    let (core, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
+    assert_eq!(vcs.vcs()[0].premises.len(), 1);
+    assert_eq!(
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &publish_policy(), None)
+            .unwrap_err(),
+        "no guarded Vampire candidate for source sequent"
+    );
+    // Exercise both independent checks even though the search produced no candidate.
+    let digest = mizar_session::bridge_fingerprint_hash(
+        "mizar-atp/source-sequent/v1",
+        format!("{}\n{}", core.debug_text(), vcs.debug_text()).as_bytes(),
+    );
+    let (def, goal) = check.roots();
+    let wire = format!(
+        "refute-v1 {} {def} {goal}\nfresh 3 6\nfresh 4 7\nfresh 5 8\nfresh 2 9\n+ 13 6 7 9\n- 14 6 8 9\n",
+        digest.to_lower_hex()
+    );
+    let problem = mizar_kernel::sat_encoding::EncodedSatProblem::from_source_sequent(
+        &check,
+        &vcs.debug_text(),
+        wire.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        problem.check_source_elimination().unwrap_err(),
+        "source-sequent.kernel.incomplete_elimination"
+    );
+    assert_eq!(
+        mizar_kernel::sat_checker::check_lrat(&problem, RUP).unwrap_err(),
+        "invalid LRAT proof"
+    );
+}
+
+#[test]
+fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
+    let w = Workspace::new();
+    let (old, export) = w.published();
+    let before = w.reload(TRANSITIVITY, &old, &export).unwrap();
+    let (saved, candidate, original) =
+        evaluate_imported_source_sequent(&before, &export, snapshot(), &publish_policy(), None)
+            .unwrap();
+    let manifest = fs::read_to_string(w.root.join("app/Cargo.toml")).unwrap();
+    w.write(
+        "app/Cargo.toml",
+        &manifest
+            .replace("../v1", "../swap")
+            .replace("../v2", "../v1")
+            .replace("../swap", "../v2"),
+    );
+    let (new, updated) = w.published();
+    assert_ne!(old.package(), new.package());
+    assert_eq!(
+        w.reload(TRANSITIVITY, &new, &export).unwrap_err(),
+        "summary.foreign-module"
+    );
+    let after = w.reload(TRANSITIVITY, &new, &updated).unwrap();
+    assert_eq!(before.summary().source_hash, after.summary().source_hash);
+    let (current, _, problem) =
+        evaluate_imported_source_sequent(&after, &updated, snapshot(), &publish_policy(), None)
+            .unwrap();
+    assert_ne!(
+        current.record().policy_fingerprint,
+        saved.record().policy_fingerprint
+    );
+    assert_eq!(original.clauses(), problem.clauses());
+    assert_ne!(original.target_vc(), problem.target_vc());
+    assert_eq!(current.validate_stored(saved.record()).unwrap_err(), STALE);
+    let check = check_imported_source_sequent(&after).unwrap();
+    let (_, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
+    assert_eq!(
+        mizar_kernel::sat_encoding::EncodedSatProblem::from_source_sequent(
+            &check,
+            &vcs.debug_text(),
+            &candidate
+        )
+        .unwrap_err(),
+        "source-sequent.kernel.invalid_instance"
+    );
+}
+
+#[test]
+fn strict_import_rejects_unavailable_and_uncited_contracts() {
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    w.write("v1/src/secrets.miz", "private theorem Secret: thesis;");
+    for (client, expected) in [
+        (
+            TRANSITIVITY.replace(" by SubsetDef", ""),
+            "subset.import.missing_citation",
+        ),
+        (
+            TRANSITIVITY.replace("SubsetDef", "Unknown"),
+            "name.unresolved: Unknown",
+        ),
+        (
+            format!(
+                "import old.secrets; {}",
+                TRANSITIVITY.replace("SubsetDef", "Secret")
+            ),
+            "name.private: Secret",
+        ),
+        (
+            format!("import modern.subset as B; {TRANSITIVITY}"),
+            "name.ambiguous: c=",
+        ),
+    ] {
+        let graph = w.reload(&client, &producer, &export).unwrap();
+        assert_eq!(
+            evaluate_imported_source_sequent(&graph, &export, snapshot(), &publish_policy(), None)
+                .unwrap_err(),
+            expected
+        );
+    }
+    w.write("app/src/peer.miz", "import .client;");
+    assert_eq!(
+        w.reload(&format!("import .peer; {TRANSITIVITY}"), &producer, &export)
+            .unwrap_err(),
+        "graph.cycle"
+    );
+}
+
+#[test]
+fn strict_import_reconstructs_the_exact_export_before_search() {
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    let resolver = w.reload(TRANSITIVITY, &producer, &export).unwrap();
+    let mut summary = resolver.imports().summaries()[0].clone();
+    summary.exported_symbols[0]
+        .rendered_signature
+        .push_str(" stale");
+    summary.refresh_interface_hash().unwrap();
+    let altered = module_summary_json(&summary).unwrap();
+    for (field, replacement) in [
+        (
+            "schema",
+            CanonicalJson::string("mizar-proof/predicate-contract/v2"),
+        ),
+        (
+            "definition",
+            CanonicalJson::string(SUBSET.replace("x in Y", "x in X")),
+        ),
+        (
+            "tg_digest",
+            CanonicalJson::string(hash_text("another core").to_lower_hex()),
+        ),
+        ("summary", altered.clone()),
+    ] {
+        let CanonicalJson::Object(mut fields) = export.clone() else {
+            unreachable!()
+        };
+        fields.insert(field.into(), replacement);
+        let changed = CanonicalJson::Object(fields);
+        assert_eq!(
+            evaluate_imported_source_sequent(
+                &resolver,
+                &changed,
+                snapshot(),
+                &publish_policy(),
+                None
+            )
+            .unwrap_err(),
+            "source-sequent.export.contract_mismatch"
+        );
+    }
+    let summaries = BTreeMap::from([(producer.clone(), altered)]);
+    assert_eq!(
+        w.load(TRANSITIVITY, &summaries).unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    w.write("v1/src/subset.miz", &format!("\n{SUBSET}"));
+    assert_eq!(
+        w.reload(TRANSITIVITY, &producer, &export).unwrap_err(),
+        "summary.stale-source"
+    );
+}
+
+#[test]
+fn strict_import_does_not_observe_an_interrupted_replacement() {
+    let w = Workspace::new();
+    let (producer, export) = w.published();
+    let path = PublishedArtifactPath::new("subset.contract").unwrap();
+    let changed = SUBSET.replace("x in Y", "x in X");
+    w.write("v1/src/subset.miz", &changed);
+    let module = w.load_entry(&producer, &changed, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        publish_predicate_contract(&module, &w.root, &path).unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+    w.write(".mizar-artifact-tmp-partial-subset.contract", "incomplete");
+    let read = read_published_artifact(&w.root, &path, Default::default())
+        .unwrap()
+        .value;
+    assert_eq!(read, export);
+    assert_eq!(
+        w.reload(TRANSITIVITY, &producer, &read).unwrap_err(),
+        "summary.stale-source"
+    );
+    w.write("v1/src/subset.miz", SUBSET);
+    let restored = w.reload(TRANSITIVITY, &producer, &read).unwrap();
+    let claim =
+        evaluate_imported_source_sequent(&restored, &read, snapshot(), &publish_policy(), None)
+            .unwrap()
+            .0;
+    assert_eq!(claim.record().decisions[0].disposition, "independent");
+}

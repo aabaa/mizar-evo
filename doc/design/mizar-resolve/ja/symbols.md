@@ -198,7 +198,7 @@ attribute name を解決し、argument は後続の checker-owned payload extrac
 
 | Declaration family | Resolver-owned signature payload |
 |---|---|
-| structure | constructor spelling、表現済み parent/inheritance mention、field/member name、property name、selector/member structural path、recovery state。field typing と inheritance validity は checker-owned。 |
+| structure | constructor spelling、表現済み parent/inheritance mention、field/member name、property name、selector/member structural path、recovery state。selector の綴りには型の前の field 識別子を使う。field typing と inheritance validity は checker-owned。 |
 | mode | mode constructor spelling、存在する場合の label、locus/template slot、表現済み type-parameter surface、radix または parent mode mention、source arity。type expression validity は checker-owned。 |
 | attribute | attribute constructor spelling、存在する場合の label、optional parameter prefix、locus/template slot、存在する場合の antonym/synonym role、syntactic target mention。attribute consistency は checker-owned。 |
 | predicate | 存在する場合の predicate label、predicate pattern または notation spelling、locus/template slot、syntactic arity、表現済み definiens/proposition anchor。formula typing と logical equivalence は checker/proof-owned。 |
@@ -234,6 +234,8 @@ resolver extraction は scheme declaration を external source-role dependency g
 scheme/template module symbol を創作しない。
 
 ## Duplicate、Conflict、Overload
+
+functor の性質を表す接尾節は同一ブロック内で直前の functor 宣言ごとに重複を判定する。同じ宣言での反復は衝突する。節の連続性は Checker が完全な構文で検査し、収集時には性質の証明を与えない。
 
 duplicate detection は name-level かつ kind-family specific である:
 

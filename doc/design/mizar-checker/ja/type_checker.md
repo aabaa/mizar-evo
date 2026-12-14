@@ -3050,16 +3050,18 @@ test consumer は参照・application の各 map と元 target link を既存 Re
 
 `check_source_algorithm_types(&SurfaceResolvedArena, &TypedArena, &SymbolEnv)` はソース・環境・中立 typed 表と algorithm 所有者の完全な対応を認証し、借用型の opaque `SourceAlgorithmCheck` を返す。既存 BindingEnv と項・式推論で object 仮引数、順序付き初期化 var/const/ghost-var、宣言・使用同一性、推論型と期待 return 型を保持する。平坦な契約 profile は直接変数への代入、等式または prefix not 一つで否定した等式 assert、末尾 return も受理し、代入先には値を読み出さず実際の BindingId を渡す。result は任意の等式 ensures だけに可視とし、宣言順序で shadowing・前方参照を判定し、assert と ensures の所有者を区別してどちらも仮定しない。prefix 否定は assert・限定 if 条件・限定 while guard に対応し、実 node・等式の子・個別に検査した項出現を保持する。否定した ensures/requires や式の置換による近道は認めない。封印は不変の typed・binding・inference・owner データだけを公開し、生の resolver 権限を渡さない。field 代入先、対応 loop invariant 以外の注釈、justification、他の契約、記載された有界 shell 以外の制御、入れ子 snapshot、呼出し、リテラルは未対応とする。別の空 interface profile は、仮引数なし・bare return の先行 void algorithm と後続 claim target を実 local algorithm symbol により認証し、空 binding/inference table はその algorithm のみを表す。入れ子 theorem は `check_theorem_skeletons` が所有し、証明・全域性・登録承認を与えない。
 
-A-BOOL の `check_source_boolean_algorithm_types` は実 library Mode symbol/environment を渡して同じ checker を使う。`TypeHeadRef::Mode`、完全な source/typed 対応、明示 base.boolean import、不変 input/result と false/true の出現を保持する。private 推論経路は引数・属性のない指定された厳密な nominal Mode だけを保持し、通常の正規化は変更しない。両分岐の値 return を要求し、実行 choice を拒否する。これは仮の型検査であり、foundation と E2/E4 の承認は選択 library を認証する VC consumer が担う。 terminating Boolean Algorithm では、省略可能なラベルとコロンを実際の公開名と区別して検査する。
+A-BOOL の `check_source_boolean_algorithm_types` は実 library Mode symbol/environment を渡して同じ checker を使う。`TypeHeadRef::Mode`、完全な source/typed 対応、明示 base.boolean import、不変 input/result と false/true の出現を保持する。private 推論経路は引数・属性のない指定された厳密な nominal Mode だけを保持し、通常の正規化は変更しない。各末尾分岐に完全な値 return または明示 fail を要求し、実行 choice を拒否する。これは仮の型検査であり、foundation と E2/E4 の承認は選択 library を認証する VC consumer が担う。 terminating Boolean Algorithm では、省略可能なラベルとコロンを実際の公開名と区別して検査する。
 
 後続の公開定理では Boolean リテラルの等式、先行する局所定理の引用、同じ解決済み Algorithm の順序付き適用を保持する。各計算は呼出しの後に独自の evidence、timeout、nest を持つ。不正、重複、廃止済み、順序違反の指定は拒否する。この検査で事実は承認しない。
 
 
-有界 if 分岐では、既存の束縛推論を用いて入れ子 return・bare-fail・if 文と等式条件を認証する。bare fail は nonterminating algorithm の runtime に限り、分岐内の宣言・snapshot と報告 payload は拒否する。
+object profile の有界 if 分岐では、既存の束縛推論を用いて入れ子 return・fail・if 文と等式条件を認証する。失敗は `fail("literal");` の形で nonterminating object algorithm の runtime に限り、分岐内の宣言・snapshot は拒否する。
 
 ### Algorithm ordinary occurrence intake
 既存symbol/source/neutral認証後、object結果branchは[Resolver通常occurrence](../../mizar-resolve/ja/names.md#algorithm-ordinary-variable-occurrences)を取り込む。元binder node/range/kind/scopeで各宣言を従来の挿入位置のChecker BindingIdへ対応させ、生成resultは分離する。全参照の網羅とrole/identity検査によりResolver targetを通常useに使用し、BindingEnv名lookupへのfallbackやid/ordinal castは行わない。
 既存context、binding可視性/type site、引数/header入力、生成resultの順序、inference/owner/snapshot/Core出力を保持する。厳密なensures特殊resultだけ生成bindingを使い、snapshot captureのBindingEnv選択は保持する。引数なしvoid/claim branchとruntime choice型付けは変更しない。scope失敗はalgorithms.unsupported_source_typesへ変換し、先行SymbolEnv errorを優先する。既存API基礎テストと実sourceの下位表で初期化shadowing、全参照role、result scope、出力同一性を検証する。
+
+Boolean profile を複数の requires/ensures、否定等式、初期化済みの最上位 var/const、入れ子分岐内の代入、文字列リテラル付き fail へ拡張する。unsafe ensures は型検査のみ、unsafe terminating の `declared_terminating()` は false であり、証明権限を与えない。未選択分岐を含む全経路の形を検査する。入力と const は不変で、ghost 書込み、実行 choice、付随 check、末尾の不完全分岐を拒否する。任意の先行 local automatic structure は Boolean の保存 field をちょうど二つ持つ。実際の constructor と所有 selector を source symbol environment で認証し、`field_index(site)` が FieldArgument・field Lvalue・SelectorAccess の宣言順を示す。selector 読書きは root Binding 参照を保持し、constructor 引数と保存した scalar 読取りには通常の推論を使う。aggregate 全体のアクセスは拒否する。scalar 同時代入は相異なる mutable target 二つと純粋 Boolean 変数の通常の Kuratowski 集合列挙だけを許し、三つの参照すべてと反復成分の binding 同一性を検査する。成分 lowering、読取りの固定、証明義務は Core が担う。
 
 ## Source attributed argument widening
 

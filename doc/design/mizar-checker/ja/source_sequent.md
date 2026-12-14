@@ -14,6 +14,42 @@ formula は既存 `FormulaKind` を使う。量化には明示的な型 guard、
 guarded iff を保持する。引用した定義だけを前提に含める。
 consumer はこの不変な結果から lowering し、候補データとの一致を再検査する。
 
-証明を受理する経路ではない。一般 root 選択、import した定義、Kernel の候補証拠検査は
+証明を受理する経路ではない。一般 root 選択、Kernel の候補証拠検査は
 各所有 phase に残す。テストは実際の Base client、包含削除、前提権限と上限、
 競合、型、provenance、束縛変数名の変更、決定性を検査する。
+
+`check_predicate_contract` は公開定義単独のソース全体を検査する。
+`check_imported_source_sequent` はその検査とローカル定理の検査を共用する。
+一つの import、定理と明示的な引用を要求し、すべての述語出現と引用が同じ元宣言を
+参照することを確認する。定義元ソースと引用側の範囲を保持し、定義の同値式だけを
+証明の文脈に含める。
+
+`check_module_references` は別途 `ModuleResolver` から entry module の元の参照箇所を
+取得する。import 先の package/module identity と symbol anchor から元の述語・定理・
+Algorithm 宣言を選び、呼出し側が用意した signature は使わない。二項述語の仮引数は
+pattern 順、Algorithm は parameter 順であり、定義の外側の束縛から object/set 型を
+得る。仮引数の重複、template、複合型、複合実引数はこの限定 profile の対象外とする。
+単純な実引数には外側の束縛が必要で、set から object への widening のみを認める。
+個数違反は `checker.arity`、束縛・型違反は `checker.operand-type`、未対応の適用構造は
+`checker.unsupported-application` とする。membership は解決済み core identity を使う。
+引用は証明本体を調べずに対象宣言を照合する。同じ occurrence table を返すこの検査は、
+証明・contract・本体の妥当性検査・実行の受理権限を与えない。
+
+## ローカル定義
+
+空の列挙集合は set 型の項 `DefinitionExpr::EmptySet` とする。非空の列挙集合は抽出段階で
+`checker.definition.extraction.nonempty_enumeration`、定義中の記号への自己参照は
+定義受理段階で `checker.definition.circular` として拒否する。
+
+`check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。論理ガードが真でも静的な拡大は set から object のみである。
+
+対象は二項中置述語、名前付き functor、属性付き set、Mode 適用、先行する存在証明の引用、閉じた定理である。再定義は元の root を保ち、ラベル指定がない場合は radix が厳密に狭まる一意な対象を要求する。局所束縛 `core` は適用と再定義対象の同名の修飾子を隠す。保留中の自己参照は宣言追加前に拒否する。各枝のガードを保持し、全明示条件の論理和の否定を残余とする。import、別名、再帰、実行による正当化は扱わない。[Kernel](../../mizar-kernel/ja/checker.md) が証明を検査する。
+
+## Public Enum Policy
+
+| Public enum | Compatibility policy |
+| --- | --- |
+| `DefinitionRole` | `#[non_exhaustive]` 未対応の役割を拒否する。 |
+| `DefinitionExpr` | `#[non_exhaustive]` 未対応式を拒否する。 |
+
+この module が所有する exhaustive public enum exception はない。

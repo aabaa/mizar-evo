@@ -328,7 +328,7 @@ literal top-level public item:
 ### `source_sequent`
 
 Source: `crates/mizar-core/src/source_sequent.rs`. Spec: [source_sequent.md](./source_sequent.md).
-public item: `SourceSequentCheck` (検査済み結果の再 export), `lower_source_sequent`.
+public item: `DefinitionExpr`, `DefinitionItem`, `DefinitionRole`, `DefinitionSequence`, `SourceSequentCheck` (検査済み結果の再 export), `lower_source_sequent`.
 
 ## Cross-Cutting Test And Guard Evidence
 

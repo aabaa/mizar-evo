@@ -647,6 +647,7 @@ pub struct SourceAlgorithmCheck<'a> {
     algorithm: (TypedNodeId, SymbolId),
     declared_terminating: bool,
     snapshots: BTreeMap<TypedNodeId, (String, Vec<BindingId>)>,
+    field_indices: BTreeMap<TypedNodeId, usize>,
 }
 
 /// Checked unary call inputs; this seal requests later reasoning without admitting it.
@@ -1084,6 +1085,7 @@ pub fn check_source_unary_child_call<'a>(
             algorithm: (TypedNodeId::new(algorithm.index()), symbol),
             declared_terminating: terminating,
             snapshots: BTreeMap::new(),
+            field_indices: BTreeMap::new(),
         });
         returns.push(TypedNodeId::new(statement.index()));
         arguments.push(TypedNodeId::new(argument.index()));
@@ -1124,6 +1126,11 @@ impl SourceAlgorithmCheck<'_> {
     /// Returns source-ordered visible binding identities at each flat snapshot.
     pub const fn snapshots(&self) -> &BTreeMap<TypedNodeId, (String, Vec<BindingId>)> {
         &self.snapshots
+    }
+
+    /// Returns the declaration-ordered stored component for an authenticated field site.
+    pub fn field_index(&self, site: TypedNodeId) -> Option<usize> {
+        self.field_indices.get(&site).copied()
     }
 
     /// Returns the actual algorithm source node and resolver identity.
@@ -1203,6 +1210,22 @@ fn check_source_algorithm_types_with_mode<'a>(
             || matches!(current.kind(), K::Root) != (id == root)
         {
             return Err(invalid());
+        }
+        if boolean.is_some()
+            && matches!(
+                current.kind(),
+                K::AssignmentStatement | K::VariableDeclaration
+            )
+        {
+            for &child in current.children() {
+                if let K::Token(token) = node(child)?.kind() {
+                    match token.text.as_ref() {
+                        "ghost" => return Err("algorithms.unsupported_ghost_write".into()),
+                        "as" => return Err("algorithms.obsolete_declaration".into()),
+                        _ => {}
+                    }
+                }
+            }
         }
         let expected = crate::typed_ast::TypedNode::new(
             format!("{:?}", current.kind()),
@@ -1307,11 +1330,24 @@ fn check_source_algorithm_types_with_mode<'a>(
             return Err(invalid());
         }
         // Following theorem justifications are separate proof obligations.
-        rest.split_at_checked(1).ok_or_else(invalid)?
+        let count = if rest.first().is_some_and(|id| {
+            node(*id).is_ok_and(|n| {
+                n.children()
+                    .iter()
+                    .any(|child| node(*child).is_ok_and(|n| n.kind() == &K::StructureDefinition))
+            })
+        }) {
+            2
+        } else {
+            1
+        };
+        rest.split_at_checked(count).ok_or_else(invalid)?
     } else {
         (items, &[][..])
     };
-    if let [block, claim] = items {
+    if boolean.is_none()
+        && let [block, claim] = items
+    {
         let [definition, algorithm, end, semi] = parts(*block, &K::DefinitionBlockItem)? else {
             return Err(invalid());
         };
@@ -1413,8 +1449,14 @@ fn check_source_algorithm_types_with_mode<'a>(
             algorithm: (TypedNodeId::new(algorithm.index()), owner.symbol().clone()),
             declared_terminating: false,
             snapshots: BTreeMap::new(),
+            field_indices: BTreeMap::new(),
         });
     }
+    let (structure_block, items) = if boolean.is_some() && items.len() == 2 {
+        (Some(items[0]), &items[1..])
+    } else {
+        (None, items)
+    };
     let [block] = items else {
         return Err(invalid());
     };
@@ -1441,16 +1483,78 @@ fn check_source_algorithm_types_with_mode<'a>(
             tokens(&[(head, "object")])
         }
     };
+    let mut field_indices = BTreeMap::new();
+    let mut field_names = Vec::new();
+    let mut structure_name = None;
+    if let Some(structure_block) = structure_block {
+        let [definition, structure, end, semi] = parts(structure_block, &K::DefinitionBlockItem)?
+        else {
+            return Err(invalid());
+        };
+        tokens(&[(*definition, "definition"), (*end, "end"), (*semi, ";")])?;
+        let [keyword, pattern, where_kw, first, second, end, semi] =
+            parts(*structure, &K::StructureDefinition)?
+        else {
+            return Err(invalid());
+        };
+        tokens(&[
+            (*keyword, "struct"),
+            (*where_kw, "where"),
+            (*end, "end"),
+            (*semi, ";"),
+        ])?;
+        let name = identifier(only(*pattern, &K::StructurePattern)?)?;
+        let structure_anchor = node(*structure)?.origin().anchor();
+        let mut owners = symbols.symbols().iter().filter(|entry| {
+            entry.kind() == SymbolKind::Structure && entry.origin().anchor() == structure_anchor
+        });
+        let owner = owners.next().ok_or_else(invalid)?;
+        if owners.next().is_some()
+            || owner.primary_spelling() != name
+            || !mizar_resolve::symbols::source_constructor_formals(source, symbols, owner.symbol())?
+                .is_empty()
+        {
+            return Err(invalid());
+        }
+        for field in [first, second] {
+            let [keyword, name, arrow, ty, semi] = parts(*field, &K::StructureField)? else {
+                return Err(invalid());
+            };
+            tokens(&[(*keyword, "field"), (*arrow, "->"), (*semi, ";")])?;
+            check_type(*ty)?;
+            let spelling = identifier(*name)?;
+            let field_anchor = node(*field)?.origin().anchor();
+            let mut selectors = symbols.symbols().iter().filter(|entry| {
+                entry.kind() == SymbolKind::Selector && entry.origin().anchor() == field_anchor
+            });
+            let selector = selectors.next().ok_or_else(invalid)?;
+            if selectors.next().is_some()
+                || selector.primary_spelling() != spelling
+                || field_names.contains(&spelling)
+            {
+                return Err(invalid());
+            }
+            field_names.push(spelling);
+        }
+        structure_name = Some(name);
+    }
     check_type(*parameter_type)?;
     let algorithm_parts = parts(*algorithm, &K::AlgorithmDefinition)?;
     let (declared_terminating, algorithm_parts) = if let [termination, rest @ ..] = algorithm_parts
         && node(*termination)?.kind() == &K::AlgorithmTerminationClause
     {
-        tokens(&[(
-            only(*termination, &K::AlgorithmTerminationClause)?,
-            "terminating",
-        )])?;
-        (true, rest)
+        let safe = match parts(*termination, &K::AlgorithmTerminationClause)? {
+            [keyword] => {
+                tokens(&[(*keyword, "terminating")])?;
+                true
+            }
+            [unsafe_kw, keyword] if boolean.is_some() => {
+                tokens(&[(*unsafe_kw, "unsafe"), (*keyword, "terminating")])?;
+                false
+            }
+            _ => return Err(invalid()),
+        };
+        (safe, rest)
     } else {
         (false, algorithm_parts)
     };
@@ -1458,7 +1562,10 @@ fn check_source_algorithm_types_with_mode<'a>(
         return Err(invalid());
     };
     let header = if boolean.is_some()
-        && declared_terminating
+        && node(*algorithm)?
+            .children()
+            .first()
+            .is_some_and(|id| node(*id).is_ok_and(|n| n.kind() == &K::AlgorithmTerminationClause))
         && let [label, colon, rest @ ..] = header
         && matches!(node(*colon)?.kind(), K::Token(t) if t.text.as_ref() == ":")
     {
@@ -1490,11 +1597,38 @@ fn check_source_algorithm_types_with_mode<'a>(
         return Err(invalid());
     };
     tokens(&[(*do_kw, "do"), (*end, "end")])?;
-    let ensures = match clauses {
-        [] => None,
-        [ensures] if node(*ensures)?.kind() == &K::AlgorithmEnsuresClause => Some(*ensures),
-        _ => return Err(invalid()),
-    };
+    let mut ensures_clauses = Vec::new();
+    let mut requires_clauses = Vec::new();
+    for clause in clauses {
+        match node(*clause)?.kind() {
+            K::AlgorithmEnsuresClause => {
+                let expression = match parts(*clause, &K::AlgorithmEnsuresClause)? {
+                    [keyword, expression] => {
+                        tokens(&[(*keyword, "ensures")])?;
+                        *expression
+                    }
+                    [unsafe_kw, keyword, expression] if boolean.is_some() => {
+                        tokens(&[(*unsafe_kw, "unsafe"), (*keyword, "ensures")])?;
+                        *expression
+                    }
+                    _ => return Err(invalid()),
+                };
+                ensures_clauses.push((*clause, expression));
+            }
+            K::AlgorithmRequiresClause if boolean.is_some() && ensures_clauses.is_empty() => {
+                let [keyword, expression] = parts(*clause, &K::AlgorithmRequiresClause)? else {
+                    return Err(invalid());
+                };
+                tokens(&[(*keyword, "requires")])?;
+                requires_clauses.push(*expression);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if boolean.is_none() && ensures_clauses.len() > 1 {
+        return Err(invalid());
+    }
+    let ensures = ensures_clauses.first().map(|(clause, _)| *clause);
     let occurrences = SourceVariableScopeResolver::resolve_algorithm_occurrences(source, symbols)
         .map_err(|_| invalid())?;
     let body_statements = parts(*statements, &K::AlgorithmStatementList)?;
@@ -1576,12 +1710,17 @@ fn check_source_algorithm_types_with_mode<'a>(
     let mut formulas = Vec::new();
     let mut equality_sites = Vec::new();
     let mut assignment_targets = BTreeMap::new();
-    let result_binding = if let Some(ensures) = ensures {
-        let [ensures_kw, expression] = parts(ensures, &K::AlgorithmEnsuresClause)? else {
-            return Err(invalid());
-        };
-        tokens(&[(*ensures_kw, "ensures")])?;
-        equality_sites.push((*expression, ensures_context));
+    equality_sites.extend(
+        requires_clauses
+            .into_iter()
+            .map(|expression| (expression, definition_context)),
+    );
+    let result_binding = if ensures.is_some() {
+        equality_sites.extend(
+            ensures_clauses
+                .iter()
+                .map(|(_, expression)| (*expression, ensures_context)),
+        );
         Some(bindings.insert(BindingDraft {
             spelling: "result".into(),
             kind: BindingKind::Generated,
@@ -1609,12 +1748,24 @@ fn check_source_algorithm_types_with_mode<'a>(
                 return Err(invalid());
             }
             Ok(token)
+        } else if boolean.is_some() && node(term)?.kind() == &K::SelectorAccess {
+            let [base, dot, field] = parts(term, &K::SelectorAccess)? else {
+                return Err(invalid());
+            };
+            tokens(&[(*dot, ".")])?;
+            if !field_names.contains(&identifier(*field)?) {
+                return Err("algorithms.unknown_field".into());
+            }
+            only(*base, &K::TermReference)
         } else {
             only(term, &K::TermReference)
         }
     };
+    let mut aggregate_bindings = BTreeSet::new();
+    let mut tuple_repeats = Vec::new();
     let mut runtime_choice = None;
     let mut local_names = BTreeSet::new();
+    let mut mutable_bindings = BTreeSet::new();
     let mut snapshots = BTreeMap::new();
     let mut snapshot_names = BTreeSet::new();
     let mut statement_order = body_statements.to_vec();
@@ -1760,7 +1911,8 @@ fn check_source_algorithm_types_with_mode<'a>(
             if !matches!(
                 node(*child)?.kind(),
                 K::IfStatement | K::ReturnStatement | K::FailStatement
-            ) {
+            ) && !(boolean.is_some() && node(*child)?.kind() == &K::AssignmentStatement)
+            {
                 return Err(invalid());
             }
         }
@@ -1770,19 +1922,32 @@ fn check_source_algorithm_types_with_mode<'a>(
     if boolean.is_some() {
         let mut lists = vec![body_statements];
         while let Some(list) = lists.pop() {
-            let [statement] = list else {
+            let (statement, preceding) = list.split_last().ok_or_else(invalid)?;
+            if preceding.iter().any(|id| {
+                !node(*id).is_ok_and(|n| {
+                    matches!(
+                        n.kind(),
+                        K::VariableDeclaration | K::AssignmentStatement | K::IfStatement
+                    )
+                })
+            }) {
                 return Err(invalid());
-            };
+            }
             match node(*statement)?.kind() {
                 K::ReturnStatement if node(*statement)?.children().len() == 3 => {}
+                K::FailStatement => {}
                 K::IfStatement => {
-                    let [_, _, _, yes, _, no, _, _] = node(*statement)?.children() else {
+                    let [_, _, _, yes, tail @ ..] = node(*statement)?.children() else {
                         return Err(invalid());
                     };
-                    lists.extend([
-                        parts(*yes, &K::AlgorithmStatementList)?,
-                        parts(*no, &K::AlgorithmStatementList)?,
-                    ]);
+                    lists.push(parts(*yes, &K::AlgorithmStatementList)?);
+                    match tail {
+                        [_, no] if node(*no)?.kind() == &K::IfStatement => {
+                            lists.push(std::slice::from_ref(no))
+                        }
+                        [_, no, _, _] => lists.push(parts(*no, &K::AlgorithmStatementList)?),
+                        _ => return Err(invalid()),
+                    }
                 }
                 _ => return Err(invalid()),
             }
@@ -1792,11 +1957,20 @@ fn check_source_algorithm_types_with_mode<'a>(
         match node(*statement)?.kind() {
             K::IfStatement => {}
             K::FailStatement => {
-                let [fail_kw, semi] = node(*statement)?.children() else {
+                let [fail_kw, open, message, close, semi] = node(*statement)?.children() else {
                     return Err(invalid());
                 };
-                tokens(&[(*fail_kw, "fail"), (*semi, ";")])?;
-                if declared_terminating {
+                tokens(&[
+                    (*fail_kw, "fail"),
+                    (*open, "("),
+                    (*close, ")"),
+                    (*semi, ";"),
+                ])?;
+                if !matches!(node(*message)?.kind(), K::Token(token) if token.kind == SurfaceTokenKind::StringLiteral)
+                {
+                    return Err(invalid());
+                }
+                if declared_terminating && boolean.is_none() {
                     return Err(invalid());
                 }
             }
@@ -1838,6 +2012,9 @@ fn check_source_algorithm_types_with_mode<'a>(
                     BindingKind::LetBinding,
                     &local,
                 ));
+                if keyword == "var" {
+                    mutable_bindings.insert(binding);
+                }
                 source_binding_sites.push((
                     *binder,
                     binding,
@@ -1845,7 +2022,41 @@ fn check_source_algorithm_types_with_mode<'a>(
                     body_scope.clone(),
                 ));
                 let term = only(*initializer, &K::TermExpression)?;
-                uses.push((term, term_token(term)?, body_context, Some(binding), false));
+                if boolean.is_some() && node(term)?.kind() == &K::StructureConstructor {
+                    let [name, open, first, comma, second, close] =
+                        parts(term, &K::StructureConstructor)?
+                    else {
+                        return Err(invalid());
+                    };
+                    tokens(&[(*open, "("), (*comma, ","), (*close, ")")])?;
+                    let name = only(only(*name, &K::QualifiedSymbol)?, &K::PathSegment)?;
+                    if !matches!(node(name)?.kind(), K::Token(t)
+                        if matches!(t.kind, SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol)
+                        && structure_name == Some(t.text.as_ref()))
+                    {
+                        return Err("algorithms.unknown_structure_constructor".into());
+                    }
+                    let mut fields = BTreeSet::new();
+                    for argument in [first, second] {
+                        let [name, colon, value] = parts(*argument, &K::FieldArgument)? else {
+                            return Err(invalid());
+                        };
+                        tokens(&[(*colon, ":")])?;
+                        let index = field_names
+                            .iter()
+                            .position(|name_| *name_ == identifier(*name).unwrap_or(""))
+                            .ok_or_else(|| "algorithms.unknown_field".to_owned())?;
+                        if !fields.insert(index) {
+                            return Err(invalid());
+                        }
+                        field_indices.insert(TypedNodeId::new(argument.index()), index);
+                        let term = only(*value, &K::TermExpression)?;
+                        uses.push((term, term_token(term)?, body_context, None, false));
+                    }
+                    aggregate_bindings.insert(binding);
+                } else {
+                    uses.push((term, term_token(term)?, body_context, Some(binding), false));
+                }
             }
             K::SnapshotStatement => {
                 let [keyword, name, semi] = node(*statement)?.children() else {
@@ -1859,15 +2070,81 @@ fn check_source_algorithm_types_with_mode<'a>(
                 snapshots.insert(TypedNodeId::new(statement.index()), (name, Vec::new()));
             }
             K::AssignmentStatement => {
-                let [target, assign, value, semi] = node(*statement)?.children() else {
-                    return Err(invalid());
+                let (targets, value) = match node(*statement)?.children() {
+                    [target, assign, value, semi] => {
+                        tokens(&[(*assign, ":="), (*semi, ";")])?;
+                        (vec![*target], *value)
+                    }
+                    [open, first, comma, second, close, assign, value, semi]
+                        if boolean.is_some() =>
+                    {
+                        tokens(&[
+                            (*open, "("),
+                            (*comma, ","),
+                            (*close, ")"),
+                            (*assign, ":="),
+                            (*semi, ";"),
+                        ])?;
+                        (vec![*first, *second], *value)
+                    }
+                    _ => return Err(invalid()),
                 };
-                tokens(&[(*assign, ":="), (*semi, ";")])?;
-                let target_token = only(*target, &K::Lvalue)?;
-                let term = only(*value, &K::TermExpression)?;
-                uses.push((*target, target_token, body_context, None, false));
-                uses.push((term, term_token(term)?, body_context, None, false));
-                assignment_targets.insert(term, *target);
+                for target in &targets {
+                    let p = parts(*target, &K::Lvalue)?;
+                    let token = match p {
+                        [token] => *token,
+                        [token, dot, field] if boolean.is_some() && targets.len() == 1 => {
+                            tokens(&[(*dot, ".")])?;
+                            let index = field_names
+                                .iter()
+                                .position(|name| *name == identifier(*field).unwrap_or(""))
+                                .ok_or_else(|| "algorithms.unknown_field".to_owned())?;
+                            field_indices.insert(TypedNodeId::new(target.index()), index);
+                            *token
+                        }
+                        _ => return Err(invalid()),
+                    };
+                    uses.push((*target, token, body_context, None, false));
+                }
+                if targets.len() == 2 {
+                    if identifier(only(targets[0], &K::Lvalue)?)?
+                        == identifier(only(targets[1], &K::Lvalue)?)?
+                    {
+                        return Err("algorithms.repeated_tuple_target".into());
+                    }
+                    let outer = only(value, &K::TermExpression)?;
+                    let [open, singleton, comma, pair, close] = parts(outer, &K::SetEnumeration)?
+                    else {
+                        return Err("algorithms.invalid_tuple_decomposition".into());
+                    };
+                    tokens(&[(*open, "{"), (*comma, ","), (*close, "}")])?;
+                    let [open, first, close] =
+                        parts(only(*singleton, &K::TermExpression)?, &K::SetEnumeration)?
+                    else {
+                        return Err(invalid());
+                    };
+                    tokens(&[(*open, "{"), (*close, "}")])?;
+                    let [open, repeated, comma, second, close] =
+                        parts(only(*pair, &K::TermExpression)?, &K::SetEnumeration)?
+                    else {
+                        return Err(invalid());
+                    };
+                    tokens(&[(*open, "{"), (*comma, ","), (*close, "}")])?;
+                    let terms = [*first, *repeated, *second]
+                        .map(|id| only(id, &K::TermExpression))
+                        .into_iter()
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for (index, term) in terms.iter().enumerate() {
+                        let token = only(*term, &K::TermReference)?;
+                        uses.push((*term, token, body_context, None, false));
+                        assignment_targets.insert(*term, targets[usize::from(index == 2)]);
+                    }
+                    tuple_repeats.push((terms[0], terms[1]));
+                } else {
+                    let term = only(value, &K::TermExpression)?;
+                    uses.push((term, term_token(term)?, body_context, None, false));
+                    assignment_targets.insert(term, targets[0]);
+                }
             }
             K::AssertStatement => {
                 let [assert, expression, semi] = node(*statement)?.children() else {
@@ -1928,7 +2205,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         let equality = if typed
             .node(TypedNodeId::new(outer.index()))
             .is_some_and(|node| node.kind.as_str() == "PrefixFormula(Not)")
-            && context == body_context
+            && (context == body_context || boolean.is_some())
         {
             let [not, child] = node(outer)?.children() else {
                 return Err(invalid());
@@ -2152,6 +2429,9 @@ fn check_source_algorithm_types_with_mode<'a>(
                 node: site.node(),
                 role: "algorithm.return".into(),
             };
+            if let Some(local) = initialized_binding {
+                binding_types.insert(local, *return_type);
+            }
             terms.push(
                 TermInput::new(site, context, range(term)?, TermKind::Numeral)
                     .with_result_type(ty)
@@ -2188,7 +2468,32 @@ fn check_source_algorithm_types_with_mode<'a>(
                 .get(&reference.binding())
                 .ok_or_else(invalid)?
         };
-        let ty = *binding_types.get(&binding).ok_or_else(invalid)?;
+        if boolean.is_some()
+            && node(term)?.kind() == &K::Lvalue
+            && !mutable_bindings.contains(&binding)
+        {
+            return Err("algorithms.immutable_assignment_target".into());
+        }
+        let field_site = if node(term)?.kind() == &K::SelectorAccess {
+            let field = node(term)?.children()[2];
+            let index = field_names
+                .iter()
+                .position(|name| *name == identifier(field).unwrap_or(""))
+                .ok_or_else(invalid)?;
+            field_indices.insert(TypedNodeId::new(term.index()), index);
+            true
+        } else {
+            field_indices.contains_key(&TypedNodeId::new(term.index()))
+        };
+        if boolean.is_some() && (aggregate_bindings.contains(&binding) != field_site) {
+            return Err("algorithms.unsupported_aggregate_access".into());
+        }
+        let ty = if field_site {
+            *return_type
+        } else {
+            *binding_types.get(&binding).ok_or_else(invalid)?
+        };
+
         let typed_node = TypedNodeId::new(term.index());
         let type_input = |ty, role: &str| {
             Ok::<_, String>(TypeExpressionInput::new(
@@ -2335,6 +2640,18 @@ fn check_source_algorithm_types_with_mode<'a>(
         formulas,
         boolean.map(|(_, mode)| mode),
     );
+    for (first, repeated) in tuple_repeats {
+        let reference = |node: ResolvedNodeId| {
+            inference
+                .terms()
+                .iter()
+                .find(|(_, term)| term.site.node() == TypedNodeId::new(node.index()))
+                .and_then(|(_, term)| term.reference.as_ref())
+        };
+        if reference(first).is_none() || reference(first) != reference(repeated) {
+            return Err("algorithms.invalid_tuple_decomposition".into());
+        }
+    }
     if !inference.diagnostics().is_empty()
         || !inference.facts().is_empty()
         || !inference.candidate_sets().is_empty()
@@ -2532,6 +2849,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         algorithm: (TypedNodeId::new(algorithm.index()), owner.symbol().clone()),
         declared_terminating,
         snapshots,
+        field_indices,
     })
 }
 

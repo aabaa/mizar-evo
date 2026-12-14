@@ -210,7 +210,7 @@ For unrecovered ordinary structures, complete direct name/of/over/bracket parame
 
 | Declaration family | Resolver-owned signature payload |
 |---|---|
-| structure | Constructor spelling, represented parent/inheritance mentions, field/member names, property names, selector/member structural paths, and recovery state. Field typing and inheritance validity are checker-owned. |
+| structure | Constructor spelling, represented parent/inheritance mentions, field/member names, property names, selector/member structural paths, and recovery state. A selector takes its spelling from the field identifier before its type. Field typing and inheritance validity are checker-owned. |
 | mode | Mode constructor spelling, label when present, locus/template slots, represented type-parameter surface, radix or parent mode mentions, and source arity. Type expression validity is checker-owned. |
 | attribute | Attribute constructor spelling, label when present, optional parameter prefix, locus/template slots, antonym/synonym role if present, and syntactic target mentions. Attribute consistency is checker-owned. |
 | predicate | Predicate label when present, predicate pattern or notation spelling, locus/template slots, syntactic arity, and represented definiens/proposition anchors. Formula typing and logical equivalence are checker/proof-owned. |
@@ -250,6 +250,8 @@ source-role dependency gap and does not fabricate scheme/template module
 symbols.
 
 ## Duplicates, Conflicts, And Overloads
+
+For a functor property suffix the preceding functor shell in the same block owns the conflict partition. Repeated properties on that declaration collide. Checker verifies consecutive attachment against full syntax and proves no property at collection time.
 
 Duplicate detection is name-level and kind-family specific:
 

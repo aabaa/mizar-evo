@@ -189,6 +189,15 @@ E2 とは独立に検査する。同じ返却 ordinal の result guard と postc
 immutable parameter と単一の値 Return に限定され、Boolean/branch は対象外である。
 構造的 CFG の void transport はこの admission の対象外のままである。
 
+状態拡張は [finite computation](computation.md) が所有し、完全な Boolean guard を持つ
+初期化済み local、代入、入れ子分岐、複数の requires/plain ensures と semantic failure を
+認める。scalar 遷移の前に、既存の有限 record 規則と検査済み 0/1 witness による固定の
+TG Pair/extensionality 導出を検査する。四つの Kuratowski encoding は相異なり一意に分解でき、
+二キー record の射影は宣言順の成分を復元し、Boolean 成分の置換は sibling と完全 guard を
+保存する。VC が source の constructor/owning-field 順序と正確な scalarization、tuple の
+凍結 capture を認証する。host tuple 解釈や新公理を前提にしない。元の `boolean_profile`、
+`check_boolean_algorithm` と E5 admission は上記の identity-only 制限を維持する。
+
 ## Bounded Var/sole-Return Local Validation
 
 `check_sole_return_var` は証明受理経路から分離した条件付き局所検査である。
@@ -903,3 +912,13 @@ encoding、SAT-backed checking に移る。Legacy task-16 coverage は以下を�
 ## 構成的な有限 record
 
 `check_finite_structure` は唯一の canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider から得る認証済み TG に基づいて（Resolver candidate は受け付けず） [固定 view](../../mizar-core/en/elaborator.md) の Core 義務を検査する。対・有限和で有限集合を構成し、外延性で正規化し、Kuratowski 単射性で functional ground-key graph の一意な値を回収する。guard 仮定には正確な unique-edge 定義が必要で、不透明 key・不明確/不在射影・不正定義・未証明 guard は拒否する。抽象 Property は値の等式を与えず、field 等式から広い guard 上の外延性は導かない。借用結果は正確な Core/goal を示すだけで、source 対応・再利用可能 status は与えない。 等式仮定は正確な正規化 operand pair を保持し、仮定された等式だけを許し、その selector subject の外延的等式は導かない。
+
+## ローカル定義
+
+`EmptySet` の使用前に TG の空像の導出を再検査する。等式の結果ガードは引き続きすべて検査する。
+
+`check_definitions` は processor の TG 基盤で[封じた項目](../../mizar-checker/ja/source_sequent.md)ごとに先行する受理済み宣言だけを使う。入れ子の適用域、結果ガード、独立した存在を別々に検査する。条件付定義の重なる全枝には同時ガード下での一致を要求する。条件付き等式と述語同値は受理後だけ使える。命題含意は有限順序数用検査で不透明な原子、等号の反射律と対称律を扱う。
+
+所属条件による定義は分出の前に集合上界を要する。等式は単集合、連言は既存上界の制限、選言は和集合を使う。Kuratowski 対の直積は二段の関数的置換と和集合で構成し、射影はグラフの二重和集合で抑える。外延性で一意性を得る。適用は定義域内で対応する関数的な辺、域外で独立な既定値を使う。
+
+登録自身と依存 Mode を使わず証人を検査する。条件付き全域グラフは余域が空なら空グラフ、それ以外は余域要素の単集合との直積を使う。証人と定理では引用された先行法則だけを展開する。Mode は右辺全体の存在を、sethood は別の集合上界を、正確な台集合は双方向の含意を要する。実行や export の根拠は与えない。

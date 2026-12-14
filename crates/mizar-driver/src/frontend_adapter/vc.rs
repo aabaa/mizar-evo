@@ -1,6 +1,6 @@
 use super::*;
 
-/// Capture the complete bounded production sequent independently of search or validity.
+/// Capture the complete local production sequent independently of search or validity.
 /// Neither this projection nor a matching receipt checks source correspondence.
 pub fn export_source_sequent(
     frontend: &FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>,
@@ -23,7 +23,7 @@ pub fn export_source_sequent(
         Some(source),
         Some(witness),
     )?;
-    if &current != check.source() {
+    if &current != check.source() || current.module() != check.definition_source().module() {
         return Err("source-sequent.export.foreign_source".into());
     }
     let invalid = || "source-sequent.export.unsupported_inventory".to_owned();

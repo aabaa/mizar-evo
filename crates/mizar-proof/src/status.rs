@@ -42,8 +42,28 @@ pub fn check_source_structure_views(
     }
     let result = mizar_kernel::checker::check_finite_structure(core)
         .ok_or("structures.proof.finite_derivation_refused")?;
-    crate::policy::ProofPolicyEvaluator::new(policy.clone()).consume_finite_structure(&result)?;
+    crate::policy::ProofPolicyEvaluator::new(policy.clone())
+        .consume_guarded_tg(result.checker_schema_version(), result.foundation())?;
     Ok(result.goals().to_vec())
+}
+
+/// Rebuilds and checks every local definition and theorem in source order.
+/// Returned identities denote local success only. No registry or artifact is written.
+pub fn check_source_definitions(
+    source: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+    symbols: &mizar_resolve::env::SymbolEnv,
+    policy: &VerifierPolicy,
+) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    let sequence = mizar_checker::source_sequent::check_source_definitions(source, symbols)?;
+    let (schema, basis) = mizar_kernel::checker::check_definitions(&sequence)?;
+    crate::policy::ProofPolicyEvaluator::new(policy.clone())
+        .consume_guarded_tg(schema, &basis)
+        .map_err(|_| "proof.definition.policy")?;
+    Ok(sequence
+        .items()
+        .iter()
+        .map(|row| row.symbol.clone())
+        .collect())
 }
 
 const USED_AXIOMS_HASH_DOMAIN: &str = "mizar-proof-trusted-used-axioms-v1";
