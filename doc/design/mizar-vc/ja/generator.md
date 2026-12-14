@@ -858,6 +858,9 @@ C/文脈を含む完全な core/CFG 入力を消費し、Adm/InputOK と適合�
 
 ## Source theorem VC generation
 
+`generate_source_sequent` はローカルまたは import 側の検査済みシーケントを
+lowering し、Proof と出力用に Core と完全な未加工の `m-seq` グラフを返す。
+
 `generate_source_theorem_vcs(&CoreIr, BuildSnapshotId, &GenerationSchemaVersion, &VcSchemaVersion) -> Result<VcSet, String>` は generator.rs の既存 generic raw generation block だけを所有する。
 build_control_flow_ir、build_obligation_seed_handoff、SeedIntakeTable::try_from_handoff の順で、既存 validation と Display error text を保つ。
 実 Core package/path の UTF-8 byte 長と値を `package={}:{};module={}:{}` に frame した VcModuleRef を使い、指定 generation schema、実 intake/handoff/Some(flow) で CoreGenerationCandidateSet::try_from_seed_intake を呼ぶ。

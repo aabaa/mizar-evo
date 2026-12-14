@@ -14,9 +14,15 @@ formula は既存 `FormulaKind` を使う。量化には明示的な型 guard、
 guarded iff を保持する。引用した定義だけを前提に含める。
 consumer はこの不変な結果から lowering し、候補データとの一致を再検査する。
 
-証明を受理する経路ではない。一般 root 選択、import した定義、Kernel の候補証拠検査は
+証明を受理する経路ではない。一般 root 選択、Kernel の候補証拠検査は
 各所有 phase に残す。テストは実際の Base client、包含削除、前提権限と上限、
 競合、型、provenance、束縛変数名の変更、決定性を検査する。
+
+`check_predicate_contract` は公開定義単独のソース全体を検査する。
+`check_imported_source_sequent` はその検査とローカル定理の検査を共用する。
+一つの import、定理と明示的な引用を要求し、すべての述語出現と引用が同じ元宣言を
+参照することを確認する。定義元ソースと引用側の範囲を保持し、定義の同値式だけを
+証明の文脈に含める。
 
 `check_module_references` は別途 `ModuleResolver` から entry module の元の参照箇所を
 取得する。import 先の package/module identity と symbol anchor から元の述語・定理・

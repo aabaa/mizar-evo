@@ -12,14 +12,41 @@ pub fn lower_source_sequent(check: &SourceSequentCheck<'_>) -> Result<CoreIr, St
     let invalid = || "source-sequent.core.invalid_input".to_owned();
     let (predicate, theorem) = check.symbols();
     let (definition_range, theorem_range) = check.ranges();
-    let context = check.source().source_context().ok_or_else(invalid)?;
-    let source_binding = vec![CoreProvenance::new(
-        CoreProvenancePhase::Checker,
-        format!("source-sequent:source:{context:?}"),
-    )];
-    let definition_source =
-        CoreSourceRef::direct(definition_range).with_provenance(source_binding.clone());
-    let theorem_source = CoreSourceRef::direct(theorem_range).with_provenance(source_binding);
+    let source_binding = |context| {
+        vec![CoreProvenance::new(
+            CoreProvenancePhase::Checker,
+            format!("source-sequent:source:{context:?}"),
+        )]
+    };
+    // Imported occurrences enter this module at the citation. Retain their
+    // original producer coordinates separately from the local Core anchor.
+    let source_ref = |range: mizar_session::SourceRange, mut provenance: Vec<CoreProvenance>| {
+        let anchor = if range.source_id == check.source().source_id() {
+            range
+        } else {
+            if range.source_id != check.definition_source().source_id() {
+                return Err(invalid());
+            }
+            provenance.push(CoreProvenance::new(
+                CoreProvenancePhase::Checker,
+                format!("source-sequent:import:{predicate:?}:{range:?}"),
+            ));
+            check.citation().ok_or_else(invalid)?
+        };
+        Ok(CoreSourceRef::direct(anchor).with_provenance(provenance))
+    };
+    let definition_source = source_ref(
+        definition_range,
+        source_binding(
+            check
+                .definition_source()
+                .source_context()
+                .ok_or_else(invalid)?,
+        ),
+    )?;
+    let theorem_source = CoreSourceRef::direct(theorem_range).with_provenance(source_binding(
+        check.source().source_context().ok_or_else(invalid)?,
+    ));
     let bindings = check.bindings().collect::<Vec<_>>();
     if bindings
         .iter()
@@ -36,10 +63,13 @@ pub fn lower_source_sequent(check: &SourceSequentCheck<'_>) -> Result<CoreIr, St
         if index != terms.len() || bindings.get(binding).is_none() {
             return Err(invalid());
         }
-        let source = CoreSourceRef::direct(range).with_provenance(vec![CoreProvenance::new(
-            CoreProvenancePhase::Checker,
-            format!("source-sequent:binding:{binding}"),
-        )]);
+        let source = source_ref(
+            range,
+            vec![CoreProvenance::new(
+                CoreProvenancePhase::Checker,
+                format!("source-sequent:binding:{binding}"),
+            )],
+        )?;
         let id = terms.insert(CoreTerm::new(
             CoreTermKind::Var(CoreVarId::new(binding)),
             source.clone(),
@@ -113,7 +143,7 @@ pub fn lower_source_sequent(check: &SourceSequentCheck<'_>) -> Result<CoreIr, St
                             role: CoreVarRole::new("quantifier"),
                             ty_guard: Some(*guards.get(binding).ok_or_else(invalid)?),
                             source_name: Some((*name).to_owned()),
-                            source: CoreSourceRef::direct(*range),
+                            source: source_ref(*range, vec![])?,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -124,7 +154,7 @@ pub fn lower_source_sequent(check: &SourceSequentCheck<'_>) -> Result<CoreIr, St
             }
             _ => return Err(invalid()),
         };
-        let source = CoreSourceRef::direct(range).with_provenance(provenance);
+        let source = source_ref(range, provenance)?;
         let id = formulas.insert(CoreFormula::new(kind, source.clone()));
         source_map.formula_sources.insert(id, source);
     }
@@ -170,7 +200,7 @@ pub fn lower_source_sequent(check: &SourceSequentCheck<'_>) -> Result<CoreIr, St
                 role: CoreVarRole::new("definition-parameter"),
                 ty_guard: Some(*guards.get(binding).ok_or_else(invalid)?),
                 source_name: Some((*name).to_owned()),
-                source: CoreSourceRef::direct(*range),
+                source: source_ref(*range, vec![])?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

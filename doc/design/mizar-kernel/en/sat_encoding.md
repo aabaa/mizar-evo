@@ -48,7 +48,7 @@ extraction.
 
 ## Closed source sequents
 
-`EncodedSatProblem::from_source_sequent` lowers the sealed local source check again. Proof owns
+`EncodedSatProblem::from_source_sequent` lowers the sealed source check again. Proof owns
 current VC replay. Its projection and the reconstructed Core bind the same
 target as translation. The only permitted premise is the cited guarded
 equivalence. Within this context, SAT atoms distinguish the single resolved
@@ -69,6 +69,14 @@ object. Keep every parameter guard. Thus a countermodel satisfies the
 derived assertions, so refutation suffices. Encoding alone gives no proof.
 An optional final `reflexivity` names only this object. The Kernel constructs
 its self-equality. Additional formulas or names refuse before SAT.
+
+For direct evidence, `check_source_elimination` consumes the same signed
+formulas before any SAT invocation. Start with the false goal, then the
+reverse instance and the forward instances in occurrence order. Negation
+flips the sign. Split true conjunctions and false disjunctions. From a true
+binary disjunction and a refuted side infer the other side. All conjuncts
+must hold to use a guard. Require opposite signs on the same complete atom
+in this single pass. Incomplete elimination gives no proof.
 
 ## Task-26 Instantiation Scope
 

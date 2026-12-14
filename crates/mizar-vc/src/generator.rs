@@ -40,6 +40,21 @@ mod task180;
 
 pub use task180::{ExactTask180VcError, ExactTask180VcInput, generate_exact_task180_vc};
 
+/// Materialize the same checked Core and complete raw inventory for proof and export.
+pub fn generate_source_sequent(
+    check: &mizar_core::source_sequent::SourceSequentCheck<'_>,
+    snapshot: BuildSnapshotId,
+) -> Result<(mizar_core::core_ir::CoreIr, VcSet), String> {
+    let core = mizar_core::source_sequent::lower_source_sequent(check)?;
+    let vcs = generate_source_theorem_vcs(
+        &core,
+        snapshot,
+        &GenerationSchemaVersion::new("m-seq"),
+        &VcSchemaVersion::new("m-seq"),
+    )?;
+    Ok((core, vcs))
+}
+
 /// Generates the original raw generic VC graph without theorem-profile validation.
 pub fn generate_source_theorem_vcs(
     core: &mizar_core::core_ir::CoreIr,
