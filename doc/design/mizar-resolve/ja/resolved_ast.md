@@ -82,6 +82,12 @@ record だけが識別子を供給し、外部の引数は一致条件です。C
 固定された Foundation source は edition 2025 のままであり、edition 2026 の
 builtin に適合する source binding にはなりません。
 
+### Edition-bound frontend intake
+
+`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>) -> Result<Self, String>` は disk source 共通の前提処理である。真正な Frontend 出力と独立に取得した期待 SourceUnit を受け取り、文脈欠落、edition 不適合、SourceUnit 不一致、診断、AST 欠落・回復、canonical storage 不正、source ID・前処理の不整合を拒否する。検証済み source のみから ModuleId を導出し、既存の構造 lowering 検証を維持する。processor 自身の digest と `TgDeclarationIdentity::from_builtin` により edition を確認する。
+
+現在の disk bytes の読込み、parse 再実行、捏造出力の認証、arena への edition 永続化、proof・意味論の admission は行わない。真正な producer の由来と disk の最新性は呼出側の責務である。canonical storage 検証は構造のみを扱う。`lower` は文脈なしの構造操作として維持し、後続 admission と Foundation 対応を別に残す。
+
 ### `ModuleId`
 
 `ModuleId` は canonical かつ alias-independent である。package identity と

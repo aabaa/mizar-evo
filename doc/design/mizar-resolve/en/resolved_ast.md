@@ -90,6 +90,12 @@ The theorem type route projects checked `BuiltinId::language_core` keys for
 The pinned Foundation source remains edition 2025 and
 cannot supply compatible source binding for the edition-2026 builtin.
 
+### Edition-bound frontend intake
+
+`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>) -> Result<Self, String>` is a shared disk-source prerequisite. Require a genuine frontend result and an independently captured expected source; reject missing context, incompatible edition, unequal SourceUnit, diagnostics, absent/recovered AST, invalid canonical storage, inconsistent source IDs or preprocessing. Derive the module solely from the checked source and retain the existing structural lowering validation. Check edition against `TgDeclarationIdentity::from_builtin` using the processor's own digest.
+
+This operation does not load current disk bytes, replay parsing, authenticate fabricated frontend output, persist edition in the arena or grant proof/semantic admission. The caller owns genuine producer provenance and disk currentness. Canonical storage checks validate structure only. `lower` remains the context-free structural operation; downstream admission and Foundation correspondence remain separate.
+
 ### `ModuleId`
 
 `ModuleId` is canonical and alias-independent. It consists of package identity

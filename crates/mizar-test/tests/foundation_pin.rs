@@ -335,12 +335,8 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         typed_ast::{TypedArena, TypedNode, TypedNodeId},
     };
     use mizar_resolve::{
-        declarations::DeclarationShellCollector,
-        env::NamespacePath,
-        resolved_ast::{
-            ModuleId, SurfaceResolvedArena, TgDeclarationIdentity, builtin_tg_interface,
-        },
-        symbols::SignatureProjectionExtractor,
+        declarations::DeclarationShellCollector, env::NamespacePath,
+        resolved_ast::SurfaceResolvedArena, symbols::SignatureProjectionExtractor,
     };
 
     // A new compatibility context, not an upgrade of the historical Base pin.
@@ -369,47 +365,40 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
     ))
     .unwrap();
     let ids = InMemorySessionIdAllocator::new();
-    let output = Frontend::new(
-        FrontendSourceLoader::new(DiskSourceLoader::new(&package.root)),
-        NoImports,
-        MizarParserSeam,
-    )
-    .run(
-        SourceUnitRequest {
+    let loader = DiskSourceLoader::new(&package.root);
+    let expected = mizar_frontend::source::source_unit_from_loaded(
+        mizar_session::SourceLoader::load(
+            &loader,
             snapshot,
-            input: SourceInput {
+            SourceInput {
                 package_id: package.package_id.clone(),
                 module_path: ModulePath::new("subset"),
                 normalized_path: normalize_source_path(&package.root, &path).unwrap(),
                 edition: package.edition.clone(),
                 origin: SourceOriginInput::Disk { path: path.clone() },
             },
-        },
-        &ids,
+            &ids,
+        )
+        .unwrap(),
+        path.clone(),
+    );
+    let output = Frontend::new(
+        FrontendSourceLoader::new(loader),
+        NoImports,
+        MizarParserSeam,
     )
+    .run_loaded(expected.clone())
     .unwrap();
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let ast = output.ast.as_ref().unwrap();
-    let (_, digest) = builtin_tg_interface().unwrap();
-    // This bounded intake checks the actual Session context. Raw lowered arenas
-    // do not retain edition, so this does not claim general edition admission.
+    // The common intake validates the separately captured Session context;
+    // current disk bytes remain this caller's responsibility.
     let check = |context: Option<&mizar_frontend::source::SourceUnit>| -> Result<_, String> {
-        let context = context.ok_or("missing source context")?;
-        TgDeclarationIdentity::from_builtin(context.edition.as_str(), digest, "miz_core", "in")
-            .ok_or("incompatible source edition")?;
-        if context.edition != package.edition
-            || context.package_id != package.package_id
-            || context.module_path.as_str() != "subset"
-            || context.normalized_path != normalize_source_path(&package.root, &path).unwrap()
-            || context.source_id != ast.source_id
-            || context.source_text != output.source.source_text
-            || context.source_hash != output.source.source_hash
-            || context.source_text.as_bytes() != fs::read(&path).unwrap()
-            || context.source_hash != hash_text(&context.source_text)
-        {
+        let source = SurfaceResolvedArena::lower_edition_bound_frontend(&output, context)?;
+        if output.source.source_text.as_bytes() != fs::read(&path).unwrap() {
             return Err("stale or foreign source context".into());
         }
-        let module = ModuleId::new(context.package_id.clone(), context.module_path.clone());
+        let module = source.module().clone();
         let shells = DeclarationShellCollector::new(ast, &module).collect();
         let collected =
             SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("subset"))
@@ -419,7 +408,6 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
             "{:?}",
             collected.diagnostics()
         );
-        let source = SurfaceResolvedArena::lower(ast, &module).unwrap();
         let nodes = TypedArena::try_new(
             Some(TypedNodeId::new(source.arena().root().index())),
             source
@@ -453,7 +441,7 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         assert_eq!(typed.module_id(), &module);
         Ok(typed)
     };
-    let typed = check(Some(&output.source)).expect("real 2026 Foundation path");
+    let typed = check(Some(&expected)).expect("real 2026 Foundation path");
     use mizar_checker::source_atomic_formula::{
         SourceAtomicEdgeRole, SourceAtomicFormulaKind, SourceAtomicTermTarget,
     };
@@ -536,10 +524,72 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
             changed.source_text = "changed source".into();
             changed
         },
+        {
+            let mut changed = output.source.clone();
+            changed.line_map = mizar_session::LineMap::new(changed.source_id, "foreign");
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.loading_map = Some(mizar_session::LoadingMap {
+                source_id: changed.source_id,
+                loaded_text_hash: changed.source_hash,
+                loaded_text_len: changed.source_text.len(),
+                origin: mizar_session::LoadingOrigin::DiskBytes {
+                    normalized_path: changed.normalized_path.clone(),
+                },
+                segments: Vec::new(),
+            });
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.origin = SourceOrigin::OpenBuffer { version: 1 };
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.file_path = path.with_extension("foreign");
+            changed
+        },
+        {
+            let mut changed = output.source.clone();
+            changed.generated_anchor = Some(mizar_session::SourceAnchor::Range(
+                mizar_session::SourceRange {
+                    source_id: changed.source_id,
+                    start: 0,
+                    end: 1,
+                },
+            ));
+            changed
+        },
     ] {
         assert_eq!(
             check(Some(&changed)).unwrap_err(),
             "stale or foreign source context"
+        );
+    }
+    for mutation in 0..7 {
+        let mut changed = output.clone();
+        match mutation {
+            0 => changed.ast = None,
+            1 => changed.tokens.source_id = ids.next_source_id(snapshot).unwrap(),
+            2 => changed.preprocessed.source_id = ids.next_source_id(snapshot).unwrap(),
+            3 => changed.preprocessed.lexical_hash = hash_text("foreign"),
+            4 => changed.preprocessed.source_map.source_id = ids.next_source_id(snapshot).unwrap(),
+            5 => changed.source.origin = SourceOrigin::OpenBuffer { version: 1 },
+            _ => changed.source.source_hash = hash_text("foreign"),
+        }
+        let context = if mutation >= 5 {
+            &changed.source
+        } else {
+            &expected
+        };
+        assert_eq!(
+            SurfaceResolvedArena::lower_edition_bound_frontend(&changed, Some(context))
+                .unwrap_err(),
+            "invalid edition-bound frontend",
+            "frontend mutation {mutation}"
         );
     }
     let mut coherent_change = output.source.clone();
@@ -564,6 +614,90 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         .contains("unsupported Mizar edition: 2027")
     );
     assert!(snapshot_matches_pin(&fixture_root()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn edition_bound_frontend_handles_theorem_algorithm_and_recovery() {
+    use mizar_resolve::resolved_ast::{ModuleId, SurfaceResolvedArena};
+    use mizar_session::SourceLoader;
+
+    let root = scratch("edition-bound-clients");
+    let manifest = root.join("foundation/Cargo.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, original.replace("\"2025\"", "\"2026\"")).unwrap();
+    let resolved = packages(&root);
+    let package = resolved.values().next().unwrap();
+    let path = package.root.join("src/subset.miz");
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "04".repeat(32)
+    ))
+    .unwrap();
+    let loader = DiskSourceLoader::new(&package.root);
+    let input = SourceInput {
+        package_id: package.package_id.clone(),
+        module_path: ModulePath::new("subset"),
+        normalized_path: normalize_source_path(&package.root, &path).unwrap(),
+        edition: package.edition.clone(),
+        origin: SourceOriginInput::Disk { path: path.clone() },
+    };
+    let frontend = Frontend::new(
+        FrontendSourceLoader::new(loader.clone()),
+        NoImports,
+        MizarParserSeam,
+    );
+    for text in [
+        include_str!(
+            "../../../tests/miz/pass/theorems/pass_formula_statement_iterative_equality_001.miz"
+        ),
+        include_str!(
+            "../../../tests/miz/pass/algorithms/pass_proof_verification_algorithm_ensures_return_001.miz"
+        ),
+    ] {
+        fs::write(&path, text).unwrap();
+        let mut previous = None;
+        for _ in 0..2 {
+            let expected = mizar_frontend::source::source_unit_from_loaded(
+                loader.load(snapshot, input.clone(), &ids).unwrap(),
+                path.clone(),
+            );
+            let output = frontend.run_loaded(expected.clone()).unwrap();
+            let source =
+                SurfaceResolvedArena::lower_edition_bound_frontend(&output, Some(&expected))
+                    .expect("genuine edition-bound client");
+            let module = ModuleId::new(package.package_id.clone(), input.module_path.clone());
+            let ast = output.ast.as_ref().unwrap();
+            assert_eq!(source, SurfaceResolvedArena::lower(ast, &module).unwrap());
+            let portable = (source.module().clone(), ast.canonical_bytes().unwrap());
+            if let Some(previous) = previous.replace(portable.clone()) {
+                assert_eq!(portable, previous, "fresh reload changed stable input");
+            }
+        }
+    }
+    fs::write(&path, "theorem Broken: for x being object holds x = ;").unwrap();
+    let expected = mizar_frontend::source::source_unit_from_loaded(
+        loader.load(snapshot, input, &ids).unwrap(),
+        path,
+    );
+    let mut recovered = frontend.run_loaded(expected.clone()).unwrap();
+    assert!(!recovered.diagnostics.is_empty());
+    assert!(
+        SurfaceResolvedArena::lower_edition_bound_frontend(&recovered, Some(&expected)).is_err()
+    );
+    recovered.diagnostics.clear();
+    assert!(
+        recovered
+            .ast
+            .as_ref()
+            .unwrap()
+            .node_views()
+            .any(|node| node.is_recovered())
+    );
+    assert!(
+        SurfaceResolvedArena::lower_edition_bound_frontend(&recovered, Some(&expected)).is_err()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
