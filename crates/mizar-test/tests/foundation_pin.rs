@@ -390,12 +390,12 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         .unwrap(),
         path.clone(),
     );
-    let output = Frontend::new(
+    let (output, witness) = Frontend::new(
         FrontendSourceLoader::new(loader),
         NoImports,
         MizarParserSeam,
     )
-    .run_loaded(expected.clone())
+    .run_loaded_with_comment_metadata(expected.clone(), &combined)
     .unwrap();
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     assert_eq!(
@@ -406,14 +406,12 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         ),
         "base.subset"
     );
+    let witness = witness.expect("real parser evidence");
     let ast = output.ast.as_ref().unwrap();
-    // The common intake validates the separately captured Session context;
-    // current disk bytes remain this caller's responsibility.
+    // The production intake binds genuine parser evidence and current disk bytes.
     let check = |context: Option<&mizar_frontend::source::SourceUnit>| -> Result<_, String> {
-        let source = SurfaceResolvedArena::lower_edition_bound_frontend(&output, context)?;
-        if output.source.source_text.as_bytes() != fs::read(&path).unwrap() {
-            return Err("stale or foreign source context".into());
-        }
+        let source =
+            SurfaceResolvedArena::lower_edition_bound_frontend(&output, context, Some(&witness))?;
         let module = source.module().clone();
         let shells = DeclarationShellCollector::new(ast, &module).collect();
         let collected =
@@ -458,6 +456,38 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
         Ok(typed)
     };
     let typed = check(Some(&expected)).expect("real 2026 Foundation path");
+    let raw = SurfaceResolvedArena::lower(ast, typed.module_id()).unwrap();
+    assert!(raw.source_context().is_none());
+    let shells = DeclarationShellCollector::new(ast, raw.module()).collect();
+    let symbols = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("subset"))
+        .collect(raw.module())
+        .into_env();
+    let neutral = TypedArena::try_new(
+        Some(TypedNodeId::new(raw.arena().root().index())),
+        raw.arena()
+            .iter()
+            .map(|(id, node)| {
+                TypedNode::new(format!("{:?}", node.kind()), node.origin().anchor().clone())
+                    .with_resolved_node(id)
+                    .with_children(
+                        node.children()
+                            .iter()
+                            .map(|id| TypedNodeId::new(id.index()))
+                            .collect(),
+                    )
+            })
+            .collect(),
+    )
+    .unwrap();
+    assert!(
+        TermFormulaChecker::check_source_predicate_statements(&raw, &symbols, &neutral).is_err()
+    );
+    assert_eq!(
+        SurfaceResolvedArena::lower_edition_bound_frontend(&output, Some(&expected), None)
+            .unwrap_err(),
+        "missing source witness"
+    );
+
     use mizar_checker::source_atomic_formula::{
         SourceAtomicEdgeRole, SourceAtomicFormulaKind, SourceAtomicTermTarget,
     };
@@ -618,12 +648,62 @@ fn edition_2026_foundation_package_reaches_the_approved_builtin() {
             &expected
         };
         assert_eq!(
-            SurfaceResolvedArena::lower_edition_bound_frontend(&changed, Some(context))
-                .unwrap_err(),
+            SurfaceResolvedArena::lower_edition_bound_frontend(
+                &changed,
+                Some(context),
+                Some(&witness)
+            )
+            .unwrap_err(),
             "invalid edition-bound frontend",
             "frontend mutation {mutation}"
         );
     }
+    let mut foreign = expected.clone();
+    foreign.module_path = ModulePath::new("foreign");
+    let (_, foreign_witness) = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&package.root)),
+        NoImports,
+        MizarParserSeam,
+    )
+    .run_loaded_with_comment_metadata(foreign, &combined)
+    .unwrap();
+    let foreign_witness = foreign_witness.expect("real foreign-module witness");
+    assert!(
+        SurfaceResolvedArena::lower_edition_bound_frontend(
+            &output,
+            Some(&expected),
+            Some(&foreign_witness)
+        )
+        .is_err()
+    );
+    let mut changed_source = expected.clone();
+    changed_source.source_text = combined.replace("x in X", "x in Y").into();
+    let alternative = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&package.root)),
+        NoImports,
+        MizarParserSeam,
+    )
+    .run_loaded(changed_source)
+    .unwrap();
+    assert!(alternative.diagnostics.is_empty());
+    let mut forged = output.clone();
+    forged.ast = alternative.ast;
+    forged.tokens = alternative.tokens;
+    assert!(
+        forged.canonical_disk_bytes().is_some(),
+        "structurally valid forgery"
+    );
+    let forged_ast = forged.ast.as_ref().unwrap();
+    SurfaceResolvedArena::lower(forged_ast, typed.module_id()).unwrap();
+    assert!(!witness.matches_output(&forged));
+    assert!(
+        SurfaceResolvedArena::lower_edition_bound_frontend(
+            &forged,
+            Some(&expected),
+            Some(&witness)
+        )
+        .is_err()
+    );
     let mut coherent_change = output.source.clone();
     coherent_change.source_text = combined.replace("x in X", "x in Y").into();
     coherent_change.source_hash = hash_text(&coherent_change.source_text);
@@ -695,13 +775,25 @@ fn edition_bound_frontend_handles_theorem_algorithm_and_recovery() {
                 loader.load(snapshot, input.clone(), &ids).unwrap(),
                 path.clone(),
             );
-            let output = frontend.run_loaded(expected.clone()).unwrap();
-            let source =
-                SurfaceResolvedArena::lower_edition_bound_frontend(&output, Some(&expected))
-                    .expect("genuine edition-bound client");
+            let (output, witness) = frontend
+                .run_loaded_with_comment_metadata(expected.clone(), text)
+                .unwrap();
+            let source = SurfaceResolvedArena::lower_edition_bound_frontend(
+                &output,
+                Some(&expected),
+                witness.as_ref(),
+            )
+            .expect("genuine edition-bound client");
             let module = ModuleId::new(package.package_id.clone(), input.module_path.clone());
             let ast = output.ast.as_ref().unwrap();
-            assert_eq!(source, SurfaceResolvedArena::lower(ast, &module).unwrap());
+            source.validate_against(ast, &module).unwrap();
+            assert_eq!(source.source_context(), Some(&expected));
+            assert!(
+                SurfaceResolvedArena::lower(ast, &module)
+                    .unwrap()
+                    .source_context()
+                    .is_none()
+            );
             let portable = (source.module().clone(), ast.canonical_bytes().unwrap());
             if let Some(previous) = previous.replace(portable.clone()) {
                 assert_eq!(portable, previous, "fresh reload changed stable input");
@@ -713,10 +805,20 @@ fn edition_bound_frontend_handles_theorem_algorithm_and_recovery() {
         loader.load(snapshot, input, &ids).unwrap(),
         path,
     );
-    let mut recovered = frontend.run_loaded(expected.clone()).unwrap();
+    let (mut recovered, witness) = frontend
+        .run_loaded_with_comment_metadata(
+            expected.clone(),
+            "theorem Broken: for x being object holds x = ;",
+        )
+        .unwrap();
     assert!(!recovered.diagnostics.is_empty());
     assert!(
-        SurfaceResolvedArena::lower_edition_bound_frontend(&recovered, Some(&expected)).is_err()
+        SurfaceResolvedArena::lower_edition_bound_frontend(
+            &recovered,
+            Some(&expected),
+            witness.as_ref()
+        )
+        .is_err()
     );
     recovered.diagnostics.clear();
     assert!(
@@ -728,7 +830,12 @@ fn edition_bound_frontend_handles_theorem_algorithm_and_recovery() {
             .any(|node| node.is_recovered())
     );
     assert!(
-        SurfaceResolvedArena::lower_edition_bound_frontend(&recovered, Some(&expected)).is_err()
+        SurfaceResolvedArena::lower_edition_bound_frontend(
+            &recovered,
+            Some(&expected),
+            witness.as_ref()
+        )
+        .is_err()
     );
     fs::remove_dir_all(root).unwrap();
 }

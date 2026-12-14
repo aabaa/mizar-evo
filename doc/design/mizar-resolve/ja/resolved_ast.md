@@ -84,9 +84,9 @@ builtin に適合する source binding にはなりません。
 
 ### Edition-bound frontend intake
 
-`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>) -> Result<Self, String>` は disk source 共通の前提処理である。真正な Frontend 出力と独立に取得した期待 SourceUnit を受け取り、文脈欠落、edition 不適合、SourceUnit 不一致、診断、AST 欠落・回復、canonical storage 不正、source ID・前処理の不整合を拒否する。検証済み source のみから ModuleId を導出し、既存の構造 lowering 検証を維持する。processor 自身の digest と `TgDeclarationIdentity::from_builtin` により edition を確認する。
+`SurfaceResolvedArena::lower_edition_bound_frontend(&FrontendOutput<SurfaceAst>, Option<&SourceUnit>, Option<&CommentMetadata>) -> Result<Self, String>` は disk snapshot を束縛する。独立に取得した期待 source context と既存の実 parser 証跡による出力全体の一致を要求する。文脈・証跡の欠落、edition 不適合、SourceUnit 不一致、元 disk bytes の変更、診断、AST 欠落・回復、canonical storage 不正、source ID・前処理の不整合を拒否する。検証済み source のみから module を導出し、構造 lowering 検証を維持する。processor の digest と `TgDeclarationIdentity::from_builtin` により edition を確認する。
 
-現在の disk bytes の読込み、parse 再実行、捏造出力の認証、arena への edition 永続化、proof・意味論の admission は行わない。真正な producer の由来と disk の最新性は呼出側の責務である。canonical storage 検証は構造のみを扱う。`lower` は文脈なしの構造操作として維持し、後続 admission と Foundation 対応を別に残す。
+検証済みの不変な `SourceUnit` を private に保持し、`source_context()` で読み取り専用に公開する。Checker は `check_source_predicate_statements` と定理 replay で primitive Membership を構成する前に適合する context を要求する。文脈なしの `lower` は通常の構造 profile に利用できる。snapshot admission は proof・Kernel・永続 cache の credit を与えない。Checker は disk を再読込みせず、新たな intake が現在の bytes と照合し、古い source・証跡の組合せを拒否する。Foundation 対応は別の統合義務として維持する。
 
 ### `ModuleId`
 

@@ -666,15 +666,17 @@ pub struct SurfaceResolvedArena {
     source_id: SourceId,
     module: ModuleId,
     arena: ResolvedArena,
+    source_context: Option<mizar_frontend::source::SourceUnit>,
 }
 
 impl SurfaceResolvedArena {
-    /// Lowers a genuine disk frontend result under its captured source context.
-    /// Callers own producer provenance and disk currentness. The returned arena
-    /// remains structural: it stores no edition and grants no proof admission.
+    /// Binds a real-parser disk snapshot under its captured source context.
+    /// The witness and current raw bytes must match before context is retained.
+    /// This grants no proof credit or persisted-output/cache admission.
     pub fn lower_edition_bound_frontend(
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         expected: Option<&mizar_frontend::source::SourceUnit>,
+        witness: Option<&mizar_frontend::orchestration::CommentMetadata>,
     ) -> Result<Self, String> {
         let expected = expected.ok_or("missing source context")?;
         let (_, digest) = builtin_tg_interface().ok_or("processor TG interface unavailable")?;
@@ -684,6 +686,15 @@ impl SurfaceResolvedArena {
             return Err("stale or foreign source context".into());
         }
         let invalid = || "invalid edition-bound frontend".to_owned();
+        let witness = witness.ok_or("missing source witness")?;
+        if !witness.matches_output(frontend) {
+            return Err(invalid());
+        }
+        if std::fs::read(&expected.file_path).ok().as_deref()
+            != Some(witness.original_text().as_bytes())
+        {
+            return Err("stale or foreign source context".into());
+        }
         let ast = frontend.ast.as_ref().ok_or_else(invalid)?;
         if !frontend.diagnostics.is_empty()
             || frontend.canonical_disk_bytes().is_none()
@@ -702,7 +713,9 @@ impl SurfaceResolvedArena {
             return Err(invalid());
         }
         let module = ModuleId::new(expected.package_id.clone(), expected.module_path.clone());
-        Self::lower(ast, &module).map_err(|error| error.to_string())
+        let mut lowered = Self::lower(ast, &module).map_err(|error| error.to_string())?;
+        lowered.source_context = Some(expected.clone());
+        Ok(lowered)
     }
 
     /// Lowers every stored surface node into a child-first structural arena.
@@ -732,6 +745,7 @@ impl SurfaceResolvedArena {
             source_id: ast.source_id,
             module: module.clone(),
             arena,
+            source_context: None,
         };
         lowered.validate_against(ast, module)?;
         Ok(lowered)
@@ -740,6 +754,12 @@ impl SurfaceResolvedArena {
     /// Returns the source represented by the structural arena.
     pub const fn source_id(&self) -> SourceId {
         self.source_id
+    }
+
+    /// Returns the immutable source snapshot verified by the edition-bound intake.
+    /// Context-free structural lowering never supplies this binding.
+    pub fn source_context(&self) -> Option<&mizar_frontend::source::SourceUnit> {
+        self.source_context.as_ref()
     }
 
     /// Returns the canonical module represented by the structural arena.

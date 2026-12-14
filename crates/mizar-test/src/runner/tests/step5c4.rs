@@ -546,7 +546,7 @@ fn m_act_selected_correspondence_is_independent_and_authenticated() {
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let reloaded = super::super::FrontendRun {
         source_text: M_ACT_SOURCE.into(), ast: parsed.ast, ast_snapshot: None,
-        diagnostics: parsed.diagnostics,
+        diagnostics: parsed.diagnostics, bound_source: None,
     };
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(root.join("src")).unwrap();

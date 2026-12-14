@@ -13503,6 +13503,16 @@ impl TermFormulaChecker {
                     if text(head)? == "in" {
                         return Err(invalid());
                     }
+                    let source_context = source.source_context().ok_or_else(invalid)?;
+                    let (_, digest) =
+                        mizar_resolve::resolved_ast::builtin_tg_interface().ok_or_else(invalid)?;
+                    mizar_resolve::resolved_ast::TgDeclarationIdentity::from_builtin(
+                        source_context.edition.as_str(),
+                        digest,
+                        "core",
+                        "in",
+                    )
+                    .ok_or_else(invalid)?;
                     let key = BuiltinId::language_core("in")?;
                     let reference = ReferenceSite::new(operator, range(operator)?, "in");
                     let origin = node(operator)?.origin().clone();

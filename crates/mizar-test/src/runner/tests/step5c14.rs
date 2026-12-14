@@ -4059,6 +4059,7 @@ fn step5c14_claim_rejects_genuine_foreign_and_stale_algorithm_seals() {
                 ast: output.ast,
                 ast_snapshot: None,
                 diagnostics: output.diagnostics,
+                bound_source: None,
             }
         } else {
             pre_cutover_frontend(&alternate_text)
