@@ -568,6 +568,17 @@ tests = [
 ]
 
 [[requirement]]
+id = "spec.en.03.actual_spine.semantic"
+source = "doc/spec/en/03.type_system.md"
+section = "3.3 Type Expressions; 4.5 quantified guards; 8.3 static identity; 18.2.2/6/7 actual roles and dependencies"
+stage = "type_elaboration"
+status = "covered"
+required = true
+coverage = "pass"
+tests = ["tests/miz/pass/types/pass_type_elaboration_actual_spine_001.expect.toml"]
+notes = "Bounded local Structure application formation and complete ordered type/value/explicit builtin view identity. Canonical keys round-trip only against fresh checked tables. No declaration, constructor, inhabitation, proof, general view or Template deduction coverage."
+
+[[requirement]]
 id = "spec.en.03.attribute_argument_continuation.parser"
 source = "doc/spec/en/03.type_system.md"
 section = "3.3 Type Expressions"

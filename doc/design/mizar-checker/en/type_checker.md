@@ -157,7 +157,7 @@ normalized type is a radix/type-head key plus a canonical attribute set:
 struct NormalizedType {
     id: NormalizedTypeId,
     head: TypeHeadRef,
-    args: Vec<NormalizedTypeId>,
+    args: Vec<NormalizedTypeArgument>,
     attributes: AttributeSet,
     source: TypeSource,
     status: NormalizedTypeStatus,
@@ -2597,6 +2597,7 @@ behavior.
 | `DeclarationStatus` | Forward-compatible; declaration states may grow with local recovery and handoff policy. |
 | `TypeHeadInput` | Forward-compatible; input type heads may grow with resolver and built-in payloads. |
 | `AttributePolarity` | Forward-compatible; attribute polarity may grow if type predicates gain richer qualifiers. |
+| `NormalizedTypeArgument` | Forward-compatible; ordered type, value and explicit-view actuals are non-exhaustive. |
 | `TypeHeadRef` | Forward-compatible; normalized type heads may grow with structures, modes, and built-ins. |
 | `TypeHeadErrorKind` | Forward-compatible; type-head error categories may grow with resolver diagnostics. |
 | `NormalizedTypeStatus` | Forward-compatible; normalized type states may grow with recovery and artifact handoff policy. |
@@ -3463,3 +3464,45 @@ Owner authentication transiently reconstructs the existing original SurfaceAst f
 
 `check_source_ground_invocations(source, symbols, typed)` returns opaque borrowed `SourceGroundInvocationCheck` for direct same-module algorithm-body calls with nonempty numeral actuals and explicit plain object formals/results. The existing selection engines check every actual in formal order; source/environment/neutral-typed authentication precedes output. Original source/typed data, exact target/application/caller identities, ordered numeral sites and BindingEnv/inference remain immutable. Numerals infer Known object under §3.4. Caller-body contexts retain provenance only: no name lookup, UID or C authority follows.
 Unsupported/ambiguous/mismatched sites remain absent; malformed associations refuse atomically. Numeral payloads stay in the original arena. Callers own physical currentness and R4 loader joins; no execution, precondition discharge, Core lowering, SourceAlgorithmCheck extension or acceptance follows.
+
+
+## Ordered dependent actuals
+
+`check_source_actual_spine(source, typed, symbols)` authenticates the whole original
+arena, neutral typed nodes and unaugmented resolver environment. It consumes the
+[resolved interface](../../mizar-resolve/en/symbols.md#constructor-actual-roles)
+for a local explicit type formal, dependent value formal and object value formal.
+The supported declaration has one builtin-set field; its theorem wrapper contains
+explicit builtin quantifiers, one dependent application and a reflexive equality.
+Earlier quantified bindings supply actual values; reserve defaults supply none.
+Unsupported/recovered shapes refuse without changing diagnostics or parser recovery.
+
+The existing `NormalizedType.args` uses `NormalizedTypeArgument::{Type, Value, View}`.
+Type references stay in the existing normalized table. Values retain module, semantic
+lexical path and within-group ordinal with their declared type. Paths follow theorem
+item/formula/body roles, never allocated node IDs. A View retains its original value
+and target. Legacy type-only inputs and unsupported-arity checks stay intact.
+Interning, structural ordering and remapping preserve every role; Core refuses mixed
+arguments until it has an interpretation. `NormalizedTypeArgument` is non-exhaustive.
+
+Instantiate the supplied plain builtin type before checking the dependent value.
+Exact types and builtin Set-to-Object widening are compatible; values retain their
+original declared type, and Object-to-Set remains refused.
+Only authenticated plain Set/Object use the foundation inhabitation rule of §17.3.4;
+only the builtin Set-to-Object explicit view is supported. Output reuses BindingEnv,
+DeclarationCheckingOutput, CoercionTable and ordered original formal/actual node pairs.
+Checked declarations are quantifier formation. Their assumed guard facts contain the
+complete `mizar-type:` hexadecimal semantic key. SourceQua separately retains original
+site/range, source/target types and the original supporting guard. No Structure
+constructor, inhabitant, declaration-admission or proof receipt is produced.
+`validate_source_actual_spine` replays the whole current output including local
+associations; matching semantic keys cannot replace original-source correspondence.
+
+`NormalizedTypeTable::semantic_key` encodes complete known recursive types with explicit
+versioned binary framing: approved builtin keys, full symbol identity, ordered role
+tags and canonical attribute content. Metadata and allocated IDs are absent.
+`resolve_semantic_key` matches complete bytes against current checked entries;
+unknown/malformed/noncanonical content cannot create types or correspondence.
+Source tests cover independent key framing, dependent roles, fresh reconstruction,
+shadowing/currentness and directed-view refusals. General constructors, compound terms,
+view admission, Template deduction and complete type-phase installation remain deferred.

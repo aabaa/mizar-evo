@@ -1,0 +1,13 @@
+schema_version = 1
+id = "pass_type_elaboration_actual_spine_001"
+kind = "pass"
+stage = "type_elaboration"
+domain = "types.actual_spine"
+source = "pass_type_elaboration_actual_spine_001.miz"
+expected_outcome = "pass"
+expected_phase = "type_check"
+diagnostic_codes = []
+diagnostic_payloads = []
+tags = ["active_type_elaboration"]
+spec_refs = ["spec.en.03.actual_spine.semantic"]
+notes = "Spec-derived bounded source intent for ordered type, bound value and explicit same-value qua actuals in a dependent Structure application. This covers formation and semantic identity only; it grants no Structure admission, inhabitation, constructor, theorem or proof credit."

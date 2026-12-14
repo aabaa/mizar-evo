@@ -898,3 +898,7 @@ cargo test -p mizar-vc
 
 - [性能改善ロードマップ](../../performance_optimization_roadmap.md): PERF-B03. 契約レビューと依存条件成立後に着手。
 - 永続保存・項検索の後続作業: PERF-B08, PERF-C06 (consumer; B03 retains name/scope semantics).
+
+## M-ACT
+
+- [x] [M-ACT](../../task_contracts/ja/M-ACT.md)

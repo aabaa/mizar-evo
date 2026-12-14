@@ -635,7 +635,16 @@ The caller supplies build-owned identity/version/lockfile provenance. Canonical 
 
 ## Constructor Actual Roles
 
-Future constructor-actual resolution consumes real mode/structure signatures and ordered type/value parameter roles, preserving declaration/scope and expression provenance for bracket/of/over actuals. It does not infer roles from spelling or choose typed overload applicability. Missing or stale declaration inputs block the semantic consumer.
+`source_constructor_formals(source, symbols, constructor)` replays the original
+source environment and selects its actual local Structure owner. Its bounded
+explicit interface contains three ordered parameters and one builtin-set field.
+Return each original formal binder with no domain for a type formal, or its resolved
+earlier type-formal binder/original builtin token for a value domain. Reject duplicate,
+forward, cross-role or incomplete interfaces and mismatched exposed parameter order.
+Names resolve in declaration scope, never from caller actual spelling.
+The [checker](../../mizar-checker/en/type_checker.md#ordered-dependent-actuals) owns
+substitution, guards and selected views; this API grants no admission.
+General constructor signatures and compound actual semantics remain deferred.
 
 ## Planned Algorithm Call Dependencies
 

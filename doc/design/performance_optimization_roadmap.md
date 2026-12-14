@@ -154,6 +154,8 @@ ATPK-BENCHMARK retains its distinct theorem re-proving and premise-selection con
 
 A01 measures the development/runtime baseline; A06 supplies component and genuine end-to-end baselines; C05 measures actual incremental/parallel execution; E04 expands scale. Start with small supported source profiles; add geometric workloads for indexes, shared types, clusters, templates, ground instances and scheduler DAGs. Grow real source-to-artifact workloads only with genuine producers. Measure wall/CPU time, peak RSS, allocation/clone counts, replay, ATP/kernel/SAT calls, cache reasons, I/O and actual task overlap. Measure accepted/rejected inputs; changes to trust boundaries need separate reviewed contracts. Benchmark success grants no semantic coverage.
 
+Per-slice workload series reuse PERF instruments with fresh revision, host and toolchain records. Aggregate proof/inference, Algorithm VC, emitted Rust, compilation, IPC, run, copy, evidence, cancellation and reuse samples. Keep failures, tails and missing data visible. Reject toy, interpreter or older-revision timings as current baselines.
+
 ### Development test costs
 
 For a performance experiment only, use existing `mizar-test` work packages

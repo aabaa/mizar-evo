@@ -565,7 +565,13 @@ AST から宣言 shell と signature を再収集し、この collection との�
 
 ## Constructor Actual Roles
 
-将来の constructor-actual resolution は真正な mode/structure signature と順序付き type/value parameter role を消費し、bracket/of/over actual の declaration/scope と expression provenance を保持する。綴りから role を推測せず、型に基づく overload applicability を選ばない。不足/古い declaration input は意味 consumer を block する。
+`source_constructor_formals(source, symbols, constructor)` は元 source environment を再生し、
+実 local Structure owner を選択する。対象 interface は順序付き三 parameter と単一 builtin-set field。
+元 formal binder と、type formal なら domain なし、value formal なら宣言 scope の先行 type-formal binder または
+元 builtin token を返す。duplicate/forward/cross-role/不完全 interface と exposed parameter 順序不一致を拒否する。
+caller actual の綴りから role を推測しない。[checker](../../mizar-checker/ja/type_checker.md#ordered-dependent-actuals)
+が代入、guard、selected view を検査し、この API は admission を与えない。
+一般 constructor signature と compound actual semantics は deferred。
 
 ## Planned Algorithm Call Dependencies
 

@@ -1401,3 +1401,7 @@ Completion evidence: [central Task-269SDC historical contract](../../task_contra
 ## Conditional definiens specification follow-up
 
 - [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/ja/DEF-OTHERWISE-REQUIRED.md) — 既存guarded definition transportを保持し、fallback欠落を拒否。
+
+## M-ACT
+
+- [x] [M-ACT](../../task_contracts/ja/M-ACT.md)
