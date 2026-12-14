@@ -12,3 +12,5 @@ root provenance は raw input map を含む取得済み source context 全体を
 既存 VC 生成器がこの通常の Core graph を消費する。ATP は問題を組み立てる前に
 lowering と VC 生成の完全一致を再検査する。表示された formula が同じだけでは
 source や context を認証できない。
+
+また [ローカル定義列](../../mizar-checker/ja/source_sequent.md) とその項目・式の型を変更せず再公開し、Kernel が直接検査する。この経路から ATP 前提は生成しない。

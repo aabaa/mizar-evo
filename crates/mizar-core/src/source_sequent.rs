@@ -1,7 +1,9 @@
 //! Lowers immutable checked source sequents without inspecting source syntax.
 
 use crate::core_ir::*;
-pub use mizar_checker::source_sequent::SourceSequentCheck;
+pub use mizar_checker::source_sequent::{
+    DefinitionExpr, DefinitionItem, DefinitionRole, DefinitionSequence, SourceSequentCheck,
+};
 use mizar_checker::type_checker::FormulaKind;
 use std::collections::BTreeMap;
 

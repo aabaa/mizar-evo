@@ -42,12 +42,12 @@ have prepared descriptors and bounded source-bound E0206 emission through the [D
 ## Intrinsic redefinition targets
 
 The [source redefinition owner](./mizar-checker/en/source_redefinition.md) covers declaration-owned ordinary roots, inferred or explicit local targets, notation relation and Pending coherence/refinement transport, with a sealed ordinary exposed result consumed by MT10-AS. Alias execution, coherence acceptance and active refinement remain deferred.
-Accepted coherence/refinement and broader redefinition, notation and template overload transport remain outside this bounded coverage.
+The separate [local definition sequence](mizar-checker/en/source_sequent.md#local-definitions) checks unique primitive or prior predicate refinements in the old signature. Imported competition, notation and Template joins remain open.
 
 ## Guarded functor definiens
 
 The [functor definition owner](./mizar-checker/en/source_functor_definition.md) retains ordered value/guard/fallback source associations and Pending consistency for the bounded explicit-Set profile.
-Branch selection, consistency proof, accepted definitions, guarded Core/VC lowering and mathematical function-Binder certification remain outside this transport boundary.
+[Local TG checking](mizar-kernel/en/checker.md#local-definitions) now covers set and relation descriptions, residuals, overlap agreement, attributed Mode witnesses and cited theorem consumers. General guarded VC lowering, registration closure, mathematical function-Binder certification and execution remain open.
 
 ## Native proof-local binding metadata
 
