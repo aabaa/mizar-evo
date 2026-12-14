@@ -571,6 +571,18 @@ recorded in the commit body. Files without a row are held at the default.
 
 ## Verification Cadence
 
+**[Documentation-only exception](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7689782347).**
+Check each commit and recheck the whole PR against current main. For prose alone
+with no executable or verification-input effects, skip builds, fmt, Clippy and
+test suites through local landing and development-main publication. Check affected
+facts and links. For broader edits also check consistency, ownership, dependencies,
+translations and document limits as applicable. One focused independent review
+suffices for minor edits. Keep specialist reviews and reserved Owner decisions.
+Executable examples, fixtures, generation inputs, pinned or hash-checked content
+and machine-enforced policy inputs follow normal verification. Apply normal rules
+to mixed or uncertain diffs even after a prose-only final commit. Weekly and
+release checks remain unchanged.
+
 Separate review tier from regression frequency. Use `CARGO_BUILD_JOBS=4`
 and serialize builds sharing a target directory. Before full or solver
 checks apply the [solver requirements](ci_receipt_model.md#solver-preflight),
@@ -590,8 +602,8 @@ including their activation boundary.
   Kernel, acceptance, trust, verification policy and test selection changes.
   Review evidence, identity, schema, cache, replay and harness changes for
   those risks. Apply [test integrity and independent weekly checks](ci_receipt_model.md#local-development).
-- **Cadence.** Muse counts each changed task, including documentation, once
-  at local landing. Carry the count across branches, sessions and failed
+- **Cadence.** Muse counts each non-exempt changed task once at local landing.
+  Exempt edits neither increment nor reset the count and earn no full-run credit. Carry the count across branches, sessions and failed
   runs. Reset only on a full success covering all outstanding local changes.
 - **Failure or missing state.** Promptly check whether reported failures
   apply to the local tip. Missing publication history and failures confined
@@ -610,7 +622,7 @@ Muse may stage several reviewed tasks from isolated worktrees for one
 integration point. Use existing dependency order and commit IDs. Require
 compatible scopes, independent write sets and passing task gates.
 Retain each task's tier, reviews, checkpoint and count. A family bundle
-inside one dispatch is one task. A batch of N tasks still counts N.
+inside one dispatch is one task. Count only non-exempt tasks in a batch.
 
 Assemble commits in order on an isolated local integration branch.
 Split at any immediate trigger or the tenth task since the last covering
@@ -620,7 +632,7 @@ dependencies for affected review. Review interactions across the base-to-tip
 diff. New semantic or trust effects require full promotion. Apply the
 dedicated soundness-review triggers in [Task Workflow](#task-workflow).
 
-Before each local landing, run workspace-wide Clippy, both `lint_policy`
+For non-exempt local landings, run workspace-wide Clippy, both `lint_policy`
 suites, the union of focused checks and interaction tests once on the exact
 combined tip. Reuse matching [evidence](#evidence-reuse). If any
 intermediate revision lands separately it owes its own checks. Never
@@ -632,7 +644,7 @@ fast-forward or same-file rebase alone does not trigger full regression.
 Keep unrelated ready work moving around a pending decision. On failure,
 isolate the change from the last good revision and verify the repair.
 [Publication](ci_receipt_model.md#verification-stages) remains separate.
-Publication requires full regression; Muse follows the
+Non-exempt publication requires full regression. Muse follows the
 [standing Owner authorization](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7673813676)
 for routine PRs. Reserved changes and mixed PRs require individual Owner approval.
 

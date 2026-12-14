@@ -59,10 +59,12 @@ comparison baseline only after independent review and successful integration.
 
 ## Verification stages
 
+For local integration and development main, apply the [documentation-only exception](autonomous_crate_development.md#verification-cadence) before selecting checks below. Record the scope and focused checks in the PR.
+
 | Stage | Owner and required result | Limit |
 |---|---|---|
 | Task and local integration | Worker, then Muse. Apply [Verification Cadence](autonomous_crate_development.md#verification-cadence). | Check the combined tip with focused and interaction tests. Require full success when due. |
-| Development main | Independent AI review and test-integrity review, unfiltered local full success on the exact candidate against the current base, and Muse publication under the [standing Owner authorization](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7673813676) and [follow-up](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7674361218). Reserved changes and mixed PRs require individual Owner approval. Record commit/tree, inputs, checks and logs on the PR. | A second human, signed admission and an atomic evidence tag are not required. The ten-task local cadence does not replace the pre-merge full run. Follow effective GitHub protections without administrator override, self-approval, force-push or deletion. Workers do not change live settings. |
+| Development main | Independent AI review and test-integrity review, unfiltered local full success on the exact candidate against the current base, and Muse publication under the [standing Owner authorization](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7673813676) and [follow-up](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7674361218). Reserved changes and mixed PRs require individual Owner approval. Record commit/tree, inputs, checks and logs on the PR. | A second human, signed admission and an atomic evidence tag are not required. Where required, the pre-merge full run is independent of local cadence. Follow effective GitHub protections without administrator override, self-approval, force-push or deletion. Workers do not change live settings. |
 | Formal release | Retain the [three release gates](release_criteria.md), signed evidence and separate Owner authorization. | The release-tag procedure remains a separate Owner decision. Development-main readiness grants no release permission. |
 | Weekly reconciliation | Muse runs the unfiltered suite independently on the current local integration tip and keeps its identity, logs and failures. Preserve scheduled main checks. | No substitution in either direction, even on identical inputs. |
 
