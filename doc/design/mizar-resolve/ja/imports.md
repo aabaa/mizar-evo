@@ -363,3 +363,19 @@ task R-026 は frontend task 25 の public-enum decision procedure をこの mod
 Resolved import は source binding と、非循環 module forwarding closure 上の canonical public summary を公開する。欠落/private/item-level/cyclic forwarding や依存不一致は対象 product を公開しない。消費した全 summary interface と source export の範囲/canonical target を保持し、foreign row を facade に移さない。`visible_symbols()`/`visible_labels()` は canonical row と resolver が計算した qualified component（import alias と row-relative namespace/name）を返し、forwarding でも facade 用 namespace は追加しない。表現不能な名前、namespace 不一致、label owner 欠落では view 全体を unavailable とする。
 
 `compose_summary(source_base)` は source module/hash の一致、完全な visible product、未設定の forwarding/dependency を要求する。Source-owned row を保持し、明示 forwarding と消費 interface を加え、検証して interface hash を更新する。Source base の真正性は呼出側が所有し、checker/native acceptance や publication currentness は付与しない。
+
+## Locked source interfaces
+
+`ModuleResolver` は固定した Cargo metadata から
+各 import 元 package の自分自身の root と依存名を読み、使用箇所の解析前に到達可能な
+Session disk graph を構築する。Frontend は依存順に直接 import と明示的な再公開の
+public 記法を取得する。同じ綴りでも使用箇所で選択するため元の key を保持する。
+仮想 core は edition に結び付いた primitive identity だけを提供する。明示 import または
+再公開した core の summary は再生成した prelude と完全に一致する必要がある。
+対象外の inline 述語適用は解決時に `name.unsupported-application` で拒否する。
+
+Resolver は公開 header と label を published view と合成する。与えた canonical summary は
+元の module、source hash、依存 hash を含む合成済み interface 全体に一致する必要がある。
+Checker 用に元の宣言・束縛 node を保持する。Entry の参照表では有効な局所宣言、可視 alias、
+呼出しと述語記法の signature ごとの shadowing を使う。隠れた修飾名で import に再試行しない。
+解決は証明の受理権限を与えない。

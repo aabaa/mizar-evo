@@ -91,6 +91,8 @@ acceptance and broader conjunction effects remain deferred.
 
 ## Coverage Matrix
 
+[S-IMPORT](task_contracts/en/S-IMPORT.md) covers locked source imports, visibility, forwarding, notation, core aliases, calls and canonical reloads in Chapters 11, 12 and 23. Strict citation remains with M1b.
+
 [M-ACT](task_contracts/en/M-ACT.md) adds bounded local dependent-application formation
 and canonical mixed-actual persistence coverage. General constructor/view/Template
 admission and final S-LOCAL acceptance remain partial.

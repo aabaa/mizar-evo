@@ -6,6 +6,9 @@
 //! tasks. Clean frontend preludes also produce immutable public-summary views;
 //! full recovered-directive handling remains later work.
 
+mod interface;
+pub use interface::ModuleResolver;
+
 use crate::module_index::{
     IndexedModuleId, ModuleIndexInput, ModuleIndexProviderError, NamespaceIndexEntry, NamespaceRoot,
 };
@@ -944,7 +947,7 @@ fn load_public_closure(
     module: &IndexedModuleId,
     expected: Option<Hash>,
     anchor: SourceAnchor,
-    reader: &mut impl FnMut(&IndexedModuleId, Option<Hash>) -> Option<CanonicalJson>,
+    reader: &mut impl FnMut(&IndexedModuleId, Option<Hash>, SourceAnchor) -> Option<ModuleSummary>,
     summaries: &mut BTreeMap<ModuleId, ModuleSummary>,
     visiting: &mut BTreeSet<ModuleId>,
 ) -> Option<()> {
@@ -957,13 +960,12 @@ fn load_public_closure(
     if !visiting.insert(id.clone()) {
         return None;
     }
-    let mut request =
-        crate::module_summary_reuse::ModuleSummaryReuseRequest::new(module, anchor.clone());
-    if let Some(hash) = expected {
-        request = request.with_expected_interface_hash(hash);
+    let summary = reader(module, expected, anchor.clone())?;
+    if summary_module(&summary.module) != id
+        || expected.is_some_and(|hash| summary.interface_hash != hash)
+    {
+        return None;
     }
-    let summary = crate::module_summary_reuse::ModuleSummaryReuse::new(module_index)
-        .read_public_summary(request, &reader(module, expected)?)?;
     for edge in &summary.reexports {
         if edge.target_item_origin_id.is_some()
             || edge.exported_name.is_some()
@@ -1097,6 +1099,7 @@ fn frontend_export_paths(
 #[derive(Clone, Copy)]
 pub struct ImportPathResolver<'a> {
     module_index: ModuleIndexInput<'a>,
+    cargo_roots: Option<&'a BTreeMap<String, PackageId>>,
 }
 
 /// Immutable source bindings and canonical dependency surfaces from one frontend run.
@@ -1246,7 +1249,10 @@ impl<'a> ImportPathResolver<'a> {
     /// Creates a path resolver backed by the resolver module-index input.
     #[must_use]
     pub const fn new(module_index: ModuleIndexInput<'a>) -> Self {
-        Self { module_index }
+        Self {
+            module_index,
+            cargo_roots: None,
+        }
     }
 
     /// Publishes complete source import/export bindings and their validated public closure.
@@ -1256,6 +1262,27 @@ impl<'a> ImportPathResolver<'a> {
         output: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         source: &mizar_frontend::source::SourceUnit,
         mut summary_reader: impl FnMut(&IndexedModuleId, Option<Hash>) -> Option<CanonicalJson>,
+    ) -> Option<PublishedImportView> {
+        self.publish(output, source, |module, expected, anchor| {
+            let mut request =
+                crate::module_summary_reuse::ModuleSummaryReuseRequest::new(module, anchor);
+            if let Some(hash) = expected {
+                request = request.with_expected_interface_hash(hash);
+            }
+            crate::module_summary_reuse::ModuleSummaryReuse::new(self.module_index)
+                .read_public_summary(request, &summary_reader(module, expected)?)
+        })
+    }
+
+    fn publish(
+        self,
+        output: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
+        source: &mizar_frontend::source::SourceUnit,
+        mut summary_reader: impl FnMut(
+            &IndexedModuleId,
+            Option<Hash>,
+            SourceAnchor,
+        ) -> Option<ModuleSummary>,
     ) -> Option<PublishedImportView> {
         if !output.diagnostics.is_empty()
             || source.line_map.source_id() != source.source_id
@@ -1545,7 +1572,10 @@ impl<'a> ImportPathResolver<'a> {
                 None,
             );
         }
-        if reserved_namespace_root(&alias).is_some() {
+        if self.cargo_roots.map_or_else(
+            || reserved_namespace_root(&alias).is_some(),
+            |_| alias == "core",
+        ) {
             return self.unresolved(
                 candidate,
                 ImportPathFailureClass::AliasRootConflict,
@@ -1618,6 +1648,32 @@ impl<'a> ImportPathResolver<'a> {
         alias: String,
     ) -> PathCandidateResolution {
         let components = candidate.components();
+        if let Some(roots) = self.cargo_roots {
+            if components[0] == "core"
+                && components.len() == 1
+                && candidate.alias().is_some()
+                && let Ok(core) = ModuleId::language_core()
+            {
+                return PathCandidateResolution::Resolved(ResolvedImportCandidate::new(
+                    candidate, core, alias, None,
+                ));
+            }
+            let Some(package) = roots.get(&components[0]) else {
+                return self.unresolved(
+                    candidate,
+                    ImportPathFailureClass::UnknownNamespaceOrPackage,
+                    None,
+                    None,
+                );
+            };
+            return self.resolve_package_module(
+                candidate,
+                package.clone(),
+                components[1..].to_vec(),
+                alias,
+                None,
+            );
+        }
         if let Some(root) = reserved_namespace_root(&components[0]) {
             return self.resolve_reserved_root(candidate, root, &components[1..], alias);
         }

@@ -405,3 +405,21 @@ specified behavior.
 Resolved imports expose source binding plus canonical public summaries through an acyclic module-forwarding closure. Missing/private/item-level/cyclic forwarding or dependency mismatch withholds the covered product. Every consumed summary interface is retained; foreign rows are never rehomed in a facade. Authenticated source exports retain their ranges and canonical targets. `visible_symbols()` and `visible_labels()` return unchanged canonical rows with resolver-computed qualified components: the importing alias plus row-relative namespace/name, including forwarded surfaces without an extra facade namespace. Unrepresentable names, namespace mismatches or missing label owners withhold the whole view.
 
 `compose_summary(source_base)` requires matching source module/hash, an available complete visible product and no prepopulated forwarding/dependencies. It preserves source-owned rows, adds explicit forwarding and consumed interfaces, then validates and refreshes the interface hash. The caller owns source-base authenticity. These products grant no checker/native acceptance or publication currentness.
+
+## Locked source interfaces
+
+`ModuleResolver` reads each importing package's
+own root and dependency names from locked Cargo metadata. It builds the reachable
+Session disk graph before parsing uses. In dependency order, the frontend sees
+public notation through direct imports and explicit forwarding. Equal spellings
+retain their original keys for use-site selection. The virtual core contributes
+only edition-bound primitive identity. An explicitly imported or forwarded core
+summary must exactly match the regenerated prelude. Inline predicate applications
+outside this profile fail at resolution with `name.unsupported-application`.
+
+The resolver composes public headers and labels with the published view. A supplied
+canonical summary must reproduce the source module, source hash and entire composed
+interface, including dependency hashes. The resolver retains the original declaration
+and binding nodes for Checker. The entry's reference table uses active local declarations,
+visible aliases, and signature-specific shadowing for calls and predicate notation.
+A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
