@@ -79,7 +79,7 @@ record だけが識別子を供給し、外部の引数は一致条件です。C
 識別子だけでは名前解決、source admission、Kernel inference を認めません。
 定理の型参照経路は検証済みの `BuiltinId::language_core` の `set` と `object` key を
 投影します。key だけでは source、proof、Kernel admission を認めません。
-固定された Foundation source は edition 2025 のままであり、edition 2026 の
+従来の Foundation source pin は edition 2025 のままであり、edition 2026 の
 builtin に適合する source binding にはなりません。
 
 ### Edition-bound frontend intake

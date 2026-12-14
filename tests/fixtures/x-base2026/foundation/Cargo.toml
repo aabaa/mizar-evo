@@ -1,0 +1,9 @@
+[package]
+name = "base"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[package.metadata.mizar]
+edition = "2026"
+toolchain = "=0.1.0"

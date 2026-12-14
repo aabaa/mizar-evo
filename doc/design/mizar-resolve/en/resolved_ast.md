@@ -88,7 +88,7 @@ Repeated calls are deterministic. A key alone supplies no resolved reference,
 alias routing, coherence, source compatibility or Kernel inference.
 The theorem type route projects checked `BuiltinId::language_core` keys for
 `set` and `object`; these keys alone grant no source, proof or Kernel admission.
-The pinned Foundation source remains edition 2025 and
+The historical Foundation source pin remains edition 2025 and
 cannot supply compatible source binding for the edition-2026 builtin.
 
 ### Edition-bound frontend intake

@@ -1,0 +1,5 @@
+definition
+  let X, Y be set;
+  pred SubsetDef: X c= Y means
+    for x being object st x in X holds x in Y;
+end;
