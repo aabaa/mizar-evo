@@ -144,7 +144,7 @@ normalized type は radix/type-head key と canonical attribute set から成る
 struct NormalizedType {
     id: NormalizedTypeId,
     head: TypeHeadRef,
-    args: Vec<NormalizedTypeId>,
+    args: Vec<NormalizedTypeArgument>,
     attributes: AttributeSet,
     source: TypeSource,
     status: NormalizedTypeStatus,
@@ -2449,6 +2449,7 @@ fallback arm を保持する。checker 内部の match は、仕様化済み beh
 | `DeclarationStatus` | 前方互換; declaration state は local recovery と handoff policy とともに増える可能性がある。 |
 | `TypeHeadInput` | 前方互換; input type head は resolver と built-in payload とともに増える可能性がある。 |
 | `AttributePolarity` | 前方互換; type predicate がより豊かな qualifier を得る場合、attribute polarity は増える可能性がある。 |
+| `NormalizedTypeArgument` | 前方互換; 順序付き type/value/explicit-view actual は non-exhaustive。 |
 | `TypeHeadRef` | 前方互換; normalized type head は structure、mode、built-in とともに増える可能性がある。 |
 | `TypeHeadErrorKind` | 前方互換; type-head error category は resolver diagnostic とともに増える可能性がある。 |
 | `NormalizedTypeStatus` | 前方互換; normalized type state は recovery と artifact handoff policy とともに増える可能性がある。 |
@@ -3280,3 +3281,36 @@ owner認証は完全検証済みoriginal graphから既存original SurfaceAstを
 
 `check_source_ground_invocations(source, symbols, typed)` は非空の数詞実引数と明示的な単純 object 仮引数・戻り型を持つ同一モジュールの algorithm 本体の直接呼出しに、不透明な借用 `SourceGroundInvocationCheck` を返す。既存の選択エンジンが仮引数順に全実引数を検査し、元ソース・環境・中立 typed 射影の完全な対応を認証する。元入力、対象・application・呼出し元の識別子、順序付き数詞位置、BindingEnv と推論結果は不変である。数詞は §3.4 に従って Known object と推論される。本体文脈は来歴のみを保持し、名前検索・UID・C の権限を与えない。
 未対応・曖昧・型不一致の位置は出力せず、不正な対応は全体を拒否する。数詞 payload は元 arena に保持する。物理的な現在性と R4 loader join は呼出し側の責務であり、実行・前提条件の証明・Core lowering・SourceAlgorithmCheck 拡張・受理は含まない。
+
+
+## Ordered dependent actuals
+
+`check_source_actual_spine(source, typed, symbols)` は元 arena 全体、neutral typed node、
+元 resolver environment を認証し、[interface](../../mizar-resolve/ja/symbols.md#constructor-actual-roles)
+を消費する。対象は明示 type formal、その型に依存する value formal、object value formal、
+単一 set field の local Structure と、builtin 明示量化、単一 application、反射等式の theorem wrapper。
+actual value は先行量化 binder であり reserve default ではない。未対応/recovered shape は拒否し、
+diagnostic と parser recovery は変更しない。
+
+既存 `NormalizedType.args` の `NormalizedTypeArgument::{Type, Value, View}` は既存型 table を参照する。
+Value は module、semantic lexical path、group 内 ordinal、宣言型を保持する。path は theorem item/
+formula/body の構造的役割であり node ID ではない。View は元 value と target を保持する。
+legacy type-only input と arity 拒否を維持し、intern/構造順序/remap は全 role を保存する。
+Core は未解釈の mixed argument を拒否する。`NormalizedTypeArgument` は non-exhaustive。
+
+plain builtin actual を先に代入して dependent value を検査する。§17.3.4 foundation inhabitation は
+認証済み plain Set/Object のみ、explicit view は builtin Set-to-Object のみ。
+既存 BindingEnv、DeclarationCheckingOutput、CoercionTable と元 formal/actual node 対を返す。
+Checked declaration は量化の formation であり、assumed guard fact は完全な `mizar-type:` hex key を保持する。
+SourceQua は元 site/range、from/to 型、元 guard fact を別保持する。Structure constructor/inhabitant、
+宣言承認、証明 receipt を与えない。`validate_source_actual_spine` は current source から全出力を再生比較し、
+同一 semantic key だけでは local correspondence を認証しない。
+
+`NormalizedTypeTable::semantic_key` は Known 型の完全再帰内容を version 付き binary framing に符号化する。
+approved builtin key、完全 symbol identity、順序付き role、canonical attribute を含み、metadata/割当 ID は含まない。
+`resolve_semantic_key` は current checked entry との全 byte 比較だけを行い、未知/malformed/noncanonical key から
+型や correspondence を生成しない。source test は独立 framing、dependency/role、fresh reconstruction、shadowing、
+currentness と directed-view 拒否を検査する。一般 constructor/compound term/view admission/Template deduction と
+完全な型 phase installation は引き続き deferred。
+
+依存 actual の検査では型 actual を先に代入し、同型または組込み Set→Object widening を許す。値の元の宣言型を保持し、Object→Set は拒否する。

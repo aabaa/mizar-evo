@@ -6636,3 +6636,10 @@ Owner modules retain semantic matrix details; this harness owns private runner i
 Keep existing semantic expectations fixed; lexical/match retirement grants parser-only credit; separately authorized trace/activation changes require authentic runnable stages. Open requests never count as computation.
 Semantic matrices: [syntax](../../mizar-parser/en/grammar.md#reflected-syntax-input-boundary), [formation](../../mizar-checker/en/typed_ast.md#reflected-syntax-formation), [structure](../../mizar-core/en/core_ir.md#reflected-syntax-handoff),
 [obligations](../../mizar-vc/en/generator.md#reflected-algorithm-obligations), [import/replay](../../mizar-proof/en/policy.md#computation-publication-boundary), [artifacts](../../mizar-artifact/en/verified_artifact.md#computation-provenance-boundary) and [diagnostics](../../mizar-diagnostics/en/registry.md#reflection-diagnostic-adoption).
+
+
+## Dependent actual formation
+
+The `types.actual_spine` type-elaboration domain consumes the genuine source checker
+and replays its formation, complete keys and separate local correspondence. Its pass
+fixture grants no Structure/declaration/proof admission.

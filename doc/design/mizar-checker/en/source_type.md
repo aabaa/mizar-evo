@@ -2227,6 +2227,8 @@ The exact checker tests are:
 
 ## Constructor Actual Typing
 
+Checked local mixed-actual formation is owned by [type checking](./type_checker.md#ordered-dependent-actuals); this raw handoff stays unchanged.
+
 Future general constructor applications require resolved ordered type/value roles and complete compound-term source/type provenance, extending the currently identifier-bounded term/qua route only for authenticated inputs. Checker owns role/arity/type/application checks and dependent conditions; preserve binder identity and nested ranges, never reconstruct a compound argument from its spelling.
 Preserve genuine type-actual inhabitation/bounded-qua evidence and constrained value-application discharge (§18.2.2/18.4); tests distinguish accepted evidence from missing, stale or mismatched proofs without making parser success semantic acceptance.
 For an otherwise well-typed compound value, distinguish satisfied versus missing/failed application obligations; reject changed/dropped expression children, reordered actuals and mismatched binder/nested source ranges. Current source-shape tests provide provenance foundations, not general constructor coverage.

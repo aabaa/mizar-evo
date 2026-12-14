@@ -1479,3 +1479,7 @@ Contract: [CHECKER-STACK-DEPTH-FIX](../../task_contracts/en/CHECKER-STACK-DEPTH-
 ## Conditional definiens specification follow-up
 
 - [ ] [DEF-OTHERWISE-REQUIRED](../../task_contracts/en/DEF-OTHERWISE-REQUIRED.md) — preserve bounded guarded-definition transport and refuse missing fallback; coordinate existing semantic owners.
+
+## M-ACT
+
+- [x] [M-ACT](../../task_contracts/en/M-ACT.md)

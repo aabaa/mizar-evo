@@ -43,7 +43,10 @@ fn perf_b04_shared_table(depth: usize, attributes: bool) -> NormalizedTypeTable 
                 attribute_set.positive.push(attribute.clone());
                 attribute_set.negative.push(attribute);
             } else {
-                args = vec![child, child];
+                args = vec![
+                    NormalizedTypeArgument::Type(child),
+                    NormalizedTypeArgument::Type(child),
+                ];
             }
         }
         table.intern(NormalizedTypeDraft {
@@ -83,7 +86,10 @@ fn perf_b04_permuted(table: &NormalizedTypeTable, order: &[usize]) -> Normalized
             .iter()
             .map(|index| {
                 let mut entry = table.entries[*index].clone();
-                entry.args.iter_mut().for_each(|arg| *arg = id(*arg));
+                entry.args.iter_mut().for_each(|arg| match arg {
+                    NormalizedTypeArgument::Type(child) => *child = id(*child),
+                    _ => panic!("type-only fixture"),
+                });
                 for attr in entry
                     .attributes
                     .positive
@@ -126,7 +132,13 @@ fn perf_b04_reference(
         };
         Tree(
             e.head.clone(),
-            e.args.iter().map(|id| tree(table, *id)).collect(),
+            e.args
+                .iter()
+                .map(|arg| match arg {
+                    NormalizedTypeArgument::Type(id) => tree(table, *id),
+                    _ => panic!("type-only fixture"),
+                })
+                .collect(),
             attrs(&e.attributes.positive),
             attrs(&e.attributes.negative),
         )
@@ -164,7 +176,10 @@ fn perf_b04_reference(
             })
             .unwrap()
             .clone();
-        entry.args.iter_mut().for_each(|id| *id = remap[id]);
+        entry.args.iter_mut().for_each(|arg| match arg {
+            NormalizedTypeArgument::Type(id) => *id = remap[id],
+            _ => panic!("type-only fixture"),
+        });
         let statuses = [
             NormalizedTypeStatus::Known,
             NormalizedTypeStatus::Degraded,
@@ -296,7 +311,7 @@ fn perf_b04_exact_identity_and_independent_equal_keys() {
         vec![id(1), id(0)],
     ] {
         entries.push(NormalizedType {
-            args,
+            args: args.into_iter().map(NormalizedTypeArgument::Type).collect(),
             ..base.clone()
         });
     }
@@ -443,7 +458,13 @@ fn perf_b04_assert_shared_dag(attributes: bool) {
             let children = if attributes {
                 vec![&key.positive[0].args[0], &key.negative[0].args[0]]
             } else {
-                key.args.iter().collect()
+                key.args
+                    .iter()
+                    .map(|arg| match arg {
+                        StructuralTypeArgument::Type(ty) => ty,
+                        _ => panic!("type-only fixture"),
+                    })
+                    .collect()
             };
             assert_eq!(children.len(), 2);
             for child in children {
@@ -455,7 +476,13 @@ fn perf_b04_assert_shared_dag(attributes: bool) {
                 assert_eq!(e.attributes.positive[0].args, [previous]);
                 assert_eq!(e.attributes.negative[0].args, [previous]);
             } else {
-                assert_eq!(e.args, [previous, previous]);
+                assert_eq!(
+                    e.args,
+                    [
+                        NormalizedTypeArgument::Type(previous),
+                        NormalizedTypeArgument::Type(previous)
+                    ]
+                );
             }
         }
     }
@@ -6462,16 +6489,12 @@ fn builtins_structures_and_recursive_arguments_have_deterministic_ids() {
     assert_eq!(mode_arg_sets.len(), 2);
     assert_ne!(mode_arg_sets[0].0, mode_arg_sets[1].0);
     assert_ne!(mode_arg_sets[0].1, mode_arg_sets[1].1);
-    assert!(
-        mode_arg_sets
-            .iter()
-            .any(|(_, args)| args.as_slice() == [NormalizedTypeId::new(0)])
-    );
-    assert!(
-        mode_arg_sets
-            .iter()
-            .any(|(_, args)| args.as_slice() == [NormalizedTypeId::new(1)])
-    );
+    assert!(mode_arg_sets.iter().any(
+        |(_, args)| args.as_slice() == [NormalizedTypeArgument::Type(NormalizedTypeId::new(0))]
+    ));
+    assert!(mode_arg_sets.iter().any(
+        |(_, args)| args.as_slice() == [NormalizedTypeArgument::Type(NormalizedTypeId::new(1))]
+    ));
     assert_eq!(
         first
             .type_entries()
