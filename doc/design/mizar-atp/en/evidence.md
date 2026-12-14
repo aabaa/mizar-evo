@@ -1,7 +1,7 @@
 # Vampire Evidence Extraction
 
 Canonical language: English; [Japanese companion](../ja/evidence.md).
-Status: guarded Vampire 4.9 extraction implemented in `backend::run_vampire_backend`; candidates come only from the existing kernel-checked finder. The frozen contract remains the design record.
+Guarded Vampire 4.9 extraction covers local handoffs and closed source sequents.
 Authority: [specification §21.7.1–§21.7.5](../../../spec/en/21.source_code_annotation_and_atp.md#217-atp-integration), [architecture 10](../../architecture/en/10.atp_backend_integration.md#evidence-extraction-by-instance-finding), and [backend contract](backend.md).
 
 ## Guarded route and input
@@ -19,9 +19,20 @@ Proof objects, TSTP traces, inference steps and substitutions inside proofs neve
 
 ## Finder handoff and trust
 
-Use exclusively the existing [instance finder API and supported-input boundary](instance_finder.md#api-and-boundary), with its original structured problem, encoded problem and VC/kernel handoff. No new candidate schema is defined. `CandidateKernelEvidence` / `BackendCandidateEvidence` must carry explicit kernel-schema formula/substitution payload bytes or an explicit payload reference, target binding, encoded-problem hash and provenance, including matching `formula_label_refs` / `symbol_binding_refs`; metadata alone is not evidence ([candidate boundary](backend.md#candidate-evidence-boundary)).
+For `run_vampire_backend`, use the existing [instance finder API and supported-input boundary](instance_finder.md#api-and-boundary), with its original structured problem, encoded problem and VC/kernel handoff. No new candidate schema is defined. `CandidateKernelEvidence` / `BackendCandidateEvidence` must carry explicit kernel-schema formula/substitution payload bytes or an explicit payload reference, target binding, encoded-problem hash and provenance, including matching `formula_label_refs` / `symbol_binding_refs`; metadata alone is not evidence ([candidate boundary](backend.md#candidate-evidence-boundary)).
 Advisory labels only restrict premise search. The finder produces substitutions and named equality-instance candidates; the kernel constructs equality formulas and independently checks candidates. Preserve [verifier-policy search limits](instance_finder.md#search-and-limits), authenticated inputs and deterministic ordering. Backend output supplies no goal polarity, context-identity payload or imported-statement projection: task-29's upstream boundary remains mandatory.
 Backend success without finder candidates yields no kernel evidence and cannot be `Proved` under the existing classifier. Any externally attested/open outcome belongs to downstream policy; extraction grants no acceptance, proof status, witness publication or cache promotion.
+
+## Closed source sequents
+
+`run_source_sequent_vampire` replays the checked Core and VC through
+`translate_source_sequent` before launch. Charge one term per rigid binder,
+one instance per predicate occurrence in the goal and one refutation query.
+No equality name is needed. Missing limits or exhausted budgets refuse.
+The guarded runner and complete capture checks above apply. Only a successful
+refutation report triggers the [scoped candidate](../../mizar-kernel/en/sat_encoding.md#closed-source-sequents).
+The sole cited definition remains in scope regardless of advisory labels.
+Proof checks this proposal against fresh inputs before any claim.
 
 ## Failure and determinism
 

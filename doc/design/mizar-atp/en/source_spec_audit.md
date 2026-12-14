@@ -239,6 +239,7 @@ Public entry functions:
 
 - `run_backend`
 - `run_vampire_backend`
+- `run_source_sequent_vampire`
 - `classify_backend_observation`
 - `encode_closed_choice_reflexivity_names`
 - `encode_local_variable_reflexivity_names`
