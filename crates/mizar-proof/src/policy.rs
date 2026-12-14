@@ -366,6 +366,24 @@ impl ProofPolicyEvaluator {
         Ok(self.policy_fingerprint())
     }
 
+    pub(crate) fn consume_finite_structure(
+        &self,
+        result: &mizar_kernel::checker::FiniteStructureCheck<'_>,
+    ) -> Result<PolicyFingerprint, String> {
+        if !self
+            .policy
+            .supports_kernel_format(KernelEvidenceFormat::BuiltinKernelEvidence)
+            || self.policy.checker_schema_version() != result.checker_schema_version()
+            || mizar_resolve::resolved_ast::builtin_tg_interface()
+                .as_ref()
+                .map(|(_, hash)| hash)
+                != Some(result.foundation())
+        {
+            return Err("structures.proof.native_policy_rejected".into());
+        }
+        Ok(self.policy_fingerprint())
+    }
+
     #[must_use]
     pub fn candidate_class(&self, candidate: &PolicyCandidate) -> CandidatePolicyClass {
         self.evaluate_candidate(candidate).class

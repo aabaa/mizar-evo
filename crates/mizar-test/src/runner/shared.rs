@@ -286,11 +286,13 @@ impl Drop for PreparedSource {
 }
 
 fn temp_package_root(ordinal: usize) -> PathBuf {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     std::env::temp_dir().join(format!(
-        "mizar-test-corpus-{}-{ordinal}-{nanos}",
+        "mizar-test-corpus-{}-{ordinal}-{nanos}-{unique}",
         std::process::id()
     ))
 }

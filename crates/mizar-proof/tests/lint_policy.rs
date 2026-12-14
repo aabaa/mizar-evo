@@ -113,12 +113,13 @@ fn proof_manifest_dependency_boundary_is_task_one_minimal() {
                 "mizar-kernel = { path = \"../mizar-kernel\" }",
                 "mizar-resolve = { path = \"../mizar-resolve\" }",
                 "mizar-session = { path = \"../mizar-session\" }",
+                "mizar-syntax = { path = \"../mizar-syntax\" }",
                 "mizar-vc = { path = \"../mizar-vc\" }",
             ],
         )],
         "{} must keep task-1 production dependencies limited to mizar-session, \
          mizar-kernel, mizar-vc, mizar-atp, mizar-artifact, and the source-registration \
-         owners mizar-resolve, mizar-checker, and mizar-core; \
+         owners mizar-resolve, mizar-checker, and mizar-core, plus M-VIEW immutable original-source input mizar-syntax; \
          other dev/build/target dependency sections require a later explicit task",
         manifest_path.display()
     );

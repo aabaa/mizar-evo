@@ -22,7 +22,7 @@ membership from the cited direct bound; it creates no generic IR, empty VC recei
 > Canonical language: English. Japanese companion:
 > [../ja/elaborator.md](../ja/elaborator.md).
 
-Step 5C.2's bounded structure normalizer leaves generic `CoreIr` and Task-180 VC behavior unchanged.
+`SourceStructureCoreNormalizer::lower_views` lowers [fixed views](../../mizar-checker/en/source_structure_semantics.md) into existing finite-set terms, guarded selector definitions and open obligations. Identity edges preserve the term; aggregate edges construct only mapped stored fields. Outer forgetting preserves nested values; declared storage recursively projects their declared targets and emits fixed-point obligations. Complete normalized actuals, selected receivers and preceding supplied/projected values instantiate guards. Definitions retain their member/body source; edge, theorem and generated storage-use items own their obligations. Only source-visible variable declarations supply use guards. Neither this lowering nor the legacy Step 5C.2 receipt grants proof or constructor-image status.
 
 Status: `mizar-core` task 7 module specification. This document is the
 normative task-local design for tasks 8-13. It refines

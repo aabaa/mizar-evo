@@ -1,12 +1,20 @@
-//! Bounded source-derived structure semantic checking for Step 5C.2.
+//! Source-derived structure checking for Step 5C.2 and fixed inheritance views.
 //!
-//! This module deliberately consumes syntax-free inputs. Structure and member
+//! `check_source` owns original-syntax extraction; `check` consumes syntax-free
+//! candidates without granting proof provenance. Structure and member
 //! identities are resolver-authenticated; exact-slice variable bindings use a
 //! separate source-local identity scheme authenticated structurally here. It
-//! is not a parser and it does not perform name lookup: a missing identity in a
+//! A missing identity in a
 //! selector or inheritance mapping is retained only so that the checker can
 //! report the frozen source diagnostic.
 
+#[path = "source_structure_semantics_source.rs"]
+mod source;
+
+use crate::{
+    type_checker::{NormalizedTypeArgument, NormalizedTypeTable, TypeHeadRef},
+    typed_ast::NormalizedTypeId,
+};
 use mizar_resolve::{
     env::{DefinitionKind, SymbolEnv, SymbolKind},
     resolved_ast::{ModuleId, SymbolId},
@@ -18,8 +26,15 @@ use std::{collections::BTreeSet, error::Error, fmt};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SourceStructureType {
+    /// The builtin `object` type.
+    Object,
     /// The builtin `set` type.
     Set,
+    /// A checked application in the existing M-ACT normalized table.
+    Normalized {
+        symbol: Option<SymbolId>,
+        application: NormalizedTypeId,
+    },
     /// A declared structure application and its bracket arguments.
     Structure {
         /// The resolver identity of the structure declaration.
@@ -34,7 +49,8 @@ impl SourceStructureType {
     #[must_use]
     pub const fn symbol(&self) -> Option<&SymbolId> {
         match self {
-            Self::Set => None,
+            Self::Set | Self::Object => None,
+            Self::Normalized { symbol, .. } => symbol.as_ref(),
             Self::Structure { symbol, .. } => Some(symbol),
         }
     }
@@ -43,7 +59,7 @@ impl SourceStructureType {
     #[must_use]
     pub fn arguments(&self) -> &[SourceStructureType] {
         match self {
-            Self::Set => &[],
+            Self::Set | Self::Object | Self::Normalized { .. } => &[],
             Self::Structure { arguments, .. } => arguments,
         }
     }
@@ -80,9 +96,18 @@ pub struct SourceStructureMemberInput {
     source_ordinal: usize,
     /// Whether the producer observed recovered syntax.
     recovered: bool,
+    implementation: Option<(SymbolId, SourceRange)>,
 }
 
 impl SourceStructureMemberInput {
+    /// Returns the bounded equals-selector body and its definition range.
+    #[must_use]
+    pub fn implementation(&self) -> Option<(&SymbolId, SourceRange)> {
+        self.implementation
+            .as_ref()
+            .map(|(field, range)| (field, *range))
+    }
+
     /// Creates a source member record with distinct source and resolver
     /// spellings.
     #[must_use]
@@ -106,7 +131,15 @@ impl SourceStructureMemberInput {
             source_range,
             source_ordinal,
             recovered,
+            implementation: None,
         }
+    }
+
+    /// Retains a source equals-selector candidate; checking does not trust it as evidence.
+    #[must_use]
+    pub fn with_field_implementation(mut self, field: SymbolId, range: SourceRange) -> Self {
+        self.implementation = Some((field, range));
+        self
     }
 
     /// Returns the resolver identity.
@@ -175,9 +208,26 @@ pub struct SourceStructureDefinitionInput {
     source_ordinal: usize,
     /// Whether the producer observed recovered syntax.
     recovered: bool,
+    normalized_formals: Vec<(
+        NormalizedTypeId,
+        Option<NormalizedTypeId>,
+        NormalizedTypeArgument,
+    )>,
 }
 
 impl SourceStructureDefinitionInput {
+    pub(super) fn with_normalized_formals(
+        mut self,
+        formals: Vec<(
+            NormalizedTypeId,
+            Option<NormalizedTypeId>,
+            NormalizedTypeArgument,
+        )>,
+    ) -> Self {
+        self.normalized_formals = formals;
+        self
+    }
+
     /// Creates a source structure declaration record.
     #[must_use]
     pub fn new(
@@ -190,6 +240,7 @@ impl SourceStructureDefinitionInput {
         recovered: bool,
     ) -> Self {
         Self {
+            normalized_formals: Vec::new(),
             symbol,
             spelling: spelling.into(),
             parameters,
@@ -254,8 +305,34 @@ pub enum SourceStructureInheritanceParent {
         /// Exact bracket arguments.
         arguments: Vec<SourceStructureType>,
     },
+    /// A complete checked application in the shared normalized table.
+    Normalized {
+        symbol: SymbolId,
+        application: NormalizedTypeId,
+    },
     /// The builtin `set` root.
     Set,
+}
+
+impl SourceStructureInheritanceParent {
+    /// Returns the complete target type of this edge.
+    #[must_use]
+    pub fn ty(&self) -> Option<SourceStructureType> {
+        match self {
+            Self::Structure { symbol, arguments } => Some(SourceStructureType::Structure {
+                symbol: symbol.clone(),
+                arguments: arguments.clone(),
+            }),
+            Self::Normalized {
+                symbol,
+                application,
+            } => Some(SourceStructureType::Normalized {
+                symbol: Some(symbol.clone()),
+                application: *application,
+            }),
+            Self::Set => None,
+        }
+    }
 }
 
 /// One explicit source inheritance mapping.
@@ -384,6 +461,17 @@ impl SourceStructureInheritanceMappingInput {
     }
 }
 
+fn structure_view_identity(module: &ModuleId, ordinal: usize) -> SymbolId {
+    SymbolId::new(
+        module.clone(),
+        mizar_resolve::resolved_ast::LocalSymbolId::new(format!("structure-view/{ordinal}")),
+        mizar_resolve::resolved_ast::FullyQualifiedName::new(format!(
+            "{}::structure-view::{ordinal}",
+            module.path().as_str()
+        )),
+    )
+}
+
 /// One source inheritance declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceStructureInheritanceInput {
@@ -403,6 +491,7 @@ pub struct SourceStructureInheritanceInput {
     source_ordinal: usize,
     /// Whether the producer observed recovered syntax.
     recovered: bool,
+    child_type: Option<SourceStructureType>,
 }
 
 impl SourceStructureInheritanceInput {
@@ -420,6 +509,7 @@ impl SourceStructureInheritanceInput {
         recovered: bool,
     ) -> Self {
         Self {
+            child_type: None,
             child,
             parent,
             explicit,
@@ -480,9 +570,76 @@ impl SourceStructureInheritanceInput {
     }
 }
 
+/// A fixed edge and complete checked member correspondence. No proof status follows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceStructureView {
+    child: SymbolId,
+    parent: SourceStructureInheritanceParent,
+    mappings: Vec<SourceStructureInheritanceMappingInput>,
+    identity: bool,
+    source_range: SourceRange,
+    child_type: SourceStructureType,
+    source_ordinal: usize,
+}
+
+impl SourceStructureView {
+    /// Stable declaration/path identity; this does not imply value equality or inequality.
+    #[must_use]
+    pub fn identity(&self) -> SymbolId {
+        structure_view_identity(self.child.module(), self.source_ordinal)
+    }
+
+    /// Resolved child instance whose full actuals fix this edge.
+    #[must_use]
+    pub const fn child_type(&self) -> &SourceStructureType {
+        &self.child_type
+    }
+
+    /// Returns the declaration range, fixing source-position activation.
+    #[must_use]
+    pub const fn source_range(&self) -> SourceRange {
+        self.source_range
+    }
+    /// Returns the child declaration.
+    #[must_use]
+    pub const fn child(&self) -> &SymbolId {
+        &self.child
+    }
+    /// Returns the parent with complete actuals.
+    #[must_use]
+    pub const fn parent(&self) -> &SourceStructureInheritanceParent {
+        &self.parent
+    }
+    /// Returns complete parent-to-child mappings.
+    #[must_use]
+    pub fn mappings(&self) -> &[SourceStructureInheritanceMappingInput] {
+        &self.mappings
+    }
+    /// Returns the fixed identity choice; guarded admission is separate.
+    #[must_use]
+    pub const fn is_identity(&self) -> bool {
+        self.identity
+    }
+}
+
+/// Distinct source operations on a structure path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SourceStructureViewOperation {
+    /// Explicit mathematical view.
+    Qua,
+    /// Outer target aggregate.
+    Forget,
+    /// Recursive declared-storage normalization.
+    Storage,
+    /// Implicit same-value widening.
+    Implicit,
+}
+
 /// One source variable type binding used by structure terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceStructureVariableInput {
+    scope_range: Option<SourceRange>,
     /// Structurally authenticated source-local binding identity.
     symbol: SymbolId,
     /// Source-written binding spelling.
@@ -495,6 +652,7 @@ pub struct SourceStructureVariableInput {
     source_ordinal: usize,
     /// Whether the producer observed recovered syntax.
     recovered: bool,
+    normalized_argument: Option<NormalizedTypeArgument>,
 }
 
 impl SourceStructureVariableInput {
@@ -509,6 +667,8 @@ impl SourceStructureVariableInput {
         recovered: bool,
     ) -> Self {
         Self {
+            scope_range: None,
+            normalized_argument: None,
             symbol,
             spelling: spelling.into(),
             ty,
@@ -516,6 +676,16 @@ impl SourceStructureVariableInput {
             source_ordinal,
             recovered,
         }
+    }
+
+    /// Whether this declaration is available at the given source use.
+    #[must_use]
+    pub fn visible_at(&self, usage: SourceRange) -> bool {
+        self.source_range.source_id == usage.source_id
+            && self.source_range.end <= usage.start
+            && self
+                .scope_range
+                .is_none_or(|scope| scope.start <= usage.start && usage.end <= scope.end)
     }
 
     /// Returns the variable identity.
@@ -644,6 +814,21 @@ impl SourceStructureFieldArgument {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SourceStructureTerm {
+    /// Selection or materialization of a statically resolved structure view.
+    View {
+        /// Source value.
+        subject: Box<SourceStructureTerm>,
+        /// Complete target type.
+        target: SourceStructureType,
+        /// Operation fixed by source syntax/context before proof checking.
+        operation: SourceStructureViewOperation,
+        /// Source range of the occurrence.
+        source_range: SourceRange,
+        /// Source-order occurrence ordinal.
+        source_ordinal: usize,
+        /// Whether syntax recovery was observed.
+        recovered: bool,
+    },
     /// A variable reference.
     Variable {
         /// Structurally authenticated source-local binding identity.
@@ -659,6 +844,8 @@ pub enum SourceStructureTerm {
     },
     /// A named structure constructor.
     Constructor {
+        /// Complete checked application, when source bracket actuals are present.
+        application: Option<NormalizedTypeId>,
         /// Resolver identity of the structure declaration.
         structure: SymbolId,
         /// Exact bracket arguments.
@@ -718,7 +905,8 @@ impl SourceStructureTerm {
     #[must_use]
     pub const fn source_range(&self) -> SourceRange {
         match self {
-            Self::Variable { source_range, .. }
+            Self::View { source_range, .. }
+            | Self::Variable { source_range, .. }
             | Self::Constructor { source_range, .. }
             | Self::Select { source_range, .. }
             | Self::Update { source_range, .. } => *source_range,
@@ -729,7 +917,8 @@ impl SourceStructureTerm {
     #[must_use]
     pub const fn source_ordinal(&self) -> usize {
         match self {
-            Self::Variable { source_ordinal, .. }
+            Self::View { source_ordinal, .. }
+            | Self::Variable { source_ordinal, .. }
             | Self::Constructor { source_ordinal, .. }
             | Self::Select { source_ordinal, .. }
             | Self::Update { source_ordinal, .. } => *source_ordinal,
@@ -740,7 +929,8 @@ impl SourceStructureTerm {
     #[must_use]
     pub const fn recovered(&self) -> bool {
         match self {
-            Self::Variable { recovered, .. }
+            Self::View { recovered, .. }
+            | Self::Variable { recovered, .. }
             | Self::Constructor { recovered, .. }
             | Self::Select { recovered, .. }
             | Self::Update { recovered, .. } => *recovered,
@@ -816,6 +1006,8 @@ impl SourceStructureEqualityInput {
 /// One theorem proposition and its ordered `thus` conclusions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceStructureClaimInput {
+    symbol: Option<SymbolId>,
+    premises: Vec<SourceStructureEqualityInput>,
     /// The theorem proposition.
     proposition: SourceStructureEqualityInput,
     /// Ordered proof conclusions.
@@ -839,6 +1031,8 @@ impl SourceStructureClaimInput {
         recovered: bool,
     ) -> Self {
         Self {
+            symbol: None,
+            premises: Vec::new(),
             proposition,
             conclusions,
             source_range,
@@ -888,6 +1082,7 @@ pub struct SourceStructureProgramInput {
     variables: Vec<SourceStructureVariableInput>,
     terms: Vec<SourceStructureTerm>,
     claims: Vec<SourceStructureClaimInput>,
+    normalized_types: NormalizedTypeTable,
 }
 
 impl SourceStructureProgramInput {
@@ -903,6 +1098,7 @@ impl SourceStructureProgramInput {
         claims: Vec<SourceStructureClaimInput>,
     ) -> Self {
         Self {
+            normalized_types: NormalizedTypeTable::new(),
             source_id,
             module_id,
             definitions,
@@ -965,9 +1161,26 @@ pub struct SourceStructureDefinition {
     members: Vec<SourceStructureMember>,
     source_range: SourceRange,
     source_ordinal: usize,
+    normalized_formals: Vec<(
+        NormalizedTypeId,
+        Option<NormalizedTypeId>,
+        NormalizedTypeArgument,
+    )>,
 }
 
 impl SourceStructureDefinition {
+    /// Complete ordered declaration interface, including unused parameters.
+    #[must_use]
+    pub fn normalized_formals(
+        &self,
+    ) -> &[(
+        NormalizedTypeId,
+        Option<NormalizedTypeId>,
+        NormalizedTypeArgument,
+    )] {
+        &self.normalized_formals
+    }
+
     /// Returns the resolver structure identity.
     #[must_use]
     pub const fn symbol(&self) -> &SymbolId {
@@ -1021,9 +1234,18 @@ pub struct SourceStructureMember {
     ty: SourceStructureType,
     source_range: SourceRange,
     source_ordinal: usize,
+    implementation: Option<(SymbolId, SourceRange)>,
 }
 
 impl SourceStructureMember {
+    /// Returns the bounded equals-selector body and its definition range.
+    #[must_use]
+    pub fn implementation(&self) -> Option<(&SymbolId, SourceRange)> {
+        self.implementation
+            .as_ref()
+            .map(|(field, range)| (field, *range))
+    }
+
     /// Returns the resolver member identity.
     #[must_use]
     pub const fn symbol(&self) -> &SymbolId {
@@ -1070,6 +1292,8 @@ impl SourceStructureMember {
 /// A checker-owned immutable equality claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceStructureClaim {
+    symbol: Option<SymbolId>,
+    premises: Vec<SourceStructureEqualityInput>,
     proposition: SourceStructureEqualityInput,
     conclusions: Vec<SourceStructureEqualityInput>,
     source_range: SourceRange,
@@ -1077,6 +1301,17 @@ pub struct SourceStructureClaim {
 }
 
 impl SourceStructureClaim {
+    /// Source-authenticated theorem identity, absent on legacy payloads.
+    #[must_use]
+    pub const fn symbol(&self) -> Option<&SymbolId> {
+        self.symbol.as_ref()
+    }
+
+    /// Returns source-written equality restrictions on the universal claim.
+    #[must_use]
+    pub fn premises(&self) -> &[SourceStructureEqualityInput] {
+        &self.premises
+    }
     /// Returns the theorem proposition.
     #[must_use]
     pub const fn proposition(&self) -> &SourceStructureEqualityInput {
@@ -1143,15 +1378,163 @@ impl SourceStructureDiagnostic {
 /// Immutable output of source structure semantic checking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceStructureSemanticsOutput {
+    variable_declarations: Vec<SourceStructureVariableInput>,
     source_id: SourceId,
     module_id: ModuleId,
     structures: Vec<SourceStructureDefinition>,
+    views: Vec<SourceStructureView>,
+    variables: Vec<(SymbolId, SourceStructureType)>,
     terms: Vec<SourceStructureTerm>,
     claims: Vec<SourceStructureClaim>,
     diagnostics: Vec<SourceStructureDiagnostic>,
+    normalized_types: NormalizedTypeTable,
+    variable_arguments: Vec<(SymbolId, NormalizedTypeArgument)>,
 }
 
 impl SourceStructureSemanticsOutput {
+    /// Instantiates exactly one already selected edge, preserving its complete actuals.
+    pub fn follow_view(
+        &self,
+        identity: &SymbolId,
+        source: &SourceStructureType,
+        types: &mut NormalizedTypeTable,
+    ) -> Result<(usize, SourceStructureType), SourceStructurePayloadError> {
+        let (index, edge) = self
+            .views
+            .iter()
+            .enumerate()
+            .find(|(_, edge)| &edge.identity() == identity)
+            .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+        let pattern = normalized_id(edge.child_type(), types, edge.source_range)
+            .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+        let actual = normalized_id(source, types, edge.source_range)
+            .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+        let mut substitutions = std::collections::BTreeMap::new();
+        let mut values = Vec::new();
+        types
+            .match_structure_application(pattern, actual, &mut substitutions, &mut values)
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+        let parent = normalized_id(
+            &edge
+                .parent
+                .ty()
+                .ok_or(SourceStructurePayloadError::TypeMismatch)?,
+            types,
+            edge.source_range,
+        )
+        .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+        let parent = types
+            .substitute_structure_type(parent, &substitutions, &values, &[])
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+        Ok((
+            index,
+            source_type(types, parent).ok_or(SourceStructurePayloadError::TypeMismatch)?,
+        ))
+    }
+
+    /// The universally parameterized instance fixed by one declaration.
+    pub fn declaration_instance(
+        &self,
+        structure: &SourceStructureDefinition,
+        types: &mut NormalizedTypeTable,
+    ) -> SourceStructureType {
+        if structure.normalized_formals.is_empty() {
+            return SourceStructureType::Structure {
+                symbol: structure.symbol.clone(),
+                arguments: Vec::new(),
+            };
+        }
+        let id = types.intern_checked_structure_type(
+            TypeHeadRef::Structure(structure.symbol.clone()),
+            structure
+                .normalized_formals
+                .iter()
+                .map(|(_, _, argument)| argument.clone())
+                .collect(),
+            crate::type_checker::TypeSource::new(structure.spelling(), structure.source_range()),
+        );
+        SourceStructureType::Normalized {
+            symbol: Some(structure.symbol.clone()),
+            application: id,
+        }
+    }
+
+    /// Original checked declarations, including lexical visibility and source ownership.
+    #[must_use]
+    pub fn variable_declarations(&self) -> &[SourceStructureVariableInput] {
+        &self.variable_declarations
+    }
+
+    /// Source-authenticated lexical identities of value actuals.
+    #[must_use]
+    pub fn variable_arguments(&self) -> &[(SymbolId, NormalizedTypeArgument)] {
+        &self.variable_arguments
+    }
+
+    /// Resolves an instance-preserving path, substituting each complete edge's actuals.
+    pub fn typed_view_path(
+        &self,
+        source: &SourceStructureType,
+        target: &SourceStructureType,
+        before: usize,
+        types: &mut NormalizedTypeTable,
+    ) -> Result<Vec<usize>, SourceStructurePayloadError> {
+        if source == target {
+            return Ok(Vec::new());
+        }
+        typed_view_path(&self.views, source, target, before, types)
+    }
+    /// Instantiates one member's guard through the existing normalized table.
+    pub fn instantiate_member(
+        &self,
+        instance: &SourceStructureType,
+        member: &SourceStructureMember,
+        subject: Option<&SourceStructureTerm>,
+        types: &mut NormalizedTypeTable,
+    ) -> Result<SourceStructureType, SourceStructurePayloadError> {
+        let values = if let Some(subject) = subject {
+            member_field_values(
+                &self.structures,
+                &self.variable_arguments,
+                &self.views,
+                types,
+                instance,
+                member,
+                subject,
+            )
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?
+        } else {
+            Vec::new()
+        };
+        instantiate_member_type(&self.structures, instance, member, types, &[], &values)
+            .ok_or(SourceStructurePayloadError::TypeMismatch)
+    }
+
+    /// The single checked normalized-type table for all complete applications.
+    #[must_use]
+    pub const fn normalized_types(&self) -> &NormalizedTypeTable {
+        &self.normalized_types
+    }
+
+    /// Resolves a unique, source-preceding path without testing any proof.
+    pub fn view_path(
+        &self,
+        child: &SymbolId,
+        parent: &SymbolId,
+        before: usize,
+    ) -> Result<Vec<usize>, SourceStructurePayloadError> {
+        unique_view_path(&self.views, child, parent, before)
+    }
+    /// Returns authenticated variable domains for later guarded obligations.
+    #[must_use]
+    pub fn variables(&self) -> &[(SymbolId, SourceStructureType)] {
+        &self.variables
+    }
+    /// Returns fixed edges in source declaration order, without proof status.
+    #[must_use]
+    pub fn views(&self) -> &[SourceStructureView] {
+        &self.views
+    }
     /// Returns the authenticated source identity.
     #[must_use]
     pub const fn source_id(&self) -> SourceId {
@@ -1240,11 +1623,17 @@ enum SourceStructureSemanticEvent {
     Inheritance(SourceStructureInheritanceInput),
     Term(SourceStructureTerm),
     Claim(Box<SourceStructureClaimInput>),
+    Implementation {
+        property: SymbolId,
+        field: SymbolId,
+        range: SourceRange,
+    },
 }
 
 impl SourceStructureSemanticEvent {
     const fn source_start(&self) -> usize {
         match self {
+            Self::Implementation { range, .. } => range.start,
             Self::Definition(definition) => definition.source_range.start,
             Self::Inheritance(inheritance) => inheritance.source_range.start,
             Self::Term(term) => term.source_range().start,
@@ -1258,6 +1647,16 @@ impl SourceStructureSemanticEvent {
 pub struct SourceStructureSemanticsChecker;
 
 impl SourceStructureSemanticsChecker {
+    /// Rebuilds the candidate from original syntax and resolver-owned declarations.
+    /// Source-local proof checks may use this replay; payload checking alone grants no provenance.
+    pub fn check_source(
+        ast: &mizar_syntax::SurfaceAst,
+        symbols: &SymbolEnv,
+    ) -> Result<SourceStructureSemanticsOutput, String> {
+        let input = source::extract_program(ast, symbols.module_id().clone(), symbols)?;
+        Self::check(input, symbols).map_err(|error| error.to_string())
+    }
+
     /// Checks one syntax-free source structure program against resolver identities.
     pub fn check(
         input: SourceStructureProgramInput,
@@ -1273,9 +1672,22 @@ impl SourceStructureSemanticsChecker {
             variables,
             terms,
             claims,
+            normalized_types,
         } = input;
 
+        let variable_declarations = variables.clone();
+        let variable_arguments: Vec<_> = variables
+            .iter()
+            .filter_map(|variable| {
+                Some((
+                    variable.symbol.clone(),
+                    variable.normalized_argument.clone()?,
+                ))
+            })
+            .collect();
         let mut state = SemanticState {
+            variable_arguments: variable_arguments.clone(),
+            normalized_types,
             source_id,
             module_id,
             structures: Vec::new(),
@@ -1287,8 +1699,22 @@ impl SourceStructureSemanticsChecker {
                 .map(|variable| (variable.symbol, variable.ty))
                 .collect(),
             inherited: Vec::new(),
+            views: Vec::new(),
         };
 
+        let implementations = definitions
+            .iter()
+            .flat_map(|definition| definition.members.iter())
+            .filter_map(|member| {
+                member.implementation().map(|(field, range)| {
+                    SourceStructureSemanticEvent::Implementation {
+                        property: member.symbol.clone(),
+                        field: field.clone(),
+                        range,
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
         let mut events = definitions
             .into_iter()
             .map(SourceStructureSemanticEvent::Definition)
@@ -1297,6 +1723,7 @@ impl SourceStructureSemanticsChecker {
                     .into_iter()
                     .map(SourceStructureSemanticEvent::Inheritance),
             )
+            .chain(implementations)
             .chain(terms.into_iter().map(SourceStructureSemanticEvent::Term))
             .chain(
                 claims
@@ -1330,6 +1757,7 @@ impl SourceStructureSemanticsChecker {
                             ty: member.ty.clone(),
                             source_range: member.source_range,
                             source_ordinal: member.source_ordinal,
+                            implementation: None,
                         })
                         .collect::<Vec<_>>();
                     let mut spellings = Vec::new();
@@ -1354,11 +1782,36 @@ impl SourceStructureSemanticsChecker {
                         symbol: definition.symbol,
                         spelling: definition.spelling,
                         parameters: definition.parameters,
+                        normalized_formals: definition.normalized_formals,
                         members,
                         source_range: definition.source_range,
                         source_ordinal: definition.source_ordinal,
                     });
                     state.inherited.push(Vec::new());
+                }
+                SourceStructureSemanticEvent::Implementation {
+                    property,
+                    field,
+                    range,
+                } => {
+                    let member = state
+                        .structures
+                        .iter_mut()
+                        .flat_map(|structure| &mut structure.members)
+                        .find(|member| member.symbol == property)
+                        .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+                    if member
+                        .implementation()
+                        .is_some_and(|(prior, _)| prior != &field)
+                    {
+                        state.diagnostics.push(diagnostic(
+                            SourceStructureDiagnosticPhase::TypeCheck,
+                            range,
+                            "structures.inherit.diamond_inconsistency",
+                        ));
+                    } else if member.implementation.is_none() {
+                        member.implementation = Some((field, range));
+                    }
                 }
                 SourceStructureSemanticEvent::Inheritance(inheritance) => {
                     check_inheritance(&mut state, &inheritance)?;
@@ -1371,6 +1824,9 @@ impl SourceStructureSemanticsChecker {
                 }
                 SourceStructureSemanticEvent::Claim(claim) => {
                     let claim = *claim;
+                    for premise in &claim.premises {
+                        check_equality(&mut state, premise)?;
+                    }
                     check_equality(&mut state, &claim.proposition)?;
                     for conclusion in &claim.conclusions {
                         if state.has_diagnostic() {
@@ -1380,6 +1836,8 @@ impl SourceStructureSemanticsChecker {
                     }
                     if !state.has_diagnostic() {
                         state.claims.push(SourceStructureClaim {
+                            symbol: claim.symbol,
+                            premises: claim.premises,
                             proposition: claim.proposition,
                             conclusions: claim.conclusions,
                             source_range: claim.source_range,
@@ -1391,9 +1849,14 @@ impl SourceStructureSemanticsChecker {
         }
 
         Ok(SourceStructureSemanticsOutput {
+            variable_declarations,
+            variable_arguments,
+            normalized_types: state.normalized_types,
             source_id: state.source_id,
             module_id: state.module_id,
             structures: state.structures,
+            views: state.views,
+            variables: state.variables,
             terms: state.terms,
             claims: state.claims,
             diagnostics: state.diagnostics,
@@ -1403,6 +1866,7 @@ impl SourceStructureSemanticsChecker {
 
 #[derive(Debug)]
 struct SemanticState {
+    variable_arguments: Vec<(SymbolId, NormalizedTypeArgument)>,
     source_id: SourceId,
     module_id: ModuleId,
     structures: Vec<SourceStructureDefinition>,
@@ -1411,6 +1875,8 @@ struct SemanticState {
     diagnostics: Vec<SourceStructureDiagnostic>,
     variables: Vec<(SymbolId, SourceStructureType)>,
     inherited: Vec<Vec<InheritedCoverage>>,
+    views: Vec<SourceStructureView>,
+    normalized_types: NormalizedTypeTable,
 }
 
 impl SemanticState {
@@ -1451,21 +1917,18 @@ impl SemanticState {
 #[derive(Debug, Clone)]
 struct InheritedCoverage {
     child_member: SymbolId,
-    parent_structure: usize,
 }
 
 fn check_inheritance(
     state: &mut SemanticState,
     inheritance: &SourceStructureInheritanceInput,
 ) -> Result<(), SourceStructurePayloadError> {
-    if inheritance.coherence {
-        return Err(SourceStructurePayloadError::UnsupportedShape);
-    }
     let Some(child_index) = state.structure_index(&inheritance.child) else {
         return Err(SourceStructurePayloadError::InvalidIdentity);
     };
     let parent_symbol = match &inheritance.parent {
-        SourceStructureInheritanceParent::Structure { symbol, .. } => Some(symbol),
+        SourceStructureInheritanceParent::Structure { symbol, .. }
+        | SourceStructureInheritanceParent::Normalized { symbol, .. } => Some(symbol),
         SourceStructureInheritanceParent::Set => None,
     };
 
@@ -1480,6 +1943,7 @@ fn check_inheritance(
                 return Err(SourceStructurePayloadError::TypeMismatch);
             }
             SourceStructureInheritanceParent::Structure { .. }
+            | SourceStructureInheritanceParent::Normalized { .. }
             | SourceStructureInheritanceParent::Set => {}
         }
         if child_index == parent_index || reaches(state, parent_index, child_index) {
@@ -1518,9 +1982,43 @@ fn check_inheritance(
                 })
                 .collect()
         };
+        // Resolve the whole correspondence before fixing the rule. No proof
+        // result below can change this selection or trigger a fallback.
+        let fixed_identity = (mappings.len() == parent_members.len()
+            && parent_members.iter().all(|parent| {
+                mappings
+                    .iter()
+                    .filter(|mapping| mapping.parent_member.as_ref() == Some(parent.symbol()))
+                    .count()
+                    == 1
+            })
+            && mappings.iter().all(|mapping| {
+                parent_members
+                    .iter()
+                    .find(|parent| mapping.parent_member.as_ref() == Some(parent.symbol()))
+                    .zip(
+                        mapping
+                            .child_member
+                            .as_ref()
+                            .and_then(|symbol| state.member_for(child_index, symbol)),
+                    )
+                    .is_some_and(|(parent, child)| {
+                        parent.kind() == mapping.kind
+                            && child.kind() == mapping.kind
+                            && parent.spelling() == mapping.parent_spelling
+                            && child.spelling() == mapping.child_spelling
+                    })
+            }))
+        .then(|| {
+            mappings
+                .iter()
+                .filter(|mapping| mapping.kind == SourceStructureMemberKind::Field)
+                .all(|mapping| mapping.child_spelling == mapping.parent_spelling)
+        });
         let mut covered = Vec::new();
         let mut new_coverages = Vec::new();
-        for mapping in mappings {
+        let mut implementations = Vec::new();
+        for mapping in &mappings {
             if mapping.from_it {
                 return Err(SourceStructurePayloadError::InvalidIdentity);
             }
@@ -1557,7 +2055,8 @@ fn check_inheritance(
                 ));
                 return Ok(());
             };
-            let Some(child_member) = state.member_for(child_index, child_member_symbol) else {
+            let Some(child_member) = state.member_for(child_index, child_member_symbol).cloned()
+            else {
                 state.diagnostics.push(diagnostic(
                     SourceStructureDiagnosticPhase::TypeCheck,
                     mapping.source_range,
@@ -1573,6 +2072,44 @@ fn check_inheritance(
                 return Err(SourceStructurePayloadError::InvalidIdentity);
             }
             let child_member_identity = child_member.symbol().clone();
+            if let Some((parent_body, body_range)) = parent_member
+                .implementation()
+                .filter(|(_, range)| range.end <= inheritance.source_range.start)
+            {
+                let mapped_body = mappings
+                    .iter()
+                    .find(|candidate| candidate.parent_member.as_ref() == Some(parent_body))
+                    .and_then(|candidate| candidate.child_member.as_ref())
+                    .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+                if child_member
+                    .implementation()
+                    .is_none_or(|(_, range)| range.end > inheritance.source_range.start)
+                {
+                    let range = if body_range.end > inheritance.source_range.end {
+                        body_range
+                    } else {
+                        inheritance.source_range
+                    };
+                    implementations.push((
+                        child_member_identity.clone(),
+                        mapped_body.clone(),
+                        range,
+                    ));
+                }
+                if child_member
+                    .implementation()
+                    .is_some_and(|(body, _)| body != mapped_body)
+                {
+                    state.diagnostics.push(diagnostic(
+                        SourceStructureDiagnosticPhase::TypeCheck,
+                        child_member
+                            .implementation()
+                            .map_or(mapping.source_range, |(_, range)| range),
+                        "structures.inherit.diamond_inconsistency",
+                    ));
+                    return Ok(());
+                }
+            }
             if covered
                 .iter()
                 .any(|symbol: &SymbolId| symbol == parent_member.symbol())
@@ -1580,7 +2117,56 @@ fn check_inheritance(
                 return Err(SourceStructurePayloadError::InvalidOrder);
             }
             covered.push(parent_member.symbol().clone());
-            if child_member.ty() != parent_member.ty() {
+            let child_type =
+                inheritance
+                    .child_type
+                    .clone()
+                    .unwrap_or_else(|| SourceStructureType::Structure {
+                        symbol: inheritance.child.clone(),
+                        arguments: Vec::new(),
+                    });
+            let parent_type = inheritance
+                .parent
+                .ty()
+                .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+            let fields = mappings
+                .iter()
+                .filter_map(|mapping| {
+                    Some((
+                        mapping.parent_member.clone()?,
+                        inheritance.child.clone(),
+                        mapping.child_member.clone()?,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let child_ty = instantiate_member_type(
+                &state.structures,
+                &child_type,
+                &child_member,
+                &mut state.normalized_types,
+                &[],
+                &[],
+            )
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+            let parent_ty = instantiate_member_type(
+                &state.structures,
+                &parent_type,
+                parent_member,
+                &mut state.normalized_types,
+                &fields,
+                &[],
+            )
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+            if child_ty != parent_ty
+                && !(inheritance.coherence
+                    && (same_value_compatible(
+                        state,
+                        &child_ty,
+                        &parent_ty,
+                        inheritance.source_range.start,
+                    ) || (child_ty.symbol().is_some()
+                        && child_ty.symbol() == parent_ty.symbol())))
+            {
                 state.diagnostics.push(diagnostic(
                     SourceStructureDiagnosticPhase::TypeCheck,
                     mapping.source_range,
@@ -1590,7 +2176,6 @@ fn check_inheritance(
             }
             new_coverages.push(InheritedCoverage {
                 child_member: child_member_identity,
-                parent_structure: parent_index,
             });
         }
         if covered.len() != parent_members.len() {
@@ -1600,49 +2185,393 @@ fn check_inheritance(
                 "structures.inherit.uncovered_base_member",
             ));
         } else {
+            let identity = fixed_identity.ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+            state.views.push(SourceStructureView {
+                child: inheritance.child.clone(),
+                parent: inheritance.parent.clone(),
+                mappings,
+                identity,
+                source_range: inheritance.source_range,
+                source_ordinal: inheritance.source_ordinal,
+                child_type: inheritance.child_type.clone().unwrap_or_else(|| {
+                    SourceStructureType::Structure {
+                        symbol: inheritance.child.clone(),
+                        arguments: Vec::new(),
+                    }
+                }),
+            });
+            if !implementations.is_empty() && !state.structures[child_index].parameters().is_empty()
+            {
+                return Err(SourceStructurePayloadError::UnsupportedShape);
+            }
+            for (property, field, range) in implementations {
+                let member = state.structures[child_index]
+                    .members
+                    .iter_mut()
+                    .find(|row| row.symbol == property)
+                    .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+                member.implementation = Some((field, range));
+            }
             state.inherited[child_index].extend(new_coverages);
         }
     } else {
-        if !inheritance.explicit || inheritance.mappings.is_empty() {
-            return Err(SourceStructurePayloadError::UnsupportedShape);
-        }
-        let mut covered = Vec::new();
-        for mapping in &inheritance.mappings {
-            if !mapping.from_it
-                || mapping.parent_member.is_some()
-                || mapping.parent_spelling != "it"
-                || mapping.kind != SourceStructureMemberKind::Field
-            {
-                return Err(SourceStructurePayloadError::InvalidIdentity);
-            }
-            let Some(child_member_symbol) = mapping.child_member.as_ref() else {
-                return Err(SourceStructurePayloadError::InvalidIdentity);
-            };
-            let Some(child_member) = state.member_for(child_index, child_member_symbol) else {
-                return Err(SourceStructurePayloadError::InvalidIdentity);
-            };
-            if child_member.spelling() != mapping.child_spelling
-                || child_member.kind() != SourceStructureMemberKind::Field
-                || child_member.ty() != &SourceStructureType::Set
-            {
-                return Err(SourceStructurePayloadError::TypeMismatch);
-            }
-            if covered
-                .iter()
-                .any(|symbol: &SymbolId| symbol == child_member_symbol)
-            {
-                return Err(SourceStructurePayloadError::InvalidOrder);
-            }
-            covered.push(child_member_symbol.clone());
-        }
+        return Err(SourceStructurePayloadError::UnsupportedShape);
     }
     Ok(())
 }
 
 fn reaches(state: &SemanticState, from: usize, target: usize) -> bool {
-    state.inherited[from].iter().any(|coverage| {
-        coverage.parent_structure == target || reaches(state, coverage.parent_structure, target)
+    state
+        .views
+        .iter()
+        .filter(|edge| edge.child == *state.structures[from].symbol())
+        .any(|edge| {
+            let Some(symbol) = edge.parent.ty().and_then(|ty| ty.symbol().cloned()) else {
+                return false;
+            };
+            state
+                .structure_index(&symbol)
+                .is_some_and(|parent| parent == target || reaches(state, parent, target))
+        })
+}
+
+fn unique_view_path(
+    views: &[SourceStructureView],
+    child: &SymbolId,
+    parent: &SymbolId,
+    before: usize,
+) -> Result<Vec<usize>, SourceStructurePayloadError> {
+    fn visit(
+        views: &[SourceStructureView],
+        child: &SymbolId,
+        parent: &SymbolId,
+        before: usize,
+        path: &mut Vec<usize>,
+        found: &mut Vec<Vec<usize>>,
+    ) {
+        if found.len() > 1 {
+            return;
+        }
+        if child == parent {
+            found.push(path.clone());
+            return;
+        }
+        for (index, edge) in views.iter().enumerate() {
+            let Some(symbol) = edge.parent.ty().and_then(|ty| ty.symbol().cloned()) else {
+                continue;
+            };
+            if &edge.child != child || edge.source_range.end > before || path.contains(&index) {
+                continue;
+            }
+            path.push(index);
+            visit(views, &symbol, parent, before, path, found);
+            path.pop();
+        }
+    }
+    let mut found = Vec::new();
+    visit(views, child, parent, before, &mut Vec::new(), &mut found);
+    if found.len() != 1 {
+        return Err(SourceStructurePayloadError::UnsupportedShape);
+    }
+    Ok(found.remove(0))
+}
+
+fn normalized_id(
+    ty: &SourceStructureType,
+    types: &mut NormalizedTypeTable,
+    range: SourceRange,
+) -> Option<NormalizedTypeId> {
+    use crate::type_checker::TypeSource;
+    let (head, arguments) = match ty {
+        SourceStructureType::Normalized { application, .. } => {
+            return types.get(*application).map(|_| *application);
+        }
+        SourceStructureType::Set => (TypeHeadRef::BuiltinSet, Vec::new()),
+        SourceStructureType::Object => (TypeHeadRef::BuiltinObject, Vec::new()),
+        SourceStructureType::Structure { symbol, arguments } => {
+            let args = arguments
+                .iter()
+                .map(|arg| {
+                    Some(NormalizedTypeArgument::Type(normalized_id(
+                        arg, types, range,
+                    )?))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (TypeHeadRef::Structure(symbol.clone()), args)
+        }
+    };
+    Some(types.intern_checked_structure_type(
+        head,
+        arguments,
+        TypeSource::new("structure instance", range),
+    ))
+}
+fn source_type(types: &NormalizedTypeTable, id: NormalizedTypeId) -> Option<SourceStructureType> {
+    let row = types.get(id)?;
+    Some(match &row.head {
+        TypeHeadRef::BuiltinSet => SourceStructureType::Set,
+        TypeHeadRef::BuiltinObject => SourceStructureType::Object,
+        TypeHeadRef::Structure(symbol) if row.args.is_empty() => SourceStructureType::Structure {
+            symbol: symbol.clone(),
+            arguments: Vec::new(),
+        },
+        TypeHeadRef::Structure(symbol) => SourceStructureType::Normalized {
+            symbol: Some(symbol.clone()),
+            application: id,
+        },
+        _ => SourceStructureType::Normalized {
+            symbol: None,
+            application: id,
+        },
     })
+}
+fn instantiate_member_type(
+    structures: &[SourceStructureDefinition],
+    instance: &SourceStructureType,
+    member: &SourceStructureMember,
+    types: &mut NormalizedTypeTable,
+    fields: &[(SymbolId, SymbolId, SymbolId)],
+    values: &[(NormalizedTypeArgument, NormalizedTypeArgument)],
+) -> Option<SourceStructureType> {
+    let owner = structures
+        .iter()
+        .find(|row| Some(row.symbol()) == instance.symbol())?;
+    let instance = normalized_id(instance, types, owner.source_range())?;
+    let member = normalized_id(member.ty(), types, member.source_range())?;
+    let id = if owner.normalized_formals.is_empty() {
+        types.substitute_structure_type(
+            member,
+            &std::collections::BTreeMap::new(),
+            values,
+            fields,
+        )?
+    } else {
+        types.instantiate_structure_member(
+            &owner.normalized_formals,
+            instance,
+            member,
+            values,
+            fields,
+        )?
+    };
+    source_type(types, id)
+}
+
+fn argument_type(
+    argument: &NormalizedTypeArgument,
+    types: &NormalizedTypeTable,
+) -> Option<SourceStructureType> {
+    let id = match argument {
+        NormalizedTypeArgument::Value { ty, .. }
+        | NormalizedTypeArgument::Select { ty, .. }
+        | NormalizedTypeArgument::Field { ty, .. } => *ty,
+        NormalizedTypeArgument::View { target, .. }
+        | NormalizedTypeArgument::StructuralView { target, .. } => *target,
+        _ => return None,
+    };
+    source_type(types, id)
+}
+
+fn member_field_values(
+    structures: &[SourceStructureDefinition],
+    variables: &[(SymbolId, NormalizedTypeArgument)],
+    views: &[SourceStructureView],
+    types: &mut NormalizedTypeTable,
+    instance: &SourceStructureType,
+    member: &SourceStructureMember,
+    subject: &SourceStructureTerm,
+) -> Option<Vec<(NormalizedTypeArgument, NormalizedTypeArgument)>> {
+    let member_ty = normalized_id(member.ty(), types, member.source_range())?;
+    let needed = types.structure_field_dependencies(member_ty);
+    if needed.is_empty() {
+        return Some(Vec::new());
+    }
+    let owner = structures
+        .iter()
+        .find(|row| Some(row.symbol()) == instance.symbol())?;
+    let mut values = Vec::new();
+    for field in owner
+        .members()
+        .iter()
+        .take_while(|row| row.symbol() != member.symbol())
+        .filter(|row| {
+            row.kind() == SourceStructureMemberKind::Field && needed.contains(row.symbol())
+        })
+    {
+        let raw_ty = normalized_id(field.ty(), types, field.source_range())?;
+        let value = if let SourceStructureTerm::Constructor { arguments, .. } = subject {
+            term_argument(
+                structures,
+                variables,
+                views,
+                types,
+                arguments
+                    .iter()
+                    .find(|argument| argument.member() == Some(field.symbol()))?
+                    .value(),
+            )?
+        } else {
+            let ty = instantiate_member_type(structures, instance, field, types, &[], &values)?;
+            NormalizedTypeArgument::Select {
+                value: Box::new(term_argument(structures, variables, views, types, subject)?),
+                selector: field.symbol().clone(),
+                ty: normalized_id(&ty, types, field.source_range())?,
+            }
+        };
+        values.push((
+            NormalizedTypeArgument::Field {
+                owner: owner.symbol().clone(),
+                selector: field.symbol().clone(),
+                ty: raw_ty,
+            },
+            value,
+        ));
+    }
+    Some(values)
+}
+
+fn term_argument(
+    structures: &[SourceStructureDefinition],
+    variables: &[(SymbolId, NormalizedTypeArgument)],
+    views: &[SourceStructureView],
+    types: &mut NormalizedTypeTable,
+    term: &SourceStructureTerm,
+) -> Option<NormalizedTypeArgument> {
+    match term {
+        SourceStructureTerm::Variable { symbol, .. } => variables
+            .iter()
+            .find(|(name, _)| name == symbol)
+            .map(|(_, value)| value.clone()),
+        SourceStructureTerm::Select {
+            subject,
+            member: Some(selector),
+            ..
+        } => {
+            if let SourceStructureTerm::Constructor { arguments, .. } = &**subject {
+                return term_argument(
+                    structures,
+                    variables,
+                    views,
+                    types,
+                    arguments
+                        .iter()
+                        .find(|argument| argument.member() == Some(selector))?
+                        .value(),
+                );
+            }
+            let value = term_argument(structures, variables, views, types, subject)?;
+            let instance = argument_type(&value, types)?;
+            let member = structures
+                .iter()
+                .find(|row| Some(row.symbol()) == instance.symbol())?
+                .member(selector)?;
+            let values = member_field_values(
+                structures, variables, views, types, &instance, member, subject,
+            )?;
+            let ty = instantiate_member_type(structures, &instance, member, types, &[], &values)?;
+            Some(NormalizedTypeArgument::Select {
+                value: Box::new(value),
+                selector: selector.clone(),
+                ty: normalized_id(&ty, types, term.source_range())?,
+            })
+        }
+        SourceStructureTerm::View {
+            subject,
+            target,
+            operation: SourceStructureViewOperation::Qua,
+            source_range,
+            ..
+        } => {
+            let value = term_argument(structures, variables, views, types, subject)?;
+            let target_id = normalized_id(target, types, *source_range)?;
+            if target == &SourceStructureType::Object {
+                return Some(NormalizedTypeArgument::View {
+                    value: Box::new(value),
+                    target: target_id,
+                });
+            }
+            let source = argument_type(&value, types)?;
+            let path = typed_view_path(views, &source, target, source_range.start, types).ok()?;
+            Some(NormalizedTypeArgument::StructuralView {
+                value: Box::new(value),
+                target: target_id,
+                path: path
+                    .into_iter()
+                    .map(|index| views[index].identity())
+                    .collect(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn typed_view_path(
+    views: &[SourceStructureView],
+    source: &SourceStructureType,
+    target: &SourceStructureType,
+    before: usize,
+    types: &mut NormalizedTypeTable,
+) -> Result<Vec<usize>, SourceStructurePayloadError> {
+    fn visit(
+        views: &[SourceStructureView],
+        source: NormalizedTypeId,
+        target: NormalizedTypeId,
+        before: usize,
+        types: &mut NormalizedTypeTable,
+        path: &mut Vec<usize>,
+        found: &mut Vec<Vec<usize>>,
+    ) -> Option<()> {
+        if found.len() > 1 {
+            return Some(());
+        }
+        if source == target {
+            found.push(path.clone());
+            return Some(());
+        }
+        for (index, edge) in views.iter().enumerate() {
+            if path.contains(&index) || edge.source_range.end > before {
+                continue;
+            }
+            let pattern = normalized_id(&edge.child_type, types, edge.source_range)?;
+            let mut substitutions = std::collections::BTreeMap::new();
+            let mut values = Vec::new();
+            if types
+                .match_structure_application(pattern, source, &mut substitutions, &mut values)
+                .is_none()
+            {
+                continue;
+            }
+            let parent = normalized_id(&edge.parent.ty()?, types, edge.source_range)?;
+            let parent = types.substitute_structure_type(parent, &substitutions, &values, &[])?;
+            path.push(index);
+            visit(views, parent, target, before, types, path, found)?;
+            path.pop();
+        }
+        Some(())
+    }
+    let range = views
+        .first()
+        .map(|edge| edge.source_range)
+        .ok_or(SourceStructurePayloadError::UnsupportedShape)?;
+    let source =
+        normalized_id(source, types, range).ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+    let target =
+        normalized_id(target, types, range).ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+    let mut found = Vec::new();
+    visit(
+        views,
+        source,
+        target,
+        before,
+        types,
+        &mut Vec::new(),
+        &mut found,
+    )
+    .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+    if found.len() != 1 {
+        return Err(SourceStructurePayloadError::UnsupportedShape);
+    }
+    Ok(found.remove(0))
 }
 
 fn check_term(
@@ -1653,6 +2582,74 @@ fn check_term(
         return Err(SourceStructurePayloadError::RecoveredSyntax);
     }
     match term {
+        SourceStructureTerm::View {
+            subject,
+            target,
+            operation,
+            source_range,
+            ..
+        } => {
+            let source = check_term(state, subject)?;
+            if target == &SourceStructureType::Object
+                && matches!(
+                    operation,
+                    SourceStructureViewOperation::Qua | SourceStructureViewOperation::Implicit
+                )
+                && (source == SourceStructureType::Set
+                    || source == SourceStructureType::Object
+                    || source.symbol().is_some())
+            {
+                return Ok(target.clone());
+            }
+
+            let (Some(_child), Some(parent)) = (source.symbol(), target.symbol()) else {
+                return Err(SourceStructurePayloadError::TypeMismatch);
+            };
+            let index = state
+                .structure_index(parent)
+                .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+            let arity = match target {
+                SourceStructureType::Normalized { application, .. } => state
+                    .normalized_types
+                    .get(*application)
+                    .map_or(usize::MAX, |row| row.args.len()),
+                _ => target.arguments().len(),
+            };
+            if arity != state.structures[index].parameters().len() {
+                return Err(SourceStructurePayloadError::TypeMismatch);
+            }
+            let path = if source == *target {
+                Vec::new()
+            } else {
+                typed_view_path(
+                    &state.views,
+                    &source,
+                    target,
+                    source_range.start,
+                    &mut state.normalized_types,
+                )?
+            };
+            if (path.is_empty() && source != *target)
+                || (matches!(
+                    operation,
+                    SourceStructureViewOperation::Implicit | SourceStructureViewOperation::Storage
+                ) && path.iter().any(|index| !state.views[*index].identity))
+            {
+                return Err(SourceStructurePayloadError::TypeMismatch);
+            }
+            if matches!(
+                operation,
+                SourceStructureViewOperation::Forget | SourceStructureViewOperation::Storage
+            ) && state.structures[index].members().iter().any(|member| {
+                member.kind() == SourceStructureMemberKind::Property
+                    && member
+                        .implementation()
+                        .is_none_or(|(_, range)| range.end > source_range.start)
+            }) {
+                return Err(SourceStructurePayloadError::UnsupportedShape);
+            }
+            Ok(target.clone())
+        }
         SourceStructureTerm::Variable { symbol, .. } => state
             .variables
             .iter()
@@ -1661,6 +2658,7 @@ fn check_term(
             .ok_or(SourceStructurePayloadError::InvalidIdentity),
         SourceStructureTerm::Constructor {
             structure,
+            application,
             type_arguments,
             arguments,
             source_range,
@@ -1670,7 +2668,32 @@ fn check_term(
                 return Err(SourceStructurePayloadError::InvalidIdentity);
             };
             let parameter_count = state.structures[structure_index].parameters().len();
-            if type_arguments.len() != parameter_count {
+            if state.structures[structure_index]
+                .members()
+                .iter()
+                .any(|member| {
+                    member.kind() == SourceStructureMemberKind::Property
+                        && member
+                            .implementation()
+                            .is_none_or(|(_, range)| range.end > source_range.start)
+                })
+            {
+                return Err(SourceStructurePayloadError::UnsupportedShape);
+            }
+            let target = application.map_or_else(
+                || SourceStructureType::Structure {
+                    symbol: structure.clone(),
+                    arguments: type_arguments.clone(),
+                },
+                |application| SourceStructureType::Normalized {
+                    symbol: Some(structure.clone()),
+                    application,
+                },
+            );
+            let arity = application
+                .and_then(|id| state.normalized_types.get(id).map(|row| row.args.len()))
+                .unwrap_or(type_arguments.len());
+            if arity != parameter_count {
                 return Err(SourceStructurePayloadError::TypeMismatch);
             }
             let field_count = state.structures[structure_index]
@@ -1691,22 +2714,19 @@ fn check_term(
                 };
                 if member.spelling() != argument.spelling
                     || member.kind() != SourceStructureMemberKind::Field
-                    || seen.iter().any(|symbol: &SymbolId| symbol == member_symbol)
+                    || seen
+                        .iter()
+                        .any(|(symbol, _): &(SymbolId, SourceStructureType)| {
+                            symbol == member_symbol
+                        })
                 {
                     return Err(SourceStructurePayloadError::InvalidIdentity);
                 }
-                let member_ty = member.ty().clone();
                 let value_ty = check_term(state, &argument.value)?;
                 if state.has_diagnostic() {
-                    return Ok(SourceStructureType::Structure {
-                        symbol: structure.clone(),
-                        arguments: type_arguments.clone(),
-                    });
+                    return Ok(target);
                 }
-                if value_ty != member_ty {
-                    return Err(SourceStructurePayloadError::TypeMismatch);
-                }
-                seen.push(member_symbol.clone());
+                seen.push((member_symbol.clone(), value_ty));
             }
             if seen.len() != field_count {
                 state.diagnostics.push(diagnostic(
@@ -1715,10 +2735,71 @@ fn check_term(
                     "structures.constructor.missing_field_argument",
                 ));
             }
-            Ok(SourceStructureType::Structure {
-                symbol: structure.clone(),
-                arguments: type_arguments.clone(),
-            })
+            if seen.len() == field_count {
+                let members = state.structures[structure_index].members().to_vec();
+                let mut needed = BTreeSet::new();
+                for member in &members {
+                    let ty = normalized_id(
+                        member.ty(),
+                        &mut state.normalized_types,
+                        member.source_range(),
+                    )
+                    .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+                    needed.extend(state.normalized_types.structure_field_dependencies(ty));
+                }
+                let mut values = Vec::new();
+                for member in members
+                    .iter()
+                    .filter(|member| member.kind() == SourceStructureMemberKind::Field)
+                {
+                    let value_ty = &seen
+                        .iter()
+                        .find(|(symbol, _)| symbol == member.symbol())
+                        .ok_or(SourceStructurePayloadError::InvalidIdentity)?
+                        .1;
+                    let expected = instantiate_member_type(
+                        &state.structures,
+                        &target,
+                        member,
+                        &mut state.normalized_types,
+                        &[],
+                        &values,
+                    )
+                    .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+                    if !same_value_compatible(state, value_ty, &expected, source_range.start) {
+                        return Err(SourceStructurePayloadError::TypeMismatch);
+                    }
+                    let argument = arguments
+                        .iter()
+                        .find(|argument| argument.member() == Some(member.symbol()))
+                        .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+                    if needed.contains(member.symbol())
+                        && let Some(actual) = term_argument(
+                            &state.structures,
+                            &state.variable_arguments,
+                            &state.views,
+                            &mut state.normalized_types,
+                            argument.value(),
+                        )
+                    {
+                        let ty = normalized_id(
+                            member.ty(),
+                            &mut state.normalized_types,
+                            member.source_range(),
+                        )
+                        .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+                        values.push((
+                            NormalizedTypeArgument::Field {
+                                owner: structure.clone(),
+                                selector: member.symbol().clone(),
+                                ty,
+                            },
+                            actual,
+                        ));
+                    }
+                }
+            }
+            Ok(target)
         }
         SourceStructureTerm::Select {
             subject,
@@ -1731,10 +2812,10 @@ fn check_term(
             if state.has_diagnostic() {
                 return Ok(SourceStructureType::Set);
             }
-            let Some(SourceStructureType::Structure { symbol, .. }) = Some(subject_ty) else {
+            let Some(symbol) = subject_ty.symbol() else {
                 return Err(SourceStructurePayloadError::TypeMismatch);
             };
-            let Some(structure_index) = state.structure_index(&symbol) else {
+            let Some(structure_index) = state.structure_index(symbol) else {
                 return Err(SourceStructurePayloadError::InvalidIdentity);
             };
             let Some(member_symbol) = member else {
@@ -1760,7 +2841,33 @@ fn check_term(
             if selected.spelling() != spelling {
                 return Err(SourceStructurePayloadError::InvalidIdentity);
             }
-            Ok(selected.ty().clone())
+            if selected.kind() == SourceStructureMemberKind::Property
+                && selected
+                    .implementation()
+                    .is_none_or(|(_, range)| range.end > source_range.start)
+            {
+                return Err(SourceStructurePayloadError::UnsupportedShape);
+            }
+            let selected = selected.clone();
+            let values = member_field_values(
+                &state.structures,
+                &state.variable_arguments,
+                &state.views,
+                &mut state.normalized_types,
+                &subject_ty,
+                &selected,
+                subject,
+            )
+            .ok_or(SourceStructurePayloadError::TypeMismatch)?;
+            instantiate_member_type(
+                &state.structures,
+                &subject_ty,
+                &selected,
+                &mut state.normalized_types,
+                &[],
+                &values,
+            )
+            .ok_or(SourceStructurePayloadError::TypeMismatch)
         }
         SourceStructureTerm::Update {
             subject,
@@ -1799,7 +2906,7 @@ fn check_term(
             if state.has_diagnostic() {
                 return Ok(SourceStructureType::Structure { symbol, arguments });
             }
-            if value_ty != selected_ty {
+            if !same_value_compatible(state, &value_ty, &selected_ty, term.source_range().start) {
                 return Err(SourceStructurePayloadError::TypeMismatch);
             }
             Ok(SourceStructureType::Structure { symbol, arguments })
@@ -1807,21 +2914,44 @@ fn check_term(
     }
 }
 
+fn same_value_compatible(
+    state: &mut SemanticState,
+    source: &SourceStructureType,
+    target: &SourceStructureType,
+    before: usize,
+) -> bool {
+    if source == target
+        || (source == &SourceStructureType::Set && target == &SourceStructureType::Object)
+    {
+        return true;
+    }
+    if source.symbol().is_none() || target.symbol().is_none() {
+        return false;
+    }
+    typed_view_path(
+        &state.views,
+        source,
+        target,
+        before,
+        &mut state.normalized_types,
+    )
+    .is_ok_and(|path| !path.is_empty() && path.iter().all(|index| state.views[*index].identity))
+}
+
 fn check_equality(
     state: &mut SemanticState,
     equality: &SourceStructureEqualityInput,
 ) -> Result<(), SourceStructurePayloadError> {
-    let left = check_term(state, &equality.left)?;
+    check_term(state, &equality.left)?;
     if state.has_diagnostic() {
         return Ok(());
     }
-    let right = check_term(state, &equality.right)?;
+    check_term(state, &equality.right)?;
     if state.has_diagnostic() {
         return Ok(());
     }
-    if left != right {
-        return Err(SourceStructurePayloadError::TypeMismatch);
-    }
+    // All values belong to the same TG domain. Static types do not prevent
+    // equality; this check establishes formation, never its truth.
     Ok(())
 }
 
@@ -1884,14 +3014,30 @@ fn validate_input_shape(
                 Some(member.source_range),
             )?;
             validate_type_symbols(input, symbols, &member.ty)?;
+            if let Some((field, range)) = member.implementation() {
+                check_range(input.source_id, range)?;
+                let body = definition
+                    .members
+                    .iter()
+                    .find(|candidate| candidate.symbol() == field)
+                    .filter(|candidate| candidate.kind() == SourceStructureMemberKind::Field)
+                    .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+                if member.kind() != SourceStructureMemberKind::Property
+                    || (body.ty() != member.ty()
+                        && !(body.ty() == &SourceStructureType::Set
+                            && member.ty() == &SourceStructureType::Object))
+                {
+                    return Err(SourceStructurePayloadError::TypeMismatch);
+                }
+            }
         }
     }
     for inheritance in &input.inheritances {
-        check_range(input.source_id, inheritance.source_range)?;
-        check_recovery(inheritance.recovered)?;
-        if inheritance.coherence {
+        if inheritance.coherence && !inheritance.explicit {
             return Err(SourceStructurePayloadError::UnsupportedShape);
         }
+        check_range(input.source_id, inheritance.source_range)?;
+        check_recovery(inheritance.recovered)?;
         authenticate_definition(input, symbols, &inheritance.child, "", None)?;
         if let SourceStructureInheritanceParent::Structure { symbol, arguments } =
             &inheritance.parent
@@ -1901,6 +3047,26 @@ fn validate_input_shape(
                 validate_type_symbols(input, symbols, argument)?;
             }
         }
+        if let SourceStructureInheritanceParent::Normalized {
+            symbol,
+            application,
+        } = &inheritance.parent
+        {
+            validate_type_symbols(
+                input,
+                symbols,
+                &SourceStructureType::Normalized {
+                    symbol: Some(symbol.clone()),
+                    application: *application,
+                },
+            )?;
+        }
+        if let Some(child_type) = &inheritance.child_type {
+            if child_type.symbol() != Some(&inheritance.child) {
+                return Err(SourceStructurePayloadError::InvalidIdentity);
+            }
+            validate_type_symbols(input, symbols, child_type)?;
+        }
         check_orders(&inheritance.mappings, |mapping| mapping.source_ordinal)?;
         for mapping in &inheritance.mappings {
             check_range(input.source_id, mapping.source_range)?;
@@ -1908,6 +3074,7 @@ fn validate_input_shape(
             if matches!(
                 inheritance.parent,
                 SourceStructureInheritanceParent::Structure { .. }
+                    | SourceStructureInheritanceParent::Normalized { .. }
             ) && mapping.from_it
             {
                 return Err(SourceStructurePayloadError::InvalidIdentity);
@@ -1952,6 +3119,22 @@ fn validate_input_shape(
     for claim in &input.claims {
         check_range(input.source_id, claim.source_range)?;
         check_recovery(claim.recovered)?;
+        if let Some(symbol) = &claim.symbol {
+            let rows = symbols.symbols().iter().filter(|entry| entry.symbol() == symbol
+                && entry.kind() == SymbolKind::Theorem
+                && matches!(entry.origin().anchor(), SourceAnchor::Range(range) if *range == claim.source_range)).count();
+            if rows != 1
+                || symbols
+                    .definitions()
+                    .by_symbol(symbol)
+                    .is_none_or(|row| row.kind() != DefinitionKind::Theorem)
+            {
+                return Err(SourceStructurePayloadError::InvalidIdentity);
+            }
+        }
+        for premise in &claim.premises {
+            validate_equality(input, symbols, premise)?;
+        }
         validate_equality(input, symbols, &claim.proposition)?;
         check_orders(&claim.conclusions, |equality| equality.source_ordinal)?;
         for conclusion in &claim.conclusions {
@@ -1998,6 +3181,27 @@ fn validate_type_symbols(
     symbols: &SymbolEnv,
     ty: &SourceStructureType,
 ) -> Result<(), SourceStructurePayloadError> {
+    if let SourceStructureType::Normalized {
+        symbol,
+        application,
+    } = ty
+    {
+        let entry = input
+            .normalized_types
+            .get(*application)
+            .ok_or(SourceStructurePayloadError::InvalidIdentity)?;
+        let actual = match &entry.head {
+            TypeHeadRef::Structure(symbol) => Some(symbol),
+            _ => None,
+        };
+        if actual != symbol.as_ref() || input.normalized_types.semantic_key(*application).is_none()
+        {
+            return Err(SourceStructurePayloadError::InvalidIdentity);
+        }
+        if let Some(symbol) = symbol {
+            authenticate_definition(input, symbols, symbol, "", None)?;
+        }
+    }
     if let SourceStructureType::Structure { symbol, arguments } = ty {
         authenticate_definition(input, symbols, symbol, "", None)?;
         for argument in arguments {
@@ -2037,6 +3241,12 @@ fn validate_term(
     check_range(input.source_id, term.source_range())?;
     check_recovery(term.recovered())?;
     match term {
+        SourceStructureTerm::View {
+            subject, target, ..
+        } => {
+            validate_term(input, symbols, subject)?;
+            validate_type_symbols(input, symbols, target)?;
+        }
         SourceStructureTerm::Variable {
             symbol, spelling, ..
         } => {
@@ -2051,11 +3261,22 @@ fn validate_term(
         }
         SourceStructureTerm::Constructor {
             structure,
+            application,
             type_arguments,
             arguments,
             ..
         } => {
             authenticate_definition(input, symbols, structure, "", None)?;
+            if let Some(application) = application {
+                validate_type_symbols(
+                    input,
+                    symbols,
+                    &SourceStructureType::Normalized {
+                        symbol: Some(structure.clone()),
+                        application: *application,
+                    },
+                )?;
+            }
             for argument in type_arguments {
                 validate_type_symbols(input, symbols, argument)?;
             }
@@ -2333,6 +3554,7 @@ mod tests {
         ordinal: usize,
     ) -> SourceStructureMemberInput {
         SourceStructureMemberInput {
+            implementation: None,
             symbol: symbol(&format!("{owner}/{name}")),
             spelling: name.to_owned(),
             resolver_spelling: name.to_owned(),
@@ -2351,6 +3573,7 @@ mod tests {
         members: Vec<SourceStructureMemberInput>,
     ) -> SourceStructureDefinitionInput {
         SourceStructureDefinitionInput {
+            normalized_formals: Vec::new(),
             symbol: symbol(name),
             spelling: name.to_owned(),
             parameters: Vec::new(),
@@ -2476,6 +3699,8 @@ mod tests {
         ordinal: usize,
     ) -> SourceStructureVariableInput {
         SourceStructureVariableInput {
+            scope_range: None,
+            normalized_argument: None,
             symbol: variable_symbol(name),
             spelling: name.to_owned(),
             ty: SourceStructureType::Set,
@@ -2652,6 +3877,7 @@ mod tests {
         )];
         let variables = vec![variable_input(source, "a", 2)];
         let constructor = SourceStructureTerm::Constructor {
+            application: None,
             structure: symbol("Pair"),
             type_arguments: vec![],
             arguments: vec![field_arg(
@@ -2697,6 +3923,8 @@ mod tests {
         };
         let mut vars = variables;
         vars.push(SourceStructureVariableInput {
+            scope_range: None,
+            normalized_argument: None,
             symbol: variable_symbol("pair"),
             spelling: "pair".to_owned(),
             ty: SourceStructureType::Structure {
@@ -2746,6 +3974,7 @@ mod tests {
             variable_input(source, "b", 3),
         ];
         let ctor = SourceStructureTerm::Constructor {
+            application: None,
             structure: symbol("Pair"),
             type_arguments: vec![],
             arguments: vec![
@@ -2767,6 +3996,8 @@ mod tests {
             recovered: false,
         };
         let claim = SourceStructureClaimInput {
+            symbol: None,
+            premises: Vec::new(),
             proposition: SourceStructureEqualityInput {
                 left: SourceStructureTerm::Select {
                     subject: Box::new(ctor.clone()),
@@ -2831,6 +4062,7 @@ mod tests {
             )],
         );
         let rename = SourceStructureInheritanceInput {
+            child_type: None,
             child: symbol("Child"),
             parent: SourceStructureInheritanceParent::Structure {
                 symbol: symbol("Base"),
@@ -2883,6 +4115,7 @@ mod tests {
             )],
         );
         let set_edge = SourceStructureInheritanceInput {
+            child_type: None,
             child: symbol("SetChild"),
             parent: SourceStructureInheritanceParent::Set,
             explicit: true,
@@ -2904,7 +4137,7 @@ mod tests {
             source_ordinal: 5,
             recovered: false,
         };
-        assert!(
+        assert_eq!(
             check(
                 source,
                 vec![base, child, set_child],
@@ -2912,10 +4145,8 @@ mod tests {
                 vec![],
                 vec![],
                 vec![]
-            )
-            .expect("accepted")
-            .diagnostics()
-            .is_empty()
+            ),
+            Err(SourceStructurePayloadError::UnsupportedShape)
         );
     }
 
@@ -2949,6 +4180,7 @@ mod tests {
             )],
         );
         let shorthand = SourceStructureInheritanceInput {
+            child_type: None,
             child: symbol("Child"),
             parent: SourceStructureInheritanceParent::Structure {
                 symbol: symbol("Base"),
@@ -2976,6 +4208,7 @@ mod tests {
         );
 
         let explicit = SourceStructureInheritanceInput {
+            child_type: None,
             child: symbol("Child"),
             parent: SourceStructureInheritanceParent::Structure {
                 symbol: symbol("Base"),
@@ -3094,6 +4327,7 @@ mod tests {
         ordinal: usize,
     ) -> SourceStructureInheritanceInput {
         SourceStructureInheritanceInput {
+            child_type: None,
             child: symbol(child),
             parent: SourceStructureInheritanceParent::Structure {
                 symbol: symbol(parent),
@@ -3624,6 +4858,7 @@ mod tests {
         let mut definition = definition(source, "Slice", 0, vec![]);
         definition.parameters = vec!["X".to_owned()];
         let good = SourceStructureTerm::Constructor {
+            application: None,
             structure: symbol("Slice"),
             type_arguments: vec![SourceStructureType::Set],
             arguments: vec![],
@@ -3642,6 +4877,7 @@ mod tests {
         .expect("accepted");
         assert!(output.diagnostics().is_empty());
         let bad = SourceStructureTerm::Constructor {
+            application: None,
             structure: symbol("Slice"),
             type_arguments: vec![],
             arguments: vec![],

@@ -3,8 +3,8 @@
 > Canonical language: English. Japanese companion:
 > [../ja/source_structure_semantics.md](../ja/source_structure_semantics.md).
 
-This module owns the bounded Step 5C.2 semantic checker.
-It consumes syntax-free records with resolver-backed structure/member identities
+This module owns Step 5C.2 and [fixed inheritance views](./00.crate_plan.md#task-index).
+`check_source` extracts original syntax; `check` consumes syntax-free candidates with resolver-backed structure/member identities
 and structurally authenticated source-local variable identities, checks
 structure definitions, inheritance, constructors, selectors, field updates,
 variables, and equality claims, and publishes immutable output. It stops at the
@@ -30,8 +30,16 @@ The only semantic diagnostic keys in this slice are
 `structures.inherit.uncovered_base_member`,
 `structures.inherit.unknown_source_member`, and
 `structures.selector.unknown_field` (type check).  Exact identity is used for
-all types; coercion, defaults, proof search, property implementations, and
-overload resolution remain outside this module.
+all legacy types. The source producer retains complete applications in the existing
+normalized type table, fixes identity/aggregate per complete edge before obligations,
+and preserves source-order equals-selector implementations and explicit paths.
+Properties do not select views. Abstract signatures provide no value equation;
+concrete correspondence, guards and storage fixed points remain open Core obligations.
+Incomplete construction/forgetting, implicit changing views and extends-set refuse.
+General Property admission, defaults, proof search and overload resolution remain outside.
+Local/quantified bindings retain their syntax scope; only atomic equality restrictions become premises. Receiver and preceding constructor fields instantiate dependent member guards in declaration order. Parameterized concrete Property implementations, including inherited implementations, refuse pending instance-bound general Property admission. The private source intake shares this module owner.
+
+Abstract signature correspondence checks an arbitrary possible result under its declared child guard; it does not evaluate an abstract selector. Source-written universal equality restrictions become claim premises, and cannot establish uniqueness over a broad structure guard.
 
 ## Public Enum Policy
 
@@ -41,6 +49,7 @@ overload resolution remain outside this module.
 | `SourceStructureMemberKind` | `#[non_exhaustive]`; callers tolerate later member roles. |
 | `SourceStructureInheritanceParent` | `#[non_exhaustive]`; callers tolerate later parent roots. |
 | `SourceStructureTerm` | `#[non_exhaustive]`; callers tolerate later term forms. |
+| `SourceStructureViewOperation` | `#[non_exhaustive]`; qua, outer forgetting, storage and implicit widening remain distinct. |
 | `SourceStructureDiagnosticPhase` | `#[non_exhaustive]`; callers tolerate later phases. |
 | `SourceStructurePayloadError` | `#[non_exhaustive]`; callers tolerate later payload failures. |
 

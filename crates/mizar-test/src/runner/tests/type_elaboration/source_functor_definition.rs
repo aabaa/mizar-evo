@@ -2137,7 +2137,7 @@ fn task260_route_publishes_no_proof_fact_acceptance_or_vc() {
                 _ => (pass, fail),
             }
         }),
-        (367, 276)
+        (366, 277)
     );
     assert_eq!(
         (

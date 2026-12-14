@@ -112,35 +112,70 @@ pub fn source_constructor_formals(
     let [(_, block)] = blocks.as_slice() else {
         return Err(invalid());
     };
-    let [definition, first, second, third, actual_owner, end, semi] = block.children() else {
+    let [struct_kw, pattern, where_kw, members @ .., end, semi] = structure.children() else {
         return Err(invalid());
     };
-    if actual_owner != owner {
-        return Err(invalid());
-    }
-    token(*definition, "definition")?;
+    token(*struct_kw, "struct")?;
+    token(*where_kw, "where")?;
     token(*end, "end")?;
     token(*semi, ";")?;
+    if members.is_empty()
+        || members.iter().any(|member| {
+            !matches!(
+                node(*member).map(|n| n.kind()),
+                Ok(SurfaceNodeKind::StructureField | SurfaceNodeKind::StructureProperty)
+            )
+        })
+    {
+        return Err(invalid());
+    }
+    let pattern = node(*pattern)?;
+    if pattern.kind() != &SurfaceNodeKind::StructurePattern {
+        return Err(invalid());
+    }
+    let [name, rest @ ..] = pattern.children() else {
+        return Err(invalid());
+    };
+    identifier(*name)?;
+    if rest.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut formals: Vec<(ResolvedNodeId, Option<ResolvedNodeId>)> = Vec::new();
     let mut names = BTreeMap::new();
-    for parameter in [first, second, third] {
+    for parameter in block.children().iter().take_while(|id| *id != owner) {
         let parameter = node(*parameter)?;
-        if parameter.kind() != &SurfaceNodeKind::TemplateParameter {
-            return Err(invalid());
-        }
-        let [let_kw, binder, be, declared, semi] = parameter.children() else {
-            return Err(invalid());
+        let (let_kw, binder, be, declared, semi) = match parameter.kind() {
+            SurfaceNodeKind::TemplateParameter => {
+                let [let_kw, binder, be, declared, semi] = parameter.children() else {
+                    return Err(invalid());
+                };
+                (*let_kw, *binder, *be, *declared, *semi)
+            }
+            SurfaceNodeKind::DefinitionParameter => {
+                let [let_kw, segment, semi] = parameter.children() else {
+                    return Err(invalid());
+                };
+                let segment = node(*segment)?;
+                if segment.kind() != &SurfaceNodeKind::QualifiedVariableSegment {
+                    return Err(invalid());
+                }
+                let [binder, be, declared] = segment.children() else {
+                    return Err(invalid());
+                };
+                (*let_kw, *binder, *be, *declared, *semi)
+            }
+            _ => continue,
         };
-        token(*let_kw, "let")?;
-        if token(*be, "be").is_err() {
-            token(*be, "being")?;
+        token(let_kw, "let")?;
+        if token(be, "be").is_err() {
+            token(be, "being")?;
         }
-        token(*semi, ";")?;
-        let name = identifier(*binder)?;
-        let domain = if token(*declared, "type").is_ok() {
+        token(semi, ";")?;
+        let name = identifier(binder)?;
+        let domain = if token(declared, "type").is_ok() {
             None
         } else {
-            let expression = node(*declared)?;
+            let expression = node(declared)?;
             if expression.kind() != &SurfaceNodeKind::TypeExpression {
                 return Err(invalid());
             }
@@ -173,58 +208,48 @@ pub fn source_constructor_formals(
                 }
             })
         };
-        if names.insert(name, *binder).is_some() {
+        if names.insert(name, binder).is_some() {
             return Err(invalid());
         }
-        formals.push((*binder, domain));
+        formals.push((binder, domain));
     }
-    // Keep the complete explicit interface, including unused/erased parameters.
-    let [struct_kw, pattern, where_kw, field, end, semi] = structure.children() else {
+    let [open, entries @ .., close] = rest else {
         return Err(invalid());
     };
-    token(*struct_kw, "struct")?;
-    token(*where_kw, "where")?;
-    token(*end, "end")?;
-    token(*semi, ";")?;
-    let pattern = node(*pattern)?;
-    let [name, open, a, comma1, b, comma2, c, close] = pattern.children() else {
-        return Err(invalid());
-    };
-    identifier(*name)?;
-    if pattern.kind() != &SurfaceNodeKind::StructurePattern {
+    token(*open, "[")?;
+    token(*close, "]")?;
+    if entries.is_empty() || entries.len() % 2 == 0 {
         return Err(invalid());
     }
-    for (id, text) in [(*open, "["), (*comma1, ","), (*comma2, ","), (*close, "]")] {
-        token(id, text)?;
+    let mut selected = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (index, written) in entries.iter().enumerate() {
+        if index % 2 == 1 {
+            token(*written, ",")?;
+            continue;
+        }
+        let binder = *names.get(&identifier(*written)?).ok_or_else(invalid)?;
+        if !seen.insert(binder) {
+            return Err(invalid());
+        }
+        selected.push(
+            *formals
+                .iter()
+                .find(|(candidate, _)| *candidate == binder)
+                .ok_or_else(invalid)?,
+        );
     }
-    for (written, (binder, _)) in [a, b, c].into_iter().zip(&formals) {
-        if identifier(*written)? != identifier(*binder)? {
+    for (index, (_, domain)) in selected.iter().enumerate() {
+        if domain.is_some_and(|domain| {
+            formals.iter().any(|(binder, _)| binder == &domain)
+                && !selected[..index]
+                    .iter()
+                    .any(|(binder, _)| binder == &domain)
+        }) {
             return Err(invalid());
         }
     }
-    let field = node(*field)?;
-    if field.kind() != &SurfaceNodeKind::StructureField {
-        return Err(invalid());
-    }
-    let [field_kw, field_name, arrow, ty, semi] = field.children() else {
-        return Err(invalid());
-    };
-    token(*field_kw, "field")?;
-    identifier(*field_name)?;
-    token(*arrow, "->")?;
-    token(*semi, ";")?;
-    let [head] = node(*ty)?.children() else {
-        return Err(invalid());
-    };
-    let [set] = node(*head)?.children() else {
-        return Err(invalid());
-    };
-    if node(*ty)?.kind() != &SurfaceNodeKind::TypeExpression
-        || node(*head)?.kind() != &SurfaceNodeKind::TypeHead
-    {
-        return Err(invalid());
-    }
-    token(*set, "set")?;
+    let formals = selected;
     Ok(formals)
 }
 
@@ -5664,6 +5689,24 @@ fn selector_conflict_owner(
     shell: &DeclarationShell,
     kind: SymbolKind,
 ) -> Option<DeclarationShellId> {
+    if kind == SymbolKind::Redefinition
+        && matches!(
+            shell.kind(),
+            DeclarationShellKind::FieldRedefinition | DeclarationShellKind::PropertyRedefinition
+        )
+    {
+        let mut current = shell.parent();
+        while let Some(id) = current {
+            let owner = shells.declaration(id)?;
+            if owner.kind() == DeclarationShellKind::InheritanceDefinition {
+                // Mappings refer to existing members. Repeating the child member
+                // across correspondences is not a duplicate declaration; Checker
+                // independently enforces complete, nonduplicated parent coverage.
+                return Some(shell.id());
+            }
+            current = owner.parent();
+        }
+    }
     if kind != SymbolKind::Selector {
         return None;
     }

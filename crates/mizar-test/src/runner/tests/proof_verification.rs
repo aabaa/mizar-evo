@@ -11,6 +11,895 @@
     };
     use mizar_resolve::env::{DefinitionKind, DefinitionShell, SymbolIndex};
 
+    fn m_view_source(
+        text: &str,
+    ) -> Result<(mizar_syntax::SurfaceAst, mizar_resolve::env::SymbolEnv), String> {
+        let frontend = super::formula_statement::step5c8_test_frontend(text);
+        if !frontend.diagnostics.is_empty() {
+            return Err(format!("frontend: {:?}", frontend.diagnostics));
+        }
+        let ast = frontend.ast.ok_or("missing source AST")?;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let config = DiscoveryConfig {
+            workspace_root: root.to_path_buf(),
+            tests_root: root.join("tests"),
+            manifest_path: root.join("tests/coverage/spec_trace.toml"),
+            profile: TestProfile::Fast,
+            validation_mode: ValidationMode::Metadata,
+        };
+        let plan = build_test_plan(&config).map_err(|error| error.to_string())?;
+        let case = plan
+            .cases
+            .iter()
+            .find(|case| case.id.0 == "pass_proof_verification_struct_constructor_access_001")
+            .ok_or("missing owner fixture")?;
+        let resolver = resolver_symbol_collection(root, case, &ast);
+        if !resolver.detail_keys.is_empty() {
+            return Err(format!("resolver: {:?}", resolver.detail_keys));
+        }
+        Ok((ast, resolver.env))
+    }
+
+    fn m_view_source_output(text: &str) -> Result<SourceStructureSemanticsOutput, String> {
+        let (source, symbols) = m_view_source(text)?;
+        SourceStructureSemanticsChecker::check_source(&source, &symbols)
+    }
+
+    #[test]
+    fn m_view_source_fixture_setup() {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/m-view/source.miz"
+        ));
+        let checked = m_view_source_output(text).expect("genuine structure source setup");
+        assert!(checked.diagnostics().is_empty());
+        assert_eq!(checked.structures().len(), 2);
+        let core = SourceStructureCoreNormalizer::normalize(&checked).expect("source reaches Core");
+        assert_eq!(core.equality_count(), 2);
+    }
+
+    fn m_view_theorem(definitions: &str, proposition: &str, binders: &str) -> String {
+        format!("{definitions}\ntheorem ViewLaw: for {binders} holds {proposition}\nproof\n  let {binders};\n  thus {proposition};\nend;\n")
+            .replace(&format!("let {binders}"), &format!("let {}", binders.replace(" being ", " be ")))
+    }
+
+    fn m_view_core_parts(core: &mizar_core::core_ir::CoreIr) -> mizar_core::core_ir::CoreIrParts {
+        mizar_core::core_ir::CoreIrParts {
+            source_id: core.source_id(),
+            module_id: core.module_id().clone(),
+            items: core.items().clone(),
+            terms: core.terms().clone(),
+            formulas: core.formulas().clone(),
+            definitions: core.definitions().clone(),
+            proofs: core.proofs().clone(),
+            proof_nodes: core.proof_nodes().clone(),
+            algorithms: core.algorithms().clone(),
+            algorithm_statements: core.algorithm_statements().clone(),
+            generated: core.generated().clone(),
+            obligation_seeds: core.obligation_seeds().clone(),
+            source_map: core.source_map().clone(),
+            diagnostics: core.diagnostics().clone(),
+        }
+    }
+
+    fn m_view_kernel(text: &str) -> Result<mizar_core::core_ir::CoreIr, String> {
+        let (source, symbols) = m_view_source(text)?;
+        let checked = SourceStructureSemanticsChecker::check_source(&source, &symbols)?;
+        let core = SourceStructureCoreNormalizer::lower_views(&checked)?;
+        let result = mizar_kernel::checker::check_finite_structure(&core)
+            .ok_or("finite-record derivation refused")?;
+        assert_eq!(result.goals().len(), core.obligation_seeds().len());
+        for (_, definition) in core.definitions().iter() {
+            use mizar_core::core_ir::{CoreSourceAnchor, DefinitionBody};
+            let owner = core.items().get(definition.owner.anchor_item()).unwrap();
+            let CoreSourceAnchor::SourceRange(owner_range) = owner.source.anchor else {
+                panic!("direct definition owner");
+            };
+            let CoreSourceAnchor::SourceRange(definition_range) = definition.source.anchor else {
+                panic!("direct definition source");
+            };
+            assert!(
+                owner_range.start <= definition_range.start
+                    && definition_range.end <= owner_range.end
+            );
+            let DefinitionBody::Formula(body) = definition.body else {
+                panic!("formula definition");
+            };
+            assert_eq!(core.formulas().get(body).unwrap().source, definition.source);
+        }
+        use mizar_core::core_ir::{CoreItemKind, CoreSourceAnchor, ObligationSeedKind};
+        for (_, seed) in core.obligation_seeds().iter() {
+            let owner = core.items().get(seed.owner).unwrap();
+            let CoreSourceAnchor::SourceRange(owner_range) = owner.source.anchor else {
+                panic!("direct source owner");
+            };
+            let CoreSourceAnchor::SourceRange(use_range) = seed.source.anchor else {
+                panic!("direct source use");
+            };
+            assert!(owner_range.start <= use_range.start && use_range.end <= owner_range.end);
+            if seed.kind == ObligationSeedKind::TheoremProof {
+                assert_eq!(owner.kind, CoreItemKind::Theorem);
+            }
+            assert_eq!(
+                core.formulas().get(seed.goal.unwrap()).unwrap().source,
+                seed.source
+            );
+        }
+        assert!(std::ptr::eq(result.core(), &core));
+        let policy = mizar_proof::policy::VerifierPolicy::development();
+        assert_eq!(
+            mizar_proof::status::check_source_structure_views(&source, &symbols, &core, &policy)?,
+            result.goals()
+        );
+        assert!(
+            mizar_proof::status::check_source_structure_views(
+                &source,
+                &symbols,
+                &core,
+                &policy.with_checker_schema_version(2)
+            )
+            .is_err()
+        );
+        Ok(core)
+    }
+
+    #[test]
+    fn m_view_identity_is_a_guarded_same_value() {
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/m-view/source.miz"
+        ));
+        let definitions = source.split("theorem").next().unwrap();
+        let source = m_view_theorem(definitions, "(x qua ViewBase) = x", "x being ViewChild");
+        let first = m_view_kernel(&source).expect("identity with an extra child field");
+        let second = m_view_kernel(&source).expect("same source replay");
+        assert_eq!(first, second);
+        let negated = source.replace("(x qua ViewBase) = x", "not ((x qua ViewBase) = x)");
+        let (changed_source, changed_symbols) = m_view_source(&negated).unwrap();
+        assert!(
+            mizar_proof::status::check_source_structure_views(
+                &changed_source,
+                &changed_symbols,
+                &first,
+                &mizar_proof::policy::VerifierPolicy::development()
+            )
+            .is_err(),
+            "an equality nested in a negation cannot be adopted as the source claim"
+        );
+    }
+
+    #[test]
+    fn m_view_rename_projects_without_an_identity_equation() {
+        let definitions = "definition\n struct ViewBase where field item -> set; end;\n struct ViewChild where field value -> set; field extra -> set; end;\n inherit ViewChild extends ViewBase where field value from item; end;\nend;";
+        let source = m_view_theorem(
+            definitions,
+            "(x qua ViewBase).item = x.value",
+            "x being ViewChild",
+        );
+        m_view_kernel(&source).expect("renamed projection and selector correspondence");
+        let false_identity =
+            m_view_theorem(definitions, "(x qua ViewBase) = x", "x being ViewChild");
+        let checked = m_view_source_output(&false_identity)
+            .expect("equality is well formed across static types");
+        let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+        assert!(mizar_kernel::checker::check_finite_structure(&core).is_none());
+        let with_storage = definitions.replace(
+            "inherit ViewChild",
+            "struct ViewHolder where field value -> ViewBase; end;\n inherit ViewChild",
+        );
+        let hidden = m_view_theorem(
+            &with_storage,
+            "ViewHolder(value:x).value = x",
+            "x being ViewChild",
+        );
+        m_view_source(&hidden).unwrap();
+        assert!(
+            m_view_source_output(&hidden).is_err(),
+            "changing views cannot be an implicit constructor argument conversion"
+        );
+    }
+
+    #[test]
+    fn m_view_explicit_diamond_paths_and_no_fact_transfer() {
+        let distinct = "definition
+ struct Magma where field binop -> set; end;
+ struct Addition where field add -> set; end;
+ struct Multiplication where field mul -> set; end;
+ struct RingView where field add -> set; field mul -> set; end;
+ inherit Addition extends Magma where field add from binop; end;
+ inherit Multiplication extends Magma where field mul from binop; end;
+ inherit RingView extends Addition;
+ inherit RingView extends Multiplication;
+end;";
+        for proposition in [
+            "((x qua Addition) qua Magma).binop = x.add",
+            "((x qua Multiplication) qua Magma).binop = x.mul",
+        ] {
+            m_view_kernel(&m_view_theorem(distinct, proposition, "x being RingView")).unwrap();
+        }
+        for proposition in [
+            "(x qua Magma).binop = x.add",
+            "((x qua Addition) qua Magma) = ((x qua Multiplication) qua Magma)",
+        ] {
+            assert!(
+                m_view_kernel(&m_view_theorem(distinct, proposition, "x being RingView")).is_err()
+            );
+        }
+        let equal = distinct
+            .replace(
+                "field add -> set; field mul -> set;",
+                "field common -> set;",
+            )
+            .replace(
+                "inherit RingView extends Addition;",
+                "inherit RingView extends Addition where field common from add; end;",
+            )
+            .replace(
+                "inherit RingView extends Multiplication;",
+                "inherit RingView extends Multiplication where field common from mul; end;",
+            );
+        m_view_kernel(&m_view_theorem(
+            &equal,
+            "((x qua Addition) qua Magma) = ((x qua Multiplication) qua Magma)",
+            "x being RingView",
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn m_view_properties_and_incomplete_parent_projection() {
+        let abstract_parent = "definition
+ struct PropertyParent where field item -> set; property result -> set; end;
+ struct PropertyChild where field value -> set; property answer -> set; end;
+ inherit PropertyChild extends PropertyParent where field value from item; property answer from result; end;
+end;";
+        m_view_kernel(&m_view_theorem(
+            abstract_parent,
+            "(x qua PropertyParent).item = x.value",
+            "x being PropertyChild",
+        ))
+        .unwrap();
+        for proposition in [
+            "PropertyParent(item:x.value).item = x.value",
+            "x.PropertyParent.item = x.value",
+            "(x qua PropertyParent).result = x.value",
+        ] {
+            assert!(
+                m_view_kernel(&m_view_theorem(
+                    abstract_parent,
+                    proposition,
+                    "x being PropertyChild"
+                ))
+                .is_err()
+            );
+        }
+        let concrete = "definition
+ struct ConcreteParent where field first -> set; field second -> set; property result -> set; end;
+ struct ConcreteChild where field first -> set; field second -> set; property result -> set; end;
+end;
+definition
+ let parent be ConcreteParent;
+ property parent.result equals parent.first;
+end;
+definition
+ let child be ConcreteChild;
+ property child.result equals child.first;
+end;
+definition
+ inherit ConcreteChild extends ConcreteParent;
+end;";
+        m_view_kernel(&m_view_theorem(
+            concrete,
+            "(x qua ConcreteParent).result = x.first",
+            "x being ConcreteChild",
+        ))
+        .unwrap();
+        assert!(
+            m_view_kernel(&m_view_theorem(
+                &concrete.replace(
+                    "property child.result equals child.first;",
+                    "property child.result equals child.second;"
+                ),
+                "(x qua ConcreteParent).result = x.first",
+                "x being ConcreteChild"
+            ))
+            .is_err()
+        );
+        let property_only = abstract_parent
+            .replace("field value -> set;", "field item -> set;")
+            .replace("field value from item;", "field item from item;");
+        m_view_kernel(&m_view_theorem(
+            &property_only,
+            "(x qua PropertyParent) = x",
+            "x being PropertyChild",
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn m_view_composition_forgetting_and_storage_are_distinct() {
+        let chain = "definition
+ struct RootView where field root -> set; end;
+ struct MiddleView where field middle -> set; end;
+ struct LeafView where field middle -> set; field extra -> set; end;
+ inherit MiddleView extends RootView where field middle from root; end;
+ inherit LeafView extends MiddleView;
+end;";
+        m_view_kernel(&m_view_theorem(
+            chain,
+            "((x qua MiddleView) qua RootView).root = x.middle",
+            "x being LeafView",
+        ))
+        .unwrap();
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/m-view/source.miz"
+        ));
+        let definitions = source.split("theorem").next().unwrap();
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "x.ViewBase = ViewBase(item:x.item)",
+            "x being ViewChild",
+        ))
+        .unwrap();
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "the ViewBase of x = x.ViewBase",
+            "x being ViewChild",
+        ))
+        .unwrap();
+        assert!(
+            m_view_kernel(&m_view_theorem(
+                definitions,
+                "x.ViewBase = x",
+                "x being ViewChild"
+            ))
+            .is_err()
+        );
+        let storage = format!(
+            "{}\ndefinition\n let source be ViewChild;\n terminating algorithm storeview(source) -> ViewBase\n do\n var slot := source being ViewBase;\n return slot;\n end;\nend;",
+            definitions
+        );
+        assert!(
+            m_view_source_output(&storage.replace("being ViewBase", "as ViewBase")).is_err(),
+            "ordinary declaration as T is not a storage annotation"
+        );
+        let checked = m_view_source_output(&storage).unwrap();
+        assert!(checked.terms().iter().any(|term| matches!(term, SourceStructureTerm::View { operation: mizar_checker::source_structure_semantics::SourceStructureViewOperation::Storage, .. })));
+        m_view_kernel(&storage).unwrap();
+        assert!(
+            m_view_kernel(
+                &storage.replace("return slot;", "slot.item := source.item;\n return slot;")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn m_view_no_abstract_sibling_equation_or_guard_extensionality() {
+        let definitions = "definition
+ struct AbstractRoot where field first -> set; field second -> set; property result -> set; end;
+ struct FirstChild where field first -> set; field second -> set; property result -> set; end;
+ struct SecondChild where field first -> set; field second -> set; property result -> set; end;
+end;
+definition let lhs be FirstChild; property lhs.result equals lhs.first; end;
+definition let rhs be SecondChild; property rhs.result equals rhs.second; end;
+definition
+ inherit FirstChild extends AbstractRoot;
+ inherit SecondChild extends AbstractRoot;
+end;";
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "(x qua AbstractRoot) = x",
+            "x being FirstChild",
+        ))
+        .unwrap();
+        assert!(
+            m_view_kernel(&m_view_theorem(
+                definitions,
+                "(x qua AbstractRoot).result = x.first",
+                "x being FirstChild"
+            ))
+            .is_err()
+        );
+        let broad = "definition struct Broad where field item -> set; end; end;
+theorem TooStrong: for x,y being Broad st x.item = y.item holds x = y
+proof let x,y be Broad; assume x.item = y.item; thus x = y; end;";
+        let (source, symbols) = m_view_source(broad).unwrap();
+        let checked = SourceStructureSemanticsChecker::check_source(&source, &symbols).unwrap();
+        assert!(checked.diagnostics().is_empty());
+        assert_eq!(checked.claims()[0].premises().len(), 1);
+        let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+        assert!(
+            mizar_kernel::checker::check_finite_structure(&core).is_none(),
+            "field equations do not give broad-guard uniqueness or image evidence"
+        );
+        let mut control = m_view_core_parts(&core);
+        for (_, seed) in control
+            .obligation_seeds
+            .iter_mut()
+            .filter(|(_, seed)| seed.kind == mizar_core::core_ir::ObligationSeedKind::TheoremProof)
+        {
+            seed.goal = seed.context.last().copied();
+        }
+        let control = mizar_core::core_ir::CoreIr::try_new(control).unwrap();
+        assert!(
+            mizar_kernel::checker::check_finite_structure(&control).is_some(),
+            "the equality restriction itself is a usable premise"
+        );
+        assert!(
+            mizar_proof::status::check_source_structure_views(
+                &source,
+                &symbols,
+                &control,
+                &mizar_proof::policy::VerifierPolicy::development()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn m_view_property_implementation_source_order() {
+        let source = "definition
+ struct EarlierParent where field item -> set; property result -> set; end;
+ struct EarlierChild where field item -> set; property result -> set; end;
+end;
+definition
+ let parent be EarlierParent;
+ property parent.result equals parent.item;
+end;
+definition
+ inherit EarlierChild extends EarlierParent;
+end;
+theorem EarlierUse: for x being EarlierChild holds x.result = x.item
+proof let x be EarlierChild; thus x.result = x.item; end;
+definition
+ let child be EarlierChild;
+ property child.result equals child.item;
+end;";
+        m_view_kernel(source)
+            .expect("inherited body available before an agreeing later explicit body");
+        let disagree = source
+            .replace(
+                "struct EarlierChild where field item -> set;",
+                "struct EarlierChild where field item -> set; field other -> set;",
+            )
+            .replace(
+                "property child.result equals child.item;",
+                "property child.result equals child.other;",
+            );
+        let output = m_view_source_output(&disagree).unwrap();
+        let diagnostic = output
+            .diagnostics()
+            .first()
+            .expect("later disagreement refused at its declaration");
+        assert!(
+            diagnostic.source_range().start >= disagree.find("definition\n let child").unwrap()
+        );
+    }
+
+    #[test]
+    fn m_view_justified_specialization_and_implicit_widening() {
+        let definitions = "definition
+ struct WideParent where field item -> object; end;
+ struct NarrowChild where field item -> set; field extra -> set; end;
+ struct Holder where field value -> WideParent; end;
+ inherit NarrowChild extends WideParent where field item -> set from item; coherence proof thus thesis; end; end;
+end;";
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "Holder(value:x).value = x",
+            "x being NarrowChild",
+        ))
+        .unwrap();
+        let wrong = definitions
+            .replace(
+                "struct WideParent where field item -> object;",
+                "struct WideParent where field item -> set;",
+            )
+            .replace(
+                "struct NarrowChild where field item -> set;",
+                "struct NarrowChild where field item -> object;",
+            )
+            .replace(
+                "field item -> set from item",
+                "field item -> object from item",
+            );
+        let refused = m_view_source_output(&m_view_theorem(
+            &wrong,
+            "(x qua WideParent) = x",
+            "x being NarrowChild",
+        ))
+        .unwrap();
+        assert!(
+            !refused.diagnostics().is_empty(),
+            "a genuine, well-formed wrong specialization reaches semantic refusal"
+        );
+    }
+
+    #[test]
+    fn m_view_complete_dependent_actuals_are_substituted() {
+        let definitions = "definition
+ let T be type; let a be T; let b be object;
+ struct GenericParent[T,a,b] where field item -> T; end;
+ struct GenericChild[T,a,b] where field item -> T; field extra -> set; end;
+ inherit GenericChild[T,a,b] extends GenericParent[T,a,b];
+end;";
+        let source = format!("{definitions}
+theorem ActualView: for s,t being set for x being GenericChild[set,s,t qua object] holds (x qua GenericParent[set,s,t qua object]) = x
+proof let s,t be set; let x be GenericChild[set,s,t qua object]; thus (x qua GenericParent[set,s,t qua object]) = x; end;");
+        m_view_kernel(&source).unwrap();
+        let swapped = source.replace(
+            "qua GenericParent[set,s,t qua object]",
+            "qua GenericParent[set,t,s qua object]",
+        );
+        assert!(m_view_kernel(&swapped).is_err());
+    }
+
+    #[test]
+    fn m_view_preceding_fields_instantiate_dependent_guards() {
+        let definitions = "definition
+ let a be set;
+ struct Indexed[a] where field item -> set; end;
+ struct DependentParent where field carrier -> set; field data -> Indexed[carrier]; end;
+ struct DependentChild where field renamed -> set; field value -> Indexed[renamed]; field extra -> set; end;
+ inherit DependentChild extends DependentParent where field renamed from carrier; field value from data; end;
+end;";
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "(x qua DependentParent).data.item = x.value.item",
+            "x being DependentChild",
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn m_view_independent_selector_accepts_preceding_nested_constructor() {
+        let text = "definition
+ struct NestedInner where field item -> set; end;
+ struct NestedOuter where field inside -> NestedInner; field extra -> set; end;
+end;
+definition let T be type;
+ struct NestedGeneric[T] where field inside -> NestedInner; field extra -> T; end;
+end;
+theorem IndependentSelector: for a,b being set holds NestedOuter(inside:NestedInner(item:a),extra:b).extra=b
+proof let a,b be set; thus NestedOuter(inside:NestedInner(item:a),extra:b).extra=b; end;
+theorem GenericIndependentSelector: for c,d being set holds NestedGeneric[set](inside:NestedInner(item:c),extra:d).extra=d
+proof let c,d be set; thus NestedGeneric[set](inside:NestedInner(item:c),extra:d).extra=d; end;";
+        m_view_kernel(text).unwrap();
+    }
+
+    #[test]
+    fn m_view_selected_dependent_result_retains_its_receiver() {
+        let definitions = "definition let a be set;
+ struct SelectedIndex[a] where field item -> set; end;
+ struct SelectedDependent where field carrier -> set; field data -> SelectedIndex[carrier]; end;
+end;";
+        m_view_kernel(&m_view_theorem(
+            definitions,
+            "x.data = x.data",
+            "x being SelectedDependent",
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn m_view_quantified_premise_binding_cannot_escape() {
+        let fixture = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/m-view/source.miz"
+        ));
+        let definitions = fixture.split("theorem").next().unwrap();
+        let text = format!(
+            "{definitions}\ntheorem ScopeLeak: for a being set st (for b being set holds b=b) holds b=b proof let a,b be set; thus b=b; end;"
+        );
+        m_view_source(&text).unwrap();
+        assert!(
+            m_view_source_output(&text).is_err(),
+            "a premise-local quantified binder cannot enter the outer goal"
+        );
+        let valid = format!(
+            "{definitions}\ntheorem NestedScope: for a being set st a=a holds (for b being set holds b=b) proof let a,b be set; thus b=b; end;"
+        );
+        m_view_kernel(&valid).unwrap();
+    }
+
+    #[test]
+    fn m_view_instance_specific_inheritance_cannot_complete_other_actuals() {
+        let definitions = "definition
+ struct InstanceBase where field item -> set; property result -> set; end;
+end;
+definition let p be InstanceBase; property p.result equals p.item; end;
+definition let T be type;
+ struct InstanceChild[T] where field item -> set; property result -> set; end;
+ inherit InstanceChild[set] extends InstanceBase;
+end;";
+        let text = m_view_theorem(
+            definitions,
+            "x.result = x.item",
+            "x being InstanceChild[object]",
+        );
+        m_view_source(&text).unwrap();
+        assert!(
+            m_view_source_output(&text).is_err(),
+            "a concrete instance edge cannot install a universally available implementation"
+        );
+        let applicable = text.replace("InstanceChild[object]", "InstanceChild[set]");
+        assert!(
+            m_view_source_output(&applicable).is_err(),
+            "parameterized concrete inheritance is outside the bounded Property admission even on its own instance"
+        );
+    }
+
+    #[test]
+    fn m_view_dependent_constructor_substitutes_preceding_values() {
+        let definitions = "definition let a be set;
+ struct ConstructorIndex[a] where field item -> set; end;
+ struct ConstructorDependent where field carrier -> set; field data -> ConstructorIndex[carrier]; end;
+end;";
+        let text = format!("{definitions}
+ theorem ConstructorValues: for s,t being set for v being ConstructorIndex[s] holds ConstructorDependent(carrier:s,data:v).data = v
+ proof let s,t be set; let v be ConstructorIndex[s]; thus ConstructorDependent(carrier:s,data:v).data = v; end;");
+        m_view_kernel(&text).unwrap();
+        m_view_kernel(&text.replace("carrier:s,data:v", "data:v,carrier:s")).unwrap();
+        let wrong = text
+            .replace("v being ConstructorIndex[s]", "v being ConstructorIndex[t]")
+            .replace("v be ConstructorIndex[s]", "v be ConstructorIndex[t]");
+        m_view_source(&wrong).unwrap();
+        assert!(
+            m_view_source_output(&wrong).is_err(),
+            "another carrier actual cannot satisfy this dependent field"
+        );
+    }
+
+    #[test]
+    fn m_view_selector_actual_uses_receiver_instance() {
+        let text = "definition let T be type;
+ struct SelectorGeneric[T] where field item -> T; end;
+end;
+definition let U be type; let a be U;
+ struct SelectorParent[U,a] where field item -> U; end;
+ struct SelectorChild[U,a] where field item -> U; field extra -> set; end;
+ inherit SelectorChild[U,a] extends SelectorParent[U,a];
+end;
+theorem SelectorActual: for x being SelectorGeneric[set] for y being SelectorChild[set,x.item] holds (y qua SelectorParent[set,x.item]) = y
+proof let x be SelectorGeneric[set]; let y be SelectorChild[set,x.item]; thus (y qua SelectorParent[set,x.item]) = y; end;";
+        m_view_kernel(text).unwrap();
+        let wrong = text.replace("SelectorGeneric[set]", "SelectorGeneric[object]");
+        m_view_source(&wrong).unwrap();
+        assert!(
+            m_view_source_output(&wrong).is_err(),
+            "the receiver's object result cannot supply a set-valued actual"
+        );
+    }
+
+    #[test]
+    fn m_view_nested_storage_retains_outer_forgetting_distinction() {
+        use mizar_core::core_ir::{CoreFormulaKind as F, CoreTermKind as T, ObligationSeedKind};
+        let source = "definition
+ struct InnerBase where field item -> set; end;
+ struct InnerChild where field item -> set; field extra -> set; end;
+ inherit InnerChild extends InnerBase;
+ struct OuterBase where field inside -> InnerBase; end;
+ struct OuterChild where field inside -> InnerChild; field extra -> set; end;
+ inherit OuterChild extends OuterBase where field inside -> InnerChild from inside; coherence proof thus thesis; end; end;
+end;
+definition
+ let source be OuterChild;
+ terminating algorithm nestedstore(source) -> OuterBase
+ do
+ var slot := source being OuterBase;
+ return slot;
+end; end;
+theorem NestedView: for x being OuterChild holds (x qua OuterBase).inside = x.inside
+proof let x be OuterChild; thus (x qua OuterBase).inside = x.inside; end;
+theorem OuterForget: for y being OuterChild holds (y.OuterBase).inside = y.inside
+proof let y be OuterChild; thus (y.OuterBase).inside = y.inside; end;";
+        let core = m_view_kernel(source).unwrap();
+        let fixed_point = core
+            .obligation_seeds()
+            .iter()
+            .filter(|(_, seed)| seed.kind == ObligationSeedKind::DefinitionCorrectness)
+            .find_map(|(_, seed)| match core.formulas().get(seed.goal?)?.kind {
+                F::Equals { right, .. }
+                    if matches!(core.terms().get(right)?.kind, T::SetEnum(_)) =>
+                {
+                    Some(right)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let T::SetEnum(fields) = &core.terms().get(fixed_point).unwrap().kind else {
+            panic!("outer aggregate");
+        };
+        assert_eq!(fields.len(), 1);
+        let T::SetEnum(pair) = &core.terms().get(fields[0]).unwrap().kind else {
+            panic!("outer pair");
+        };
+        let T::SetEnum(key_value) = &core.terms().get(pair[1]).unwrap().kind else {
+            panic!("outer value");
+        };
+        let T::SetEnum(nested_fields) = &core.terms().get(key_value[1]).unwrap().kind else {
+            panic!("recursive declared storage");
+        };
+        assert_eq!(
+            nested_fields.len(),
+            1,
+            "nested extra field is forgotten at its declared storage target"
+        );
+    }
+
+    #[test]
+    fn m_view_kernel_mutations_preserve_extensionality_and_refuse_bad_projections() {
+        use mizar_core::core_ir::{
+            CoreFormulaKind as F, CoreIr, CoreTerm, CoreTermKind as T, CoreVarId, DefinitionBody,
+            ObligationSeedKind,
+        };
+        let definitions = "definition\n let T be type;\n struct MutationBase[T] where field item -> set; property result -> T; end;\n struct MutationChild[T] where field value -> set; field extra -> set; property result -> T; end;\n inherit MutationChild[T] extends MutationBase[T] where field value from item; property result from result; end;\nend;";
+        let text = m_view_theorem(
+            definitions,
+            "(x qua MutationBase[set]).item = x.value",
+            "x being MutationChild[set]",
+        );
+        let (source, symbols) = m_view_source(&text).unwrap();
+        let core = m_view_kernel(&text).unwrap();
+        let goal = core
+            .obligation_seeds()
+            .iter()
+            .find(|(_, seed)| seed.kind == ObligationSeedKind::TheoremProof)
+            .unwrap()
+            .1
+            .goal
+            .unwrap();
+        let F::Equals { left, .. } = core.formulas().get(goal).unwrap().kind else {
+            panic!("equality");
+        };
+        let T::Select { base: record, .. } = core.terms().get(left).unwrap().kind else {
+            panic!("projection");
+        };
+        let T::SetEnum(edges) = &core.terms().get(record).unwrap().kind else {
+            panic!("finite graph");
+        };
+        let edge = edges[0];
+        let T::SetEnum(pair) = &core.terms().get(edge).unwrap().kind else {
+            panic!("ordered pair");
+        };
+        let T::SetEnum(singleton) = &core.terms().get(pair[0]).unwrap().kind else {
+            panic!("key singleton");
+        };
+        let key = singleton[0];
+        let source_ref = core.terms().get(key).unwrap().source.clone();
+        let policy = mizar_proof::policy::VerifierPolicy::development();
+
+        // Reordering and repeated elements denote the same finite sets. This
+        // changes written keys without treating their syntax as inequality.
+        let mut extensional = m_view_core_parts(&core);
+        let mut key_nodes = std::collections::BTreeSet::new();
+        let mut pending = vec![key];
+        while let Some(id) = pending.pop() {
+            if key_nodes.insert(id)
+                && let T::SetEnum(elements) = &extensional.terms.get(id).unwrap().kind
+            {
+                pending.extend(elements.iter().copied());
+            }
+        }
+        for id in key_nodes {
+            if let T::SetEnum(elements) = &mut extensional.terms.get_mut(id).unwrap().kind {
+                elements.reverse();
+                if let Some(first) = elements.first().copied() {
+                    elements.push(first);
+                }
+            }
+        }
+        let extensional = CoreIr::try_new(extensional).unwrap();
+        assert!(mizar_kernel::checker::check_finite_structure(&extensional).is_some());
+        assert!(
+            mizar_proof::status::check_source_structure_views(
+                &source,
+                &symbols,
+                &extensional,
+                &policy
+            )
+            .is_err()
+        );
+
+        for mutation in 0..7 {
+            let mut changed = m_view_core_parts(&core);
+            match mutation {
+                0 => changed.terms.get_mut(record).unwrap().kind = T::SetEnum(Vec::new()),
+                1 => {
+                    let other = changed.terms.insert(CoreTerm::new(
+                        T::Var(CoreVarId::new(9999)),
+                        source_ref.clone(),
+                    ));
+                    let singleton = changed
+                        .terms
+                        .insert(CoreTerm::new(T::SetEnum(vec![key]), source_ref.clone()));
+                    let doubleton = changed.terms.insert(CoreTerm::new(
+                        T::SetEnum(vec![key, other]),
+                        source_ref.clone(),
+                    ));
+                    let conflicting = changed.terms.insert(CoreTerm::new(
+                        T::SetEnum(vec![singleton, doubleton]),
+                        source_ref.clone(),
+                    ));
+                    changed.terms.get_mut(record).unwrap().kind =
+                        T::SetEnum(vec![edge, conflicting]);
+                }
+                2 => changed.terms.get_mut(key).unwrap().kind = T::Var(CoreVarId::new(9999)),
+                3 => {
+                    let definition = changed
+                        .definitions
+                        .iter()
+                        .find(|(_, definition)| definition.params.len() == 2)
+                        .unwrap()
+                        .1;
+                    let DefinitionBody::Formula(body) = definition.body else {
+                        panic!("field relation");
+                    };
+                    let F::And(parts) = &changed.formulas.get(body).unwrap().kind else {
+                        panic!("unique edge");
+                    };
+                    let unique = parts[1];
+                    let var = definition.params[0].var;
+                    let F::Forall { binders, .. } =
+                        &mut changed.formulas.get_mut(unique).unwrap().kind
+                    else {
+                        panic!("uniqueness binder");
+                    };
+                    binders[0].var = var;
+                }
+                4 => {
+                    for (_, seed) in changed.obligation_seeds.iter_mut() {
+                        seed.context.clear();
+                    }
+                }
+                5 => changed.formulas.get_mut(goal).unwrap().kind = F::False,
+                _ => {
+                    let goal = changed.obligation_seeds.iter().find_map(|(_, seed)| {
+                        let id = seed.goal?;
+                        matches!(&changed.formulas.get(id)?.kind, F::Atom { predicate, .. } if predicate.local().as_str().starts_with("type-formal/")).then_some(id)
+                    }).expect("abstract signature correspondence has its own guard goal");
+                    let F::Atom { predicate, .. } =
+                        &mut changed.formulas.get_mut(goal).unwrap().kind
+                    else {
+                        panic!("guard predicate");
+                    };
+                    *predicate = mizar_resolve::resolved_ast::SymbolId::new(
+                        predicate.module().clone(),
+                        mizar_resolve::resolved_ast::LocalSymbolId::new("different-result-guard"),
+                        mizar_resolve::resolved_ast::FullyQualifiedName::new(
+                            "different-result-guard",
+                        ),
+                    );
+                }
+            }
+            changed.source_map.term_sources.extend(
+                changed
+                    .terms
+                    .iter()
+                    .skip(core.terms().len())
+                    .map(|(id, row)| (id, row.source.clone())),
+            );
+            let changed = CoreIr::try_new(changed).unwrap();
+            assert!(
+                mizar_kernel::checker::check_finite_structure(&changed).is_none(),
+                "mutation {mutation}"
+            );
+            assert!(
+                mizar_proof::status::check_source_structure_views(
+                    &source, &symbols, &changed, &policy
+                )
+                .is_err(),
+                "source binding {mutation}"
+            );
+        }
+    }
+
     #[test]
     fn predicate_parentheses_preserve_source_to_fol_lowering() {
         use mizar_core::core_ir::CoreFormulaKind;
@@ -615,6 +1504,7 @@
             &[pair],
             vec![],
             vec![SourceStructureTerm::Constructor {
+                application: None,
                 structure: normalizer_symbol("Pair"),
                 type_arguments: vec![],
                 arguments: vec![],

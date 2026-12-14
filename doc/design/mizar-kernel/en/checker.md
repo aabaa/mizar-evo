@@ -938,3 +938,7 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
   iteration, wall-clock/random read, or global mutable-state read; trusted
   in-process SAT checking over the kernel-built evidence problem is covered by
   post-closeout tasks 23-29.
+
+## Constructive finite records
+
+`check_finite_structure` checks the [fixed-view](../../mizar-core/en/elaborator.md) Core obligations against the authenticated TG basis from the sole canonical `mizar_resolve::resolved_ast::builtin_tg_interface` provider; Resolver candidates remain outside the rule. Pairing/finite union form literal finite sets; extensionality canonicalizes them, and Kuratowski injectivity recovers unique values from functional ground-key graphs. Guard assumptions must have the exact unique-edge definition. Opaque keys, ambiguous/absent projections, malformed definitions and unproved guards refuse. Abstract properties provide no value equation; field equality gives no broad-guard extensionality. The borrowed result names exact Core/goals and supplies no source association or reusable status. Equality assumptions retain exact normalized operand pairs; they permit the assumed equality, not extensional equality of their subjects.

@@ -5899,7 +5899,10 @@ impl Parser {
             &mut recovery_nodes,
         );
 
-        if self.is_reserved_word_at(cursor, "as") {
+        if self.is_reserved_word_at(cursor, "as")
+            || self.is_reserved_word_at(cursor, "be")
+            || self.is_reserved_word_at(cursor, "being")
+        {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
             if let Some(type_expression) = self.parse_type_expression_at(cursor) {
@@ -5909,7 +5912,7 @@ impl Parser {
             } else {
                 self.diagnose_malformed_type_expression(
                     cursor,
-                    "expected declaration type after `as`",
+                    "expected declaration type after its annotation",
                 );
                 let missing = self.add_missing_type_expression(cursor);
                 children.push(missing);
@@ -6026,6 +6029,8 @@ impl Parser {
                 || (operand_context == FormulaOperandContext::MatchPattern
                     && self.is_reserved_word_at(cursor, "do"))
                 || self.is_reserved_word_at(cursor, "as")
+                || self.is_reserved_word_at(cursor, "be")
+                || self.is_reserved_word_at(cursor, "being")
                 || self.is_reserved_word_at(cursor, "by")
                 || self.is_reserved_word_at(cursor, "proof")
                 || self.is_algorithm_statement_list_boundary_at(cursor)
@@ -7309,7 +7314,7 @@ impl Parser {
             self.diagnose_malformed_type_expression(cursor, "expected `->` after field name");
         }
 
-        if let Some(field_type) = self.parse_type_expression_at(cursor) {
+        if let Some(field_type) = self.parse_template_type_expression_at(cursor) {
             cursor = field_type.next_position;
             children.push(field_type.id);
             recovery_nodes.extend(field_type.recovery_nodes);
@@ -7366,7 +7371,7 @@ impl Parser {
             self.diagnose_malformed_type_expression(cursor, "expected `->` after property name");
         }
 
-        if let Some(property_type) = self.parse_type_expression_at(cursor) {
+        if let Some(property_type) = self.parse_template_type_expression_at(cursor) {
             cursor = property_type.next_position;
             children.push(property_type.id);
             recovery_nodes.extend(property_type.recovery_nodes);
@@ -7546,12 +7551,26 @@ impl Parser {
         diagnostic_message: &'static str,
     ) -> ParsedTypeNode {
         let cursor = self.inheritance_target_boundary_at(position, boundary);
-        let mut children = self.token_node_ids[position..cursor].to_vec();
+        let mut children = Vec::new();
         let mut recovery_nodes = Vec::new();
 
         if !self.inheritance_target_can_match(position, cursor, allow_set) {
+            children.extend_from_slice(&self.token_node_ids[position..cursor]);
             self.diagnose_malformed_term_expression(cursor, diagnostic_message);
             self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
+        } else if self.is_type_arguments_start_at(position + 1) {
+            if let Some(target) = self.parse_type_expression_at(position) {
+                if target.next_position == cursor {
+                    children.push(target.id);
+                    recovery_nodes.extend(target.recovery_nodes);
+                } else {
+                    children.extend_from_slice(&self.token_node_ids[position..cursor]);
+                }
+            } else {
+                children.extend_from_slice(&self.token_node_ids[position..cursor]);
+            }
+        } else {
+            children.extend_from_slice(&self.token_node_ids[position..cursor]);
         }
 
         let range = if cursor > position {
@@ -7597,7 +7616,7 @@ impl Parser {
         if self.is_reserved_symbol_at(cursor, "->") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-            if let Some(field_type) = self.parse_type_expression_at(cursor) {
+            if let Some(field_type) = self.parse_template_type_expression_at(cursor) {
                 cursor = field_type.next_position;
                 children.push(field_type.id);
                 recovery_nodes.extend(field_type.recovery_nodes);
@@ -7649,7 +7668,7 @@ impl Parser {
         if self.is_reserved_symbol_at(cursor, "->") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-            if let Some(property_type) = self.parse_type_expression_at(cursor) {
+            if let Some(property_type) = self.parse_template_type_expression_at(cursor) {
                 cursor = property_type.next_position;
                 children.push(property_type.id);
                 recovery_nodes.extend(property_type.recovery_nodes);
@@ -15948,6 +15967,8 @@ impl Parser {
     fn is_algorithm_declaration_tail_boundary_at(&self, position: usize) -> bool {
         self.is_semicolon_at(position)
             || self.is_reserved_word_at(position, "as")
+            || self.is_reserved_word_at(position, "be")
+            || self.is_reserved_word_at(position, "being")
             || self.is_algorithm_statement_list_boundary_at(position)
     }
 
@@ -17762,6 +17783,7 @@ impl Parser {
 
     fn is_unbracketed_type_argument_follow_at(&self, position: usize) -> bool {
         self.is_term_argument_list_boundary_at(position)
+            || self.is_builtin_predicate_at(position)
             || self.is_reserved_word_at(position, "by")
             || self.is_reserved_word_at(position, "proof")
             || self.is_reserved_symbol_at(position, "->")

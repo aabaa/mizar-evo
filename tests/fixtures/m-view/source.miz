@@ -1,0 +1,16 @@
+definition
+  struct ViewBase where
+    field item -> set;
+  end;
+  struct ViewChild where
+    field item -> set;
+    field extra -> set;
+  end;
+  inherit ViewChild extends ViewBase;
+end;
+
+theorem ViewSource: for a, b being set holds ViewChild(item: a, extra: b).item = a
+proof
+  let a, b be set;
+  thus ViewChild(item: a, extra: b).item = a;
+end;

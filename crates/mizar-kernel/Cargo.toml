@@ -15,4 +15,5 @@ workspace = true
 [dependencies]
 batsat = { version = "=0.6.0", default-features = false }
 mizar-core = { path = "../mizar-core" }
+mizar-resolve = { path = "../mizar-resolve" }
 mizar-session = { path = "../mizar-session" }

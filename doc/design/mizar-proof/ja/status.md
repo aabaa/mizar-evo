@@ -1174,3 +1174,9 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 [英語正本の設計](../en/status.md#source-algorithm-direct-return-request-identity)に従い、Proof は同じ source/check/symbols を再検査し、Core と四つの Open 要求を再生成する。二つの専用 API は既存 Hash・DependencySlice・ProofObligationIdentity を使い、要求別 role、正規化 Core/guard、宣言束縛変数、policy 入力、所有者と構文を結び付ける。ハッシュの厳密なフィールド・domain・schema は正本が所有する。
 旧 postcondition API は維持する。依存 slice 全体、不完全な anchor、Deferred termination、必須 cache miss を保持する。source/snapshot/filesystem の currentness は呼出側が所有する。証拠生成・検査・採用、symbol 導入、promotion、acceptance/coverage、publication の権限は生じない。E1 inhabitation は真正な存在証人、他の要求は認証済み運用証拠 bridge と Kernel 検査を VC/Kernel/Proof の責務として待つ。
+
+## 固定 view のローカル検査
+
+直接の `mizar-syntax` 依存は、この再生に元の immutable AST だけを供給する。
+
+`check_source_structure_views` は元構文と resolver 宣言を Checker/Core で再生し、candidate 全体を照合して全 finite-record 義務を新たに検査する。現在の policy は `consume_finite_structure` で借用 Kernel 結果の checker version・processor TG identity を確認し、既存 BuiltinKernelEvidence support を使う。返却 goal ID はローカル検査であり、artifact・cache・imported fact・image evidence・再利用可能 proof status を作らない。

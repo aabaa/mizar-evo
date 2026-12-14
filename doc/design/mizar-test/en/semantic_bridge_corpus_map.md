@@ -122,7 +122,7 @@ the 205 active type-elaboration cases) is not restated here.
 | `spec.en.05.structures.definition.properties` | 5.2 Syntax | `type_elaboration` | pass | `pass_type_elaboration_struct_property_member_001` |
 | `spec.en.05.structures.dependent.bracket_parameters` | 5.6 Dependent Structures | `type_elaboration` | pass | `pass_type_elaboration_struct_dependent_bracket_params_001` |
 | `spec.en.05.structures.inherit.diamond_consistency` | 5.4 Multiple and Diamond Inheritance | `type_elaboration` | pass_and_fail | `fail_type_elaboration_struct_diamond_inconsistent_001`<br>`pass_type_elaboration_struct_diamond_consistent_001` |
-| `spec.en.05.structures.inherit.from_set` | 5.3 Inheritance | `type_elaboration` | pass | `pass_type_elaboration_struct_inherit_from_set_001` |
+| `spec.en.05.structures.inherit.from_set` | 5.3 Inheritance | `type_elaboration` | fail | `fail_type_elaboration_struct_inherit_from_set_001` |
 | `spec.en.05.structures.inherit.member_coverage` | 5.3 Inheritance | `type_elaboration` | fail | `fail_type_elaboration_struct_inherit_uncovered_member_001` |
 | `spec.en.05.structures.inherit.rename` | 5.3 Inheritance | `type_elaboration` | pass_and_fail | `fail_type_elaboration_struct_inherit_unknown_source_001`<br>`pass_type_elaboration_struct_inherit_rename_001` |
 | `spec.en.05.structures.selector.resolution` | 5.7 Field Access (Selectors) | `type_elaboration` | fail | `fail_type_elaboration_struct_unknown_selector_001` |
