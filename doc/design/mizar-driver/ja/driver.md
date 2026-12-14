@@ -66,6 +66,10 @@ artifact serialization、LSP protocol conversion は所有しない。
 
 対応する `e1_typing`、`e1_single_valuedness`、`e1_inhabitation`、`e2` FILE-status メソッドも同じ保存セッション選択・複合ガードを対応する BuildSession 呼出一回に適用し、タプル全体・エラーを保持して stale 拒否を優先する。付与するのはその時点の lane 関連付けだけであり、五つの広域的完結と owner-gated scope は引き続き延期し、VC53-E1 は未完了とする。
 
+## ローカル Boolean 実行
+
+`runtime` モジュールは [A1a 計画](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) に従う。`BooleanRuntime::stage` は開発用ポリシー、呼出側の出力ディレクトリ、新規のオフライン Cargo ターゲットを使う。`export` はホスト用モジュールと行対応を返す。`run` は現在の検査結果、利用側ポリシー、内容アドレスで識別する未改変のサイドカーを必要とし、証明の根拠を与えない。信頼するローカル環境は Linux x86-64、GNU 静的リンク、ユーザー名前空間に対応する Bubblewrap と、cgroup v2 のメモリ・スワップ・タスク上限を適用する systemd ユーザーマネージャーを必要とする。隔離できなければ実行を拒否する。
+
 ## 公開 enum の互換性
 
 この module の public enum はすべて downstream-facing な driver / session boundary

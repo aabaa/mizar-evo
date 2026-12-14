@@ -1427,8 +1427,21 @@ fn check_source_algorithm_types_with_mode<'a>(
     } else {
         (false, algorithm_parts)
     };
+    let [algorithm_kw, header @ ..] = algorithm_parts else {
+        return Err(invalid());
+    };
+    let header = if boolean.is_some()
+        && declared_terminating
+        && let [label, colon, rest @ ..] = header
+        && matches!(node(*colon)?.kind(), K::Token(t) if t.text.as_ref() == ":")
+    {
+        identifier(*label)?;
+        tokens(&[(*colon, ":")])?;
+        rest
+    } else {
+        header
+    };
     let [
-        algorithm_kw,
         name,
         parameters,
         arrow,
@@ -1436,7 +1449,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         clauses @ ..,
         body,
         semi,
-    ] = algorithm_parts
+    ] = header
     else {
         return Err(invalid());
     };

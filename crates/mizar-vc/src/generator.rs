@@ -7111,9 +7111,54 @@ pub struct BooleanAlgorithmValidation<'a> {
     snapshot: BuildSnapshotId,
     results: [u8; 2],
     vcs: VcSet,
+    spelling: String,
+    packages: [mizar_build::planner::CargoPackage; 2],
+    inputs: [Option<mizar_session::Hash>; 2],
 }
 
 impl BooleanAlgorithmValidation<'_> {
+    /// The authenticated body and public spelling. A termination label is not a name.
+    pub fn program(&self) -> (&mizar_core::core_ir::CoreIr, &ControlFlowOutput, &str) {
+        (self.core, self.flow, &self.spelling)
+    }
+
+    /// Recheck both original files and locked inputs without invoking the client's Cargo.
+    /// The identity binds the exact declaration, contracts and foundation in this snapshot.
+    pub fn runtime_context(
+        &self,
+    ) -> Option<(&mizar_build::planner::CargoPackage, mizar_session::Hash)> {
+        let mut hash = mizar_session::domain_hasher("mizar-vc/boolean-runtime/v1");
+        hash.update(self.snapshot.fingerprint().as_bytes());
+        for (i, source) in [self.source, &self.foundation.source]
+            .into_iter()
+            .enumerate()
+        {
+            let unit = source.source_context()?;
+            let package = &self.packages[i];
+            let manifest = self.inputs[i]?;
+            if mizar_build::planner::default_runtime_hash(&package.root, Some(package))? != manifest
+                || !unit.file_path.symlink_metadata().ok()?.is_file()
+                || unit.file_path.canonicalize().ok()? != unit.file_path
+                || std::fs::read(&unit.file_path).ok()? != unit.source_text.as_bytes()
+            {
+                return None;
+            }
+            hash.update(manifest.as_bytes());
+            for value in [
+                unit.package_id.as_str(),
+                unit.module_path.as_str(),
+                unit.edition.as_str(),
+                &unit.source_text,
+            ] {
+                hash.update(mizar_session::hash_text(value).as_bytes());
+            }
+        }
+        Some((
+            &self.packages[0],
+            mizar_session::Hash::from_bytes(*hash.finalize().as_bytes()),
+        ))
+    }
+
     pub const fn results(&self) -> [u8; 2] {
         self.results
     }
@@ -7150,8 +7195,17 @@ pub fn check_source_boolean_algorithm<'a>(
     let invalid = || "boolean.invalid_algorithm_association".to_owned();
     let context = source.source_context().ok_or_else(invalid)?;
     let library = foundation.source.source_context().ok_or_else(invalid)?;
+    // Bracket both Cargo queries. Neither query nor the later Kernel work may
+    // replace the inputs against which the runtime rechecks the selected policy.
+    let inputs = [context, library].map(|unit| {
+        let depth = std::path::Path::new(unit.normalized_path.as_str())
+            .components()
+            .count();
+        let root = unit.file_path.ancestors().nth(depth)?;
+        mizar_build::planner::default_runtime_hash(root, None)
+    });
     let (_, client_package) = boolean_source_package(source)?;
-    let (library_package, _) = boolean_source_package(&foundation.source)?;
+    let (library_package, base_package) = boolean_source_package(&foundation.source)?;
     if client_package.dependencies.get("base") != Some(&foundation.package)
         || library_package != foundation.package
         || std::fs::read(&library.file_path).ok().as_deref() != Some(library.source_text.as_bytes())
@@ -7181,7 +7235,16 @@ pub fn check_source_boolean_algorithm<'a>(
         &foundation.ordinals,
     )
     .ok_or_else(|| "boolean.e2_e4_refused".to_owned())?;
+    let packages = [client_package, base_package];
     Ok(BooleanAlgorithmValidation {
+        spelling: symbols
+            .symbols()
+            .get(&check.algorithm().1)
+            .ok_or_else(invalid)?
+            .primary_spelling()
+            .to_owned(),
+        inputs,
+        packages,
         source,
         core,
         flow,

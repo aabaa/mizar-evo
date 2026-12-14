@@ -541,6 +541,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mizar-codegen"
+version = "0.1.0"
+dependencies = [
+ "mizar-core",
+ "mizar-vc",
+]
+
+[[package]]
 name = "mizar-core"
 version = "0.1.0"
 dependencies = [
@@ -576,11 +584,13 @@ name = "mizar-driver"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "libc",
  "mizar-artifact",
  "mizar-atp",
  "mizar-build",
  "mizar-cache",
  "mizar-checker",
+ "mizar-codegen",
  "mizar-core",
  "mizar-diagnostics",
  "mizar-doc",

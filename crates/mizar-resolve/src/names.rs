@@ -5631,8 +5631,8 @@ impl SourceVariableScopeResolver {
         let p = shape(p[1], &K::QualifiedVariableSegment, &["", "be", ""])?;
         let binder = p[0];
         algorithm_radix(p[2])?;
-        let mut p = parts(algorithm, &K::AlgorithmDefinition)?;
-        if let [termination, rest @ ..] = p
+        let declaration = parts(algorithm, &K::AlgorithmDefinition)?;
+        let (terminating, p) = if let [termination, rest @ ..] = declaration
             && view(*termination)?.kind() == &K::AlgorithmTerminationClause
         {
             shape(
@@ -5640,10 +5640,24 @@ impl SourceVariableScopeResolver {
                 &K::AlgorithmTerminationClause,
                 &["terminating"],
             )?;
-            p = rest;
-        }
+            (true, rest)
+        } else {
+            (false, declaration)
+        };
+        let [kw, header @ ..] = p else {
+            return Err(invalid());
+        };
+        let header = if boolean
+            && terminating
+            && let [label, colon, rest @ ..] = header
+            && matches!(view(*colon)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == ":")
+        {
+            identifier(*label)?;
+            rest
+        } else {
+            header
+        };
         let [
-            kw,
             name,
             parameters,
             arrow,
@@ -5651,7 +5665,7 @@ impl SourceVariableScopeResolver {
             clauses @ ..,
             body,
             semi,
-        ] = p
+        ] = header
         else {
             return Err(invalid());
         };

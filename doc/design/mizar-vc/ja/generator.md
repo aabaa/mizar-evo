@@ -928,3 +928,5 @@ envelope は bounded inventory/logical material と source closure、stage/admis
 ## 有界 Boolean 検証
 
 A-BOOL の `check_source_boolean_foundation` は選択した元 base.boolean の source context、完全な typed 射影、宣言環境を認証する。locked/offline の Build 選択で所有 package/source file と client の通常の `base` 依存先を一致させ、呼出側の Module 同一性だけで別 foundation を選択できない。不変 seal は実 Mode と Kernel が検査した通常の順序数を保持し、元ソースが非循環定義・existence 引用・guard・順序を認証する。`check_source_boolean_algorithm` は元 Algorithm、Core lowering 全体、共有 CFG を再検査して Kernel の E2/E4 検査へ渡す。結果の seal は source/Core/CFG/foundation、snapshot、正確な Open VcSet の対応を保持する。E2 は完全な入力 guard の下で実結果を量化し、各 return の完全な結果処理と元 ensures を要求する。`BooleanTotalReturn` は非空な完全 E4 を記録し、Kernel は foundation の両入力を検査する。生 Mode 同一性や transport pin だけでは意味承認しない。
+
+`BooleanAlgorithmValidation::program` は認証済み Core、CFG、公開名を Codegen に渡す。`runtime_context` は両ソースとロック済み入力を再検査して検証時のスナップショットに結び付ける。実行用の射影がなくても数学的検査は有効である。

@@ -1079,3 +1079,240 @@ fn stale_foundation_and_same_spelling_foreign_mode_refuse() {
         .is_err()
     );
 }
+
+#[test]
+fn compiled_boolean_exports_and_validated_runs() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::{BooleanRuntime, ExecutionError::InvalidArtifact};
+    use mizar_proof::policy::VerifierPolicy;
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
+    use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+    use std::{fs, process::Command};
+
+    let (base, typed, env) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let (_, digest) = builtin_tg_interface().unwrap();
+    let member = TgDeclarationIdentity::from_builtin("2026", digest, "core", "in").unwrap();
+    let foundation =
+        check_source_boolean_foundation(&base, &typed, &env, base.module(), member).unwrap();
+    let policy = VerifierPolicy::development();
+    let cancel = CancellationSignal::default();
+    let mut previous: Option<BooleanRuntime> = None;
+    for (module, name) in [
+        ("labeled", "identity_bool"),
+        ("identity", "boolean_identity"),
+        ("renamed", "renamed_identity"),
+        ("branch", "boolean_branch"),
+    ] {
+        let (source, typed, symbols) = inputs(
+            &format!("tests/fixtures/a-bool/{module}.miz"),
+            "bool-client",
+            module,
+            None,
+        )
+        .unwrap();
+        let unit = source.source_context().unwrap();
+        let package = unit.file_path.parent().unwrap().parent().unwrap();
+        let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+        let checked = check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &cfg,
+            snapshot,
+        )
+        .unwrap();
+        // Neither package build.rs nor local Cargo configuration may enter staging.
+        fs::write(
+            package.join("build.rs"),
+            r#"fn main(){std::fs::write("ran", "bad").unwrap(); panic!()}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(package.join(".cargo")).unwrap();
+        fs::write(
+            package.join(".cargo/config.toml"),
+            "[build]\nrustc-wrapper = 'forbidden-wrapper'\n",
+        )
+        .unwrap();
+        let runtime = BooleanRuntime::stage(&checked, &policy, package, &cancel).unwrap();
+        assert!(!package.join("ran").exists());
+        let (rust, map) = runtime.export();
+        assert!(!rust.contains("IdentityBool"));
+        let lines = rust.lines().collect::<Vec<_>>();
+        let mapped = map
+            .iter()
+            .map(|(line, bytes)| (lines[*line - 1].trim(), &unit.source_text[bytes.clone()]))
+            .collect::<Vec<_>>();
+        assert!(mapped[0].0.contains(&format!("fn r#{name}(")) && mapped[0].1.contains(name));
+        if module == "branch" {
+            let copy =
+                BooleanRuntime::stage(&checked, &policy, &package.join("src"), &cancel).unwrap();
+            assert_eq!(runtime.export(), copy.export());
+            fs::remove_file(copy.path()).unwrap();
+            assert!(
+                mapped
+                    .iter()
+                    .any(|(r, m)| r.contains("if *input == false") && m.contains("if a = false"))
+            );
+            for statement in ["return false;", "return true;"] {
+                assert!(
+                    mapped
+                        .iter()
+                        .any(|(r, m)| *r == statement && *m == statement),
+                    "{mapped:?}"
+                );
+            }
+        } else {
+            assert!(
+                mapped
+                    .iter()
+                    .any(|(r, m)| *r == "return *input;" && m.starts_with("return "))
+            );
+        }
+        let host = format!(
+            "{rust}\nfn main() {{ let f: fn(&bool) -> bool = {module}::{name}; assert!(!f(&false)); assert!(f(&true)); }}"
+        );
+        fs::write(package.join("host.rs"), host).unwrap();
+        let compiled = Command::new("rustc")
+            .current_dir(package)
+            .args(["--edition=2024", "host.rs"])
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        assert!(
+            Command::new(package.join("host"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        for input in [false, true] {
+            assert_eq!(
+                runtime.run(&checked, &policy, input, None, None, &cancel),
+                Ok(input)
+            );
+        }
+        assert_eq!(
+            runtime.run(&checked, &policy, true, Some(0), Some(1), &cancel),
+            Ok(true)
+        );
+        assert_eq!(
+            runtime.run(
+                &checked,
+                &policy.clone().with_optional_checks(Some(true)),
+                true,
+                None,
+                None,
+                &cancel
+            ),
+            Err(InvalidArtifact)
+        );
+        if let Some(other) = previous.take() {
+            assert_eq!(
+                other.run(&checked, &policy, false, None, None, &cancel),
+                Err(InvalidArtifact)
+            );
+            fs::remove_file(other.path()).unwrap();
+        }
+        let refused = || {
+            assert_eq!(
+                runtime.run(&checked, &policy, false, None, None, &cancel),
+                Err(InvalidArtifact)
+            )
+        };
+        let path = runtime.path();
+        let bytes = fs::read(&path).unwrap();
+        for index in [0, bytes.len() - 1] {
+            let mut tampered = bytes.clone();
+            tampered[index] ^= 1;
+            fs::write(&path, tampered).unwrap();
+            refused();
+        }
+        fs::remove_file(&path).unwrap();
+        refused();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        refused();
+        let stopped = CancellationSignal::default();
+        stopped.request(mizar_build::cancel::CancellationReason::ExplicitRequest);
+        assert_eq!(
+            runtime.run(&checked, &policy, true, None, None, &stopped),
+            Err(mizar_driver::runtime::ExecutionError::Cancelled)
+        );
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, bytes).unwrap();
+        for path in [
+            unit.file_path.clone(),
+            package.join("Cargo.lock"),
+            package.join("Cargo.toml"),
+        ] {
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, b"changed").unwrap();
+            refused();
+            fs::write(&path, original).unwrap();
+        }
+        assert_eq!(
+            runtime.run(&checked, &policy, false, Some(0), Some(0), &cancel),
+            Ok(false)
+        );
+        fs::remove_file(package.join("host")).unwrap();
+        fs::remove_file(package.join(".cargo/config.toml")).unwrap();
+        let manifest = package.join("Cargo.toml");
+        let original = fs::read_to_string(&manifest).unwrap();
+        let (client, _) = checked.runtime_context().unwrap();
+        // A valid manifest edit between Cargo metadata and fingerprinting
+        // must never produce a fresh binding for the old selection.
+        for scope in ["package", "workspace"] {
+            let table = format!("[{scope}.metadata.mizar]");
+            let changed = if original.contains(&table) {
+                original.replace(&table, &format!("{table}\nproof_evidence=true"))
+            } else {
+                format!("{original}\n{table}\nproof_evidence=true\n")
+            };
+            fs::write(&manifest, changed).unwrap();
+            assert!(mizar_build::planner::default_runtime_hash(package, None).is_some());
+            assert!(mizar_build::planner::default_runtime_hash(package, Some(client)).is_none());
+            refused();
+        }
+        for field in ["representation", "binding", "export"] {
+            fs::write(
+                &manifest,
+                format!("{original}\n[[package.metadata.mizar.{field}]]\n"),
+            )
+            .unwrap();
+            assert!(mizar_build::planner::default_runtime_hash(package, Some(client)).is_none());
+        }
+        fs::write(manifest, original).unwrap();
+        previous = Some(runtime);
+    }
+    fs::remove_file(previous.unwrap().path()).unwrap();
+}
