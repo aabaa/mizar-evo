@@ -18,7 +18,7 @@ The [Base design](https://github.com/aabaa/mizar-evo-base/blob/f62f0752f5c122e46
 and [handoff](../../todo.md#first-source-pairs-to-freeze) define this unit.
 
 The Base revision has source/test gaps. Deliver a local Base-owned Cargo workspace with one dependency-free
-Foundation package, empty Rust library and separate subset/boolean sources; retain the renamed source bytes and declaration labels.
+`base` package, empty Rust library and separate subset/boolean sources; retain the renamed source bytes and declaration labels.
 Retain the documented subset definition and noncircular truth attribute,
 existence registration and Boolean Mode order. Original source belongs to
 Base; an exact pinned test snapshot is transport, not another definition owner.
@@ -31,15 +31,15 @@ Pin ordinary TG and the certification edition's actual definitions, proofs
 and dependencies, separating primitives from derived emptiness/ordinals/Boolean.
 Reconcile MML and Formal primitive/subset references at their own pinned editions.
 Check both historical subset-body atoms against positive miz_core.in in written order;
-The [Owner amendment](https://github.com/aabaa/mizar-evo/pull/58#issuecomment-7694685456) requires explicit correspondence to core.in and evo_foundation.boolean,
-distinct static object/set identities, full guards and literal order.
+The [Owner namespace decision](https://github.com/aabaa/mizar-evo/issues/62) requires core.in and base.subset/base.boolean identities.
+Only core is implicit; retain distinct static object/set identities, full guards and literal order.
 Review the witness before activating the registration; neither literal
 nor the registration itself may justify existence. Evidence here is a
 reviewed source/correspondence packet, not Processor theorem acceptance.
 M-SEQ/A-BOOL own their ordinary Checker/Core/VC and proof admission;
 native mapping/execution and strict publication remain later owners.
 No new axiom, semantic rule, diagnostic, solver/coverage credit, trace change,
-general overload, arithmetic, Stdlib or MML dependency, or remote publication.
+general overload, arithmetic, Stdlib or MML dependency, or remote publication. Align §§12/23 with explicit base/std/mml imports; std re-exports preserve base identity and existing impl checks. Defer Stdlib machinery, Rust naming and std.prelude.
 
 Test cap six, using the Base snapshot and existing test infrastructure:
 1. Locked offline Cargo acquisition and Session byte/provenance loading,
