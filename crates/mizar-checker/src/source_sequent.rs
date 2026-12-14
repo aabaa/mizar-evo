@@ -860,6 +860,7 @@ fn check_theorem<'a>(
 pub enum DefinitionExpr {
     Var(usize),
     It,
+    EmptySet,
     App(usize, Vec<Self>),
     True,
     Eq(Box<Self>, Box<Self>),
@@ -1016,6 +1017,13 @@ impl Definitions<'_> {
         let node = r.only(id, &K::TermExpression)?;
         let (head, args) = match r.kind(node)? {
             K::ItTerm if self.result => return Ok((E::It, true)),
+            K::SetEnumeration => {
+                let [open, close] = r.nodes(node)? else {
+                    return Err("checker.definition.extraction.nonempty_enumeration".into());
+                };
+                r.tokens(&[(*open, "{"), (*close, "}")])?;
+                return Ok((E::EmptySet, true));
+            }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
                 if matches!(r.kind(name)?, K::Token(_)) {

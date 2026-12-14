@@ -1457,6 +1457,63 @@ fn definition_refinement_requires_a_strict_unique_prior_root() {
 }
 
 #[test]
+fn definition_empty_enumeration_and_self_reference() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{EmptySet, True},
+        DefinitionRole,
+    };
+
+    let zero = "definition\n  func FolZeroDef: fol_zero -> set equals {};\nend;\n";
+    let output = local_source_frontend("syntax", zero);
+    assert!(output.diagnostics.is_empty());
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let env = symbols.env();
+    let resolved = env
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "fol_zero")
+        .unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+    let [item] = sequence.items() else {
+        panic!("expected one definition")
+    };
+    assert_eq!(&item.symbol, resolved.symbol());
+    assert_eq!(item.kind, DefinitionRole::Functor);
+    assert!(item.equals);
+    assert_eq!(item.result_guard, True);
+    assert_eq!(item.cases, [(True, EmptySet)]);
+    let policy = VerifierPolicy::development();
+    let admitted = check_source_definitions(&source, env, &policy).unwrap();
+    assert_eq!(admitted, std::slice::from_ref(resolved.symbol()));
+    assert_eq!(
+        check_source_definitions(&source, env, &policy).unwrap(),
+        admitted
+    );
+
+    let renamed = zero
+        .replace("FolZeroDef", "BlankDef")
+        .replace("fol_zero", "blank");
+    let claim = format!("{renamed}theorem Value: blank = {{}}");
+    admit(&format!("{claim} by BlankDef;")).unwrap();
+    assert_eq!(
+        admit(&format!("{claim};")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    assert_eq!(
+        admit(&zero.replace("{}", "fol_zero")).unwrap_err(),
+        "checker.definition.circular"
+    );
+    assert_eq!(
+        admit(&format!(
+            "{zero}definition func FolOneDef: fol_one -> set equals {{fol_zero}}; end;"
+        ))
+        .unwrap_err(),
+        "checker.definition.extraction.nonempty_enumeration"
+    );
+}
+
+#[test]
 fn definition_functors_check_cycles_existence_uniqueness_and_result_types() {
     for (key, text) in [
         (
@@ -1701,6 +1758,14 @@ fn definition_formation_typing_and_inhabitation_are_separate() {
         "definition let A be set; func Bad: unrelated(A) -> A-same_as set equals empty_set; end;";
     assert_eq!(
         admit(&format!("{}\n{singleton} {bad_result}", relations())).unwrap_err(),
+        "kernel.definition.result_guard"
+    );
+    assert_eq!(
+        admit(&format!(
+            "{singleton} {}",
+            bad_result.replace("empty_set", "{}")
+        ))
+        .unwrap_err(),
         "kernel.definition.result_guard"
     );
     let wrong =
