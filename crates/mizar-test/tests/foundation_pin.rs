@@ -154,6 +154,18 @@ fn processor_builtin_tg_reproduces_the_owner_approved_canonical_record() {
     use mizar_resolve::resolved_ast::builtin_tg_interface;
 
     let (record, digest) = builtin_tg_interface().expect("approved processor builtin");
+    let proposal = include_str!("../../../doc/design/spec_32_tg_membership.md")
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let approved: Value = serde_json::from_str(proposal).unwrap();
+    assert_eq!(
+        format!("{}\n", serde_json::to_string(&approved).unwrap()),
+        record
+    );
     assert_eq!(record.len(), 3834);
     assert_eq!(
         sha256(record.as_bytes()),
@@ -204,6 +216,45 @@ fn processor_builtin_tg_refuses_changed_semantic_record_digests() {
             );
         }
     }
+    // Hash raw mutations: callers supply a digest, not a replacement record.
+    let changed_records = [
+        ("2026", "2025"),
+        ("miz_core", "ordinary"),
+        ("member(x,A)", "member(A,x)"),
+        (
+            "\"arguments\":[\"object\",\"set\"]",
+            "\"arguments\":[\"set\",\"object\"]",
+        ),
+        ("\"guard\":\"true\"", "\"guard\":\"false\""),
+        (
+            "\"pairing\":\"exists p (Pair(p,a,b))\"",
+            "\"pairing\":\"false\"",
+        ),
+        (
+            "\"edition\":\"2026\"",
+            "\"edition\":\"2026\",\"edition\":\"2026\"",
+        ),
+    ]
+    .map(|(before, after)| {
+        let changed = record.replace(before, after);
+        assert_ne!(changed, record);
+        changed
+    });
+    for changed in changed_records
+        .iter()
+        .map(String::as_str)
+        .chain(["", "{}\n", record.trim_end()])
+    {
+        assert_ne!(changed, record);
+        let mut hasher = domain_hasher("mizar/tg-interface/v1");
+        hasher.update(changed.as_bytes());
+        let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
+        for selector in ["object", "set", "in"] {
+            assert!(
+                TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).is_none()
+            );
+        }
+    }
 }
 
 #[test]
@@ -220,6 +271,14 @@ fn processor_builtin_tg_is_the_target_of_historical_foundation_correspondence() 
         TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).unwrap()
     };
     assert_eq!(builtin["static"]["widening"], json!([["set", "object"]]));
+    assert_eq!(
+        builtin["declarations"]["in"]["kind"],
+        "non-Template-predicate"
+    );
+    assert_eq!(builtin["declarations"]["in"]["result"], "formula");
+    assert_eq!(packet["context"]["language_edition"], "2025");
+    assert_ne!(packet["context"]["language_edition"], builtin["edition"]);
+    assert_eq!(packet["boundaries"]["authenticated_interface"], false);
     for (index, selector) in ["object", "set"].iter().enumerate() {
         let source = packet["context"]["static_types"][index]["id"]
             .as_str()
@@ -227,6 +286,10 @@ fn processor_builtin_tg_is_the_target_of_historical_foundation_correspondence() 
         assert_eq!(binding(source), binding(selector));
         assert_eq!(builtin["declarations"][selector]["interpretation"], "U");
         assert_eq!(builtin["declarations"][selector]["guard"], "true");
+        assert_eq!(
+            packet["context"]["static_types"][index]["guard"],
+            format!("G_{selector}(x)")
+        );
     }
     assert_eq!(packet["context"]["primitive"]["id"], "miz_core.in");
     assert_eq!(packet["context"]["primitive"]["sign"], "positive");

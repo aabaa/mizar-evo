@@ -43,6 +43,9 @@ fn builtin_tg_declarations_refuse_inconsistent_identity_components() {
         "C.in",
         "miz_core.in",
         "in ",
+        "In",
+        "not in",
+        "=",
     ] {
         assert!(
             TgDeclarationIdentity::from_builtin("2026", digest, "miz_core", selector).is_none()
