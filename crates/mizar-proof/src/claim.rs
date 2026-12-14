@@ -313,9 +313,10 @@ pub fn evaluate_source_claim_closure(
     let proof_evidence = policy.requires_independent_evidence();
     let mut approvals = policy.claim_allowances().to_vec();
     approvals.sort();
+    let by_id = index_records(&records)?;
     let decisions = targets
         .iter()
-        .map(|target| decide(target, &records, &approvals, proof_evidence))
+        .map(|target| decide(target, &by_id, &approvals, proof_evidence))
         .collect::<Result<Vec<_>, _>>()?;
     let closure = ClaimClosure {
         package_id: source.module().package().as_str().into(),
@@ -333,12 +334,9 @@ pub fn evaluate_source_claim_closure(
     Ok(EvaluatedClaimClosure(closure))
 }
 
-fn decide(
-    target: &str,
-    records: &[ClaimRecord],
-    approvals: &[(String, String)],
-    strict: bool,
-) -> Result<ClaimDecision, String> {
+fn index_records(records: &[ClaimRecord]) -> Result<BTreeMap<&str, &ClaimRecord>, String> {
+    #[cfg(test)]
+    tests::INDEX_BUILDS.with(|count| count.set(count.get() + 1));
     let by_id = records
         .iter()
         .map(|r| (r.identity.as_str(), r))
@@ -346,6 +344,15 @@ fn decide(
     if by_id.len() != records.len() {
         return Err("conflicting claim records".into());
     }
+    Ok(by_id)
+}
+
+fn decide(
+    target: &str,
+    by_id: &BTreeMap<&str, &ClaimRecord>,
+    approvals: &[(String, String)],
+    strict: bool,
+) -> Result<ClaimDecision, String> {
     let mut stack = vec![(target, Vec::<String>::new())];
     let mut paths = BTreeSet::new();
     let mut assumptions = BTreeSet::new();
@@ -413,6 +420,10 @@ fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
     use mizar_frontend::{
         lexical_env::{
             FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
@@ -672,7 +683,9 @@ mod tests {
             REFLEXIVITY.replace("theorem T:", "theorem U:")
         );
         let policy = VerifierPolicy::development();
+        INDEX_BUILDS.with(|count| count.set(0));
         let current = evaluate(&source, &policy, &[]).unwrap();
+        INDEX_BUILDS.with(|count| assert_eq!(count.get(), 1));
         assert_eq!(current.record().targets.len(), 2);
         assert_eq!(current.record().decisions.len(), 2);
         assert!(
@@ -682,6 +695,11 @@ mod tests {
                 .iter()
                 .all(|d| d.disposition == "development")
         );
+        for decision in &current.record().decisions {
+            let selected =
+                evaluate(&source, &policy, std::slice::from_ref(&decision.target)).unwrap();
+            assert_eq!(selected.record().decisions, vec![decision.clone()]);
+        }
         let target = current.record().targets[0].clone();
         let selected = evaluate(&source, &policy, std::slice::from_ref(&target)).unwrap();
         assert_eq!(selected.record().targets, vec![target.clone()]);
@@ -783,11 +801,20 @@ mod tests {
             .iter_mut()
             .find(|r| r.identity == target)
             .unwrap()
+            .dependencies = vec!["missing".into()];
+        assert_eq!(
+            decide(&target, &index_records(&records).unwrap(), &[], false).unwrap_err(),
+            "missing claim dependency"
+        );
+        records
+            .iter_mut()
+            .find(|r| r.identity == target)
+            .unwrap()
             .dependencies = vec![target.clone()];
-        assert!(decide(&target, &records, &[], false).is_err());
+        assert!(decide(&target, &index_records(&records).unwrap(), &[], false).is_err());
         let mut records = current.record().records.clone();
         records.push(records[0].clone());
-        assert!(decide(&target, &records, &[], false).is_err());
+        assert!(index_records(&records).is_err());
         let mut stored = current.record().clone();
         stored
             .records
@@ -796,9 +823,14 @@ mod tests {
             .unwrap()
             .complete = false;
         assert_eq!(
-            decide(&target, &stored.records, &[], false)
-                .unwrap()
-                .disposition,
+            decide(
+                &target,
+                &index_records(&stored.records).unwrap(),
+                &[],
+                false
+            )
+            .unwrap()
+            .disposition,
             "no_claim"
         );
         assert!(current.validate_stored(&stored).is_err());

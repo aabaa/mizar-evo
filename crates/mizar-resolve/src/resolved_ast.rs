@@ -12,6 +12,7 @@ use mizar_syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind};
 use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
+use std::sync::OnceLock;
 
 use validation::{range_key, recovery_from_origin, validate_nodes, validate_resolved_ast};
 
@@ -21,14 +22,25 @@ const BUILTIN_TG_RECORD: &str = r#"{"basis":{"extensionality":"(forall x (member
 "#;
 const BUILTIN_TG_DIGEST: &str = "4cfe2867819d8d9876d329bb6d9066e0911a229a0ce71f57426e633ca08f4435";
 
+#[cfg(test)]
+pub(super) static BUILTIN_TG_VALIDATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Returns the processor-owned TG record only when its approved binding agrees.
+/// Validates the immutable record once per process, retaining failure as well.
 /// This exposes semantic identity, not Kernel inference or source admission.
 #[must_use]
 pub fn builtin_tg_interface() -> Option<(&'static str, Hash)> {
-    let mut hasher = domain_hasher("mizar/tg-interface/v1");
-    hasher.update(BUILTIN_TG_RECORD.as_bytes());
-    let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
-    (Some(digest) == Hash::from_lower_hex(BUILTIN_TG_DIGEST)).then_some((BUILTIN_TG_RECORD, digest))
+    static BINDING: OnceLock<Option<(&'static str, Hash)>> = OnceLock::new();
+    *BINDING.get_or_init(|| {
+        #[cfg(test)]
+        BUILTIN_TG_VALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut hasher = domain_hasher("mizar/tg-interface/v1");
+        hasher.update(BUILTIN_TG_RECORD.as_bytes());
+        let digest = Hash::from_bytes(*hasher.finalize().as_bytes());
+        (Some(digest) == Hash::from_lower_hex(BUILTIN_TG_DIGEST))
+            .then_some((BUILTIN_TG_RECORD, digest))
+    })
 }
 
 /// A declaration of the processor builtin TG interface, separate from Cargo IDs.

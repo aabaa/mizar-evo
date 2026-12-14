@@ -632,7 +632,9 @@ fast-forward or same-file rebase alone does not trigger full regression.
 Keep unrelated ready work moving around a pending decision. On failure,
 isolate the change from the last good revision and verify the repair.
 [Publication](ci_receipt_model.md#verification-stages) remains separate.
-Pushes still require full regression and Owner authorization.
+Publication requires full regression; Muse follows the
+[standing Owner authorization](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7673813676)
+for routine PRs. Reserved changes and mixed PRs require individual Owner approval.
 
 ### Evidence reuse
 

@@ -1931,6 +1931,10 @@ fn language_core_qualified_lookup_requires_the_canonical_module_and_enabled_key(
             SymbolNameResolver::new(&[], &builtins).resolve(&current, &namespace, &candidates);
         assert_resolved_builtin(&resolved, 0, expected.as_str());
         assert_resolved_builtin(&resolved, 1, expected.as_str());
+        assert_eq!(
+            crate::resolved_ast::BUILTIN_TG_VALIDATIONS.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
         for enabled in [
             vec![],
             vec![BuiltinNameProjection::new(

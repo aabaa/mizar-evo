@@ -302,7 +302,9 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 .or(optional);
         }
         let allowances = allowances.into_iter().collect::<Vec<_>>();
-        mizar_proof::claim::validate_source_claim_allowances(arena, check, env, &allowances)?;
+        if allowances != consumer.claim_allowances() {
+            mizar_proof::claim::validate_source_claim_allowances(arena, check, env, &allowances)?;
+        }
         let optional = consumer.optional_checks().or(optional).unwrap_or(false);
         let mut requested_packages = request_targets
             .packages
@@ -450,19 +452,28 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             lanes,
             source,
             (policy, true),
-            |arena, check, env, context, _| {
+            |arena, check, env, context, packages| {
                 let version = &context.snapshot.source_versions[context.source_index];
-                let package = unique(
-                    self.build_plan
-                        .packages
-                        .iter()
-                        .filter(|package| package.package_id == version.package_id),
-                )
+                let package_version = if let Some(packages) = packages {
+                    unique(
+                        packages
+                            .iter()
+                            .filter(|(_, package)| &package.package_id == arena.module().package()),
+                    )
+                    .map(|(key, _)| key.version.to_string())
+                } else {
+                    unique(
+                        self.build_plan
+                            .packages
+                            .iter()
+                            .filter(|package| package.package_id == version.package_id),
+                    )
+                    .map(|package| package.version.to_string())
+                }
                 .ok_or("claim closure requires one current package")?;
-                if module.package_id != version.package_id.as_str()
+                if module.package_id != arena.module().package().as_str()
                     || module.module_path != version.module_path.as_str()
-                    || module.package_version.as_deref()
-                        != Some(package.version.to_string().as_str())
+                    || module.package_version.as_deref() != Some(package_version.as_str())
                     || module.lockfile_identity.is_some()
                     || module.language_edition != version.edition.as_str()
                 {
@@ -705,10 +716,18 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 .ast
                 .as_ref()
                 .ok_or_else(|| "current module inputs require a parsed source".to_owned())?;
-            let module = mizar_resolve::resolved_ast::ModuleId::new(
-                version.package_id.clone(),
-                version.module_path.clone(),
-            );
+            let package_id = if let Some(packages) = &packages {
+                let root = std::fs::canonicalize(loader.package_root())
+                    .map_err(|error| error.to_string())?;
+                unique(packages.values().filter(|package| package.root == root))
+                    .ok_or("current module inputs require one exact Cargo package root")?
+                    .package_id
+                    .clone()
+            } else {
+                version.package_id.clone()
+            };
+            let module =
+                mizar_resolve::resolved_ast::ModuleId::new(package_id, version.module_path.clone());
             let (arena, env) =
                 mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)?
                     .ok_or_else(|| {

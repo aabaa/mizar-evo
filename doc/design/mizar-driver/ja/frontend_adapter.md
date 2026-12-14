@@ -945,5 +945,5 @@ cancellation、obsolete lane、collected parent、publication 権限拒否は既
 
 ## Current claim closure
 
-保護された現在のソース再構築で、正確な対象と consumer の仮定許可を Proof に渡す。ソース、Cargo、snapshot/session の再検査と既存の witness 公開条件を保持する。
+保護された現在のソース再構築で、正確な対象と consumer の仮定許可を Proof に渡す。Cargo を使う定理と claim sidecar の識別には、名前のみの capture でも、保護された Disk loader のルートで選んだ解決済みパッケージを使う。ソース、Cargo、snapshot/session の再検査と既存の witness 公開条件を保持する。
 [Canonical English](../en/frontend_adapter.md#current-claim-closure).

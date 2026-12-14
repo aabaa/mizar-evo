@@ -1374,8 +1374,6 @@ impl ScopedCargoPolicyFixture {
         package_settings: &str,
         targets: BuildTargets,
     ) -> Self {
-        use mizar_build::planner::{lockfile_content_hash, read_active_workspace_config};
-
         let fixture = Fixture::new(theorem.as_bytes());
         fs::write(
             fixture.root.join("Cargo.toml"),
@@ -1409,6 +1407,12 @@ impl ScopedCargoPolicyFixture {
         )
         .unwrap();
         fs::write(fixture.root.join("foundation/src/lib.rs"), "").unwrap();
+        Self::capture(fixture, targets)
+    }
+
+    fn capture(fixture: Fixture, targets: BuildTargets) -> Self {
+        use mizar_build::planner::{lockfile_content_hash, read_active_workspace_config};
+
         let lock = std::process::Command::new(env!("CARGO"))
             .current_dir(&fixture.root)
             .args(["generate-lockfile", "--offline"])
@@ -1509,7 +1513,16 @@ impl ScopedCargoPolicyFixture {
         .run_loaded(source)
         .unwrap();
         let ast = frontend.ast.as_ref().expect("theorem source parses");
-        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let packages = mizar_build::planner::read_active_workspace_config(inputs.build_plan)
+            .unwrap()
+            .1
+            .unwrap();
+        let root = fs::canonicalize(self.fixture.root.join("alpha")).unwrap();
+        let package = packages
+            .values()
+            .find(|package| package.root == root)
+            .unwrap();
+        let module = ResolverModuleId::new(package.package_id.clone(), ModulePath::new("main"));
         let (arena, env) =
             mizar_resolve::symbols::source_theorem_module_original_inputs(ast, &module)
                 .unwrap()
@@ -1555,6 +1568,65 @@ impl ScopedCargoPolicyFixture {
 }
 
 #[test]
+fn current_claim_approval_refuses_changed_cargo_version_and_source() {
+    let theorem = "assumed theorem T: for X being set holds X = X;";
+    let mut accepted = Vec::new();
+    for change in ["version", "source"] {
+        let original = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+        let dev = original
+            .claim(&original.policy(None, &[]).unwrap())
+            .unwrap();
+        let approval = dev.record().decisions[0].assumptions[0].clone();
+        let consumer = mizar_proof::policy::VerifierPolicy::development()
+            .with_profile_id("publish")
+            .with_claim_allowances(vec![approval]);
+        let exact = original.policy(Some(&consumer), &[]).unwrap();
+        assert_eq!(
+            original.claim(&exact).unwrap().record().decisions[0].disposition,
+            "conditional"
+        );
+        let changed = if change == "version" {
+            let manifest = original.fixture.root.join("alpha/Cargo.toml");
+            let text = fs::read_to_string(&manifest).unwrap();
+            fs::write(
+                &manifest,
+                text.replace("version='0.1.0'", "version='0.2.0'"),
+            )
+            .unwrap();
+            ScopedCargoPolicyFixture::capture(original.fixture, BuildTargets::default())
+        } else {
+            let other = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
+            ScopedCargoPolicyFixture::capture(other.fixture, BuildTargets::default())
+        };
+        let result = changed
+            .policy(Some(&consumer), &[])
+            .and_then(|policy| changed.claim(&policy));
+        if let Ok(closure) = result {
+            accepted.push((change, closure.record().decisions[0].disposition.clone()));
+        }
+        let current = changed.claim(&changed.policy(None, &[]).unwrap()).unwrap();
+        assert_ne!(
+            current.record().package_id,
+            dev.record().package_id,
+            "{change}"
+        );
+        let fresh = consumer
+            .clone()
+            .with_claim_allowances(current.record().decisions[0].assumptions.clone());
+        let fresh = changed.policy(Some(&fresh), &[]).unwrap();
+        assert_eq!(
+            changed.claim(&fresh).unwrap().record().decisions[0].disposition,
+            "conditional",
+            "{change}"
+        );
+    }
+    assert!(
+        accepted.is_empty(),
+        "foreign approvals accepted: {accepted:?}"
+    );
+}
+
+#[test]
 fn current_claim_real_assumption_accepts_exact_scoped_consumer_approval() {
     let theorem = "assumed theorem T: for X being set holds X = X;";
     let fixture = ScopedCargoPolicyFixture::new(theorem, "", "", BuildTargets::default());
@@ -1579,12 +1651,16 @@ fn current_claim_real_assumption_accepts_exact_scoped_consumer_approval() {
         "allow=[{{identity={:?},fingerprint={:?}}}]",
         approval.0, approval.1
     );
-    let approved = ScopedCargoPolicyFixture::new(
-        theorem,
-        &format!("[workspace.metadata.mizar.profile.publish.assumptions]\n{allowance}"),
-        &format!("[package.metadata.mizar.profile.publish.assumptions]\n{allowance}"),
-        BuildTargets::default(),
-    );
+    for (path, scope) in [("Cargo.toml", "workspace"), ("alpha/Cargo.toml", "package")] {
+        let path = fixture.fixture.root.join(path);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            format!("{text}\n[{scope}.metadata.mizar.profile.publish.assumptions]\n{allowance}\n"),
+        )
+        .unwrap();
+    }
+    let approved = ScopedCargoPolicyFixture::capture(fixture.fixture, BuildTargets::default());
     let consumer = mizar_proof::policy::VerifierPolicy::development().with_profile_id("publish");
     let policy = approved.policy(Some(&consumer), &[]).unwrap();
     assert_eq!(policy.claim_allowances(), &[approval]);
@@ -1747,7 +1823,7 @@ fn current_claim_status_audit_manifest_requires_current_source_and_policy() {
         }
         let (inputs, _) = native_disk_lookup_context(&fixture.submission, &fixture.ids);
         let module = ModuleSummaryIdentity {
-            package_id: "alpha".into(),
+            package_id: record.package_id.clone(),
             package_version: Some("0.1.0".into()),
             lockfile_identity: None,
             module_path: "main".into(),

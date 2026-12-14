@@ -87,6 +87,10 @@ fn language_core_keys_derive_from_the_checked_builtin_identity() {
     for selector in ["", "TGMembership", "member", "miz_core.in", "In"] {
         assert!(BuiltinId::language_core(selector).is_err());
     }
+    assert_eq!(
+        BUILTIN_TG_VALIDATIONS.load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
 }
 
 #[test]
