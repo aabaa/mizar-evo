@@ -1035,4 +1035,4 @@ A-BOOL uses `check_source_boolean_foundation` to authenticate the selected origi
 
 `BooleanAlgorithmValidation::program` exposes the authenticated Core, CFG and public spelling to Codegen. `runtime_context` rechecks the two sources and locked inputs and binds them to the checked snapshot. A missing executable projection does not invalidate mathematical checks.
 
-The sealed validation retains the checked theorem list and candidate paths. Each import pairs an original call site with a fresh context check and the [Kernel judgment](../../mizar-kernel/en/computation.md). Candidate steps have no return authority.
+The sealed validation retains ordered recipe applications, theorem references and candidate paths. Primitive-only references use the authenticated ordinal equality. Import rechecks the locked dependency bodies including checker and data operands. Each import pairs an original call site with a fresh context check and the [Kernel judgment](../../mizar-kernel/en/computation.md). Candidate steps have no return authority.

@@ -36,18 +36,25 @@ refuse with `boolean.frame`. Failure supplies no normal-return fact.
 For each admitted input with ghost writes, replay the same CFG with those
 effects omitted. [Isolation](../../mizar-core/en/control_flow.md#ghost-effects)
 keeps the arguments of each retained operation identical by induction on the
-ordinary writes. Compare the exact block path and return or failure. Even a
+ordinary writes. Compare the blocks, ordinary call sites, arguments, results and final outcome.
+Check recipes on the same input and candidate after this comparison. Even a
 partial caller must establish a normal result for each reached ghost operand.
 A child failure there refuses with `boolean.ghost_return` before erasure.
 
-E5 remains limited to the original immutable identity profile. Check each
-candidate's semantics version, context, application site, actual input, ordered
-entry-to-return blocks and normalized output against the same interpreter.
-Reject missing, extra or changed transitions. Instantiate both complete mode
-guards and the sole equality by simultaneous replacement of distinct parameter
-and result variables with admitted ordinals. The ordinary theorem may project
-only the actual conclusion of this premise. No Rust, cached result table or
-contract uniqueness supplies a transition or widens proof import.
+For each admitted input, test the whole attached clause on both candidate
+bits. A counterexample must be excluded by the conjunction of the terminating
+checkers’ guarded contracts instantiated at true. A nested data operand ranges
+over both bits. Its particular return and guarantees supply no premise.
+Independently check actual entries in order on the one returned value.
+Static ensures precede mandatory checks. A mandatory rejection precludes
+normal return. Optional and certificate-only outcomes give no E4 credit.
+
+E5 covers the original identity fragment and checked returns. Rebuild finite
+child paths from current Core and CFG in dependency order. Sharing a checked
+subderivation preserves each Apply site and its ordered input and output.
+Compare those occurrences, the selected blocks, context, rule, source site,
+input and result. Simultaneously instantiate both guards, requires and whole
+ensures. Only positive equality conjuncts can supply an equality projection.
 
 ## Trust Statement
 

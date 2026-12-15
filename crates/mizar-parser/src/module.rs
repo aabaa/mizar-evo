@@ -1461,6 +1461,7 @@ impl Parser {
                     cursor,
                     stop_at_definition_content_start,
                     allow_thesis_input,
+                    false,
                 )
             });
         // Preserve the singleton surface and recovery shared by existing consumers.
@@ -1550,6 +1551,7 @@ impl Parser {
                         cursor,
                         stop_at_definition_content_start,
                         allow_thesis_input,
+                        false,
                     ),
                 )
             } else {
@@ -1840,6 +1842,7 @@ impl Parser {
         position: usize,
         stop_at_definition_content_start: bool,
         allow_thesis_input: bool,
+        attached: bool,
     ) -> ParsedTypeNode {
         let input_policy = if allow_thesis_input {
             TermListPolicy::ConclusionComputation
@@ -1969,7 +1972,7 @@ impl Parser {
                     cursor = argument.next_position;
                     children.push(argument.id);
                     recovery_nodes.extend(argument.recovery_nodes);
-                } else if let Some(option) = self.parse_computation_option_at(cursor) {
+                } else if let Some(option) = self.parse_computation_option_at(cursor, attached) {
                     cursor = option.next_position;
                     children.push(option.id);
                     recovery_nodes.extend(option.recovery_nodes);
@@ -2046,8 +2049,19 @@ impl Parser {
         }
     }
 
-    fn parse_computation_option_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
-        if !self.is_computation_option_keyword_at(position) {
+    fn parse_computation_option_at(
+        &mut self,
+        position: usize,
+        attached: bool,
+    ) -> Option<ParsedTypeNode> {
+        if !self.is_computation_option_keyword_at(position)
+            && !(attached
+                && self
+                    .request
+                    .tokens
+                    .get(position)
+                    .is_some_and(|t| t.text.as_ref() == "run"))
+        {
             return None;
         }
         let mut children = vec![self.token_node_ids[position]];
@@ -2065,7 +2079,15 @@ impl Parser {
         }
 
         let evidence = self.request.tokens[position].text.as_ref() == "evidence";
-        let valid_value = if evidence {
+        let run = attached && self.request.tokens[position].text.as_ref() == "run";
+        let valid_value = if run {
+            self.request.tokens.get(cursor).is_some_and(|token| {
+                matches!(
+                    token.text.as_ref(),
+                    "mandatory" | "optional" | "certificate_only"
+                )
+            })
+        } else if evidence {
             self.request.tokens.get(cursor).is_some_and(|token| {
                 token.kind == ParserTokenKind::ReservedWord
                     && matches!(token.text.as_ref(), "true" | "false")
@@ -2079,7 +2101,9 @@ impl Parser {
         } else {
             self.diagnose_malformed_justification(
                 cursor,
-                if evidence {
+                if run {
+                    "expected `mandatory`, `optional` or `certificate_only` after `run:`"
+                } else if evidence {
                     "expected `true` or `false` after computation option `:`"
                 } else {
                     "expected numeral after computation option `:`"
@@ -5635,6 +5659,25 @@ impl Parser {
             &mut recovery_nodes,
             missing_message,
         );
+        if kind == SurfaceNodeKind::AlgorithmEnsuresClause
+            && self.is_reserved_word_at(cursor, "by")
+            && self.is_reserved_word_at(cursor + 1, "computation")
+        {
+            let by = cursor;
+            let computation = self.parse_computation_justification_with_definition_boundary_at(
+                cursor + 1,
+                true,
+                false,
+                true,
+            );
+            cursor = computation.next_position;
+            recovery_nodes.extend(computation.recovery_nodes);
+            children.push(self.events.emit(SyntaxEvent::Node {
+                kind: SurfaceNodeKind::JustificationClause,
+                range: self.covering_token_range(by, cursor),
+                children: vec![self.token_node_ids[by], computation.id],
+            }));
+        }
         let id = self.events.emit(SyntaxEvent::Node {
             kind,
             range: self.covering_token_range(position, cursor.max(position + 1)),

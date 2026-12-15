@@ -196,7 +196,7 @@ TG Pair/extensionality 導出を検査する。四つの Kuratowski encoding は
 二キー record の射影は宣言順の成分を復元し、Boolean 成分の置換は sibling と完全 guard を
 保存する。VC が source の constructor/owning-field 順序と正確な scalarization、tuple の
 凍結 capture を認証する。host tuple 解釈や新公理を前提にしない。元の `boolean_profile`、
-`check_boolean_algorithm` と E5 admission は上記の identity-only 制限を維持する。
+`check_boolean_algorithm` は上記の identity-only 制限を維持する。検査付き節の正確な返却は[計算証拠](computation.md)が扱う。
 
 ## Bounded Var/sole-Return Local Validation
 

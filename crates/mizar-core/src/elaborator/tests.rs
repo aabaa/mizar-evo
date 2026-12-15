@@ -7112,6 +7112,7 @@ fn algorithm_lowering_preserves_shells_contracts_pick_and_nested_order() {
     seed.params = vec![param.clone()];
     seed.result = Some(result_binder.clone());
     seed.contracts = CoreContractSet {
+        recipes: Vec::new(),
         requires: vec![requires],
         ensures: vec![ensures],
         invariants: vec![invariant],

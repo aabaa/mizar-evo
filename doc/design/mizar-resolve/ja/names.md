@@ -546,6 +546,6 @@ Algorithm occurrence の限定 profile は正確な明示 base.boolean import �
 
 後続の定理は Algorithm 変数のスコープ外に置き、元の宣言と範囲を Checker に保持する。
 
-Boolean occurrence transport を複数 requires/ensures、unsafe marker、否定等式、リテラル付き fail、分岐内代入へ拡張する。requires は definition scope にあり、result を特殊扱いするのは ensures だけである。任意の先行 structure 宣言は algorithm binding を作らない。constructor の scalar 引数、Kuratowski 成分の全参照、field selector の root、tuple の両 Lvalue は実 source site と local binding 同一性を保持する。constructor/field の所有、固定 Boolean 型、分解、mutable destination の認証は Checker が担い、Resolver は証明や storage の権限を与えない。
+Boolean occurrence transport を複数 requires/ensures、unsafe marker、否定等式、リテラル付き fail、分岐内代入へ拡張する。requires は definition scope にある。ensures と付属検査器の引数ではパラメータと候補結果だけが見え、本体の局所変数は使えない。任意の先行 structure 宣言は algorithm binding を作らない。constructor の scalar 引数、Kuratowski 成分の全参照、field selector の root、tuple の両 Lvalue は実 source site と local binding 同一性を保持する。constructor/field の所有、固定 Boolean 型、分解、mutable destination の認証は Checker が担い、Resolver は証明や storage の権限を与えない。
 
 明示 Base import の位置によらず import は変数スコープから除く。実行呼出しでは引数内の変数をたどり、呼出し先と修飾子は固定モジュールの解決器が扱う。

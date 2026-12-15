@@ -1659,7 +1659,6 @@ fn boolean_computation_source_refusals_and_branches() {
             "identity_bool(true), evidence: true, identity_bool(false)",
             "application_after_option",
         ),
-        ("evidence: true", "expected_application"),
     ] {
         let (source, typed, symbols) = load(single(payload)).unwrap();
         assert_eq!(
@@ -1674,6 +1673,59 @@ fn boolean_computation_source_refusals_and_branches() {
             format!("boolean.{reason}"),
             "{payload}"
         );
+    }
+    // Bare and options-only references use the checked ordinal basis alone.
+    for (goal, valid) in [("true = true", true), ("true = false", false)] {
+        let (source, typed, symbols) = load(format!(
+            "{prefix}theorem Primitive: {goal} by computation(evidence: true);\n\
+             theorem Bare: false = false by computation;\n"
+        ))
+        .unwrap();
+        let input = check_source_boolean_algorithm_types(
+            &source,
+            &typed,
+            &symbols,
+            foundation.symbols(),
+            foundation.mode(),
+        )
+        .unwrap();
+        let core = mizar_core::elaborator::lower_source_algorithms(&input).unwrap();
+        let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+        let checked = check_source_boolean_algorithm(
+            &source,
+            &typed,
+            &symbols,
+            &foundation,
+            &core,
+            &cfg,
+            snapshot,
+        )
+        .unwrap();
+        let claims = evaluate_boolean_claims(&checked, &VerifierPolicy::development(), |_| {
+            panic!("implicit Algorithm call")
+        });
+        if valid {
+            let closure = claims.unwrap();
+            assert_eq!(closure.record().targets.len(), 2);
+            assert!(
+                closure
+                    .record()
+                    .records
+                    .iter()
+                    .all(|r| !r.identity.starts_with("e2:") && !r.identity.starts_with("e5:"))
+            );
+            for decision in &closure.record().decisions {
+                assert_eq!(decision.disposition, "independent");
+                assert!(decision.paths[1][1].starts_with("primitive:"));
+            }
+        } else {
+            assert_eq!(claims.unwrap_err(), "computation.primitive_equality");
+        }
     }
     let branch = std::fs::read_to_string(root().join("tests/fixtures/a-bool/branch.miz")).unwrap();
     let branch = format!(
@@ -2054,22 +2106,11 @@ fn boolean_state_outcomes() {
     std::fs::remove_file(scratch).unwrap();
 }
 
-#[test]
-fn imported_boolean_calls() {
-    use mizar_build::cancel::{CancellationReason, CancellationSignal};
-    use mizar_checker::type_checker::check_importing_boolean_algorithm_types;
-    use mizar_core::{control_flow::build_control_flow_ir, elaborator::lower_source_algorithms};
-    use mizar_driver::runtime::{
-        BooleanRuntime,
-        ExecutionError::{Cancelled, Depth, InvalidArtifact, SemanticFailure},
-    };
-    use mizar_resolve::{
-        imports::ModuleResolver,
-        resolved_ast::{ModuleId, TgDeclarationIdentity, builtin_tg_interface},
-    };
-    use mizar_session::{WorkspaceRoot, hash_text};
-    use mizar_vc::{generator::check_importing_boolean_algorithm as verify, vc_ir::QuantifierKind};
-    use std::{fs, process::Command};
+use mizar_resolve::{imports::ModuleResolver, resolved_ast::ModuleId};
+use mizar_vc::generator::{BooleanFoundation, check_importing_boolean_algorithm as verify};
+
+fn boolean_workspace() -> (ModuleId, PathBuf, BuildSnapshotId, BooleanFoundation) {
+    use mizar_resolve::resolved_ast::{TgDeclarationIdentity, builtin_tg_interface};
     let (seed, _, _) = inputs(
         "tests/fixtures/a-bool/identity.miz",
         "bool-client",
@@ -2078,17 +2119,12 @@ fn imported_boolean_calls() {
     )
     .unwrap();
     let file = &seed.source_context().unwrap().file_path;
-    let src = file.parent().unwrap();
-    let directory = src.parent().unwrap();
-    let workspace = WorkspaceRoot::new(directory.to_str().unwrap());
+    let src = file.parent().unwrap().to_owned();
     let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
         "mizar-session-build-snapshot-v1:{}",
         "ab".repeat(32)
     ))
     .unwrap();
-    let helper_id = ModuleId::new(seed.module().package().clone(), ModulePath::new("helper"));
-    let helper = include_str!("../../../tests/fixtures/a-bool/negation.miz");
-    let caller = include_str!("../../../tests/fixtures/a-bool/caller.miz");
     let (base, typed, env) = inputs(
         "tests/fixtures/x-base2026/foundation/src/boolean.miz",
         "base",
@@ -2106,31 +2142,72 @@ fn imported_boolean_calls() {
         member,
     )
     .unwrap();
+    (seed.module().clone(), src, snapshot, foundation)
+}
+
+fn load_boolean_module(
+    src: &Path,
+    snapshot: BuildSnapshotId,
+    entry: &ModuleId,
+    text: &str,
+) -> Result<ModuleResolver, String> {
+    use mizar_session::{WorkspaceRoot, hash_text};
+    let workspace = WorkspaceRoot::new(src.parent().unwrap().to_str().unwrap());
+    std::fs::write(src.join(format!("{}.miz", entry.path().as_str())), text).unwrap();
+    ModuleResolver::load(
+        &workspace,
+        entry,
+        hash_text(text),
+        snapshot,
+        &InMemorySessionIdAllocator::new(),
+        &Default::default(),
+    )
+}
+
+fn lower_boolean_module(
+    foundation: &BooleanFoundation,
+    resolver: &ModuleResolver,
+) -> Result<
+    (
+        TypedArena,
+        mizar_core::core_ir::CoreIr,
+        mizar_core::control_flow::ControlFlowOutput,
+    ),
+    String,
+> {
+    use mizar_checker::type_checker::check_importing_boolean_algorithm_types;
+    use mizar_core::{control_flow::build_control_flow_ir, elaborator::lower_source_algorithms};
+    let typed = project(resolver.source(resolver.entry()).unwrap().0);
+    let check = check_importing_boolean_algorithm_types(
+        resolver,
+        &typed,
+        foundation.symbols(),
+        foundation.mode(),
+    )?;
+    let core = lower_source_algorithms(&check).unwrap();
+    let flow = build_control_flow_ir(&core);
+    Ok::<_, String>((typed, core, flow))
+}
+
+#[test]
+fn imported_boolean_calls() {
+    use mizar_build::cancel::{CancellationReason, CancellationSignal};
+    use mizar_core::control_flow::build_control_flow_ir;
+    use mizar_driver::runtime::{
+        BooleanRuntime,
+        ExecutionError::{Cancelled, Depth, InvalidArtifact, SemanticFailure},
+    };
+    use mizar_vc::vc_ir::QuantifierKind;
+    use std::{fs, process::Command};
+    let (entry_id, src, snapshot, foundation) = boolean_workspace();
+    let directory = src.parent().unwrap();
+    let helper_id = ModuleId::new(entry_id.package().clone(), ModulePath::new("helper"));
+    let helper = include_str!("../../../tests/fixtures/a-bool/negation.miz");
+    let caller = include_str!("../../../tests/fixtures/a-bool/caller.miz");
     let policy = mizar_proof::policy::VerifierPolicy::development();
     let cancel = CancellationSignal::default();
-    let load = |entry: &ModuleId, text: &str| {
-        fs::write(src.join(format!("{}.miz", entry.path().as_str())), text).unwrap();
-        ModuleResolver::load(
-            &workspace,
-            entry,
-            hash_text(text),
-            snapshot,
-            &InMemorySessionIdAllocator::new(),
-            &Default::default(),
-        )
-    };
-    let lower = |resolver: &ModuleResolver| {
-        let typed = project(resolver.source(resolver.entry()).unwrap().0);
-        let check = check_importing_boolean_algorithm_types(
-            resolver,
-            &typed,
-            foundation.symbols(),
-            foundation.mode(),
-        )?;
-        let core = lower_source_algorithms(&check).unwrap();
-        let flow = build_control_flow_ir(&core);
-        Ok::<_, String>((typed, core, flow))
-    };
+    let load = |entry, text: &str| load_boolean_module(&src, snapshot, entry, text);
+    let lower = |resolver: &ModuleResolver| lower_boolean_module(&foundation, resolver);
     let label = helper
         .replace("algorithm invert", "algorithm InvertLaw: invert")
         .replace(
@@ -2143,7 +2220,7 @@ fn imported_boolean_calls() {
     assert_eq!(child.results(), [Some(1), Some(0)]);
 
     let cite = "import base.boolean; import .helper; theorem Via: for x being Boolean st x = x holds ex y being Boolean st y = y & not y = x by InvertLaw;";
-    let client = seed.module();
+    let client = &entry_id;
     let citing = load(client, cite).unwrap();
     let refs = citing.references().unwrap();
     let (_, reference) = refs.iter().next().unwrap();
@@ -2561,6 +2638,7 @@ fn imported_boolean_calls() {
     *call = symbol;
     let cyclic = CoreIr::try_new(cyclic).unwrap();
     let mode = format!("mode:{:?}", foundation.mode());
+    let (_, digest) = mizar_resolve::resolved_ast::builtin_tg_interface().unwrap();
     let ordinals = mizar_kernel::checker::check_tg_finite_ordinals(digest).unwrap();
     let (helper_core, helper_flow, _) = positive.program();
     let replay = |core| {
@@ -2613,4 +2691,507 @@ fn imported_boolean_calls() {
         "boolean.call_precondition"
     );
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_boolean_clauses() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::BooleanRuntime;
+    use mizar_proof::policy::VerifierPolicy;
+    let (client, src, snapshot, foundation) = boolean_workspace();
+    let directory = src.parent().unwrap();
+    let helper = ModuleId::new(client.package().clone(), ModulePath::new("helper"));
+    let identity = include_str!("../../../tests/fixtures/a-bool/identity.miz")
+        .replace("boolean_identity", "accept");
+    let source = include_str!("../../../tests/fixtures/a-bool/checked.miz");
+    let leaf = load_boolean_module(&src, snapshot, &helper, &identity).unwrap();
+    let (lt, lc, lf) = lower_boolean_module(&foundation, &leaf).unwrap();
+    let child = verify(&leaf, &lt, &foundation, &lc, &lf, snapshot, &[]).unwrap();
+    let resolver = load_boolean_module(&src, snapshot, &client, source).unwrap();
+    let (typed, core, flow) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(
+        &resolver,
+        &typed,
+        &foundation,
+        &core,
+        &flow,
+        snapshot,
+        &[&child],
+    )
+    .unwrap();
+    assert_eq!(checked.results(), [Some(1), Some(1)]);
+    let policy = VerifierPolicy::development().with_profile_id("publish");
+    let cancel = CancellationSignal::default();
+    let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+    let published = runtime
+        .publish_computations(&checked, &policy, &cancel)
+        .unwrap();
+    let call = &checked.boolean_theorems()[0].calls[0];
+    let record = checked.derivation(call, true).unwrap();
+    assert_eq!(record.calls.len(), 1);
+    let clause = checked.import_boolean_clause(0, 0, &record).unwrap();
+    assert_eq!(clause.formulas().len(), 3);
+    assert!(clause.equalities().contains(&[true, true]));
+    assert!(clause.equalities().contains(&[false, false]));
+    let retried = runtime
+        .publish_computations(&checked, &policy, &cancel)
+        .unwrap();
+    assert_eq!(published.artifact_hash, retried.artifact_hash);
+    let reload = source
+        .replace("checked(", "certified(")
+        .replace(
+            "accept(result)",
+            "accept(true), accept(accept(result)), accept(result)",
+        )
+        .replace(
+            "run: mandatory, evidence: true",
+            "evidence: true, timeout: 0, run: mandatory, nest: 0",
+        );
+    let mixed = format!(
+        "{reload}theorem Mixed: true = true by Accepted, computation(nest: 1, evidence: true), computation(certified(true), evidence: false, nest: 2);\n"
+    );
+    let resolver = load_boolean_module(&src, snapshot, &client, &mixed).unwrap();
+    let (typed, core, flow) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(
+        &resolver,
+        &typed,
+        &foundation,
+        &core,
+        &flow,
+        snapshot,
+        &[&child],
+    )
+    .unwrap();
+    let recipe = &core.algorithms().iter().next().unwrap().1.contracts.recipes[0];
+    assert_eq!(
+        (
+            recipe.roots.len(),
+            recipe.timeout_ms,
+            recipe.nest,
+            recipe.evidence
+        ),
+        (3, Some(0), Some(0), true)
+    );
+    let proof = checked.boolean_theorems();
+    let primitive = &proof[1].primitives[0];
+    assert_eq!((primitive.nest, primitive.evidence), (Some(1), true));
+    let explicit = &proof[1].calls[0];
+    assert_eq!((explicit.nest, explicit.evidence), (Some(2), false));
+    let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+    runtime
+        .publish_computations(&checked, &policy, &cancel)
+        .unwrap();
+    let fresh = mizar_proof::claim::evaluate_boolean_claims(&checked, &policy, |c| {
+        checked.derivation(c, true)
+    })
+    .unwrap();
+    assert!(fresh.record().proof_evidence);
+    let record = checked.derivation(explicit, true).unwrap();
+    assert_eq!(record.calls.len(), 4);
+    assert_eq!(record.calls[0].0, recipe.roots[0]);
+    assert_eq!(record.calls[2].0, recipe.roots[1]);
+    assert_eq!(record.calls[3].0, recipe.roots[2]);
+    for change in ["swap", "drop", "input", "false"] {
+        let mut bad = record.clone();
+        match change {
+            "swap" => bad.calls.swap(0, 3),
+            "drop" => {
+                bad.calls.remove(1);
+            }
+            "input" => bad.calls[1].1 = 0,
+            "false" => bad.calls[2].2 = 0,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            checked.import_boolean_clause(1, 0, &bad).unwrap_err(),
+            "e5.child"
+        );
+    }
+    let incomplete = mixed.replace("evidence: false, nest: 2", "evidence: false, nest: 1");
+    let resolver = load_boolean_module(&src, snapshot, &client, &incomplete).unwrap();
+    let (typed, core, flow) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(
+        &resolver,
+        &typed,
+        &foundation,
+        &core,
+        &flow,
+        snapshot,
+        &[&child],
+    )
+    .unwrap();
+    let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+    assert_eq!(
+        runtime
+            .publish_computations(&checked, &policy, &cancel)
+            .unwrap_err(),
+        "computation.execution.Depth"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn checked_boolean_refusals() {
+    let (client, src, snapshot, foundation) = boolean_workspace();
+    let helper = ModuleId::new(client.package().clone(), ModulePath::new("helper"));
+    let identity = include_str!("../../../tests/fixtures/a-bool/identity.miz")
+        .replace("boolean_identity", "accept");
+    let source = include_str!("../../../tests/fixtures/a-bool/checked.miz");
+    let leaf = load_boolean_module(&src, snapshot, &helper, &identity).unwrap();
+    let (lt, lc, lf) = lower_boolean_module(&foundation, &leaf).unwrap();
+    let child = verify(&leaf, &lt, &foundation, &lc, &lf, snapshot, &[]).unwrap();
+    let load = |text: &str| load_boolean_module(&src, snapshot, &client, text);
+    let bad = load(&source.replace("mandatory", "sometimes")).unwrap_err();
+    assert!(
+        bad.starts_with("frontend.")
+            && bad.contains("expected `mandatory`, `optional` or `certificate_only` after `run:`"),
+        "{bad}"
+    );
+    for (text, reason) in [
+        (
+            source.replace("run: mandatory, ", ""),
+            "boolean.missing_run",
+        ),
+        (
+            source.replace("run: mandatory", "run: mandatory, run: optional"),
+            "boolean.invalid_option",
+        ),
+        (
+            source.replace("run: mandatory", "run: mandatory, evidence: false"),
+            "boolean.invalid_option",
+        ),
+        (
+            source.replace("ensures result", "unsafe ensures result"),
+            "boolean.unsafe_mandatory",
+        ),
+        (
+            source.replace("accept(result), ", ""),
+            "boolean.expected_application",
+        ),
+        (
+            source.replace(
+                "accept(result), run: mandatory",
+                "run: mandatory, accept(result)",
+            ),
+            "boolean.application_after_option",
+        ),
+        (
+            source
+                .replace("accept(result)", "accept(saved)")
+                .replace("return true;", "const saved := true; return saved;"),
+            "algorithms.unsupported_source_types",
+        ),
+        (
+            source
+                .replace("accept(result)", "accept(saved)")
+                .replace("return true;", "ghost const saved := true; return true;"),
+            "algorithms.unsupported_source_types",
+        ),
+    ] {
+        let resolver = load(&text).unwrap();
+        assert_eq!(
+            lower_boolean_module(&foundation, &resolver).unwrap_err(),
+            reason,
+            "{text}"
+        );
+    }
+    for (text, reason) in [
+        (source.to_owned(), None),
+        (
+            source.replace("& b = b", "& b = true"),
+            Some("boolean.checker_implication"),
+        ),
+        (
+            source.replace("accept(result)", "accept(true)"),
+            Some("boolean.checker_implication"),
+        ),
+        (
+            source.replace("accept(result)", "accept(accept(result))"),
+            Some("boolean.checker_implication"),
+        ),
+        (
+            source.replace("return true", "return false"),
+            Some("boolean.e4_failure"),
+        ),
+        (
+            source.replace("accept(result)", "accept(result), accept(false)"),
+            Some("boolean.e4_failure"),
+        ),
+        (
+            source
+                .replace("mandatory", "optional")
+                .replace("return true", "return false"),
+            Some("boolean.e2_postcondition"),
+        ),
+        (
+            source
+                .replace("mandatory", "certificate_only")
+                .replace("return true", "return false"),
+            Some("boolean.e2_postcondition"),
+        ),
+    ] {
+        let resolver = load(&text).unwrap();
+        let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+        let result = verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]);
+        assert_eq!(result.err().as_deref(), reason, "{text}");
+    }
+    for (checker, reason) in [
+        (
+            identity.replace("terminating algorithm", "algorithm"),
+            "boolean.checker_target",
+        ),
+        (
+            identity.replace("ensures result = a", "ensures result = result"),
+            "boolean.checker_implication",
+        ),
+        (
+            identity.replace("ensures result = a", "requires a = true ensures result = a"),
+            "boolean.call_precondition",
+        ),
+    ] {
+        let leaf = load_boolean_module(&src, snapshot, &helper, &checker).unwrap();
+        let (lt, lc, lf) = lower_boolean_module(&foundation, &leaf).unwrap();
+        let child = verify(&leaf, &lt, &foundation, &lc, &lf, snapshot, &[]).unwrap();
+        let resolver = load(&source.replace("return true", "return b")).unwrap();
+        let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+        assert_eq!(
+            verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap_err(),
+            reason
+        );
+    }
+    std::fs::remove_dir_all(src.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn checked_boolean_profiles() {
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::{
+        BooleanRuntime,
+        ExecutionError::{Depth, MandatoryRejection, OptionalRejection},
+    };
+    use mizar_proof::policy::VerifierPolicy;
+    let (client, src, snapshot, foundation) = boolean_workspace();
+    let directory = src.parent().unwrap();
+    let helper = ModuleId::new(client.package().clone(), ModulePath::new("helper"));
+    let identity = include_str!("../../../tests/fixtures/a-bool/identity.miz")
+        .replace("boolean_identity", "accept");
+    let source = include_str!("../../../tests/fixtures/a-bool/checked.miz");
+    let leaf = load_boolean_module(&src, snapshot, &helper, &identity).unwrap();
+    let (lt, lc, lf) = lower_boolean_module(&foundation, &leaf).unwrap();
+    let child = verify(&leaf, &lt, &foundation, &lc, &lf, snapshot, &[]).unwrap();
+    let text = source
+        .replace(
+            "    ensures result",
+            "    ensures b = b by computation(accept(b), run: optional)\n    ensures result",
+        )
+        .replace(
+            "  do\n",
+            "    ensures b = b by computation(accept(false), run: certificate_only)\n  do\n",
+        )
+        .replace("return true;", "return accept(true);");
+    let load = |text: &str| load_boolean_module(&src, snapshot, &client, text).unwrap();
+    let resolver = load(&text.replace("algorithm checked", "algorithm Verified: checked"));
+    let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap();
+    let reader = ModuleId::new(client.package().clone(), ModulePath::new("reader"));
+    let citation = load_boolean_module(&src, snapshot, &reader, "import base.boolean; import .client; theorem Via: for x being Boolean holds ex y being Boolean st x = x & y = true & x = x & x = x by Verified;").unwrap();
+    let references = citation.references().unwrap();
+    let site = references.iter().next().unwrap().1.site().node();
+    let [_, (_, result, clauses)] = checked.bind_terminating_label(&citation, site).unwrap();
+    let row = c.algorithms().iter().next().unwrap().1;
+    assert_eq!(Some(result), row.result.as_ref());
+    assert_eq!(clauses.len(), 3);
+    assert_eq!(clauses, row.contracts.ensures);
+    let cancel = CancellationSignal::default();
+    assert_eq!(checked.results(), [Some(1), Some(1)]);
+    for enabled in [false, true] {
+        let policy = VerifierPolicy::development().with_optional_checks(Some(enabled));
+        let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+        let (rust, _) = runtime.export();
+        assert_eq!(rust.matches("child0(&true)").count(), 1);
+        assert!(!rust.contains("child0(&false)"));
+        assert_eq!(
+            rust.matches("child0(&*input)").count(),
+            usize::from(enabled)
+        );
+        let result = c
+            .algorithms()
+            .iter()
+            .next()
+            .unwrap()
+            .1
+            .result
+            .as_ref()
+            .unwrap()
+            .var;
+        let check = format!("child0(&v{})", result.index());
+        assert_eq!(rust.matches(&check).count(), 1);
+        if enabled {
+            assert!(rust.find(&check).unwrap() < rust.find("child0(&*input)").unwrap());
+        }
+        for bit in [true, false] {
+            let outcome = if !bit && enabled {
+                Err(OptionalRejection)
+            } else {
+                Ok(true)
+            };
+            assert_eq!(
+                runtime.run(&checked, &policy, bit, None, Some(2), &cancel),
+                outcome
+            );
+        }
+        let published = runtime.publish_computations(&checked, &policy, &cancel);
+        if enabled {
+            assert_eq!(
+                published.unwrap_err(),
+                "computation.execution.OptionalRejection"
+            );
+        } else {
+            published.unwrap();
+        }
+    }
+    let policy = VerifierPolicy::development().with_optional_checks(Some(true));
+    let partial = text
+        .replace("terminating algorithm", "algorithm")
+        .replace("accept(result)", "accept(true), accept(result)")
+        .replace("return accept(true);", "return b;");
+    // Erasure must preserve checker order and actuals even on rejection.
+    let mut exports = Vec::new();
+    for variant in [
+        partial.clone(),
+        partial.replace("return b;", "ghost const prior := accept(b); return b;"),
+    ] {
+        let resolver = load(&variant);
+        let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+        let checked = verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap();
+        assert_eq!(checked.results(), [None, Some(1)]);
+        let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+        assert_eq!(
+            runtime.run(&checked, &policy, false, None, None, &cancel),
+            Err(MandatoryRejection)
+        );
+        assert_eq!(
+            runtime.run(&checked, &policy, true, None, None, &cancel),
+            Ok(true)
+        );
+        assert_eq!(
+            runtime
+                .publish_computations(&checked, &policy, &cancel)
+                .unwrap_err(),
+            "computation.execution.MandatoryRejection"
+        );
+        let call = &checked.boolean_theorems()[0].calls[0];
+        let record = checked.derivation(call, false).unwrap();
+        let roots = &c.algorithms().iter().next().unwrap().1.contracts.recipes[1].roots;
+        assert_eq!(record.calls, [(roots[0], 1, 1), (roots[1], 0, 0)]);
+        assert_eq!(
+            checked.import_boolean_clause(0, 0, &record).unwrap_err(),
+            "e5.transition"
+        );
+        exports.push(runtime.export().0.to_owned());
+    }
+    assert_eq!(exports[0], exports[1]);
+    // Erasing an entire ghost call still requires its mandatory acceptance.
+    let resolver = load(&partial);
+    let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap();
+    let witness = identity
+        .replace(
+            "import base.boolean;",
+            "import base.boolean; import .client;",
+        )
+        .replace("algorithm accept", "algorithm observe")
+        .replace("return a;", "ghost const prior := checked(a); return a;");
+    for (variant, reason) in [
+        (witness.replace("checked(a)", "checked(true)"), None),
+        (witness, Some("boolean.ghost_return")),
+    ] {
+        let ghost = load_boolean_module(&src, snapshot, &reader, &variant).unwrap();
+        let (t, c, f) = lower_boolean_module(&foundation, &ghost).unwrap();
+        let result = verify(&ghost, &t, &foundation, &c, &f, snapshot, &[&checked]);
+        assert_eq!(result.err().as_deref(), reason, "{variant}");
+    }
+    for mode in ["optional", "certificate_only"] {
+        let unsafe_source = source
+            .replace("ensures result", "unsafe ensures result")
+            .replace("mandatory", mode);
+        let resolver = load(&unsafe_source);
+        let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+        let checked = verify(&resolver, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap();
+        let [site] = checked.assumptions() else {
+            panic!("missing assumption")
+        };
+        assert!(unsafe_source[site.start..site.end].starts_with("unsafe ensures"));
+        let call = &checked.boolean_theorems()[0].calls[0];
+        let record = checked.derivation(call, true).unwrap();
+        assert_eq!(
+            checked.import_boolean_clause(0, 0, &record).unwrap_err(),
+            "e5.assumption"
+        );
+    }
+    // The attached cap must cover the checker's own imported child.
+    let relay_id = ModuleId::new(client.package().clone(), ModulePath::new("relay"));
+    let relay_text = identity
+        .replace(
+            "import base.boolean;",
+            "import base.boolean; import .helper;",
+        )
+        .replace("algorithm accept", "algorithm relay")
+        .replace("return a;", "return accept(a);");
+    let relay = load_boolean_module(&src, snapshot, &relay_id, &relay_text).unwrap();
+    let (rt, rc, rf) = lower_boolean_module(&foundation, &relay).unwrap();
+    let relay = verify(&relay, &rt, &foundation, &rc, &rf, snapshot, &[&child]).unwrap();
+    for limit in [1, 2] {
+        let nested = source
+            .replace(".helper;", ".helper; import .relay;")
+            .replace("accept(result)", "relay(accept(true)), relay(result)")
+            .replace("run: mandatory", &format!("nest: {limit}, run: mandatory"));
+        let resolver = load(&nested);
+        let (t, c, f) = lower_boolean_module(&foundation, &resolver).unwrap();
+        let checked = verify(
+            &resolver,
+            &t,
+            &foundation,
+            &c,
+            &f,
+            snapshot,
+            &[&relay, &child],
+        )
+        .unwrap();
+        let runtime = BooleanRuntime::stage(&checked, &policy, directory, &cancel).unwrap();
+        assert_eq!(
+            runtime.run(&checked, &policy, true, None, Some(2), &cancel),
+            Err(Depth)
+        );
+        let outcome = runtime.publish_computations(&checked, &policy, &cancel);
+        if limit == 1 {
+            assert_eq!(outcome.unwrap_err(), "computation.execution.Depth");
+        } else {
+            outcome.unwrap();
+            use mizar_proof::claim::{evaluate_boolean_claims, source_claim_identity};
+            let claims =
+                evaluate_boolean_claims(&checked, &policy, |call| checked.derivation(call, true))
+                    .unwrap();
+            let guarantee = |core: &mizar_core::core_ir::CoreIr| {
+                format!(
+                    "e2:{}",
+                    source_claim_identity(&core.algorithms().iter().next().unwrap().1.symbol)
+                )
+            };
+            let guarantees: Vec<_> = claims
+                .record()
+                .records
+                .iter()
+                .filter(|r| r.identity.starts_with("e2:"))
+                .collect();
+            assert_eq!(guarantees.len(), 2);
+            let root = guarantees
+                .iter()
+                .find(|r| r.identity == guarantee(&c))
+                .unwrap();
+            assert!(root.dependencies.contains(&guarantee(&rc)));
+            assert!(!guarantees.iter().any(|r| r.identity == guarantee(&lc)));
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }

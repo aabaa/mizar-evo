@@ -107,8 +107,8 @@ decompositions; two-key records project their declared components; each Boolean
 replacement preserves its sibling and complete guards. VC authenticates the
 source constructor/owning-field order and exact scalarization, including frozen
 tuple captures. No host tuple interpretation or new axiom supplies a premise.
-The original `boolean_profile`, `check_boolean_algorithm` and E5 admission retain
-the original identity-only restrictions above.
+`boolean_profile` and `check_boolean_algorithm` retain these identity restrictions.
+[Computation](computation.md) owns exact checked-clause returns.
 
 ## Bounded Var/sole-Return Local Validation
 
