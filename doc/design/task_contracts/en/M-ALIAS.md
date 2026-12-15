@@ -5,6 +5,10 @@ Owner [mizar-checker](../../mizar-checker/en/todo.md#m-alias) with
 [mizar-resolve](../../mizar-resolve/en/00.crate_plan.md#task-index).
 Ready after [M-ACT](M-ACT.md) and [S-IMPORT](S-IMPORT.md).
 
+[PERF-B03](../../performance_optimization_roadmap.md#work-packages) scope reuse after the [requested measurement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7730317137).
+Replace Checker's per-lookup arena scan with [Resolver](../../mizar-resolve/en/imports.md#locked-source-interfaces) parent traversal for alias names, qualifiers and value actuals. No cache.
+Keep ordinary lookup and refusal precedence. Extend case 3 with sibling scope and shadowed qualifier controls. Repeat the release alias versus builtin workload.
+
 ## Scope
 
 [Row](../../todo.md#ready-order), [Q1-1](../../spec_phase4_19a_decisions.md),

@@ -1406,6 +1406,16 @@ fn transparent_alias_checks_roles_and_erased_actuals() {
     );
     let inner = ALIAS_CLIENT.replace("theorem Compare:", "definition let x be type; type Local = object; let X, Y be set; pred SubsetDef: X c= Y means") + "end;";
     assert_eq!(check_alias(&w, ALIASES, &inner), Ok(2));
+    let masked = inner.replace("let x be type", "let lib be type");
+    assert_eq!(
+        check_alias(&w, ALIASES, &masked).unwrap_err(),
+        "checker.alias.uninstantiated"
+    );
+    let sibling = ALIAS_CLIENT.replace(
+        "theorem",
+        "definition let lib be type; type Local = object; end; theorem",
+    );
+    assert_eq!(check_alias(&w, ALIASES, &sibling), Ok(2));
     let open = inner.replace("for x being set", "for y being set");
     assert_eq!(
         check_alias(&w, ALIASES, &open).unwrap_err(),
