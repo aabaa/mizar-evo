@@ -5353,6 +5353,9 @@ mod definitions {
                 .iter()
                 .find(|(from, _)| from == e)
                 .map_or_else(|| e.clone(), |(_, to)| to.clone()),
+            Enumeration(xs) => {
+                Enumeration(xs.iter().map(|x| substitute(x, replacements)).collect())
+            }
             App(i, args) => App(
                 *i,
                 args.iter().map(|a| substitute(a, replacements)).collect(),
@@ -5455,6 +5458,12 @@ mod definitions {
                     .and_then(check_tg_finite_ordinals)
                     .ok_or("definition.foundation")?;
             }
+            Enumeration(xs) if !xs.is_empty() => {
+                // Under the checked TG basis start with Pair(x,x), then
+                // adjoin y by Union(Pair(acc,Pair(y,y))). Extensionality
+                // makes order and repeated elements immaterial.
+                xs.iter().try_for_each(check)?;
+            }
             App(i, args) => {
                 let row = items.get(*i).ok_or("definition.circular")?;
                 for arg in args {
@@ -5530,6 +5539,7 @@ mod definitions {
                     }
                     work.extend(args);
                 }
+                Enumeration(xs) => work.extend(xs),
                 Eq(a, b) | Member(a, b) | Or(a, b) | And(a, b) | Iff(a, b) => {
                     work.push(a);
                     work.push(b);
@@ -5685,6 +5695,7 @@ mod definitions {
         e == needle
             || match e {
                 App(_, a) => a.iter().any(|e| occurs(e, needle)),
+                Enumeration(xs) => xs.iter().any(|x| occurs(x, needle)),
                 Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
                     occurs(a, needle) || occurs(b, needle)
                 }

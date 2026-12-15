@@ -13,7 +13,7 @@ use mizar_session::{SourceAnchor, SourceRange};
 use mizar_syntax::{
     SurfaceFormulaConnective, SurfaceNodeKind as K, SurfaceQuantifierKind, SurfaceTokenKind,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Formula = (FormulaKind, SourceRange, Vec<usize>, Vec<usize>);
 
@@ -1046,6 +1046,7 @@ pub enum DefinitionExpr {
     Var(usize),
     It,
     EmptySet,
+    Enumeration(BTreeSet<Self>),
     App(usize, Vec<Self>),
     True,
     Eq(Box<Self>, Box<Self>),
@@ -1203,11 +1204,18 @@ impl Definitions<'_> {
         let (head, args) = match r.kind(node)? {
             K::ItTerm if self.result => return Ok((E::It, true)),
             K::SetEnumeration => {
-                let [open, close] = r.nodes(node)? else {
-                    return Err("checker.definition.extraction.nonempty_enumeration".into());
+                let [open, terms @ .., close] = r.nodes(node)? else {
+                    return Err(invalid());
                 };
                 r.tokens(&[(*open, "{"), (*close, "}")])?;
-                return Ok((E::EmptySet, true));
+                if terms.is_empty() {
+                    return Ok((E::EmptySet, true));
+                }
+                let mut elements = BTreeSet::new();
+                for term in r.separated(terms)? {
+                    elements.insert(self.term(term)?.0);
+                }
+                return Ok((E::Enumeration(elements), true));
             }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
