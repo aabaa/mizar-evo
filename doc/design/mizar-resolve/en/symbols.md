@@ -901,3 +901,19 @@ Calibrate genuine foreign Frontend/collection, imports/extra declarations/privat
 ## Terminating Algorithm Label Boundary
 
 For the exact terminating labelled direct header, algorithm projection selects the name after the label/colon; the shared unlabelled name helper stays unchanged. Keep the full declaration origin and label-bearing opaque signature/raw syntax payload. The [label identity producer](labels.md#purpose) retains actual owners and original tokens; citation/promotion remain deferred, and existing variable/type/export consumer profiles remain unchanged.
+
+## Transparent type aliases
+
+`source_type_aliases` shares the constructor parameter reader. It resolves each
+`TypeAlias` in declaration order to a builtin token or an enclosing type binder.
+A local binding ends with its definition block. Check slots and domains in order. Keep free dependencies of lexical
+helpers through substitution, including those used only to form erased arguments.
+A definition exports an alias only with explicit `public` and complete dependencies.
+Private module aliases and local helpers stay out of the public name set.
+
+The [published import view](imports.md#published-import-view) composes public
+`type-alias` rows with versioned origins, original ranges and ordered signatures.
+A slot refers to its zero-based formal position. A fixed radix keeps its builtin
+name. Invalid declarations contribute no alias candidates. Source-bound checking
+replays the declarations even when no row is visible. Summary-only reuse supplies
+no authority to reconstruct a type. No alias enters the Mode or notation tables.

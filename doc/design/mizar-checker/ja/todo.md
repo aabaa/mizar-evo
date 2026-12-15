@@ -1405,3 +1405,7 @@ Completion evidence: [central Task-269SDC historical contract](../../task_contra
 ## M-ACT
 
 - [x] [M-ACT](../../task_contracts/ja/M-ACT.md)
+
+## M-ALIAS
+
+- [M-ALIAS](../../task_contracts/ja/M-ALIAS.md)

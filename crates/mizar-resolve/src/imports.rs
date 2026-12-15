@@ -1115,6 +1115,7 @@ pub struct PublishedImportView {
     reexports: Vec<ModuleReexportSummary>,
     dependency_interfaces: Vec<DependencyInterfaceRef>,
     visible: Option<Vec<(usize, usize)>>,
+    aliases: Vec<ExportedSymbolSummary>,
 }
 
 impl PublishedImportView {
@@ -1130,6 +1131,12 @@ impl PublishedImportView {
             return None;
         }
         mizar_artifact::module_summary::module_summary_json(&summary).ok()?;
+        for mut alias in self.aliases.iter().cloned() {
+            alias.interface_fingerprint = alias
+                .compute_interface_fingerprint(summary.schema_version, &summary.module)
+                .ok()?;
+            summary.exported_symbols.push(alias);
+        }
         summary.reexports.clone_from(&self.reexports);
         summary
             .dependency_interfaces
@@ -1304,7 +1311,68 @@ impl<'a> ImportPathResolver<'a> {
             reexports: Vec::new(),
             dependency_interfaces: Vec::new(),
             visible: None,
+            aliases: vec![],
         };
+        let ast = output.ast.as_ref()?;
+        if ast
+            .node_views()
+            .any(|n| n.kind() == &SurfaceNodeKind::TypeAliasDeclaration)
+        {
+            let arena = crate::resolved_ast::SurfaceResolvedArena::lower(ast, &module).ok()?;
+            // An invalid declaration supplies no import candidate. Checker replays
+            // all declarations from the locked sources and reports the cause.
+            if let Ok(aliases) = crate::symbols::source_type_aliases(&arena) {
+                for (name, bindings) in aliases {
+                    let Some(alias) = bindings.into_iter().find(|alias| alias.public) else {
+                        continue;
+                    };
+                    let slot = |id| {
+                        if let Some(i) = alias.formals.iter().position(|(binder, _)| *binder == id)
+                        {
+                            return Some(format!("${i}"));
+                        }
+                        match arena.arena().node(id)?.kind() {
+                            SurfaceNodeKind::Token(t)
+                                if matches!(t.text.as_ref(), "set" | "object") =>
+                            {
+                                Some(t.text.to_string())
+                            }
+                            _ => None,
+                        }
+                    };
+                    let domains = alias
+                        .formals
+                        .iter()
+                        .map(|(_, domain)| match domain {
+                            None => Some("type".to_owned()),
+                            Some(id) => slot(*id),
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    view.aliases.push(ExportedSymbolSummary {
+                        origin_id: format!("type-alias/v1/{name}"),
+                        fully_qualified_name: format!(
+                            "{}::{}::{name}",
+                            module.package().as_str(),
+                            module.path().as_str()
+                        ),
+                        namespace_path: vec![],
+                        visibility: "public".into(),
+                        declaration_kind: "type-alias".into(),
+                        source_range: mizar_artifact::module_summary::SourceRangeSummary {
+                            start_byte: alias.range.start as u64,
+                            end_byte: alias.range.end as u64,
+                        },
+                        rendered_signature: format!(
+                            "type [{}] = {}",
+                            domains.join(","),
+                            slot(alias.expansion)?
+                        ),
+                        interface_fingerprint: source.source_hash,
+                        proof_status: None,
+                    });
+                }
+            }
+        }
         if view.resolution.has_unresolved() {
             return export_paths.is_empty().then_some(view);
         }

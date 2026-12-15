@@ -1483,3 +1483,7 @@ Contract: [CHECKER-STACK-DEPTH-FIX](../../task_contracts/en/CHECKER-STACK-DEPTH-
 ## M-ACT
 
 - [x] [M-ACT](../../task_contracts/en/M-ACT.md)
+
+## M-ALIAS
+
+- [M-ALIAS](../../task_contracts/en/M-ALIAS.md)

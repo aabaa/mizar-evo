@@ -1,0 +1,5 @@
+definition
+  let T be type;
+  let x be T;
+  public type Tagged[T,x] = T;
+end;

@@ -229,6 +229,7 @@ pub enum SyntaxKind {
     OperatorDeclaration = 193,
     FailStatement = 194,
     BinderExpression = 195,
+    TypeAliasDeclaration = 196,
     TokenAnnotationMarker = 99,
     TokenIdentifier = 100,
     TokenReservedWord = 101,
@@ -427,6 +428,7 @@ impl SyntaxKind {
             193 => Self::OperatorDeclaration,
             194 => Self::FailStatement,
             195 => Self::BinderExpression,
+            196 => Self::TypeAliasDeclaration,
             99 => Self::TokenAnnotationMarker,
             100 => Self::TokenIdentifier,
             101 => Self::TokenReservedWord,
@@ -606,6 +608,7 @@ impl SyntaxKind {
                 | Self::ContinueStatement
                 | Self::FailStatement
                 | Self::BinderExpression
+                | Self::TypeAliasDeclaration
                 | Self::AlgorithmTerminationClause
                 | Self::AlgorithmRequiresClause
                 | Self::AlgorithmEnsuresClause
@@ -3359,6 +3362,7 @@ pub enum SurfaceNodeKind {
     RelativePrefix,
     FailStatement,
     BinderExpression,
+    TypeAliasDeclaration,
 }
 
 impl SurfaceNodeKind {
@@ -3426,6 +3430,7 @@ impl SurfaceNodeKind {
             Self::ContinueStatement => SyntaxKind::ContinueStatement,
             Self::FailStatement => SyntaxKind::FailStatement,
             Self::BinderExpression => SyntaxKind::BinderExpression,
+            Self::TypeAliasDeclaration => SyntaxKind::TypeAliasDeclaration,
             Self::AlgorithmTerminationClause => SyntaxKind::AlgorithmTerminationClause,
             Self::AlgorithmRequiresClause => SyntaxKind::AlgorithmRequiresClause,
             Self::AlgorithmEnsuresClause => SyntaxKind::AlgorithmEnsuresClause,

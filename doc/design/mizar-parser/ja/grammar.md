@@ -2193,7 +2193,7 @@ test 3件は pass。binding、resolution、sethood、public API、diagnostic voc
 central [JA contract](../../task_contracts/ja/STEP5A2-G1-LOCAL-NOTATION.md) は、同じ
 parse-local template-definition boundary を quantified binder の `be`/`being` 後の
 required type へ拡張する。strict parse 失敗後、bare `Identifier` 1 token だけを
-`TypeHead` として保持し、speculative type position と definition 外は strict のままに
+`TypeHead` として保持し、speculative type position は strict のままに
 する。binding、type lookup、public parser input は追加しない。prefix operator 直後の
 bracket group は、さらに term operand が続く場合だけ `TemplateArguments` とし、
 それ以外では built-in bracket-functor operand のまま保持する。
@@ -2292,3 +2292,10 @@ Identifier tokenのbare/dotted/template call headは既存optionと並ぶdirect 
 ## Structure の型位置
 
 Stored-field/Property 型と型付き継承 mapping は local formal 名に既存 template type parsing を使う。bracket 付き継承 target は TypeExpression/argument の子を保持し、bare target の既存形状は保つ。`of` 実引数は `the B of x` 後の等式など builtin predicate の前で止まる。EN20 の既存 `be`/`being` storage annotation は initializer の境界となり、型の子を保持する。旧 `as` 構文はこの限定 admission の外で、structure intake が拒否する。既存構文であり、意味 admission は Checker が担う。
+
+## 透過的な型別名
+
+モジュール直下と定義内で識別子の型別名を受理する。Template の仮引数列と型引数は既存処理を使う。
+別名の右辺と入れ子の引数、ならびに import または別名宣言の後の量化変数や定義仮引数の型では識別子と修飾名の候補を保持する。
+Template の外で別名の導入元がなければ、量化変数の型の裸の識別子は引き続き拒否する。
+公開範囲、役割、宣言順は Resolver が扱う。
