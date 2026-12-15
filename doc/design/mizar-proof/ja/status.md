@@ -1182,3 +1182,24 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 `check_source_structure_views` は元構文と resolver 宣言を Checker/Core で再生し、candidate 全体を照合して全 finite-record 義務を新たに検査する。現在の policy は `consume_guarded_tg` で借用 Kernel 結果の checker version・processor TG identity を確認し、既存 BuiltinKernelEvidence support を使う。返却 goal ID はローカル検査であり、artifact・cache・imported fact・image evidence・再利用可能 proof status を作らない。
 
 `check_source_definitions` は edition を照合した source と symbol を Checker と [TG 規則](../../mizar-kernel/ja/checker.md) で検査する。同一の policy 検査に成功すると、証明済みの登録を一時的なデータベースで元の symbol に結び付ける。[静的ビューの再生](../../mizar-checker/ja/source_sequent.md)後に限りローカル symbol を順に返す。登録は永続化せず、呼出側の証明データも受け付けない。
+
+## インポートした登録の証拠
+
+設計のみ。最初の対象はソースに基づく同じ値の set ビューの検査である。
+既存のローカル検査は引き続き import を拒否する。返却された symbol、ヘッダー、
+[成果物の射影](../../mizar-artifact/ja/registration_summary.md)、呼出側の有効化情報だけでは規則を証明できない。
+
+1. 利用側、再公開元、宣言元を[同じロック済みグラフ](../../mizar-resolve/ja/imports.md#locked-source-interfaces)で読み込む。
+   `visible_symbols` の各公開登録を宣言元パッケージ（取得元、名前、版）、モジュール、元の symbol に一意に対応付ける。
+   種別、シグネチャ、公開経路を照合してから同じ宣言を一つにまとめる。内容が食い違えば失敗する。
+   読み込み済みでも非公開の規則や再公開されていない依存先の規則は候補に加えない。
+2. 依存順に各宣言元の列を一度だけ再構築する。元のソースと symbol、宣言ガード、順序付きパラメータ、
+   解決済みの本体、引用、非公開の補助宣言も含む依存関係全体を保持する。同じ列に対し上記のローカル検査
+   （先行項目の制限、Kernel による証明、policy 検査、局所ビューの再生）を完了する。各規則を自身の検査済みの
+   正当性条件とその列に結び付け、言語版、TG 基底、検査スキーマ、実効 policy を保持する。
+   当初は自己完結した宣言元と再公開だけを行う経路に限る。必要な依存先が範囲外なら利用できない。
+   保留中の証明や循環証明を仮定せず、依存先の省略や弱い規則への切り替えも行わない。
+3. [利用箇所での再生](../../mizar-checker/ja/source_sequent.md#インポートした登録によるビュー)まで対応関係を検査内に保持する。
+   利用前と返却前にスナップショット、ロック済みグラフ、マニフェスト、ソース全文を照合する。
+   インターフェースのハッシュが同じでも不一致があれば結果を破棄する。再読込時は現行 policy で再検査する。
+   型検査の成功から永続的な証拠や利用側の定理の証明は得られず、厳格な import 検査も省略できない。
