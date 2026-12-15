@@ -78,6 +78,10 @@ fn enter(body: impl FnOnce() -> bool) -> bool {
     result
 }
 
+fn invoke(callee: fn(&bool) -> bool, input: &bool) -> bool {
+    enter(|| callee(input))
+}
+
 fn main() {
     let frame = std::env::args().nth(1).unwrap();
     let Some(value) = frame.strip_prefix("1B09") else { return };
@@ -85,7 +89,7 @@ fn main() {
     let input = match value.as_bytes()[0] { b'0' => false, b'1' => true, _ => return };
     let Ok(nest) = u32::from_str_radix(&value[1..], 16) else { return };
     LEFT.set((nest != 0).then_some(nest));
-    let reply = match catch_unwind(|| enter(|| algorithm(&input))) {
+    let reply = match catch_unwind(|| invoke(algorithm, &input)) {
         Ok(false) => "1B10",
         Ok(true) => "1B11",
         Err(payload) if payload.is::<(&'static str,)>() => "1E1F",
@@ -116,11 +120,14 @@ impl BooleanRuntime {
         directory: &Path,
         cancel: &CancellationSignal,
     ) -> Result<Self, ExecutionError> {
-        let (rust, map) = mizar_codegen::emit_boolean(checked).map_err(|_| InvalidArtifact)?;
+        let (rust, map) =
+            mizar_codegen::emit_boolean(checked, false).map_err(|_| InvalidArtifact)?;
+        let (runner, _) =
+            mizar_codegen::emit_boolean(checked, true).map_err(|_| InvalidArtifact)?;
         let (core, _, name) = checked.program();
         let module = core.module_id().path().as_str();
         let source = format!(
-            "mod generated {{\n{rust}}}\nuse generated::r#{module}::r#{name} as algorithm;\n{RUNNER}"
+            "mod generated {{\n{runner}}}\nuse generated::r#{module}::r#{name} as algorithm;\n{RUNNER}"
         );
         let context = binding(checked, consumer, &rust, &map)?;
         let output = isolated(source.as_bytes(), None, 0, cancel)?;
@@ -641,6 +648,24 @@ mod tests {
                 result
             );
         }
+
+        // Each child fits by itself. Resetting the clock per entry would
+        // incorrectly let the second child finish with a normal value.
+        let timed = build(
+            r#"
+            fn wait(b: &bool) -> bool {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                *b
+            }
+            invoke(wait, &invoke(wait, input))
+        "#,
+        );
+        let frame = Some("1B09100000002");
+        assert_eq!(
+            decode(&isolated(&timed, frame, 0, &signal).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(isolated(&timed, frame, 300, &signal), Err(Timeout));
     }
 
     #[test]

@@ -15,6 +15,7 @@ use mizar_syntax::SurfaceNodeKind as K;
 #[derive(Debug)]
 struct ModuleSource {
     arena: SurfaceResolvedArena,
+    manifest: Option<Hash>,
     symbols: SymbolEnv,
     declarations: BTreeMap<SymbolId, Id>,
     parents: BTreeMap<Id, Id>,
@@ -24,6 +25,7 @@ struct ModuleSource {
 /// The retained sources authenticate references, without admitting claims.
 #[derive(Debug)]
 pub struct ModuleResolver {
+    snapshot: mizar_session::BuildSnapshotId,
     sources: BTreeMap<ModuleId, ModuleSource>,
     imports: PublishedImportView,
     summary: ModuleSummary,
@@ -49,6 +51,30 @@ impl ModuleResolver {
 
     pub fn summary(&self) -> &ModuleSummary {
         &self.summary
+    }
+
+    /// Check the complete locked graph, including forwarding modules, before
+    /// using its interface as an execution or citation dependency.
+    pub fn current_interface(&self, snapshot: mizar_session::BuildSnapshotId) -> Option<Hash> {
+        if self.snapshot != snapshot {
+            return None;
+        }
+        for source in self.sources.values() {
+            let unit = source.arena.source_context()?;
+            let root = unit.file_path.ancestors().nth(
+                std::path::Path::new(unit.normalized_path.as_str())
+                    .components()
+                    .count(),
+            )?;
+            if mizar_build::planner::default_runtime_hash(root, None)? != source.manifest?
+                || !unit.file_path.symlink_metadata().ok()?.is_file()
+                || unit.file_path.canonicalize().ok()? != unit.file_path
+                || std::fs::read(&unit.file_path).ok()? != unit.source_text.as_bytes()
+            {
+                return None;
+            }
+        }
+        Some(self.summary.interface_hash)
     }
 
     /// Reproduce all supplied summaries from the locked source graph before use.
@@ -323,6 +349,12 @@ impl ModuleResolver {
                     }
                     SymbolKind::Theorem => ("theorem", symbol.primary_spelling().to_owned()),
                     SymbolKind::Algorithm => ("algorithm", symbol.primary_spelling().to_owned()),
+                    SymbolKind::Mode => ("mode", symbol.primary_spelling().to_owned()),
+                    SymbolKind::Attribute => ("attribute", symbol.primary_spelling().to_owned()),
+                    // Retain declaration identity only. Admission requires the original proof.
+                    SymbolKind::Registration => {
+                        ("registration", symbol.primary_spelling().to_owned())
+                    }
                     _ => return Err("declaration.unsupported-interface".into()),
                 };
                 let mut header = Vec::new();
@@ -368,20 +400,33 @@ impl ModuleResolver {
                 row.interface_fingerprint = row
                     .compute_interface_fingerprint(base.schema_version, &base.module)
                     .map_err(|e| e.to_string())?;
-                if let [keyword, label, colon, ..] = &header[first..]
-                    && colon == ":"
-                    && matches!(keyword.as_str(), "pred" | "theorem")
-                {
+                let label = match &header[first..] {
+                    [keyword, label, colon, ..]
+                        if colon == ":" && matches!(keyword.as_str(), "pred" | "theorem") =>
+                    {
+                        Some(label)
+                    }
+                    [termination, keyword, label, colon, ..]
+                        if kind == "algorithm"
+                            && termination == "terminating"
+                            && keyword == "algorithm"
+                            && colon == ":" =>
+                    {
+                        Some(label)
+                    }
+                    _ => None,
+                };
+                if let Some(label) = label {
                     base.exported_labels.push(ExportedLabelSummary {
                         origin_id: row.origin_id.clone(),
                         label: label.clone(),
                         owner_fully_qualified_name: row.fully_qualified_name.clone(),
                         visibility: row.visibility.clone(),
                         source_range: row.source_range,
-                        target_kind: if kind == "predicate" {
-                            "definition"
-                        } else {
-                            "theorem"
+                        target_kind: match kind {
+                            "predicate" => "definition",
+                            "algorithm" => "terminating-algorithm",
+                            _ => "theorem",
                         }
                         .into(),
                     });
@@ -422,6 +467,10 @@ impl ModuleResolver {
                 module.clone(),
                 ModuleSource {
                     arena,
+                    manifest: mizar_build::planner::default_runtime_hash(
+                        &contexts[module.package().as_str()].0.root,
+                        None,
+                    ),
                     symbols: collected.into_env(),
                     declarations,
                     parents,
@@ -429,6 +478,7 @@ impl ModuleResolver {
             );
             if module == entry {
                 return Ok(Self {
+                    snapshot,
                     sources,
                     imports: view,
                     summary,
@@ -587,7 +637,10 @@ impl ModuleResolver {
                 K::ApplicationTerm | K::SelectorAccess => entry.kind() == SymbolKind::Algorithm,
                 K::Reference | K::QualifiedReference => matches!(
                     entry.kind(),
-                    SymbolKind::Predicate | SymbolKind::Theorem | SymbolKind::Lemma
+                    SymbolKind::Predicate
+                        | SymbolKind::Theorem
+                        | SymbolKind::Lemma
+                        | SymbolKind::Algorithm
                 ),
                 _ => entry.kind() == SymbolKind::Predicate,
             };
@@ -609,7 +662,7 @@ impl ModuleResolver {
                     {
                         selected.insert(local.symbol(), local);
                         if !citation {
-                            local_signatures.push(self.signature(local)?);
+                            local_signatures.push(self.signature(local.symbol())?);
                         }
                     }
                 }
@@ -647,7 +700,7 @@ impl ModuleResolver {
                     };
                     if !exported
                         || (!local_signatures.is_empty()
-                            && local_signatures.contains(&self.signature(entry)?))
+                            && local_signatures.contains(&self.signature(entry.symbol())?))
                     {
                         continue;
                     }
@@ -712,6 +765,36 @@ impl ModuleResolver {
             }
         }
         Ok(table)
+    }
+
+    /// Only a citation to an exported terminating label can bind a contract.
+    pub fn imported_algorithm_label(&self, site: Id) -> Result<&SymbolEntry, String> {
+        let invalid = || "name.algorithm-label".to_owned();
+        let (source, _) = self.source(self.entry()).ok_or_else(invalid)?;
+        if !matches!(
+            source.arena().node(site).map(|n| n.kind()),
+            Some(K::Reference | K::QualifiedReference)
+        ) {
+            return Err(invalid());
+        }
+        let references = self.references()?;
+        let (_, entry) = references
+            .iter()
+            .find(|(_, r)| r.site().node() == site)
+            .ok_or_else(invalid)?;
+        let NameResolution::Resolved(target) = entry.resolution() else {
+            return Err(invalid());
+        };
+        let origin = target.symbol();
+        let (_, env) = self.source(origin.module()).ok_or_else(invalid)?;
+        let owner = env.symbols().get(origin).ok_or_else(invalid)?;
+        if origin.module() == self.entry()
+            || owner.kind() != SymbolKind::Algorithm
+            || !self.matches(owner, entry.site().spelling(), true)?
+        {
+            return Err(invalid());
+        }
+        Ok(owner)
     }
 
     /// Original declaration for a key resolved against this graph.
@@ -815,6 +898,13 @@ impl ModuleResolver {
     }
 
     fn matches(&self, entry: &SymbolEntry, spelling: &str, citation: bool) -> Result<bool, String> {
+        if citation && entry.kind() == SymbolKind::Algorithm {
+            let source = &self.sources[entry.symbol().module()];
+            return Ok(crate::symbols::source_algorithm_definition_labels(&source.arena, &source.symbols)?
+                .iter().any(|(owner, id)| owner.symbol() == entry.symbol() && source.arena.resolved_node_for(*id)
+                    .and_then(|id| source.arena.arena().node(id))
+                    .is_some_and(|node| matches!(node.kind(), K::Token(t) if t.text.as_ref() == spelling))));
+        }
         if entry.kind() != SymbolKind::Predicate {
             return Ok(entry.primary_spelling() == spelling);
         }
@@ -839,10 +929,11 @@ impl ModuleResolver {
             }))
     }
 
-    fn signature(&self, entry: &SymbolEntry) -> Result<Vec<String>, String> {
-        let module = entry.symbol().module();
+    /// Original declaration tokens with the declared domains of the formal parameters.
+    pub fn signature(&self, symbol: &SymbolId) -> Result<Vec<String>, String> {
+        let owner = self.declaration(symbol)?;
+        let module = symbol.module();
         let source = &self.sources[module].arena;
-        let owner = self.declaration(entry.symbol())?;
         let node = source.arena().node(owner).ok_or("name.missing-origin")?;
         let mut signature = vec![];
         for &child in node.children() {
@@ -856,7 +947,8 @@ impl ModuleResolver {
                     for token in tokens(source, child)? {
                         if let Some(ty) = self.binding_type(module, owner, &token)? {
                             let domain = tokens(source, ty)?;
-                            if domain.len() != 1 || !matches!(domain[0].as_str(), "object" | "set")
+                            if domain.len() != 1
+                                || !matches!(domain[0].as_str(), "object" | "set" | "Boolean")
                             {
                                 return Err("name.unsupported-signature".into());
                             }

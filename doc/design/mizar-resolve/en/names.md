@@ -600,3 +600,5 @@ The bounded Algorithm-occurrence profile also accepts the exact explicit base.bo
 Following theorem items stay outside the Algorithm variable scope. Their original declarations and ranges remain available to Checker.
 
 Boolean occurrence transport supports repeated requires/ensures, unsafe markers, negated equality, literal failure and branch assignments. Requires uses remain in definition scope; result is special only in ensures. One optional preceding structure declaration supplies no algorithm binding. Constructor scalar arguments, every Kuratowski component reference, field-selector roots and both tuple Lvalues retain their original source sites and actual local binding identities. Checker authenticates constructor/field ownership, fixed Boolean types, decomposition and mutable destinations; Resolver grants no proof or storage authority.
+
+Keep imports outside variable scope regardless of the position of the explicit Base import. Descend into each executable application operand. The locked module resolver owns the callee and qualifier.

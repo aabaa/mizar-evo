@@ -31,6 +31,8 @@ admitted failure in a declared terminating algorithm refuses with
 `boolean.e2_postcondition`. Stuck paths and cycles refuse, and CFG/frame changes
 refuse with `boolean.frame`. Failure supplies no normal-return fact.
 
+`boolean_program_paths` checks dependency bodies in order. Only executable terms can use unary Apply, with an earlier operand and a previously checked target. Each reached operand selects the corresponding complete child derivation. Excluded inputs fail the call obligation. A failing child stops the caller before any write or continuation. VC binds a public terminating citation only after E2 and E4, retaining the original universal input guard and requires, then one existential result guard with every ensures. Unsafe dependencies are ineligible.
+
 E5 remains limited to the original immutable identity profile. Check each
 candidate's semantics version, context, application site, actual input, ordered
 entry-to-return blocks and normalized output against the same interpreter.

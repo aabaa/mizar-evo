@@ -17179,6 +17179,7 @@ pub fn lower_source_algorithms(
     // disjoint identities beyond all source locals and implicit binders.
     let second = |root: usize| CoreVarId::new(choice_var.index() + 2 + root);
     let mut choice_site = None;
+    let mut calls = Vec::new();
     for (_, term) in checked.terms().iter() {
         if term.kind == mizar_checker::type_checker::TermKind::Choice {
             let site = term.site.node();
@@ -17207,6 +17208,13 @@ pub fn lower_source_algorithms(
             _ => return Err(invalid()),
         };
         type_predicates.insert(term.site.node(), predicate);
+        if term.kind == mizar_checker::type_checker::TermKind::AlgorithmApplication {
+            let Some(TermReference::Symbol(target)) = &term.reference else {
+                return Err(invalid());
+            };
+            calls.push((range(term.site.node())?.end, term.site.node(), target));
+            continue;
+        }
         if term.kind == mizar_checker::type_checker::TermKind::Numeral {
             let site = term.site.node();
             let spelling = std::iter::once(node(site)?)
@@ -17241,6 +17249,20 @@ pub fn lower_source_algorithms(
         term_ids.insert(site, CoreTermSeedId::new(terms.len()));
         terms.push(CoreTermSeed::new(
             CoreTermSeedKind::Var(var),
+            CoreSourceRef::direct(range(site)?),
+            provenance(site),
+        ));
+    }
+    // Closing delimiters order nested calls after their explicit operands.
+    calls.sort_by_key(|(end, ..)| *end);
+    for (_, site, target) in calls {
+        let actual = *term_ids.get(&term_node(site)?).ok_or_else(invalid)?;
+        term_ids.insert(site, CoreTermSeedId::new(terms.len()));
+        terms.push(CoreTermSeed::new(
+            CoreTermSeedKind::Apply {
+                functor: target.clone(),
+                args: vec![actual],
+            },
             CoreSourceRef::direct(range(site)?),
             provenance(site),
         ));

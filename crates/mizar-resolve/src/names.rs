@@ -5590,18 +5590,27 @@ impl SourceVariableScopeResolver {
         let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
         let (block, boolean) = match items {
             [block] => (*block, false),
-            [import, rest @ ..] if view(*import)?.kind() == &K::ImportItem => {
-                let mut tokens = Vec::new();
-                let mut pending = vec![*import];
-                while let Some(id) = pending.pop() {
-                    let current = view(id)?;
-                    if let K::Token(token) = current.kind() {
-                        tokens.push(token.text.as_ref());
-                    } else {
-                        pending.extend(current.children().iter().rev().copied());
+            [import, ..] if view(*import)?.kind() == &K::ImportItem => {
+                let mut rest = items;
+                let mut base = false;
+                while let [item, tail @ ..] = rest {
+                    if view(*item)?.kind() != &K::ImportItem {
+                        break;
                     }
+                    let mut tokens = Vec::new();
+                    let mut pending = vec![*item];
+                    while let Some(id) = pending.pop() {
+                        let current = view(id)?;
+                        if let K::Token(token) = current.kind() {
+                            tokens.push(token.text.as_ref());
+                        } else {
+                            pending.extend(current.children().iter().rev().copied());
+                        }
+                    }
+                    base |= tokens == ["import", "base", ".", "boolean", ";"];
+                    rest = tail;
                 }
-                if tokens != ["import", "base", ".", "boolean", ";"] {
+                if !base {
                     return Err(invalid());
                 }
                 let rest = if rest.first().is_some_and(|id| {
@@ -6019,6 +6028,19 @@ impl SourceVariableScopeResolver {
             let term = only(expression, &K::TermExpression)?;
             if boolean {
                 match view(term)?.kind() {
+                    K::ApplicationTerm => {
+                        let call = shape(term, &K::ApplicationTerm, &["", "(", "", ")"])?;
+                        identifier(only(call[0], &K::TermReference)?)?;
+                        pending.push((call[2], special));
+                        continue;
+                    }
+                    K::SelectorAccess if view(term)?.children().len() > 3 => {
+                        let call = shape(term, &K::SelectorAccess, &["", ".", "", "(", "", ")"])?;
+                        identifier(only(call[0], &K::TermReference)?)?;
+                        identifier(call[2])?;
+                        pending.push((call[4], special));
+                        continue;
+                    }
                     K::NumeralTerm => {
                         let token = only(term, &K::NumeralTerm)?;
                         if !matches!(view(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))

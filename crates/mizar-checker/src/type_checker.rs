@@ -1145,7 +1145,7 @@ pub fn check_source_algorithm_types<'a>(
     typed: &'a crate::typed_ast::TypedArena,
     symbols: &SymbolEnv,
 ) -> Result<SourceAlgorithmCheck<'a>, String> {
-    check_source_algorithm_types_with_mode(source, typed, symbols, None)
+    check_source_algorithm_types_with_mode(source, typed, symbols, None, None)
 }
 
 /// Checks Boolean source types provisionally; foundation and proof admission are VC-owned.
@@ -1156,7 +1156,73 @@ pub fn check_source_boolean_algorithm_types<'a>(
     mode_symbols: &SymbolEnv,
     mode: &SymbolId,
 ) -> Result<SourceAlgorithmCheck<'a>, String> {
-    check_source_algorithm_types_with_mode(source, typed, symbols, Some((mode_symbols, mode)))
+    check_source_algorithm_types_with_mode(source, typed, symbols, Some((mode_symbols, mode)), None)
+}
+
+/// Bind executable applications to S-IMPORT origins. VC checks every selected
+/// declaration against its independently validated Boolean body before use.
+pub fn check_importing_boolean_algorithm_types<'a>(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    typed: &'a crate::typed_ast::TypedArena,
+    mode_symbols: &SymbolEnv,
+    mode: &SymbolId,
+) -> Result<SourceAlgorithmCheck<'a>, String> {
+    let (source, symbols) = resolver
+        .source(resolver.entry())
+        .ok_or("boolean.missing_entry")?;
+    let mut visible = false;
+    for (_, owner, row, path) in resolver
+        .imports()
+        .visible_symbols()
+        .ok_or("boolean.interface")?
+    {
+        if row.declaration_kind == "mode" && path.last().is_some_and(|name| name == "Boolean") {
+            if owner.package_id != mode.module().package().as_str()
+                || owner.module_path != mode.module().path().as_str()
+                || row.origin_id != mode.local().as_str()
+            {
+                return Err("boolean.foreign_mode".into());
+            }
+            visible = true;
+        }
+    }
+    if !visible {
+        return Err("boolean.missing_mode".into());
+    }
+    let mut calls = BTreeMap::new();
+    for (_, entry) in resolver.references()?.iter() {
+        let id = entry.site().node();
+        let node = source.arena().node(id).ok_or("boolean.call_site")?;
+        let NameResolution::Resolved(target) = entry.resolution() else {
+            return Err("boolean.call_target".into());
+        };
+        let arity = match node.kind() {
+            K::ApplicationTerm => 4,
+            K::SelectorAccess => 6,
+            _ => return Err("boolean.call_site".into()),
+        };
+        if node.children().len() != arity {
+            return Err("checker.arity".into());
+        }
+        if target.symbol().module() == source.module() {
+            return Err("boolean.call_target".into());
+        }
+        let signature = resolver.signature(target.symbol())?;
+        if signature.len() != 4 {
+            return Err("checker.arity".into());
+        }
+        if signature != ["(", "Boolean", ")", "Boolean"] {
+            return Err("checker.operand-type".into());
+        }
+        calls.insert(id, target.symbol().clone());
+    }
+    check_source_algorithm_types_with_mode(
+        source,
+        typed,
+        symbols,
+        Some((mode_symbols, mode)),
+        Some(&calls),
+    )
 }
 
 fn check_source_algorithm_types_with_mode<'a>(
@@ -1164,6 +1230,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     typed: &'a crate::typed_ast::TypedArena,
     symbols: &SymbolEnv,
     boolean: Option<(&SymbolEnv, &SymbolId)>,
+    calls: Option<&BTreeMap<ResolvedNodeId, SymbolId>>,
 ) -> Result<SourceAlgorithmCheck<'a>, String> {
     use crate::binding_env::{BindingLookupResult, BindingLookupSite};
     use mizar_resolve::names::{SourceVariableReferenceKind as R, SourceVariableScopeResolver};
@@ -1313,22 +1380,16 @@ fn check_source_algorithm_types_with_mode<'a>(
     };
     let items = parts(only(*unit, &K::CompilationUnit)?, &K::ItemList)?;
     let (items, proof_items) = if boolean.is_some() {
-        let [import, rest @ ..] = items else {
-            return Err(invalid());
-        };
-        let mut import_tokens = Vec::new();
-        let mut pending = vec![*import];
-        while let Some(id) = pending.pop() {
-            let current = node(id)?;
-            if let K::Token(token) = current.kind() {
-                import_tokens.push(token.text.as_ref());
-            } else {
-                pending.extend(current.children().iter().rev().copied());
-            }
-        }
-        if import_tokens != ["import", "base", ".", "boolean", ";"] {
+        // The shared occurrence pass requires the explicit Base import.
+        // Only the locked resolver can supply any additional imports.
+        let count = items
+            .iter()
+            .take_while(|id| node(**id).is_ok_and(|n| n.kind() == &K::ImportItem))
+            .count();
+        if count == 0 || (calls.is_none() && count != 1) {
             return Err(invalid());
         }
+        let rest = &items[count..];
         // Following theorem justifications are separate proof obligations.
         let count = if rest.first().is_some_and(|id| {
             node(*id).is_ok_and(|n| {
@@ -1741,6 +1802,9 @@ fn check_source_algorithm_types_with_mode<'a>(
         None
     };
     let term_token = |term| {
+        if calls.is_some_and(|calls| calls.contains_key(&term)) {
+            return Ok(term);
+        }
         if boolean.is_some() && node(term)?.kind() == &K::NumeralTerm {
             let token = only(term, &K::NumeralTerm)?;
             if !matches!(node(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
@@ -2246,6 +2310,19 @@ fn check_source_algorithm_types_with_mode<'a>(
             ),
         );
     }
+    if let Some(calls) = calls {
+        for &id in calls.keys() {
+            if range(id)?.start < range(*body)?.start || range(id)?.end > range(*body)?.end {
+                return Err("boolean.non_executable_call".into());
+            }
+            let [.., open, arg, close] = node(id)?.children() else {
+                return Err(invalid());
+            };
+            tokens(&[(*open, "("), (*close, ")")])?;
+            let argument = only(*arg, &K::TermExpression)?;
+            uses.push((argument, term_token(argument)?, body_context, None, false));
+        }
+    }
     let mut uses = uses
         .into_iter()
         .map(|usage| Ok((range(usage.1)?.start, usage)))
@@ -2411,8 +2488,10 @@ fn check_source_algorithm_types_with_mode<'a>(
     let mut terms = Vec::new();
     let mut lvalue_types = BTreeMap::new();
     for (_, (term, token, context, initialized_binding, is_return)) in uses {
-        if boolean.is_some()
-            && matches!(node(token)?.kind(), K::Token(t) if matches!(t.text.as_ref(), "false" | "true"))
+        let call = calls.and_then(|calls| calls.get(&term));
+        if call.is_some()
+            || boolean.is_some()
+                && matches!(node(token)?.kind(), K::Token(t) if matches!(t.text.as_ref(), "false" | "true"))
         {
             let site = TypedSiteRef::Node(TypedNodeId::new(term.index()));
             let ty = TypeExpressionInput::new(
@@ -2433,9 +2512,14 @@ fn check_source_algorithm_types_with_mode<'a>(
                 binding_types.insert(local, *return_type);
             }
             terms.push(
-                TermInput::new(site, context, range(term)?, TermKind::Numeral)
-                    .with_result_type(ty)
-                    .with_expected_type(expected),
+                if let Some(target) = call {
+                    TermInput::new(site, context, range(term)?, TermKind::AlgorithmApplication)
+                        .with_reference(TermReference::Symbol(target.clone()))
+                } else {
+                    TermInput::new(site, context, range(term)?, TermKind::Numeral)
+                }
+                .with_result_type(ty)
+                .with_expected_type(expected),
             );
             continue;
         }
@@ -16687,6 +16771,7 @@ pub enum TermKind {
     Variable,
     It,
     Numeral,
+    AlgorithmApplication,
     FunctorApplication,
     SelectorAccess,
     StructureConstructor,
@@ -17846,7 +17931,8 @@ impl TermFormulaCheckingState<'_> {
                 ));
                 *status = status.max_partial();
             }
-            TermKind::FunctorApplication
+            TermKind::AlgorithmApplication
+            | TermKind::FunctorApplication
             | TermKind::SelectorAccess
             | TermKind::StructureConstructor
                 if input.result_type.is_none() && input.candidates.is_empty() =>
@@ -19700,6 +19786,7 @@ fn term_kind_name(kind: TermKind) -> &'static str {
         TermKind::Variable => "variable",
         TermKind::It => "it",
         TermKind::Numeral => "numeral",
+        TermKind::AlgorithmApplication => "algorithm_application",
         TermKind::FunctorApplication => "functor_application",
         TermKind::SelectorAccess => "selector_access",
         TermKind::StructureConstructor => "structure_constructor",

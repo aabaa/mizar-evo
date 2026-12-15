@@ -1,0 +1,12 @@
+:: A-CALL, §§20.1.2, 20.7.2, 20.13.1–3. Import the helper with its own body.
+import base.boolean;
+import .helper;
+definition
+  let b be Boolean;
+  terminating algorithm caller(b) -> Boolean
+    ensures not result = b
+  do
+    const saved := invert(b);
+    return saved;
+  end;
+end;

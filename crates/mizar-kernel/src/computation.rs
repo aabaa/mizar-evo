@@ -21,17 +21,45 @@ pub struct BooleanDerivation {
     pub result: bool,
 }
 
+// Only Kernel-derived paths for earlier declarations in this acyclic program.
+// The finite deterministic fragment has one path per admitted input. This is
+// neither a uniqueness premise for arbitrary Algorithms nor E5 evidence.
+type Children<'a> = [(&'a CoreAlgorithm, [BooleanPath; 2])];
+
 fn value(
     core: &CoreIr,
-    id: CoreTermId,
+    mut id: CoreTermId,
     store: &BTreeMap<CoreVarId, u8>,
     ordinals: &TgFiniteOrdinals,
-) -> Option<u8> {
-    match &core.terms().get(id)?.kind {
-        CoreTermKind::Var(variable) => store.get(variable).copied(),
-        CoreTermKind::Numeral(text) => ordinals.numeral(text),
-        _ => None,
+    children: &Children<'_>,
+) -> Result<Option<u8>, &'static str> {
+    let mut calls = Vec::new();
+    let mut actual = loop {
+        match &core.terms().get(id).ok_or("boolean.transition")?.kind {
+            CoreTermKind::Var(variable) => break *store.get(variable).ok_or("boolean.frame")?,
+            CoreTermKind::Numeral(text) => break ordinals.numeral(text).ok_or("boolean.guard")?,
+            CoreTermKind::Apply { functor, args } => {
+                let (_, paths) = children
+                    .iter()
+                    .find(|(a, _)| &a.symbol == functor)
+                    .ok_or("boolean.call_target")?;
+                calls.push(paths);
+                id = args[0];
+            }
+            _ => return Err("boolean.transition"),
+        }
+    };
+    for paths in calls.into_iter().rev() {
+        let (outcome, path) = &paths[usize::from(actual)];
+        if path.is_empty() {
+            return Err("boolean.call_precondition");
+        }
+        let Some(result) = outcome else {
+            return Ok(None);
+        };
+        actual = *result;
     }
+    Ok(Some(actual))
 }
 
 // Executable clauses are equality with any finite prefix of Not. Complete
@@ -41,23 +69,37 @@ fn formula(
     id: CoreFormulaId,
     store: &BTreeMap<CoreVarId, u8>,
     ordinals: &TgFiniteOrdinals,
-) -> Option<bool> {
-    match core.formulas().get(id)?.kind {
-        CoreFormulaKind::Equals { left, right } => ordinals.equals(
-            value(core, left, store, ordinals)?,
-            value(core, right, store, ordinals)?,
-        ),
-        CoreFormulaKind::Not(child) => Some(!formula(core, child, store, ordinals)?),
-        _ => None,
+    children: &Children<'_>,
+) -> Result<Option<bool>, &'static str> {
+    match core.formulas().get(id).ok_or("boolean.profile")?.kind {
+        CoreFormulaKind::Equals { left, right } => {
+            let Some(a) = value(core, left, store, ordinals, children)? else {
+                return Ok(None);
+            };
+            let Some(b) = value(core, right, store, ordinals, children)? else {
+                return Ok(None);
+            };
+            ordinals.equals(a, b).map(Some).ok_or("boolean.guard")
+        }
+        CoreFormulaKind::Not(child) => {
+            Ok(formula(core, child, store, ordinals, children)?.map(|v| !v))
+        }
+        _ => Err("boolean.profile"),
     }
 }
 
 fn term_scope(
     core: &CoreIr,
-    id: CoreTermId,
+    mut id: CoreTermId,
     scope: &BTreeMap<CoreVarId, bool>,
     ordinals: &TgFiniteOrdinals,
+    executable: bool,
 ) -> bool {
+    while executable
+        && let Some(CoreTermKind::Apply { args, .. }) = core.terms().get(id).map(|t| &t.kind)
+    {
+        id = args[0];
+    }
     match core.terms().get(id).map(|t| &t.kind) {
         Some(CoreTermKind::Var(var)) => scope.contains_key(var),
         Some(CoreTermKind::Numeral(text)) => ordinals.numeral(text).is_some(),
@@ -70,12 +112,16 @@ fn formula_scope(
     id: CoreFormulaId,
     scope: &BTreeMap<CoreVarId, bool>,
     ordinals: &TgFiniteOrdinals,
+    executable: bool,
 ) -> bool {
     match core.formulas().get(id).map(|f| &f.kind) {
         Some(CoreFormulaKind::Equals { left, right }) => {
-            term_scope(core, *left, scope, ordinals) && term_scope(core, *right, scope, ordinals)
+            term_scope(core, *left, scope, ordinals, executable)
+                && term_scope(core, *right, scope, ordinals, executable)
         }
-        Some(CoreFormulaKind::Not(child)) => formula_scope(core, *child, scope, ordinals),
+        Some(CoreFormulaKind::Not(child)) => {
+            formula_scope(core, *child, scope, ordinals, executable)
+        }
         _ => false,
     }
 }
@@ -85,6 +131,7 @@ pub(crate) fn state_profile<'a>(
     cfg: &'a ControlFlowOutput,
     mode: &str,
     ordinals: &TgFiniteOrdinals,
+    children: &Children<'_>,
 ) -> Result<(&'a CoreAlgorithm, &'a ControlFlowIr), &'static str> {
     let mut algorithms = core.algorithms().iter();
     let (algorithm_id, algorithm) = algorithms.next().ok_or("boolean.profile")?;
@@ -115,7 +162,15 @@ pub(crate) fn state_profile<'a>(
     }
     // Check all graphs, including unused nodes, before any recursive walk or
     // CFG rebuilding. Formula ids increase strictly with their dependencies.
-    for (_, term) in core.terms().iter() {
+    for (id, term) in core.terms().iter() {
+        if let CoreTermKind::Apply { functor, args } = &term.kind {
+            if !matches!(args.as_slice(), [arg] if arg.index() < id.index())
+                || !children.iter().any(|(a, _)| &a.symbol == functor)
+            {
+                return Err("boolean.call_target");
+            }
+            continue;
+        }
         if !matches!(&term.kind, CoreTermKind::Var(_))
             && !matches!(&term.kind, CoreTermKind::Numeral(text) if ordinals.numeral(text).is_some())
         {
@@ -155,14 +210,15 @@ pub(crate) fn state_profile<'a>(
         .contracts
         .requires
         .iter()
-        .all(|clause| formula_scope(core, *clause, &scope, ordinals))
+        .all(|clause| formula_scope(core, *clause, &scope, ordinals, false))
     {
         return Err("boolean.profile");
     }
     let mut terminal_scope = scope.clone();
     terminal_scope.insert(result.var, false);
     if !algorithm.contracts.ensures.iter().all(|clause| {
-        Some(*clause) == result.ty_guard || formula_scope(core, *clause, &terminal_scope, ordinals)
+        Some(*clause) == result.ty_guard
+            || formula_scope(core, *clause, &terminal_scope, ordinals, false)
     }) {
         return Err("boolean.profile");
     }
@@ -191,7 +247,7 @@ pub(crate) fn state_profile<'a>(
                         || nested
                             && (binder.role.as_str() != "local:const"
                                 || binder.source_name.is_some())
-                        || !term_scope(core, *value, &scope, ordinals)
+                        || !term_scope(core, *value, &scope, ordinals, true)
                         || !variables.insert(binder.var)
                     {
                         return Err("boolean.profile");
@@ -206,7 +262,7 @@ pub(crate) fn state_profile<'a>(
                 }
                 S::AssignLocal { target, value } => {
                     if scope.get(target) != Some(&true)
-                        || !term_scope(core, *value, &scope, ordinals)
+                        || !term_scope(core, *value, &scope, ordinals, true)
                     {
                         return Err("boolean.frame");
                     }
@@ -216,14 +272,14 @@ pub(crate) fn state_profile<'a>(
                     then_body,
                     else_body,
                 } => {
-                    if !formula_scope(core, *condition, &scope, ordinals) {
+                    if !formula_scope(core, *condition, &scope, ordinals, true) {
                         return Err("boolean.profile");
                     }
                     for branch in [then_body, else_body] {
                         pending.push((branch.as_slice(), scope.clone(), true));
                     }
                 }
-                S::Return(Some(term)) if term_scope(core, *term, &scope, ordinals) => {}
+                S::Return(Some(term)) if term_scope(core, *term, &scope, ordinals, true) => {}
                 S::Fail => {}
                 _ => return Err("boolean.profile"),
             }
@@ -264,6 +320,7 @@ fn trace(
     flow: &ControlFlowIr,
     ordinals: &TgFiniteOrdinals,
     input: u8,
+    children: &Children<'_>,
 ) -> Result<BooleanPath, &'static str> {
     let mut store = BTreeMap::from([(algorithm.params[0].var, input)]);
     let mut block = flow.entry;
@@ -283,8 +340,9 @@ fn trace(
                     value: Some(term),
                     ..
                 } => {
-                    let actual =
-                        value(core, *term, &store, ordinals).ok_or("boolean.transition")?;
+                    let Some(actual) = value(core, *term, &store, ordinals, children)? else {
+                        return Ok((None, path));
+                    };
                     if store.insert(binder.var, actual).is_some() {
                         return Err("boolean.frame");
                     }
@@ -293,8 +351,9 @@ fn trace(
                     target,
                     value: term,
                 } => {
-                    let actual =
-                        value(core, *term, &store, ordinals).ok_or("boolean.transition")?;
+                    let Some(actual) = value(core, *term, &store, ordinals, children)? else {
+                        return Ok((None, path));
+                    };
                     *store.get_mut(target).ok_or("boolean.frame")? = actual;
                 }
                 S::If { .. } | S::Return(_) | S::Fail => {}
@@ -308,17 +367,13 @@ fn trace(
                 then_block,
                 else_block,
             } => {
-                block = if formula(core, condition, &store, ordinals).ok_or("boolean.transition")? {
-                    then_block
-                } else {
-                    else_block
+                let Some(branch) = formula(core, condition, &store, ordinals, children)? else {
+                    return Ok((None, path));
                 };
+                block = if branch { then_block } else { else_block };
             }
             Exit::Return(Some(term)) => {
-                return Ok((
-                    Some(value(core, term, &store, ordinals).ok_or("boolean.transition")?),
-                    path,
-                ));
+                return Ok((value(core, term, &store, ordinals, children)?, path));
             }
             Exit::Fail => return Ok((None, path)),
             _ => return Err("boolean.transition"),
@@ -336,36 +391,65 @@ pub fn boolean_paths(
     mode: &str,
     ordinals: &TgFiniteOrdinals,
 ) -> Result<[BooleanPath; 2], &'static str> {
-    let (algorithm, flow) = state_profile(core, cfg, mode, ordinals)?;
-    let check = |input| {
-        let mut bindings = BTreeMap::from([(algorithm.params[0].var, input)]);
-        for clause in &algorithm.contracts.requires {
-            if !formula(core, *clause, &bindings, ordinals).ok_or("boolean.profile")? {
-                return Ok((None, Vec::new()));
-            }
+    boolean_program_paths(core, cfg, mode, ordinals, &[])
+}
+
+/// Replay the complete dependency-first program. No caller-supplied outcome,
+/// interface status or terminating flag can replace a child derivation.
+pub fn boolean_program_paths(
+    core: &CoreIr,
+    cfg: &ControlFlowOutput,
+    mode: &str,
+    ordinals: &TgFiniteOrdinals,
+    dependencies: &[(&CoreIr, &ControlFlowOutput)],
+) -> Result<[BooleanPath; 2], &'static str> {
+    let mut children = Vec::new();
+    let verify = |core: &CoreIr, cfg: &ControlFlowOutput, children: &Children<'_>| {
+        let (algorithm, flow) = state_profile(core, cfg, mode, ordinals, children)?;
+        if children.iter().any(|(a, _)| a.symbol == algorithm.symbol) {
+            return Err("boolean.call_target");
         }
-        let (returned, path) = trace(core, algorithm, flow, ordinals, input)?;
-        if let Some(returned) = returned {
-            bindings.insert(
-                algorithm.result.as_ref().ok_or("boolean.guard")?.var,
-                returned,
-            );
-            for clause in &algorithm.contracts.ensures {
-                // Core's no-plain-clause placeholder is this exact already
-                // checked complete result guard, satisfied by the returned bit.
-                if Some(*clause) == algorithm.result.as_ref().and_then(|binder| binder.ty_guard) {
-                    continue;
-                }
-                if !formula(core, *clause, &bindings, ordinals).ok_or("boolean.profile")? {
-                    return Err("boolean.e2_postcondition");
+        let check = |input| {
+            let mut bindings = BTreeMap::from([(algorithm.params[0].var, input)]);
+            for clause in &algorithm.contracts.requires {
+                if !formula(core, *clause, &bindings, ordinals, children)?
+                    .ok_or("boolean.profile")?
+                {
+                    return Ok((None, Vec::new()));
                 }
             }
-        } else if algorithm.declared_terminating {
-            return Err("boolean.e4_failure");
-        }
-        Ok((returned, path))
+            let (returned, path) = trace(core, algorithm, flow, ordinals, input, children)?;
+            if let Some(returned) = returned {
+                bindings.insert(
+                    algorithm.result.as_ref().ok_or("boolean.guard")?.var,
+                    returned,
+                );
+                for clause in &algorithm.contracts.ensures {
+                    // Core's no-plain-clause placeholder is this exact already
+                    // checked complete result guard, satisfied by the returned bit.
+                    if Some(*clause) == algorithm.result.as_ref().and_then(|binder| binder.ty_guard)
+                    {
+                        continue;
+                    }
+                    if !formula(core, *clause, &bindings, ordinals, children)?
+                        .ok_or("boolean.profile")?
+                    {
+                        return Err("boolean.e2_postcondition");
+                    }
+                }
+            } else if algorithm.declared_terminating {
+                return Err("boolean.e4_failure");
+            }
+            Ok((returned, path))
+        };
+        Ok([check(0)?, check(1)?])
     };
-    Ok([check(0)?, check(1)?])
+    for &(callee, flow) in dependencies {
+        let paths = verify(callee, flow, &children)?;
+        let (_, row) = callee.algorithms().iter().next().ok_or("boolean.profile")?;
+        children.push((row, paths));
+    }
+    verify(core, cfg, &children)
 }
 
 /// T1/T8 instance in the authenticated Core. Both guards and the entire sole
@@ -414,8 +498,8 @@ pub fn check_boolean_return(
         return Err("e5.input");
     }
     let (algorithm, flow) = boolean_profile(core, cfg, mode, ordinals).ok_or("e5.profile")?;
-    let (returned, path) =
-        trace(core, algorithm, flow, ordinals, u8::from(input)).map_err(|_| "e5.transition")?;
+    let (returned, path) = trace(core, algorithm, flow, ordinals, u8::from(input), &[])
+        .map_err(|_| "e5.transition")?;
     if path != record.path {
         return Err("e5.transition");
     }

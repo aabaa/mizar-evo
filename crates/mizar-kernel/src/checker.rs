@@ -5270,7 +5270,8 @@ pub(crate) fn boolean_profile<'a>(
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
     // E5 additionally requires the original direct identity contract and body.
-    let (algorithm, flow) = crate::computation::state_profile(core, cfg, mode, ordinals).ok()?;
+    let (algorithm, flow) =
+        crate::computation::state_profile(core, cfg, mode, ordinals, &[]).ok()?;
     let parameter = &algorithm.params[0];
     let result = algorithm.result.as_ref()?;
     if core.terms().len() > 32
