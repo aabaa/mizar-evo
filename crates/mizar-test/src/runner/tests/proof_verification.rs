@@ -832,6 +832,37 @@ end;";
     }
 
     #[test]
+    fn m_view_nested_constructor_checks_both_preceding_fields() {
+        use mizar_checker::source_structure_semantics::SourceStructurePayloadError::TypeMismatch;
+        use mizar_core::core_ir::ObligationSeedKind::TheoremProof;
+
+        let definitions = "definition let i be set; let j be set;
+ struct Entry[i,j] where field item -> set; end;
+end;
+definition
+ struct Frame where field first -> set; field second -> set; field data -> Entry[first,second]; end;
+end;";
+        let term = "Frame(data:Entry[s,t](item:u),second:t,first:s)";
+        let claim = |goal: &str| m_view_theorem(definitions, goal, "s,t,u being set");
+        for goal in [
+            "Frame(first:s,second:t,data:Entry[s,t](item:u)).data.item = u".to_owned(),
+            format!("{term}.data.item = u"),
+            format!("{term}.first = s"),
+        ] {
+            let core = m_view_kernel(&claim(&goal)).unwrap();
+            assert!(core.obligation_seeds().iter().any(|(_, seed)| {
+                seed.kind == TheoremProof && !seed.context.is_empty()
+            }));
+        }
+        // Selecting first must still check both actuals of the unused data field.
+        for actuals in ["[u,t]", "[s,u]", "[t,s]"] {
+            let wrong = term.replace("[s,t]", actuals);
+            m_view_checker_refusal(&claim(&format!("{wrong}.first = s")), TypeMismatch);
+        }
+        m_view_unproved(&claim(&format!("{term}.data.item = t")), TheoremProof);
+    }
+
+    #[test]
     fn m_view_selector_actual_uses_receiver_instance() {
         let text = "definition let T be type;
  struct SelectorGeneric[T] where field item -> T; end;
