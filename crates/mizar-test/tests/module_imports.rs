@@ -6,6 +6,7 @@ use mizar_artifact::{
 };
 use mizar_build::planner::read_cargo_workspace;
 use mizar_checker::source_sequent::{check_imported_source_sequent, check_module_references};
+use mizar_driver::driver::prove_imported_source_sequent;
 use mizar_proof::{
     claim::{evaluate_imported_source_sequent, publish_predicate_contract, source_claim_identity},
     policy::VerifierPolicy,
@@ -554,6 +555,17 @@ fn canonical_reload_is_bound_to_the_entire_source_closure() {
 
 // Saved ordered RUP witness for the M1a encoding. Its validity is checked anew.
 const RUP: &[u8] = b"63 0 16 32 48 62 53 49 50 3 15 51 19 31 35 47 60 57 54 13 55 29 58 45 37 11 27 41 38 9 25 39 0\n";
+// Exact text LRAT from the pinned isolated CLI for the two premise counts.
+const TRANSITIVE_LRAT: &[u8] =
+    b"63 27 0 62 53 0\n64 -28 0 62 60 0\n65 4 0 63 49 0\n66 5 0 63 50 0\n\
+    67 6 0 63 51 0\n68 29 0 64 57 0\n69 -2 0 64 58 0\n70 12 0 66 65 3 0\n\
+    71 17 0 67 66 19 0\n72 22 0 67 65 35 0\n73 1 0 68 54 0\n74 3 0 68 55 0\n\
+    75 13 0 70 16 15 0\n76 18 0 71 32 31 0\n77 23 0 72 48 47 0\n78 14 0 75 73 13 0\n\
+    79 19 0 76 74 29 0\n80 -24 0 77 69 45 0\n81 7 0 80 37 0\n82 -25 0 80 41 0\n\
+    83 15 0 81 78 11 0\n84 20 0 81 79 27 0\n85 8 0 82 38 0\n86 -10 0 82 39 0\n\
+    87 9 0 85 83 9 0\n88 0 87 86 84 25 0\n";
+const SINGLE_LRAT: &[u8] = b"43 d 40 0\n44 19 0 43 37 0\n45 -20 0 43 41 0\n46 2 0 44 33 0\n\
+    47 3 0 44 34 0\n48 4 0 44 35 0\n49 1 0 45 38 0\n50 0 49 45 39 0\n";
 const STALE: &str = "claim closure differs from current source, evidence or policy";
 const TRANSITIVITY: &str = "import old.subset;
 theorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;";
@@ -601,6 +613,33 @@ impl Workspace {
             &BTreeMap::from([(producer.clone(), fields["summary"].clone())]),
         )
     }
+}
+
+fn verify_import(
+    resolver: &ModuleResolver,
+    export: &CanonicalJson,
+    proof: &[u8],
+) -> mizar_proof::claim::SequentEvidence {
+    let policy = publish_policy();
+    let saved = evaluate_imported_source_sequent(resolver, export, snapshot(), &policy, |_| {
+        Ok(proof.to_vec())
+    })
+    .unwrap();
+    if let Some(path) = std::env::var_os("MIZAR_SAT_CHECK_CADICAL") {
+        let (live, wire, problem) = prove_imported_source_sequent(
+            resolver,
+            export,
+            snapshot(),
+            &policy,
+            path.as_ref(),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(wire, saved.1);
+        assert_eq!(problem, saved.2);
+        live.validate_stored(saved.0.record()).unwrap();
+    }
+    saved
 }
 
 #[test]
@@ -672,12 +711,12 @@ fn strict_import_checks_the_citing_theorem() {
         .unwrap_err(),
         "source sequent requires an exact publish policy"
     );
-    let verify = |proof| {
-        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &publish_policy(), proof)
-            .unwrap()
-    };
-    let (direct, wire, problem) = verify(None);
-    let (sat, proposal, checked) = verify(Some(RUP));
+    let (other, wire, problem) = verify_import(&resolver, &export, TRANSITIVE_LRAT);
+    let (sat, proposal, checked) =
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &publish_policy(), |_| {
+            Ok(RUP.to_vec())
+        })
+        .unwrap();
     assert_eq!(wire, proposal);
     assert_eq!(problem, checked);
     assert_eq!(problem.target_vc().algorithm_id, binding.algorithm_id());
@@ -686,11 +725,8 @@ fn strict_import_checks_the_citing_theorem() {
         problem,
         EncodedSatProblem::from_source_sequent(&check, &vcs.debug_text(), &wire).unwrap()
     );
-    assert_ne!(direct.record(), sat.record());
-    for (claim, method) in [
-        (&direct, "signed-elimination/v1"),
-        (&sat, "text-lrat/ordered-rup/v1"),
-    ] {
+    assert_ne!(other.record(), sat.record());
+    for claim in [&sat, &other] {
         let record = claim.record();
         assert!(record.proof_evidence);
         assert_eq!(record.profile, "publish");
@@ -713,7 +749,7 @@ fn strict_import_checks_the_citing_theorem() {
             .unwrap();
         assert_eq!(result.authority, "dependency");
         let evidence = result.evidence_target.as_ref().unwrap();
-        assert!(evidence.contains(method));
+        assert!(evidence.contains("text-lrat/ordered-rup/v1"));
         assert!(evidence.contains(&format!(
             "input={} provenance={}",
             input.input_hash().to_lower_hex(),
@@ -723,12 +759,14 @@ fn strict_import_checks_the_citing_theorem() {
     }
     let saved = read_claim_closure(&claim_closure_json(sat.record()).unwrap()).unwrap();
     let fresh = w.reload(TRANSITIVITY, &producer, &export).unwrap();
-    evaluate_imported_source_sequent(&fresh, &export, snapshot(), &publish_policy(), Some(RUP))
-        .unwrap()
-        .0
-        .validate_stored(&saved)
-        .unwrap();
-    assert_eq!(direct.validate_stored(&saved).unwrap_err(), STALE);
+    evaluate_imported_source_sequent(&fresh, &export, snapshot(), &publish_policy(), |_| {
+        Ok(RUP.to_vec())
+    })
+    .unwrap()
+    .0
+    .validate_stored(&saved)
+    .unwrap();
+    assert_eq!(other.validate_stored(&saved).unwrap_err(), STALE);
     let another = BuildSnapshotId::from_published_schema_str(&format!(
         "mizar-session-build-snapshot-v1:{}",
         "05".repeat(32)
@@ -741,9 +779,10 @@ fn strict_import_checks_the_citing_theorem() {
             publish_policy().with_instance_search_limits(Some([5, 3, 0, 1])),
         ),
     ] {
-        let claim = evaluate_imported_source_sequent(&fresh, &export, id, &policy, Some(RUP))
-            .unwrap()
-            .0;
+        let claim =
+            evaluate_imported_source_sequent(&fresh, &export, id, &policy, |_| Ok(RUP.to_vec()))
+                .unwrap()
+                .0;
         assert_eq!(claim.validate_stored(&saved).unwrap_err(), STALE);
     }
 }
@@ -756,6 +795,9 @@ fn strict_import_requires_the_exact_witness_and_policy() {
     };
     let w = Workspace::new();
     let (producer, export) = w.published();
+    let single = TRANSITIVITY.replace("X c= Y & Y c= Z holds X c= Z", "X c= Y holds X c= Y");
+    let other = w.reload(&single, &producer, &export).unwrap();
+    verify_import(&other, &export, SINGLE_LRAT);
     let resolver = w.reload(TRANSITIVITY, &producer, &export).unwrap();
     assert_eq!(
         read_claim_closure(&export).unwrap_err(),
@@ -773,8 +815,10 @@ fn strict_import_requires_the_exact_witness_and_policy() {
         early.reason(),
         PortfolioEarlyStopReason::ObservedClassNotSelectable
     );
-    let verify = |policy: &VerifierPolicy, proof: Option<&[u8]>| {
-        evaluate_imported_source_sequent(&resolver, &export, snapshot(), policy, proof)
+    let verify = |policy: &VerifierPolicy, proof: &[u8]| {
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), policy, |_| {
+            Ok(proof.to_vec())
+        })
     };
     for unsupported in [
         VerifierPolicy::development(),
@@ -782,7 +826,7 @@ fn strict_import_requires_the_exact_witness_and_policy() {
         policy.clone().with_kernel_evidence_formats([]),
     ] {
         assert_eq!(
-            verify(&unsupported, Some(RUP)).unwrap_err(),
+            verify(&unsupported, RUP).unwrap_err(),
             "source sequent requires an exact publish policy"
         );
     }
@@ -791,17 +835,48 @@ fn strict_import_requires_the_exact_witness_and_policy() {
             .clone()
             .with_effective_context(hash_text("other"), vec!["other".into()], true, None);
     assert_eq!(
-        verify(&foreign, Some(RUP)).unwrap_err(),
+        verify(&foreign, RUP).unwrap_err(),
         "source-sequent.import.policy_context"
     );
-    for proof in [b"1 0 0\n".as_slice(), &RUP[..RUP.len() - 3], b""] {
+    for proof in [
+        b"1 0 0\n".as_slice(),
+        &RUP[..RUP.len() - 3],
+        b"",
+        SINGLE_LRAT,
+    ] {
+        assert_eq!(verify(&policy, proof).unwrap_err(), "invalid LRAT proof");
+    }
+    let oversized = vec![b' '; mizar_kernel::sat_checker::MAX_LRAT_BYTES + 1];
+    for proof in [oversized.as_slice(), b"5000001 0 1 2 0\n"] {
         assert_eq!(
-            verify(&policy, Some(proof)).unwrap_err(),
-            "invalid LRAT proof"
+            verify(&policy, proof).unwrap_err(),
+            "LRAT resource limit exceeded"
         );
     }
-    let current = verify(&policy, Some(RUP)).unwrap().0;
-    for fault in 0..3 {
+    assert_eq!(
+        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &policy, |_| {
+            Err("LRAT producer failed".into())
+        })
+        .unwrap_err(),
+        "LRAT producer failed"
+    );
+    // The live positive above establishes that isolation is available.
+    if std::env::var_os("MIZAR_SAT_CHECK_CADICAL").is_some() {
+        assert_eq!(
+            prove_imported_source_sequent(
+                &resolver,
+                &export,
+                snapshot(),
+                &policy,
+                &w.root,
+                &Default::default(),
+            )
+            .unwrap_err(),
+            "registration producer must be a regular file"
+        );
+    }
+    let current = verify(&policy, RUP).unwrap().0;
+    for fault in 0..4 {
         let mut saved = current.record().clone();
         let result = saved
             .records
@@ -811,7 +886,11 @@ fn strict_import_requires_the_exact_witness_and_policy() {
         match fault {
             0 => result.authority = "solver_trusted_batsat".into(),
             1 => result.dependencies.clear(),
-            _ => result.evidence_hash = Some(hash_text("foreign").to_lower_hex()),
+            2 => result.evidence_hash = Some(hash_text("foreign").to_lower_hex()),
+            _ => {
+                let target = result.evidence_target.as_mut().unwrap();
+                *target = target.replace("text-lrat/ordered-rup/v1", "signed-elimination/v1");
+            }
         }
         let stored = read_claim_closure(&claim_closure_json(&saved).unwrap()).unwrap();
         assert_eq!(current.validate_stored(&stored).unwrap_err(), STALE);
@@ -828,11 +907,17 @@ fn strict_import_keeps_the_missing_inclusion_unproved() {
     let (core, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
     assert_eq!(vcs.vcs()[0].premises.len(), 1);
     assert_eq!(
-        evaluate_imported_source_sequent(&resolver, &export, snapshot(), &publish_policy(), None)
-            .unwrap_err(),
+        evaluate_imported_source_sequent(
+            &resolver,
+            &export,
+            snapshot(),
+            &publish_policy(),
+            |_| panic!("unexpected SAT production")
+        )
+        .unwrap_err(),
         "no guarded Vampire candidate for source sequent"
     );
-    // Exercise both independent checks even though the search produced no candidate.
+    // Check the same nonproof at the Kernel boundary despite the failed search.
     let digest = mizar_session::bridge_fingerprint_hash(
         "mizar-atp/source-sequent/v1",
         format!("{}\n{}", core.debug_text(), vcs.debug_text()).as_bytes(),
@@ -848,14 +933,12 @@ fn strict_import_keeps_the_missing_inclusion_unproved() {
         wire.as_bytes(),
     )
     .unwrap();
-    assert_eq!(
-        problem.check_source_elimination().unwrap_err(),
-        "source-sequent.kernel.incomplete_elimination"
-    );
-    assert_eq!(
-        mizar_kernel::sat_checker::check_lrat(&problem, RUP).unwrap_err(),
-        "invalid LRAT proof"
-    );
+    for proof in [RUP, TRANSITIVE_LRAT, SINGLE_LRAT] {
+        assert_eq!(
+            mizar_kernel::sat_checker::check_lrat(&problem, proof).unwrap_err(),
+            "invalid LRAT proof"
+        );
+    }
 }
 
 #[test]
@@ -863,9 +946,7 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
     let w = Workspace::new();
     let (old, export) = w.published();
     let before = w.reload(TRANSITIVITY, &old, &export).unwrap();
-    let (saved, candidate, original) =
-        evaluate_imported_source_sequent(&before, &export, snapshot(), &publish_policy(), None)
-            .unwrap();
+    let (saved, candidate, original) = verify_import(&before, &export, TRANSITIVE_LRAT);
     let manifest = fs::read_to_string(w.root.join("app/Cargo.toml")).unwrap();
     w.write(
         "app/Cargo.toml",
@@ -882,9 +963,7 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
     );
     let after = w.reload(TRANSITIVITY, &new, &updated).unwrap();
     assert_eq!(before.summary().source_hash, after.summary().source_hash);
-    let (current, _, problem) =
-        evaluate_imported_source_sequent(&after, &updated, snapshot(), &publish_policy(), None)
-            .unwrap();
+    let (current, _, problem) = verify_import(&after, &updated, TRANSITIVE_LRAT);
     assert_ne!(
         current.record().policy_fingerprint,
         saved.record().policy_fingerprint
@@ -933,8 +1012,14 @@ fn strict_import_rejects_unavailable_and_uncited_contracts() {
     ] {
         let graph = w.reload(&client, &producer, &export).unwrap();
         assert_eq!(
-            evaluate_imported_source_sequent(&graph, &export, snapshot(), &publish_policy(), None)
-                .unwrap_err(),
+            evaluate_imported_source_sequent(
+                &graph,
+                &export,
+                snapshot(),
+                &publish_policy(),
+                |_| panic!("unexpected SAT production")
+            )
+            .unwrap_err(),
             expected
         );
     }
@@ -983,7 +1068,7 @@ fn strict_import_reconstructs_the_exact_export_before_search() {
                 &changed,
                 snapshot(),
                 &publish_policy(),
-                None
+                |_| panic!("unexpected SAT production")
             )
             .unwrap_err(),
             "source-sequent.export.contract_mismatch"
@@ -1024,10 +1109,7 @@ fn strict_import_does_not_observe_an_interrupted_replacement() {
     );
     w.write("v1/src/subset.miz", SUBSET);
     let restored = w.reload(TRANSITIVITY, &producer, &read).unwrap();
-    let claim =
-        evaluate_imported_source_sequent(&restored, &read, snapshot(), &publish_policy(), None)
-            .unwrap()
-            .0;
+    let claim = verify_import(&restored, &read, TRANSITIVE_LRAT).0;
     assert_eq!(claim.record().decisions[0].disposition, "independent");
 }
 

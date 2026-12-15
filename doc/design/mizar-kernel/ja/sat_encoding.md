@@ -62,11 +62,6 @@ Proof が再検査した現在の VC の射影とともに翻訳時の対象と�
 符号化だけでは証明にならない。末尾の任意の `reflexivity` はこの object のみを
 指定し、Kernel が自己等号を構成する。余分な式や名前は SAT の前に拒否する。
 
-直接証拠の `check_source_elimination` は SAT を呼ばず同じ符号付きの式を用いる。
-偽の目標、逆向きの例、出現順の順向きの例を一巡する。否定で符号を反転し、真の連言と
-偽の選言を分解する。真の二項選言の一方が偽なら他方を得る。ガードには全連言肢を要求し、
-完全に同じ原子の正負を導出したときだけ成功する。
-
 ## Task-26 instantiation scope
 
 最初の source-backed implementation は `formula_evidence::ParsedKernelEvidence`

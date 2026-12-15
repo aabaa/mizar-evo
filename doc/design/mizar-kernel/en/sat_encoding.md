@@ -70,14 +70,6 @@ derived assertions, so refutation suffices. Encoding alone gives no proof.
 An optional final `reflexivity` names only this object. The Kernel constructs
 its self-equality. Additional formulas or names refuse before SAT.
 
-For direct evidence, `check_source_elimination` consumes the same signed
-formulas before any SAT invocation. Start with the false goal, then the
-reverse instance and the forward instances in occurrence order. Negation
-flips the sign. Split true conjunctions and false disjunctions. From a true
-binary disjunction and a refuted side infer the other side. All conjuncts
-must hold to use a guard. Require opposite signs on the same complete atom
-in this single pass. Incomplete elimination gives no proof.
-
 ## Task-26 Instantiation Scope
 
 The first source-backed implementation consumes a

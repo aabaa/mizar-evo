@@ -381,62 +381,6 @@ impl EncodedSatProblem {
         .map_err(|error| format!("{error:?}"))
     }
 
-    /// Replay the signed instances directly, without SAT search. The negative
-    /// instance supplies the witness facts before the forward implications.
-    pub fn check_source_elimination(&self) -> Result<(), &'static str> {
-        const INVALID: &str = "source-sequent.kernel.incomplete_elimination";
-        fn known(f: &Formula, sign: bool, facts: &[(bool, &Atom)]) -> bool {
-            match f {
-                Formula::Atom(atom) => facts.contains(&(sign, atom)),
-                Formula::Not(child) => known(child, !sign, facts),
-                Formula::And(xs) if sign => xs.iter().all(|x| known(x, true, facts)),
-                _ => false,
-            }
-        }
-        fn derive<'a>(f: &'a Formula, sign: bool, facts: &mut Vec<(bool, &'a Atom)>) {
-            match f {
-                Formula::Atom(atom) => facts.push((sign, atom)),
-                Formula::Not(child) => derive(child, !sign, facts),
-                Formula::And(xs) if sign => xs.iter().for_each(|x| derive(x, true, facts)),
-                Formula::Or(xs) if !sign => xs.iter().for_each(|x| derive(x, false, facts)),
-                Formula::Or(xs) => {
-                    if let [a, b] = xs.as_slice() {
-                        if known(a, false, facts) {
-                            derive(b, true, facts);
-                        } else if known(b, false, facts) {
-                            derive(a, true, facts);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Canonical order groups the instances by occurrence before the goal.
-        let [forward @ .., reverse, goal] = self.assertions() else {
-            return Err(INVALID);
-        };
-        if goal.assertion_kind != ASSERTION_KIND_FINAL_GOAL
-            || goal.asserted_true
-            || forward.iter().chain([reverse]).any(|row| {
-                row.assertion_kind != ASSERTION_KIND_SUBSTITUTION_INSTANCE || !row.asserted_true
-            })
-        {
-            return Err(INVALID);
-        }
-        let mut facts = Vec::new();
-        for row in [goal, reverse].into_iter().chain(forward) {
-            derive(&row.formula, row.asserted_true, &mut facts);
-        }
-        if facts
-            .iter()
-            .any(|(sign, atom)| facts.contains(&(!sign, atom)))
-        {
-            Ok(())
-        } else {
-            Err(INVALID)
-        }
-    }
-
     #[must_use]
     pub const fn schema_version(&self) -> u16 {
         self.schema_version
