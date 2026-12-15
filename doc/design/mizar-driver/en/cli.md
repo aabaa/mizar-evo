@@ -46,6 +46,15 @@ package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 
+`cargo mizar watch` runs check initially and on changes. Poll the locked
+workspace inventory and the selected packages and their dependencies for
+source and Cargo input changes. Recheck the selection serially, coalescing
+edits between polls. Drop results if the inputs differ at completion.
+Keep watching after errors, including missing locks. Emit one status per
+stable change on stderr or one command record per line in JSON mode.
+Interrupt to stop or use `--count N` (positive, watch only) to exit with
+the last status after N reports. No incremental reuse or client build.
+
 `fmt --check` checks selected UTF-8 Mizar files for Session normalization and
 a final newline on nonempty text. It never rewrites sources. `clean --package
 NAME` removes only validated [Cache Store](../../mizar-cache/en/cache_store.md)

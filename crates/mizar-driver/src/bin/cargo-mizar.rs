@@ -21,7 +21,7 @@ use mizar_session::{
 };
 use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Read,
     os::{
@@ -39,13 +39,14 @@ fn main() -> ExitCode {
     let mut args = args.iter().map(|arg| arg.to_str());
     let mut package = None;
     let mut format = None;
+    let mut count = None;
     let mut workspace = false;
     let mut locked = false;
     let mut offline = false;
     let mut check = false;
     let usage = || {
         eprintln!(
-            "usage: cargo mizar <check|verify|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script"
+            "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script"
         );
         ExitCode::from(CliExitCode::Usage.process_code() as u8)
     };
@@ -58,6 +59,15 @@ fn main() -> ExitCode {
             Some("--locked") if !locked => locked = true,
             Some("--offline") if !offline => offline = true,
             Some("--check") if !check => check = true,
+            Some("--count") if command == "watch" && count.is_none() => {
+                let Some(Some(n)) = args.next() else {
+                    return usage();
+                };
+                count = n.parse::<usize>().ok().filter(|n| *n > 0);
+                if count.is_none() {
+                    return usage();
+                }
+            }
             Some("--package") if package.is_none() => match args.next() {
                 Some(Some(name)) if !name.is_empty() && !name.starts_with('-') => {
                     package = Some(name)
@@ -73,7 +83,7 @@ fn main() -> ExitCode {
     }
     if !matches!(
         command,
-        "check" | "verify" | "diagnostics" | "build" | "fmt" | "clean"
+        "check" | "verify" | "watch" | "diagnostics" | "build" | "fmt" | "clean"
     ) || workspace && package.is_some()
         || check != (command == "fmt")
         || command == "clean" && package.is_none()
@@ -83,18 +93,77 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    let result = dispatch(command, package);
-    if format == Some("json") {
-        println!(
-            "{}",
-            serde_json::json!({
-                "schema_version": 1, "kind": "command_finished", "command": command,
-                "success": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
-            })
-        );
-    } else if let Err(error) = &result {
-        eprintln!("cargo mizar: {error}");
-    }
+    let watch = command == "watch";
+    // Build's inventory includes paths, but not source contents. Follow its
+    // dependency edges even when verification failed before loading an import.
+    let observe = || {
+        let root = env::current_dir().map_err(|e| e.to_string())?;
+        let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
+        let toolchain = env!("CARGO_PKG_VERSION")
+            .parse()
+            .map_err(|_| "invalid version")?;
+        let inputs =
+            default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
+        let packages = read_cargo_workspace(&workspace, &toolchain)?;
+        let mut pending = packages
+            .iter()
+            .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        let mut manifests = Vec::new();
+        let mut sources = Vec::new();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            let p = &packages[key];
+            pending.extend(p.dependencies.values());
+            manifests.push(default_runtime_hash(&p.root, None));
+            for file in &p.files {
+                let path = p.root.join(&file.normalized_path);
+                sources.push(
+                    fs::read(path)
+                        .map(|bytes| blake3::hash(&bytes))
+                        .map_err(|e| e.kind()),
+                );
+            }
+        }
+        Ok::<_, String>((inputs, packages, manifests, sources))
+    };
+    let mut previous = None;
+    let result = loop {
+        let before = watch.then(observe);
+        if watch && before == previous {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            continue;
+        }
+        let result = match &before {
+            Some(Err(error)) => Err(error.clone().into()),
+            _ => dispatch(if watch { "check" } else { command }, package),
+        };
+        if watch && before != Some(observe()) {
+            continue;
+        }
+        if format == Some("json") {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": command,
+                    "success": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
+                })
+            );
+        } else if let Err(error) = &result {
+            eprintln!("cargo mizar: {error}");
+        } else if watch {
+            eprintln!("cargo mizar: check passed");
+        }
+        if !watch || count == Some(1) {
+            break result;
+        }
+        count = count.map(|n| n - 1);
+        previous = before;
+    };
     let code = if result.is_ok() {
         CliExitCode::Success
     } else {
