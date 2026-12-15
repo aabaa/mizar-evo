@@ -1022,6 +1022,8 @@ pub enum DefinitionExpr {
     EmptySet,
     Enumeration(BTreeSet<Self>),
     App(usize, Vec<Self>),
+    /// Earlier structure index and all stored values in declaration order.
+    Constructor(usize, Vec<Self>),
     /// Earlier structure index, member position in its sealed layout, receiver.
     Select(usize, usize, Box<Self>),
     True,
@@ -1522,12 +1524,54 @@ impl Definitions<'_> {
                 }
                 return Ok((E::Enumeration(elements), Radix::Set));
             }
+            K::StructureConstructor => {
+                let [head, open, args @ .., close] = r.nodes(node)? else {
+                    return Err(invalid());
+                };
+                r.tokens(&[(*open, "("), (*close, ")")])?;
+                let name = r.local_name(*head)?;
+                if self.binding(name).is_some() {
+                    return Err(invalid());
+                }
+                let owner = self
+                    .roots
+                    .iter()
+                    .enumerate()
+                    .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
+                    .ok_or("checker.definition.unknown")?;
+                let mut values = BTreeMap::new();
+                for arg in r.separated(args)? {
+                    let [field, colon, value] = r.parts(arg, &K::FieldArgument)?;
+                    r.tokens(&[(colon, ":")])?;
+                    let (value, Radix::Set) = self.term(value)? else {
+                        return Err("checker.definition.operand_type".into());
+                    };
+                    if values.insert(r.identifier(field)?, value).is_some() {
+                        return Err(invalid());
+                    }
+                }
+                let [structure] = self.structures[&self.items[owner].symbol].structures() else {
+                    return Err(invalid());
+                };
+                let fields = structure
+                    .members()
+                    .iter()
+                    .map(|m| values.remove(m.spelling()).ok_or_else(invalid))
+                    .collect::<Result<_, _>>()?;
+                if !values.is_empty() {
+                    return Err(invalid());
+                }
+                return Ok((E::Constructor(owner, fields), Radix::Structure(owner)));
+            }
             K::SelectorAccess => {
                 let [base, dot, field] = r.parts(node, &K::SelectorAccess)?;
                 r.tokens(&[(dot, ".")])?;
-                let (receiver, Radix::Structure(owner)) =
+                let receiver = if r.kind(base)? == &K::StructureConstructor {
+                    self.term(base)?
+                } else {
                     self.bound(r.only(base, &K::TermReference)?)?
-                else {
+                };
+                let (receiver, Radix::Structure(owner)) = receiver else {
                     return Err("checker.definition.operand_type".into());
                 };
                 let name = r.identifier(field)?;

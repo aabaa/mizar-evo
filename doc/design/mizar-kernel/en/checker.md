@@ -1003,10 +1003,12 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 For each local Structure, rebuild its [Core obligations](../../mizar-core/en/elaborator.md)
 and require the [finite record check](#constructive-finite-records) under the
 same schema and TG basis. The checked closed aggregate witnesses inhabitation
-for that declaration alone. For a selection require the earlier layout,
-its member and the guard of that very receiver in scope. Substitution acts
-on the receiver and preserves the field identity. No field equation enters
-the theorem context.
+for that declaration alone. Check the complete constructor tuple against
+the earlier layout and check every argument, even for a single projection.
+Substitution traverses the fields and specializes the checked guard and
+projection laws only for a constructor of that declaration. Reduce projections
+on both sides of a call condition check. A bound receiver still requires
+its own guard in scope. No field equation enters the theorem context.
 
 For an existential, check the body under the leading Structure guard on
 the exact bound variable. This context ends with the body. The closed
