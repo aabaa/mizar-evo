@@ -1,11 +1,22 @@
 # Independent SAT evidence for SAT-EVAL and SAT-CHECK
 
-**Current scope.** The owner selected CaDiCaL for the
-[registration checker](mizar-kernel/en/sat_checker.md#independent-registration-checking).
-The comparison plan below describes the decision inputs. Its open selection
-and readiness questions refer to the period before adoption.
+## Current decision
 
-**Evaluation plan.** Evaluate whether a small Kernel checker can establish
+The [owner accepted the comparison](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7718742545)
+on 2026-12-15. Use the isolated CaDiCaL CLI to produce text LRAT and
+the [Kernel checker](mizar-kernel/en/sat_checker.md#independent-registration-checking)
+to verify ordered RUP against the exact CNF. Keep C++ solver code outside
+the Kernel process. BatSat remains a tracked development-only option.
+
+[SAT-UNIFY](todo.md#ready-order) extends the registration approach to imported
+claims so strict propositional refutations use one checker. Freeze the scope
+of `signed-elimination/v1` now and retire it after coverage and migration
+checks. M1b remains complete. The [performance roadmap](performance_optimization_roadmap.md)
+records when to reconsider a resident producer.
+
+## Original evaluation plan
+
+The selection questions below predate adoption. Evaluate whether a small Kernel checker can establish
 UNSAT for a registration's exact CNF with the search engine removed. The
 [owner decision][decision] puts CaDiCaL first, Varisat as the alternative and
 BatSat as the development baseline. Start with bounded reverse unit propagation
@@ -22,18 +33,9 @@ recovery base or scope with Muse for separate review and approval under [#30][re
 The [reviewed TODO][plan] at `7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f`
 sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
-<<<<<<< HEAD
-The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102) allows SAT-EVAL (ATP).
-SAT-CHECK (Kernel) requires owner selection and its own reviewed contract.
-=======
-[Phase 5a repairs][repair] take priority,
-including R-TRUST and the separate R-ATP reliability work. Keep experiments off
-recovery resources. Follow the [current local recovery and GO order](todo.md#ready-order).
-
-SAT-EVAL (ATP) requires R0 and Phase 5b GO for implementation. SAT-CHECK (Kernel) requires
-SAT-EVAL including owner selection. Both still need their own independently
-reviewed contract pairs even with no additional contract prerequisites.
->>>>>>> fb7a5680
+The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102)
+authorized SAT-EVAL after the Phase 5a repairs. SAT-CHECK followed owner
+selection and contract review. See the [current order](todo.md#ready-order).
 M1b starts from M1a and S-IMPORT. SAT-CHECK joins at final verification.
 For the [first source pair][pair], keep a primitive-only membership prelude.
 Refuse unsupported competing forms. M-PROOF with M-ROOT, S-TRACE and S-CACHE
@@ -70,6 +72,53 @@ Record the lockfile, features, compiler, flags, tools and binary digest. Isolate
 and record external tools and skipped checks. Check transitive licenses, notices
 and redistribution terms before selection. Source inspection alone cannot verify
 the distributed bytes, executable or proof compatibility.
+
+## Local comparison including imported SubsetTrans
+
+At the observed serial rates, 1,000 such checks would take about 8.5 seconds
+with the CLI and 0.10 seconds with the worker. These are projections from
+four distinct DIMACS inputs on a shared host.
+
+The [requested experiment](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7716770662)
+at `56fbc06731a766f712f45d05b91da5b4b04c9ec3` paired the eight
+[registration cases](#sat-eval-comparison-after-r0) with
+[imported SubsetTrans](../../crates/mizar-test/tests/module_imports.rs#L555-L675).
+Each of nine release processes rotated the method and input order, ran one
+initial pass and timed 40 more. Times start at the prepared Kernel problem.
+First means the first request per method, including worker startup. Steady
+rates use elapsed batch time. The last two rows cover SubsetTrans alone.
+
+| Method | First µs median / p95 | Steady µs median / p95 | Steady items/s |
+| --- | ---: | ---: | ---: |
+| BatSat 0.6.0, development only | 32 / 60 | 5.08 / 10.53 | 195,325 |
+| Isolated CLI and replay | 12,712 / 15,431 | 6,472 / 15,338 | 118 |
+| In-process binding and replay, timing only | 205 / 555 | 82.5 / 156.3 | 10,691 |
+| Resident child and replay | 6,360 / 10,094 | 90.6 / 158.7 | 9,924 |
+| Direct signed elimination | 7.66 / 11.74 | 0.36 / 0.81 | 1,936,754 |
+| Fixed M1b proof replay | 10.19 / 15.85 | 3.71 / 8.20 | 208,272 |
+
+All three producers used the same [CaDiCaL 3.0.0][cad] library, seed zero,
+factoring off, fresh solvers and text LRAT. The CLI retained both binary
+checks and the Driver's 5 ms supervision poll. Median supervision took
+5.26 ms. The worker took 6.17 ms to start and 16.5 µs per round trip
+outside proof production. The in-process solver provides no isolation.
+
+With [mrs-cadical 0.2.3](https://docs.rs/crate/mrs-cadical/0.2.3) linked
+to that library, clause-by-clause loading produced invalid initial deletion
+anchors on every registration. Only SubsetTrans replayed. Both timed binding
+paths exposed CaDiCaL's DIMACS reader to reserve original IDs before loading.
+The three producers then emitted identical bytes per input. All 9,963 fresh
+proofs passed [ordered RUP](mizar-kernel/en/sat_checker.md#independent-registration-checking).
+SAT controls, damaged and foreign evidence and swapped replies yielded no
+false acceptance. Shared clauses still require separate source binding.
+
+Fresh CLI evidence also passed the imported claim check. It can replace
+`signed-elimination/v1` for the final refutation of this example. Keep
+the signed instances, guards, authenticated imports and closure checks.
+Removing direct checking would require coverage of its remaining inputs,
+isolated production for imports, fail-closed resource handling and migration
+of method-bound evidence. The [report](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7717368114) carries per-input
+results, reproduction procedure and prototype limitations.
 
 ## First acceptance and later reuse
 
