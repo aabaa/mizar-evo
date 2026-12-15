@@ -457,7 +457,20 @@ Frontend-parent Core publisher は廃止。現行経路は [metadata-parent publ
 
 `validity_receipt` は再読込みして出力全体を照合した後、[Proof](../../mizar-proof/ja/policy.md#claim-closure) で指定の LRAT を検査する。
 別の `imported-source-sequent-validity/v1` 記録は `mizar-driver/imported-source-sequent/v1` の領域で出力を対象、実際の候補、Kernel 問題、証拠、publish 依存閉包に結び付ける。
-保存したバイト列は完全一致を要する。両経路ともソースと証明義務の独立した対応検査は Formal が担う。
+保存したバイト列は完全一致を要する。
+
+[M1c の試行](https://github.com/aabaa/mizar-evo-formal/blob/bc402b6c29661ba446cd8abfb133f5a1614b9ef4/docs/migration-assurance.md#strict-subsettrans-pilot)では、
+正の極性を持つ二つの `core.in` 適用を定義元のスコープに保つ。
+`SubsetTrans` 内の三つの `c=` は同じインポート元の述語を参照する。
+前件の二箇所に現れる `Y` はそれぞれ別の項と範囲を持ち、一つの束縛を共有する。
+Cargo のパス識別子は変わり得るため、出力とその検証記録は対で保持する。
+再検査ではバイト比較で差し替えを検出する。記録の `independent` は本体の証拠のみを分類する。
+
+両経路ともソースとの忠実な対応と独立した名前解決は Formal が担う。
+証明義務の比較に先立ち、完全なプレリュード、パラメータの居住性、
+先行する背景の下での定義導入の正当性が必要となる。引用した前提自体ではその導入を正当化できない。
+試行には有限操作、通常の実行環境、可逆なコーデックを備えた実行可能な Tracer と Translation Checker がなお必要である。
+R を独立に生成し、各段階で漏れなく P ⇒ R を検査する。
 
 ## Native Theorem VC Caller
 

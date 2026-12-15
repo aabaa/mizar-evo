@@ -480,7 +480,22 @@ to its original predicate and includes the full guarded goal.
 The separate `imported-source-sequent-validity/v1` receipt binds the export
 under `mizar-driver/imported-source-sequent/v1` to the target, actual proposal,
 Kernel problem, witness and publish closure. Stored bytes must match exactly.
-Formal owns independent source and obligation correspondence for both paths.
+
+For the [M1c pilot](https://github.com/aabaa/mizar-evo-formal/blob/bc402b6c29661ba446cd8abfb133f5a1614b9ef4/docs/migration-assurance.md#strict-subsettrans-pilot),
+keep the two positive `core.in` applications in the definition's scope.
+The three `c=` uses in `SubsetTrans` share the imported predicate. The two
+antecedent occurrences of `Y` have separate terms and spans but one binding.
+Keep each export with its own receipt because Cargo path identities can change.
+Replay detects substitutions by byte comparison. The receipt's `independent`
+classification concerns production evidence only.
+
+Formal owns source fidelity and independent resolution for both paths.
+Before comparing obligations it needs the full prelude, parameter inhabitation
+and a license to introduce the definition over the earlier background.
+The cited premise cannot supply that license. The pilot still needs an
+executable Tracer and Translation Checker with finite operations, ordinary
+runtime and a lossless codec to generate R independently and check P ⇒ R
+at each stage with complete coverage.
 
 ## Native Theorem VC Caller
 
