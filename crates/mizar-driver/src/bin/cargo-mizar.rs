@@ -1,8 +1,9 @@
-//! Check a local theorem or stage a Boolean computation module for Cargo.
+//! Dispatch locked workspace checks, native builds and maintenance through Cargo.
 use mizar_build::{
     cancel::CancellationSignal,
-    planner::{default_runtime_hash, read_cargo_workspace},
+    planner::{CargoPackage, CargoPackageKey, default_runtime_hash, read_cargo_workspace},
 };
+use mizar_cache::cache_store::{CacheBlobRef, CacheStoreRoot};
 use mizar_checker::{
     type_checker::check_source_boolean_algorithm_types,
     typed_ast::{TypedArena, TypedNode, TypedNodeId},
@@ -14,13 +15,20 @@ use mizar_resolve::{
     resolved_ast::{ModuleId, SurfaceResolvedArena, TgDeclarationIdentity, builtin_tg_interface},
 };
 use mizar_session::{
-    DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SessionIdAllocator, SnapshotRegistry,
-    SourceInput, SourceOriginInput, ToolchainInfo, WorkspaceRoot, hash_text, normalize_source_path,
+    BuildSnapshotId, DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SessionIdAllocator,
+    SnapshotRegistry, SourceInput, SourceOriginInput, ToolchainInfo, WorkspaceRoot, hash_text,
+    normalize_source_path,
 };
 use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
 use std::{
+    collections::BTreeMap,
     env, fs,
-    os::unix::fs::DirBuilderExt,
+    io::Read,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    },
+    path::{Component, Path, PathBuf},
     process::{self, Command, ExitCode},
 };
 
@@ -28,48 +36,289 @@ const GENERATED: &str = "MIZAR_GENERATED_RS";
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
-    let code = match args.as_slice() {
-        [prefix, command, flags @ ..]
-            if prefix == "mizar"
-                && (command == "check" || command == "build")
-                && flags.iter().all(|f| f == "--locked" || f == "--offline")
-                && flags.len() <= 2
-                && flags.windows(2).all(|pair| pair[0] != pair[1])
-                && env::var_os("OUT_DIR").is_none()
-                && env::var_os(GENERATED).is_none() =>
-        {
-            match stage(command == "build") {
-                Ok(()) => CliExitCode::Success,
-                Err(error) => {
-                    eprintln!("cargo mizar: {error}");
-                    CliExitCode::BuildFailed
+    let mut args = args.iter().map(|arg| arg.to_str());
+    let mut package = None;
+    let mut format = None;
+    let mut workspace = false;
+    let mut locked = false;
+    let mut offline = false;
+    let mut check = false;
+    let usage = || {
+        eprintln!(
+            "usage: cargo mizar <check|verify|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script"
+        );
+        ExitCode::from(CliExitCode::Usage.process_code() as u8)
+    };
+    let (Some(Some("mizar")), Some(Some(command))) = (args.next(), args.next()) else {
+        return usage();
+    };
+    while let Some(flag) = args.next() {
+        match flag {
+            Some("--workspace") if !workspace => workspace = true,
+            Some("--locked") if !locked => locked = true,
+            Some("--offline") if !offline => offline = true,
+            Some("--check") if !check => check = true,
+            Some("--package") if package.is_none() => match args.next() {
+                Some(Some(name)) if !name.is_empty() && !name.starts_with('-') => {
+                    package = Some(name)
                 }
-            }
+                _ => return usage(),
+            },
+            Some("--message-format") if format.is_none() => match args.next() {
+                Some(Some(value @ ("json" | "human"))) => format = Some(value),
+                _ => return usage(),
+            },
+            _ => return usage(),
         }
-        _ => {
-            eprintln!(
-                "usage: cargo mizar <check|build> [--locked] [--offline] outside a build script"
-            );
-            CliExitCode::Usage
-        }
+    }
+    if !matches!(
+        command,
+        "check" | "verify" | "diagnostics" | "build" | "fmt" | "clean"
+    ) || workspace && package.is_some()
+        || check != (command == "fmt")
+        || command == "clean" && package.is_none()
+        || env::var_os("OUT_DIR").is_some()
+        || env::var_os(GENERATED).is_some()
+    {
+        return usage();
+    }
+
+    let result = dispatch(command, package);
+    if format == Some("json") {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": command,
+                "success": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
+            })
+        );
+    } else if let Err(error) = &result {
+        eprintln!("cargo mizar: {error}");
+    }
+    let code = if result.is_ok() {
+        CliExitCode::Success
+    } else {
+        CliExitCode::BuildFailed
     };
     ExitCode::from(code.process_code() as u8)
 }
 
-fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
-    let version = env!("CARGO_PKG_VERSION");
-    let toolchain = version.parse()?;
+    let toolchain = env!("CARGO_PKG_VERSION").parse()?;
     let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
     let packages = read_cargo_workspace(&workspace, &toolchain)?;
-    let mut members = packages.iter().filter(|(_, p)| p.workspace_member);
-    let (key, client) = members.next().ok_or("missing Mizar workspace member")?;
+    let members = packages
+        .iter()
+        .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
+        .collect::<Vec<_>>();
+    if members.is_empty() || package.is_some() && members.len() != 1 {
+        return Err("expected a matching Mizar workspace member".into());
+    }
+
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut formatting = None;
+    let mut sources = Vec::new();
+    let mut manifests = Vec::new();
+    for (key, member) in &members {
+        let hash = default_runtime_hash(&member.root, None).ok_or("missing member inputs")?;
+        manifests.push((*member, hash));
+        if command == "clean" {
+            continue;
+        }
+        for file in &member.files {
+            let path = member.root.join(&file.normalized_path);
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("{} {}: {e}", key.name, file.normalized_path))?;
+            if command == "fmt"
+                && formatting.is_none()
+                && ((!text.is_empty() && !text.ends_with('\n'))
+                    || mizar_session::normalize_source_text(&text).1.is_some())
+            {
+                formatting = Some(format!(
+                    "{} {}: formatting required",
+                    key.name, file.normalized_path
+                ));
+            }
+            sources.push((path, text));
+        }
+    }
+    let current = || -> Result<(), Box<dyn std::error::Error>> {
+        if read_cargo_workspace(&workspace, &toolchain).as_ref() != Ok(&packages)
+            || default_runtime_hash(&root, None) != Some(inputs)
+            || manifests
+                .iter()
+                .any(|(p, h)| default_runtime_hash(&p.root, None) != Some(*h))
+            || sources
+                .iter()
+                .any(|(path, text)| fs::read(path).ok().as_deref() != Some(text.as_bytes()))
+        {
+            return Err("stale staging inputs".into());
+        }
+        Ok(())
+    };
+    if command == "fmt" {
+        current()?;
+        return formatting.map_or(Ok(()), |reason| Err(reason.into()));
+    }
+    if command == "clean" {
+        // Ask Cargo for its effective output root, including config and environment overrides.
+        let target_directory = || -> Result<PathBuf, Box<dyn std::error::Error>> {
+            let output = Command::new(&cargo)
+                .args([
+                    "metadata",
+                    "--format-version",
+                    "1",
+                    "--locked",
+                    "--offline",
+                    "--no-deps",
+                ])
+                .output()?;
+            if !output.status.success() {
+                return Err("Cargo target lookup failed".into());
+            }
+            let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+            Ok(metadata["target_directory"]
+                .as_str()
+                .ok_or("missing Cargo target")?
+                .into())
+        };
+        let target = target_directory()?;
+        let id = members[0].1.package_id.as_str();
+        let store = CacheStoreRoot::new(target.join("mizar").join(hash_text(id).to_lower_hex()));
+        let blob = store.blob_path(&CacheBlobRef::for_output(&[]));
+        let directory = blob.parent().ok_or("missing cache directory")?;
+
+        // Pin each directory as we descend. Never traverse a user-controlled symlink
+        // or resolve the original path again to unlink a file.
+        let mut dir = fs::File::open("/")?;
+        let pinned = |dir: &fs::File| PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+        for part in directory.strip_prefix("/")?.components() {
+            let Component::Normal(name) = part else {
+                return Err("invalid cache path".into());
+            };
+            dir = match fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(pinned(&dir).join(name))
+            {
+                Ok(dir) => dir,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return current(),
+                Err(error) => return Err(format!("unsafe cache directory: {error}").into()),
+            };
+        }
+        let mut files = Vec::new();
+        for entry in fs::read_dir(pinned(&dir))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                return Err("unexpected cache entry".into());
+            }
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(entry.path())?;
+            let stat = file.metadata()?;
+            let mut data = Vec::new();
+            if !stat.is_file() || stat.nlink() != 1 {
+                return Err("unexpected cache entry".into());
+            }
+            file.read_to_end(&mut data)?;
+            if store.blob_path(&CacheBlobRef::for_output(&data))
+                != directory.join(entry.file_name())
+            {
+                return Err("invalid cache blob".into());
+            }
+            files.push((entry.path(), stat));
+        }
+        current()?;
+        if target_directory()? != target || fs::read_link(pinned(&dir))? != directory {
+            return Err("stale cache directory".into());
+        }
+        for (path, stat) in files {
+            let now = fs::symlink_metadata(&path)?;
+            if (now.dev(), now.ino(), now.ctime(), now.ctime_nsec())
+                != (stat.dev(), stat.ino(), stat.ctime(), stat.ctime_nsec())
+            {
+                return Err("stale cache entry".into());
+            }
+            fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+
+    // Keep every resolved import graph, including one whose later proof fails.
+    // No result (even a failure diagnostic) may outlive its inputs.
+    let fresh =
+        |graphs: &[(ModuleResolver, BuildSnapshotId)]| -> Result<(), Box<dyn std::error::Error>> {
+            current()?;
+            if graphs
+                .iter()
+                .any(|(graph, id)| graph.current_interface(*id).is_none())
+            {
+                return Err("stale staging inputs".into());
+            }
+            Ok(())
+        };
+    let mut graphs = Vec::new();
+    let mut exports = Vec::new();
+    for (key, member) in members {
+        let result = stage(&workspace, &packages, member, &mut graphs);
+        fresh(&graphs)?;
+        if let Some(rust) = result.map_err(|error| match member.files.as_slice() {
+            [file] => format!("{} {}: {error}", key.name, file.normalized_path),
+            _ => format!("{}: {error}", key.name),
+        })? {
+            exports.push((key, rust));
+        }
+    }
+    if command == "build" {
+        for (key, rust) in exports {
+            let status = Command::new(&cargo)
+                .args([
+                    "build",
+                    "--frozen",
+                    "--package",
+                    &key.name,
+                    "--lib",
+                    "--target",
+                    "x86_64-unknown-linux-gnu",
+                ])
+                .env(GENERATED, rust)
+                .status()?;
+            fresh(&graphs)?;
+            if !status.success() {
+                return Err(format!("{}: native Cargo build failed", key.name).into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stage(
+    workspace: &WorkspaceRoot,
+    packages: &BTreeMap<CargoPackageKey, CargoPackage>,
+    client: &CargoPackage,
+    graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let version = env!("CARGO_PKG_VERSION");
+    let toolchain = version.parse()?;
+    // The runtime owner locates the nearest manifest/lock pair. It must bind
+    // the same lock as Cargo even when a former standalone member kept a lock.
+    if client
+        .root
+        .ancestors()
+        .find(|p| p.join("Cargo.toml").is_file() && p.join("Cargo.lock").is_file())
+        != Some(Path::new(workspace.as_str()))
+    {
+        return Err("member lock shadows workspace inputs".into());
+    }
+    let inputs = default_runtime_hash(&client.root, Some(client)).ok_or("invalid member inputs")?;
     let [file] = client.files.as_slice() else {
         return Err("expected one Mizar source".into());
     };
-    if members.next().is_some() || client.root != root || file.source_relative_path.contains('/') {
-        return Err("expected one root member and a top-level module".into());
+    if file.source_relative_path.contains('/') || client.edition.as_str() != "2026" {
+        return Err("expected a top-level 2026 module".into());
     }
     let module = file
         .source_relative_path
@@ -77,7 +326,7 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("invalid module")?;
     let entry = ModuleId::new(client.package_id.clone(), ModulePath::new(module));
     let mut policy = VerifierPolicy::development();
-    let boolean = if !build && client.dependencies.is_empty() {
+    let boolean = if client.dependencies.is_empty() {
         let mut minimum = false;
         let mut optional = false;
         for scope in [&client.workspace_policy, &client.policy] {
@@ -127,23 +376,26 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
         (
             workspace.clone(),
             Vec::new(),
-            hash_text(&fs::read_to_string(root.join("Cargo.lock"))?),
+            hash_text(&fs::read_to_string(
+                Path::new(workspace.as_str()).join("Cargo.lock"),
+            )?),
             ToolchainInfo::new(version),
             policy.policy_fingerprint().hash(),
         ),
         sources,
     )?;
     let graph = ModuleResolver::load(
-        &workspace,
+        workspace,
         &entry,
         loaded[0].0.source_hash,
         snapshot.id,
         &ids,
         &Default::default(),
     )?;
+    let (graph, _) = graphs.push_mut((graph, snapshot.id));
     let current_inputs = || -> Result<(), Box<dyn std::error::Error>> {
-        if read_cargo_workspace(&workspace, &toolchain)? != packages
-            || default_runtime_hash(&root, Some(client)) != Some(inputs)
+        if &read_cargo_workspace(workspace, &toolchain)? != packages
+            || default_runtime_hash(&client.root, Some(client)) != Some(inputs)
             || graph.current_interface(snapshot.id).is_none()
         {
             return Err("stale staging inputs".into());
@@ -163,7 +415,8 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
         {
             return Err("expected development theorem claim".into());
         }
-        return current_inputs();
+        current_inputs()?;
+        return Ok(None);
     };
     let (library, base_symbols) = graph
         .source(&boolean)
@@ -246,23 +499,5 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
     fs::remove_dir_all(scratch)?;
     let runtime = staged?;
     current()?;
-    if build {
-        let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--frozen",
-                "--package",
-                &key.name,
-                "--lib",
-                "--target",
-                "x86_64-unknown-linux-gnu",
-            ])
-            .env(GENERATED, runtime.export().0)
-            .status()?;
-        if !status.success() {
-            return Err("native Cargo build failed".into());
-        }
-        current()?;
-    }
-    Ok(())
+    Ok(Some(runtime.export().0.to_owned()))
 }
