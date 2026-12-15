@@ -50,10 +50,31 @@ Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
 except deferred `--rdeps`. Reject repeated options, conflicting selectors
 or edit modes, and invalid values. Timeout and trial counts must be positive
-integers. Until S-DEPS supplies semver-check, deps and deps-check and S-REFINE
-supplies refine, minimize and their import variants, valid requests exit 3
-before workspace access. Report the unavailable service on stderr or, where
-`--json` is specified, as a failed command status on stdout. Emit no tool result.
+integers. Refinement commands still exit 3 before workspace access. The three analysis
+commands retain that refusal without a lock. Otherwise run at a locked package
+root. Reject incomplete required inputs with exit 1. Report on stdout, with
+one schema-versioned record for `--json`. No client compilation or proof search.
+
+`deps` and `deps-check` use the selected sources and their resolved closure.
+List canonical import and re-export edges, shortest witnesses in path order,
+and distinct reaching modules within that closure. Bind the graph identifier
+to the snapshot, sources and edges. Count visible rows and canonical summary
+JSON bytes once per origin. Include the implicit `core` edge, its authenticated
+TG record bytes and predicate once, preserving explicit aliases. Null means
+unavailable, including proof-use data.
+Only `deps-check` gates violations. Native builds also check active rules for
+each selected member and retain the inputs through staging.
+
+`semver-check` reads ordinary locked Cargo, Rust and Mizar blobs at a local
+Git ref or version tag. Require an explicit baseline until publication history
+can establish a release or permit a merge base. Pair owned public names across versions,
+retaining the defining package, version and checkout-relative path or Cargo
+source of forwarded dependencies. Compare expanded type slots, checked local
+builtin theorem formulas with normalized binders, and the checked subset
+predicate contract. Refuse unsupported declarations or missing evidence.
+Report structural changes, edition increases and short bumps under §22.6.6.
+Only `--check` gates an insufficient increment. Exercise both output modes,
+edited versions, unresolved graphs and policy failures in CLI process tests.
 
 `cargo mizar watch` runs check initially and on changes. Poll the locked
 workspace inventory and the selected packages and their dependencies for

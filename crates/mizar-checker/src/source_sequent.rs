@@ -2395,6 +2395,68 @@ impl Definitions<'_> {
     }
 }
 
+/// Check only the closed builtin formula of a public theorem for API comparison.
+/// Neither the statement nor the ignored proof tail supplies an admitted fact.
+pub fn check_public_statement(
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    origin: &str,
+) -> Result<(DefinitionExpr, Vec<String>), String> {
+    let r = Reader(source);
+    let list = source_items(source, symbols)?;
+    let mut statement = None;
+    for id in r.children(list, &K::ItemList)? {
+        if r.kind(id)? != &K::TheoremItem {
+            return Err("unsupported theorem context".into());
+        }
+        let symbol = declaration_at(symbols, r.range(id)?)?;
+        if symbol.symbol().local().as_str() == origin {
+            let [_, _, _, formula, ..] = r.nodes(id)? else {
+                return Err(invalid());
+            };
+            if symbol.kind() != SymbolKind::Theorem
+                || symbol.visibility() != mizar_resolve::env::Visibility::Public
+                || statement.replace(*formula).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    let formula = statement.ok_or_else(invalid)?;
+    let mut checker = Definitions {
+        r: Reader(source),
+        items: vec![],
+        roots: vec![],
+        pending: None,
+        scope: vec![],
+        views: vec![],
+        cluster_subjects: BTreeMap::new(),
+        aliases: BTreeMap::new(),
+        structures: BTreeMap::new(),
+        result: false,
+    };
+    let body = checker.formula(formula)?;
+    // Both builtin domains have a true logical guard, but remain distinct API types.
+    let mut domains = Vec::new();
+    let mut pending = vec![formula];
+    while let Some(id) = pending.pop() {
+        if r.kind(id)? == &K::QuantifierVariableSegment {
+            let [names @ .., _, ty] = r.nodes(id)? else {
+                return Err(invalid());
+            };
+            let head = r.only(*ty, &K::TypeExpression)?;
+            let domain = r.text(r.only(head, &K::TypeHead)?)?;
+            domains.extend(std::iter::repeat_n(
+                domain.to_owned(),
+                r.separated(names)?.len(),
+            ));
+        } else {
+            pending.extend(r.nodes(id)?.iter().rev());
+        }
+    }
+    Ok((body, domains))
+}
+
 /// Replays every local declaration against the authenticated prelude and
 /// resolved environment. Only earlier declarations enter the working signature.
 pub fn check_source_definitions<'a>(

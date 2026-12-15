@@ -23,6 +23,13 @@ Defer module visibility to Resolve. Reject invalid or ambiguous source
 roots including collisions with the implicit `core` binding.
 For local default Rust exports, `default_runtime_hash` binds the package manifest, workspace manifest and lock. Explicit representation, binding or export entries require separate admission.
 
+`CargoPackage::dependency_policy` retains active §23.1 rules. Validate even
+disabled tables, including pattern components and renamed dependency roots.
+`DependencyPolicy::violations` takes distinct resolved targets in caller order.
+Apply deny precedence, the matching allow union and every applicable bound.
+Return the rule and target index for witness lookup, or the exceeded limit.
+These rules have no effect on name resolution or proof requirements.
+
 ## Effective verification settings
 
 `read_active_workspace_config` returns the active hash and the same typed Cargo

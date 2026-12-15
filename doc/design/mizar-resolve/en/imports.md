@@ -426,6 +426,11 @@ and binding nodes for Checker. The entry's reference table uses active local dec
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
 
+The query `ModuleResolver::public_inventory` returns public rows for the
+alias, theorem and predicate profile. Withhold the inventory on unsupported
+items or failed alias expansion. Consumers still need Checker for formulas
+and definitions.
+
 `ModuleResolver::alias_binding_type` first checks the ordinary value binding in
 the site's module. It follows validated parents to enclosing definitions only.
 A preceding open template formal hides the name unless a nearer value binds it.

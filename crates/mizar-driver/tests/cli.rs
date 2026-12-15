@@ -772,6 +772,356 @@ impl Drop for SourcePathFixture {
 }
 
 #[test]
+fn cargo_dependency_graph_and_policy() {
+    let f = SourcePathFixture::new();
+    let manifest = "[workspace]\n[package]\nname='sample'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n";
+    f.write("Cargo.toml", manifest);
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"unexpected build\");");
+    f.write("vendor/Cargo.toml","[package]\nname='other'\nversion='2.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n");
+    f.write("vendor/src/lib.rs", "");
+    f.write(
+        "vendor/src/data.miz",
+        "type Scalar = set; theorem Fact: for x being set holds x = x;",
+    );
+    f.write(
+        "src/east.miz",
+        "import core as C; import foreign.data as D; export D;",
+    );
+    f.write("src/west.miz", "import foreign.data; export data;");
+    f.write("src/top.miz", "import sample.{west,east};");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let args = ["mizar", "deps", "--file", "src/top.miz", "--json"];
+    let read = |args: &[&str], code| {
+        serde_json::from_slice::<serde_json::Value>(&f.cargo(args, code, "")).unwrap()
+    };
+    let report = read(&args, 0);
+    let module = &report["modules"][0];
+    assert_eq!(module["transitive_count"], 4, "{report}");
+    assert_eq!(module["footprint"]["visible_theorems"], 1, "{report}");
+    assert_eq!(report, read(&args, 0));
+    assert_eq!(report["policy_active"], false);
+    assert_eq!(module["direct_count"], 3);
+    assert_eq!(module["footprint"]["other_declarations"], 2);
+    assert!(module["footprint"]["interface_bytes"].as_u64().unwrap() > 0);
+    assert!(module["footprint"]["used_theorems"].is_null());
+    assert_eq!(module["reachable"][0], "core");
+    assert_eq!(report["nodes"]["core"]["reverse_count"], 4);
+    assert_eq!(
+        report["nodes"]["core"]["interface_digest"],
+        mizar_resolve::resolved_ast::builtin_tg_interface()
+            .unwrap()
+            .1
+            .to_lower_hex()
+    );
+    let target = module["reachable"][1].as_str().unwrap();
+    assert!(target.starts_with("other.data@2.0.0#"));
+    assert_eq!(report["nodes"][target]["reverse_count"], 3);
+    let all = read(&["mizar", "deps", "--json"], 0);
+    assert_eq!(all["modules"].as_array().unwrap().len(), 3);
+    assert_eq!(all["modules"][0]["footprint"]["reexport_count"], 2);
+    assert_eq!(
+        all["nodes"][module["reachable"][2].as_str().unwrap()]["core_aliases"][0],
+        "C"
+    );
+    assert_eq!(
+        all["modules"][0]["direct"][target],
+        serde_json::json!(["import", "re-export"])
+    );
+    let check = ["mizar", "deps-check", "--json", "--all"];
+    let text = f.cargo(&["mizar", "deps-check", "--file", "src/top.miz"], 0, "");
+    assert!(
+        String::from_utf8(text)
+            .unwrap()
+            .contains("No active dependency policy")
+    );
+    let configure = |rules: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!("{manifest}[package.metadata.mizar.dependency_policy]\n{rules}\n"),
+        )
+    };
+    configure("deny=[{from='sample.top',to='core'}]");
+    let core = read(&check, 1);
+    assert_eq!(
+        core["violations"][0]["witness"],
+        serde_json::json!([module["module"], "core"])
+    );
+    let rules = "allow=[{from='sample.**',to=['sample.**','core']},{from='**',to=['other.data']}]\nlimit=[{from='sample.top',max_direct_modules=3,max_transitive_modules=4}]";
+    configure(&format!("{rules}\ndeny=[{{from='**',to='other.dat.**'}}]"));
+    assert_eq!(read(&check, 0)["policy_active"], true);
+    let deny = "deny=[{from='sample.top',to='other.**'}]";
+    configure(&format!("{rules}\n{deny}"));
+    let result = read(&check, 1);
+    assert_eq!(result["violations"].as_array().unwrap().len(), 1);
+    let failure = &result["violations"][0];
+    assert_eq!(failure["rule"], "deny sample.top -> other.**");
+    assert_eq!(failure["target"], target);
+    assert_eq!(
+        failure["witness"],
+        serde_json::json!([module["module"], module["reachable"][2], target])
+    );
+    f.cargo(
+        &["mizar", "build", "--package", "sample"],
+        1,
+        "dependency policy violation",
+    );
+    assert_eq!(read(&args, 0)["policy_active"], true);
+    configure(&format!("enabled=false\n{deny}"));
+    assert_eq!(read(&check, 0)["policy_active"], false);
+    configure(
+        "allow=[{from='sample.top',to=['sample.**','core']}]\nlimit=[{from='sample.top',max_direct_modules=1,max_transitive_modules=2}]",
+    );
+    assert_eq!(read(&check, 1)["violations"].as_array().unwrap().len(), 3);
+    for bad in [
+        "enabled=1",
+        "unknown=true",
+        "deny=[{from='sample.**',to='foreign.data'}]",
+        "allow=[{from='**',to=[]}]",
+        "deny=[{from='x.*.y',to='**'}]",
+        "limit=[{from='**'}]",
+        "limit=[{from='**',max_direct_modules=-1}]",
+        "enabled=false\ndeny=[{from='**',to='.local'}]",
+    ] {
+        configure(bad);
+        assert!(
+            read(&check, 1)["error"]
+                .as_str()
+                .unwrap()
+                .contains("dependency_policy")
+        );
+    }
+    configure(deny);
+    f.cargo(
+        &["mizar", "deps", "--file", "vendor/src/data.miz"],
+        1,
+        "src",
+    );
+    for (bad, reason) in [
+        ("import .unknown;", "path.UnknownModule"),
+        ("import .top; export west;", "export.not-imported"),
+        ("import .top;", "graph.cycle"),
+    ] {
+        f.write(
+            if reason == "graph.cycle" {
+                "src/east.miz"
+            } else {
+                "src/broken.miz"
+            },
+            bad,
+        );
+        if reason == "graph.cycle" {
+            fs::remove_file(f.root().join("src/broken.miz")).unwrap();
+        }
+        let incomplete = read(&check, 1);
+        assert_eq!(incomplete["complete"], false);
+        assert_eq!(incomplete["error"], reason);
+        if reason != "graph.cycle" {
+            read(&args, 0);
+        }
+    }
+    assert!(!f.root().join("target").exists());
+}
+
+#[test]
+fn cargo_semver_compares_resolved_origins() {
+    let f = SourcePathFixture::new();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        out.stdout
+    };
+    let manifest = |version: &str, edition: &str| {
+        f.write("Cargo.toml",&format!("[workspace]\n[package]\nname='sample'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='{edition}'\n"));
+        f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    };
+    let compare = |args: &[&str], code| {
+        serde_json::from_slice::<serde_json::Value>(&f.cargo(args, code, "")).unwrap()
+    };
+    let gate = [
+        "mizar",
+        "semver-check",
+        "--check",
+        "--baseline",
+        "HEAD",
+        "--json",
+    ];
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"unexpected build\");");
+    manifest("1.0.0", "2025");
+    git(&["init", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-m", "old edition"]);
+    manifest("1.0.0", "2026");
+    let edition = compare(&gate, 1);
+    assert_eq!(edition["required_bump"], "MAJOR");
+    assert_eq!(edition["changes"][0]["code"], "W0305");
+    let base = "theorem First: for x being set holds x = x; theorem Second: for x being set holds x = x by First;";
+    f.write("src/laws.miz", base);
+    let grouped = "theorem Grouped: for x,y being set holds for z being object holds x = x;";
+    f.write("src/grouped.miz", grouped);
+    f.write(
+        "src/types.miz",
+        "private type Inner = set; type Scalar = Inner;",
+    );
+    f.write("src/peer.miz", "type Scalar = set;");
+    f.write("src/facade.miz", "import .types as A; export A;");
+    git(&["add", "."]);
+    git(&["commit", "-m", "released"]);
+    git(&["tag", "v1.0.0"]);
+    f.write("src/peer.miz", "type Scalar = object;");
+    git(&["add", "src/peer.miz"]);
+    git(&["commit", "-m", "breaking without bump"]);
+    let unknown = compare(&["mizar", "semver-check", "--check", "--json"], 1);
+    assert!(
+        unknown["error"]
+            .as_str()
+            .unwrap()
+            .contains("published baseline unknown")
+    );
+    assert_eq!(
+        compare(
+            &[
+                "mizar",
+                "semver-check",
+                "--baseline",
+                "v1.0.0",
+                "--check",
+                "--json"
+            ],
+            1
+        )["required_bump"],
+        "MAJOR"
+    );
+    f.write("src/peer.miz", "type Scalar = set;");
+    git(&["add", "src/peer.miz"]);
+    git(&["commit", "-m", "restore interface"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    f.write(
+        "src/laws.miz",
+        &format!(
+            ":: comment\n{}",
+            base.replace(" by First", "").replace("x", "y")
+        ),
+    );
+    f.write("src/facade.miz", "import .types as B; export B;");
+    f.write("src/types.miz", "type Scalar = set;");
+    f.write("src/grouped.miz","theorem Grouped: for x being set holds for y being set holds for z being object holds x = x;");
+    assert_eq!(compare(&gate, 0)["required_bump"], "none");
+    f.write(
+        "src/grouped.miz",
+        "theorem Grouped: for x being set holds for y,z being object holds x = x;",
+    );
+    assert_eq!(compare(&gate, 1)["changes"][0]["change"], "changed");
+    f.write("src/grouped.miz", grouped);
+    f.write(
+        "src/laws.miz",
+        &base.replace("by First;", "proof let x be set; thus x = x; end;"),
+    );
+    assert_eq!(compare(&gate, 0)["required_bump"], "none");
+    f.write(
+        "src/laws.miz",
+        &format!("theorem Earlier: for x being set holds x = x; {base}"),
+    );
+    let added = compare(
+        &["mizar", "semver-check", "--baseline", "1.0.0", "--json"],
+        0,
+    );
+    assert_eq!(added["required_bump"], "MINOR");
+    assert_eq!(added["minimum_version"], "1.1.0");
+    assert_eq!(added["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(added["changes"][0]["code"], "W0302");
+    assert_eq!(added["changes"][1]["code"], "W0304");
+    assert_eq!(compare(&gate, 1)["sufficient"], false);
+    let text = f.cargo(&["mizar", "semver-check", "--baseline", "HEAD"], 0, "");
+    assert!(String::from_utf8(text).unwrap().contains("W0304"));
+    manifest("1.1.0", "2026");
+    assert_eq!(compare(&gate, 0)["sufficient"], true);
+    f.write(
+        "src/laws.miz",
+        &base.replacen("being set", "being object", 1),
+    );
+    let changed = compare(&gate, 1);
+    assert_eq!(changed["changes"][0]["change"], "changed");
+    assert_eq!(
+        changed["changes"][0]["element"],
+        "sample.laws theorem First"
+    );
+    f.write("src/laws.miz", &base.replacen("x = x", "x <> x", 1));
+    assert_eq!(compare(&gate, 1)["changes"][0]["code"], "W0301");
+    f.write("src/laws.miz", &base.replace("Second", "NewName"));
+    f.write(
+        "src/types.miz",
+        "private type Inner = object; type Scalar = Inner;",
+    );
+    f.write("src/facade.miz", "import .peer as A; export A;");
+    let breaking = compare(
+        &["mizar", "semver-check", "--baseline", "HEAD", "--json"],
+        0,
+    );
+    assert_eq!(breaking["minimum_version"], "2.0.0");
+    for (name, kind) in [
+        ("sample.laws theorem Second", "removed"),
+        ("sample.laws theorem NewName", "added"),
+        ("sample.types type-alias Scalar", "changed"),
+        (
+            "sample.facade export sample.types type-alias Scalar",
+            "removed",
+        ),
+        (
+            "sample.facade export sample.peer type-alias Scalar",
+            "added",
+        ),
+    ] {
+        assert!(
+            breaking["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["element"] == name && c["change"] == kind),
+            "{breaking}"
+        );
+    }
+    manifest("2.0.0", "2026");
+    assert_eq!(compare(&gate, 0)["required_bump"], "MAJOR");
+    f.cargo(
+        &["mizar", "semver-check", "--baseline", "missing"],
+        1,
+        "unavailable Git baseline",
+    );
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let subset = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    f.write("src/subset.miz", subset);
+    assert_eq!(compare(&gate, 0)["sufficient"], true);
+    let unsupported = subset.replace("holds x in Y", "holds x in X");
+    f.write("src/subset.miz", &unsupported);
+    assert_eq!(compare(&gate, 1)["complete"], false);
+    f.write("src/subset.miz", "import .missing;");
+    assert_eq!(compare(&gate, 1)["error"], "path.UnknownModule");
+    assert_eq!(
+        fs::read_to_string(f.root().join("src/subset.miz")).unwrap(),
+        "import .missing;"
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert_eq!(git(&["rev-parse", "HEAD"]), tip);
+    assert!(!f.root().join("target").exists());
+}
+
+#[test]
 fn cargo_tool_commands() {
     let fixture = SourcePathFixture::new();
     let source = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");

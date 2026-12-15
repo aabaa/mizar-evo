@@ -672,6 +672,135 @@ pub fn read_active_workspace_config(
     Ok((hash, Some(packages)))
 }
 
+/// Validated package quality rules. No rule contributes to verifier policy.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DependencyPolicy {
+    enabled: Option<bool>,
+    #[serde(default)]
+    deny: Vec<DependencyRule<String>>,
+    #[serde(default)]
+    allow: Vec<DependencyRule<Vec<String>>>,
+    #[serde(default)]
+    limit: Vec<DependencyLimit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyRule<T> {
+    from: String,
+    to: T,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyLimit {
+    from: String,
+    max_direct_modules: Option<u64>,
+    max_transitive_modules: Option<u64>,
+}
+
+impl DependencyPolicy {
+    fn parse(
+        value: &serde_json::Value,
+        dependencies: &BTreeMap<String, CargoPackageKey>,
+    ) -> Result<Option<Self>, String> {
+        let invalid = "invalid dependency_policy";
+        if !value.is_object()
+            || ["deny", "allow", "limit"].iter().any(|k| {
+                value.get(k).is_some_and(|v| {
+                    v.as_array()
+                        .is_none_or(|a| a.iter().any(|row| !row.is_object()))
+                })
+            })
+        {
+            return Err(invalid.into());
+        }
+        let policy: Self =
+            serde_json::from_value(value.clone()).map_err(|e| format!("{invalid}: {e}"))?;
+        let valid = |s: &str| {
+            if s == "**" {
+                return true;
+            }
+            let path = s.strip_suffix(".**").unwrap_or(s);
+            let root = path.split('.').next().unwrap_or_default();
+            path.split('.')
+                .all(crate::module_index::is_language_identifier)
+                && dependencies.get(root).is_none_or(|key| key.name == root)
+        };
+        if policy.deny.iter().any(|r| !valid(&r.from) || !valid(&r.to))
+            || policy
+                .allow
+                .iter()
+                .any(|r| !valid(&r.from) || r.to.is_empty() || r.to.iter().any(|s| !valid(s)))
+            || policy.limit.iter().any(|r| {
+                !valid(&r.from) || r.max_direct_modules.or(r.max_transitive_modules).is_none()
+            })
+        {
+            return Err(invalid.into());
+        }
+        Ok(policy.enabled.unwrap_or(true).then_some(policy))
+    }
+
+    /// Index targets by resolved identity. Distinct versions can have equal paths.
+    pub fn violations(
+        &self,
+        source: &str,
+        direct: usize,
+        targets: &[&str],
+    ) -> Vec<(String, Option<usize>)> {
+        let matches = |pattern: &str, path: &str| {
+            pattern == "**"
+                || pattern == path
+                || pattern.strip_suffix(".**").is_some_and(|p| {
+                    path == p
+                        || path
+                            .strip_prefix(p)
+                            .is_some_and(|tail| tail.starts_with('.'))
+                })
+        };
+        let mut failures = Vec::new();
+        let allow: BTreeSet<_> = self
+            .allow
+            .iter()
+            .filter(|r| matches(&r.from, source))
+            .flat_map(|r| &r.to)
+            .collect();
+        for (i, target) in targets.iter().enumerate() {
+            let mut denied = false;
+            for rule in &self.deny {
+                if matches(&rule.from, source) && matches(&rule.to, target) {
+                    failures.push((format!("deny {} -> {}", rule.from, rule.to), Some(i)));
+                    denied = true;
+                }
+            }
+            if !denied && !allow.is_empty() && !allow.iter().any(|p| matches(p, target)) {
+                failures.push((format!("allow union {allow:?}"), Some(i)));
+            }
+        }
+        for r in &self.limit {
+            if matches(&r.from, source) {
+                for (name, count, bound) in [
+                    ("max_direct_modules", direct, r.max_direct_modules),
+                    (
+                        "max_transitive_modules",
+                        targets.len(),
+                        r.max_transitive_modules,
+                    ),
+                ] {
+                    if let Some(max) = bound
+                        && count as u64 > max
+                    {
+                        failures.push((format!("limit {} {name}: {count} > {max}", r.from), None));
+                    }
+                }
+            }
+        }
+        failures.sort();
+        failures
+    }
+}
+
 /// A Cargo resolution identity, independent of import spelling and native features.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CargoPackageKey {
@@ -689,6 +818,7 @@ pub struct CargoPackage {
     pub dependencies: BTreeMap<String, CargoPackageKey>,
     pub policy: CargoVerificationSettings,
     pub workspace_policy: CargoVerificationSettings,
+    pub dependency_policy: Option<DependencyPolicy>,
     pub workspace_member: bool,
 }
 
@@ -909,6 +1039,7 @@ pub fn read_cargo_workspace(
             files,
             dependencies: BTreeMap::new(),
             policy: cargo_verification_settings(mizar)?,
+            dependency_policy: None,
             workspace_member: metadata.workspace_members.contains(&package.id),
             workspace_policy: if metadata.workspace_members.contains(&package.id) {
                 workspace_policy.clone()
@@ -975,6 +1106,14 @@ pub fn read_cargo_workspace(
                     "invalid or ambiguous Mizar dependency root: {name}"
                 ));
             }
+        }
+        if let Some(value) = package
+            .metadata
+            .as_ref()
+            .and_then(|m| m.mizar.as_ref())
+            .and_then(|m| m.get("dependency_policy"))
+        {
+            inputs.dependency_policy = DependencyPolicy::parse(value, &inputs.dependencies)?;
         }
     }
     Ok(packages)
