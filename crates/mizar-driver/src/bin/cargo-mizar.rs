@@ -1,4 +1,4 @@
-//! Outer Cargo staging prototype for a local Boolean computation module.
+//! Check a local theorem or stage a Boolean computation module for Cargo.
 use mizar_build::{
     cancel::CancellationSignal,
     planner::{default_runtime_hash, read_cargo_workspace},
@@ -71,20 +71,43 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
     if members.next().is_some() || client.root != root || file.source_relative_path.contains('/') {
         return Err("expected one root member and a top-level module".into());
     }
-    let dependency = client
-        .dependencies
-        .get("base")
-        .ok_or("missing base dependency")?;
-    let base = packages.get(dependency).ok_or("missing base package")?;
-    let policy = VerifierPolicy::development();
-    let mut sources = Vec::new();
     let module = file
         .source_relative_path
         .strip_suffix(".miz")
         .ok_or("invalid module")?;
     let entry = ModuleId::new(client.package_id.clone(), ModulePath::new(module));
-    let boolean = ModuleId::new(base.package_id.clone(), ModulePath::new("boolean"));
-    for (package, id) in [(client, &entry), (base, &boolean)] {
+    let mut policy = VerifierPolicy::development();
+    let boolean = if !build && client.dependencies.is_empty() {
+        let mut minimum = false;
+        let mut optional = false;
+        for scope in [&client.workspace_policy, &client.policy] {
+            for settings in std::iter::once(&scope.base).chain(scope.profiles.get("dev")) {
+                if !settings.allow.is_empty() {
+                    return Err("unsupported theorem assumption allowance".into());
+                }
+                minimum |= settings.proof_evidence;
+                optional = settings.optional_checks.unwrap_or(optional);
+            }
+        }
+        policy = policy
+            .with_profile_id("dev")
+            .with_require_kernel_certificates(minimum)
+            .with_optional_checks(Some(optional))
+            .with_instance_search_limits(Some([4, 3, 0, 1]));
+        None
+    } else {
+        let dependency = client
+            .dependencies
+            .get("base")
+            .ok_or("missing base dependency")?;
+        let base = packages.get(dependency).ok_or("missing base package")?;
+        let boolean = ModuleId::new(base.package_id.clone(), ModulePath::new("boolean"));
+        Some((base, boolean))
+    };
+    let mut sources = Vec::new();
+    let modules =
+        std::iter::once((client, &entry)).chain(boolean.as_ref().map(|(base, id)| (*base, id)));
+    for (package, id) in modules {
         let path = package.root.join(format!("src/{}.miz", id.path().as_str()));
         sources.push((
             DiskSourceLoader::new(&package.root),
@@ -118,7 +141,31 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
         &ids,
         &Default::default(),
     )?;
-    let (library, symbols) = graph
+    let current_inputs = || -> Result<(), Box<dyn std::error::Error>> {
+        if read_cargo_workspace(&workspace, &toolchain)? != packages
+            || default_runtime_hash(&root, Some(client)) != Some(inputs)
+            || graph.current_interface(snapshot.id).is_none()
+        {
+            return Err("stale staging inputs".into());
+        }
+        Ok(())
+    };
+    let (source, symbols) = graph.source(&entry).ok_or("missing entry")?;
+    let Some((_, boolean)) = boolean else {
+        let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
+        let target = mizar_proof::claim::source_claim_identity(checked.symbols().1);
+        let policy = policy.with_effective_context(inputs, vec![target.clone()], false, None);
+        current_inputs()?;
+        let claim =
+            mizar_proof::claim::evaluate_source_sequent_claim(&checked, snapshot.id, &policy)?;
+        if !matches!(claim.record().decisions.as_slice(), [decision]
+            if decision.target == target && decision.disposition == "development")
+        {
+            return Err("expected development theorem claim".into());
+        }
+        return current_inputs();
+    };
+    let (library, base_symbols) = graph
         .source(&boolean)
         .ok_or("missing base.boolean import")?;
     let context = library.source_context().ok_or("missing Base source")?;
@@ -148,9 +195,13 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (_, tg) = builtin_tg_interface().ok_or("missing core")?;
     let member = TgDeclarationIdentity::from_builtin("2026", tg, "core", "in")
         .ok_or("missing membership")?;
-    let foundation =
-        check_source_boolean_foundation(library, &project(library)?, symbols, &boolean, member)?;
-    let (source, symbols) = graph.source(&entry).ok_or("missing entry")?;
+    let foundation = check_source_boolean_foundation(
+        library,
+        &project(library)?,
+        base_symbols,
+        &boolean,
+        member,
+    )?;
     let typed = project(source)?;
     let check = check_source_boolean_algorithm_types(
         source,
@@ -171,11 +222,8 @@ fn stage(build: bool) -> Result<(), Box<dyn std::error::Error>> {
         snapshot.id,
     )?;
     let current = || -> Result<(), Box<dyn std::error::Error>> {
-        if read_cargo_workspace(&workspace, &toolchain)? != packages
-            || default_runtime_hash(&root, Some(client)) != Some(inputs)
-            || graph.current_interface(snapshot.id).is_none()
-            || checked.runtime_context().is_none()
-        {
+        current_inputs()?;
+        if checked.runtime_context().is_none() {
             return Err("stale staging inputs".into());
         }
         Ok(())
