@@ -86,12 +86,18 @@ root listing の重複、generated reason を含む anchor を保持する。不
 未知 tag/field、欠落・余剰項目、末尾データ、非正規 bytes、未対応版を拒否する。
 encode は SourceId の不整合も拒否する。decode は assert、ファイル読取、id 採番、再 parse を行わない。
 
-保存領域は bytes 最大 16 MiB、互換 node 深さ 128 とする。green token text の
-保守的上界は root の子数と子の展開 token-text 長の最大値との積（子なしは 0）
-で最大 16 MiB とし、超過時は green 構築前に None を返す。
-green 作業量の保守的見積りは最大 64 Mi node visit とし、root の子数 W と
-各子の展開 subtree size の和 S から `4 * (W + 1) * (S + W + 1)` を
-checked arithmetic で計算する（root がなければ 0）。
+符号化結果と投影した UTF-8 本文は各 16 MiB、深さは 128、green 作業量は
+64 Mi node visit を上限とする。root の子数を W、各子の展開 subtree size の
+和を S とし、通常は W と子の最大本文長の積、作業量 `4 * (W + 1) * (S + W + 1)`
+を計上する（子がなければ両方 0）。
+
+位相検証後、expression root がなく、未回復の `Root` が arena の全 token を
+順に並べ、末尾に `CompilationUnit` を一つだけ置く場合を調べる。単位内の
+深さ優先順の token ID 列が完全に一致し、root や単位の入れ子、回復フラグ、
+回復 node、回復 token がない場合に限り、空でも単位を一度だけ出力する。
+このとき本文は一回分、作業量は `4 * (S + W + 1)` とする。通常の二つの積を
+含むオーバーフロー検査と中間上限を維持する。旧 v2 reader は新たに保存可能に
+なった入力を拒否し得る。領域外は green 再構築前に None を返す。
 これは保存制限であり言語や parser の受理制限ではない。source/snapshot の検証、
 cache key、公開失敗処理は呼出側が所有する。テストは完全復元、再束縛、正規 bytes、
 payload 各種、不正入力と制限超過を扱う。

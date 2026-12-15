@@ -97,12 +97,18 @@ or surplus entries, trailing/noncanonical bytes and unsupported schema versions.
 Encoding also rejects source-id inconsistencies in the supplied AST. Decoding
 must not assert, load files, allocate source ids, or rerun parsing.
 
-The storage domain is at most 16 MiB of encoded bytes, compatibility depth 128,
-and a conservative green token-text bound of 16 MiB: root width times the
-maximum expanded token-text length among its children (zero for no children).
-A conservative green-work estimate is limited to 64 Mi node visits: with root
-width W and sum S of expanded subtree sizes for root children, use
-`4 * (W + 1) * (S + W + 1)` (zero for no root), using checked arithmetic.
+Keep encoded bytes and projected UTF-8 text each within 16 MiB, depth within
+128 and green work within 64 Mi node visits. Let W be root width and S the
+sum of its children's expanded sizes. Normally charge W times the largest
+child text and `4 * (W + 1) * (S + W + 1)` visits (both zero without children).
+
+After topology validation, an unrecovered `Root` with no expression root may
+list every arena token in order followed by one `CompilationUnit`. Require
+the same token IDs in depth-first order under that unit, no nested root or
+unit, no recovered flag, recovery node or recovery token. Only then emit the
+unit once (even if empty), charge its text once and count `4 * (S + W + 1)`
+visits. Retain checked arithmetic including both general products and all
+intermediate limits. Older v2 readers can refuse newly admitted inputs.
 Reject out-of-domain inputs with `None` before green construction; these are
 storage limits, not parser or language acceptance limits. The caller owns
 source/snapshot validation, cache keys and publication failures. Unit tests

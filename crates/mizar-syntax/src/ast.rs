@@ -669,7 +669,7 @@ impl SurfaceAst {
         token_nodes: Vec<SurfaceNodeId>,
         expression_root: Option<SurfaceNodeId>,
     ) -> Self {
-        let green = green::build_green_tree(&nodes, root);
+        let green = green::build_green_tree(&nodes, root, &token_nodes, expression_root.is_some());
         let trivia = SurfaceTrivia::empty(source_id);
         Self {
             source_id,
@@ -920,7 +920,7 @@ impl SurfaceAst {
             .collect::<Vec<_>>();
         if !validate_storage_topology(&nodes, root, expression_root)
             || !validate_storage_depth(&nodes)
-            || !validate_storage_resources(&nodes, root)
+            || !validate_storage_resources(&nodes, root, &token_nodes, expression_root.is_some())
         {
             return None;
         }
@@ -1049,7 +1049,12 @@ fn validate_storage_ast(ast: &SurfaceAst) -> bool {
         ast.root.map(SurfaceNodeId::index),
         ast.expression_root.map(SurfaceNodeId::index),
     ) || !validate_storage_depth(&ast.nodes)
-        || !validate_storage_resources(&ast.nodes, ast.root.map(SurfaceNodeId::index))
+        || !validate_storage_resources(
+            &ast.nodes,
+            ast.root.map(SurfaceNodeId::index),
+            &ast.token_nodes,
+            ast.expression_root.is_some(),
+        )
     {
         return false;
     }
@@ -1131,7 +1136,12 @@ fn validate_storage_depth(nodes: &[SurfaceNode]) -> bool {
     true
 }
 
-fn validate_storage_resources(nodes: &[SurfaceNode], root: Option<usize>) -> bool {
+fn validate_storage_resources(
+    nodes: &[SurfaceNode],
+    root: Option<usize>,
+    token_nodes: &[SurfaceNodeId],
+    has_expression_root: bool,
+) -> bool {
     let Some(root) = root else {
         return true;
     };
@@ -1191,23 +1201,29 @@ fn validate_storage_resources(nodes: &[SurfaceNode], root: Option<usize>) -> boo
         };
         max_text = max_text.max(texts[child.index()]);
     }
-    let text_bound = match width.checked_mul(max_text) {
-        Some(value) => value,
-        None => return false,
+    let single =
+        green::single_unit(nodes, &nodes[root], token_nodes, has_expression_root).is_some();
+    green_projection_fits(width, subtree_sum, max_text, single).unwrap_or(false)
+}
+
+fn green_projection_fits(
+    width: usize,
+    subtree_sum: usize,
+    max_text: usize,
+    single: bool,
+) -> Option<bool> {
+    // Preserve overflow refusals for both general bounds, even on narrow targets.
+    let repeated_text = width.checked_mul(max_text)?;
+    let span = width.checked_add(1)?;
+    let linear_work = subtree_sum.checked_add(span)?.checked_mul(4)?;
+    let repeated_work = linear_work.checked_mul(span)?;
+    let (text, work) = if single {
+        // The unit contains every listed token, so its text is the maximum.
+        (max_text, linear_work)
+    } else {
+        (repeated_text, repeated_work)
     };
-    let width_plus_one = match width.checked_add(1) {
-        Some(value) => value,
-        None => return false,
-    };
-    let work = match subtree_sum
-        .checked_add(width_plus_one)
-        .and_then(|value| width_plus_one.checked_mul(value))
-        .and_then(|value| value.checked_mul(4))
-    {
-        Some(value) => value,
-        None => return false,
-    };
-    text_bound <= SURFACE_AST_STORAGE_MAX_TEXT && work <= SURFACE_AST_STORAGE_MAX_WORK
+    Some(text <= SURFACE_AST_STORAGE_MAX_TEXT && work <= SURFACE_AST_STORAGE_MAX_WORK)
 }
 
 fn storage_array(value: &Value, length: usize) -> Option<&[Value]> {

@@ -282,6 +282,10 @@ All 80 original audit rows are retained as 79 unique findings; the two PERF-06 r
 
 ## Library dependency scaling
 
+Include [AST save and reload](ast_storage_limits.md#local-prototype-and-recommendation)
+in PERF-A06 and PERF-A07 peak RSS measurements. PERF-C05 should also measure
+overlapping modules to capture simultaneous JSON, arena and green allocations.
+
 The dependency tools in spec §§23.11–23.12 provide graph and semantic-footprint
 reports, not performance guarantees. Reuse PERF-A06/BENCH-06 for geometric
 library-scaling measurements: vary total library size with the active module
