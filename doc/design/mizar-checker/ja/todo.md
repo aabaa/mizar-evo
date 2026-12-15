@@ -1,6 +1,6 @@
 # mizar-checker TODO
 
-> [現行の順序](../../todo.md#ready-order) — 272B を保持し、273–276 は M-REG/M-REDUCE、277（277B-L を含む）は M-TPL、278–279 は M-ROOT/M-IMPL が担う。再定義と実装を区別する。
+> [現行の順序](../../todo.md#ready-order) — 272B を保持し、273–276 は [M-REG](../../task_contracts/ja/M-REG.md)/M-REDUCE、277（277B-L を含む）は M-TPL、278–279 は M-ROOT/M-IMPL が担う。再定義と実装を区別する。
 
 - [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) — 連携先：型・演算・計算可能性の正確な対応。暗黙のruntime primitiveを追加しない。
 

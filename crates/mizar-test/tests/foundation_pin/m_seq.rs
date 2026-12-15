@@ -2672,3 +2672,226 @@ fn definition_admission_requires_current_source_and_policy() {
         "checker.definition.context"
     );
 }
+
+#[test]
+fn registration_signed_closure_requires_all_prior_static_premises() {
+    let attributes = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Cold: x is cold means x <> x;
+        attr Bright: x is bright means x = x;
+        attr Dim: x is dim means x <> x;
+        attr Lit: x is lit means x = x;
+    end;";
+    let rules = "registration
+        cluster Split: warm non cold -> bright non dim for set; coherence by Bright, Dim;
+        cluster Chain: bright non dim -> lit for set; coherence by Lit;
+        cluster Back: lit -> warm for set; coherence by Warm;
+    end;";
+    let view = "theorem Use: for x being warm non cold set holds x qua lit set = x;";
+    let source = format!("{attributes} {rules} {view}");
+    assert_eq!(admit(&source).unwrap().len(), 9);
+    for bad in [
+        format!("{attributes} {view} {rules}"),
+        source.replace("being warm non cold", "being warm"),
+        source.replace("being warm non cold", "being non cold"),
+        source.replace("being warm non cold", "being warm cold"),
+        source.replace("being warm non cold", "being"),
+        source.replace("bright non dim for", "bright for"),
+        source.replace("dim for set", "dim for cold set"),
+        source.replace("x qua lit", "x qua non lit"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_functorial_closure_matches_only_the_selected_guarded_result() {
+    let defs = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Bright: x is bright means x = x;
+        func Boxed: boxed(x) -> set equals x;
+        func Other: other(x) -> set equals x;
+    end;
+    definition let p, x be set; attr Marked: x is p-marked means x = x; end;";
+    let seed = "cluster Seed: boxed(p) -> warm for set; coherence by Warm;";
+    let rules = format!(
+        "registration let p be set;
+        cluster OnWarm: boxed(p) -> bright p-marked for warm set; coherence by Bright, Marked;
+        {seed} end;"
+    );
+    let view = "theorem Use: for x,y being set holds boxed(x) qua bright x-marked set = boxed(x);";
+    let source = format!("{defs} {rules} {view}");
+    assert_eq!(admit(&source).unwrap().len(), 8);
+    let baseline =
+        "registration let x be set; cluster WarmExists: warm set; existence by Warm; end;
+        definition let x be set; func Base: base(x) -> warm set equals x; end;";
+    let declared = format!(
+        "{defs} {baseline} {} {}",
+        rules.replace(seed, "").replace("boxed", "base"),
+        view.replace("boxed", "base")
+    );
+    assert_eq!(admit(&declared).unwrap().len(), 9);
+    for bad in [
+        source.replace(seed, ""),
+        source.replace("x-marked set", "y-marked set"),
+        source.replace(
+            "boxed(x) qua bright x-marked set = boxed(x)",
+            "other(x) qua bright set = other(x)",
+        ),
+        source.replace(
+            "boxed(x) qua bright x-marked set = boxed(x)",
+            "x qua bright set = x",
+        ),
+        source.replace("boxed(p) -> warm", "other(p) -> warm"),
+        source.replace(
+            "= boxed(x);",
+            "= boxed(x) & other(x) qua warm set = other(x);",
+        ),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        admit(&source.replace("bright means x = x", "bright means x <> x")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+}
+
+#[test]
+fn registration_local_conflict_preserves_both_signs_without_explosion() {
+    let defs = "definition let x be set;
+        attr Void: x is hollow means x <> x;
+        attr Solid: x is solid means x = x;
+        attr Other: x is other means x = x;
+    end;";
+    let rules = "registration
+        cluster Positive: hollow -> solid for set; coherence by Solid;
+        cluster Negative: hollow -> non solid for set; coherence by Void;
+    end;";
+    let view = "theorem Use: for x being hollow set holds x qua solid set = x qua non solid set & x qua hollow set = x qua set;";
+    let source = format!("{defs} {rules} {view}");
+    assert_eq!(admit(&source).unwrap().len(), 6);
+    for bad in [
+        source.replace("x qua set", "x qua other set"),
+        source.replace("being hollow set holds", "being set st x is hollow holds"),
+        source
+            .replace(
+                "x being hollow set holds",
+                "x being hollow set holds for y being set holds",
+            )
+            .replace("x qua solid set", "y qua solid set")
+            .replace("x qua non solid set", "y"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        admit(&format!("{defs} {rules} definition let x be solid non solid set; func Echo: echo(x) -> set equals x; end;")).unwrap_err(),
+        "kernel.definition.inhabitation"
+    );
+}
+
+#[test]
+fn registration_signed_existence_only_inhabits_the_exact_type() {
+    let attr = "definition let x be set; attr Cold: x is cold means x <> x; end;";
+    let exists = "registration cluster NotCold: non cold set; existence by Cold; end;";
+    let bind = "definition let x be non cold set; func Echo: echo(x) -> set equals x qua non cold set; end;";
+    assert_eq!(admit(&format!("{attr} {exists} {bind}")).unwrap().len(), 3);
+    for bad in [
+        format!("{attr} {bind} {exists}"),
+        format!("{attr} {exists} {}", bind.replace("be non cold", "be cold")),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.definition.inhabitation");
+    }
+    assert_eq!(
+        admit(&format!(
+            "{attr} {exists} theorem Use: for y being set holds y qua non cold set = y;"
+        ))
+        .unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+    assert_eq!(
+        admit(&format!("{attr} {}", exists.replace("non cold", "cold"))).unwrap_err(),
+        "kernel.registration.witness"
+    );
+}
+
+#[test]
+fn registration_activation_needs_current_proof_and_policy() {
+    let source = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Bright: x is bright means x = x;
+    end;
+    registration cluster Rule: warm -> bright for set; coherence by Bright; end;
+    theorem Use: for x being warm set holds x qua bright set = x;";
+    let output = local_source_frontend("relations", source);
+    let (native, symbols) = resolve_local(&output).unwrap();
+    let policy = VerifierPolicy::development();
+    let pending = mizar_checker::registration_resolution::RegistrationDatabase::from_symbol_env(
+        symbols.env(),
+        [],
+    );
+    assert_eq!(pending.pending().len(), 1);
+    let sequence =
+        mizar_checker::source_sequent::check_source_definitions(&native, symbols.env()).unwrap();
+    assert_eq!(
+        sequence.check_registration_views(&pending).unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+    let accepted = check_source_definitions(&native, symbols.env(), &policy).unwrap();
+    assert_eq!(accepted.len(), 4);
+    assert_eq!(
+        check_source_definitions(&native, symbols.env(), &policy).unwrap(),
+        accepted
+    );
+    assert_eq!(
+        check_source_definitions(
+            &native,
+            symbols.env(),
+            &policy.with_checker_schema_version(2)
+        )
+        .unwrap_err(),
+        "proof.definition.policy"
+    );
+    for (bad, reason) in [
+        (
+            source.replace(
+                "registration cluster Rule: warm -> bright for set; coherence by Bright; end;",
+                "theorem Rule: for x being warm set holds x is bright by Bright;",
+            ),
+            "checker.registration.unsupported_view",
+        ),
+        (
+            source.replace("being warm set", "being object"),
+            "checker.definition.operand_type",
+        ),
+        (
+            source.replace("by Bright", "by Rule"),
+            "checker.definition.citation",
+        ),
+        (
+            source.replace("by Bright", "by Warm"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            source.replace("-> bright", "-> bright non bright"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            source.replace("bright set = x", "bright set <> x"),
+            "kernel.theorem.unproved",
+        ),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), reason, "{bad}");
+    }
+}

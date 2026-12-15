@@ -1070,6 +1070,17 @@ pub struct DefinitionSequence<'a> {
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
     structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
+    views: Vec<SetView>,
+    cluster_subjects: BTreeMap<usize, E>,
+}
+
+#[derive(Debug)]
+struct SetView {
+    prefix: usize,
+    range: SourceRange,
+    subject: E,
+    baseline: E,
+    target: E,
 }
 
 impl DefinitionSequence<'_> {
@@ -1079,6 +1090,160 @@ impl DefinitionSequence<'_> {
     pub fn items(&self) -> &[DefinitionItem] {
         &self.items
     }
+
+    /// Check pending same-value views against the registrations of this sequence.
+    /// Only Proof can admit the sequence. No facts escape this check.
+    pub fn check_registration_views(
+        &self,
+        database: &crate::registration_resolution::RegistrationDatabase,
+    ) -> Result<(), String> {
+        use crate::cluster_trace::{
+            ClusterClosureStatus, ClusterFactFingerprint, ClusterFactInput, ClusterReplayStatus,
+            ClusterRuleDraft, ClusterRuleInput, ClusterRuleKind, ClusterTraceBuilder,
+        };
+
+        let active = database
+            .activated()
+            .iter()
+            .filter_map(|a| Some((a.source().symbol()?, a)))
+            .collect::<BTreeMap<_, _>>();
+        for view in &self.views {
+            // The view fixes both the subject and the set radix. Only ordered
+            // prefix arguments are substituted, simultaneously, from the call.
+            let episode = format!("{:?}:set:{:?}", view.range, view.subject);
+            let actuals = match &view.subject {
+                E::App(_, args) => Some(args.as_slice()),
+                _ => None,
+            };
+            let keys = |mut guard: &E, pattern: &E, args: Option<&[E]>| {
+                let mut facts = vec![];
+                loop {
+                    let (p, rest) = match guard {
+                        E::True => break,
+                        E::And(a, b) => (b.as_ref(), Some(a.as_ref())),
+                        p => (p, None),
+                    };
+                    let (negative, atom) = match p {
+                        E::Not(atom) => (true, atom.as_ref()),
+                        _ => (false, p),
+                    };
+                    let E::App(i, terms) = atom else {
+                        return Err(invalid());
+                    };
+                    let (subject, prefix) = terms.split_last().ok_or_else(invalid)?;
+                    let attr = &self.items[*i];
+                    if subject != pattern
+                        || attr.kind != S::Attribute
+                        || attr.assumption != E::True
+                        || attr.parameters.iter().any(|g| *g != E::True)
+                    {
+                        return Err(invalid());
+                    }
+                    let mut loci = Vec::new();
+                    for term in prefix {
+                        let E::Var(v) = term else {
+                            return Err(invalid());
+                        };
+                        loci.push(match args {
+                            Some(args) => args.get(*v).ok_or_else(invalid)?,
+                            None => term,
+                        });
+                    }
+                    facts.push(ClusterFactFingerprint::new(format!(
+                        "{episode}:{negative}:{i}:{loci:?}"
+                    )));
+                    let Some(next) = rest else { break };
+                    guard = next;
+                }
+                Ok(facts)
+            };
+            let base = if actuals.is_some() {
+                &E::It
+            } else {
+                &view.subject
+            };
+            let seeds = keys(&view.baseline, base, actuals)?
+                .into_iter()
+                .map(|fact| {
+                    ClusterFactInput::new(
+                        fact.clone(),
+                        episode.clone(),
+                        fact.as_str(),
+                        episode.clone(),
+                        view.range,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut rules = Vec::new();
+            // Only source clusters with coherence have subjects. An existential
+            // registration or an ordinary theorem can never supply a rule.
+            for (&index, pattern) in self.cluster_subjects.range(..view.prefix) {
+                let item = &self.items[index];
+                let Some(active) = active.get(&item.symbol) else {
+                    continue;
+                };
+                if active.pattern().as_str() != format!("{item:?}") {
+                    return Err("checker.registration.replay".into());
+                }
+                let (kind, law) = match (pattern, &item.cases[0].1, &view.subject) {
+                    (E::Var(0), E::All(0, law), _) => (ClusterRuleKind::Conditional, law.as_ref()),
+                    (E::App(i, _), law, E::App(j, _)) if i == j => {
+                        (ClusterRuleKind::Functorial, law)
+                    }
+                    _ => continue,
+                };
+                let E::Implies(guard, result) = law else {
+                    return Err(invalid());
+                };
+                let SourceAnchor::Range(range) = active.source().origin().anchor() else {
+                    return Err(invalid());
+                };
+                let premises = keys(guard, pattern, actuals)?;
+                for fact in keys(result, pattern, actuals)? {
+                    rules.push(
+                        ClusterRuleInput::new(ClusterRuleDraft {
+                            registration: active.id(),
+                            kind,
+                            trigger: active.trigger().clone(),
+                            source_type: episode.clone().into(),
+                            generated_attribute: fact.as_str().into(),
+                            generated_type: episode.clone().into(),
+                            generated_fact: fact,
+                            rule_fingerprint: active.pattern().as_str().into(),
+                            source_range: *range,
+                        })
+                        .with_antecedents(premises.iter().cloned()),
+                    );
+                }
+            }
+            let closure = ClusterTraceBuilder::default().close(
+                database,
+                self.source.source_id(),
+                self.source.module().clone(),
+                seeds.clone(),
+                rules,
+            );
+            if closure.status() != ClusterClosureStatus::Complete
+                || !closure.diagnostics().is_empty()
+            {
+                return Err("checker.registration.incomplete".into());
+            }
+            let replay = closure.trace().replay(database, seeds);
+            if replay.status() != ClusterReplayStatus::Valid
+                || replay.replayed_facts() != closure.closure_facts()
+            {
+                return Err("checker.registration.replay".into());
+            }
+            if !keys(&view.target, &view.subject, None)?
+                .iter()
+                .all(|fact| replay.replayed_facts().contains(fact))
+            {
+                return Err("checker.registration.unsupported_view".into());
+            }
+        }
+        Ok(())
+    }
+
     /// Isolated declaration with the original resolved field identities.
     pub fn structure(&self, symbol: &SymbolId) -> Option<&SourceStructureSemanticsOutput> {
         self.structures.get(symbol)
@@ -1100,7 +1265,9 @@ struct Definitions<'a> {
     items: Vec<DefinitionItem>,
     roots: Vec<Root>,
     pending: Option<(S, String)>,
-    scope: Vec<(String, usize, bool)>,
+    scope: Vec<(String, usize, bool, E)>,
+    views: Vec<SetView>,
+    cluster_subjects: BTreeMap<usize, E>,
     result: bool,
 }
 
@@ -1149,8 +1316,8 @@ impl Definitions<'_> {
         self.scope
             .iter()
             .rev()
-            .find(|(n, _, _)| n == name)
-            .map(|(_, v, set)| (E::Var(*v), *set))
+            .find(|(n, _, _, _)| n == name)
+            .map(|(_, v, set, _)| (E::Var(*v), *set))
     }
 
     fn bound(&self, id: Id) -> Result<(E, bool), String> {
@@ -1186,10 +1353,43 @@ impl Definitions<'_> {
         ))
     }
 
-    fn term(&self, id: Id) -> Result<(E, bool), String> {
-        let r = &self.r;
-        let node = r.only(id, &K::TermExpression)?;
+    fn term(&mut self, id: Id) -> Result<(E, bool), String> {
+        let r = Reader(self.r.0);
+        let node = if r.kind(id)? == &K::TermExpression {
+            r.only(id, &K::TermExpression)?
+        } else {
+            id // The base of a qua expression has no TermExpression wrapper.
+        };
         let (head, args) = match r.kind(node)? {
+            K::QuaExpression => {
+                let [base, qua, ty] = r.parts(node, &K::QuaExpression)?;
+                r.tokens(&[(qua, "qua")])?;
+                let (subject, set) = self.term(base)?;
+                let (target, target_set) = self.guard(ty, subject.clone())?;
+                if !set || !target_set {
+                    return Err("checker.definition.operand_type".into());
+                }
+                let baseline = match &subject {
+                    E::Var(v) => self
+                        .scope
+                        .iter()
+                        .find(|(_, i, _, _)| v == i)
+                        .ok_or_else(invalid)?
+                        .3
+                        .clone(),
+                    E::App(i, _) => self.items[*i].result_guard.clone(),
+                    _ => return Err(invalid()),
+                };
+                // Same-value only. Static evidence never becomes a theorem premise.
+                self.views.push(SetView {
+                    prefix: self.items.len(),
+                    range: r.range(node)?,
+                    subject: subject.clone(),
+                    baseline,
+                    target,
+                });
+                return Ok((subject, true));
+            }
             K::ItTerm if self.result => return Ok((E::It, true)),
             K::SetEnumeration => {
                 let [open, terms @ .., close] = r.nodes(node)? else {
@@ -1242,7 +1442,10 @@ impl Definitions<'_> {
 
     fn attribute(&self, id: Id, subject: (E, bool)) -> Result<E, String> {
         let parts = self.r.children(id, &K::AttributeRef)?;
-        let (head, params) = match parts.as_slice() {
+        let negative = parts
+            .first()
+            .is_some_and(|id| self.r.text(*id) == Ok("non"));
+        let (head, params) = match &parts[usize::from(negative)..] {
             [head] => (*head, vec![]),
             [prefix, head] => (*head, self.r.prefix(*prefix)?),
             _ => return Err(invalid()),
@@ -1252,11 +1455,12 @@ impl Definitions<'_> {
             .map(|n| self.bound(n))
             .collect::<Result<Vec<_>, _>>()?;
         args.push(subject);
-        self.application(S::Attribute, self.r.local_name(head)?, args)
+        let fact = self.application(S::Attribute, self.r.local_name(head)?, args)?;
+        Ok(if negative { E::Not(fact.into()) } else { fact })
     }
 
-    fn guard(&self, ty: Id, subject: E) -> Result<(E, bool), String> {
-        let r = &self.r;
+    fn guard(&mut self, ty: Id, subject: E) -> Result<(E, bool), String> {
+        let r = Reader(self.r.0);
         let parts = r.children(ty, &K::TypeExpression)?;
         let (base, attributes) = match parts.as_slice() {
             [base] => (*base, vec![]),
@@ -1265,7 +1469,7 @@ impl Definitions<'_> {
         };
         let parts = r.children(base, &K::TypeHead)?;
         let (head, params) = parts.split_first().ok_or_else(invalid)?;
-        let (mut guard, set) = if let K::Token(_) = r.kind(*head)? {
+        let (guard, set) = if let K::Token(_) = r.kind(*head)? {
             let name = r.text(*head)?;
             if !matches!(name, "object" | "set") || !params.is_empty() {
                 return Err(invalid());
@@ -1298,7 +1502,17 @@ impl Definitions<'_> {
             actuals.push(subject.clone());
             (E::App(i, actuals), true)
         };
-        for attr in attributes {
+        Ok((self.attributes(guard, &attributes, &subject, set)?, set))
+    }
+
+    fn attributes(
+        &self,
+        mut guard: E,
+        attributes: &[Id],
+        subject: &E,
+        set: bool,
+    ) -> Result<E, String> {
+        for &attr in attributes {
             let fact = self.attribute(attr, (subject.clone(), set))?;
             guard = if guard == E::True {
                 fact
@@ -1306,7 +1520,7 @@ impl Definitions<'_> {
                 E::And(guard.into(), fact.into())
             };
         }
-        Ok((guard, set))
+        Ok(guard)
     }
 
     fn bind(&mut self, segment: Id, formal: bool) -> Result<Vec<(usize, E)>, String> {
@@ -1333,7 +1547,7 @@ impl Definitions<'_> {
                 self.r.0.arena().len() + id.index()
             };
             let (guard, set) = self.guard(*ty, E::Var(v))?;
-            self.scope.push((name, v, set));
+            self.scope.push((name, v, set, guard.clone()));
             guards.push((v, guard));
         }
         Ok(guards)
@@ -1372,7 +1586,7 @@ impl Definitions<'_> {
     }
 
     fn formula(&mut self, id: Id) -> Result<E, String> {
-        let r = &self.r;
+        let r = Reader(self.r.0);
         let parts = r.nodes(id)?.to_vec();
         match (r.kind(id)?, parts.as_slice()) {
             (K::FormulaExpression, [child]) | (K::ParenthesizedFormula, [_, child, _]) => {
@@ -1439,10 +1653,12 @@ impl Definitions<'_> {
                     }
                     _ => return Err(invalid()),
                 };
-                self.predicate(name, qualified, self.term(a)?, self.term(b)?)
+                let (a, b) = (self.term(a)?, self.term(b)?);
+                self.predicate(name, qualified, a, b)
             }
             (K::IsAssertion, [t, is, chain]) if r.text(*is)? == "is" => {
-                self.attribute(r.only(*chain, &K::AttributeTestChain)?, self.term(*t)?)
+                let subject = self.term(*t)?;
+                self.attribute(r.only(*chain, &K::AttributeTestChain)?, subject)
             }
             (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
                 let all = *q == SurfaceQuantifierKind::Universal;
@@ -1566,7 +1782,7 @@ impl Definitions<'_> {
                 || sets
                     .iter()
                     .zip(&self.scope)
-                    .any(|(s, (_, _, actual))| *s && !actual)
+                    .any(|(s, (_, _, actual, _))| *s && !actual)
             {
                 return;
             }
@@ -1574,7 +1790,7 @@ impl Definitions<'_> {
                 && !sets
                     .iter()
                     .zip(&self.scope)
-                    .any(|(s, (_, _, actual))| !*s && *actual)
+                    .any(|(s, (_, _, actual, _))| !*s && *actual)
             {
                 weak = true;
             } else {
@@ -1620,7 +1836,7 @@ impl Definitions<'_> {
         parameters: &[E],
         assumption: &E,
     ) -> Result<(), String> {
-        let r = &self.r;
+        let r = Reader(self.r.0);
         let symbol = declaration_at(symbols, r.range(id)?)?;
         let kind = match symbol.kind() {
             SymbolKind::Predicate => S::Predicate,
@@ -1745,6 +1961,76 @@ impl Definitions<'_> {
                 }
                 result_ty = Some(*ty);
             }
+            (
+                form @ (K::ConditionalRegistration | K::FunctorialRegistration),
+                S::Registration,
+                [chain @ .., for_kw, ty, semi, proof],
+            ) => {
+                let [coherence, by, end] = r.parts(*proof, &K::CorrectnessCondition)?;
+                r.tokens(&[
+                    (*for_kw, "for"),
+                    (*semi, ";"),
+                    (coherence, "coherence"),
+                    (end, ";"),
+                ])?;
+                item.citations = self.citations(by)?;
+                let arrow = chain
+                    .iter()
+                    .position(|id| r.text(*id) == Ok("->"))
+                    .ok_or_else(invalid)?;
+                let (left, right) = (&chain[..arrow], &chain[arrow + 1..]);
+                if left.is_empty() || right.is_empty() || *assumption != E::True {
+                    return Err(invalid());
+                }
+                let conditional = form == &K::ConditionalRegistration;
+                let subject = if conditional {
+                    if !parameters.is_empty() {
+                        return Err(invalid());
+                    }
+                    E::Var(0)
+                } else {
+                    let [term] = left else { return Err(invalid()) };
+                    let (app, _) = self.term(*term)?;
+                    let E::App(i, args) = &app else {
+                        return Err(invalid());
+                    };
+                    if !args.iter().cloned().eq((0..parameters.len()).map(E::Var))
+                        || self
+                            .scope
+                            .iter()
+                            .any(|(_, _, set, g)| !set || *g != E::True)
+                        || self.roots[*i].sets.iter().any(|set| !set)
+                        || self.items[*i].parameters.iter().any(|g| *g != E::True)
+                        || self.items[*i].assumption != E::True
+                    {
+                        return Err(invalid());
+                    }
+                    app
+                };
+                let (guard, set) = self.guard(*ty, subject.clone())?;
+                if !set {
+                    return Err(invalid());
+                }
+                let premises = if conditional {
+                    self.attributes(guard, left, &subject, true)?
+                } else {
+                    guard
+                };
+                let conclusion = self.attributes(E::True, right, &subject, true)?;
+                self.cluster_subjects.insert(self.items.len(), subject);
+                let implication = E::Implies(premises.into(), conclusion.into());
+                // Use the existing theorem check in the old signature. A cluster
+                // with coherence never goes through the existential witness rule.
+                item.kind = S::Theorem;
+                item.cases.push((
+                    E::True,
+                    if conditional {
+                        E::All(0, implication.into())
+                    } else {
+                        implication
+                    },
+                ));
+            }
             (K::ExistentialRegistration, S::Registration, [ty, _, proof]) => {
                 let [existence, by, semi] = r.parts(*proof, &K::CorrectnessCondition)?;
                 r.tokens(&[(existence, "existence"), (semi, ";")])?;
@@ -1768,10 +2054,9 @@ impl Definitions<'_> {
         }
         if !head.is_empty()
             && (loci.len() != self.scope.len()
-                || loci
-                    .iter()
-                    .zip(&self.scope)
-                    .any(|(id, (name, _, _))| self.r.identifier(*id).ok() != Some(name.as_str())))
+                || loci.iter().zip(&self.scope).any(|(id, (name, _, _, _))| {
+                    self.r.identifier(*id).ok() != Some(name.as_str())
+                }))
         {
             return Err("checker.definition.loci".into());
         }
@@ -1799,7 +2084,7 @@ impl Definitions<'_> {
         self.roots.push(Root {
             label,
             head,
-            sets: self.scope.iter().map(|(_, _, s)| *s).collect(),
+            sets: self.scope.iter().map(|(_, _, s, _)| *s).collect(),
         });
         self.items.push(item);
         Ok(())
@@ -1821,6 +2106,8 @@ pub fn check_source_definitions<'a>(
         roots: vec![],
         pending: None,
         scope: vec![],
+        views: vec![],
+        cluster_subjects: BTreeMap::new(),
         result: false,
     };
     for id in r.children(list, &K::ItemList)? {
@@ -1992,6 +2279,8 @@ pub fn check_source_definitions<'a>(
     Ok(DefinitionSequence {
         source,
         items: d.items,
+        views: d.views,
+        cluster_subjects: d.cluster_subjects,
         structures,
     })
 }
