@@ -1,7 +1,7 @@
 # Task M-REG: Local source registration activation and signed facts
 
 Canonical language: English. [Japanese pointer](../ja/M-REG.md).
-Full tier, ready after [M-DEF](M-DEF.md) and the benign-cycle fix in #93.
+Full tier after [M-DEF](M-DEF.md) and #97. Dependent matches add a semantic class.
 The [Checker](../../mizar-checker/en/00.crate_plan.md#task-index) owns source
 typing and [Proof](../../mizar-proof/en/00.crate_plan.md) owns local admission.
 This [M-REG unit](../../todo.md#ready-order) adds a typing consumer and signed
@@ -20,34 +20,39 @@ Require proof of each guarded implication by prior citations and preserve the
 exact existential witness gate. Check only earlier completed items at each
 same-value set `qua`. Bind signed facts to that occurrence, subject, resolved
 Attribute and ordered actuals. Preserve the declared baseline and first support.
-Cover unparameterized conditional rules and resolved functors with plain set
-loci in declaration order, including signed target guards. Reject unsupported
-matches. Defer general dependent matching, changing views, proof scripts,
-imported activation and persistence. No new proof rule, axiom, receipt input,
-exposed witness, reduction, root selection or trace promotion.
+Extend #97 beyond declaration-order calls and unparameterized implications.
+Match plain set loci against existing signed Attribute prefixes, exact dependent
+[Mode](../../../spec/en/07.modes.md) actuals and selected plain set functor
+applications. Join all compatible substitutions, including derived premises.
+Require the full target guard. No inference from equality, scope or demand.
+Review [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces)
+under §17.8.4. Headers lack admission evidence. Test the boundary and record
+the S-IMPORT handoff. Defer imported execution, more general guards, Mode
+conversion, changing views, scripts and persistence. No new proof rule, axiom,
+receipt input, witness, reduction, root selection or trace promotion.
 Update the [audit](../../spec_coverage_audit.md) for this bounded route.
 
 ## Matrix and exit
 
-Cap at six source families in `foundation_pin/m_seq`. Use the existing native
-fixture. Pin the refusal stage and reason. Preserve the [cluster seeds](../../../../tests/miz/pass/clusters/)
-and [guard refusal](../../../../tests/miz/fail/clusters/fail_cluster_functorial_for_guard_001.miz).
-The inactive contradictory-consequent seed predates §17.7.3. Its false coherence
-still fails. Its old fatal-local-conflict expectation stays with S-TRACE.
-1. Signed conjunction, split consequences and cycles reach a later typed use.
-   Missing premise, polarity, seed or earlier registration fails.
-2. Functorial facts require the exact application, actuals and full result
-   guard. Reject another root, missing guard and sibling or argument leakage.
-3. Retain both supported polarities under an empty local guard. Preserve the
-   baseline. Refuse unrelated narrowing and static use of a logical hypothesis.
-4. Earlier exact existence permits an independent let. Wrong, later or false
-   existence fails. [Existence alone cannot narrow a value](../../../../tests/miz/fail/types/fail_types_qua_narrowing_001.miz).
-5. Reject unproved coherence of either form, circular or wrong evidence and
-   stale policy. No candidate or pending input can supply a fact.
-6. Preserve first support, replay, deterministic results and bounded failure
-   controls. A successful static view cannot prove an unrelated theorem.
+Cap additions at six native source families in `foundation_pin/m_seq` and
+`module_imports`. Pin the refusal stage and reason. Retain the #97 controls
+for signed conflicts, cycles, existence, stale policy and proof independence,
+the [cluster seeds](../../../../tests/miz/pass/clusters/) and
+[guard refusal](../../../../tests/miz/fail/clusters/fail_cluster_functorial_for_guard_001.miz).
+The inactive fatal-conflict expectation stays with S-TRACE.
+
+1. Match signed shared loci in either premise order. Reject inconsistent,
+   missing, reversed or wrong-sign facts and object-only substitutions.
+2. Keep multiple instances, including chains through derived keys. Reject
+   unbound loci, unseeded cycles and leakage across uses. Preserve determinism.
+3. Bind dependent Mode actuals only at the same resolved head and arguments.
+4. Match reordered, repeated and nested functor patterns. Require the selected
+   application and its complete guard. No reverse propagation.
+5. Reject false coherence, capture, unsupported constraints and incomplete
+   search. Preserve first support, bounded closure and authenticated replay.
+6. Check locked registration visibility and lack of implicit proof credit.
 
 Require independent intent and soundness review, specialist diff and combined
 integrity, scope and final review. Run planning, links, fmt, affected and workspace
-Clippy, lint policies, focused source, closure, proof, Driver and corpus checks
-and locked unfiltered genuine-solver regression. Exit on all nine gates.
+Clippy, lint policies, focused source, closure, proof, import, Driver and corpus
+checks and locked unfiltered genuine-solver regression. Exit on all nine gates.

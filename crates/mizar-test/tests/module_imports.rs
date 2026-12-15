@@ -1729,3 +1729,51 @@ fn transparent_alias_interfaces_are_versioned_and_reproduced() {
         );
     }
 }
+
+// §17.8.4. A visible registration header cannot stand in for its proof.
+#[test]
+fn registration_import_preserves_identity_without_activating_a_header() {
+    let w = Workspace::new();
+    let rules = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Lit: x is lit means x = x; end;
+    registration cluster Rule: warm -> lit for set; coherence by Lit; end;";
+    let client = "import old.rules;
+        theorem Use: for x being warm set holds x qua lit set = x;";
+    w.write("v1/src/rules.miz", rules);
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let resolver = w.load(client, &saved).unwrap();
+    let (id, _) = saved
+        .iter()
+        .find(|(id, _)| id.path().as_str() == "rules")
+        .unwrap();
+    let (source, symbols) = resolver.source(id).unwrap();
+    let check = mizar_proof::status::check_source_definitions;
+    let policy = VerifierPolicy::development();
+    let proved = check(source, symbols, &policy).unwrap();
+    let header = resolver
+        .imports()
+        .summaries()
+        .iter()
+        .flat_map(|s| &s.exported_symbols)
+        .find(|row| row.declaration_kind == "registration")
+        .unwrap();
+    assert_eq!(header.origin_id, proved.last().unwrap().local().as_str());
+    assert!(header.proof_status.is_none());
+    let (source, symbols) = resolver.source(resolver.entry()).unwrap();
+    assert!(symbols.registrations().is_empty());
+    assert_eq!(
+        check(source, symbols, &policy).unwrap_err(),
+        "checker.definition.context"
+    );
+    w.write("v1/src/rules.miz", &rules.replace("by Lit", "by Warm"));
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let changed = w.load(client, &BTreeMap::new()).unwrap();
+    let (source, symbols) = changed.source(id).unwrap();
+    assert_eq!(
+        check(source, symbols, &policy).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+}

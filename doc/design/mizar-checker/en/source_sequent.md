@@ -101,9 +101,14 @@ See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
 
 Conditional and functorial registrations keep their resolved subject and lower
 to guarded theorem obligations. The local profile accepts explicit prior
-citations, unparameterized implications and direct functor patterns over
-plain set parameters in order. The complete `for` guard remains a premise.
-Only existential registrations use the independent witness check.
+citations and plain set parameters. The conditional subject has its own slot
+after the parameters. Only existential registrations use the independent witness check.
+
+Match parameters against the selected application tree, exact declared Mode
+and signed Attribute prefixes. The latter two use ordered variable slots.
+Require identical resolved terms for repeated slots and reject non-set
+bindings. Keep every complete substitution. A missing slot prevents firing.
+The complete `for` guard remains a premise, including already bound actuals.
 
 After [local admission](../../mizar-proof/en/status.md#local-fixed-view-checking),
 `DefinitionSequence::check_registration_views` checks each same-value set
@@ -112,8 +117,13 @@ the selected functor's instantiated result guard. Keep the baseline separate
 from signed facts keyed by occurrence, subject, Attribute and ordered actuals.
 A logical hypothesis supplies no seed. Split conclusions, retain both signs
 and require complete [closure and replay](cluster_trace.md#trace-model)
-before using any fact. The mathematical term is unchanged. Unsupported
-views and incomplete evidence cannot yield local success.
+before using any fact. Discover further substitutions from replayed keys,
+always closing from the original seeds. Bound each join by the generated fact
+limit and total candidate comparisons by that limit times the depth limit.
+Exhaustion fails the entire view. The mathematical term is unchanged.
+
+[Locked registration headers](../../mizar-resolve/en/imports.md#locked-source-interfaces)
+carry no proof status. Importing a header cannot activate a local rule.
 
 ## Public Enum Policy
 
