@@ -244,6 +244,7 @@ fn driver_source_surface_matches_completed_tasks() {
     let root = crate_root();
     let source_files = rust_source_files(&root);
     let expected_files = vec![
+        root.join("src/bin/cargo-mizar.rs"),
         root.join("src/cli/output.rs"),
         root.join("src/cli.rs"),
         root.join("src/driver/event_log.rs"),
