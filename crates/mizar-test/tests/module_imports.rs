@@ -821,6 +821,13 @@ fn strict_import_formal_export() {
     let data: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(data["schema"], "imported-source-sequent/v1");
     assert_eq!(data["observations"], json!({"seed":"Active","vc":"Open"}));
+    assert_eq!(
+        data["gaps"],
+        json!([
+            "Checker: no independent definition introduction license or staged background",
+            "Formal: source correspondence and reference coverage unchecked"
+        ])
+    );
     for key in ["claim", "candidate", "sat_problem", "lrat", "validity"] {
         assert!(data.get(key).is_none());
     }
@@ -858,6 +865,43 @@ fn strict_import_formal_export() {
     assert_eq!(row["citation"], json!({"predicate":predicate,"span":site}));
     assert_eq!(row["theorem"], theorem);
     assert_eq!(p["definition"]["predicate"], predicate);
+    // Follow each written operand through its own term to its lexical binding.
+    // The two middle Y occurrences in the antecedent share only the binding.
+    let membership = BuiltinId::language_core("in").unwrap();
+    let mut applications = p["formulas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| matches!(f["node"][0].as_str(), Some("in" | "atom")));
+    for (unit, source, text, first, left, right) in [
+        ("definition", SUBSET, "x in X", 0, 2, 0),
+        ("definition", SUBSET, "x in Y", 2, 2, 1),
+        ("definition", SUBSET, "X c= Y", 5, 0, 1),
+        ("theorem", TRANSITIVITY, "X c= Y", 9, 3, 4),
+        ("theorem", TRANSITIVITY, "Y c= Z", 11, 4, 5),
+        ("theorem", TRANSITIVITY, "X c= Z", 13, 3, 5),
+    ] {
+        let formula = applications.next().unwrap();
+        let start = source.find(text).unwrap();
+        let end = start + text.len();
+        assert_eq!(formula["origin"], json!([unit, start, end]));
+        let node = if text.contains(" in ") {
+            json!(["in", membership.as_str(), first, first + 1])
+        } else {
+            json!(["atom", predicate, [first, first + 1]])
+        };
+        assert_eq!(formula["node"], node);
+        for (id, binding, at) in [(first, left, start), (first + 1, right, end - 1)] {
+            assert_eq!(
+                p["terms"][id],
+                json!({"id":id, "binding":binding, "span":[unit, at, at + 1]})
+            );
+            assert_eq!(p["bindings"][binding]["name"], &source[at..at + 1]);
+            assert_eq!(p["bindings"][binding]["span"][0], unit);
+        }
+    }
+    assert!(applications.next().is_none());
+    assert_eq!(p["formulas"][2]["node"], json!(["implies", 0, 1]));
     assert_eq!(
         p["definition"]["contract"],
         json!(canonical_json_bytes(&contract))
@@ -951,6 +995,22 @@ fn strict_import_formal_export_rejects_substitutions() {
         ("/production/definition/contract", json!([])),
         ("/production/rows/0/citation/span/0", json!("definition")),
         ("/production/formulas/0/origin/0", json!("theorem")),
+        (
+            "/production/formulas/0/node/1",
+            data["production"]["definition"]["predicate"].clone(),
+        ),
+        ("/production/formulas/2/node", json!(["implies", 1, 0])),
+        ("/production/formulas/14/node/2", json!([12, 11])),
+        ("/production/terms/11/binding", json!(1)),
+        (
+            "/production/terms/11/span",
+            data["production"]["terms"][10]["span"].clone(),
+        ),
+        ("/production/formulas/23/node/1/1/1", json!(18)),
+        (
+            "/production/rows/0/prerequisites/0",
+            data["production"]["definition"]["prerequisites"][0].clone(),
+        ),
         ("/production/rows/0/context", json!([])),
         (
             "/production/rows/0/goal",
