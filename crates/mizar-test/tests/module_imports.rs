@@ -598,6 +598,20 @@ impl Workspace {
         (producer, export)
     }
 
+    fn projection<'a>(
+        &'a self,
+        text: &str,
+        contract: &'a CanonicalJson,
+    ) -> mizar_driver::driver::ImportedSourceSequent<'a> {
+        mizar_driver::driver::ImportedSourceSequent {
+            workspace: WorkspaceRoot::new(self.root.join("app").to_str().unwrap()),
+            entry: &self.entry,
+            expected_source: hash_text(text),
+            snapshot: snapshot(),
+            contract,
+        }
+    }
+
     fn reload(
         &self,
         text: &str,
@@ -788,6 +802,194 @@ fn strict_import_checks_the_citing_theorem() {
 }
 
 #[test]
+fn strict_import_formal_export() {
+    use mizar_artifact::store::canonical_json_bytes;
+    use mizar_atp::{
+        backend::EncodedBackendProblem,
+        problem::{ConcreteFormat, LogicProfile},
+        translator::translate_source_sequent,
+    };
+    use serde_json::{Value, json};
+
+    let w = Workspace::new();
+    let (producer, contract) = w.published();
+    let resolver = w.reload(TRANSITIVITY, &producer, &contract).unwrap();
+    let check = check_imported_source_sequent(&resolver).unwrap();
+    let request = w.projection(TRANSITIVITY, &contract);
+    let bytes = request.export().unwrap();
+    assert_eq!(bytes, request.export().unwrap());
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["schema"], "imported-source-sequent/v1");
+    assert_eq!(data["observations"], json!({"seed":"Active","vc":"Open"}));
+    for key in ["claim", "candidate", "sat_problem", "lrat", "validity"] {
+        assert!(data.get(key).is_none());
+    }
+    for (role, text, source) in [
+        ("definition", SUBSET, check.definition_source()),
+        ("theorem", TRANSITIVITY, check.source()),
+    ] {
+        let syntax = &data["syntax"][role];
+        assert_eq!(syntax["original"], json!(text.as_bytes()));
+        assert_eq!(
+            syntax["source_unit"],
+            json!(
+                source
+                    .source_context()
+                    .unwrap()
+                    .canonical_disk_bytes()
+                    .unwrap()
+            )
+        );
+        let ast = mizar_syntax::SurfaceAst::from_canonical_bytes(
+            &serde_json::from_value::<Vec<u8>>(syntax["ast"].clone()).unwrap(),
+            source.source_id(),
+        )
+        .unwrap();
+        source.validate_against(&ast, source.module()).unwrap();
+    }
+    let p = &data["production"];
+    let [row] = p["rows"].as_array().unwrap().as_slice() else {
+        panic!()
+    };
+    let predicate = source_claim_identity(check.symbols().0);
+    let theorem = source_claim_identity(check.symbols().1);
+    let citation = check.citation().unwrap();
+    let site = json!(["theorem", citation.start, citation.end]);
+    assert_eq!(row["citation"], json!({"predicate":predicate,"span":site}));
+    assert_eq!(row["theorem"], theorem);
+    assert_eq!(p["definition"]["predicate"], predicate);
+    assert_eq!(
+        p["definition"]["contract"],
+        json!(canonical_json_bytes(&contract))
+    );
+    let def = check.ranges().0;
+    assert_eq!(
+        p["definition"]["span"],
+        json!(["definition", def.start, def.end])
+    );
+    for (id, _, range, _, _) in check.formulas() {
+        let formula = &p["formulas"][id];
+        let imported = range.source_id == def.source_id;
+        let origin = json!([
+            if imported { "definition" } else { "theorem" },
+            range.start,
+            range.end
+        ]);
+        assert_eq!(formula["origin"], origin);
+        assert_eq!(&formula["span"], if imported { &site } else { &origin });
+    }
+    let (core, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
+    let seed = core.obligation_seeds().iter().next().unwrap().1;
+    assert_eq!(row["context"].as_array().unwrap().len(), 1);
+    assert_eq!(row["context"][0]["formula"], seed.context[0].index());
+    assert_eq!(row["context"][0]["role"], "positive_cited_definition");
+    assert_eq!(row["goal"], seed.goal.unwrap().index());
+    assert_eq!(row["polarity"], "assert_false_for_refutation");
+    let translation = translate_source_sequent(
+        &check,
+        &core,
+        &vcs,
+        LogicProfile::source_sequent().unwrap(),
+        None,
+    )
+    .unwrap();
+    let input = EncodedBackendProblem::encode(&translation, ConcreteFormat::Tptp).unwrap();
+    assert_eq!(row["translation"]["fof"], json!(input.input_text()));
+    assert_eq!(
+        row["translation"]["provenance"],
+        input.provenance_hash().to_lower_hex()
+    );
+
+    let (claim, candidate, problem) = verify_import(&resolver, &contract, TRANSITIVE_LRAT);
+    let receipt =
+        |stored| request.validity_receipt(&publish_policy(), &bytes, TRANSITIVE_LRAT, stored);
+    let first = receipt(None).unwrap();
+    assert_eq!(receipt(Some(&first)).unwrap(), first);
+    let record: Value = serde_json::from_slice(&first).unwrap();
+    let mut hash = mizar_session::domain_hasher("mizar-driver/imported-source-sequent/v1");
+    hash.update(&bytes);
+    assert_eq!(record["schema"], "imported-source-sequent-validity/v1");
+    assert_eq!(record["export"], hash.finalize().to_hex().as_str());
+    assert_eq!(record["target"], row["target"]);
+    assert_eq!(record["candidate"], json!(candidate));
+    assert_eq!(record["sat_problem"], json!(problem.canonical_bytes()));
+    assert_eq!(record["lrat"], json!(TRANSITIVE_LRAT));
+    assert_eq!(
+        record["claim"],
+        json!(canonical_json_bytes(
+            &claim_closure_json(claim.record()).unwrap()
+        ))
+    );
+    assert_eq!(claim.record().decisions[0].disposition, "independent");
+    for (id, dependencies) in [
+        (predicate, &p["definition"]["prerequisites"]),
+        (theorem, &row["prerequisites"]),
+    ] {
+        let declared = claim
+            .record()
+            .records
+            .iter()
+            .find(|r| r.identity == id)
+            .unwrap();
+        assert_eq!(*dependencies, json!(declared.dependencies));
+    }
+    println!("strict export {}", std::str::from_utf8(&bytes).unwrap());
+    println!("strict receipt {}", std::str::from_utf8(&first).unwrap());
+}
+
+#[test]
+fn strict_import_formal_export_rejects_substitutions() {
+    use serde_json::{Value, json};
+    let w = Workspace::new();
+    let (_, contract) = w.published();
+    w.write("app/src/client.miz", TRANSITIVITY);
+    let request = w.projection(TRANSITIVITY, &contract);
+    let bytes = request.export().unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    for (path, value) in [
+        ("/syntax/definition", data["syntax"]["theorem"].clone()),
+        ("/production/definition/contract", json!([])),
+        ("/production/rows/0/citation/span/0", json!("definition")),
+        ("/production/formulas/0/origin/0", json!("theorem")),
+        ("/production/rows/0/context", json!([])),
+        (
+            "/production/rows/0/goal",
+            data["production"]["definition"]["formula"].clone(),
+        ),
+    ] {
+        let mut changed = data.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let foreign = serde_json::to_vec(&changed).unwrap();
+        assert_eq!(
+            request
+                .validity_receipt(&publish_policy(), &foreign, RUP, None)
+                .unwrap_err(),
+            "source-sequent.export.inventory_mismatch",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        request
+            .validity_receipt(&VerifierPolicy::development(), &bytes, RUP, None)
+            .unwrap_err(),
+        "source sequent requires an exact publish policy"
+    );
+    let replay = |lrat, stored| request.validity_receipt(&publish_policy(), &bytes, lrat, stored);
+    assert_eq!(replay(SINGLE_LRAT, None).unwrap_err(), "invalid LRAT proof");
+    let saved = replay(TRANSITIVE_LRAT, None).unwrap();
+    // Different valid refutations of this CNF still have distinct evidence hashes.
+    assert_eq!(
+        replay(RUP, Some(&saved)).unwrap_err(),
+        "source-sequent.export.validity_mismatch"
+    );
+    w.write("v1/src/subset.miz", &format!("\n{SUBSET}"));
+    assert_eq!(
+        request.export().unwrap_err(),
+        "source-sequent.export.contract_mismatch"
+    );
+}
+
+#[test]
 fn strict_import_requires_the_exact_witness_and_policy() {
     use mizar_proof::policy::{
         PortfolioEarlyStopClass, PortfolioEarlyStopInput, PortfolioEarlyStopReason,
@@ -917,6 +1119,14 @@ fn strict_import_keeps_the_missing_inclusion_unproved() {
         .unwrap_err(),
         "no guarded Vampire candidate for source sequent"
     );
+    let request = w.projection(&client, &export);
+    let bytes = request.export().unwrap();
+    assert_eq!(
+        request
+            .validity_receipt(&publish_policy(), &bytes, TRANSITIVE_LRAT, None)
+            .unwrap_err(),
+        "no guarded Vampire candidate for source sequent"
+    );
     // Check the same nonproof at the Kernel boundary despite the failed search.
     let digest = mizar_session::bridge_fingerprint_hash(
         "mizar-atp/source-sequent/v1",
@@ -947,6 +1157,11 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
     let (old, export) = w.published();
     let before = w.reload(TRANSITIVITY, &old, &export).unwrap();
     let (saved, candidate, original) = verify_import(&before, &export, TRANSITIVE_LRAT);
+    let request = w.projection(TRANSITIVITY, &export);
+    let bytes = request.export().unwrap();
+    let receipt = request
+        .validity_receipt(&publish_policy(), &bytes, TRANSITIVE_LRAT, None)
+        .unwrap();
     let manifest = fs::read_to_string(w.root.join("app/Cargo.toml")).unwrap();
     w.write(
         "app/Cargo.toml",
@@ -963,6 +1178,29 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
     );
     let after = w.reload(TRANSITIVITY, &new, &updated).unwrap();
     assert_eq!(before.summary().source_hash, after.summary().source_hash);
+    assert_eq!(
+        request.export().unwrap_err(),
+        "source-sequent.export.contract_mismatch"
+    );
+    let new_request = w.projection(TRANSITIVITY, &updated);
+    assert_eq!(
+        new_request
+            .validity_receipt(&publish_policy(), &bytes, TRANSITIVE_LRAT, None)
+            .unwrap_err(),
+        "source-sequent.export.inventory_mismatch"
+    );
+    let new_bytes = new_request.export().unwrap();
+    assert_eq!(
+        new_request
+            .validity_receipt(
+                &publish_policy(),
+                &new_bytes,
+                TRANSITIVE_LRAT,
+                Some(&receipt)
+            )
+            .unwrap_err(),
+        "source-sequent.export.validity_mismatch"
+    );
     let (current, _, problem) = verify_import(&after, &updated, TRANSITIVE_LRAT);
     assert_ne!(
         current.record().policy_fingerprint,
@@ -1062,6 +1300,10 @@ fn strict_import_reconstructs_the_exact_export_before_search() {
         };
         fields.insert(field.into(), replacement);
         let changed = CanonicalJson::Object(fields);
+        assert_eq!(
+            w.projection(TRANSITIVITY, &changed).export().unwrap_err(),
+            "source-sequent.export.contract_mismatch"
+        );
         assert_eq!(
             evaluate_imported_source_sequent(
                 &resolver,

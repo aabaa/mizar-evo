@@ -460,14 +460,27 @@ Only production assigns meanings. Zero-based terms refer to bindings, atoms to
 ordered terms and connectives to earlier formulas. Each universal lists its
 binding and guard pairs before the body. Spans index loaded UTF-8. The row binds
 the original context and goal to the translated FOF bytes, labels, symbols and target.
-Both declarations must belong to this source. An importing theorem needs the
-[locked definition and separate proof check](../../mizar-proof/en/policy.md#claim-closure).
+Both declarations must belong to this source.
 
 `source_sequent_validity_receipt` requires byte equality with a fresh export before
 search. Its separate `source-sequent-validity/v1` JSON links the domain-separated
 export hash to the [actual check](../../mizar-proof/en/policy.md#claim-closure).
 Stored receipts must match the entire fresh result. Callers supply the current
-snapshot and policy. Neither operation grants translation or strict credit.
+snapshot and policy. Local evidence retains development authority.
+
+`driver::ImportedSourceSequent::export` reloads the [locked pair](../../mizar-resolve/en/imports.md#locked-source-interfaces)
+and reproduces the public contract. Its `imported-source-sequent/v1` JSON
+keys syntax by `definition` and `theorem`. Production spans prepend that key.
+Each formula retains its original range in `origin` and Core anchor in `span`.
+The definition embeds canonical contract bytes. The row links the citation
+to its original predicate and includes the full guarded goal.
+
+`validity_receipt` repeats this load and compares the whole export before
+[Proof](../../mizar-proof/en/policy.md#claim-closure) checks the supplied LRAT.
+The separate `imported-source-sequent-validity/v1` receipt binds the export
+under `mizar-driver/imported-source-sequent/v1` to the target, actual proposal,
+Kernel problem, witness and publish closure. Stored bytes must match exactly.
+Formal owns independent source and obligation correspondence for both paths.
 
 ## Native Theorem VC Caller
 

@@ -605,8 +605,8 @@ Proof は現在のソースと Kernel 結果から保証ごとの依存閉包を
 
 `publish_predicate_contract` は検査済みの定義だけの本文、固定した要約、TG digest を
 `mizar-proof/predicate-contract/v1` として Artifact に一括で書き込む。
-`evaluate_imported_source_sequent` は現行の import と契約全体の一致を確認し、
-定義の fingerprint に契約を含め、publish で引用側の定理を検査する。
+`check_imported_contract` は探索せずに現行の import と契約全体の一致、引用側の定理一つの入力を確認する。
+`evaluate_imported_source_sequent` は publish でこの照合を繰り返し、定義の fingerprint に契約を含める。
 再構築した Kernel の問題に対して、新規または保存済みの LRAT を要求し、
 ordered RUP の検査に成功した場合だけ定理を閉じる。規則の版と証拠の正確なバイト列を
 依存レコードに結び付ける。旧直接証拠はソースから新たに証明する。保存した閉包は

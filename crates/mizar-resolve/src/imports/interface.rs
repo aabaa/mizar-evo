@@ -86,6 +86,32 @@ impl ModuleResolver {
         ids: &dyn mizar_session::SessionIdAllocator,
         supplied: &BTreeMap<ModuleId, CanonicalJson>,
     ) -> Result<Self, String> {
+        Self::load_with_frontends(
+            workspace,
+            entry,
+            expected_source,
+            snapshot,
+            ids,
+            supplied,
+            |_, _, _| Ok(()),
+        )
+    }
+
+    /// Observe the original disk inputs without retaining a second syntax graph.
+    /// Discard all observations if the locked load fails.
+    pub fn load_with_frontends(
+        workspace: &mizar_session::WorkspaceRoot,
+        entry: &ModuleId,
+        expected_source: Hash,
+        snapshot: mizar_session::BuildSnapshotId,
+        ids: &dyn mizar_session::SessionIdAllocator,
+        supplied: &BTreeMap<ModuleId, CanonicalJson>,
+        mut observe: impl FnMut(
+            &ModuleId,
+            &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
+            &mizar_frontend::orchestration::CommentMetadata,
+        ) -> Result<(), String>,
+    ) -> Result<Self, String> {
         use crate::module_index::{ModuleIndex, ModuleIndexEntry, ModuleIndexLocation};
         use mizar_artifact::module_summary::{
             ModuleSummaryReadOptions, module_summary_json, read_module_summary,
@@ -282,11 +308,13 @@ impl ModuleResolver {
             if !output.diagnostics.is_empty() {
                 return Err(format!("frontend.{:?}", output.diagnostics));
             }
+            let witness = witness.as_ref().ok_or("missing source witness")?;
             let arena = SurfaceResolvedArena::lower_edition_bound_frontend(
                 &output,
                 Some(&source),
-                witness.as_ref(),
+                Some(witness),
             )?;
+            observe(module, &output, witness)?;
             let view = resolver(module)?
                 .publish(&output, &source, |id, _, _| {
                     summaries.get(&index.resolver_module_id(id)).cloned()

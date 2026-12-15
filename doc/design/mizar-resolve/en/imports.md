@@ -410,7 +410,9 @@ Resolved imports expose source binding plus canonical public summaries through a
 
 `ModuleResolver` reads each importing package's
 own root and dependency names from locked Cargo metadata. It builds the reachable
-Session disk graph before parsing uses. In dependency order, the frontend sees
+Session disk graph before parsing uses. `load_with_frontends` lets a caller
+observe each authenticated Frontend output and disk witness during that load.
+Discard observations on failure. In dependency order, the frontend sees
 public notation through direct imports and explicit forwarding. Equal spellings
 retain their original keys for use-site selection. The virtual core contributes
 only edition-bound primitive identity. An explicitly imported or forwarded core
