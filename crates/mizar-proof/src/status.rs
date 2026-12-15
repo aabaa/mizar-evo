@@ -59,6 +59,34 @@ pub fn check_source_definitions(
     crate::policy::ProofPolicyEvaluator::new(policy.clone())
         .consume_guarded_tg(schema, &basis)
         .map_err(|_| "proof.definition.policy")?;
+    // Only registrations in this authenticated sequence can participate in static typing.
+    use mizar_checker::registration_resolution::{ActivationInput, RegistrationDatabase};
+    let mut activations = Vec::new();
+    for entry in symbols.registrations().iter() {
+        let row = sequence
+            .items()
+            .iter()
+            .find(|row| Some(&row.symbol) == entry.symbol())
+            .ok_or("proof.definition.registration")?;
+        let law = format!("{row:?}");
+        activations.push(ActivationInput::accepted(
+            entry.id(),
+            entry.kind(),
+            "set",
+            law,
+            format!("{:?}", row.symbol),
+            format!(
+                "{:?}:{schema}:{basis:?}:{:?}",
+                source.source_id(),
+                policy.policy_fingerprint()
+            ),
+        ));
+    }
+    let database = RegistrationDatabase::from_symbol_env(symbols, activations);
+    if !database.pending().is_empty() || !database.rejected().is_empty() {
+        return Err("proof.definition.registration".into());
+    }
+    sequence.check_registration_views(&database)?;
     Ok(sequence
         .items()
         .iter()

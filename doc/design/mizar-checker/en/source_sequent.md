@@ -90,6 +90,24 @@ every branch with its own guard and use the complement of their union for fallba
 No import, alias, recursive definition or executable justification is admitted here.
 See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
 
+### Signed registration views
+
+Conditional and functorial registrations keep their resolved subject and lower
+to guarded theorem obligations. The local profile accepts explicit prior
+citations, unparameterized implications and direct functor patterns over
+plain set parameters in order. The complete `for` guard remains a premise.
+Only existential registrations use the independent witness check.
+
+After [local admission](../../mizar-proof/en/status.md#local-fixed-view-checking),
+`DefinitionSequence::check_registration_views` checks each same-value set
+`qua` against earlier active rules. Seed the variable's declared guard or
+the selected functor's instantiated result guard. Keep the baseline separate
+from signed facts keyed by occurrence, subject, Attribute and ordered actuals.
+A logical hypothesis supplies no seed. Split conclusions, retain both signs
+and require complete [closure and replay](cluster_trace.md#trace-model)
+before using any fact. The mathematical term is unchanged. Unsupported
+views and incomplete evidence cannot yield local success.
+
 ## Public Enum Policy
 
 | Public enum | Compatibility policy |
