@@ -34,7 +34,7 @@ scope に含むもの:
   `ResolutionTrace` record の checker-local construction;
 - deterministic step id、fact reference、traversal profile、debug rendering;
 - diagnostic、artifact validator、minimum kernel 用の replay input contract;
-- loop、bounded saturation、invalid substitution、mismatched strategy-audit key、
+- bounded saturation、invalid substitution、mismatched strategy-audit key、
   invisible registration の failure classification;
 - tasks 16-18 と後続 determinism work の planned Rust / corpus coverage。
 
@@ -111,15 +111,10 @@ integration が所有する。
 
 ### task 17: cluster loop / bound data layer
 
-task 17 は canonical artifact schema を変えずに、task 16 の cluster closure data
-layer を拡張する。explicit `ClusterRuleInput` / `ClusterFactInput` payload 上で
-checker-local な loop、bound、contradiction failure handling を実装する。
-
-builder は canonical `ClusterFactFingerprint` ごとに derivation ancestry を追跡する。
-適用可能な rule が antecedent の active ancestry path 上に既にある fact を導出しようとした
-場合、その rule は deterministic な `cluster_loop` diagnostic で拒否する。active ancestry
-path 上にない already-derived fact の重複は通常の duplicate closure fact とし、
-fingerprint equality を確認した後にだけ無視する。
+§§17.4.3、17.7.1 に従い、worklist は正準な `ClusterFactFingerprint` ごとに
+一度だけ fact を追加する。すべての前提が揃った rule だけが発火する。起点のない
+循環からは何も導けない。既知の fact に戻る場合は最初の導出根拠と深さを保持し、
+いずれの上限も消費しない。trace は追加順に再生できる（§17.9.6）。
 
 `ClusterTraversalConfig` の bound は closure 中に強制する。candidate の derived depth が
 `max_cluster_depth` を超える場合、または insertion が `max_generated_facts` を超える場合、
@@ -130,15 +125,12 @@ configured bound、bounded saturation に到達したか、ordering version と 
 depth は explicit fact-dependency hypergraph 上で測る。input fact の depth は `0`、
 antecedent を持つ derived fact の depth は `1 + max(antecedent depths)`、antecedent を
 持たない cluster-generated fact の depth は `1` とする。
-spec §17.7.1 は、制限された no-argument cluster adjective grammar を language-level
-の停止性根拠にする。task-17 の saturation bound は防御的な implementation
-diagnostic であり、成功した truncated semantics ではない。
-loop、bound、contradiction failure は checker-local な `ClusterClosureOutput` status を
+明示された rule の結論の有限集合が追加回数の上限を与える。
+上限超過と明示的な競合は checker-local な `ClusterClosureOutput` status を
 incomplete にする。incomplete output は fatal candidate より前に導出された fact を保持して
 よいが、それらを verified closure result として export してはならない。
 
-contradiction handling はこの seam では checker-owned のままであり、explicit payload では
-spec §17.7.3 の fatal closure rule を実装する。task 17 では explicit rule payload が、
+明示的な競合リストと §17.7.3 の局所的な符号付き fact は区別する。rule payload は、
 generated fact と conflict する already-visible fact fingerprint を列挙
 できる。rule が発火しようとした時点で列挙された fact が存在する場合、builder は
 `cluster_contradiction` を emit し、その contradictory generated fact を verified または
@@ -310,7 +302,7 @@ tasks 16-18 用に予約する failure class:
 
 | class | meaning |
 |---|---|
-| `cluster_loop` | rule が active expansion stack fingerprint を再訪しようとした |
+| `cluster_loop` | 既知の fact の再導出を除く展開エラー用に予約 |
 | `cluster_bound_exceeded` | configured cluster depth または generated-fact count を超過した |
 | `cluster_contradiction` | derived fact が type fact table で受理できない形で conflict した |
 | `invisible_registration` | pending、rejected、recovered、malformed、unaccepted registration が要求された |
@@ -388,7 +380,7 @@ task 16:
 
 task 17:
 
-- direct / indirect loop が `cluster_loop` で停止する;
+- 直接・間接の循環で最初の導出根拠を保持し、再生には起点が必要となる;
 - depth と generated-fact bound が traversal profile と cache key material で可視である;
 - bounded saturation は degraded verified fact を export しない;
 - incompatible derived fact は stable `cluster_contradiction` diagnostic を emit し、

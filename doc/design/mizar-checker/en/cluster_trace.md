@@ -38,7 +38,7 @@ In scope:
   rendering;
 - replay input contracts for diagnostics, artifact validators, and the minimum
   kernel;
-- failure classification for loops, bounded saturation, invalid substitutions,
+- failure classification for bounded saturation, invalid substitutions,
   mismatched strategy-audit keys, and invisible registrations;
 - planned Rust and corpus coverage for tasks 16-18 and later determinism work.
 
@@ -118,17 +118,11 @@ parsing. Those remain owned by tasks 17-20 and artifact/build integration.
 
 ### Task 17: Cluster Loop And Bound Data Layer
 
-Task 17 extends the task-16 cluster closure data layer without changing the
-canonical artifact schema. It implements checker-local loop, bound, and
-contradiction failure handling over explicit `ClusterRuleInput` and
-`ClusterFactInput` payloads.
-
-The builder tracks derivation ancestry by canonical `ClusterFactFingerprint`.
-If an applicable rule would derive a fact that is already on an antecedent's
-active ancestry path, the rule is rejected with a deterministic `cluster_loop`
-diagnostic. Repeated already-derived facts that are not on the active ancestry
-path remain ordinary duplicate closure facts and are ignored only after
-fingerprint equality.
+Under §§17.4.3 and 17.7.1 the worklist adds each canonical
+`ClusterFactFingerprint` once. A rule fires only after all its antecedents
+are present. A cycle without a seed derives nothing. Returning to a known
+fact preserves its first support and depth without spending either bound.
+The resulting trace replays in insertion order (§17.9.6).
 
 `ClusterTraversalConfig` bounds are enforced during closure. A candidate whose
 derived depth would exceed `max_cluster_depth`, or whose insertion would exceed
@@ -141,17 +135,14 @@ Depth is measured over the explicit fact-dependency hypergraph: input facts
 have depth `0`; a derived fact with antecedents has depth
 `1 + max(antecedent depths)`; and a zero-antecedent cluster-generated fact has
 depth `1`.
-Spec §17.7.1 makes the restricted no-argument cluster adjective grammar the
-language-level termination argument. The task-17 saturation bounds are
-defensive implementation diagnostics, not a successful truncated semantics.
-Loop, bound, and contradiction failures set the checker-local
+The finite set of explicit rule conclusions bounds the number of additions.
+Bound failures and explicit conflicts set the checker-local
 `ClusterClosureOutput` status to incomplete. An incomplete output may still
 carry facts that were derived before the fatal candidate, but those facts must
 not be exported as a verified closure result.
 
-Contradiction handling remains checker-owned at this seam and implements the
-spec §17.7.3 fatal closure rule for explicit payloads. Task 17 allows an
-explicit rule payload to list already-visible fact fingerprints that conflict
+Explicit conflict lists are separate from the local signed facts of §17.7.3.
+A rule payload can list already-visible fact fingerprints that conflict
 with the generated fact. If any listed fact is present when the rule would fire,
 the builder emits `cluster_contradiction` and does not export a verified or
 degraded closure fact for the contradictory generated fact. A contradiction is
@@ -336,7 +327,7 @@ Failure classes reserved for tasks 16-18:
 
 | Class | Meaning |
 |---|---|
-| `cluster_loop` | a rule would revisit an active expansion stack fingerprint |
+| `cluster_loop` | reserved for expansion errors outside benign fact repetition |
 | `cluster_bound_exceeded` | configured cluster depth or generated-fact count was exceeded |
 | `cluster_contradiction` | derived facts conflict in a way the type fact table cannot accept |
 | `invisible_registration` | pending, rejected, recovered, malformed, or unaccepted registration was requested |
@@ -419,7 +410,7 @@ Task 16:
 
 Task 17:
 
-- direct and indirect loops terminate with `cluster_loop`;
+- direct and indirect cycles preserve first support and replay requires the seed;
 - depth and generated-fact bounds are visible in the traversal profile and
   cache key material;
 - bounded saturation does not export degraded verified facts;
