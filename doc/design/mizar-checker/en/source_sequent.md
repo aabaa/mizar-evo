@@ -58,6 +58,11 @@ and admission requirements.
 
 ## Local definitions
 
+`check_public_statement` checks an isolated builtin theorem formula and
+returns its expression and ordered binder domains for API comparison.
+Only theorem items are allowed in the module. Ignore the proof tail.
+This creates no sequence, assumption, citation, or accepted claim.
+
 `check_source_definitions` uses the same edition and symbol replay. It returns a sealed
 `DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices
 resolve to earlier symbols within that source. Formal slots follow the written

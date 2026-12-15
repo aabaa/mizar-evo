@@ -20,6 +20,7 @@ use mizar_session::{
     normalize_source_path,
 };
 use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
@@ -83,7 +84,7 @@ fn main() -> ExitCode {
         if list {
             println!("{USAGE}");
         }
-        println!("Analysis and refinement (services unavailable):");
+        println!("Analysis and refinement (editing services unavailable):");
         for (name, flags) in TOOLS {
             if !list && *name != command {
                 continue;
@@ -106,6 +107,7 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    let mut selector = None;
     let mut seen = BTreeSet::new();
     while let Some(flag) = args.next() {
         if let Some((_, flags)) = tool {
@@ -114,10 +116,10 @@ fn main() -> ExitCode {
                 return usage();
             }
             let valid = match flag {
-                "--file" | "--baseline" => args
-                    .next()
-                    .flatten()
-                    .is_some_and(|s| !s.is_empty() && !s.starts_with('-')),
+                "--file" | "--baseline" => {
+                    selector = args.next().flatten();
+                    selector.is_some_and(|s| !s.is_empty() && !s.starts_with('-'))
+                }
                 "--strategy" => matches!(args.next(), Some(Some("greedy" | "delta"))),
                 "--timeout" | "--max-trials" => args
                     .next()
@@ -169,6 +171,77 @@ fn main() -> ExitCode {
         || command == "clean" && package.is_none()
     {
         return usage();
+    }
+
+    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
+    {
+        let result = (|| -> AnalysisResult<Value> {
+            let root = env::current_dir()?;
+            let graph =
+                Analysis::load(&root, &root, selector.filter(|_| command != "semver-check"))?;
+            let report = if command == "semver-check" {
+                graph.compare(&root, selector, seen.contains("--check"))?
+            } else {
+                graph.dependencies(command == "deps-check")?
+            };
+            graph.current(&root)?;
+            Ok(report)
+        })();
+        let mut report = result
+            .unwrap_or_else(|e| json!({"success":false,"complete":false,"error":e.to_string()}));
+        report["schema_version"] = json!(1);
+        report["command"] = json!(command);
+        if command != "semver-check" {
+            report["scope"] = json!(selector.unwrap_or("all"));
+        }
+        if seen.contains("--json") {
+            println!("{report}");
+        } else if let Some(error) = report["error"].as_str() {
+            eprintln!("cargo mizar: {error}");
+        } else if command == "semver-check" {
+            println!(
+                "{} -> {}: required {}, minimum {}",
+                report["baseline"].as_str().unwrap(),
+                report["candidate"].as_str().unwrap(),
+                report["required_bump"].as_str().unwrap(),
+                report["minimum_version"].as_str().unwrap()
+            );
+            for change in report["changes"].as_array().unwrap() {
+                println!(
+                    "{} {} {}",
+                    change["code"].as_str().unwrap(),
+                    change["change"].as_str().unwrap(),
+                    change["element"].as_str().unwrap()
+                );
+            }
+        } else {
+            if report["policy_active"] == false {
+                println!("No active dependency policy.");
+            }
+            for module in report["modules"].as_array().unwrap() {
+                println!(
+                    "{}: {} direct, {} reachable",
+                    module["module"].as_str().unwrap(),
+                    module["direct_count"],
+                    module["transitive_count"]
+                );
+                for (target, kinds) in module["direct"].as_object().unwrap() {
+                    println!("  {kinds} {target}");
+                }
+                println!(
+                    "  Reachable: {}\n  Footprint (null = unavailable): {}",
+                    module["reachable"], module["footprint"]
+                );
+            }
+            println!("Reverse counts in selected closure:");
+            for (name, node) in report["nodes"].as_object().unwrap() {
+                println!("  {} {name}", node["reverse_count"]);
+            }
+            for violation in report["violations"].as_array().unwrap() {
+                eprintln!("dependency policy violation: {violation}");
+            }
+        }
+        return ExitCode::from(u8::from(report["success"] != true));
     }
 
     let watch = command == "watch";
@@ -251,6 +324,549 @@ fn main() -> ExitCode {
         CliExitCode::BuildFailed
     };
     ExitCode::from(code.process_code() as u8)
+}
+
+type AnalysisResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+// One locked selection. Retain the source owners through the last currentness check.
+struct Analysis {
+    packages: BTreeMap<CargoPackageKey, CargoPackage>,
+    owner: CargoPackageKey,
+    selected: BTreeSet<ModuleId>,
+    graphs: BTreeMap<ModuleId, ModuleResolver>,
+    snapshot: BuildSnapshotId,
+    inputs: mizar_session::Hash,
+}
+
+impl Analysis {
+    fn load(root: &Path, member: &Path, file: Option<&str>) -> AnalysisResult<Self> {
+        let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
+        let version = env!("CARGO_PKG_VERSION");
+        let inputs = default_runtime_hash(root, None).ok_or("expected locked workspace")?;
+        let packages = read_cargo_workspace(&workspace, &version.parse()?)?;
+        let (key, package) = packages
+            .iter()
+            .find(|(_, p)| p.workspace_member && p.root == member)
+            .ok_or("expected a Mizar package at the workspace root")?;
+        let file = file
+            .map(|path| normalize_source_path(member, &member.join(path)))
+            .transpose()?;
+        let mut sources = Vec::new();
+        for f in &package.files {
+            if file
+                .as_ref()
+                .is_some_and(|p| p.as_str() != f.normalized_path)
+            {
+                continue;
+            }
+            let path = member.join(&f.normalized_path);
+            sources.push((
+                DiskSourceLoader::new(member),
+                SourceInput {
+                    package_id: package.package_id.clone(),
+                    module_path: ModulePath::new(
+                        f.source_relative_path
+                            .strip_suffix(".miz")
+                            .ok_or("invalid source")?
+                            .replace('/', "."),
+                    ),
+                    normalized_path: normalize_source_path(member, &path)?,
+                    edition: package.edition.clone(),
+                    origin: SourceOriginInput::Disk { path },
+                },
+            ));
+        }
+        if file.is_some() && sources.len() != 1 {
+            return Err("expected one owned source".into());
+        }
+        let ids = InMemorySessionIdAllocator::new();
+        let registry = SnapshotRegistry::new();
+        let (snapshot, _lease, loaded) = registry.load_snapshot(
+            ids.next_request_id()?,
+            (
+                workspace.clone(),
+                Vec::new(),
+                hash_text(&fs::read_to_string(root.join("Cargo.lock"))?),
+                ToolchainInfo::new(version),
+                inputs,
+            ),
+            sources,
+        )?;
+        let mut pending = loaded
+            .into_iter()
+            .map(|(source, input)| {
+                (
+                    ModuleId::new(input.package_id, input.module_path),
+                    source.source_hash,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let selected = pending.keys().cloned().collect();
+        let mut graphs = BTreeMap::new();
+        let core = ModuleId::language_core()?;
+        while let Some((id, hash)) = pending.pop_first() {
+            let graph = ModuleResolver::load(
+                &workspace,
+                &id,
+                hash,
+                snapshot.id,
+                &ids,
+                &Default::default(),
+            )?;
+            for target in graph
+                .imports()
+                .resolution()
+                .resolved()
+                .iter()
+                .map(|r| r.target())
+            {
+                if target != &core && !graphs.contains_key(target) {
+                    let source = graph
+                        .source(target)
+                        .and_then(|(s, _)| s.source_context())
+                        .ok_or("missing dependency")?;
+                    pending.entry(target.clone()).or_insert(source.source_hash);
+                }
+            }
+            graphs.insert(id, graph);
+        }
+        Ok(Self {
+            owner: key.clone(),
+            packages,
+            selected,
+            graphs,
+            snapshot: snapshot.id,
+            inputs,
+        })
+    }
+
+    fn current(&self, root: &Path) -> AnalysisResult<()> {
+        let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
+        if read_cargo_workspace(&workspace, &env!("CARGO_PKG_VERSION").parse()?)? != self.packages
+            || default_runtime_hash(root, None) != Some(self.inputs)
+            || self
+                .graphs
+                .values()
+                .any(|g| g.current_interface(self.snapshot).is_none())
+        {
+            return Err("stale analysis inputs".into());
+        }
+        Ok(())
+    }
+
+    fn dependencies(&self, check: bool) -> AnalysisResult<Value> {
+        let policy = &self.packages[&self.owner].dependency_policy;
+        let core = ModuleId::language_core()?;
+        let mut names = BTreeMap::from([(core.clone(), "core".to_owned())]);
+        let (prelude, digest) = builtin_tg_interface().ok_or("missing virtual core")?;
+        let mut nodes = BTreeMap::new();
+        for (id, graph) in &self.graphs {
+            let (key, _) = self
+                .packages
+                .iter()
+                .find(|(_, p)| &p.package_id == id.package())
+                .ok_or("missing package")?;
+            let path = format!("{}.{}", key.name, id.path().as_str());
+            let name = format!("{path}@{}#{}", key.version, id.package().as_str());
+            nodes.insert(name.clone(), json!({"path":path,"package":id.package().as_str(),"version":key.version.to_string(),
+                "source_hash": graph.summary().source_hash.to_lower_hex()}));
+            names.insert(id.clone(), name);
+        }
+        let mut edges = BTreeMap::new();
+        for (id, graph) in &self.graphs {
+            let mut direct = BTreeMap::from([(&names[&core], vec!["import"])]);
+            let mut aliases = BTreeSet::new();
+            for import in graph.imports().resolution().resolved() {
+                let target = import.target();
+                if target == &core
+                    && let Some(alias) = import.explicit_alias()
+                {
+                    aliases.insert(alias);
+                }
+                let exported = graph.imports().exports().iter().any(|(_, m)| {
+                    m.package_id == target.package().as_str()
+                        && m.module_path == target.path().as_str()
+                });
+                direct.insert(
+                    &names[target],
+                    if exported {
+                        vec!["import", "re-export"]
+                    } else {
+                        vec!["import"]
+                    },
+                );
+            }
+            nodes.get_mut(&names[id]).ok_or("missing node")?["core_aliases"] = json!(aliases);
+            nodes.entry("core".into()).or_insert_with(
+                || json!({"path":"core","edition":"2026","interface_digest":digest.to_lower_hex()}),
+            );
+            edges.insert(&names[id], direct);
+        }
+        let mut violations = Vec::new();
+        let mut modules = Vec::new();
+        let mut reverse = BTreeMap::new();
+        for (id, graph) in &self.graphs {
+            let source = &names[id];
+            let mut paths = BTreeMap::new();
+            let mut queue = std::collections::VecDeque::from([vec![source]]);
+            while let Some(path) = queue.pop_front() {
+                if let Some(next) = edges.get(path.last().unwrap()) {
+                    for &target in next.keys() {
+                        if let std::collections::btree_map::Entry::Vacant(slot) =
+                            paths.entry(target)
+                        {
+                            let mut chain = path.clone();
+                            chain.push(target);
+                            queue.push_back(slot.insert(chain).clone());
+                            *reverse.entry(target).or_insert(0usize) += 1;
+                        }
+                    }
+                }
+            }
+            if !self.selected.contains(id) {
+                continue;
+            }
+            let targets = paths.keys().copied().collect::<Vec<_>>();
+            if check && let Some(policy) = policy {
+                let path = |name: &String| nodes[name]["path"].as_str().unwrap();
+                let reachable = targets.iter().map(|t| path(t)).collect::<Vec<_>>();
+                for (rule, index) in
+                    policy.violations(path(source), edges[source].len(), &reachable)
+                {
+                    let target = index.map(|i| targets[i]);
+                    violations.push(json!({"rule":rule,"source":source,"target":target,"witness":target.map(|t| &paths[t])}));
+                }
+            }
+            let mut visible = BTreeSet::new();
+            let mut forwarded = BTreeSet::new();
+            let mut bytes = prelude.len();
+            let mut complete = true;
+            for (binding, surface) in graph
+                .imports()
+                .visible_surfaces()
+                .ok_or("incomplete visibility")?
+            {
+                let origin = ModuleId::new(
+                    mizar_session::PackageId::new(&surface.module.package_id),
+                    ModulePath::new(&surface.module.module_path),
+                );
+                let forwarding = edges[source][&names[binding.target()]].contains(&"re-export");
+                if origin == core {
+                    if forwarding {
+                        forwarded.insert((&names[&core], "in"));
+                    }
+                    continue;
+                }
+                if forwarding {
+                    for row in &surface.exported_symbols {
+                        forwarded.insert((&names[&origin], row.origin_id.as_str()));
+                    }
+                }
+                if visible.insert(&surface.module) {
+                    bytes += mizar_artifact::module_summary::write_module_summary(surface)?.len();
+                    complete &= self
+                        .graphs
+                        .get(&origin)
+                        .and_then(ModuleResolver::public_inventory)
+                        .is_some();
+                }
+            }
+            let symbols = graph
+                .imports()
+                .summaries()
+                .iter()
+                .flat_map(|s| &s.exported_symbols);
+            let theorems = symbols
+                .clone()
+                .filter(|s| s.declaration_kind == "theorem")
+                .count();
+            modules.push(json!({"module":source,"direct":edges[source],"direct_count":edges[source].len(),
+                "reachable":targets,"transitive_count":paths.len(),
+                "footprint":{"complete":false,"visible_theorems":complete.then_some(theorems),
+                    "other_declarations":complete.then(||1+symbols.count()-theorems),
+                    "interface_bytes":complete.then_some(bytes),"reexported_items":complete.then_some(&forwarded),
+                    "reexport_count":complete.then_some(forwarded.len()),"registrations_by_kind":null,
+                    "cited_theorems":null,"used_theorems":null}}));
+        }
+        for (name, node) in &mut nodes {
+            node["reverse_count"] = json!(reverse.get(name).copied().unwrap_or(0));
+        }
+        let identity = hash_text(
+            &json!([self.snapshot.fingerprint().to_lower_hex(), nodes, edges]).to_string(),
+        );
+        Ok(
+            json!({"complete":true,"graph_id":identity.to_lower_hex(),"nodes":nodes,"edges":edges,
+            "reverse_scope":"distinct reaching modules in selected closure","modules":modules,
+            "units":{"counts":"distinct identities","interface_bytes":"canonical ModuleSummary JSON and authenticated TG record bytes","null":"unavailable"},
+            "policy_active":policy.is_some(),"violations":violations,"success":violations.is_empty()}),
+        )
+    }
+}
+
+// Local theorem expressions carry arena-local binder ids. Compare bound positions,
+// retaining the checked builtin domains separately. No citation or proof data.
+fn formula(
+    expr: &mizar_checker::source_sequent::DefinitionExpr,
+    scope: &mut Vec<usize>,
+) -> AnalysisResult<Value> {
+    use mizar_checker::source_sequent::DefinitionExpr as E;
+    Ok(match expr {
+        E::Var(v) => json!([
+            "var",
+            scope
+                .iter()
+                .rposition(|x| x == v)
+                .ok_or("unbound theorem variable")?
+        ]),
+        E::EmptySet => json!("empty"),
+        E::True => json!("true"),
+        E::Not(x) => json!(["not", formula(x, scope)?]),
+        E::All(v, x) | E::Exists(v, x) => {
+            scope.push(*v);
+            let body = formula(x, scope)?;
+            scope.pop();
+            json!([
+                if matches!(expr, E::All(..)) {
+                    "all"
+                } else {
+                    "exists"
+                },
+                body
+            ])
+        }
+        E::Eq(a, b)
+        | E::Member(a, b)
+        | E::And(a, b)
+        | E::Or(a, b)
+        | E::Implies(a, b)
+        | E::Iff(a, b) => {
+            let op = match expr {
+                E::Eq(..) => "=",
+                E::Member(..) => "in",
+                E::And(..) => "&",
+                E::Or(..) => "or",
+                E::Implies(..) => "=>",
+                _ => "<=>",
+            };
+            json!([op, formula(a, scope)?, formula(b, scope)?])
+        }
+        _ => return Err("incomplete theorem semantics".into()),
+    })
+}
+
+impl Analysis {
+    fn surface(&self, checkout: &Path) -> AnalysisResult<BTreeMap<String, mizar_session::Hash>> {
+        use mizar_checker::source_sequent::{check_predicate_contract, check_public_statement};
+        let mut api = BTreeMap::new();
+        for owner in &self.selected {
+            let graph = &self.graphs[owner];
+            let mut modules = BTreeSet::from([owner.clone()]);
+            for (binding, summary) in graph
+                .imports()
+                .visible_surfaces()
+                .ok_or("incomplete exports")?
+            {
+                if graph.imports().exports().iter().any(|(_, target)| {
+                    target.package_id == binding.target().package().as_str()
+                        && target.module_path == binding.target().path().as_str()
+                }) {
+                    modules.insert(ModuleId::new(
+                        mizar_session::PackageId::new(&summary.module.package_id),
+                        ModulePath::new(&summary.module.module_path),
+                    ));
+                }
+            }
+            for id in modules {
+                let g = self.graphs.get(&id).ok_or("missing re-export source")?;
+                let (source, symbols) = g.source(&id).ok_or("missing API source")?;
+                let (key, pkg) = self
+                    .packages
+                    .iter()
+                    .find(|(_, p)| &p.package_id == id.package())
+                    .ok_or("missing API package")?;
+                let mut prefix = format!("{}.{}", self.owner.name, owner.path().as_str());
+                if &id != owner {
+                    let origin = if key == &self.owner {
+                        key.name.clone()
+                    } else {
+                        let location = if key.source == pkg.package_id.as_str() {
+                            pkg.root
+                                .strip_prefix(checkout)?
+                                .to_str()
+                                .ok_or("non-Unicode origin")?
+                        } else {
+                            &key.source
+                        };
+                        format!("{}@{}#{location}", key.name, key.version)
+                    };
+                    prefix = format!("{prefix} export {origin}.{}", id.path().as_str());
+                    api.insert(prefix.clone(), hash_text("module"));
+                }
+                let summary = g.summary();
+                for row in g.public_inventory().ok_or("incomplete public inventory")? {
+                    let name = row
+                        .fully_qualified_name
+                        .rsplit("::")
+                        .next()
+                        .ok_or("missing name")?;
+                    let identity = format!("{prefix} {} {name}", row.declaration_kind);
+                    let value = match row.declaration_kind.as_str() {
+                        "type-alias" => json!(row.rendered_signature),
+                        "predicate" => {
+                            check_predicate_contract(source, symbols)?;
+                            let [label] = summary.exported_labels.as_slice() else {
+                                return Err("missing predicate label".into());
+                            };
+                            json!(["subset", label.label])
+                        }
+                        "theorem" => {
+                            let (body, domains) =
+                                check_public_statement(source, symbols, &row.origin_id)?;
+                            json!([domains, formula(&body, &mut Vec::new())?])
+                        }
+                        _ => return Err("incomplete public interface".into()),
+                    };
+                    if api
+                        .insert(identity, hash_text(&value.to_string()))
+                        .is_some()
+                    {
+                        return Err("ambiguous public identity".into());
+                    }
+                }
+            }
+        }
+        Ok(api)
+    }
+
+    fn compare(&self, root: &Path, baseline: Option<&str>, check: bool) -> AnalysisResult<Value> {
+        let git = |args: &[&str]| -> AnalysisResult<Vec<u8>> {
+            let out = Command::new("git").args(args).output()?;
+            if !out.status.success() {
+                return Err("unavailable Git baseline".into());
+            }
+            Ok(out.stdout)
+        };
+        let rev = |args: &[&str]| -> AnalysisResult<String> {
+            Ok(String::from_utf8(git(args)?)?.trim_end().to_owned())
+        };
+        let commit = match baseline {
+            Some(name) => rev(&[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{name}^{{commit}}"),
+            ])
+            .or_else(|_| {
+                rev(&[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/tags/v{name}^{{commit}}"),
+                ])
+            })?,
+            None => return Err("published baseline unknown: specify --baseline".into()),
+        };
+        let checkout = PathBuf::from(rev(&["rev-parse", "--show-toplevel"])?);
+        let tmp = env::temp_dir();
+        let scratch = if tmp.is_dir() {
+            tmp
+        } else {
+            PathBuf::from("/tmp")
+        }
+        .join(format!("mizar-baseline-{}", process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+        let compare = || -> AnalysisResult<Value> {
+            // Materialize ordinary input blobs without checkout filters, hooks or client builds.
+            let tree = String::from_utf8(git(&["ls-tree", "-rz", "--full-tree", &commit])?)?;
+            for row in tree.split_terminator('\0') {
+                let (meta, path) = row.split_once('\t').ok_or("invalid Git tree")?;
+                let path = Path::new(path);
+                if !path.components().all(|c| matches!(c, Component::Normal(_)))
+                    || !meta.starts_with("100")
+                {
+                    return Err("unsupported baseline entry".into());
+                }
+                if !matches!(
+                    path.file_name().and_then(|s| s.to_str()),
+                    Some("Cargo.toml" | "Cargo.lock")
+                ) && !matches!(
+                    path.extension().and_then(|s| s.to_str()),
+                    Some("miz" | "rs")
+                ) {
+                    continue;
+                }
+                let dest = scratch.join(path);
+                fs::create_dir_all(dest.parent().ok_or("missing parent")?)?;
+                fs::write(
+                    dest,
+                    git(&[
+                        "cat-file",
+                        "blob",
+                        meta.split_whitespace().last().ok_or("invalid blob")?,
+                    ])?,
+                )?;
+            }
+            let base_root = scratch.join(root.strip_prefix(&checkout)?);
+            let old = Self::load(&base_root, &base_root, None)?;
+            if old.owner.name != self.owner.name {
+                return Err("different baseline package".into());
+            }
+            let before = old.surface(&scratch)?;
+            let now = self.surface(&checkout)?;
+            old.current(&base_root)?;
+            let mut changes = Vec::new();
+            let mut major = false;
+            for (element, hash) in &before {
+                if now.get(element) != Some(hash) {
+                    major = true;
+                    changes.push(json!({"code":"W0301","element":element,"change":if now.contains_key(element) {"changed"} else {"removed"},"bump":"MAJOR"}));
+                }
+            }
+            for key in now.keys().filter(|k| !before.contains_key(*k)) {
+                changes.push(json!({"code":"W0302","element":key,"change":"added","bump":"MINOR"}));
+            }
+            if self.packages[&self.owner].edition.as_str()
+                > old.packages[&old.owner].edition.as_str()
+            {
+                major = true;
+                changes.push(
+                    json!({"code":"W0305","element":"edition","change":"increased","bump":"MAJOR"}),
+                );
+            }
+            let version = &old.owner.version;
+            let candidate = &self.owner.version;
+            let (required, minimum) = if major {
+                (
+                    "MAJOR",
+                    format!(
+                        "{}.0.0",
+                        version.major.checked_add(1).ok_or("version overflow")?
+                    ),
+                )
+            } else if !changes.is_empty() {
+                (
+                    "MINOR",
+                    format!(
+                        "{}.{}.0",
+                        version.major,
+                        version.minor.checked_add(1).ok_or("version overflow")?
+                    ),
+                )
+            } else {
+                ("none", version.to_string())
+            };
+            let sufficient =
+                required == "none" || !candidate.cmp_precedence(&minimum.parse()?).is_lt();
+            if !sufficient {
+                changes.push(json!({"code":"W0304","element":"Cargo.toml","change":"insufficient","bump":required,"minimum":minimum}));
+            }
+            Ok(
+                json!({"complete":true,"success":!check||sufficient,"baseline":version.to_string(),"commit":commit,"candidate":candidate.to_string(),"required_bump":required,"minimum_version":minimum,"sufficient":sufficient,"changes":changes}),
+            )
+        };
+        let result = compare();
+        fs::remove_dir_all(scratch)?;
+        result
+    }
 }
 
 fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
@@ -413,6 +1029,25 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
     let mut graphs = Vec::new();
     let mut exports = Vec::new();
     for (key, member) in members {
+        if command == "build" && member.dependency_policy.is_some() {
+            let analysis = Analysis::load(&root, &member.root, None)?;
+            if analysis.packages != packages {
+                return Err("stale policy inputs".into());
+            }
+            let report = analysis.dependencies(true)?;
+            graphs.extend(
+                analysis
+                    .graphs
+                    .into_values()
+                    .map(|g| (g, analysis.snapshot)),
+            );
+            fresh(&graphs)?;
+            if report["success"] != true {
+                return Err(
+                    format!("dependency policy violation: {}", report["violations"]).into(),
+                );
+            }
+        }
         let result = stage(&workspace, &packages, member, &mut graphs);
         fresh(&graphs)?;
         if let Some(rust) = result.map_err(|error| match member.files.as_slice() {

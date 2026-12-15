@@ -53,6 +53,43 @@ impl ModuleResolver {
         &self.summary
     }
 
+    /// Withhold public inventory counts when the source contains unrepresented items.
+    /// The consumer must still check the semantics of each declaration.
+    pub fn public_inventory(&self) -> Option<&[ExportedSymbolSummary]> {
+        let (source, _) = self.source(self.entry())?;
+        let arena = source.arena();
+        crate::symbols::source_type_aliases(source).ok()?;
+        arena
+            .iter()
+            .all(|(_, node)| match node.kind() {
+                K::ItemList => node.children().iter().all(|&id| {
+                    arena.node(id).is_some_and(|item| {
+                        matches!(
+                            item.kind(),
+                            K::ImportItem
+                                | K::ExportItem
+                                | K::TypeAliasDeclaration
+                                | K::DefinitionBlockItem
+                                | K::TheoremItem
+                        )
+                    })
+                }),
+                K::DefinitionBlockItem => node.children().iter().all(|&id| {
+                    arena.node(id).is_some_and(|item| {
+                        matches!(
+                            item.kind(),
+                            K::Token(_)
+                                | K::DefinitionParameter
+                                | K::TypeAliasDeclaration
+                                | K::PredicateDefinition
+                        )
+                    })
+                }),
+                _ => true,
+            })
+            .then_some(&self.summary.exported_symbols)
+    }
+
     /// Check the complete locked graph, including forwarding modules, before
     /// using its interface as an execution or citation dependency.
     pub fn current_interface(&self, snapshot: mizar_session::BuildSnapshotId) -> Option<Hash> {

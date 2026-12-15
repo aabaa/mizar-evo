@@ -20,6 +20,12 @@ Cargo パッケージ ID を分解せずに使う。グラフの照合と Sessio
 暗黙の `core` との衝突を含め、不正または曖昧なルートは拒否する。
 ローカルの既定 Rust エクスポートでは、`default_runtime_hash` がパッケージとワークスペースのマニフェスト、ロックを結び付ける。representation、binding、export の明示指定には別途の承認が必要となる。
 
+`CargoPackage::dependency_policy` は §23.1 の有効な規則を保持する。無効時も
+パターンの構成要素と依存先の改名を含め検査する。`DependencyPolicy::violations`
+には解決先を重複なく呼出側の順で渡す。拒否を優先し、該当する許可の和集合と
+すべての上限を適用する。違反経路を調べるための規則と対象の添字、または超過した
+上限を返す。名前解決や証明の要件には影響しない。
+
 ## Effective verification settings
 
 `read_active_workspace_config` は active hash と、その計算に使った同一の型付き Cargo
