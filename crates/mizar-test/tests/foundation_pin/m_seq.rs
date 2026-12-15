@@ -2169,6 +2169,22 @@ fn definition_structure_refuses_unchecked_shapes_and_uses() {
 }
 
 #[test]
+fn definition_structure_indexed_declaration_stops_before_constructor_use() {
+    let plain = "definition struct Entry where field item -> set; end; end;";
+    admit(plain).unwrap();
+    let indexed = "definition let i be set; let j be set;
+        struct Entry[i,j] where field item -> set; end; end;";
+    let output = local_source_frontend("relations", indexed);
+    assert!(output.diagnostics.is_empty());
+    let (source, symbols) = resolve_local(&output).unwrap();
+    assert_eq!(
+        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env())
+            .unwrap_err(),
+        CHECKER_REFUSAL
+    );
+}
+
+#[test]
 fn definition_structure_predicate_fields() {
     use mizar_checker::source_sequent::{
         self,
