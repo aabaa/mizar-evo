@@ -381,6 +381,11 @@ Checker 用に元の宣言・束縛 node を保持する。Entry の参照表で
 呼出しと述語記法の signature ごとの shadowing を使う。隠れた修飾名で import に再試行しない。
 解決は証明の受理権限を与えない。
 
+`ModuleResolver::alias_binding_type` はまず使用箇所が属するモジュールで通常の値束縛を調べる。
+検証済みの親関係をたどり、その箇所を囲む定義だけを調べる。
+より内側に値束縛がなければ、先行する未具体化のテンプレート仮引数が同名の外側の宣言を隠す。
+Checker は別名、修飾子、値の実引数にこの探索を使う。
+
 Mode、属性、登録のヘッダは同一性だけを伝える。停止性付き定義の公開ラベルは元の Algorithm を指す。引用にはラベル、実行には通常の名前を解決する。インターフェースの現行性検査には再公開モジュールを含む読込済みソースを使う。
 
 付随 checker root と入れ子 data call は本体 call と同じ固定した元の Algorithm 参照を使う。recipe 引数は生成 result を利用できる header scope で解決し、本体の局所名は利用できない。後続の通常の局所 theorem application と先行 theorem citation は既存の同一性を保つ。

@@ -854,6 +854,59 @@ impl ModuleResolver {
         Ok(binding)
     }
 
+    /// Like `binding_type`, but an open template formal also hides an alias,
+    /// its qualifier or a value actual unless a nearer value binds the name.
+    pub fn alias_binding_type(
+        &self,
+        module: &ModuleId,
+        site: Id,
+        name: &str,
+    ) -> Result<Option<Id>, String> {
+        let binding = self.binding_type(module, site, name)?;
+        let input = &self.sources[module];
+        let node = |id| input.arena.arena().node(id).ok_or("name.unsupported-scope");
+        let range = |id| {
+            let r = source_range(node(id)?.origin())?;
+            if r.source_id != input.arena.source_id() || r.start >= r.end {
+                return Err("name.unsupported-scope".to_owned());
+            }
+            Ok(r)
+        };
+        let nearest = binding.map(range).transpose()?;
+        let at = range(site)?;
+        let mut cursor = site;
+        while let Some(&parent) = input.parents.get(&cursor) {
+            let child = cursor;
+            cursor = parent;
+            let block = node(parent)?;
+            if block.kind() != &K::DefinitionBlockItem {
+                continue;
+            }
+            for &id in block.children().iter().take_while(|&&id| id != child) {
+                let param = node(id)?;
+                if param.kind() != &K::TemplateParameter {
+                    continue;
+                }
+                let end = range(id)?.end;
+                if end > at.start || nearest.is_some_and(|inner| inner.start >= end) {
+                    continue;
+                }
+                for &token in param.children() {
+                    let K::Token(t) = node(token)?.kind() else {
+                        continue;
+                    };
+                    if matches!(t.text.as_ref(), "be" | "being") {
+                        break;
+                    }
+                    if t.kind == SurfaceTokenKind::Identifier && t.text.as_ref() == name {
+                        return Err("alias.uninstantiated".into());
+                    }
+                }
+            }
+        }
+        Ok(binding)
+    }
+
     fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {
         let invalid = || "name.unsupported-scope".to_owned();
         let input = self.sources.get(module).ok_or_else(invalid)?;

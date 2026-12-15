@@ -426,6 +426,11 @@ and binding nodes for Checker. The entry's reference table uses active local dec
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
 
+`ModuleResolver::alias_binding_type` first checks the ordinary value binding in
+the site's module. It follows validated parents to enclosing definitions only.
+A preceding open template formal hides the name unless a nearer value binds it.
+Checker uses this lookup for alias names, qualifiers and value arguments.
+
 Mode, attribute and registration headers carry identity only. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.
 
 Attached checker roots and nested data calls use the same locked original Algorithm references as body calls. Recipe arguments resolve in header scope with the generated result available; body locals remain unavailable. Following ordinary local theorem applications and earlier theorem citations keep their existing identities.

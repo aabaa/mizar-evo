@@ -350,41 +350,6 @@ struct ModuleTypes<'a> {
 }
 
 impl ModuleTypes<'_> {
-    // The ordinary value lookup skips template formals. An open formal
-    // hides an outer name even when no concrete header type is available.
-    fn binding_type(&self, r: &Reader<'_>, site: Id, name: &str) -> Result<Option<Id>, String> {
-        let binding = self.resolver.binding_type(r.0.module(), site, name)?;
-        let nearest = binding.map(|id| r.range(id)).transpose()?;
-        let at = r.range(site)?;
-        for (id, block) in r.0.arena().iter() {
-            if block.kind() != &K::DefinitionBlockItem {
-                continue;
-            }
-            let scope = r.range(id)?;
-            if at.start < scope.start || at.end > scope.end {
-                continue;
-            }
-            for &param in block.children() {
-                if r.kind(param)? != &K::TemplateParameter {
-                    continue;
-                }
-                let end = r.range(param)?.end;
-                if end > at.start || nearest.is_some_and(|inner| inner.start >= end) {
-                    continue;
-                }
-                for token in r.children(param, &K::TemplateParameter)? {
-                    if matches!(r.text(token), Ok("be" | "being")) {
-                        break;
-                    }
-                    if r.identifier(token).is_ok_and(|binder| binder == name) {
-                        return Err("checker.alias.uninstantiated".into());
-                    }
-                }
-            }
-        }
-        Ok(binding)
-    }
-
     fn expand(&self, r: &Reader<'_>, ty: Id) -> Result<BuiltinId, String> {
         let children = match r.kind(ty)? {
             K::TypeExpression => r.children(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?,
@@ -420,7 +385,7 @@ impl ModuleTypes<'_> {
             [q, dot, token] => {
                 r.tokens(&[(*dot, ".")])?;
                 let q = r.identifier(*q)?;
-                if self.binding_type(r, ty, q)?.is_some() {
+                if self.resolver.alias_binding_type(module, ty, q)?.is_some() {
                     return Err("checker.alias.hidden-qualifier".into());
                 }
                 (Some(q), r.identifier(*token)?)
@@ -429,7 +394,11 @@ impl ModuleTypes<'_> {
         };
         let mut candidates = BTreeMap::new();
         if qualifier.is_none() {
-            if self.binding_type(r, ty, name)?.is_some() {
+            if self
+                .resolver
+                .alias_binding_type(module, ty, name)?
+                .is_some()
+            {
                 return Err("checker.alias.role".into());
             }
             let site = r.range(ty)?;
@@ -482,7 +451,8 @@ impl ModuleTypes<'_> {
                     .and_then(|term| r.only(term, &K::TermReference))
                     .map_err(|_| "checker.alias.role")?;
                 let declared = self
-                    .binding_type(r, arg, r.identifier(value)?)?
+                    .resolver
+                    .alias_binding_type(module, arg, r.identifier(value)?)?
                     .ok_or("checker.alias.value")?;
                 let actual = self.expand(r, declared)?;
                 let expected = match types.get(&domain) {
@@ -713,7 +683,9 @@ pub fn check_module_references(
         Ok(references)
     };
     check().map_err(|error| {
-        if error == invalid() {
+        if error == "alias.uninstantiated" {
+            format!("checker.{error}")
+        } else if error == invalid() {
             unsupported()
         } else {
             error
