@@ -596,7 +596,7 @@ A08 は native theorem/Algorithm-state の obligation を supplied evidence、bo
 
 ## Claim closure
 
-閉じた Boolean 呼出しでは `boolean_policy` が dev または publish の設定を公開定理集合に結び付ける。`evaluate_boolean_claims` は組込み証拠の許可の下で明示された返却をすべて独立に検査する。ガード付き等式の一致する射影または承認済みの先行引用だけが定理の依存辺となる。未使用の呼出しは経路外に別記する。テストは読取結果を再検査と照合し、同一入力の出現を交換する。
+閉じた Boolean 呼出しでは `boolean_policy` が dev または publish の設定を公開定理集合に結び付ける。`evaluate_boolean_claims` は組込み証拠の許可の下で明示された返却をすべて独立に検査する。定理はガード付き節全体から射影した一致する等式、承認済みの先行引用、または明示した基本演算の参照を用いる。引数なしとオプションのみの参照は Algorithm を呼ばず、承認済みの順序数に基づいて閉じた Boolean 等式そのものを検査する。必須検査器の契約は E2 依存に含める。データ引数は実行内部に留め、未使用の呼出しは経路外に別記する。テストは読取結果を再検査と照合し、同一入力の出現を交換する。
 
 `claim_allowances` は consumer の正確な theorem identity と意味の fingerprint の組であり、現在のソース由来の仮定レコードだけに照合する。空の値は既存の policy fingerprint を保持する。
 

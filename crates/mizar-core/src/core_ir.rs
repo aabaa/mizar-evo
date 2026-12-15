@@ -641,10 +641,31 @@ pub struct CoreAlgorithm {
     pub diagnostics: Vec<CoreDiagnosticId>,
 }
 
+/// Return-boundary execution mode of an authenticated checked clause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CheckRun {
+    Mandatory,
+    Optional,
+    CertificateOnly,
+}
+
+/// Ordered checker roots for one whole postcondition clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreRecipe {
+    pub clause: CoreFormulaId,
+    pub roots: Vec<CoreTermId>,
+    pub run: CheckRun,
+    pub timeout_ms: Option<u64>,
+    pub nest: Option<u32>,
+    pub evidence: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CoreContractSet {
     pub requires: Vec<CoreFormulaId>,
     pub ensures: Vec<CoreFormulaId>,
+    pub recipes: Vec<CoreRecipe>,
     pub invariants: Vec<CoreFormulaId>,
     pub assertions: Vec<CoreFormulaId>,
     pub decreasing: Vec<CoreTermId>,
@@ -2217,6 +2238,10 @@ fn validate_contracts(contracts: &CoreContractSet, parts: &CoreIrParts) -> Resul
     validate_formulas(&contracts.ensures, parts)?;
     validate_formulas(&contracts.invariants, parts)?;
     validate_formulas(&contracts.assertions, parts)?;
+    for recipe in &contracts.recipes {
+        validate_formulas(&[recipe.clause], parts)?;
+        validate_terms(&recipe.roots, parts)?;
+    }
     validate_terms(&contracts.decreasing, parts)
 }
 

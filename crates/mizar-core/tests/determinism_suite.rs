@@ -312,6 +312,7 @@ fn build_core_fixture() -> CoreFixture {
 
     let algorithm_source = source(source_id, 40);
     let contracts = CoreContractSet {
+        recipes: Vec::new(),
         requires: vec![condition],
         ensures: vec![equality],
         invariants: vec![quantified],

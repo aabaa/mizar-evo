@@ -619,7 +619,7 @@ Present evidence does not demonstrate a need for new justification spelling or a
 
 ## Claim closure
 
-For closed Boolean calls, `boolean_policy` binds dev or publish settings to the exact exported theorem set. `evaluate_boolean_claims` checks all explicit returns independently under the builtin evidence permission. Only projection of the matching guarded equality or an earlier admitted citation supplies a theorem edge. Unused calls have separate records outside that path. Boolean validation tests compare the canonical reader against fresh checks and swap equal-input occurrences.
+For closed Boolean calls, `boolean_policy` binds dev or publish settings to the exact exported theorem set. `evaluate_boolean_claims` checks all explicit returns independently under the builtin evidence permission. A theorem uses a matching equality projected from the whole guarded clause, an earlier admitted citation or an explicit primitive reference. Bare and options-only references check the exact closed Boolean equality against the admitted ordinal basis without calling an Algorithm. Mandatory checker contracts supply E2 dependencies. Data operands remain private to execution. Unused calls have separate records outside that path. Boolean validation tests compare the canonical reader against fresh checks and swap equal-input occurrences.
 
 Proof derives guarantee-specific records from freshly checked source and exact
 Kernel evidence. Local status, raw dependency slices and used_axioms are not

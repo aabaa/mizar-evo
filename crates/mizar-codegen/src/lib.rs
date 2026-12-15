@@ -6,8 +6,8 @@ use mizar_core::{
         ControlFlowIr, ControlFlowStatementPlacement as Placement, ControlFlowTerminator as Exit,
     },
     core_ir::{
-        CoreAlgorithmStmtId, CoreAlgorithmStmtKind as S, CoreFormulaKind, CoreSourceAnchor,
-        CoreSourceRef, CoreTermKind,
+        CheckRun, CoreAlgorithmStmtId, CoreAlgorithmStmtKind as S, CoreFormulaKind,
+        CoreSourceAnchor, CoreSourceRef, CoreTermKind,
     },
 };
 use mizar_session::SourceAnchor;
@@ -20,6 +20,7 @@ type SourceMap = Vec<(usize, Range<usize>)>;
 pub fn emit_boolean(
     checked: &BooleanAlgorithmValidation<'_>,
     supervised: bool,
+    optional_checks: bool,
 ) -> Result<(String, SourceMap), String> {
     let invalid = || "boolean.unsupported_projection".to_owned();
     checked.runtime_context().ok_or_else(invalid)?;
@@ -65,7 +66,7 @@ pub fn emit_boolean(
         &algorithm.statements,
         2,
         &mut dependencies,
-        supervised,
+        (supervised, optional_checks),
         &mut emit,
     )?;
     // Private Rust items share the root's namespace for this invocation. The
@@ -87,7 +88,7 @@ pub fn emit_boolean(
             &algorithm.statements,
             3,
             &mut dependencies,
-            supervised,
+            (supervised, optional_checks),
             &mut |line, _| {
                 rust.push_str(&line);
                 rust.push('\n');
@@ -109,9 +110,10 @@ fn sequence<'a>(
     body: &[CoreAlgorithmStmtId],
     depth: usize,
     dependencies: &mut Vec<&'a BooleanAlgorithmValidation<'a>>,
-    supervised: bool,
+    execution: (bool, bool),
     emit: &mut impl FnMut(String, &CoreSourceRef) -> Result<(), String>,
 ) -> Result<(), String> {
+    let (supervised, optional_checks) = execution;
     let invalid = || "boolean.unsupported_projection".to_owned();
     let (core, _, _) = checked.program();
     let parameter = core
@@ -233,10 +235,67 @@ fn sequence<'a>(
                 let exit = &flow.blocks.get(*block).ok_or_else(invalid)?.terminator;
                 match (kind, exit) {
                     (S::Return(_), Exit::Return(Some(value))) => {
+                        let algorithm =
+                            core.algorithms().get(flow.algorithm).ok_or_else(invalid)?;
+                        if !algorithm.contracts.recipes.iter().any(|recipe| {
+                            recipe.run == CheckRun::Mandatory
+                                || (recipe.run == CheckRun::Optional && optional_checks)
+                        }) {
+                            emit(
+                                format!("{pad}return {};", term(*value, dependencies)?),
+                                source,
+                            )?;
+                            continue;
+                        }
+                        let result = slot(algorithm.result.as_ref().ok_or_else(invalid)?.var)?;
                         emit(
-                            format!("{pad}return {};", term(*value, dependencies)?),
+                            format!("{pad}let v{result} = {};", term(*value, dependencies)?),
                             source,
                         )?;
+                        for mode in [CheckRun::Mandatory, CheckRun::Optional] {
+                            if mode == CheckRun::Optional && !optional_checks {
+                                continue;
+                            }
+                            for recipe in
+                                algorithm.contracts.recipes.iter().filter(|r| r.run == mode)
+                            {
+                                if supervised {
+                                    emit(
+                                        format!(
+                                            "{pad}crate::checking({}u64, {}u32, || {{",
+                                            recipe.timeout_ms.unwrap_or(30_000),
+                                            recipe.nest.unwrap_or(1024),
+                                        ),
+                                        source,
+                                    )?;
+                                }
+                                for root in &recipe.roots {
+                                    let reject = if supervised {
+                                        format!("crate::reject({})", mode == CheckRun::Optional)
+                                    } else {
+                                        format!(
+                                            "::std::panic::panic_any({:?})",
+                                            if mode == CheckRun::Optional {
+                                                "optional check rejected"
+                                            } else {
+                                                "mandatory check rejected"
+                                            }
+                                        )
+                                    };
+                                    emit(
+                                        format!(
+                                            "{pad}if !({}) {{ {reject}; }}",
+                                            term(*root, dependencies)?
+                                        ),
+                                        source,
+                                    )?;
+                                }
+                                if supervised {
+                                    emit(format!("{pad}}});"), source)?;
+                                }
+                            }
+                        }
+                        emit(format!("{pad}return v{result};"), source)?;
                     }
                     (S::Fail, Exit::Fail) => {
                         let CoreSourceAnchor::SourceRange(site) = source.anchor else {
@@ -308,7 +367,7 @@ fn sequence<'a>(
                             then_body,
                             depth + 1,
                             dependencies,
-                            supervised,
+                            execution,
                             emit,
                         )?;
                         if !else_body.is_empty() {
@@ -319,7 +378,7 @@ fn sequence<'a>(
                                 else_body,
                                 depth + 1,
                                 dependencies,
-                                supervised,
+                                execution,
                                 emit,
                             )?;
                         }

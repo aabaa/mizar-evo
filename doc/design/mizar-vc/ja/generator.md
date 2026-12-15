@@ -942,4 +942,4 @@ A-BOOL の `check_source_boolean_foundation` は選択した元 base.boolean の
 
 `BooleanAlgorithmValidation::program` は認証済み Core、CFG、公開名を Codegen に渡す。`runtime_context` は両ソースとロック済み入力を再検査して検証時のスナップショットに結び付ける。実行用の射影がなくても数学的検査は有効である。
 
-検証結果は検査済み定理列と候補経路を保持する。取込みごとに元の呼出し箇所と現在の文脈を照合し、[Kernel の判定](../../mizar-kernel/ja/computation.md) を使う。候補経路に返却の証明能力はない。
+検証結果は順序付きレシピ適用、定理参照と候補経路を保持する。基本演算だけの参照は認証済みの順序数の等式を使う。取込み時に検査器とデータ引数を含む固定済み依存の本体を再検査する。取込みごとに元の呼出し箇所と現在の文脈を照合し、[Kernel の判定](../../mizar-kernel/ja/computation.md) を使う。候補経路に返却の証明能力はない。

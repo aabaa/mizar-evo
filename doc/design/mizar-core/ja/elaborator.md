@@ -939,7 +939,9 @@ Boolean の各記憶域には選択した Mode 同一性と完全な `x = 0 or x
 
 通常項と ghost 項の Algorithm 適用を内側から、元の記号、引数 ID、ソース範囲を持つ個別の Apply に下げる。意味付けは[有限遷移検査](../../mizar-kernel/ja/computation.md)が担う。
 
-証明対象の契約には通常の節だけを含める。通常の ensures がなければ完全な結果ガードを終了時の義務とする。入れ子の `If` は検査済み equality/Not 条件と文の所有者を保持する。`Fail` はリテラルを含む文のソース位置を保持する。object プロファイルでは terminating の失敗と条件分岐の証明承認を引き続き拒否する。
+証明対象の契約には mandatory の検査節を含む全 safe 節をソース順に保持する。通常の ensures がなければ完全な結果ガードを終了時の義務とする。入れ子の `If` は検査済み equality/Not 条件と文の所有者を保持する。`Fail` はリテラルを含む文のソース位置を保持する。object プロファイルでは terminating の失敗と条件分岐の証明承認を引き続き拒否する。
+
+検査付き Boolean 節は本体呼出しと同じ型付き Apply map で lower する。`CoreContractSet.recipes` は unsafe recipe を含む付随節全体と root 順を保持し、unsafe 節は ensures から除外する。連言と括弧は既存 And/Not/Equals lowering で検査済み節全体の同一性を保持する。
 
 ## Source existential-registration proof
 

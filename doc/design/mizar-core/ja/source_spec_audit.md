@@ -79,7 +79,7 @@ literal top-level public item:
   `GuardedDefinitionBranch`, `DefinitionBranchBody`, `ExpansionPolicy`,
   `CoreProof`, `CoreProofStatus`, `CoreProofNode`, `CoreProofNodeKind`,
   `CoreJustification`, `CoreCitation`, `ProofBranchKind`, `CoreAlgorithm`,
-  `CoreContractSet`, `CoreAlgorithmStmt`, `CoreAlgorithmStmtKind`,
+  `CoreContractSet`, `CheckRun`, `CoreRecipe`, `CoreAlgorithmStmt`, `CoreAlgorithmStmtKind`,
   `CoreAlgorithmMatchArm`, `GeneratedOrigin`, `GeneratedOriginKind`,
   `ObligationSeed`, `ObligationSeedCanonicalKey`, `ObligationSeedKind`,
   `ObligationSeedStatus`, `ObligationSeedTable`, `CoreSourceMap`,

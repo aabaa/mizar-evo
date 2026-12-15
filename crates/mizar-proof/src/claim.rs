@@ -748,41 +748,95 @@ pub fn evaluate_boolean_claims(
         J::string("checked-ordinal-correspondence/v1"),
         &[],
     );
-    let contract = add(
-        format!("e2:{owner}"),
-        J::array([
-            J::string("boolean-e2/v1"),
-            J::string(&owner),
-            J::string(&context),
-        ]),
-        J::string("checked-boolean-cfg/v1"),
-        &[&base],
-    );
+    // Follow only contracts used to establish mandatory guarantees. Executable
+    // operands and optional validation are not mathematical premises.
+    let mut contracts = BTreeMap::new();
+    if theorems.iter().any(|t| !t.calls.is_empty()) {
+        use mizar_core::core_ir::{CheckRun, CoreTermKind};
+        let mut needed = BTreeSet::from([owner.clone()]);
+        let mut edges = Vec::new();
+        for program in std::iter::once(checked).chain(checked.dependencies().iter().rev().copied())
+        {
+            let core = program.program().0;
+            let (_, row) = core.algorithms().iter().next().ok_or("e5.profile")?;
+            let id = source_claim_identity(&row.symbol);
+            if !needed.remove(&id) {
+                continue;
+            }
+            let mut premises = BTreeSet::new();
+            for recipe in row
+                .contracts
+                .recipes
+                .iter()
+                .filter(|r| r.run == CheckRun::Mandatory)
+            {
+                for root in &recipe.roots {
+                    let CoreTermKind::Apply { functor, .. } =
+                        &core.terms().get(*root).ok_or("e5.profile")?.kind
+                    else {
+                        return Err("e5.profile".into());
+                    };
+                    premises.insert(source_claim_identity(functor));
+                }
+            }
+            needed.extend(premises.iter().cloned());
+            edges.push((id, premises));
+        }
+        for (id, dependencies) in edges.into_iter().rev() {
+            let mut premises = vec![&base];
+            for child in dependencies {
+                premises.push(contracts.get(&child).ok_or("e5.child")?);
+            }
+            let claim = add(
+                format!("e2:{id}"),
+                J::array([
+                    J::string("boolean-e2/v1"),
+                    J::string(&id),
+                    J::string(&context),
+                ]),
+                J::string("checked-boolean-cfg/v1"),
+                &premises,
+            );
+            contracts.insert(id, claim);
+        }
+    }
     let mut proved = Vec::new();
     for (i, theorem) in theorems.iter().enumerate() {
         let mut used = None;
         for (j, call) in theorem.calls.iter().enumerate() {
             let record = execute(call)?;
             let clause = checked.import_boolean_clause(i, j, &record)?;
-            let equality = clause.equality();
+            let equality = clause.equalities().iter().find(|p| **p == theorem.goal);
             let site = format!("{}..{}", call.site.start, call.site.end);
             let instance = J::array([
                 J::string("boolean-clause/v1"),
                 J::string(&owner),
                 J::string(&context),
                 J::string(&site),
-                J::array(clause.formulas().map(|f| J::string(f.index().to_string()))),
+                J::array(
+                    clause
+                        .formulas()
+                        .iter()
+                        .map(|f| J::string(f.index().to_string())),
+                ),
                 J::array(
                     clause
                         .bindings()
                         .map(|(v, b)| J::array([J::string(v.index().to_string()), J::bool(b)])),
                 ),
-                J::array(equality.map(J::bool)),
+                J::array(equality.into_iter().flatten().copied().map(J::bool)),
             ]);
             let evidence = J::array([
                 J::integer(record.rule.into()),
                 J::bool(call.evidence),
                 J::array(record.path.iter().map(|b| J::string(b.index().to_string()))),
+                J::array(record.calls.iter().map(|(site, input, output)| {
+                    J::array([
+                        J::string(site.index().to_string()),
+                        J::integer((*input).into()),
+                        J::integer((*output).into()),
+                    ])
+                })),
             ]);
             let returned = add(
                 format!("e5:{owner}:{site}"),
@@ -801,11 +855,31 @@ pub fn evaluate_boolean_claims(
                 format!("clause:{owner}:{site}"),
                 instance,
                 J::string("guarded-contract-application/v1"),
-                &[&contract, &returned],
+                &[
+                    contracts.get(&owner).ok_or("computation.targets")?,
+                    &returned,
+                ],
             );
-            if equality == theorem.goal && used.is_none() {
+            if equality.is_some() && used.is_none() {
                 used = Some(imported);
             }
+        }
+        for primitive in &theorem.primitives {
+            checked.check_boolean_primitive(i)?;
+            let site = primitive.site;
+            let claim = add(
+                format!("primitive:{owner}:{}..{}", site.start, site.end),
+                J::array([
+                    J::string("boolean-equality/v1"),
+                    J::array(theorem.goal.map(J::bool)),
+                ]),
+                J::array([
+                    J::string("checked-ordinal-equality/v1"),
+                    J::bool(primitive.evidence),
+                ]),
+                &[&base],
+            );
+            used.get_or_insert(claim);
         }
         for &index in &theorem.citations {
             let prior: &ClaimRecord = proved.get(index).ok_or("computation.citation")?;

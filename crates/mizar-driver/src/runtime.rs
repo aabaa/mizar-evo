@@ -23,6 +23,7 @@ pub enum ExecutionError {
     Precondition,
     SemanticFailure,
     MandatoryRejection,
+    OptionalRejection,
     Depth,
     Timeout,
     Cancelled,
@@ -64,22 +65,55 @@ exec cat "target/$1/debug/execution"
 // Only Algorithm entries cross enter. The remaining depth is dynamically
 // scoped so resolved callbacks and mandatory checkers inherit it.
 const RUNNER: &str = r#"
-use std::{cell::Cell, panic::{catch_unwind, panic_any}};
+use std::{cell::Cell, panic::{catch_unwind, panic_any}, time::{Duration, Instant}};
 #[derive(Debug)]
-enum Stop { Failure, Mandatory, Depth }
-thread_local! { static LEFT: Cell<Option<u32>> = const { Cell::new(None) }; }
+enum Stop { Failure, Mandatory, Optional, Depth, Timeout }
+thread_local! {
+    static LEFT: Cell<Option<u32>> = const { Cell::new(None) };
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn deadline() {
+    if DEADLINE.get().is_some_and(|until| Instant::now() >= until) {
+        panic_any(Stop::Timeout)
+    }
+}
 
 fn enter(body: impl FnOnce() -> bool) -> bool {
+    deadline();
     let Some(left) = LEFT.get() else { return body() };
     if left == 0 { panic_any(Stop::Depth) }
     LEFT.set(Some(left - 1));
     let result = body();
+    deadline();
     LEFT.set(Some(left));
     result
 }
 
 fn invoke(callee: fn(&bool) -> bool, input: &bool) -> bool {
     enter(|| callee(input))
+}
+
+fn checking(timeout_ms: u64, nest: u32, body: impl FnOnce()) {
+    let outer_depth = LEFT.get();
+    let outer_deadline = DEADLINE.get();
+    if nest != 0 {
+        LEFT.set(Some(outer_depth.map_or(nest, |left| left.min(nest))));
+    }
+    if timeout_ms != 0 {
+        if let Some(until) = Instant::now().checked_add(Duration::from_millis(timeout_ms)) {
+            DEADLINE.set(Some(outer_deadline.map_or(until, |outer| outer.min(until))));
+        }
+    }
+    deadline();
+    body();
+    deadline();
+    LEFT.set(outer_depth);
+    DEADLINE.set(outer_deadline);
+}
+
+fn reject(optional: bool) {
+    panic_any(if optional { Stop::Optional } else { Stop::Mandatory })
 }
 
 fn main() {
@@ -96,7 +130,9 @@ fn main() {
         Err(payload) => match payload.downcast_ref::<Stop>() {
             Some(Stop::Failure) => "1E1F",
             Some(Stop::Mandatory) => "1E1M",
+            Some(Stop::Optional) => "1E1O",
             Some(Stop::Depth) => "1E1D",
+            Some(Stop::Timeout) => "1E1T",
             None => "1E1P",
         }
     };
@@ -120,10 +156,14 @@ impl BooleanRuntime {
         directory: &Path,
         cancel: &CancellationSignal,
     ) -> Result<Self, ExecutionError> {
-        let (rust, map) =
-            mizar_codegen::emit_boolean(checked, false).map_err(|_| InvalidArtifact)?;
-        let (runner, _) =
-            mizar_codegen::emit_boolean(checked, true).map_err(|_| InvalidArtifact)?;
+        let optional_checks = mizar_proof::claim::boolean_policy(checked, consumer)
+            .map_err(|_| InvalidArtifact)?
+            .optional_checks()
+            .unwrap_or(false);
+        let (rust, map) = mizar_codegen::emit_boolean(checked, false, optional_checks)
+            .map_err(|_| InvalidArtifact)?;
+        let (runner, _) = mizar_codegen::emit_boolean(checked, true, optional_checks)
+            .map_err(|_| InvalidArtifact)?;
         let (core, _, name) = checked.program();
         let module = core.module_id().path().as_str();
         let source = format!(
@@ -307,7 +347,9 @@ fn decode(reply: &[u8]) -> Result<bool, ExecutionError> {
         b"1B11" => Ok(true),
         b"1E1F" => Err(SemanticFailure),
         b"1E1M" => Err(MandatoryRejection),
+        b"1E1O" => Err(OptionalRejection),
         b"1E1D" => Err(Depth),
+        b"1E1T" => Err(Timeout),
         b"1E1P" => Err(UnexpectedPanic),
         _ => Err(Transport),
     }
@@ -602,6 +644,8 @@ mod tests {
                 Err(Transport)
             );
         }
+        assert_eq!(decode(b"1E1O"), Err(OptionalRejection));
+        assert_eq!(decode(b"1E1T"), Err(Timeout));
         for frame in ["", "1B1", "1B11x", "2B11", "1B21", "1X10", "1B12", "1E1X"] {
             assert_eq!(decode(frame.as_bytes()), Err(Transport));
         }
