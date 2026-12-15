@@ -42,7 +42,7 @@ have prepared descriptors and bounded source-bound E0206 emission through the [D
 ## Intrinsic redefinition targets
 
 The [source redefinition owner](./mizar-checker/en/source_redefinition.md) covers declaration-owned ordinary roots, inferred or explicit local targets, notation relation and Pending coherence/refinement transport, with a sealed ordinary exposed result consumed by MT10-AS. Alias execution, coherence acceptance and active refinement remain deferred.
-The separate [local definition sequence](mizar-checker/en/source_sequent.md#local-definitions) checks unique primitive or prior predicate refinements in the old signature. Imported competition, notation and Template joins remain open.
+The separate [local definition sequence](mizar-checker/en/source_sequent.md#local-definitions) covers fresh unary prefix predicates and their guarded uses. Binary refinements require a unique primitive or prior predicate in the old signature. Multi-argument prefix patterns, imported competition, notation and Template joins remain open.
 
 ## Guarded functor definiens
 

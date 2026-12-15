@@ -1412,7 +1412,23 @@ impl Definitions<'_> {
                 }
             }
             (K::PredicateApplication, [segment]) => {
-                let [a, head, b] = r.parts(*segment, &K::PredicateSegment)?;
+                let (a, head, b) = match r.children(*segment, &K::PredicateSegment)?.as_slice() {
+                    [head, arg] => {
+                        let name = r.local_name(r.only(*head, &K::PredicateHead)?)?;
+                        // The parser retains the parentheses in P(t) on the single term.
+                        let node = r.only(*arg, &K::TermExpression)?;
+                        let actual = if r.kind(node)? == &K::ParenthesizedTerm {
+                            let [open, term, close] = r.parts(node, &K::ParenthesizedTerm)?;
+                            r.tokens(&[(open, "("), (close, ")")])?;
+                            term
+                        } else {
+                            *arg
+                        };
+                        return self.application(S::Predicate, name, vec![self.term(actual)?]);
+                    }
+                    [a, head, b] => (*a, *head, *b),
+                    _ => return Err(invalid()),
+                };
                 let head = r.children(head, &K::PredicateHead)?;
                 let (name, qualified) = match head.as_slice() {
                     [h] => (r.local_name(*h)?, false),
@@ -1696,20 +1712,24 @@ impl Definitions<'_> {
             | (K::PredicateRedefinition, S::Redefinition, [pattern, means, rhs, _, _]) => {
                 r.tokens(&[(*means, "means")])?;
                 let pattern = r.children(*pattern, &K::PredicatePattern)?;
-                let (a, name, b) = match pattern.as_slice() {
-                    [a, name, b] => (*a, *name, *b),
+                let (name, args) = match pattern.as_slice() {
+                    [name, open, arg, close] if kind == S::Predicate => {
+                        r.tokens(&[(*open, "("), (*close, ")")])?;
+                        (r.identifier(*name)?, vec![*arg])
+                    }
+                    [a, name, b] => (r.text(*name)?, vec![*a, *b]),
                     [a, path, dot, name, b]
                         if kind == S::Redefinition
                             && r.text(*path)? == "core"
                             && r.text(*dot)? == "." =>
                     {
                         qualified = true;
-                        (*a, *name, *b)
+                        (r.text(*name)?, vec![*a, *b])
                     }
                     _ => return Err(invalid()),
                 };
-                loci = vec![a, b];
-                head = r.text(name)?.to_owned();
+                loci = args;
+                head = name.to_owned();
                 body = Some(*rhs);
             }
             (K::ModeDefinition, S::Mode, [pattern, is, ty, _, suffix @ ..]) => {
