@@ -25,9 +25,9 @@ Match plain set loci against existing signed Attribute prefixes, exact dependent
 [Mode](../../../spec/en/07.modes.md) actuals and selected plain set functor
 applications. Join all compatible substitutions, including derived premises.
 Require the full target guard. No inference from equality, scope or demand.
-Review [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces)
-under §17.8.4. Headers lack admission evidence. Test the boundary and record
-the S-IMPORT handoff. Defer imported execution, more general guards, Mode
+Review [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces) with [S-IMPORT](S-IMPORT.md) under §§11.4–5, 12.3–6, 17.2, 17.8.4 and 23.2–5.
+Headers lack admission evidence. Record the remaining integration gap.
+Defer imported execution, more general guards, Mode
 conversion, changing views, scripts and persistence. No new proof rule, axiom,
 receipt input, witness, reduction, root selection or trace promotion.
 Update the [audit](../../spec_coverage_audit.md) for this bounded route.
@@ -50,7 +50,9 @@ The inactive fatal-conflict expectation stays with S-TRACE.
    application and its complete guard. No reverse propagation.
 5. Reject false coherence, capture, unsupported constraints and incomplete
    search. Preserve first support, bounded closure and authenticated replay.
-6. Check locked registration visibility and lack of implicit proof credit.
+6. Retain the direct header control without importer activation or proof credit. Full tier after #100 for cross-module visibility and admission. Add at most two [module_imports](../../../../crates/mizar-test/tests/module_imports.rs) families.
+   - Match direct and forwarded aliases to the proved original on cold load and reload. Separate versions with equal labels. Exclude private and unexported dependencies.
+   - Edit forwarding and proof separately. Check stale interfaces and summaries, fresh visibility, false coherence and incompatible policy at their owners.
 
 Require independent intent and soundness review, specialist diff and combined
 integrity, scope and final review. Run planning, links, fmt, affected and workspace
