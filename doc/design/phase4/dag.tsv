@@ -22,6 +22,7 @@ S-IMPORT	S	resolve	11 12 23 Q1-2 Q5-1	module-interface	-	S-LOCAL S-PKG	-
 SAT-EVAL	S	atp	21 Q2-3	witness-selection	-	R0	-
 SAT-CHECK	S	kernel	21 Q2-3	independent-unsat	-	SAT-EVAL	-
 M1b	M	artifact	12 21 23 Q6-1	strict-citation	-	M1a S-IMPORT	SAT-CHECK
+SAT-UNIFY	S	proof	21 23 Q2-3	strict-lrat-migration	-	M1b	-
 M-EXPORT	M	vc	16 21 Q2-7 Q6-1	formal-export	-	M1a	M1b
 M1c	X	Formal	RC Q2-7 Q6-1	subset-correspondence	-	M-EXPORT	-
 S-FRONT	S	frontend	2 9 11 12 13 14 16 18 20 Q5-5	surface-cutover	-	R0	-
@@ -74,6 +75,6 @@ X-ORDER	X	MML	RC Q6-3	corpus-order	-	PLAN	-
 X-MML	X	MML	RC LS	library-candidate	-	X-ORDER M1b	X-STD S-REFINE S-DEPS
 X-FORMAL	X	Formal	RC Q2-7	independent-judgment	M-EXPORT	R0	M1c A-PACK
 S-SCALE	S	test	Q6-5 RC	performance-budget	-	S-PERF	X-MML
-G1	G	Muse	RC Q6-5	processor-release	-	-	S-TRACE S-SCALE
+G1	G	Muse	RC Q6-5	processor-release	-	-	S-TRACE S-SCALE SAT-UNIFY
 G2	G	MML	RC	library-release	-	-	X-MML
 G3	G	Formal	RC	assurance-release	-	-	X-FORMAL G2

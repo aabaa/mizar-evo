@@ -1,11 +1,22 @@
 # Independent SAT evidence for SAT-EVAL and SAT-CHECK
 
-**Current scope.** The owner selected CaDiCaL for the
-[registration checker](mizar-kernel/en/sat_checker.md#independent-registration-checking).
-The comparison plan below describes the decision inputs. Its open selection
-and readiness questions refer to the period before adoption.
+## Current decision
 
-**Evaluation plan.** Evaluate whether a small Kernel checker can establish
+The [owner accepted the comparison](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7718742545)
+on 2026-12-15. Use the isolated CaDiCaL CLI to produce text LRAT and
+the [Kernel checker](mizar-kernel/en/sat_checker.md#independent-registration-checking)
+to verify ordered RUP against the exact CNF. Keep C++ solver code outside
+the Kernel process. BatSat remains a tracked development-only option.
+
+[SAT-UNIFY](todo.md#ready-order) extends the registration approach to imported
+claims so strict propositional refutations use one checker. Freeze the scope
+of `signed-elimination/v1` now and retire it after coverage and migration
+checks. M1b remains complete. The [performance roadmap](performance_optimization_roadmap.md)
+records when to reconsider a resident producer.
+
+## Original evaluation plan
+
+The selection questions below predate adoption. Evaluate whether a small Kernel checker can establish
 UNSAT for a registration's exact CNF with the search engine removed. The
 [owner decision][decision] puts CaDiCaL first, Varisat as the alternative and
 BatSat as the development baseline. Start with bounded reverse unit propagation
@@ -22,18 +33,9 @@ recovery base or scope with Muse for separate review and approval under [#30][re
 The [reviewed TODO][plan] at `7f5d58ad9d4c2bd4267d9b0b5d1a9e790ea7d37f`
 sets the order reflected in its DAG.
 [PR #28](https://github.com/aabaa/mizar-evo/pull/28) is review-only.
-<<<<<<< HEAD
-The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102) allows SAT-EVAL (ATP).
-SAT-CHECK (Kernel) requires owner selection and its own reviewed contract.
-=======
-[Phase 5a repairs][repair] take priority,
-including R-TRUST and the separate R-ATP reliability work. Keep experiments off
-recovery resources. Follow the [current local recovery and GO order](todo.md#ready-order).
-
-SAT-EVAL (ATP) requires R0 and Phase 5b GO for implementation. SAT-CHECK (Kernel) requires
-SAT-EVAL including owner selection. Both still need their own independently
-reviewed contract pairs even with no additional contract prerequisites.
->>>>>>> fb7a5680
+The [local R0 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7666804102)
+authorized SAT-EVAL after the Phase 5a repairs. SAT-CHECK followed owner
+selection and contract review. See the [current order](todo.md#ready-order).
 M1b starts from M1a and S-IMPORT. SAT-CHECK joins at final verification.
 For the [first source pair][pair], keep a primitive-only membership prelude.
 Refuse unsupported competing forms. M-PROOF with M-ROOT, S-TRACE and S-CACHE
@@ -73,8 +75,6 @@ the distributed bytes, executable or proof compatibility.
 
 ## Local comparison including imported SubsetTrans
 
-Keep the isolated CLI for occasional strict checks. Reconsider a resident
-producer if representative builds spend too long waiting for fresh proofs.
 At the observed serial rates, 1,000 such checks would take about 8.5 seconds
 with the CLI and 0.10 seconds with the worker. These are projections from
 four distinct DIMACS inputs on a shared host.
@@ -117,7 +117,7 @@ Fresh CLI evidence also passed the imported claim check. It can replace
 the signed instances, guards, authenticated imports and closure checks.
 Removing direct checking would require coverage of its remaining inputs,
 isolated production for imports, fail-closed resource handling and migration
-of method-bound evidence. The [issue](https://github.com/aabaa/mizar-evo/issues/29) carries per-input
+of method-bound evidence. The [report](https://github.com/aabaa/mizar-evo/issues/29#issuecomment-7717368114) carries per-input
 results, reproduction procedure and prototype limitations.
 
 ## First acceptance and later reuse
