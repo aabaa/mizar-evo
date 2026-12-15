@@ -3111,6 +3111,20 @@ mod cargo_workspace {
         assert_eq!(&packages[&deps["peer"]].dependencies["old"], new);
         assert_eq!(packages[old].files, packages[new].files);
         assert_ne!(packages[old].package_id, packages[new].package_id);
+
+        // The first version's Rust library name is the second version's alias.
+        for optional in [false, true] {
+            f.manifest(&format!(
+                "{BASE}\nnative_base={{package='evo_foundation',path='other',optional={optional}}}"
+            ));
+            f.lock();
+            let resolved = f.read().unwrap();
+            let roots = &importer(&resolved).dependencies;
+            assert_eq!(roots.get("evo_foundation"), Some(old));
+            assert_eq!(roots.get("native_base"), (!optional).then_some(new));
+            assert_eq!(roots.len(), if optional { 1 } else { 2 });
+        }
+
         f.manifest(
             "my-base={package='evo_foundation',path='foundation'}\n\
                     my_base={package='evo_foundation',path='other'}",
