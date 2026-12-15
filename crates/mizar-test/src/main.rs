@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mizar_test::{
-    DiscoveryConfig, TestPlan, TestProfile, ValidationMode, ValidationSeverity, build_test_plan,
+    DiscoveryConfig, TestPlan, TestProfile, ValidationMode, build_test_plan,
     run_advanced_semantics_corpus, run_declaration_symbol_corpus, run_formula_statement_corpus,
     run_parse_only_corpus, run_proof_verification_corpus, run_syntax_smoke_corpus,
     run_type_elaboration_corpus,
@@ -42,9 +42,11 @@ fn run() -> Result<ExitCode, String> {
     let mut tests_root = PathBuf::from("tests");
     let mut manifest_path = PathBuf::from("tests/coverage/spec_trace.toml");
     let mut validation_mode = ValidationMode::Metadata;
+    let mut trace_inventory = false;
     let mut idx = 1;
     while idx < args.len() {
         match args[idx].as_str() {
+            "--trace-inventory" if command == "plan" => trace_inventory = true,
             "--workspace-root" => {
                 idx += 1;
                 workspace_root = next_value(&args, idx, "--workspace-root")?.into();
@@ -71,11 +73,15 @@ fn run() -> Result<ExitCode, String> {
         workspace_root,
         tests_root,
         manifest_path,
-        profile: TestProfile::Fast,
+        profile: if trace_inventory {
+            TestProfile::Full
+        } else {
+            TestProfile::Fast
+        },
         validation_mode,
     };
     match command.as_str() {
-        "plan" => run_plan(&config),
+        "plan" => run_plan(&config, trace_inventory),
         "parse-only" => run_parse_only(&config),
         "syntax-smoke" => run_syntax_smoke(&config),
         "declaration-symbol" => run_declaration_symbol(&config),
@@ -111,7 +117,7 @@ fn run_syntax_smoke(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     }
 }
 
-fn run_plan(config: &DiscoveryConfig) -> Result<ExitCode, String> {
+fn run_plan(config: &DiscoveryConfig, trace_inventory: bool) -> Result<ExitCode, String> {
     let plan = build_test_plan(config).map_err(|error| error.to_string())?;
 
     for diagnostic in &plan.diagnostics {
@@ -120,15 +126,57 @@ fn run_plan(config: &DiscoveryConfig) -> Result<ExitCode, String> {
 
     print_plan_report(&plan);
 
-    if plan
-        .diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-    {
-        Ok(ExitCode::from(1))
-    } else {
-        Ok(ExitCode::SUCCESS)
+    if plan.error_count() > 0 {
+        return Ok(ExitCode::from(1));
     }
+    if trace_inventory {
+        let root = mizar_test::path_rules::absolute_from(
+            &env::current_dir().map_err(|error| error.to_string())?,
+            &config.workspace_root,
+        );
+        let requirements = plan.manifest.by_id();
+        println!("trace inventory (all profiles, metadata only)");
+        for row in &plan.coverage_report.requirements {
+            let missing = row
+                .missing_shapes
+                .iter()
+                .map(|shape| shape.as_str())
+                .collect::<Vec<_>>();
+            println!(
+                "trace requirement {:?} stage={} stored={} tests={} missing={missing:?}",
+                row.id.0,
+                row.stage,
+                row.stored_status.as_str(),
+                requirements[&row.id].tests.len()
+            );
+        }
+        for case in &plan.cases {
+            let expected = &case.expectation;
+            let path = case.expectation_path.strip_prefix(&root).ok();
+            let mut linked = Vec::new();
+            let mut unlisted = Vec::new();
+            for id in &expected.spec_refs {
+                if path.is_some_and(|path| requirements[id].tests.iter().any(|test| test == path)) {
+                    linked.push(&id.0);
+                } else {
+                    unlisted.push(&id.0);
+                }
+            }
+            println!(
+                "trace case {:?} stage={} tags={:?} outcome={} phase={} category={:?} reason={:?} detail={:?} codes={:?} linked={linked:?} unlisted={unlisted:?}",
+                case.id.0,
+                expected.stage,
+                expected.tags,
+                expected.expected_outcome,
+                expected.expected_phase.map_or("-", |phase| phase.as_str()),
+                expected.failure_category.as_deref().unwrap_or(""),
+                expected.rejection_reason.as_deref().unwrap_or(""),
+                expected.stable_detail_key.as_deref().unwrap_or(""),
+                expected.diagnostic_codes,
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn print_plan_report(plan: &TestPlan) {
@@ -305,7 +353,7 @@ fn run_proof_verification(config: &DiscoveryConfig) -> Result<ExitCode, String> 
 }
 
 fn usage() -> String {
-    "usage: mizar-test <plan|parse-only|syntax-smoke|declaration-symbol|type-elaboration|formula-statement|proof-verification|advanced-semantics> [--tests-root tests] [--manifest tests/coverage/spec_trace.toml] [--workspace-root .] [--validation-mode metadata|development|release]".to_owned()
+    "usage: mizar-test <plan [--trace-inventory]|parse-only|syntax-smoke|declaration-symbol|type-elaboration|formula-statement|proof-verification|advanced-semantics> [--tests-root tests] [--manifest tests/coverage/spec_trace.toml] [--workspace-root .] [--validation-mode metadata|development|release]".to_owned()
 }
 
 fn next_value(args: &[String], idx: usize, name: &str) -> Result<String, String> {

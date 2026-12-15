@@ -1665,6 +1665,16 @@ CoreIr/ControlFlowIr/VC/proof promotion.
 
 ## Reporting
 
+With `plan --trace-inventory`, the same validation covers all profiles and
+the summary counts all discovered cases. After successful validation, list
+each requirement with its stored status, sidecar count and missing shapes,
+then each case in relative path order with its declared stage, tags, expected
+phase, outcome, refusal details and references. Distinguish reciprocal links
+from references absent from the requirement's test list. These are metadata
+observations only. A tag does not establish runner execution. Untagged semantic
+seeds and empty deferred requirements remain open. The option changes no
+selection for execution, coverage credit or validation rule.
+
 The default report groups results by:
 
 - spec file;

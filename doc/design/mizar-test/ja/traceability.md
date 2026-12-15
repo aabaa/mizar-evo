@@ -1588,6 +1588,14 @@ readinessだけではCoreIr/ControlFlowIr/VC/proof promotionにならない。
 
 ## Reporting
 
+`plan --trace-inventory` では同じ検証を全プロファイルに適用し、集計に検出した全ケースを含める。
+検証成功時に各要件の保存済み状態、sidecar 数、不足する coverage shape を表示する。
+続いて各ケースを相対パス順に並べ、宣言した stage、tag、期待する phase と結果、拒否の詳細、
+参照先を表示する。相互参照と、要件のテスト一覧にない参照を区別する。
+これはメタデータのみの記録であり、tag は runner の実行を証明しない。
+tag のない意味検査用 seed とテストのない deferred 要件は未完了のままとする。
+実行対象、coverage の認定、検証規則は変更しない。
+
 Default report は次で group する。
 
 - spec file
