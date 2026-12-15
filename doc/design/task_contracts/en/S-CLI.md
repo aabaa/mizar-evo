@@ -8,21 +8,18 @@ Ready on [S-PKG](S-PKG.md), [S-POL](S-POL.md), [S-IMPORT](S-IMPORT.md),
 
 Apply [S-CLI](../../todo.md#ready-order), [§§23.0–5](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility),
 [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step), [chapter 22](../../../spec/en/22.error_handling_and_diagnostics.md)
-and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md). The [batch entry](../../mizar-driver/en/cli.md#stdio-lifecycle-host)
-lacks Cargo bootstrap. The [isolated runtime](../../mizar-driver/en/driver.md#local-boolean-runtime)
-needs external dispatch and a tested build script handoff (source and test gaps).
-Prototype these before freeze. Register the Driver binary in its source inventory.
-Follow the [command and test boundary](../../mizar-driver/en/cli.md#cargo-staging-prototype).
+and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md). Close Cargo bootstrap and build script handoff gaps.
+Follow the [command and test boundary](../../mizar-driver/en/cli.md#cargo-staging-prototype)
+and [isolated runtime](../../mizar-driver/en/driver.md#local-boolean-runtime).
 Use [locked identity](../../mizar-build/en/planner.md#cargo-package-identity), Session capture and the [import view](../../mizar-resolve/en/imports.md#published-import-view).
 Stage the validated executable before [proof](../../mizar-proof/en/policy.md#claim-closure).
 No second resolver, new policy, trusted execution, retained evidence, source rewrite,
 public diagnostic, test intent, schema or trace change. Keep [chapter 23](../../spec_coverage_audit.md#coverage-matrix) partial.
-S-CLI retains general modules, watch and tools. A-PACK owns distribution and S-CACHE cross-invocation reuse.
+S-CLI retains general modules and tools. A-PACK owns distribution and S-CACHE cross-invocation reuse.
 
 ## Matrix and exit
 Extend Driver CLI process tests (cap six groups). Establish [computation](../../../../tests/fixtures/a-bool/computation.miz) with real [Base](../../../../tests/fixtures/x-base2026/foundation/src/boolean.miz).
 Preserve Driver runtime and mizar-test boolean_validation controls.
-
 1. Locked offline check evaluates all calls without running client build.rs.
 2. Build consumes the checked export through OUT_DIR, refuses recursive entry, preserves inputs and succeeds again warm. Change the export and observe rebuild.
 3. Reject bad flags, unsupported selection and legacy or missing/stale lock authority.
@@ -30,10 +27,9 @@ Preserve Driver runtime and mizar-test boolean_validation controls.
 5. Reject Cargo failure and source drift during build, even after prior success.
 6. Keep cancellation, sidecar corruption, policy and isolation refusals at their owners.
 
-Require independent intent and soundness reviews, specialist diff and combined
-final review, planning and links, fmt, Driver and workspace Clippy, both policy
-suites, Driver, Boolean and genuine-solver full regression. Exit on the real
-Cargo observations and exact refusal stages with all nine gates closed.
+Require independent intent, soundness, specialist diff and combined final reviews.
+Check planning, links, fmt, Driver and workspace Clippy, both policy suites,
+Driver, Boolean and genuine-solver full regression. Require all nine gates.
 
 ## Local theorem dispatch
 Close the [M1a](M1a.md) check and process test gap under §§23.0–5, 16.2/5 and 21.7.
@@ -46,10 +42,8 @@ Delete one inclusion for Vampire non-proof. Refuse missing citation before searc
 stronger minima despite weaker settings and unsupported allowances. Retain all gates above plus [M1a tests](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs).
 
 ## Workspace dispatch
-Close the single-root selection, freshness and maintenance gaps in the Cargo command and process tests.
-Keep existing proof limits per member. No retained evidence or new semantic authority.
-Use [Cache Store](../../mizar-cache/en/cache_store.md) for blob identity. Update the partial §23 audit. Retain the gates above and run Cache tests.
-
+Keep existing proof limits per member and no new semantic authority.
+Use [Cache Store](../../mizar-cache/en/cache_store.md) for blob identity. Retain all gates and run Cache tests.
 Add up to four CLI groups. Establish a locked offline virtual workspace with
 the local theorem and Boolean client first. Verify both without host compilation.
 Build the client only after all checks. Reject a failing sibling before build
@@ -57,3 +51,10 @@ and a sibling edit during build. Exercise package selection, deterministic
 failure context, unsupported selection and obsolete authority. Check formatting
 without writes or proof. Clean real selected blobs only, preserving siblings,
 native outputs and sources. Refuse redirects and invalid blobs before unlink.
+
+## Watch dispatch
+Close the Cargo watch and process test gaps under Q5-7. Keep verification limits,
+all gates above and partial §23 status. Add up to three CLI groups. Exercise
+initial and repeated checks, refusal and repair after source, policy and lock
+changes, exact selection, idle suppression and bounded exit. Force an imported
+edit during a check and observe only the current result. No client build.

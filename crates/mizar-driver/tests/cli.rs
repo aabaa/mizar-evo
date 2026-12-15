@@ -1211,3 +1211,154 @@ exec "$REAL_CARGO" "$@"
     fixture.cargo(&clean, 1, "expected Cargo.toml and Cargo.lock");
     assert!(!root.join("Cargo.lock").exists());
 }
+
+#[test]
+fn cargo_watch_rechecks_changed_inputs() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+    };
+
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['math', 'client']\nresolver = '3'\n",
+    );
+    let fixtures = crate_root().join("../../tests/fixtures/x-base2026");
+    let base = fixture.base.join("base");
+    fs::create_dir_all(base.join("src")).unwrap();
+    for path in ["Cargo.toml", "src/lib.rs", "src/boolean.miz"] {
+        fs::copy(fixtures.join("foundation").join(path), base.join(path)).unwrap();
+    }
+    fs::copy(fixtures.join("Cargo.lock"), base.join("Cargo.lock")).unwrap();
+    let manifest = "[package]\nname = 'math'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n";
+    fixture.write("math/Cargo.toml", manifest);
+    fixture.write(
+        "client/Cargo.toml",
+        &format!(
+            "{}[dependencies]\nbase = {{ path = {base:?} }}\n",
+            manifest.replace("'math'", "'client'")
+        ),
+    );
+    for name in ["math", "client"] {
+        fixture.write(&format!("{name}/src/lib.rs"), "");
+        fixture.write(
+            &format!("{name}/build.rs"),
+            "compile_error!(\"watch compiled client\");",
+        );
+    }
+    let definition = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    let source = format!(
+        "{definition}\ntheorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;\n"
+    );
+    let local = "math/src/local.miz";
+    let program = "client/src/program.miz";
+    let invalid = include_str!("../../../tests/fixtures/a-bool/wrong-literal.miz");
+    fixture.write(local, &source);
+    fixture.write(program, invalid);
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    fixture.cargo(&["mizar", "watch", "--count", "0"], 2, "usage");
+    fixture.cargo(&["mizar", "check", "--count", "1"], 2, "usage");
+    fixture.cargo(
+        &["mizar", "watch", "--workspace", "--count", "1"],
+        1,
+        "client src/program.miz: boolean.e2_postcondition",
+    );
+
+    // Change the pinned definition mid-check. Only the new foundation
+    // refusal may consume a report, never the stale client error.
+    fixture.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+if [ "$PWD" = "$BASE" ] && [ ! -f edited ]; then
+    echo ':: drift' >> src/boolean.miz
+    touch edited
+fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    let edit = root.join("edit-cargo");
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    for (name, count) in [("math", "9"), ("client", "3")] {
+        let mut child = Command::new("timeout")
+            .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+            .args(["--locked", "--offline", "--message-format", "json"])
+            .args(["--package", name, "--count", count])
+            .env("BASE", &base)
+            .env("CARGO", &edit)
+            .env("REAL_CARGO", env!("CARGO"))
+            .env("TMPDIR", root.join("scratch"))
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut status = |error: Option<&str>| {
+            let report: serde_json::Value =
+                serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            assert_eq!(report["command"], "watch");
+            assert_eq!(report["kind"], "command_finished");
+            assert_eq!(report["success"], error.is_none(), "{report}");
+            if let Some(message) = error {
+                assert!(
+                    report["error"].as_str().unwrap().contains(message),
+                    "{report}"
+                );
+            } else {
+                assert!(report["error"].is_null());
+            }
+        };
+
+        if name == "math" {
+            status(None);
+            fixture.write(program, &format!("{invalid}:: sibling edit\n"));
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            fixture.write(local, &source.replace(" by SubsetDef", ""));
+            status(Some(
+                "math src/local.miz: source-sequent.atp.invalid_candidate",
+            ));
+            fixture.write(local, &source);
+            status(None);
+            fixture.write(
+                "math/Cargo.toml",
+                &format!("{manifest}proof_evidence = true\n"),
+            );
+            status(Some("source sequent requires an exact development policy"));
+            fixture.write("math/Cargo.toml", manifest);
+            status(None);
+            fs::remove_file(root.join("Cargo.lock")).unwrap();
+            status(Some("expected Cargo.toml and Cargo.lock"));
+            assert!(!root.join("Cargo.lock").exists());
+            fs::write(root.join("Cargo.lock"), &lock).unwrap();
+            status(None);
+            fixture.write("math/src/extra.miz", &source);
+            status(Some("math: expected one Mizar source"));
+            fs::remove_file(root.join("math/src/extra.miz")).unwrap();
+            status(None);
+        } else {
+            status(Some("boolean.invalid_foundation_source"));
+            let boolean = base.join("src/boolean.miz");
+            assert!(
+                fs::read_to_string(&boolean)
+                    .unwrap()
+                    .ends_with(":: drift\n")
+            );
+            fs::copy(fixtures.join("foundation/src/boolean.miz"), boolean).unwrap();
+            status(Some("boolean.e2_postcondition"));
+            fixture.write(
+                program,
+                include_str!("../../../tests/fixtures/a-bool/computation.miz"),
+            );
+            status(None);
+        }
+        assert!(lines.next().is_none());
+        assert!(child.wait().unwrap().success());
+        assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    }
+}
