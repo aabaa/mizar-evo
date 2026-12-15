@@ -675,6 +675,24 @@ pub struct ClusterStep {
 }
 
 impl ClusterStep {
+    // The generic trace verifies support order and activation. A source
+    // consumer also has the exact instance reconstructed from the law.
+    pub(crate) fn check_instance(&self, rule: &ClusterRuleInput) -> Result<(), String> {
+        if self.applied_cluster != rule.registration
+            || self.rule_kind != rule.kind
+            || self.rule_source_range != rule.source_range
+            || self.source_type != rule.source_type
+            || self.generated_type != rule.generated_type
+            || self.generated_attribute != rule.generated_attribute
+            || self.generated_fact != rule.generated_fact
+            || self.antecedents != rule.antecedents
+            || self.rule_fingerprint != rule.rule_fingerprint
+        {
+            return Err("checker.registration.replay".into());
+        }
+        Ok(())
+    }
+
     pub const fn id(&self) -> ClusterStepId {
         self.id
     }
@@ -2310,6 +2328,32 @@ mod tests {
             derived.provenance(),
             ClusterFactProvenance::TraceStep(step) if *step == ClusterStepId::new(0)
         ));
+    }
+
+    #[test]
+    fn source_replay_rejects_a_substituted_premise() {
+        let fixture = env_fixture();
+        let instance = rule(fixture.cluster_a, "trigger:A", "fact:A", "fact:B", 20);
+        let mut output = ClusterTraceBuilder::default().close(
+            &fixture.database,
+            fixture.source_id,
+            fixture.module,
+            [
+                fact("fact:A", "type:T", "attr:A", 10),
+                fact("fact:C", "type:T", "attr:C", 12),
+            ],
+            [instance.clone()],
+        );
+        let [ResolutionTraceStep::Cluster(step)] = output.trace.steps.as_mut_slice() else {
+            panic!("expected one grounded rule")
+        };
+        step.check_instance(&instance).unwrap();
+        // Even another available seed is not the premise of this law.
+        step.antecedents[0] = ClusterFactFingerprint::new("fact:C");
+        assert_eq!(
+            step.check_instance(&instance).unwrap_err(),
+            "checker.registration.replay"
+        );
     }
 
     #[test]

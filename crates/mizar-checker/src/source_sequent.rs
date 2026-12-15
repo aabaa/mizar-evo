@@ -1080,6 +1080,7 @@ pub struct DefinitionSequence<'a> {
 
 #[derive(Debug)]
 struct SetView {
+    module: ModuleId,
     prefix: usize,
     range: SourceRange,
     subject: E,
@@ -1214,6 +1215,7 @@ impl DefinitionSequence<'_> {
             let mut budget = limits.max_generated_facts * limits.max_cluster_depth;
             loop {
                 let mut rules = Vec::new();
+                let mut instances = BTreeMap::new();
                 let mut outputs = BTreeSet::new();
                 let mut dependent = false;
                 // Only source clusters with coherence have subjects. An existential
@@ -1223,6 +1225,15 @@ impl DefinitionSequence<'_> {
                     let Some(active) = active.get(&item.symbol) else {
                         continue;
                     };
+                    // A producer replays only its own prefix. In the entry, a
+                    // private producer dependency is never a usable rule.
+                    if item.symbol.module() != &view.module
+                        && (&view.module != self.source.module()
+                            || active.source().visibility()
+                                != mizar_resolve::env::Visibility::Public)
+                    {
+                        continue;
+                    }
                     if active.pattern().as_str() != format!("{item:?}") {
                         return Err("checker.registration.replay".into());
                     }
@@ -1283,13 +1294,19 @@ impl DefinitionSequence<'_> {
                         let Some(args) = binding.into_iter().collect::<Option<Vec<_>>>() else {
                             continue;
                         };
-                        let premises = keys(guard, pattern, Some(&args))?
+                        let mut premises = keys(guard, pattern, Some(&args))?
                             .iter()
                             .map(&fingerprint)
                             .collect::<Vec<_>>();
+                        premises.sort();
+                        premises.dedup();
                         for key in keys(result, pattern, Some(&args))? {
                             let fact = fingerprint(&key);
                             outputs.insert(key);
+                            // Freeze the first complete ordered substitution for this support.
+                            instances
+                                .entry((active.id(), fact.clone(), premises.clone()))
+                                .or_insert((index, args.clone(), rules.len()));
                             rules.push(
                                 ClusterRuleInput::new(ClusterRuleDraft {
                                     registration: active.id(),
@@ -1309,15 +1326,52 @@ impl DefinitionSequence<'_> {
                 }
                 let closure = ClusterTraceBuilder::default().close(
                     database,
-                    self.source.source_id(),
-                    self.source.module().clone(),
+                    view.range.source_id,
+                    view.module.clone(),
                     seeds.clone(),
-                    rules,
+                    rules.iter().cloned(),
                 );
                 if closure.status() != ClusterClosureStatus::Complete
                     || !closure.diagnostics().is_empty()
                 {
                     return Err("checker.registration.incomplete".into());
+                }
+                for step in closure.trace().steps() {
+                    let crate::cluster_trace::ResolutionTraceStep::Cluster(step) = step else {
+                        return Err("checker.registration.replay".into());
+                    };
+                    let (index, args, rule) = instances
+                        .get(&(
+                            step.applied_cluster(),
+                            step.generated_fact().clone(),
+                            step.antecedents().to_vec(),
+                        ))
+                        .ok_or("checker.registration.replay")?;
+                    step.check_instance(&rules[*rule])?;
+                    let pattern = &self.cluster_subjects[index];
+                    let mut slots = args.iter().cloned().map(Some).collect::<Vec<_>>();
+                    let law = match (pattern, &self.items[*index].cases[0].1) {
+                        (E::Var(i), E::All(j, law)) if i == j => law.as_ref(),
+                        (E::App(..), law) if view.matches(pattern, &view.subject, &mut slots) => {
+                            law
+                        }
+                        _ => return Err("checker.registration.replay".into()),
+                    };
+                    let E::Implies(guard, result) = law else {
+                        return Err(invalid());
+                    };
+                    let expected = keys(guard, pattern, Some(args))?
+                        .iter()
+                        .map(&fingerprint)
+                        .collect::<BTreeSet<_>>();
+                    if !expected.iter().eq(step.antecedents())
+                        || !keys(result, pattern, Some(args))?
+                            .iter()
+                            .map(&fingerprint)
+                            .any(|fact| &fact == step.generated_fact())
+                    {
+                        return Err("checker.registration.replay".into());
+                    }
                 }
                 let replay = closure.trace().replay(database, seeds.clone());
                 if replay.status() != ClusterReplayStatus::Valid
@@ -1367,6 +1421,7 @@ enum Radix {
     Structure(usize),
 }
 
+#[derive(Default)]
 struct Root {
     label: String,
     head: String,
@@ -1374,6 +1429,7 @@ struct Root {
 }
 
 struct Definitions<'a> {
+    aliases: BTreeMap<SymbolId, BTreeSet<String>>,
     r: Reader<'a>,
     items: Vec<DefinitionItem>,
     roots: Vec<Root>,
@@ -1400,6 +1456,19 @@ impl Reader<'_> {
 
     fn local_name(&self, id: Id) -> Result<&str, String> {
         self.text(self.only(self.only(id, &K::QualifiedSymbol)?, &K::PathSegment)?)
+    }
+
+    fn symbol_name(&self, id: Id) -> Result<(&str, Option<&str>), String> {
+        if let [path, dot, head] = self.nodes(id)?
+            && self.kind(id)? == &K::QualifiedSymbol
+        {
+            self.tokens(&[(*dot, ".")])?;
+            return Ok((
+                self.text(self.only(*head, &K::PathSegment)?)?,
+                Some(self.identifier(self.only(*path, &K::PathSegment)?)?),
+            ));
+        }
+        Ok((self.local_name(id)?, None))
     }
 
     fn separated(&self, ids: &[Id]) -> Result<Vec<Id>, String> {
@@ -1439,7 +1508,15 @@ impl Definitions<'_> {
             .ok_or_else(|| "checker.definition.unknown".into())
     }
 
-    fn application(&self, kind: S, name: &str, args: Vec<(E, Radix)>) -> Result<E, String> {
+    fn application(
+        &self,
+        kind: S,
+        (name, qualifier): (&str, Option<&str>),
+        args: Vec<(E, Radix)>,
+    ) -> Result<E, String> {
+        if qualifier.is_some_and(|q| self.binding(q).is_some()) {
+            return Err("checker.definition.hidden_qualifier".into());
+        }
         if self
             .pending
             .as_ref()
@@ -1448,7 +1525,14 @@ impl Definitions<'_> {
             return Err("checker.definition.circular".into());
         }
         let mut roots = self.roots.iter().enumerate().filter(|(i, r)| {
-            r.head == name && self.items[*i].kind == kind && r.domains.len() == args.len()
+            r.head == name
+                && self.items[*i].kind == kind
+                && r.domains.len() == args.len()
+                && qualifier.is_none_or(|q| {
+                    self.aliases
+                        .get(&self.items[*i].symbol)
+                        .is_some_and(|aliases| aliases.contains(q))
+                })
         });
         let (index, root) = roots.next().ok_or("checker.definition.unknown")?;
         if roots.next().is_some() {
@@ -1496,6 +1580,7 @@ impl Definitions<'_> {
                 };
                 // Same-value only. Static evidence never becomes a theorem premise.
                 self.views.push(SetView {
+                    module: r.0.module().clone(),
                     prefix: self.items.len(),
                     range: r.range(node)?,
                     subject: subject.clone(),
@@ -1592,9 +1677,9 @@ impl Definitions<'_> {
                     if let Some(binding) = self.binding(name) {
                         return Ok(binding);
                     }
-                    (name, vec![])
+                    ((name, None), vec![])
                 } else {
-                    (r.local_name(name)?, vec![])
+                    (r.symbol_name(name)?, vec![])
                 }
             }
             K::ApplicationTerm => {
@@ -1604,9 +1689,9 @@ impl Definitions<'_> {
                 r.tokens(&[(*open, "("), (*close, ")")])?;
                 let name = r.only(*head, &K::TermReference)?;
                 let name = if matches!(r.kind(name)?, K::Token(_)) {
-                    r.text(name)?
+                    (r.text(name)?, None)
                 } else {
-                    r.local_name(name)?
+                    r.symbol_name(name)?
                 };
                 let args = r
                     .separated(terms)?
@@ -1635,7 +1720,7 @@ impl Definitions<'_> {
             .map(|n| self.bound(n))
             .collect::<Result<Vec<_>, _>>()?;
         args.push(subject);
-        let fact = self.application(S::Attribute, self.r.local_name(head)?, args)?;
+        let fact = self.application(S::Attribute, self.r.symbol_name(head)?, args)?;
         Ok(if negative { E::Not(fact.into()) } else { fact })
     }
 
@@ -1665,12 +1750,12 @@ impl Definitions<'_> {
                 },
             )
         } else {
-            let name = r.local_name(*head)?;
-            if let Some(owner) = self
-                .roots
-                .iter()
-                .enumerate()
-                .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
+            let (name, qualifier) = r.symbol_name(*head)?;
+            if qualifier.is_none()
+                && let Some(owner) =
+                    self.roots.iter().enumerate().position(|(i, root)| {
+                        root.head == name && self.items[i].kind == S::Structure
+                    })
             {
                 if !params.is_empty() || !attributes.is_empty() || self.binding(name).is_some() {
                     return Err(invalid());
@@ -1694,7 +1779,7 @@ impl Definitions<'_> {
             }
             // Modes in the bounded profile have set radix. Their subject is
             // the final logical argument, outside the parameter interface.
-            let E::App(i, mut actuals) = self.application(S::Mode, name, args)? else {
+            let E::App(i, mut actuals) = self.application(S::Mode, (name, qualifier), args)? else {
                 unreachable!()
             };
             actuals.push(subject.clone());
@@ -1780,7 +1865,7 @@ impl Definitions<'_> {
         if qualified {
             return Err("checker.refinement.target".into());
         }
-        self.application(S::Predicate, name, vec![a, b])
+        self.application(S::Predicate, (name, None), vec![a, b])
     }
 
     fn formula(&mut self, id: Id) -> Result<E, String> {
@@ -1833,7 +1918,7 @@ impl Definitions<'_> {
                             }
                             actuals.push(self.term(arg)?);
                         }
-                        return self.application(S::Predicate, name, actuals);
+                        return self.application(S::Predicate, (name, None), actuals);
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
@@ -1951,10 +2036,16 @@ impl Definitions<'_> {
             .into_iter()
             .map(|id| {
                 let name = self.r.identifier(self.r.only(id, &K::Reference)?)?;
-                self.roots
+                let mut matches = self
+                    .roots
                     .iter()
-                    .position(|r| r.label == name)
-                    .ok_or_else(|| "checker.definition.citation".into())
+                    .enumerate()
+                    .filter(|(_, r)| r.label == name);
+                let (index, _) = matches.next().ok_or("checker.definition.citation")?;
+                if matches.next().is_some() {
+                    return Err("checker.definition.ambiguous".into());
+                }
+                Ok(index)
             })
             .collect()
     }
@@ -2310,9 +2401,25 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
-    let r = Reader(source);
+    definitions(source, symbols, None)
+}
+
+/// Build one opaque candidate with a disjoint signature for each original.
+/// This does not discharge any obligations or activate any registrations.
+pub fn check_imported_definitions(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<DefinitionSequence<'_>, String> {
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    definitions(source, symbols, Some(resolver))
+}
+
+fn definitions<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
+) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions {
+        aliases: BTreeMap::new(),
         r: Reader(source),
         items: vec![],
         roots: vec![],
@@ -2323,7 +2430,109 @@ pub fn check_source_definitions<'a>(
         structures: BTreeMap::new(),
         result: false,
     };
+    if let Some(resolver) = resolver {
+        let mut originals = BTreeSet::new();
+        let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut seen = BTreeMap::new();
+        // The locked loader has already reconstructed every signature and
+        // export edge, including those read from supplied summaries.
+        for (binding, owner, row, _) in resolver.imports().visible_symbols().ok_or_else(invalid)? {
+            if !matches!(
+                row.declaration_kind.as_str(),
+                "registration" | "attribute" | "mode" | "functor"
+            ) {
+                continue;
+            }
+            let module = ModuleId::new(
+                mizar_session::PackageId::new(&owner.package_id),
+                mizar_session::ModulePath::new(&owner.module_path),
+            );
+            let (_, env) = resolver.source(&module).ok_or_else(invalid)?;
+            let mut entries = env
+                .symbols()
+                .iter()
+                .filter(|e| e.symbol().local().as_str() == row.origin_id);
+            let entry = entries.next().ok_or_else(invalid)?;
+            let symbol = entry.symbol();
+            if entries.next().is_some()
+                || entry.visibility() != mizar_resolve::env::Visibility::Public
+                || !matches!(
+                    (entry.kind(), row.declaration_kind.as_str()),
+                    (SymbolKind::Registration, "registration")
+                        | (SymbolKind::Attribute, "attribute")
+                        | (SymbolKind::Mode, "mode")
+                        | (SymbolKind::Functor, "functor")
+                )
+                || seen
+                    .insert(symbol, (owner, row))
+                    .is_some_and(|prior| prior != (owner, row))
+            {
+                return Err("checker.registration.origin".into());
+            }
+            originals.insert(module);
+            aliases
+                .entry(symbol.clone())
+                .or_default()
+                .insert(binding.alias().to_owned());
+        }
+
+        // Allocate slots once in canonical origin order. Hide every earlier
+        // root until the client starts, retaining the producer's private
+        // dependencies and exact item indices in the Kernel sequence.
+        let mut public = Vec::new();
+        for module in originals {
+            let (original, env) = resolver.source(&module).ok_or_else(invalid)?;
+            d.r = Reader(original);
+            read_definitions(&mut d, env, false)?;
+            for entry in env.registrations().iter() {
+                let symbol = entry.symbol().ok_or("checker.registration.origin")?;
+                if aliases.contains_key(symbol)
+                    != (entry.visibility() == mizar_resolve::env::Visibility::Public)
+                {
+                    return Err("checker.registration.origin".into());
+                }
+            }
+            for (i, root) in d.roots.iter_mut().enumerate().skip(public.len()) {
+                let mut root = std::mem::take(root);
+                if !aliases.contains_key(&d.items[i].symbol) {
+                    // The Kernel's exact inhabitation search sees the whole prefix.
+                    // A private existential cannot enter that shared search.
+                    if d.items[i].kind == S::Registration {
+                        return Err("checker.registration.origin".into());
+                    }
+                    root.head.clear();
+                    root.label.clear();
+                }
+                public.push(root);
+            }
+        }
+        d.aliases = aliases;
+        d.roots = public;
+        d.r = Reader(source);
+    }
+    read_definitions(&mut d, symbols, resolver.is_some())?;
+    Ok(DefinitionSequence {
+        source,
+        items: d.items,
+        views: d.views,
+        cluster_subjects: d.cluster_subjects,
+        structures: d.structures,
+    })
+}
+
+fn read_definitions(
+    d: &mut Definitions<'_>,
+    symbols: &SymbolEnv,
+    importing: bool,
+) -> Result<(), String> {
+    let source = d.r.0;
+    let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
+    let r = Reader(source);
+    let start = d.items.len();
     for id in r.children(list, &K::ItemList)? {
+        if importing && d.items.len() == start && r.kind(id)? == &K::ImportItem {
+            continue;
+        }
         d.scope.clear();
         if r.kind(id)? == &K::TheoremItem {
             d.item(id, symbols, &[], &E::True)?;
@@ -2481,6 +2690,12 @@ pub fn check_source_definitions<'a>(
                     }
                 }
                 _ => {
+                    let part = if r.kind(part)? == &K::VisibleItem {
+                        let [_, declaration] = r.parts(part, &K::VisibleItem)?;
+                        declaration
+                    } else {
+                        part
+                    };
                     d.item(part, symbols, &parameters, &assumption)?;
                     owner = true;
                     correctness = None;
@@ -2488,14 +2703,8 @@ pub fn check_source_definitions<'a>(
             }
         }
     }
-    if d.items.is_empty() {
+    if d.items.len() == start {
         return Err("checker.definition.empty".into());
     }
-    Ok(DefinitionSequence {
-        source,
-        items: d.items,
-        views: d.views,
-        cluster_subjects: d.cluster_subjects,
-        structures: d.structures,
-    })
+    Ok(())
 }

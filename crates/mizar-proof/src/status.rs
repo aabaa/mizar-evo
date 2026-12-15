@@ -55,43 +55,89 @@ pub fn check_source_definitions(
     policy: &VerifierPolicy,
 ) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
     let sequence = mizar_checker::source_sequent::check_source_definitions(source, symbols)?;
-    let (schema, basis) = mizar_kernel::checker::check_definitions(&sequence)?;
-    crate::policy::ProofPolicyEvaluator::new(policy.clone())
-        .consume_guarded_tg(schema, &basis)
-        .map_err(|_| "proof.definition.policy")?;
-    // Only registrations in this authenticated sequence can participate in static typing.
-    use mizar_checker::registration_resolution::{ActivationInput, RegistrationDatabase};
-    let mut activations = Vec::new();
-    for entry in symbols.registrations().iter() {
-        let row = sequence
-            .items()
-            .iter()
-            .find(|row| Some(&row.symbol) == entry.symbol())
-            .ok_or("proof.definition.registration")?;
-        let law = format!("{row:?}");
-        activations.push(ActivationInput::accepted(
-            entry.id(),
-            entry.kind(),
-            "set",
-            law,
-            format!("{:?}", row.symbol),
-            format!(
-                "{:?}:{schema}:{basis:?}:{:?}",
-                source.source_id(),
-                policy.policy_fingerprint()
-            ),
-        ));
-    }
-    let database = RegistrationDatabase::from_symbol_env(symbols, activations);
-    if !database.pending().is_empty() || !database.rejected().is_empty() {
-        return Err("proof.definition.registration".into());
-    }
-    sequence.check_registration_views(&database)?;
+    admit_definitions(&sequence, [symbols], policy)?;
     Ok(sequence
         .items()
         .iter()
         .map(|row| row.symbol.clone())
         .collect())
+}
+
+/// Check same-value views from a locked graph. Return only the visible
+/// registration identities, never a client proof or reusable evidence.
+pub fn check_imported_registration_views(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    let current = || {
+        resolver
+            .current_interface(snapshot)
+            .ok_or("proof.registration.stale")
+    };
+    current()?;
+    let sequence = mizar_checker::source_sequent::check_imported_definitions(resolver)?;
+    let mut origins = std::collections::BTreeMap::new();
+    for item in sequence.items() {
+        let module = item.symbol.module();
+        let (_, symbols) = resolver
+            .source(module)
+            .ok_or("proof.definition.registration")?;
+        origins.insert(module, symbols);
+    }
+    current()?;
+    let visible = admit_definitions(&sequence, origins.into_values(), policy)?;
+    current()?;
+    Ok(visible)
+}
+
+fn admit_definitions<'a>(
+    sequence: &mizar_checker::source_sequent::DefinitionSequence<'_>,
+    origins: impl IntoIterator<Item = &'a mizar_resolve::env::SymbolEnv>,
+    policy: &VerifierPolicy,
+) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    let (schema, basis) = mizar_kernel::checker::check_definitions(sequence)?;
+    crate::policy::ProofPolicyEvaluator::new(policy.clone())
+        .consume_guarded_tg(schema, &basis)
+        .map_err(|_| "proof.definition.policy")?;
+    // Only registrations in this authenticated sequence can participate in static typing.
+    use mizar_checker::registration_resolution::{ActivationInput, RegistrationDatabase};
+    let mut databases = Vec::new();
+    let mut visible = Vec::new();
+    for symbols in origins {
+        let mut activations = Vec::new();
+        for entry in symbols.registrations().iter() {
+            let row = sequence
+                .items()
+                .iter()
+                .find(|row| Some(&row.symbol) == entry.symbol())
+                .ok_or("proof.definition.registration")?;
+            if row.symbol.module() != sequence.source().module()
+                && entry.visibility() == mizar_resolve::env::Visibility::Public
+            {
+                visible.push(row.symbol.clone());
+            }
+            activations.push(ActivationInput::accepted(
+                entry.id(),
+                entry.kind(),
+                "set",
+                format!("{row:?}"),
+                format!("{:?}", row.symbol),
+                format!(
+                    "{:?}:{schema}:{basis:?}:{:?}",
+                    entry.origin().source_id(),
+                    policy.policy_fingerprint()
+                ),
+            ));
+        }
+        let database = RegistrationDatabase::from_symbol_env(symbols, activations);
+        if !database.pending().is_empty() || !database.rejected().is_empty() {
+            return Err("proof.definition.registration".into());
+        }
+        databases.push(database);
+    }
+    sequence.check_module_views(databases)?;
+    Ok(visible)
 }
 
 const USED_AXIOMS_HASH_DOMAIN: &str = "mizar-proof-trusted-used-axioms-v1";

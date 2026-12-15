@@ -361,7 +361,10 @@ impl ModuleResolver {
                 }
                 let origin_id = symbol.symbol().local().as_str();
                 let (kind, spelling) = match symbol.kind() {
-                    SymbolKind::Predicate => {
+                    kind @ (SymbolKind::Predicate
+                    | SymbolKind::Functor
+                    | SymbolKind::Mode
+                    | SymbolKind::Attribute) => {
                         let shape = base
                             .lexical_summary
                             .contributions
@@ -373,12 +376,16 @@ impl ModuleResolver {
                                 )
                             })
                             .ok_or("declaration.unsupported-notation")?;
-                        ("predicate", shape.spelling)
+                        let kind = match kind {
+                            SymbolKind::Predicate => "predicate",
+                            SymbolKind::Functor => "functor",
+                            SymbolKind::Mode => "mode",
+                            _ => "attribute",
+                        };
+                        (kind, shape.spelling)
                     }
                     SymbolKind::Theorem => ("theorem", symbol.primary_spelling().to_owned()),
                     SymbolKind::Algorithm => ("algorithm", symbol.primary_spelling().to_owned()),
-                    SymbolKind::Mode => ("mode", symbol.primary_spelling().to_owned()),
-                    SymbolKind::Attribute => ("attribute", symbol.primary_spelling().to_owned()),
                     // Retain declaration identity only. Admission requires the original proof.
                     SymbolKind::Registration => {
                         ("registration", symbol.primary_spelling().to_owned())
@@ -391,7 +398,8 @@ impl ModuleResolver {
                         .node_view(block.node_id())
                         .ok_or("declaration.missing-block")?;
                     for parameter in block.child_views().filter(|n| {
-                        n.kind() == &K::DefinitionParameter && n.range().end <= range.start
+                        matches!(n.kind(), K::DefinitionParameter | K::RegistrationParameter)
+                            && n.range().end <= range.start
                     }) {
                         header.extend(tokens(
                             &arena,

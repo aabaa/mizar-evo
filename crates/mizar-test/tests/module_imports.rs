@@ -10,7 +10,7 @@ use mizar_driver::driver::prove_imported_source_sequent;
 use mizar_proof::{
     claim::{evaluate_imported_source_sequent, publish_predicate_contract, source_claim_identity},
     policy::VerifierPolicy,
-    status::check_source_definitions,
+    status::{check_imported_registration_views, check_source_definitions},
 };
 use mizar_resolve::{
     imports::ModuleResolver,
@@ -2094,4 +2094,205 @@ fn forwarded_registration_requires_current_visibility_proof_and_policy() {
         check_source_definitions(source, symbols, &policy).unwrap_err(),
         "kernel.theorem.unproved"
     );
+}
+
+fn registration_workspace() -> Workspace {
+    let w = Workspace::new();
+    for version in ["v1", "v2"] {
+        w.write(&format!("{version}/src/rules.miz"), REGISTRATION_RULES);
+        assert!(
+            Command::new(env!("CARGO"))
+                .current_dir(w.root.join(version))
+                .args(["generate-lockfile", "--offline"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    w
+}
+
+#[test]
+fn imported_registration_uses_one_visible_origin() {
+    let w = registration_workspace();
+    let policy = VerifierPolicy::development();
+    let check = |client: &str| {
+        w.write("app/src/client.miz", client);
+        let graph = w.load(client, &BTreeMap::new()).unwrap();
+        check_imported_registration_views(&graph, snapshot(), &policy)
+    };
+    let view = "theorem Use: for x being warm set holds x qua lit set = x;";
+    let direct = check(&format!("import old.rules; {view}")).unwrap();
+    assert_eq!(direct.len(), 1);
+    w.write("app/src/forward.miz", "import old.rules as R; export R;");
+    w.write(
+        "app/src/facade.miz",
+        "import .forward; import old.rules as R; export forward, R;",
+    );
+    for imports in [
+        "import old.rules as A; import .facade as F;",
+        "import .facade as F; import old.rules as A;",
+        "import .facade as F;",
+    ] {
+        assert_eq!(check(&format!("{imports} {view}")).unwrap(), direct);
+    }
+    w.write(
+        "app/src/facade.miz",
+        "import .forward; import old.rules as R;",
+    );
+    assert!(
+        check("import .facade; theorem Empty: for x being set holds x = x;")
+            .unwrap()
+            .is_empty()
+    );
+
+    let mixed = "import old.rules as A; import modern.rules as B;
+        theorem Use: for x being A.warm set holds x qua B.lit set = x;";
+    let both = check(&mixed.replace("B.lit", "A.lit")).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(check(&mixed.replace("A.warm", "B.warm")).unwrap(), both);
+    assert_eq!(
+        check(&mixed.replace("A.warm", "warm")).unwrap_err(),
+        "checker.definition.ambiguous"
+    );
+    assert_ne!(both[0].module(), both[1].module());
+    assert_eq!(both[0].local(), both[1].local());
+    assert_eq!(
+        check(mixed).unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+
+    w.write(
+        "v1/src/rules.miz",
+        &format!(
+            "{} {view}",
+            REGISTRATION_RULES.replace("registration cluster", "definition private cluster")
+        ),
+    );
+    assert_eq!(
+        check(&format!("import old.rules; {view}")).unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+}
+
+#[test]
+fn imported_registration_rechecks_each_locked_source_and_policy() {
+    let w = registration_workspace();
+    let policy = VerifierPolicy::development();
+    let client = "import .facade; theorem Use: for x being warm set holds x qua lit set = x;";
+    w.write("app/src/facade.miz", "import old.rules; export rules;");
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let reloaded = w.load(client, &saved).unwrap();
+    let check = |graph| check_imported_registration_views(graph, snapshot(), &policy);
+    let original = check(&cold).unwrap();
+    assert_eq!(original.len(), 1);
+    assert_eq!(check(&reloaded).unwrap(), original);
+    assert_eq!(
+        check_imported_registration_views(
+            &reloaded,
+            snapshot(),
+            &policy.clone().with_checker_schema_version(2)
+        )
+        .unwrap_err(),
+        "proof.definition.policy"
+    );
+    let changed = REGISTRATION_RULES.replace("by Lit", "by Warm");
+    w.write("v1/src/rules.miz", &changed);
+    assert_eq!(check(&cold).unwrap_err(), "proof.registration.stale");
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let fresh = w.load(client, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        cold.summary().interface_hash,
+        fresh.summary().interface_hash
+    );
+    assert_eq!(check(&fresh).unwrap_err(), "kernel.theorem.unproved");
+
+    w.write("v1/src/rules.miz", REGISTRATION_RULES);
+    let during = ModuleResolver::load_with_frontends(
+        &WorkspaceRoot::new(w.root.join("app").to_str().unwrap()),
+        &w.entry,
+        hash_text(client),
+        snapshot(),
+        &InMemorySessionIdAllocator::new(),
+        &saved,
+        |id, _, _| {
+            if id == &w.entry {
+                w.write("app/src/facade.miz", "import old.rules;");
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(check(&during).unwrap_err(), "proof.registration.stale");
+    w.write("app/src/facade.miz", "import old.rules; export rules;");
+    assert_eq!(check(&cold).unwrap(), original);
+    w.write("app/Cargo.lock", "");
+    assert_eq!(check(&cold).unwrap_err(), "proof.registration.stale");
+}
+
+#[test]
+fn imported_registration_replays_the_selected_instance_and_prefix() {
+    let w = registration_workspace();
+    let rules = "definition let p be set;
+        mode FamilyDef: Family of p is set;
+        mode OtherDef: Other of p is set; end;
+        definition let p,x be set;
+        attr Marked: x is p-marked means x = x;
+        attr Lit: x is p-lit means x = x; end;
+        definition let x be set; attr Warm: x is warm means x = x; end;
+        definition let x,y be set; func Pick: pick(x,y) -> set equals x; end;
+        registration let p be set;
+        cluster Rule: warm -> p-lit for Family of p; coherence by Lit; end;
+        registration let p,q be set;
+        cluster Func: pick(q,p) -> q-lit for p-marked set; coherence by Lit; end;";
+    w.write("v1/src/rules.miz", rules);
+    let check = |body: &str| {
+        let client = format!("import old.rules; {body}");
+        w.write("app/src/client.miz", &client);
+        let graph = w.load(&client, &BTreeMap::new()).unwrap();
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::development())
+    };
+    let mode = "theorem Use: for a,b being set holds for x being warm Family of a holds x qua a-lit set = x;";
+    assert_eq!(check(mode).unwrap().len(), 2);
+    for bad in [
+        mode.replace("warm", "non warm"),
+        mode.replace("Family", "Other"),
+        mode.replace("of a", "of b"),
+        mode.replace("a-lit", "b-lit"),
+    ] {
+        assert_eq!(
+            check(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+    let local = "registration let p,q be set;
+        cluster Seed: pick(q,p) -> p-marked for set; coherence by Marked; end;";
+    let use_site = "theorem Use: for a,b being set holds pick(b,a) qua b-lit set = pick(b,a);";
+    let good = format!("{local} {use_site}");
+    assert_eq!(check(&good).unwrap().len(), 2);
+    assert_eq!(
+        check(&good.replace("by Marked", "by Lit")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    // A valid static view supplies no equality about a different term.
+    assert_eq!(
+        check(&good.replace("= pick(b,a);", "= pick(a,b);")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for bad in [
+        use_site.to_owned(),
+        format!("{use_site} {local}"),
+        good.replace("p-marked", "q-marked"),
+        good.replace("pick(b,a)", "pick(a,b)"),
+        good.replace("b-lit", "non b-lit"),
+    ] {
+        assert_eq!(
+            check(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
 }
