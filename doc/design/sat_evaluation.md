@@ -8,10 +8,10 @@ the [Kernel checker](mizar-kernel/en/sat_checker.md#independent-registration-che
 to verify ordered RUP against the exact CNF. Keep C++ solver code outside
 the Kernel process. BatSat remains a tracked development-only option.
 
-[SAT-UNIFY](todo.md#ready-order) extends the registration approach to imported
-claims so strict propositional refutations use one checker. Freeze the scope
-of `signed-elimination/v1` now and retire it after coverage and migration
-checks. M1b remains complete. The [performance roadmap](performance_optimization_roadmap.md)
+[SAT-UNIFY](todo.md#ready-order) extends isolated production to
+[imported claims](mizar-proof/en/policy.md#claim-closure). It retires
+`signed-elimination/v1` and requires fresh verification of old claims.
+M1b remains complete. The [performance roadmap](performance_optimization_roadmap.md)
 records when to reconsider a resident producer.
 
 ## Original evaluation plan

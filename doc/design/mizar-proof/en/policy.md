@@ -641,10 +641,11 @@ complete checked definition-only text and the processor TG digest.
 `evaluate_imported_source_sequent` requires exact reproduction against the
 [locked interface](../../mizar-resolve/en/imports.md#published-import-view)
 and a single citing theorem under publish. It binds the export into the
-definition fingerprint. Only [signed elimination](../../mizar-kernel/en/sat_encoding.md#closed-source-sequents)
-or successful independent LRAT replay can close the theorem. A supplied witness
-must pass and enters the evidence hash. Both independent methods use the
-existing guarantee dependency record and identify the rule version in the target.
+definition fingerprint. Request fresh or saved LRAT for the reconstructed
+[Kernel problem](../../mizar-kernel/en/sat_encoding.md#closed-source-sequents).
+Only [ordered RUP](../../mizar-kernel/en/sat_checker.md#independent-registration-checking)
+can close the theorem. Bind the rule version and exact witness bytes to the
+dependency record. Old direct evidence requires a new proof from source.
 Compare stored closures with fresh evaluation. The separate candidate and Kernel
 input belong to that run. Neither the export nor validity establishes correspondence.
 

@@ -56,6 +56,10 @@ artifact serialization、LSP protocol conversion は所有しない。
 
 ## 登録用証明の生成
 
+`prove_imported_source_sequent` は `prove_registration_sat` と同じ生成器を毎回起動する。
+[Proof](../../mizar-proof/ja/policy.md#claim-closure) はインポートした証明責務を再構築した後にだけ
+証拠を要求する。どちらの経路でも独立検査を必須とし、結果を返すまでにキャンセルされた場合は拒否する。
+
 `prove_registration_sat` は[準備済みの登録](../../mizar-proof/ja/status.md#登録の反証)、導入済みの CaDiCaL 3.0.0 のパス、キャンセル用トークンを受け取る。導入先とシステムの実行環境は呼出側が管理する。実行の前後に SAT-EVAL のバイナリと照合する。実行ファイルは同梱しない。プロセス数の上限が適用されない root での実行を拒否する。Linux の bubblewrap と prlimit で名前空間を分離し、読み取り専用の環境に限定して、新たな名前空間と子プロセスを禁止する。メモリ 512 MiB、CPU 4 秒、実時間 10 秒、記述子 32 個、ファイル出力なしとする。順序を保った DIMACS とテキスト LRAT はそれぞれ最大 4 MiB とし、標準エラーも並行して最大 64 KiB まで読み、出力があれば拒否する。因数分解を無効にし、終了コードと末尾の状態がともに UNSAT を示す場合だけ独立検査を行う。ファイル経由の受け渡しや代替経路は設けない。
 
 ## Lane-current caller ensures check

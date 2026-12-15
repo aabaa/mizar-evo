@@ -57,6 +57,11 @@ acceptance, artifact serialization, or LSP protocol conversion.
 
 ## Registration witness production
 
+`prove_imported_source_sequent` shares this per-invocation producer with
+`prove_registration_sat`. [Proof](../../mizar-proof/en/policy.md#claim-closure)
+requests bytes only after reconstructing the imported obligation. Both
+callers require independent checking and refuse cancellation through return.
+
 `prove_registration_sat` takes a [prepared registration](../../mizar-proof/en/status.md#registration-refutations), an installed CaDiCaL 3.0.0 executable and cancellation token. The caller controls the deployment path and trusted system runtime. Match the SAT-EVAL binary pin before and after use. No executable is distributed. Require a non-root Linux caller (the process limit exempts root), bubblewrap, private namespaces, a read-only runtime, no new namespaces or children, and prlimit. Allow 512 MiB, four CPU seconds, ten wall seconds, 32 descriptors and zero file output. Pipe at most 4 MiB each of ordered DIMACS and text LRAT, drain stderr concurrently up to 64 KiB and refuse any diagnostic. Disable factoring. Only a clean UNSAT exit with matching final status reaches independent replay. No file or fallback channel exists.
 
 ## Lane-current caller ensures check

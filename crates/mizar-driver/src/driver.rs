@@ -71,6 +71,42 @@ pub fn prove_registration_sat(
     cadical: &std::path::Path,
     cancel: &mizar_atp::backend::BackendCancellationToken,
 ) -> Result<mizar_proof::status::RegistrationRefutation, String> {
+    let proof = produce_lrat(input.problem(), cadical, cancel)?;
+    let checked = input.check(&proof)?;
+    if cancel.is_cancelled() {
+        return Err("registration producer cancelled".into());
+    }
+    Ok(checked)
+}
+
+/// Prove a locked import with a fresh isolated witness for its Kernel CNF.
+pub fn prove_imported_source_sequent(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    export: &mizar_artifact::store::CanonicalJson,
+    snapshot: BuildSnapshotId,
+    policy: &mizar_proof::policy::VerifierPolicy,
+    cadical: &std::path::Path,
+    cancel: &mizar_atp::backend::BackendCancellationToken,
+) -> Result<mizar_proof::claim::SequentEvidence, String> {
+    let checked = mizar_proof::claim::evaluate_imported_source_sequent(
+        resolver,
+        export,
+        snapshot,
+        policy,
+        |problem| produce_lrat(problem, cadical, cancel),
+    )?;
+    if cancel.is_cancelled() {
+        return Err("import producer cancelled".into());
+    }
+    Ok(checked)
+}
+
+// The caller must still check these untrusted bytes against the same problem.
+fn produce_lrat(
+    problem: &mizar_kernel::sat_encoding::EncodedSatProblem,
+    cadical: &std::path::Path,
+    cancel: &mizar_atp::backend::BackendCancellationToken,
+) -> Result<Vec<u8>, String> {
     #[cfg(target_os = "linux")]
     {
         // RLIMIT_NPROC does not apply to real UID 0. Refuse unknown or
@@ -80,7 +116,7 @@ pub fn prove_registration_sat(
         if !registration_unprivileged(&status) {
             return Err("registration producer requires an unprivileged user".into());
         }
-        let dimacs = registration_dimacs(input.problem())?;
+        let dimacs = registration_dimacs(problem)?;
         let producer = cadical.canonicalize().map_err(|e| e.to_string())?;
         registration_producer_pin(&producer)?;
         let mut command = std::process::Command::new("/usr/bin/bwrap");
@@ -148,15 +184,11 @@ pub fn prove_registration_sat(
         if cancel.is_cancelled() {
             return Err("registration producer cancelled".into());
         }
-        let checked = input.check(&proof)?;
-        if cancel.is_cancelled() {
-            return Err("registration producer cancelled".into());
-        }
-        Ok(checked)
+        Ok(proof)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (input, cadical, cancel);
+        let _ = (problem, cadical, cancel);
         Err("registration producer isolation requires supported Linux".into())
     }
 }
