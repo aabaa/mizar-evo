@@ -1,8 +1,10 @@
 //! Checked source semantics for local sequents and module references.
 
-use crate::type_checker::FormulaKind;
+use crate::{
+    source_structure_semantics::SourceStructureSemanticsOutput, type_checker::FormulaKind,
+};
 use mizar_resolve::{
-    env::{DefinitionKind, SymbolEnv, SymbolKind},
+    env::{DefinitionKind, SymbolEntry, SymbolEnv, SymbolKind},
     resolved_ast::{
         BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
         SurfaceResolvedArena, SymbolId,
@@ -1072,6 +1074,7 @@ pub enum DefinitionRole {
     Redefinition,
     Registration,
     Theorem,
+    Structure,
 }
 
 /// One declaration, registration or theorem in source order.
@@ -1094,6 +1097,7 @@ pub struct DefinitionItem {
 pub struct DefinitionSequence<'a> {
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
+    structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
 }
 
 impl DefinitionSequence<'_> {
@@ -1102,6 +1106,10 @@ impl DefinitionSequence<'_> {
     }
     pub fn items(&self) -> &[DefinitionItem] {
         &self.items
+    }
+    /// Isolated declaration with the original resolved field identities.
+    pub fn structure(&self, symbol: &SymbolId) -> Option<&SourceStructureSemanticsOutput> {
+        self.structures.get(symbol)
     }
 }
 
@@ -1122,6 +1130,14 @@ struct Definitions<'a> {
     pending: Option<(S, String)>,
     scope: Vec<(String, usize, bool)>,
     result: bool,
+}
+
+fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
+    symbols
+        .symbols()
+        .iter()
+        .find(|entry| entry.origin().anchor() == &SourceAnchor::Range(range))
+        .ok_or_else(invalid)
 }
 
 impl Reader<'_> {
@@ -1633,12 +1649,7 @@ impl Definitions<'_> {
         assumption: &E,
     ) -> Result<(), String> {
         let r = &self.r;
-        let range = r.range(id)?;
-        let symbol = symbols
-            .symbols()
-            .iter()
-            .find(|s| s.origin().anchor() == &SourceAnchor::Range(range))
-            .ok_or_else(invalid)?;
+        let symbol = declaration_at(symbols, r.range(id)?)?;
         let kind = match symbol.kind() {
             SymbolKind::Predicate => S::Predicate,
             SymbolKind::Functor => S::Functor,
@@ -1778,6 +1789,11 @@ impl Definitions<'_> {
             }
             _ => return Err(invalid()),
         }
+        if self.roots.iter().zip(&self.items).any(|(root, item)| {
+            item.kind == S::Structure && (root.head == head || root.head == label)
+        }) {
+            return Err(invalid());
+        }
         if !head.is_empty()
             && (loci.len() != self.scope.len()
                 || loci
@@ -1826,6 +1842,7 @@ pub fn check_source_definitions<'a>(
 ) -> Result<DefinitionSequence<'a>, String> {
     let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
     let r = Reader(source);
+    let mut structures = BTreeMap::new();
     let mut d = Definitions {
         r: Reader(source),
         items: vec![],
@@ -1849,6 +1866,97 @@ pub fn check_source_definitions<'a>(
         let [_, content @ .., _, _] = r.nodes(id)? else {
             return Err(invalid());
         };
+        if let [part] = content
+            && r.kind(id)? == &K::DefinitionBlockItem
+            && r.kind(*part)? == &K::StructureDefinition
+        {
+            use crate::source_structure_semantics::{
+                SourceStructureDefinitionInput, SourceStructureMemberInput,
+                SourceStructureMemberKind, SourceStructureProgramInput,
+                SourceStructureSemanticsChecker, SourceStructureType,
+            };
+            let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(*part)? else {
+                return Err(invalid());
+            };
+            r.tokens(&[
+                (*kw, "struct"),
+                (*where_kw, "where"),
+                (*end, "end"),
+                (*semi, ";"),
+            ])?;
+            let name = r.identifier(r.only(*pattern, &K::StructurePattern)?)?;
+            if fields.is_empty()
+                || d.roots
+                    .iter()
+                    .any(|root| root.head == name || root.label == name)
+            {
+                return Err(invalid());
+            }
+            let range = r.range(*part)?;
+            let symbol = declaration_at(symbols, range)?.symbol().clone();
+            let mut members = Vec::new();
+            for &field in fields {
+                let [kw, member, arrow, ty, semi] = r.parts(field, &K::StructureField)?;
+                let set = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+                r.tokens(&[(kw, "field"), (arrow, "->"), (set, "set"), (semi, ";")])?;
+                BuiltinId::language_core(r.text(set)?)?;
+                let range = r.range(field)?;
+                let selector = declaration_at(symbols, range)?;
+                members.push(SourceStructureMemberInput::new(
+                    selector.symbol().clone(),
+                    r.identifier(member)?,
+                    selector.primary_spelling(),
+                    SourceStructureMemberKind::Field,
+                    SourceStructureType::Set,
+                    range,
+                    members.len(),
+                    false,
+                ));
+            }
+            let definition = SourceStructureDefinitionInput::new(
+                symbol.clone(),
+                name,
+                vec![],
+                members,
+                range,
+                0,
+                false,
+            );
+            let input = SourceStructureProgramInput::new(
+                source.source_id(),
+                source.module().clone(),
+                vec![definition],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            );
+            let checked =
+                SourceStructureSemanticsChecker::check(input, symbols).map_err(|_| invalid())?;
+            if let Some(diagnostic) = checked.diagnostics().first() {
+                return Err(diagnostic.detail_key().into());
+            }
+            structures.insert(symbol.clone(), checked);
+            // Preserve sequence indices without introducing a citable label.
+            d.roots.push(Root {
+                label: String::new(),
+                head: name.to_owned(),
+                sets: vec![],
+            });
+            d.items.push(DefinitionItem {
+                symbol,
+                kind: S::Structure,
+                parameters: vec![],
+                assumption: E::True,
+                result_guard: E::True,
+                cases: vec![],
+                equals: false,
+                original: None,
+                citations: vec![],
+                properties: vec![],
+            });
+            continue;
+        }
         let mut parameters = vec![];
         let mut assumption = E::True;
         let mut owner = false;
@@ -1912,5 +2020,6 @@ pub fn check_source_definitions<'a>(
     Ok(DefinitionSequence {
         source,
         items: d.items,
+        structures,
     })
 }

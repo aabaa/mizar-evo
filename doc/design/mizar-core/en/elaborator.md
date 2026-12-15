@@ -24,6 +24,12 @@ membership from the cited direct bound; it creates no generic IR, empty VC recei
 
 `SourceStructureCoreNormalizer::lower_views` lowers [fixed views](../../mizar-checker/en/source_structure_semantics.md) into existing finite-set terms, guarded selector definitions and open obligations. Identity edges preserve the term; aggregate edges construct only mapped stored fields. Outer forgetting preserves nested values; declared storage recursively projects their declared targets and emits fixed-point obligations. Complete normalized actuals, selected receivers and preceding supplied/projected values instantiate guards. Definitions retain their member/body source; edge, theorem and generated storage-use items own their obligations. Only source-visible variable declarations supply use guards. Concrete parent Property correspondence remains an edge-owned guarded obligation even when implementation follows inheritance; a missing mapped child body refuses lowering. Abstract parents retain signature correspondence only. Field keys share lazily constructed byte ordinals within one lowering; closed shared nodes retain their first construction source, while key pairs and obligations retain their own source. Neither this lowering nor the legacy Step 5C.2 receipt grants proof or constructor-image status.
 
+`SourceStructureCoreNormalizer::lower_declaration` uses the same record encoding
+for a [sealed local structure](../../mizar-checker/en/source_sequent.md#local-definitions).
+Give each field a fresh variable. Under their joint set guard, require the
+aggregate guard at the declaration and each projection equation at its field.
+There is no distinctness assumption on the values.
+
 Status: `mizar-core` task 7 module specification. This document is the
 normative task-local design for tasks 8-13. It refines
 [architecture 06](../../architecture/en/06.elaboration_and_core_ir.md) and

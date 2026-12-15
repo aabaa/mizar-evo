@@ -5336,6 +5336,18 @@ pub fn check_definitions(
 ) -> Result<(u16, Hash), String> {
     let basis = builtin_tg_digest().ok_or("kernel.definition.foundation")?;
     for (i, item) in sequence.items().iter().enumerate() {
+        if item.kind == mizar_core::source_sequent::DefinitionRole::Structure {
+            let core = mizar_core::elaborator::SourceStructureCoreNormalizer::lower_declaration(
+                sequence,
+                &item.symbol,
+            )?;
+            let checked = check_finite_structure(&core)
+                .ok_or("structures.proof.finite_derivation_refused")?;
+            if checked.foundation() != &basis || checked.checker_schema_version() != 1 {
+                return Err("kernel.definition.foundation".into());
+            }
+            continue;
+        }
         definitions::check(&sequence.items()[..i], item).map_err(|e| format!("kernel.{e}"))?;
     }
     Ok((1, basis))
