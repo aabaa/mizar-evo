@@ -71,12 +71,13 @@ distinct stored fields of builtin set type without defaults. The sealed
 by declaration identity. Its `DefinitionRole::Structure` slot preserves
 indices without introducing a citation, Mode or constructor term.
 
-Predicate parameters and universal binders may use a prior plain Structure.
+Predicate parameters and both quantifiers may use a prior plain Structure.
 Its guard is an application of that slot to the bound variable. Retain the
 exact slot for static argument checking. For a direct field of a bound
 receiver, `DefinitionExpr::Select` records the slot, member position in that
 sealed layout and receiver. The selected field has static type set.
-Existential Structure binders, selector calls and chained access remain open.
+Each existential binds its own guard as the first conjunct before the body.
+Selector calls and chained access remain open.
 
 An empty enumeration contributes `DefinitionExpr::EmptySet`. For a nonempty
 enumeration, resolve every element in source order in the current scope.

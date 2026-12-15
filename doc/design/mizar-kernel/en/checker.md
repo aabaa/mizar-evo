@@ -1008,6 +1008,11 @@ its member and the guard of that very receiver in scope. Substitution acts
 on the receiver and preserves the field identity. No field equation enters
 the theorem context.
 
+For an existential, check the body under the leading Structure guard on
+the exact bound variable. This context ends with the body. The closed
+aggregate discharges existence only when the normalized body is that
+guard alone.
+
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
 For nonempty `Enumeration`, check every element under the current guards.
 TG pairing gives a singleton and finite union adjoins each further element.

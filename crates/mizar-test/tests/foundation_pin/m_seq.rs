@@ -2325,6 +2325,32 @@ fn definition_structure_guarded_calls() {
     );
     for claim in [
         "ex x being Box st x = x",
+        "ex x being Box st x.data = x.data",
+        "for a being Box holds ex x being Box st x = a",
+    ] {
+        admit(&format!("{owner} theorem Good: {claim};")).unwrap();
+    }
+    for claim in [
+        "ex x being Box st x <> x",
+        "ex x being Box st x.data in x.data",
+        "for a being object holds ex x being Box st x = a",
+        "for a being Bag holds ex x being Box st x = a",
+    ] {
+        assert_eq!(
+            admit(&format!("{owner} {other} theorem Bad: {claim};")).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{claim}"
+        );
+    }
+    assert_eq!(
+        admit(&format!(
+            "{owner} {other} {guarded} theorem Bad: ex x being Bag st used(x);"
+        ))
+        .unwrap_err(),
+        "checker.definition.operand_type"
+    );
+    for claim in [
+        "ex x being Box st x.data(x) = x",
         "for x being Box holds x.data(x) = x",
         "for x being Box holds x.data.keys = x.data",
     ] {
@@ -2344,6 +2370,74 @@ fn definition_structure_guarded_calls() {
         assert_eq!(
             admit(&format!("{claim} {bad}")).unwrap_err(),
             "kernel.theorem.unproved"
+        );
+    }
+}
+
+#[test]
+fn definition_structure_existential_binders() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{And, App, Exists, Implies, Member, Select, True, Var},
+    };
+    let prefix = "definition struct Box where field data -> set; field keys -> set; end; end;
+        definition let S be Box; assume S.keys in S.data;
+          pred Used: used(S) means S = S; end;
+        definition let a be object; pred Client: client(a) means ex x,y being Box st";
+    let text = format!("{prefix} y.keys in y.data implies (used(y) & a in x.keys); end;");
+    let output = local_source_frontend("syntax", &text);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    let [(True, Exists(x, outer))] = sequence.items()[2].cases.as_slice() else {
+        panic!("outer existential")
+    };
+    let And(gx, inner) = outer.as_ref() else {
+        panic!("outer guard")
+    };
+    let Exists(y, body) = inner.as_ref() else {
+        panic!("inner existential")
+    };
+    let And(gy, body) = body.as_ref() else {
+        panic!("inner guard")
+    };
+    assert_ne!(x, y);
+    assert_ne!(*x, 0);
+    assert_ne!(*y, 0);
+    assert_eq!(**gx, App(0, vec![Var(*x)]));
+    assert_eq!(**gy, App(0, vec![Var(*y)]));
+    let field = |v, i| Select(0, i, Var(v).into()).into();
+    assert_eq!(
+        **body,
+        Implies(
+            Member(field(*y, 1), field(*y, 0)).into(),
+            And(
+                App(1, vec![Var(*y)]).into(),
+                Member(Var(0).into(), field(*x, 1)).into()
+            )
+            .into(),
+        )
+    );
+    let ids = sequence
+        .items()
+        .iter()
+        .map(|row| row.symbol.clone())
+        .collect::<Vec<_>>();
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+                .unwrap(),
+            ids
+        );
+    }
+    for body in [
+        "used(y)",
+        "x.keys in x.data implies used(y)",
+        "y.keys in y.data & used(y)",
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {body}; end;")).unwrap_err(),
+            "kernel.definition.application_guard",
+            "{body}"
         );
     }
 }

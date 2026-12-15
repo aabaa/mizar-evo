@@ -5464,6 +5464,14 @@ mod definitions {
         lower(goal, &mut atoms).is_some_and(|g| ordinal_entails(&facts, &g))
     }
 
+    fn structure_subject<'a>(items: &[DefinitionItem], guard: &'a E) -> Option<&'a E> {
+        let App(i, args) = guard else { return None };
+        let [subject] = args.as_slice() else {
+            return None;
+        };
+        (items.get(*i)?.kind == K::Structure).then_some(subject)
+    }
+
     fn applications(
         sequence: &DefinitionSequence<'_>,
         end: usize,
@@ -5523,11 +5531,24 @@ mod definitions {
                 context.push(*a.clone());
                 applications(sequence, end, b, &context)?;
             }
+            Exists(v, p) => {
+                // Only the binder's own structure guard scopes the body.
+                if let And(guard, body) = p.as_ref()
+                    && structure_subject(items, guard) == Some(&Var(*v))
+                {
+                    check(guard)?;
+                    let mut context = facts.to_vec();
+                    context.push(*guard.clone());
+                    applications(sequence, end, body, &context)?;
+                } else {
+                    check(p)?;
+                }
+            }
             Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Iff(a, b) => {
                 check(a)?;
                 check(b)?;
             }
-            Not(p) | All(_, p) | Exists(_, p) => check(p)?,
+            Not(p) | All(_, p) => check(p)?,
             True | Var(_) | It => {}
             _ => return Err("definition.expression"),
         }
@@ -5535,11 +5556,12 @@ mod definitions {
     }
 
     fn inhabited(items: &[DefinitionItem], guard: &E, params: &[E]) -> bool {
+        if let Some(subject) = structure_subject(items, guard) {
+            return *subject == It;
+        }
         match guard {
             True => true,
             App(i, _) if items[*i].kind == K::Mode => true,
-            // The prefix check discharged the closed aggregate guard.
-            App(i, args) if items[*i].kind == K::Structure => args == &[It],
             _ => items.iter().any(|r| {
                 r.kind == K::Registration && r.parameters == params && unique_body(r) == Some(guard)
             }),
@@ -6103,6 +6125,10 @@ mod definitions {
             }
             Exists(v, p) => {
                 let p = recur(p);
+                // The prefix's checked aggregate witnesses the guard alone.
+                if structure_subject(items, &p) == Some(&Var(*v)) {
+                    return True;
+                }
                 let mut parts = Vec::new();
                 conjuncts(&p, &mut parts);
                 for part in parts {

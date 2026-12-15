@@ -1818,13 +1818,6 @@ impl Definitions<'_> {
                 let all = *q == SurfaceQuantifierKind::Universal;
                 let start = self.scope.len();
                 let vars = self.bind(*segment, false)?;
-                if !all
-                    && self.scope[start..]
-                        .iter()
-                        .any(|(_, _, t, _)| matches!(t, Radix::Structure(_)))
-                {
-                    return Err(invalid());
-                }
                 let mut body = match tail {
                     [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
                         self.formula(*body)?
