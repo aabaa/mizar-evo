@@ -772,6 +772,103 @@ impl Drop for SourcePathFixture {
 }
 
 #[test]
+fn cargo_tool_commands() {
+    let fixture = SourcePathFixture::new();
+    let source = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    );
+    fixture.write("src/lib.rs", "");
+    fixture.write("src/local.miz", source);
+    fixture.write("build.rs", "compile_error!(\"tool built client\");");
+    let list = String::from_utf8(fixture.cargo(&["mizar", "--help"], 0, "")).unwrap();
+    assert!(list.contains("services unavailable"));
+    assert!(!list.contains("--rdeps"));
+    for (name, options) in [
+        ("semver-check", "--baseline v1.0 --check --json"),
+        ("deps", "--file src/local.miz --json"),
+        ("deps-check", "--json --all"),
+        ("refine", "--dry-run --all"),
+        (
+            "minimize",
+            "--strategy delta --timeout 1 --file src/local.miz",
+        ),
+        ("refine-imports", "--apply --file src/local.miz --json"),
+        ("minimize-imports", "--max-trials 2 --dry-run --all --json"),
+    ] {
+        let help = String::from_utf8(fixture.cargo(&["mizar", name, "--help"], 0, "")).unwrap();
+        let usage = help
+            .lines()
+            .find(|line| line.contains("cargo mizar "))
+            .unwrap();
+        assert!(usage.contains(&format!("cargo mizar {name} ")));
+        assert_eq!(list.lines().filter(|line| *line == usage).count(), 1);
+        let error = format!("{name} service unavailable");
+        assert!(fixture.cargo(&["mizar", name], 3, &error).is_empty());
+        let mut args = vec!["mizar", name];
+        args.extend(options.split_whitespace());
+        for flag in args.iter().filter(|arg| arg.starts_with("--")) {
+            assert!(usage.contains(*flag), "{usage}");
+        }
+        if args.contains(&"--json") {
+            let output = fixture.cargo(&args, 3, "");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output).unwrap(),
+                serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": name,
+                    "success": false, "error": error,
+                })
+            );
+        } else {
+            assert!(fixture.cargo(&args, 3, &error).is_empty());
+        }
+    }
+    fixture.cargo(
+        &["mizar", "minimize", "--strategy", "greedy"],
+        3,
+        "unavailable",
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("src/local.miz")).unwrap(),
+        source
+    );
+    assert!(!fixture.root().join("target").exists());
+    assert!(!fixture.root().join("Cargo.lock").exists());
+}
+
+#[test]
+fn cargo_rejects_invalid_tool_options() {
+    let fixture = SourcePathFixture::new();
+    for invalid in [
+        "semver-check --rdeps traces",
+        "semver-check --baseline --check",
+        "semver-check --baseline v1 --baseline v2",
+        "deps --file",
+        "deps --all --file src/local.miz",
+        "deps --json --json",
+        "deps-check --workspace",
+        "deps-check --apply",
+        "refine --file src/local.miz --all",
+        "refine --json",
+        "minimize --strategy random",
+        "minimize --timeout -1",
+        "minimize --timeout 0",
+        "refine-imports --dry-run --apply",
+        "refine-imports --max-trials 1",
+        "minimize-imports --max-trials 0",
+        "minimize-imports --max-trials 18446744073709551616",
+        "minimize-imports --apply --help",
+        "deps-invalid",
+        "check --json",
+    ] {
+        let mut args = vec!["mizar"];
+        args.extend(invalid.split_whitespace());
+        assert!(fixture.cargo(&args, 2, "usage").is_empty());
+    }
+}
+
+#[test]
 fn cargo_checks_local_theorem_without_native_build() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();

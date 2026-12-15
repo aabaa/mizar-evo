@@ -32,7 +32,7 @@ commands, profiles, message formats, or exit codes may be added without moving
 manifest semantics, diagnostics identity, artifact output authority, or LSP
 protocol conversion into the CLI.
 
-When future refine/minimize tasks land, preserve computed steps with validated executable/dependency, input/result and trust/replay provenance; never replace them with algorithm-name citations or fabricate kernel witnesses/used_axioms (§23.5.2). These commands remain deferred.
+When implementing citation edits, preserve computed steps with validated executable/dependency, input/result and trust/replay provenance. Never replace them with algorithm-name citations or fabricate kernel witnesses/used_axioms (§23.5.2).
 
 ## Cargo staging prototype
 
@@ -45,6 +45,15 @@ Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
+
+`cargo mizar --help` lists the commands. Each analysis or refinement tool
+accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
+except deferred `--rdeps`. Reject repeated options, conflicting selectors
+or edit modes, and invalid values. Timeout and trial counts must be positive
+integers. Until S-DEPS supplies semver-check, deps and deps-check and S-REFINE
+supplies refine, minimize and their import variants, valid requests exit 3
+before workspace access. Report the unavailable service on stderr or, where
+`--json` is specified, as a failed command status on stdout. Emit no tool result.
 
 `cargo mizar watch` runs check initially and on changes. Poll the locked
 workspace inventory and the selected packages and their dependencies for

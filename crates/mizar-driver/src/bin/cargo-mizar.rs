@@ -33,6 +33,29 @@ use std::{
 };
 
 const GENERATED: &str = "MIZAR_GENERATED_RS";
+const USAGE: &str = "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script";
+const TOOLS: &[(&str, &[&str])] = &[
+    ("semver-check", &["--baseline", "--check", "--json"]),
+    ("deps", &["--file", "--all", "--json"]),
+    ("deps-check", &["--file", "--all", "--json"]),
+    ("refine", &["--file", "--dry-run", "--all"]),
+    ("minimize", &["--file", "--strategy", "--timeout"]),
+    (
+        "refine-imports",
+        &["--file", "--all", "--dry-run", "--apply", "--json"],
+    ),
+    (
+        "minimize-imports",
+        &[
+            "--file",
+            "--all",
+            "--dry-run",
+            "--apply",
+            "--max-trials",
+            "--json",
+        ],
+    ),
+];
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -45,15 +68,68 @@ fn main() -> ExitCode {
     let mut offline = false;
     let mut check = false;
     let usage = || {
-        eprintln!(
-            "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script"
-        );
+        eprintln!("{USAGE}\nSee cargo mizar --help for analysis and refinement tools.");
         ExitCode::from(CliExitCode::Usage.process_code() as u8)
     };
     let (Some(Some("mizar")), Some(Some(command))) = (args.next(), args.next()) else {
         return usage();
     };
+    if env::var_os("OUT_DIR").is_some() || env::var_os(GENERATED).is_some() {
+        return usage();
+    }
+    let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let list = command == "--help" && args.len() == 0;
+    if list || tool.is_some() && args.clone().eq([Some("--help")]) {
+        if list {
+            println!("{USAGE}");
+        }
+        println!("Analysis and refinement (services unavailable):");
+        for (name, flags) in TOOLS {
+            if !list && *name != command {
+                continue;
+            }
+            print!("  cargo mizar {name}");
+            for flag in *flags {
+                match *flag {
+                    "--baseline" => print!(" [--baseline <git-ref|version>]"),
+                    "--file" if flags.contains(&"--all") => print!(" [--file <path> | --all]"),
+                    "--file" => print!(" [--file <path>]"),
+                    "--strategy" => print!(" [--strategy <greedy|delta>]"),
+                    "--timeout" => print!(" [--timeout <sec>]"),
+                    "--max-trials" => print!(" [--max-trials <n>]"),
+                    "--dry-run" if flags.contains(&"--apply") => print!(" [--dry-run | --apply]"),
+                    "--apply" | "--all" => {}
+                    _ => print!(" [{flag}]"),
+                }
+            }
+            println!();
+        }
+        return ExitCode::SUCCESS;
+    }
+    let mut seen = BTreeSet::new();
     while let Some(flag) = args.next() {
+        if let Some((_, flags)) = tool {
+            let Some(flag) = flag else { return usage() };
+            if !flags.contains(&flag) || !seen.insert(flag) {
+                return usage();
+            }
+            let valid = match flag {
+                "--file" | "--baseline" => args
+                    .next()
+                    .flatten()
+                    .is_some_and(|s| !s.is_empty() && !s.starts_with('-')),
+                "--strategy" => matches!(args.next(), Some(Some("greedy" | "delta"))),
+                "--timeout" | "--max-trials" => args
+                    .next()
+                    .flatten()
+                    .is_some_and(|n| n.parse::<std::num::NonZeroU64>().is_ok()),
+                _ => true,
+            };
+            if !valid {
+                return usage();
+            }
+            continue;
+        }
         match flag {
             Some("--workspace") if !workspace => workspace = true,
             Some("--locked") if !locked => locked = true,
@@ -81,14 +157,16 @@ fn main() -> ExitCode {
             _ => return usage(),
         }
     }
-    if !matches!(
-        command,
-        "check" | "verify" | "watch" | "diagnostics" | "build" | "fmt" | "clean"
-    ) || workspace && package.is_some()
+    if tool.is_none()
+        && !matches!(
+            command,
+            "check" | "verify" | "watch" | "diagnostics" | "build" | "fmt" | "clean"
+        )
+        || seen.contains("--file") && seen.contains("--all")
+        || seen.contains("--apply") && seen.contains("--dry-run")
+        || workspace && package.is_some()
         || check != (command == "fmt")
         || command == "clean" && package.is_none()
-        || env::var_os("OUT_DIR").is_some()
-        || env::var_os(GENERATED).is_some()
     {
         return usage();
     }
@@ -139,13 +217,14 @@ fn main() -> ExitCode {
             continue;
         }
         let result = match &before {
+            _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error)) => Err(error.clone().into()),
             _ => dispatch(if watch { "check" } else { command }, package),
         };
         if watch && before != Some(observe()) {
             continue;
         }
-        if format == Some("json") {
+        if format == Some("json") || seen.contains("--json") {
             println!(
                 "{}",
                 serde_json::json!({
@@ -166,6 +245,8 @@ fn main() -> ExitCode {
     };
     let code = if result.is_ok() {
         CliExitCode::Success
+    } else if tool.is_some() {
+        CliExitCode::UnavailableOwner
     } else {
         CliExitCode::BuildFailed
     };
