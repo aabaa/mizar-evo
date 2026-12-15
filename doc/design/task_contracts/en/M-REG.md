@@ -1,11 +1,10 @@
-# Task M-REG: Local source registration activation and signed facts
+# Task M-REG: Source registration activation and signed facts
 
 Canonical language: English. [Japanese pointer](../ja/M-REG.md).
-Full tier after [M-DEF](M-DEF.md) and #97. Dependent matches add a semantic class.
+Full tier after [M-DEF](M-DEF.md) and #97 for dependent matches.
 The [Checker](../../mizar-checker/en/00.crate_plan.md#task-index) owns source
 typing and [Proof](../../mizar-proof/en/00.crate_plan.md) owns local admission.
-This [M-REG unit](../../todo.md#ready-order) adds a typing consumer and signed
-semantics under [Q1-5](../../spec_phase4_19a_decisions.md#q1--type-identity-and-semantics),
+Apply [M-REG](../../todo.md#ready-order), [Q1-5](../../spec_phase4_19a_decisions.md#q1--type-identity-and-semantics),
 [§§17.1–5, 7–10](../../../spec/en/17.clusters_and_registrations.md),
 [§§8.2–4](../../../spec/en/08.type_inference.md) and
 [§13.6.4](../../../spec/en/13.term_expression.md).
@@ -16,26 +15,23 @@ Close the gap between [local source definitions](../../mizar-checker/en/source_s
 and [closure and replay](../../mizar-checker/en/cluster_trace.md#trace-model).
 Use the existing [Kernel obligations](../../mizar-kernel/en/checker.md#local-definitions)
 and [policy](../../mizar-proof/en/status.md#local-fixed-view-checking).
-Require proof of each guarded implication by prior citations and preserve the
-exact existential witness gate. Check only earlier completed items at each
-same-value set `qua`. Bind signed facts to that occurrence, subject, resolved
-Attribute and ordered actuals. Preserve the declared baseline and first support.
-Extend #97 beyond declaration-order calls and unparameterized implications.
-Match plain set loci against existing signed Attribute prefixes, exact dependent
-[Mode](../../../spec/en/07.modes.md) actuals and selected plain set functor
-applications. Join all compatible substitutions, including derived premises.
-Require the full target guard. No inference from equality, scope or demand.
-Review [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces) with [S-IMPORT](S-IMPORT.md) under §§11.4–5, 12.3–6, 17.2, 17.8.4 and 23.2–5.
-Headers lack admission evidence. Record the remaining integration gap.
-Defer imported execution, more general guards, Mode
-conversion, changing views, scripts and persistence. No new proof rule, axiom,
-receipt input, witness, reduction, root selection or trace promotion.
-Update the [audit](../../spec_coverage_audit.md) for this bounded route.
+Apply [signed views](../../mizar-checker/en/source_sequent.md#signed-registration-views)
+to same-value set `qua` after proof from prior citations. Preserve exact existential witnesses.
+Extend #97 to all compatible joins over plain set loci, signed Attribute prefixes,
+exact [dependent Mode](../../../spec/en/07.modes.md#77-dependent-modes) actuals and selected functor applications.
+Require full guards, the original baseline and first support. No inference from equality, scope or demand.
+
+Full tier after #104 for a new importing Checker consumer. Design only.
+Apply [S-IMPORT](S-IMPORT.md), Q1-2 and Q5-1 under §§11.2–5, 12.3–6, 17.8.4, 17.9.6 and 23.2–5.
+[Locked headers](../../mizar-resolve/en/imports.md#locked-source-interfaces) lack admission evidence.
+Specify [fresh origin checks](../../mizar-proof/en/status.md#imported-registration-evidence) and [importer replay](../../mizar-checker/en/source_sequent.md#imported-registration-views).
+Defer imported execution, general guards, Mode conversion, changing views, scripts and persistence.
+No new proof rule, axiom, trust, receipt input, witness, reduction, root selection or trace promotion.
+Keep imported activation [deferred](../../spec_coverage_audit.md) until the following use cases pass.
 
 ## Matrix and exit
 
-Cap additions at six native source families in `foundation_pin/m_seq` and
-`module_imports`. Pin the refusal stage and reason. Retain the #97 controls
+Retain the source controls in [m_seq](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) and `module_imports`, including #97
 for signed conflicts, cycles, existence, stale policy and proof independence,
 the [cluster seeds](../../../../tests/miz/pass/clusters/) and
 [guard refusal](../../../../tests/miz/fail/clusters/fail_cluster_functorial_for_guard_001.miz).
@@ -46,15 +42,19 @@ The inactive fatal-conflict expectation stays with S-TRACE.
 2. Keep multiple instances, including chains through derived keys. Reject
    unbound loci, unseeded cycles and leakage across uses. Preserve determinism.
 3. Bind dependent Mode actuals only at the same resolved head and arguments.
-4. Match reordered, repeated and nested functor patterns. Require the selected
-   application and its complete guard. No reverse propagation.
-5. Reject false coherence, capture, unsupported constraints and incomplete
-   search. Preserve first support, bounded closure and authenticated replay.
-6. Retain the direct header control without importer activation or proof credit. Full tier after #100 for cross-module visibility and admission. Add at most two [module_imports](../../../../crates/mizar-test/tests/module_imports.rs) families.
+4. Match reordered, repeated and nested functor patterns only on the selected application with its full guard. No reverse propagation.
+5. Reject false coherence, capture, unsupported constraints and incomplete search. Require bounded closure and authenticated replay.
+6. Keep the direct header control without importer activation or proof credit and both #104 [module_imports](../../../../crates/mizar-test/tests/module_imports.rs) families.
    - Match direct and forwarded aliases to the proved original on cold load and reload. Separate versions with equal labels. Exclude private and unexported dependencies.
    - Edit forwarding and proof separately. Check stale interfaces and summaries, fresh visibility, false coherence and incompatible policy at their owners.
 
-Require independent intent and soundness review, specialist diff and combined
-integrity, scope and final review. Run planning, links, fmt, affected and workspace
-Clippy, lint policies, focused source, closure, proof, import, Driver and corpus
-checks and locked unfiltered genuine-solver regression. Exit on all nine gates.
+Future `module_imports` tests, capped at three families. Pin refusal stage and reason.
+1. Type the warm-to-lit `qua` with one rule across reordered direct and diamond imports. Resolve no rule after hiding the last route. Reject a premise from a different version at matching.
+2. Recheck cold and reloaded inputs. Invalidate stale dependencies and concurrent edits. Require Kernel rejection of false coherence under equal headers and policy rejection of a schema mismatch.
+3. Replay imported dependent Mode matches and guarded functorial rules on the selected application. Chain with earlier local rules and preserve the term.
+   Reject a wrong head, swapped actuals, missing guard, wrong sign, later support or substituted trace step at Checker.
+
+Require independent intent, specialist soundness and diff review, combined integrity and final gates.
+Check planning, links, parity, limits and locked unfiltered genuine-solver regression here.
+Implementation also requires fmt, affected and workspace Clippy, lint policies,
+focused source, closure, proof, import, Driver and corpus checks. Exit on all nine gates.

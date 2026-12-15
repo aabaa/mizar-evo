@@ -131,6 +131,25 @@ Exhaustion fails the entire view. The mathematical term is unchanged.
 [Locked registration headers](../../mizar-resolve/en/imports.md#locked-source-interfaces)
 carry no proof status. Importing a header cannot activate a local rule.
 
+### Imported registration views
+
+Design only. For each [admitted original](../../mizar-proof/en/status.md#imported-registration-evidence),
+resolve producer-local item indices through that sequence's symbols. Compare
+the client's resolved heads and ordered actuals in this common identity space.
+Keep registration IDs scoped to their owning database. Neither equal indices
+nor matching labels, debug strings or fingerprints establish correspondence.
+
+Start the client with visible admitted conditional and functorial rules.
+Add completed local rules only at their source position. Existential evidence
+can establish exact inhabitation only. For each use, replay the original
+pattern against the frozen occurrence, subject, view and selected application.
+Check the full ordered substitution, all guards, signed premises and their
+acyclic supports against the admitted law before adding the exact conclusion.
+Use the same [bounded closure](#signed-registration-views) across origins,
+with deterministic first support independent of import order. Missing required
+evidence, incomplete closure or a mismatched step yields no successful view.
+Never copy producer facts into the client or use a later item to repair a use.
+
 ## Public Enum Policy
 
 | Public enum | Compatibility policy |

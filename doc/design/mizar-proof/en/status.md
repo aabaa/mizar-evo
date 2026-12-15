@@ -1210,3 +1210,33 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 `check_source_structure_views` replays original syntax and resolver declarations through Checker/Core, compares the complete candidate, then freshly checks all finite-record obligations. Current policy consumes the borrowed Kernel result via `consume_guarded_tg`, authenticating its checker version and processor TG identity under unchanged BuiltinKernelEvidence support. Returned goal IDs are local checks; no artifact, cache, imported fact, image evidence or reusable proof status is created.
 
 `check_source_definitions` checks the current edition-bound source and symbols through Checker and the [native TG rule](../../mizar-kernel/en/checker.md#local-definitions). After the same policy gate succeeds, it binds the proved registration rows to their original symbols in a temporary database. It returns the ordered local symbols only after [static view replay](../../mizar-checker/en/source_sequent.md#signed-registration-views) succeeds. It neither persists registrations nor accepts caller proof payloads.
+
+## Imported registration evidence
+
+Design only. The first consumer would check same-value set views from source.
+The local entry point still rejects imports. Its returned symbols, a header,
+an [artifact projection](../../mizar-artifact/en/registration_summary.md#activated-registrations)
+or a caller-supplied activation cannot attest to a rule.
+
+1. Use one [locked load](../../mizar-resolve/en/imports.md#locked-source-interfaces)
+   for the client, forwarders and originals. Enumerate visible registrations
+   through `visible_symbols`. Match each public row uniquely to its declaring
+   package (source, name, version), module and original symbol. Check kind,
+   signature and export path before coalescing identical origins. Conflicting
+   copies fail. A loaded private or unforwarded rule adds no candidate.
+2. Rebuild each defining sequence once in dependency order. Keep its exact
+   source and symbols, declared guards, ordered parameters, resolved bodies,
+   citations and complete dependencies, including opaque private helpers.
+   Require [local admission](#local-fixed-view-checking) on that same sequence,
+   including prefix checks, Kernel discharge, policy and local view replay.
+   Bind each rule to its own completed correctness clause and the checked
+   sequence with its edition, TG basis, checker schema and effective policy.
+   Start with self-contained producers and pure forwarding paths. Leave any
+   required dependency outside this profile unavailable. Never assume a
+   pending or circular proof, omit a dependency or try a weaker rule.
+3. Keep this association internal to the check through [use-site replay](../../mizar-checker/en/source_sequent.md#imported-registration-views).
+   Check the snapshot, locked graph, manifests and exact source contents
+   before use and again before returning. Discard the result on any mismatch,
+   even with equal interface hashes. A fresh load repeats admission under
+   current policy. No persisted receipt, strict import shortcut or proof
+   of the client theorem follows from successful typing.
