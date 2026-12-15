@@ -30,7 +30,7 @@ Downstream crate はこれらの enum を match するとき wildcard arm を持
 将来の command、profile、message format、exit code は、manifest semantics、diagnostics
 identity、artifact output authority、LSP protocol conversion を CLI に移さずに追加できる。
 
-将来 refine/minimize を実装する際は、computed step と検証済み executable/dependency、input/result、trust/replay provenance を保持する。算法名だけの citation へ置換せず、kernel witness/used_axioms を捏造しない (§23.5.2)。両 command は引き続き deferred。
+引用編集の実装では、computed step と検証済み executable/dependency、input/result、trust/replay provenance を保持する。算法名だけの citation へ置換せず、kernel witness/used_axioms を捏造しない (§23.5.2)。
 
 ## Cargo による段階的ビルドの試作
 
@@ -43,6 +43,15 @@ Cargo ワークスペースのルートで `cargo mizar check`（`verify`）、`
 パッケージ、ソース、担当処理の理由とともに標準エラーへ出す。`--message-format json`
 では標準出力にコマンドの状態として出し、診断コードや範囲は生成しない。
 使い方の誤りと再入は終了値 2、失敗は 1、現在の入力での成功は 0 とする。
+
+`cargo mizar --help` でコマンド一覧を表示する。分析・編集ツールはそれぞれ
+単独の `--help` と [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
+のオプションを受け付ける。保留中の `--rdeps`、重複指定、選択範囲や編集モードの
+競合、不正な値を拒否する。制限時間と試行回数には正の整数を指定する。
+S-DEPS が semver-check、deps、deps-check を、S-REFINE が refine、minimize と
+その import 版を提供するまでは、正しい要求でもワークスペースを読み込む前に
+終了値 3 を返す。サービスが利用できない旨を標準エラーに出す。`--json` 対応時に
+指定があれば標準出力にコマンドの失敗を記録する。ツールの結果は出さない。
 
 `cargo mizar watch` は起動時と変更時に check を実行する。ロック済みの
 ワークスペース構成と、選択したパッケージおよび依存先のソースと Cargo 入力を
