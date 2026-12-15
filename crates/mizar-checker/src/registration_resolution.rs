@@ -1946,6 +1946,24 @@ pub struct RegistrationDatabase {
     initial_obligations: InitialObligationTable,
 }
 
+impl crate::source_sequent::DefinitionSequence<'_> {
+    /// Keep the shared trace ID space private to this replay. Each activation
+    /// retains its declaring module, symbol, resolver ID and evidence.
+    pub fn check_module_views(&self, databases: Vec<RegistrationDatabase>) -> Result<(), String> {
+        let mut builder = RegistrationDatabaseBuilder::new(self.source().module().clone());
+        for database in databases {
+            if !database.pending().is_empty() || !database.rejected().is_empty() {
+                return Err("checker.registration.replay".into());
+            }
+            for mut entry in database.activated.entries {
+                entry.id = CheckerRegistrationId::new(builder.activated.len());
+                builder.activated.push(entry);
+            }
+        }
+        self.check_registration_views(&builder.finish())
+    }
+}
+
 impl RegistrationDatabase {
     pub fn from_symbol_env(
         symbols: &SymbolEnv,

@@ -133,11 +133,15 @@ carry no proof status. Importing a header cannot activate a local rule.
 
 ### Imported registration views
 
-Design only. For each [admitted original](../../mizar-proof/en/status.md#imported-registration-evidence),
-resolve producer-local item indices through that sequence's symbols. Compare
-the client's resolved heads and ordered actuals in this common identity space.
-Keep registration IDs scoped to their owning database. Neither equal indices
-nor matching labels, debug strings or fingerprints establish correspondence.
+`check_imported_definitions` assigns disjoint slots in canonical module order.
+Each producer sees only its own preceding roots. The client sees public roots
+through the locked paths to their original symbols. Private dependencies stay
+in the Kernel sequence. A private existential is unsupported because the
+Kernel searches the whole prefix for exact inhabitation.
+After [admission](../../mizar-proof/en/status.md#imported-registration-evidence),
+`check_module_views` assigns temporary trace IDs across the databases while
+retaining the original symbols and resolver IDs. Labels and fingerprints
+cannot establish correspondence.
 
 Start the client with visible admitted conditional and functorial rules.
 Add completed local rules only at their source position. Existential evidence
