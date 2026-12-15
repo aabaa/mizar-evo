@@ -937,6 +937,8 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 Boolean の各記憶域には選択した Mode 同一性と完全な `x = 0 or x = 1` ガードを用いる。元の false/true は順序数 0/1 になる。各格納フィールドを宣言順に別の変数へ対応付ける。名前付き構築引数が逆順でも、検査済みフィールド番号で読み書き先を選ぶ。タプル代入は両方の旧値を新しい不変束縛に保存してから両方を書き込む。共有 CFG は通常の局所書込みと合流時の効果を保持する。
 
+実行用 Algorithm 適用を内側から、元の記号、引数 ID、ソース範囲を持つ個別の Apply に下げる。意味付けは[有限遷移検査](../../mizar-kernel/ja/computation.md)が担う。
+
 証明対象の契約には通常の節だけを含める。通常の ensures がなければ完全な結果ガードを終了時の義務とする。入れ子の `If` は検査済み equality/Not 条件と文の所有者を保持する。`Fail` はリテラルを含む文のソース位置を保持する。object プロファイルでは terminating の失敗と条件分岐の証明承認を引き続き拒否する。
 
 ## Source existential-registration proof

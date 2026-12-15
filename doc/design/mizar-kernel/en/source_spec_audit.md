@@ -252,6 +252,7 @@ Covered top-level public items:
 - `BooleanDerivation`
 - `BooleanPath`
 - `boolean_paths`
+- `boolean_program_paths`
 - `BooleanClause`
 - `check_boolean_return`
 

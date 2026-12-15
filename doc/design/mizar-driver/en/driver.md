@@ -73,6 +73,8 @@ The [A1a plan](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) gove
 
 Codegen emits checked local bindings, assignments and nested branches with source spans. The runner rejects excluded inputs before invocation and distinguishes the literal failure payload from unexpected panics and resource limits. A failed execution supplies no Boolean value.
 
+The direct export calls private generated helpers. Its line map covers the root source. The isolated projection evaluates each operand before entering the child under the root's remaining depth. One supervisor times the entire invocation. Runtime identity includes the checked import closure, which must remain current before and after execution.
+
 `publish_computations` uses each source application’s limits. Failure or interruption prevents publication even with sufficient citations. The existing Artifact store atomically writes the content-addressed claim closure after [Proof evaluation](../../mizar-proof/en/policy.md#claim-closure). No software release or package manifest follows.
 
 ## Public Enum Compatibility

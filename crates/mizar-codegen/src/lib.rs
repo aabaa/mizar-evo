@@ -19,6 +19,7 @@ type SourceMap = Vec<(usize, Range<usize>)>;
 /// Return a direct Rust export and its line-to-source byte ranges.
 pub fn emit_boolean(
     checked: &BooleanAlgorithmValidation<'_>,
+    supervised: bool,
 ) -> Result<(String, SourceMap), String> {
     let invalid = || "boolean.unsupported_projection".to_owned();
     checked.runtime_context().ok_or_else(invalid)?;
@@ -55,7 +56,43 @@ pub fn emit_boolean(
         format!("    pub fn r#{name}(input: &bool) -> bool {{"),
         &algorithm.source,
     )?;
-    sequence(checked, flow, &algorithm.statements, 2, &mut emit)?;
+    let dependencies = checked.dependencies();
+    sequence(
+        checked,
+        flow,
+        &algorithm.statements,
+        2,
+        dependencies,
+        supervised,
+        &mut emit,
+    )?;
+    // Private Rust items share the root's namespace for this invocation. The
+    // export's source map belongs to the root, never project child offsets onto it.
+    for (index, child) in dependencies.iter().enumerate() {
+        let (core, cfg, _) = child.program();
+        let (id, algorithm) = core.algorithms().iter().next().ok_or_else(invalid)?;
+        let flow = cfg
+            .flows
+            .get(*cfg.flow_map.get(&id).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        rust.push_str(&format!(
+            "        fn child{index}(input: &bool) -> bool {{\n"
+        ));
+        sequence(
+            child,
+            flow,
+            &algorithm.statements,
+            3,
+            dependencies,
+            supervised,
+            &mut |line, _| {
+                rust.push_str(&line);
+                rust.push('\n');
+                Ok(())
+            },
+        )?;
+        rust.push_str("        }\n");
+    }
     rust.push_str("    }\n}\n");
     Ok((rust, map))
 }
@@ -67,6 +104,8 @@ fn sequence(
     flow: &ControlFlowIr,
     body: &[CoreAlgorithmStmtId],
     depth: usize,
+    dependencies: &[&BooleanAlgorithmValidation<'_>],
+    supervised: bool,
     emit: &mut impl FnMut(String, &CoreSourceRef) -> Result<(), String>,
 ) -> Result<(), String> {
     let invalid = || "boolean.unsupported_projection".to_owned();
@@ -79,12 +118,43 @@ fn sequence(
         .first()
         .ok_or_else(invalid)?
         .var;
-    let term = |id| match &core.terms().get(id).ok_or_else(invalid)?.kind {
-        CoreTermKind::Var(v) if *v == parameter => Ok("*input".to_owned()),
-        CoreTermKind::Var(v) => Ok(format!("v{}", v.index())),
-        CoreTermKind::Numeral(n) if n == "0" => Ok("false".into()),
-        CoreTermKind::Numeral(n) if n == "1" => Ok("true".into()),
-        _ => Err(invalid()),
+    let term = |mut id| {
+        let mut calls = Vec::new();
+        let mut value = loop {
+            match &core.terms().get(id).ok_or_else(invalid)?.kind {
+                CoreTermKind::Var(v) if *v == parameter => break "*input".to_owned(),
+                CoreTermKind::Var(v) => break format!("v{}", v.index()),
+                CoreTermKind::Numeral(n) if n == "0" => break "false".into(),
+                CoreTermKind::Numeral(n) if n == "1" => break "true".into(),
+                CoreTermKind::Apply { functor, args } => {
+                    let [arg] = args.as_slice() else {
+                        return Err(invalid());
+                    };
+                    let index = dependencies
+                        .iter()
+                        .position(|d| {
+                            d.program()
+                                .0
+                                .algorithms()
+                                .iter()
+                                .any(|(_, a)| &a.symbol == functor)
+                        })
+                        .ok_or_else(invalid)?;
+                    calls.push(index);
+                    id = *arg;
+                }
+                _ => return Err(invalid()),
+            }
+        };
+        for index in calls.into_iter().rev() {
+            value = if supervised {
+                // Evaluate the operand before charging the callee's entry.
+                format!("crate::invoke(child{index}, &{value})")
+            } else {
+                format!("child{index}(&{value})")
+            };
+        }
+        Ok(value)
     };
     let pad = "    ".repeat(depth);
     for id in body {
@@ -190,10 +260,26 @@ fn sequence(
                             format!("{pad}if {} {op} {} {{", term(*left)?, term(*right)?),
                             source,
                         )?;
-                        sequence(checked, flow, then_body, depth + 1, emit)?;
+                        sequence(
+                            checked,
+                            flow,
+                            then_body,
+                            depth + 1,
+                            dependencies,
+                            supervised,
+                            emit,
+                        )?;
                         if !else_body.is_empty() {
                             emit(format!("{pad}}} else {{"), source)?;
-                            sequence(checked, flow, else_body, depth + 1, emit)?;
+                            sequence(
+                                checked,
+                                flow,
+                                else_body,
+                                depth + 1,
+                                dependencies,
+                                supervised,
+                                emit,
+                            )?;
                         }
                         emit(format!("{pad}}}"), source)?;
                     }

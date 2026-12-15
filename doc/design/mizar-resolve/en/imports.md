@@ -423,3 +423,5 @@ interface, including dependency hashes. The resolver retains the original declar
 and binding nodes for Checker. The entry's reference table uses active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
+
+Mode, attribute and registration headers carry identity only. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.

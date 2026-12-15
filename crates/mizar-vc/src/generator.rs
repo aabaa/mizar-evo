@@ -7125,6 +7125,8 @@ pub struct BooleanAlgorithmValidation<'a> {
     foundation: &'a BooleanFoundation,
     snapshot: BuildSnapshotId,
     paths: [mizar_kernel::computation::BooleanPath; 2],
+    dependencies: Vec<&'a BooleanAlgorithmValidation<'a>>,
+    imports: Option<&'a mizar_resolve::imports::ModuleResolver>,
     assumptions: Vec<SourceRange>,
     theorems: Vec<mizar_checker::type_checker::BooleanTheorem>,
     vcs: VcSet,
@@ -7139,13 +7141,37 @@ impl BooleanAlgorithmValidation<'_> {
         (self.core, self.flow, &self.spelling)
     }
 
+    /// Validated executable dependencies in declaration order, children first.
+    pub fn dependencies(&self) -> &[&Self] {
+        &self.dependencies
+    }
+
     /// Recheck both original files and locked inputs without invoking the client's Cargo.
     /// The identity binds the exact declaration, contracts and foundation in this snapshot.
     pub fn runtime_context(
         &self,
     ) -> Option<(&mizar_build::planner::CargoPackage, mizar_session::Hash)> {
+        let (package, root) = self.local_context()?;
+        if self.dependencies.is_empty() {
+            return Some((package, root));
+        }
+        let mut hash = mizar_session::domain_hasher("mizar-vc/boolean-program/v1");
+        hash.update(root.as_bytes());
+        for dep in &self.dependencies {
+            hash.update(dep.local_context()?.1.as_bytes());
+        }
+        Some((
+            package,
+            mizar_session::Hash::from_bytes(*hash.finalize().as_bytes()),
+        ))
+    }
+
+    fn local_context(&self) -> Option<(&mizar_build::planner::CargoPackage, mizar_session::Hash)> {
         let mut hash = mizar_session::domain_hasher("mizar-vc/boolean-runtime/v1");
         hash.update(self.snapshot.fingerprint().as_bytes());
+        if let Some(imports) = self.imports {
+            hash.update(imports.current_interface(self.snapshot)?.as_bytes());
+        }
         for (i, source) in [self.source, &self.foundation.source]
             .into_iter()
             .enumerate()
@@ -7174,6 +7200,63 @@ impl BooleanAlgorithmValidation<'_> {
             &self.packages[0],
             mizar_session::Hash::from_bytes(*hash.finalize().as_bytes()),
         ))
+    }
+
+    /// The quantified guarded contract of §20.13.2 in this original Core.
+    /// The universal binder and all requires restrict the domain. One
+    /// existential binder carries its complete guard and every conjunct.
+    #[allow(clippy::type_complexity)]
+    // reason: Keep the original binders and formula IDs together without a parallel theorem type.
+    pub fn bind_terminating_label(
+        &self,
+        importer: &mizar_resolve::imports::ModuleResolver,
+        site: mizar_resolve::resolved_ast::ResolvedNodeId,
+    ) -> Result<
+        [(
+            crate::vc_ir::QuantifierKind,
+            &mizar_core::core_ir::CoreBinder,
+            &[CoreFormulaId],
+        ); 2],
+        String,
+    > {
+        use crate::vc_ir::QuantifierKind::{Exists, Forall};
+        let target = importer.imported_algorithm_label(site)?;
+        let (_, row) = self
+            .core
+            .algorithms()
+            .iter()
+            .next()
+            .ok_or("boolean.label_target")?;
+        if target.symbol() != &row.symbol
+            || !row.declared_terminating
+            || !self.assumptions.is_empty()
+        {
+            return Err("boolean.label_target".into());
+        }
+        if importer.current_interface(self.snapshot).is_none() || self.runtime_context().is_none() {
+            return Err("boolean.stale_import".into());
+        }
+        let (source, _) = importer
+            .source(row.symbol.module())
+            .ok_or("boolean.label_target")?;
+        if source
+            .source_context()
+            .map(|u| (&u.file_path, &u.source_text))
+            != self
+                .source
+                .source_context()
+                .map(|u| (&u.file_path, &u.source_text))
+        {
+            return Err("boolean.label_target".into());
+        }
+        Ok([
+            (Forall, &row.params[0], &row.contracts.requires),
+            (
+                Exists,
+                row.result.as_ref().ok_or("boolean.guard")?,
+                &row.contracts.ensures,
+            ),
+        ])
     }
 
     /// Only normal exits have a result. An excluded input has no initial path.
@@ -7279,6 +7362,54 @@ pub fn check_source_boolean_algorithm<'a>(
     flow: &'a ControlFlowOutput,
     snapshot: BuildSnapshotId,
 ) -> Result<BooleanAlgorithmValidation<'a>, String> {
+    check_boolean_program(
+        (source, typed, symbols),
+        foundation,
+        core,
+        flow,
+        snapshot,
+        None,
+        &[],
+    )
+}
+
+/// Join the importing source and actual checked bodies by original SymbolId.
+pub fn check_importing_boolean_algorithm<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    typed: &mizar_checker::typed_ast::TypedArena,
+    foundation: &'a BooleanFoundation,
+    core: &'a mizar_core::core_ir::CoreIr,
+    flow: &'a ControlFlowOutput,
+    snapshot: BuildSnapshotId,
+    available: &[&'a BooleanAlgorithmValidation<'a>],
+) -> Result<BooleanAlgorithmValidation<'a>, String> {
+    let (source, symbols) = resolver
+        .source(resolver.entry())
+        .ok_or("boolean.missing_entry")?;
+    check_boolean_program(
+        (source, typed, symbols),
+        foundation,
+        core,
+        flow,
+        snapshot,
+        Some(resolver),
+        available,
+    )
+}
+
+fn check_boolean_program<'a>(
+    (source, typed, symbols): (
+        &'a mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        &mizar_checker::typed_ast::TypedArena,
+        &mizar_resolve::env::SymbolEnv,
+    ),
+    foundation: &'a BooleanFoundation,
+    core: &'a mizar_core::core_ir::CoreIr,
+    flow: &'a ControlFlowOutput,
+    snapshot: BuildSnapshotId,
+    imports: Option<&'a mizar_resolve::imports::ModuleResolver>,
+    available: &[&'a BooleanAlgorithmValidation<'a>],
+) -> Result<BooleanAlgorithmValidation<'a>, String> {
     let invalid = || "boolean.invalid_algorithm_association".to_owned();
     let context = source.source_context().ok_or_else(invalid)?;
     let library = foundation.source.source_context().ok_or_else(invalid)?;
@@ -7301,24 +7432,79 @@ pub fn check_source_boolean_algorithm<'a>(
     {
         return Err(invalid());
     }
-    let check = mizar_checker::type_checker::check_source_boolean_algorithm_types(
-        source,
-        typed,
-        symbols,
-        &foundation.symbols,
-        &foundation.mode,
-    )?;
+    let check = if let Some(resolver) = imports {
+        if resolver.current_interface(snapshot).is_none() {
+            return Err("boolean.stale_import".into());
+        }
+        mizar_checker::type_checker::check_importing_boolean_algorithm_types(
+            resolver,
+            typed,
+            &foundation.symbols,
+            &foundation.mode,
+        )?
+    } else {
+        mizar_checker::type_checker::check_source_boolean_algorithm_types(
+            source,
+            typed,
+            symbols,
+            &foundation.symbols,
+            &foundation.mode,
+        )?
+    };
     let replay = mizar_core::elaborator::lower_source_algorithms(&check)?;
     if replay != *core {
         return Err(invalid());
     }
+    let mut dependencies = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (_, term) in core.terms().iter() {
+        let mizar_core::core_ir::CoreTermKind::Apply { functor, .. } = &term.kind else {
+            continue;
+        };
+        let mut matches = available.iter().copied().filter(|child| {
+            child
+                .core
+                .algorithms()
+                .iter()
+                .any(|(_, a)| &a.symbol == functor)
+        });
+        let child = matches.next().ok_or("boolean.missing_child")?;
+        if matches.next().is_some() {
+            return Err("boolean.ambiguous_child".into());
+        }
+        for dep in child.dependencies.iter().copied().chain([child]) {
+            let (original, _) = imports
+                .and_then(|r| r.source(dep.source.module()))
+                .ok_or("boolean.foreign_child")?;
+            let loaded = original.source_context().ok_or_else(invalid)?;
+            let actual = dep.source.source_context().ok_or_else(invalid)?;
+            if loaded.file_path != actual.file_path
+                || loaded.source_text != actual.source_text
+                || dep.snapshot != snapshot
+                || dep.foundation.mode != foundation.mode
+                || dep.local_context().is_none()
+            {
+                return Err("boolean.foreign_child".into());
+            }
+            if !dep.assumptions.is_empty() {
+                return Err("boolean.child_assumption".into());
+            }
+            if seen.insert(dep.source.module()) {
+                dependencies.push(dep);
+            }
+        }
+    }
     // The Kernel independently rebuilds and compares the entire CFG, including
     // assignment effects and joined contexts, before we consume any flow site.
-    let checked = mizar_kernel::computation::boolean_paths(
+    let checked = mizar_kernel::computation::boolean_program_paths(
         core,
         flow,
         &format!("mode:{:?}", foundation.mode),
         &foundation.ordinals,
+        &dependencies
+            .iter()
+            .map(|d| (d.core, d.flow))
+            .collect::<Vec<_>>(),
     )?;
     let mut assumptions = Vec::new();
     for (_, node) in typed.iter() {
@@ -7351,6 +7537,8 @@ pub fn check_source_boolean_algorithm<'a>(
         foundation,
         snapshot,
         paths: checked,
+        dependencies,
+        imports,
         assumptions,
         theorems: check.boolean_theorems().to_vec(),
         vcs,

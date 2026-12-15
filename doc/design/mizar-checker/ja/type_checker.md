@@ -3063,6 +3063,8 @@ object profile の有界 if 分岐では、既存の束縛推論を用いて入�
 
 Boolean profile を複数の requires/ensures、否定等式、初期化済みの最上位 var/const、入れ子分岐内の代入、文字列リテラル付き fail へ拡張する。unsafe ensures は型検査のみ、unsafe terminating の `declared_terminating()` は false であり、証明権限を与えない。未選択分岐を含む全経路の形を検査する。入力と const は不変で、ghost 書込み、実行 choice、付随 check、末尾の不完全分岐を拒否する。任意の先行 local automatic structure は Boolean の保存 field をちょうど二つ持つ。実際の constructor と所有 selector を source symbol environment で認証し、`field_index(site)` が FieldArgument・field Lvalue・SelectorAccess の宣言順を示す。selector 読書きは root Binding 参照を保持し、constructor 引数と保存した scalar 読取りには通常の推論を使う。aggregate 全体のアクセスは拒否する。scalar 同時代入は相異なる mutable target 二つと純粋 Boolean 変数の通常の Kuratowski 集合列挙だけを許し、三つの参照すべてと反復成分の binding 同一性を検査する。成分 lowering、読取りの固定、証明義務は Core が担う。
 
+`check_importing_boolean_algorithm_types` は固定した入口と元の Algorithm 記号を使う。実行位置の単項呼出しごとに固有の `AlgorithmApplication` 箇所と明示 Boolean 引数を保持する。VC は同じ Base Mode で独立に検査した現行の本体と各参照を照合する。局所入口は追加 import を拒否する。型検査から数学的適用や証明は導かない。
+
 ## Source attributed argument widening
 
 `check_source_attribute_widening_types(&SurfaceResolvedArena, &TypedArena, &SymbolEnv, &RegistrationDatabase)` は既存 `(ExistentialGateOutput, CoercionCheckingOutput, OverloadCollectionOutput, CandidateViabilityOutput)` を `Result<_, String>` で返し、新 payload・proof receipt は追加しない。

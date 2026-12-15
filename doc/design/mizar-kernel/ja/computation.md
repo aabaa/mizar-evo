@@ -25,6 +25,8 @@ unsafe clause は VC の仮定として保持し、この証明には含めな�
 stuck/cycle を拒否し、CFG/frame 変更は `boolean.frame` で拒否する。failure は normal-return
 fact を与えない。
 
+`boolean_program_paths` は依存順に本体を検査する。単項 Apply は実行項だけに許し、先行する引数と検査済みの呼出し先を要求する。到達した引数値に対応する完全な子の導出を使う。定義域外なら呼出し義務を拒否し、子の失敗時は書込みや継続の前に停止する。VC は E2 と E4 の成立後に限り公開停止ラベルを束縛する。全称入力のガードと requires、単一の存在結果のガードと全 ensures を保持する。unsafe 依存は拒否する。
+
 E5 は元の immutable identity profile のままである。意味論の版、文脈、適用箇所、実入力、
 entry から return までの順序付き block と正規化出力を同じ interpreter で照合し、欠落・余分・
 改変 transition を拒否する。相異なる parameter/result を承認済み ordinal で同時置換し、
