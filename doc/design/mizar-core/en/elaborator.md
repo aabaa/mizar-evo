@@ -1079,7 +1079,9 @@ Boolean lowering uses the selected Mode identity and the complete `x = 0 or x = 
 
 Lower ordinary and ghost Algorithm applications inside out as separate Apply occurrences with original symbols, operand IDs and source spans. Their interpretation belongs to the [finite transition check](../../mizar-kernel/en/computation.md).
 
-Only plain clauses enter the proved contract. In the absence of plain ensures the full result guard supplies the terminal obligation. Nested `If` preserves checked equality/Not conditions and statement ownership. `Fail` keeps the literal statement's source site. The object profile still refuses terminating failure and conditional proof credit.
+All safe clauses, including mandatory checked clauses, enter the proved contract in source order. In the absence of plain ensures the full result guard supplies the terminal obligation. Nested `If` preserves checked equality/Not conditions and statement ownership. `Fail` keeps the literal statement's source site. The object profile still refuses terminating failure and conditional proof credit.
+
+Checked Boolean clauses lower through the same typed Apply map as body calls. `CoreContractSet.recipes` retains every attached whole clause and ordered roots, including unsafe recipes; unsafe clauses remain excluded from ensures. Conjunction and parentheses retain the checked whole-clause identity through existing And/Not/Equals lowering.
 
 ## Source existential-registration proof
 

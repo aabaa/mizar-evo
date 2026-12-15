@@ -17541,7 +17541,11 @@ pub fn lower_source_algorithms(
     let mut if_formulas = BTreeMap::new();
     let mut formula_ids = BTreeMap::new();
     for (_, formula) in checked.formulas().iter() {
-        if formula.kind == mizar_checker::type_checker::FormulaKind::Negation {
+        if matches!(
+            formula.kind,
+            mizar_checker::type_checker::FormulaKind::Negation
+                | mizar_checker::type_checker::FormulaKind::Conjunction
+        ) {
             continue;
         }
         let [left, right] = formula.terms.as_slice() else {
@@ -17561,41 +17565,103 @@ pub fn lower_source_algorithms(
             provenance(site),
         ));
     }
-    for (_, formula) in checked.formulas().iter() {
-        if formula.kind == mizar_checker::type_checker::FormulaKind::Negation {
-            let site = formula.site.node();
-            let child = only(site, "BuiltinPredicateApplication")?;
-            let inner = *formula_ids.get(&child).ok_or_else(invalid)?;
-            formula_ids.insert(site, CoreFormulaSeedId::new(formulas.len()));
-            formulas.push(CoreFormulaSeed::new(
-                CoreFormulaSeedKind::Not(inner),
-                CoreSourceRef::direct(range(site)?),
-                provenance(site),
-            ));
+    let formula_site = |mut id: TypedNodeId| -> Result<TypedNodeId, String> {
+        loop {
+            let row = node(id)?;
+            match row.kind.as_str() {
+                "FormulaExpression" => {
+                    let [child] = row.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    id = *child;
+                }
+                "ParenthesizedFormula" => {
+                    let [_, child, _] = row.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    id = *child;
+                }
+                _ => return Ok(id),
+            }
         }
-    }
-    for (site, id) in &formula_ids {
-        let Some(expression) = typed.iter().find_map(|(id, node)| {
-            (node.kind.as_str() == "FormulaExpression" && node.children.as_slice() == [*site])
-                .then_some(id)
-        }) else {
-            // The sealed source tree retains an equality nested directly under `not`.
-            continue;
+    };
+    let mut composites = checked
+        .formulas()
+        .iter()
+        .filter(|(_, f)| {
+            matches!(
+                f.kind,
+                mizar_checker::type_checker::FormulaKind::Negation
+                    | mizar_checker::type_checker::FormulaKind::Conjunction
+            )
+        })
+        .map(|(_, f)| f)
+        .collect::<Vec<_>>();
+    // Source node identities are emitted after their children.
+    composites.sort_by_key(|f| f.site.node().index());
+    for formula in composites {
+        let site = formula.site.node();
+        let children = &node(site)?.children;
+        let kind = match formula.kind {
+            mizar_checker::type_checker::FormulaKind::Negation => {
+                let [_, child] = children.as_slice() else {
+                    return Err(invalid());
+                };
+                CoreFormulaSeedKind::Not(
+                    *formula_ids
+                        .get(&formula_site(*child)?)
+                        .ok_or_else(invalid)?,
+                )
+            }
+            mizar_checker::type_checker::FormulaKind::Conjunction => {
+                let [left, _, right] = children.as_slice() else {
+                    return Err(invalid());
+                };
+                CoreFormulaSeedKind::And(vec![
+                    *formula_ids.get(&formula_site(*left)?).ok_or_else(invalid)?,
+                    *formula_ids
+                        .get(&formula_site(*right)?)
+                        .ok_or_else(invalid)?,
+                ])
+            }
+            _ => return Err(invalid()),
         };
-        let (owner, kind) = typed
-            .iter()
-            .find_map(|(id, node)| {
-                node.children
-                    .contains(&expression)
-                    .then_some((id, node.kind.as_str()))
-            })
-            .ok_or_else(invalid)?;
+        formula_ids.insert(site, CoreFormulaSeedId::new(formulas.len()));
+        formulas.push(CoreFormulaSeed::new(
+            kind,
+            CoreSourceRef::direct(range(site)?),
+            provenance(site),
+        ));
+    }
+    let parents = typed
+        .iter()
+        .flat_map(|(parent, node)| node.children.iter().map(move |child| (*child, parent)))
+        .collect::<BTreeMap<_, _>>();
+    for (site, id) in &formula_ids {
+        let mut child = *site;
+        let (owner, kind) = loop {
+            let owner = *parents.get(&child).ok_or_else(invalid)?;
+            let parent = node(owner)?;
+            if matches!(
+                parent.kind.as_str(),
+                "FormulaExpression" | "ParenthesizedFormula"
+            ) {
+                child = owner;
+            } else {
+                break (owner, parent.kind.as_str());
+            }
+        };
         match kind {
             "AlgorithmRequiresClause" => requires.push(*id),
             "AlgorithmEnsuresClause" => {
                 // Only plain clauses become proof obligations. VC retains
                 // unsafe sites from the authenticated source as assumptions.
-                if node(owner)?.children.len() == 2 {
+                let unsafe_clause = node(owner)?.children.get(1).is_none_or(|id| {
+                    typed
+                        .node(*id)
+                        .is_none_or(|n| n.kind.as_str() != "FormulaExpression")
+                });
+                if !unsafe_clause {
                     ensures.push(*id);
                 }
             }
@@ -17608,6 +17674,9 @@ pub fn lower_source_algorithms(
             "IfStatement" => {
                 if_formulas.insert(owner, *id);
             }
+            "BinaryFormula(SurfaceFormulaBinaryOperator { connective: And, repeated: false })"
+            | "PrefixFormula(Not)"
+            | "ParenthesizedFormula" => {}
             _ => return Err(invalid()),
         }
     }
@@ -18042,6 +18111,36 @@ pub fn lower_source_algorithms(
                 }),
                 contracts: CoreContractSet {
                     requires: requires.iter().map(|id| lowered.formula_map[id]).collect(),
+                    recipes: check
+                        .checked_recipes()
+                        .iter()
+                        .map(|(clause, roots, run, options)| {
+                            let expression = only(*clause, "FormulaExpression")?;
+                            Ok(crate::core_ir::CoreRecipe {
+                                clause: lowered.formula_map[formula_ids
+                                    .get(&formula_site(expression)?)
+                                    .ok_or_else(invalid)?],
+                                roots: roots
+                                    .iter()
+                                    .map(|root| {
+                                        term_ids
+                                            .get(root)
+                                            .map(|id| lowered.term_map[id])
+                                            .ok_or_else(invalid)
+                                    })
+                                    .collect::<Result<_, _>>()?,
+                                run: match run.as_str() {
+                                    "mandatory" => crate::core_ir::CheckRun::Mandatory,
+                                    "optional" => crate::core_ir::CheckRun::Optional,
+                                    "certificate_only" => crate::core_ir::CheckRun::CertificateOnly,
+                                    _ => return Err(invalid()),
+                                },
+                                timeout_ms: options.timeout_ms,
+                                nest: options.nest,
+                                evidence: options.evidence,
+                            })
+                        })
+                        .collect::<Result<_, String>>()?,
                     ensures: if ensures.is_empty() && result_type.starts_with("mode:") {
                         // With no static clause, retain the normal result guard.
                         vec![lowered.formula_map[&result_guard]]

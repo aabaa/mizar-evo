@@ -835,6 +835,7 @@ task 21 は `core_ir` の public enum をすべて downstream forward-compatible
 | `CoreProofNodeKind` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `CoreCitation` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `ProofBranchKind` | `#[non_exhaustive]` downstream forward-compatible surface。 |
+| `CheckRun` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `CoreAlgorithmStmtKind` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `GeneratedOriginKind` | `#[non_exhaustive]` downstream forward-compatible surface。 |
 | `ObligationSeedKind` | `#[non_exhaustive]` downstream forward-compatible surface。 |
@@ -902,3 +903,5 @@ shell は通常の source map・由来を保持し、捕捉点の文脈は CFG �
 ## Provisional Formation Transport
 
 request-only formation transport は真正な暫定 structure/formula、source/UID/context/C、正確な premise を VC checking 用に保持する。certified meaning、checked runtime input、execution route を与えない。final checked handoff は真正な formation acceptance 後の Checker re-entry を必要とする。
+
+`CoreContractSet.recipes: Vec<CoreRecipe>` は節全体の FormulaId、順序付き Apply root TermId、`CheckRun`、timeout_ms、nest、evidence を保持する。`CheckRun` は Mandatory・Optional・CertificateOnly を持つ non-exhaustive Copy/Eq enum である。Core 検査は全 clause/root 参照を検査し、保持だけでは checker acceptance や証明権限を与えない。

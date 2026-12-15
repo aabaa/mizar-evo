@@ -2189,7 +2189,7 @@ algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ identifier ":" ] | 
                   { requires_clause } { ensures_clause } [ decreasing_clause ]
                   algorithm_body ";" ;
 requires_clause  ::= "requires" formula ;
-ensures_clause   ::= [ "unsafe" ] "ensures" formula ;
+ensures_clause   ::= [ "unsafe" ] "ensures" formula [ "by" "computation" "(" computation_arguments ")" ] ;
 decreasing_clause ::= "decreasing" term_list ;
 
 while_stmt ::= "while" formula "do"
@@ -2408,6 +2408,8 @@ receive malformed-term diagnostics; existing semicolon recovery preserves branch
 boundaries and successors. Top-level failure remains rejected. Flat, nested,
 terminating syntax, annotation hosts, typed views and cache replay retain coverage;
 termination and ghost restrictions belong to Checker.
+
+Attached ensures computation retains a JustificationClause containing the `by` token and ComputationJustification. Only this context accepts `run: mandatory|optional|certificate_only`; ordinary computation keeps its existing option rejection. Checker owns required mode, duplicate-option and unsafe-mode validation.
 
 ## Expr type syntax
 Chapter 3.3/A3: TypeHead preserves `expr`, required `of` and a recursive TypeExpression. On an explicit `expr of` target only, retain exactly an unqualified `Identifier` token spelled `boolean` with no following dot as the raw target: emit the existing one-token `TypeHead` under a one-token `TypeExpression`, preserving the original range. The expr type-end probe mirrors this exact condition. This does not broaden Chapter 3.3 `builtin_type` (`object` / `set`), shared builtin helpers, ordinary type starts, ordinary Boolean term or template-actual parsing, `UserSymbol` `boolean`, or qualified paths. Raw spelling supplies no type identity, visibility or semantic certification. Explicit expr-led of/over actuals remain type candidates; bounded-type eligibility remains unchanged. Missing `of` and operand recovery, nested required-type policies/lookahead, placement, covariance, constructor roles and reflection retain their existing owners.

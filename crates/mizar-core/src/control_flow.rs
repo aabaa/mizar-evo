@@ -3813,6 +3813,7 @@ mod tests {
             None,
             vec![ghost_pick, ghost_let, assert_stmt, return_stmt],
             CoreContractSet {
+                recipes: Vec::new(),
                 requires: vec![requires],
                 ensures: vec![ensures],
                 invariants: vec![contract_invariant],
@@ -5355,6 +5356,7 @@ mod tests {
             None,
             vec![assert_stmt, return_stmt],
             CoreContractSet {
+                recipes: Vec::new(),
                 requires: vec![requires],
                 ensures: vec![ensures],
                 invariants: vec![contract_invariant],

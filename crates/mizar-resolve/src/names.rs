@@ -5721,22 +5721,47 @@ impl SourceVariableScopeResolver {
         let header = shape(*parameters, &K::AlgorithmParameters, &["(", "", ")"])?[1];
         let statements = shape(*body, &K::AlgorithmBody, &["do", "", "end"])?[1];
         let mut ensures = Vec::new();
+        let mut recipe_terms = Vec::new();
         let mut requires = Vec::new();
         for clause in clauses {
             match view(*clause)?.kind() {
                 K::AlgorithmEnsuresClause => {
                     let p = parts(*clause, &K::AlgorithmEnsuresClause)?;
+                    let p = if boolean
+                        && p.last().is_some_and(|id| {
+                            view(*id).is_ok_and(|v| v.kind() == &K::JustificationClause)
+                        }) {
+                        let justification = *p.last().ok_or_else(invalid)?;
+                        let computation =
+                            shape(justification, &K::JustificationClause, &["by", ""])?[1];
+                        if view(computation)?.kind() != &K::ComputationJustification {
+                            return Err(invalid());
+                        }
+                        for root in view(computation)?
+                            .child_views()
+                            .filter(|v| v.kind() == &K::ApplicationTerm)
+                        {
+                            let call = shape(root.id(), &K::ApplicationTerm, &["", "(", "", ")"])?;
+                            recipe_terms.push((call[2], true));
+                        }
+                        &p[..p.len() - 1]
+                    } else {
+                        p
+                    };
                     let expression = match p {
                         [_, expression] => {
-                            shape(*clause, &K::AlgorithmEnsuresClause, &["ensures", ""])?;
+                            if !matches!(view(p[0])?.kind(), K::Token(t) if t.text.as_ref() == "ensures")
+                            {
+                                return Err(invalid());
+                            }
                             *expression
                         }
                         [_, _, expression] if boolean => {
-                            shape(
-                                *clause,
-                                &K::AlgorithmEnsuresClause,
-                                &["unsafe", "ensures", ""],
-                            )?;
+                            if !matches!(view(p[0])?.kind(), K::Token(t) if t.text.as_ref() == "unsafe")
+                                || !matches!(view(p[1])?.kind(), K::Token(t) if t.text.as_ref() == "ensures")
+                            {
+                                return Err(invalid());
+                            }
                             *expression
                         }
                         _ => return Err(invalid()),
@@ -5769,7 +5794,7 @@ impl SourceVariableScopeResolver {
             .map(|id| (id, true))
             .chain(requires.into_iter().map(|id| (id, false)))
             .collect::<Vec<_>>();
-        let mut terms = Vec::new();
+        let mut terms = recipe_terms;
         let body_statements = parts(statements, &K::AlgorithmStatementList)?;
         let mut statement_order = body_statements.to_vec();
         let mut loop_binding = None;
@@ -6012,16 +6037,33 @@ impl SourceVariableScopeResolver {
                 _ => return Err(invalid()),
             }
         }
-        for (expression, special) in formulas {
-            let outer = only(expression, &K::FormulaExpression)?;
-            let equality =
-                if (!special || boolean) && matches!(view(outer)?.kind(), K::PrefixFormula(Not)) {
-                    shape(outer, view(outer)?.kind(), &["not", ""])?[1]
-                } else {
-                    outer
-                };
-            let p = shape(equality, &K::BuiltinPredicateApplication, &["", "=", ""])?;
-            terms.extend([(p[0], special), (p[2], special)]);
+        while let Some((expression, special)) = formulas.pop() {
+            let outer = if view(expression)?.kind() == &K::FormulaExpression {
+                only(expression, &K::FormulaExpression)?
+            } else {
+                expression
+            };
+            match view(outer)?.kind() {
+                K::PrefixFormula(Not) if !special || boolean => {
+                    formulas.push((shape(outer, view(outer)?.kind(), &["not", ""])?[1], special));
+                }
+                K::BinaryFormula(op)
+                    if boolean && op.connective == mizar_syntax::SurfaceFormulaConnective::And =>
+                {
+                    let p = shape(outer, view(outer)?.kind(), &["", "&", ""])?;
+                    formulas.extend([(p[0], special), (p[2], special)]);
+                }
+                K::ParenthesizedFormula if boolean => {
+                    formulas.push((
+                        shape(outer, &K::ParenthesizedFormula, &["(", "", ")"])?[1],
+                        special,
+                    ));
+                }
+                _ => {
+                    let p = shape(outer, &K::BuiltinPredicateApplication, &["", "=", ""])?;
+                    terms.extend([(p[0], special), (p[2], special)]);
+                }
+            }
         }
         let mut pending = terms;
         while let Some((expression, special)) = pending.pop() {

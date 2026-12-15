@@ -2052,7 +2052,7 @@ algorithm_def ::= ( [ "unsafe" ] "terminating" "algorithm" [ identifier ":" ] | 
                   { requires_clause } { ensures_clause } [ decreasing_clause ]
                   algorithm_body ";" ;
 requires_clause  ::= "requires" formula ;
-ensures_clause   ::= [ "unsafe" ] "ensures" formula ;
+ensures_clause   ::= [ "unsafe" ] "ensures" formula [ "by" "computation" "(" computation_arguments ")" ] ;
 decreasing_clause ::= "decreasing" term_list ;
 
 while_stmt ::= "while" formula "do"
@@ -2259,6 +2259,8 @@ raw x qua non empty Rは両箇所で完全な通常項候補で、括弧は任�
 malformed-term diagnostic とし、既存の semicolon recovery は branch boundary と後続を保つ。
 top-level fail は拒否する。flat / nested / terminating 構文、annotation host、typed view と
 cache replay の検査を維持し、termination / ghost 制約は Checker が担当する。
+
+ensures に付随する computation は `by` token と ComputationJustification を含む JustificationClause を保持する。この文脈だけで `run: mandatory|optional|certificate_only` を許可し、通常の computation は既存の option 拒否を保つ。必須 mode、重複 option、unsafe mode の検査は Checker が担う。
 
 ## Expr type syntax
 第3.3章/A3のTypeHeadは`expr`、必須の`of`、再帰的TypeExpressionを保持します。明示された`expr of`のtargetだけで、後続tokenがdotでない未修飾の`Identifier` `boolean`をraw targetとして保持します。既存の一token `TypeHead`を一token rangeの`TypeExpression`に入れ、expr用type-end probeも同じ条件を認識します。Chapter 3.3の`builtin_type`（`object` / `set`）、shared builtin helper、通常type start、通常のBoolean term/template actual、`UserSymbol` `boolean`、qualified pathは拡張しません。raw spellingはtype identity、visibility、semantic certificationを与えません。expr-led of/over actualとbounded-type eligibility、missing `of` / operand recovery、nested required-type policy/lookahead、配置、共変性、constructor role、reflectionは既存ownerを維持します。

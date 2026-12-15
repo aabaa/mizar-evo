@@ -7290,6 +7290,17 @@ impl BooleanAlgorithmValidation<'_> {
         )
     }
 
+    /// Evaluate a closed primitive goal only at an explicit primitive reference.
+    pub fn check_boolean_primitive(&self, theorem: usize) -> Result<(), String> {
+        let claim = self.theorems.get(theorem).ok_or("computation.targets")?;
+        let [left, right] = claim.goal.map(u8::from);
+        if claim.primitives.is_empty() || self.foundation.ordinals.equals(left, right) != Some(true)
+        {
+            return Err("computation.primitive_equality".into());
+        }
+        Ok(())
+    }
+
     /// Attach a reported result to candidate steps. No evidence authority.
     pub fn derivation(
         &self,
@@ -7302,6 +7313,7 @@ impl BooleanAlgorithmValidation<'_> {
             site: call.site,
             input: call.input,
             path: self.paths[usize::from(call.input)].1.clone(),
+            calls: self.paths[usize::from(call.input)].2.clone(),
             result,
         })
     }
@@ -7328,6 +7340,11 @@ impl BooleanAlgorithmValidation<'_> {
             &format!("mode:{:?}", self.foundation.mode),
             &self.foundation.ordinals,
             (context, call.site, call.input),
+            &self
+                .dependencies
+                .iter()
+                .map(|d| (d.core, d.flow))
+                .collect::<Vec<_>>(),
             record,
         )
         .map_err(str::to_owned)
@@ -7508,10 +7525,14 @@ fn check_boolean_program<'a>(
     )?;
     let mut assumptions = Vec::new();
     for (_, node) in typed.iter() {
-        if matches!(
-            (node.kind.as_str(), node.children.len()),
-            ("AlgorithmEnsuresClause", 3) | ("AlgorithmTerminationClause", 2)
-        ) {
+        if (node.kind.as_str() == "AlgorithmEnsuresClause"
+            && node
+                .children
+                .get(1)
+                .and_then(|id| typed.node(*id))
+                .is_some_and(|n| n.kind.as_str() != "FormulaExpression"))
+            || (node.kind.as_str() == "AlgorithmTerminationClause" && node.children.len() == 2)
+        {
             let mizar_session::SourceAnchor::Range(range) = node.anchor else {
                 return Err(invalid());
             };

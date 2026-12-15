@@ -881,6 +881,7 @@ matches.
 | `CoreProofNodeKind` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `CoreCitation` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `ProofBranchKind` | `#[non_exhaustive]` downstream forward-compatible surface. |
+| `CheckRun` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `CoreAlgorithmStmtKind` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `GeneratedOriginKind` | `#[non_exhaustive]` downstream forward-compatible surface. |
 | `ObligationSeedKind` | `#[non_exhaustive]` downstream forward-compatible surface. |
@@ -950,3 +951,5 @@ Corrupted or missing type/UID/context/C records fail closed before VC/MVM handof
 ## Provisional Formation Transport
 
 Request-only formation transport preserves authentic provisional structure/formulas, source/UID/context/C and exact premises for VC checking. It grants no certified meaning, checked runtime input or execution route; final checked handoff requires Checker re-entry after genuine formation acceptance.
+
+`CoreContractSet.recipes: Vec<CoreRecipe>` stores a whole clause FormulaId, ordered Apply root TermIds, `CheckRun`, timeout_ms, nest and evidence. `CheckRun` is a non-exhaustive Copy/Eq enum with Mandatory, Optional and CertificateOnly modes. Core validation checks every referenced clause and root; storage grants no checker acceptance or proof credit.
