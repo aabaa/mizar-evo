@@ -12045,6 +12045,179 @@ fn canonical_codec_rejects_malformed_envelopes_and_references() {
     );
 }
 
+fn single_unit_ast(count: usize, text: &str) -> SurfaceAst {
+    let source = source_id(209);
+    let mut builder = SurfaceAstBuilder::new(source);
+    let span = range(source, 0, count * text.len());
+    let mut listed = (0..count)
+        .map(|i| {
+            let start = i * text.len();
+            builder.add_token(
+                SurfaceTokenKind::Identifier,
+                text,
+                range(source, start, start + text.len()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let items = builder.add_node(SurfaceNodeKind::ItemList, span, listed.clone());
+    let unit = builder.add_node(SurfaceNodeKind::CompilationUnit, span, vec![items]);
+    listed.push(unit);
+    let root = builder.add_node(SurfaceNodeKind::Root, span, listed);
+    builder.finish(Some(root), None)
+}
+
+#[test]
+fn single_unit_projects_once_and_round_trips_beyond_general_bounds() {
+    // The last two cases independently exceed the general work and text estimates.
+    for (count, text) in [(0, ""), (2, "a"), (2400, "x"), (1024, "αβγδεζηθ")] {
+        let ast = single_unit_ast(count, text);
+        let root = ast.rowan_root();
+        assert_eq!(root.children().count(), 1);
+        assert_eq!(
+            root.first_child().unwrap().kind(),
+            SyntaxKind::CompilationUnit
+        );
+        assert_eq!(root.to_string(), text.repeat(count));
+        assert_surface_codec_roundtrip(&ast);
+    }
+}
+
+#[test]
+fn single_unit_requires_exact_roles_tokens_and_recovery_state() {
+    for count in [2, 2400] {
+        let ast = single_unit_ast(count, "x");
+        let root = ast.root().unwrap().index();
+        let unit = *ast.nodes[root].children.last().unwrap();
+        let items = ast.nodes[unit.index()].children[0];
+        let first = ast.token_nodes[0];
+        for case in [
+            "duplicate",
+            "missing",
+            "reordered",
+            "mixed",
+            "extra unit",
+            "expression",
+            "wrong root",
+            "wrong unit",
+            "nested root",
+            "nested unit",
+            "recovered root",
+            "recovered unit",
+            "recovered token",
+            "recovery node",
+            "recovery token",
+            "swapped descendants",
+            "missing descendant",
+            "both swapped",
+            "both missing",
+        ] {
+            let mut changed = ast.clone();
+            let nodes = &mut changed.nodes;
+            match case {
+                "duplicate" => nodes[root].children.insert(0, first),
+                "missing" => {
+                    nodes[root].children.remove(0);
+                }
+                "reordered" => nodes[root].children.swap(0, 1),
+                "mixed" => nodes[root].children.swap(0, count),
+                "extra unit" => nodes[root].children.push(unit),
+                "expression" => changed.expression_root = Some(items),
+                "wrong root" => nodes[root].kind = SurfaceNodeKind::TermExpression,
+                "wrong unit" => nodes[unit.index()].kind = SurfaceNodeKind::ItemList,
+                "nested root" => nodes[items.index()].kind = SurfaceNodeKind::Root,
+                "nested unit" => nodes[items.index()].kind = SurfaceNodeKind::CompilationUnit,
+                "recovered root" => nodes[root].recovered = true,
+                "recovered unit" => nodes[unit.index()].recovered = true,
+                "recovered token" => nodes[first.index()].recovered = true,
+                "recovery node" => {
+                    nodes[items.index()].kind =
+                        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+                }
+                "recovery token" => {
+                    nodes[first.index()].kind = SurfaceNodeKind::Token(super::SurfaceToken::new(
+                        SurfaceTokenKind::ErrorRecovery,
+                        "x",
+                    ))
+                }
+                "swapped descendants" | "both swapped" => {
+                    nodes[items.index()].children.swap(0, 1);
+                    if case == "both swapped" {
+                        nodes[root].children.swap(0, 1);
+                    }
+                }
+                "missing descendant" | "both missing" => {
+                    nodes[items.index()].children.pop();
+                    if case == "both missing" {
+                        nodes[root].children.remove(count - 1);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let bytes = serde_json::to_vec(&super::storage_ast_value(&changed).unwrap()).unwrap();
+            let restored = SurfaceAst::from_canonical_bytes(&bytes, ast.source_id);
+            if count == 2 {
+                assert_eq!(changed.canonical_bytes(), Some(bytes), "{case}");
+                let restored = restored.unwrap();
+                // A first token emits the unit even if an earlier entry already emitted it.
+                let expected = match case {
+                    "duplicate" | "mixed" => "xxxx",
+                    "both missing" => "x",
+                    _ => "xx",
+                };
+                assert_eq!(restored.rowan_root().to_string(), expected, "{case}");
+            } else {
+                assert!(changed.canonical_bytes().is_none(), "{case}");
+                assert!(restored.is_none(), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn single_unit_cannot_bypass_topology_validation() {
+    let ast = single_unit_ast(2, "x");
+    let root = ast.root().unwrap();
+    let unit = *ast.nodes[root.index()].children.last().unwrap();
+    let items = ast.nodes[unit.index()].children[0];
+    let [first, second] = ast.token_nodes[..] else {
+        unreachable!()
+    };
+    for (parent, child) in [(items, first), (items, unit), (unit, root), (second, first)] {
+        let mut invalid = ast.clone();
+        invalid.nodes[parent.index()].children.push(child);
+        let bytes = serde_json::to_vec(&super::storage_ast_value(&invalid).unwrap()).unwrap();
+        assert!(invalid.canonical_bytes().is_none());
+        assert!(SurfaceAst::from_canonical_bytes(&bytes, ast.source_id).is_none());
+    }
+}
+
+#[test]
+fn green_projection_checks_inclusive_limits_and_overflow() {
+    use super::{
+        SURFACE_AST_STORAGE_MAX_TEXT as TEXT, SURFACE_AST_STORAGE_MAX_WORK as WORK,
+        green_projection_fits as fits,
+    };
+    for single in [false, true] {
+        let sum = WORK / if single { 4 } else { 16 } - 4;
+        assert_eq!(fits(3, sum, 0, single), Some(true));
+        assert_eq!(fits(3, sum + 1, 0, single), Some(false));
+        let text = if single { TEXT } else { TEXT / 2 };
+        assert_eq!(fits(2, 3, text, single), Some(true));
+        assert_eq!(fits(2, 3, text + 1, single), Some(false));
+
+        assert_eq!(fits(usize::MAX, 0, 0, single), None);
+        assert_eq!(fits(1, usize::MAX, 0, single), None);
+        assert_eq!(fits(1, usize::MAX / 4, 0, single), None);
+        assert_eq!(fits(1, usize::MAX / 8, 0, single), None);
+        assert_eq!(fits(2, 3, usize::MAX / 2 + 1, single), None);
+    }
+    // The general work product for 2,048 definitions overflows 32-bit usize.
+    assert_eq!(
+        fits(26_625, 69_634, 88_064, true),
+        (usize::BITS > 32).then_some(true)
+    );
+}
+
 #[test]
 fn canonical_codec_rejects_storage_resource_limits() {
     let source_id = source_id(206);

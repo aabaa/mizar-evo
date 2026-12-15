@@ -1,16 +1,62 @@
-use super::{SurfaceNode, SurfaceNodeId, SurfaceNodeKind, SyntaxKind, contains_range};
+use super::{
+    SurfaceNode, SurfaceNodeId, SurfaceNodeKind, SurfaceTokenKind, SyntaxKind, contains_range,
+};
 
 pub(super) fn build_green_tree(
     nodes: &[SurfaceNode],
     root: Option<SurfaceNodeId>,
+    token_nodes: &[SurfaceNodeId],
+    has_expression_root: bool,
 ) -> rowan::GreenNode {
     let mut builder = rowan::GreenNodeBuilder::new();
     builder.start_node(rowan::SyntaxKind(SyntaxKind::Root as u16));
-    if let Some(root) = root.and_then(|root| nodes.get(root.index()).map(|node| (root, node))) {
-        append_root_contents(&mut builder, nodes, root.1);
+    if let Some(root) = root.and_then(|root| nodes.get(root.index())) {
+        if let Some(unit) = single_unit(nodes, root, token_nodes, has_expression_root) {
+            append_green_node(&mut builder, nodes, unit);
+        } else {
+            append_root_contents(&mut builder, nodes, root);
+        }
     }
     builder.finish_node();
     builder.finish()
+}
+
+// Both callers have checked topology. With exactly this listing the general
+// projection emits the unit at its first token (or at the empty unit itself).
+pub(super) fn single_unit(
+    nodes: &[SurfaceNode],
+    root: &SurfaceNode,
+    token_nodes: &[SurfaceNodeId],
+    has_expression_root: bool,
+) -> Option<SurfaceNodeId> {
+    let (&unit, listed) = root.children.split_last()?;
+    if has_expression_root
+        || root.recovered
+        || !matches!(root.kind, SurfaceNodeKind::Root)
+        || listed != token_nodes
+        || !matches!(nodes[unit.index()].kind, SurfaceNodeKind::CompilationUnit)
+    {
+        return None;
+    }
+    let mut expected = listed.iter();
+    let mut pending = vec![unit];
+    while let Some(id) = pending.pop() {
+        let node = &nodes[id.index()];
+        if node.recovered {
+            return None;
+        }
+        match &node.kind {
+            SurfaceNodeKind::Root | SurfaceNodeKind::ErrorRecovery(_) => return None,
+            SurfaceNodeKind::CompilationUnit if id != unit => return None,
+            SurfaceNodeKind::Token(token) => {
+                if token.kind == SurfaceTokenKind::ErrorRecovery || expected.next() != Some(&id) {
+                    return None;
+                }
+            }
+            _ => pending.extend(node.children.iter().rev().copied()),
+        }
+    }
+    expected.next().is_none().then_some(unit)
 }
 
 fn append_root_contents(
