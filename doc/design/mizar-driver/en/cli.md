@@ -34,6 +34,29 @@ protocol conversion into the CLI.
 
 When future refine/minimize tasks land, preserve computed steps with validated executable/dependency, input/result and trust/replay provenance; never replace them with algorithm-name citations or fabricate kernel witnesses/used_axioms (§23.5.2). These commands remain deferred.
 
+## Cargo staging prototype
+
+Run `cargo mizar check` or `cargo mizar build` at the Cargo workspace root.
+Both always use locked, offline resolution and accept only `--locked` and
+`--offline` once each. The prototype selects one root Mizar member with one
+top-level 2026 module, a direct Base dependency and local Boolean computation
+theorems. It uses dev verification with the existing policy minima. Usage or
+recursive entry exits 2, stage failures exit 1 with the reason on stderr.
+Success exits 0 for this invocation only.
+
+The external command uses the shared local Boolean path independently of
+the legacy batch scheduler. Bind the captured sources and Cargo inputs to
+the locked graph. Use fresh private scratch for the sidecar and checked
+claims. Discard it before ordinary compilation. Check never builds client
+Rust. Build runs the root library's ordinary frozen Cargo build for the
+runtime host after proof succeeds. Reject stale inputs through completion.
+The caller trusts its native project and Cargo configuration as for cargo
+build. Its build.rs must track `cargo::rerun-if-env-changed=MIZAR_GENERATED_RS`
+and write that variable's Rust text into OUT_DIR for inclusion by the library.
+Refuse entry from build scripts or during the handoff. Host output is outside
+proof authority. Process tests use a real Cargo subcommand, compile-time
+checks on the included module and script markers to distinguish phases.
+
 ## Command Surface
 
 The binary name is `mizar`. Task D-013 implements only the batch build command:

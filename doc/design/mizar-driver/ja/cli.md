@@ -32,6 +32,29 @@ identity、artifact output authority、LSP protocol conversion を CLI に移さ
 
 将来 refine/minimize を実装する際は、computed step と検証済み executable/dependency、input/result、trust/replay provenance を保持する。算法名だけの citation へ置換せず、kernel witness/used_axioms を捏造しない (§23.5.2)。両 command は引き続き deferred。
 
+## Cargo による段階的ビルドの試作
+
+Cargo ワークスペースのルートで `cargo mizar check` または `cargo mizar build`
+を実行する。常にロック済みかつオフラインで解決し、指定できるのは
+`--locked` と `--offline` 各 1 回のみ。ルートにある唯一の Mizar メンバーが
+2026 年版の直下モジュールを 1 つ持ち、Base に直接依存し、ローカルな
+Boolean 計算定理を含む場合が対象。dev 検証で既存の最低要件を適用する。
+使い方の誤りと再帰呼び出しは終了値 2、各段階の失敗は理由を標準エラーに
+出して終了値 1 とする。終了値 0 は今回の処理の成功だけを示す。
+
+外部コマンドは従来のバッチスケジューラと独立に、共通のローカル Boolean
+経路を使う。取得したソースと Cargo 入力をロック済みグラフに結び付ける。
+サイドカーと検査済みの主張は専用の一時領域に置き、通常のコンパイル前に
+破棄する。check は利用側の Rust をビルドしない。build は証明成功後に
+実行ホスト向けのルートライブラリを通常の Cargo で frozen ビルドする。
+完了まで入力の変更を検出して拒否する。通常の cargo build と同様、利用者は
+ネイティブプロジェクトと Cargo 設定を信頼する。build.rs は
+`cargo::rerun-if-env-changed=MIZAR_GENERATED_RS` を指定し、環境変数内の
+Rust コードをライブラリが取り込めるよう OUT_DIR に書く。ビルドスクリプト内
+および受け渡し中の再入を拒否する。ホスト出力に証明の権限はない。
+実際の Cargo サブコマンドのテストで、取り込んだモジュールのコンパイル時
+検査とスクリプトの実行記録から各段階を区別する。
+
 ## Command Surface
 
 binary name は `mizar`。task D-013 が実装するのは batch build command のみである:
