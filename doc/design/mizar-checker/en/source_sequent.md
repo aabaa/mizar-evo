@@ -63,13 +63,20 @@ and admission requirements.
 resolve to earlier symbols within that source. Formal slots follow the written
 loci. Quantifier variables have disjoint identities. The last Attribute argument
 is its subject. Modes abstract their subject over the complete RHS guard.
-Static set-to-object widening is directional even when both logical guards are true.
+Set and Structure values widen to object. A Structure never widens to set.
 
 A lone, unparameterized Structure in a definition block may declare only
 distinct stored fields of builtin set type without defaults. The sealed
 `DefinitionSequence::structure` lookup retains the [checked members](source_structure_semantics.md)
 by declaration identity. Its `DefinitionRole::Structure` slot preserves
-indices but supplies no citation, Mode, term or static set conversion.
+indices without introducing a citation, Mode or constructor term.
+
+Predicate parameters and universal binders may use a prior plain Structure.
+Its guard is an application of that slot to the bound variable. Retain the
+exact slot for static argument checking. For a direct field of a bound
+receiver, `DefinitionExpr::Select` records the slot, member position in that
+sealed layout and receiver. The selected field has static type set.
+Existential Structure binders, selector calls and chained access remain open.
 
 An empty enumeration contributes `DefinitionExpr::EmptySet`. For a nonempty
 enumeration, resolve every element in source order in the current scope.

@@ -1022,6 +1022,8 @@ pub enum DefinitionExpr {
     EmptySet,
     Enumeration(BTreeSet<Self>),
     App(usize, Vec<Self>),
+    /// Earlier structure index, member position in its sealed layout, receiver.
+    Select(usize, usize, Box<Self>),
     True,
     Eq(Box<Self>, Box<Self>),
     Member(Box<Self>, Box<Self>),
@@ -1253,11 +1255,18 @@ impl DefinitionSequence<'_> {
 use DefinitionExpr as E;
 use DefinitionRole as S;
 
+// Object and set have distinct static types even when both guards hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Radix {
+    Object,
+    Set,
+    Structure(usize),
+}
+
 struct Root {
     label: String,
     head: String,
-    // Static radix is distinct from the logical guard. Only set widens.
-    sets: Vec<bool>,
+    domains: Vec<Radix>,
 }
 
 struct Definitions<'a> {
@@ -1265,9 +1274,10 @@ struct Definitions<'a> {
     items: Vec<DefinitionItem>,
     roots: Vec<Root>,
     pending: Option<(S, String)>,
-    scope: Vec<(String, usize, bool, E)>,
+    scope: Vec<(String, usize, Radix, E)>,
     views: Vec<SetView>,
     cluster_subjects: BTreeMap<usize, E>,
+    structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
     result: bool,
 }
 
@@ -1312,20 +1322,20 @@ impl Reader<'_> {
 }
 
 impl Definitions<'_> {
-    fn binding(&self, name: &str) -> Option<(E, bool)> {
+    fn binding(&self, name: &str) -> Option<(E, Radix)> {
         self.scope
             .iter()
             .rev()
             .find(|(n, _, _, _)| n == name)
-            .map(|(_, v, set, _)| (E::Var(*v), *set))
+            .map(|(_, v, ty, _)| (E::Var(*v), *ty))
     }
 
-    fn bound(&self, id: Id) -> Result<(E, bool), String> {
+    fn bound(&self, id: Id) -> Result<(E, Radix), String> {
         self.binding(self.r.identifier(id)?)
             .ok_or_else(|| "checker.definition.unknown".into())
     }
 
-    fn application(&self, kind: S, name: &str, args: Vec<(E, bool)>) -> Result<E, String> {
+    fn application(&self, kind: S, name: &str, args: Vec<(E, Radix)>) -> Result<E, String> {
         if self
             .pending
             .as_ref()
@@ -1334,7 +1344,7 @@ impl Definitions<'_> {
             return Err("checker.definition.circular".into());
         }
         let mut roots = self.roots.iter().enumerate().filter(|(i, r)| {
-            r.head == name && self.items[*i].kind == kind && r.sets.len() == args.len()
+            r.head == name && self.items[*i].kind == kind && r.domains.len() == args.len()
         });
         let (index, root) = roots.next().ok_or("checker.definition.unknown")?;
         if roots.next().is_some() {
@@ -1342,8 +1352,8 @@ impl Definitions<'_> {
         }
         if args
             .iter()
-            .zip(&root.sets)
-            .any(|((_, set), required)| *required && !set)
+            .zip(&root.domains)
+            .any(|((_, actual), required)| *required != Radix::Object && actual != required)
         {
             return Err("checker.definition.operand_type".into());
         }
@@ -1353,7 +1363,7 @@ impl Definitions<'_> {
         ))
     }
 
-    fn term(&mut self, id: Id) -> Result<(E, bool), String> {
+    fn term(&mut self, id: Id) -> Result<(E, Radix), String> {
         let r = Reader(self.r.0);
         let node = if r.kind(id)? == &K::TermExpression {
             r.only(id, &K::TermExpression)?
@@ -1364,9 +1374,9 @@ impl Definitions<'_> {
             K::QuaExpression => {
                 let [base, qua, ty] = r.parts(node, &K::QuaExpression)?;
                 r.tokens(&[(qua, "qua")])?;
-                let (subject, set) = self.term(base)?;
-                let (target, target_set) = self.guard(ty, subject.clone())?;
-                if !set || !target_set {
+                let (subject, radix) = self.term(base)?;
+                let (target, target_radix) = self.guard(ty, subject.clone())?;
+                if radix != Radix::Set || target_radix != Radix::Set {
                     return Err("checker.definition.operand_type".into());
                 }
                 let baseline = match &subject {
@@ -1388,22 +1398,41 @@ impl Definitions<'_> {
                     baseline,
                     target,
                 });
-                return Ok((subject, true));
+                return Ok((subject, Radix::Set));
             }
-            K::ItTerm if self.result => return Ok((E::It, true)),
+            K::ItTerm if self.result => return Ok((E::It, Radix::Set)),
             K::SetEnumeration => {
                 let [open, terms @ .., close] = r.nodes(node)? else {
                     return Err(invalid());
                 };
                 r.tokens(&[(*open, "{"), (*close, "}")])?;
                 if terms.is_empty() {
-                    return Ok((E::EmptySet, true));
+                    return Ok((E::EmptySet, Radix::Set));
                 }
                 let mut elements = BTreeSet::new();
                 for term in r.separated(terms)? {
                     elements.insert(self.term(term)?.0);
                 }
-                return Ok((E::Enumeration(elements), true));
+                return Ok((E::Enumeration(elements), Radix::Set));
+            }
+            K::SelectorAccess => {
+                let [base, dot, field] = r.parts(node, &K::SelectorAccess)?;
+                r.tokens(&[(dot, ".")])?;
+                let (receiver, Radix::Structure(owner)) =
+                    self.bound(r.only(base, &K::TermReference)?)?
+                else {
+                    return Err("checker.definition.operand_type".into());
+                };
+                let name = r.identifier(field)?;
+                let [structure] = self.structures[&self.items[owner].symbol].structures() else {
+                    return Err(invalid());
+                };
+                let member = structure
+                    .members()
+                    .iter()
+                    .position(|m| m.spelling() == name)
+                    .ok_or("checker.definition.unknown")?;
+                return Ok((E::Select(owner, member, receiver.into()), Radix::Set));
             }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
@@ -1437,10 +1466,10 @@ impl Definitions<'_> {
             }
             _ => return Err(invalid()),
         };
-        Ok((self.application(S::Functor, head, args)?, true))
+        Ok((self.application(S::Functor, head, args)?, Radix::Set))
     }
 
-    fn attribute(&self, id: Id, subject: (E, bool)) -> Result<E, String> {
+    fn attribute(&self, id: Id, subject: (E, Radix)) -> Result<E, String> {
         let parts = self.r.children(id, &K::AttributeRef)?;
         let negative = parts
             .first()
@@ -1459,7 +1488,7 @@ impl Definitions<'_> {
         Ok(if negative { E::Not(fact.into()) } else { fact })
     }
 
-    fn guard(&mut self, ty: Id, subject: E) -> Result<(E, bool), String> {
+    fn guard(&mut self, ty: Id, subject: E) -> Result<(E, Radix), String> {
         let r = Reader(self.r.0);
         let parts = r.children(ty, &K::TypeExpression)?;
         let (base, attributes) = match parts.as_slice() {
@@ -1469,15 +1498,34 @@ impl Definitions<'_> {
         };
         let parts = r.children(base, &K::TypeHead)?;
         let (head, params) = parts.split_first().ok_or_else(invalid)?;
-        let (guard, set) = if let K::Token(_) = r.kind(*head)? {
+        let (guard, radix) = if let K::Token(_) = r.kind(*head)? {
             let name = r.text(*head)?;
             if !matches!(name, "object" | "set") || !params.is_empty() {
                 return Err(invalid());
             }
             r.tokens(&[(*head, name)])?;
             BuiltinId::language_core(name)?;
-            (E::True, name == "set")
+            (
+                E::True,
+                if name == "set" {
+                    Radix::Set
+                } else {
+                    Radix::Object
+                },
+            )
         } else {
+            let name = r.local_name(*head)?;
+            if let Some(owner) = self
+                .roots
+                .iter()
+                .enumerate()
+                .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
+            {
+                if !params.is_empty() || !attributes.is_empty() || self.binding(name).is_some() {
+                    return Err(invalid());
+                }
+                return Ok((E::App(owner, vec![subject]), Radix::Structure(owner)));
+            }
             let mut args = vec![];
             if let [params] = params {
                 let [of, terms @ ..] = r.nodes(*params)? else {
@@ -1495,14 +1543,13 @@ impl Definitions<'_> {
             }
             // Modes in the bounded profile have set radix. Their subject is
             // the final logical argument, outside the parameter interface.
-            let E::App(i, mut actuals) = self.application(S::Mode, r.local_name(*head)?, args)?
-            else {
+            let E::App(i, mut actuals) = self.application(S::Mode, name, args)? else {
                 unreachable!()
             };
             actuals.push(subject.clone());
-            (E::App(i, actuals), true)
+            (E::App(i, actuals), Radix::Set)
         };
-        Ok((self.attributes(guard, &attributes, &subject, set)?, set))
+        Ok((self.attributes(guard, &attributes, &subject, radix)?, radix))
     }
 
     fn attributes(
@@ -1510,10 +1557,10 @@ impl Definitions<'_> {
         mut guard: E,
         attributes: &[Id],
         subject: &E,
-        set: bool,
+        radix: Radix,
     ) -> Result<E, String> {
         for &attr in attributes {
-            let fact = self.attribute(attr, (subject.clone(), set))?;
+            let fact = self.attribute(attr, (subject.clone(), radix))?;
             guard = if guard == E::True {
                 fact
             } else {
@@ -1546,8 +1593,8 @@ impl Definitions<'_> {
             } else {
                 self.r.0.arena().len() + id.index()
             };
-            let (guard, set) = self.guard(*ty, E::Var(v))?;
-            self.scope.push((name, v, set, guard.clone()));
+            let (guard, radix) = self.guard(*ty, E::Var(v))?;
+            self.scope.push((name, v, radix, guard.clone()));
             guards.push((v, guard));
         }
         Ok(guards)
@@ -1557,8 +1604,8 @@ impl Definitions<'_> {
         &self,
         name: &str,
         qualified: bool,
-        a: (E, bool),
-        b: (E, bool),
+        a: (E, Radix),
+        b: (E, Radix),
     ) -> Result<E, String> {
         if qualified && self.binding("core").is_some() {
             return Err("checker.definition.hidden_qualifier".into());
@@ -1573,7 +1620,7 @@ impl Definitions<'_> {
             {
                 return Err("checker.definition.ambiguous".into());
             }
-            if !b.1 {
+            if b.1 != Radix::Set {
                 return Err("checker.definition.operand_type".into());
             }
             BuiltinId::language_core("in")?;
@@ -1664,6 +1711,13 @@ impl Definitions<'_> {
                 let all = *q == SurfaceQuantifierKind::Universal;
                 let start = self.scope.len();
                 let vars = self.bind(*segment, false)?;
+                if !all
+                    && self.scope[start..]
+                        .iter()
+                        .any(|(_, _, t, _)| matches!(t, Radix::Structure(_)))
+                {
+                    return Err(invalid());
+                }
                 let mut body = match tail {
                     [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
                         self.formula(*body)?
@@ -1707,8 +1761,8 @@ impl Definitions<'_> {
         let mut remaining = E::True;
         let value = |this: &mut Self, node| -> Result<E, String> {
             if equals {
-                let (term, set) = this.term(node)?;
-                if !set {
+                let (term, radix) = this.term(node)?;
+                if radix != Radix::Set {
                     return Err("checker.definition.result_type".into());
                 }
                 Ok(term)
@@ -1776,21 +1830,21 @@ impl Definitions<'_> {
         };
         let mut candidates = vec![];
         let mut weak = false;
-        let mut consider = |label: &str, sets: &[bool], expr: E| {
+        let mut consider = |label: &str, domains: &[Radix], expr: E| {
             if target.is_some_and(|t| t != label)
-                || sets.len() != 2
-                || sets
+                || domains.len() != 2
+                || domains
                     .iter()
                     .zip(&self.scope)
-                    .any(|(s, (_, _, actual, _))| *s && !actual)
+                    .any(|(s, (_, _, actual, _))| *s != Radix::Object && s != actual)
             {
                 return;
             }
             if target.is_none()
-                && !sets
+                && !domains
                     .iter()
                     .zip(&self.scope)
-                    .any(|(s, (_, _, actual, _))| !*s && *actual)
+                    .any(|(s, (_, _, actual, _))| s != actual)
             {
                 weak = true;
             } else {
@@ -1804,7 +1858,7 @@ impl Definitions<'_> {
             BuiltinId::language_core("in")?;
             consider(
                 "TGMembership",
-                &[false, true],
+                &[Radix::Object, Radix::Set],
                 E::Member(E::Var(0).into(), E::Var(1).into()),
             );
         } else if qualified {
@@ -1815,7 +1869,7 @@ impl Definitions<'_> {
                 if root.head == head && self.items[i].kind == S::Predicate {
                     consider(
                         &root.label,
-                        &root.sets,
+                        &root.domains,
                         E::App(i, vec![E::Var(0), E::Var(1)]),
                     );
                 }
@@ -1848,6 +1902,14 @@ impl Definitions<'_> {
             SymbolKind::Theorem => S::Theorem,
             _ => return Err(invalid()),
         };
+        if kind != S::Predicate
+            && self
+                .scope
+                .iter()
+                .any(|(_, _, t, _)| matches!(t, Radix::Structure(_)))
+        {
+            return Err(invalid());
+        }
         let parts = r.nodes(id)?.to_vec();
         let [_, label, colon, rest @ ..] = (if kind == S::Redefinition {
             parts.get(1..).ok_or_else(invalid)?
@@ -1998,8 +2060,8 @@ impl Definitions<'_> {
                         || self
                             .scope
                             .iter()
-                            .any(|(_, _, set, g)| !set || *g != E::True)
-                        || self.roots[*i].sets.iter().any(|set| !set)
+                            .any(|(_, _, radix, g)| *radix != Radix::Set || *g != E::True)
+                        || self.roots[*i].domains.iter().any(|t| *t != Radix::Set)
                         || self.items[*i].parameters.iter().any(|g| *g != E::True)
                         || self.items[*i].assumption != E::True
                     {
@@ -2007,16 +2069,16 @@ impl Definitions<'_> {
                     }
                     app
                 };
-                let (guard, set) = self.guard(*ty, subject.clone())?;
-                if !set {
+                let (guard, radix) = self.guard(*ty, subject.clone())?;
+                if radix != Radix::Set {
                     return Err(invalid());
                 }
                 let premises = if conditional {
-                    self.attributes(guard, left, &subject, true)?
+                    self.attributes(guard, left, &subject, Radix::Set)?
                 } else {
                     guard
                 };
-                let conclusion = self.attributes(E::True, right, &subject, true)?;
+                let conclusion = self.attributes(E::True, right, &subject, Radix::Set)?;
                 self.cluster_subjects.insert(self.items.len(), subject);
                 let implication = E::Implies(premises.into(), conclusion.into());
                 // Use the existing theorem check in the old signature. A cluster
@@ -2067,8 +2129,8 @@ impl Definitions<'_> {
             self.pending = Some((kind, head.clone()));
         }
         if let Some(ty) = result_ty {
-            let (guard, set) = self.guard(ty, E::It)?;
-            if !set {
+            let (guard, radix) = self.guard(ty, E::It)?;
+            if radix != Radix::Set {
                 return Err("checker.definition.result_type".into());
             }
             if kind == S::Functor {
@@ -2084,7 +2146,7 @@ impl Definitions<'_> {
         self.roots.push(Root {
             label,
             head,
-            sets: self.scope.iter().map(|(_, _, s, _)| *s).collect(),
+            domains: self.scope.iter().map(|(_, _, s, _)| *s).collect(),
         });
         self.items.push(item);
         Ok(())
@@ -2099,7 +2161,6 @@ pub fn check_source_definitions<'a>(
 ) -> Result<DefinitionSequence<'a>, String> {
     let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
     let r = Reader(source);
-    let mut structures = BTreeMap::new();
     let mut d = Definitions {
         r: Reader(source),
         items: vec![],
@@ -2108,6 +2169,7 @@ pub fn check_source_definitions<'a>(
         scope: vec![],
         views: vec![],
         cluster_subjects: BTreeMap::new(),
+        structures: BTreeMap::new(),
         result: false,
     };
     for id in r.children(list, &K::ItemList)? {
@@ -2195,12 +2257,12 @@ pub fn check_source_definitions<'a>(
             if let Some(diagnostic) = checked.diagnostics().first() {
                 return Err(diagnostic.detail_key().into());
             }
-            structures.insert(symbol.clone(), checked);
+            d.structures.insert(symbol.clone(), checked);
             // Preserve sequence indices without introducing a citable label.
             d.roots.push(Root {
                 label: String::new(),
                 head: name.to_owned(),
-                sets: vec![],
+                domains: vec![],
             });
             d.items.push(DefinitionItem {
                 symbol,
@@ -2247,7 +2309,9 @@ pub fn check_source_definitions<'a>(
                         if item.kind != S::Functor
                             || !matches!(name.as_str(), "commutativity" | "idempotence")
                             || item.properties.contains(&name)
-                            || d.roots.last().is_none_or(|root| root.sets != [true, true])
+                            || d.roots
+                                .last()
+                                .is_none_or(|root| root.domains != [Radix::Set, Radix::Set])
                         {
                             return Err("checker.definition.property".into());
                         }
@@ -2281,6 +2345,6 @@ pub fn check_source_definitions<'a>(
         items: d.items,
         views: d.views,
         cluster_subjects: d.cluster_subjects,
-        structures,
+        structures: d.structures,
     })
 }

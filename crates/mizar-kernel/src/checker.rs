@@ -5348,7 +5348,7 @@ pub fn check_definitions(
             }
             continue;
         }
-        definitions::check(&sequence.items()[..i], item).map_err(|e| format!("kernel.{e}"))?;
+        definitions::check(sequence, i).map_err(|e| format!("kernel.{e}"))?;
     }
     Ok((1, basis))
 }
@@ -5356,7 +5356,9 @@ pub fn check_definitions(
 mod definitions {
     use super::*;
     use E::*;
-    use mizar_core::source_sequent::{DefinitionExpr as E, DefinitionItem, DefinitionRole as K};
+    use mizar_core::source_sequent::{
+        DefinitionExpr as E, DefinitionItem, DefinitionRole as K, DefinitionSequence,
+    };
 
     fn substitute(e: &E, replacements: &[(E, E)]) -> E {
         let sub = |t: &E| Box::new(substitute(t, replacements));
@@ -5372,6 +5374,7 @@ mod definitions {
                 *i,
                 args.iter().map(|a| substitute(a, replacements)).collect(),
             ),
+            Select(i, field, base) => Select(*i, *field, sub(base)),
             Eq(a, b) => Eq(sub(a), sub(b)),
             Member(a, b) => Member(sub(a), sub(b)),
             Not(a) => Not(sub(a)),
@@ -5461,8 +5464,14 @@ mod definitions {
         lower(goal, &mut atoms).is_some_and(|g| ordinal_entails(&facts, &g))
     }
 
-    fn applications(items: &[DefinitionItem], e: &E, facts: &[E]) -> Result<(), &'static str> {
-        let check = |e| applications(items, e, facts);
+    fn applications(
+        sequence: &DefinitionSequence<'_>,
+        end: usize,
+        e: &E,
+        facts: &[E],
+    ) -> Result<(), &'static str> {
+        let items = &sequence.items()[..end];
+        let check = |e| applications(sequence, end, e, facts);
         match e {
             EmptySet => {
                 // The checked empty image is the unique set with no members.
@@ -5476,12 +5485,29 @@ mod definitions {
                 // makes order and repeated elements immaterial.
                 xs.iter().try_for_each(check)?;
             }
+            Select(i, field, base) => {
+                check(base)?;
+                let owner = items.get(*i).ok_or("definition.circular")?;
+                let layout = sequence
+                    .structure(&owner.symbol)
+                    .ok_or("definition.expression")?;
+                let [structure] = layout.structures() else {
+                    return Err("definition.expression");
+                };
+                if structure.members().get(*field).is_none()
+                    || !facts.contains(&App(*i, vec![(**base).clone()]))
+                {
+                    return Err("definition.application_guard");
+                }
+            }
             App(i, args) => {
                 let row = items.get(*i).ok_or("definition.circular")?;
                 for arg in args {
                     check(arg)?;
                 }
-                if args.len() != row.parameters.len() + usize::from(row.kind == K::Mode)
+                if args.len()
+                    != row.parameters.len()
+                        + usize::from(matches!(row.kind, K::Mode | K::Structure))
                     || !row
                         .parameters
                         .iter()
@@ -5495,7 +5521,7 @@ mod definitions {
                 check(a)?;
                 let mut context = facts.to_vec();
                 context.push(*a.clone());
-                applications(items, b, &context)?;
+                applications(sequence, end, b, &context)?;
             }
             Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Iff(a, b) => {
                 check(a)?;
@@ -5512,6 +5538,8 @@ mod definitions {
         match guard {
             True => true,
             App(i, _) if items[*i].kind == K::Mode => true,
+            // The prefix check discharged the closed aggregate guard.
+            App(i, args) if items[*i].kind == K::Structure => args == &[It],
             _ => items.iter().any(|r| {
                 r.kind == K::Registration && r.parameters == params && unique_body(r) == Some(guard)
             }),
@@ -5564,25 +5592,28 @@ mod definitions {
     }
 
     pub(super) fn check(
-        items: &[DefinitionItem],
-        row: &DefinitionItem,
+        sequence: &DefinitionSequence<'_>,
+        index: usize,
     ) -> Result<(), &'static str> {
+        let items = &sequence.items()[..index];
+        let row = &sequence.items()[index];
+        let check = |e: &E, facts: &[E]| applications(sequence, index, e, facts);
         let mut facts = vec![];
         for (i, g) in row.parameters.iter().enumerate() {
-            applications(items, g, &facts)?;
+            check(g, &facts)?;
             if !inhabited(items, &replace_var(g, i, &It), &row.parameters[..i]) {
                 return Err("definition.inhabitation");
             }
             facts.push(g.clone());
         }
-        applications(items, &row.assumption, &facts)?;
+        check(&row.assumption, &facts)?;
         facts.push(row.assumption.clone());
-        applications(items, &row.result_guard, &facts)?;
+        check(&row.result_guard, &facts)?;
         if !inhabited(items, &row.result_guard, &row.parameters) {
             return Err("definition.inhabitation");
         }
         if let Some(root) = &row.original {
-            applications(items, root, &facts)?;
+            check(root, &facts)?;
         }
         if !row.properties.is_empty()
             && row.kind == K::Functor
@@ -5594,10 +5625,10 @@ mod definitions {
             return Err("definition.property");
         }
         for (i, (guard, body)) in row.cases.iter().enumerate() {
-            applications(items, guard, &facts)?;
+            check(guard, &facts)?;
             let mut context = facts.clone();
             context.push(guard.clone());
-            applications(items, body, &context)?;
+            check(body, &context)?;
             for (other, prior) in &row.cases[..i] {
                 context.push(other.clone());
                 let agree = if row.equals { Eq } else { Iff };
@@ -5711,7 +5742,7 @@ mod definitions {
                 Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
                     occurs(a, needle) || occurs(b, needle)
                 }
-                Not(a) | All(_, a) | Exists(_, a) => occurs(a, needle),
+                Select(_, _, a) | Not(a) | All(_, a) | Exists(_, a) => occurs(a, needle),
                 _ => false,
             }
     }
