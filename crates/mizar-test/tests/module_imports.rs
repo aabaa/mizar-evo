@@ -810,6 +810,7 @@ fn strict_import_formal_export() {
         problem::{ConcreteFormat, LogicProfile},
         translator::translate_source_sequent,
     };
+    use mizar_syntax::SyntaxKind as K;
     use serde_json::{Value, json};
 
     let w = Workspace::new();
@@ -854,6 +855,42 @@ fn strict_import_formal_export() {
         )
         .unwrap();
         source.validate_against(&ast, source.module()).unwrap();
+
+        // Check the direct grammar slots before a syntax consumer removes wrappers.
+        let mut slots = Vec::new();
+        for parent in ast.node_views() {
+            let kind = parent.syntax_kind();
+            let expected = match kind {
+                K::DefinitionParameter => K::QualifiedVariableSegment,
+                K::QuantifiedFormula => K::QuantifierVariableSegment,
+                K::PredicatePattern | K::BuiltinPredicateApplication | K::BinaryFormula => K::Token,
+                K::PredicateSegment => K::PredicateHead,
+                _ => continue,
+            };
+            let child = ast.node_view(parent.children()[1]).unwrap();
+            assert_eq!(child.syntax_kind(), expected);
+            let span = child.range();
+            slots.push((span.start, kind, &text[span.start..span.end]));
+        }
+        slots.sort_by_key(|slot| slot.0);
+        let expected: &[_] = if role == "definition" {
+            &[
+                (17, K::DefinitionParameter, "X, Y be set"),
+                (50, K::PredicatePattern, "c="),
+                (69, K::QuantifiedFormula, "x being object"),
+                (89, K::BuiltinPredicateApplication, "in"),
+                (102, K::BuiltinPredicateApplication, "in"),
+            ]
+        } else {
+            &[
+                (44, K::QuantifiedFormula, "X, Y, Z being set"),
+                (67, K::PredicateSegment, "c="),
+                (72, K::BinaryFormula, "&"),
+                (76, K::PredicateSegment, "c="),
+                (89, K::PredicateSegment, "c="),
+            ]
+        };
+        assert_eq!(slots, expected);
     }
     let p = &data["production"];
     let [row] = p["rows"].as_array().unwrap().as_slice() else {
@@ -1214,6 +1251,9 @@ fn strict_import_keeps_the_missing_inclusion_unproved() {
 
 #[test]
 fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
+    use mizar_frontend::cache_key::FrontendCacheKeys;
+    use serde_json::Value;
+
     let w = Workspace::new();
     let (old, export) = w.published();
     let before = w.reload(TRANSITIVITY, &old, &export).unwrap();
@@ -1251,6 +1291,42 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
         "source-sequent.export.inventory_mismatch"
     );
     let new_bytes = new_request.export().unwrap();
+    // Same written trees, different provider for the client's imported notation.
+    let previous: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut mixed: Value = serde_json::from_slice(&new_bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&mixed).unwrap(), new_bytes);
+    let old_syntax = &previous["syntax"];
+    let new_syntax = &mixed["syntax"];
+    for role in ["definition", "theorem"] {
+        for field in ["original", "preprocessing", "tokens", "ast"] {
+            assert_eq!(old_syntax[role][field], new_syntax[role][field]);
+        }
+    }
+    let check = check_imported_source_sequent(&after).unwrap();
+    let path = &check.source().source_context().unwrap().normalized_path;
+    let [prior, fresh] = [old_syntax, new_syntax].map(|syntax| {
+        let raw = syntax["theorem"]["cache_keys"].clone();
+        let bytes = serde_json::from_value::<Vec<u8>>(raw).unwrap();
+        let keys = FrontendCacheKeys::from_canonical_bytes(&bytes, path).unwrap();
+        assert_eq!(
+            keys.tokens.active_lexical_environment,
+            keys.active_lexical_environment.fingerprint
+        );
+        keys
+    });
+    assert_eq!(prior.source, fresh.source);
+    assert_ne!(
+        prior.tokens.active_lexical_environment,
+        fresh.tokens.active_lexical_environment
+    );
+    mixed["syntax"]["theorem"]["cache_keys"] = old_syntax["theorem"]["cache_keys"].clone();
+    let stale = serde_json::to_vec(&mixed).unwrap();
+    assert_eq!(
+        new_request
+            .validity_receipt(&publish_policy(), &stale, TRANSITIVE_LRAT, None)
+            .unwrap_err(),
+        "source-sequent.export.inventory_mismatch"
+    );
     assert_eq!(
         new_request
             .validity_receipt(
@@ -1270,7 +1346,6 @@ fn strict_import_binds_the_locked_dependency_even_with_equal_clauses() {
     assert_eq!(original.clauses(), problem.clauses());
     assert_ne!(original.target_vc(), problem.target_vc());
     assert_eq!(current.validate_stored(saved.record()).unwrap_err(), STALE);
-    let check = check_imported_source_sequent(&after).unwrap();
     let (_, vcs) = mizar_vc::generator::generate_source_sequent(&check, snapshot()).unwrap();
     assert_eq!(
         mizar_kernel::sat_encoding::EncodedSatProblem::from_source_sequent(

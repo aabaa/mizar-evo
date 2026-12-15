@@ -489,6 +489,15 @@ Keep each export with its own receipt because Cargo path identities can change.
 Replay detects substitutions by byte comparison. The receipt's `independent`
 classification concerns production evidence only.
 
+The [Formal syntax comparison](https://github.com/aabaa/mizar-evo-formal/blob/be616528a9e52276a30a848ffc52d5f227e15a55/tests/parsing/subsettrans/README.md)
+uses both units outside the import-free S0 fragment. Check direct children
+before removing wrappers. The definition pattern and both `in` applications
+have token heads. Each imported `c=` application has a `PredicateHead`,
+and the conjunction takes the `&` token directly. Keep definition parameters
+distinct from quantified groups. Switching `old.subset` to a byte-identical
+provider can preserve both trees while changing the client's lexical key.
+That key alone cannot authenticate the lock, prelude or lexical environment.
+
 Formal owns source fidelity and independent resolution for both paths.
 Before comparing obligations it needs the full prelude, parameter inhabitation
 and a license to introduce the definition over the earlier background.
