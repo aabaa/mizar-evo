@@ -3137,3 +3137,167 @@ fn registration_activation_needs_current_proof_and_policy() {
         assert_eq!(admit(&bad).unwrap_err(), reason, "{bad}");
     }
 }
+
+// §§17.4.4, 17.7.1. The two signed facts must agree on p, even when
+// their Attribute declarations also accept non-set objects.
+#[test]
+fn registration_joins_only_matching_signed_actuals() {
+    let source = "definition let p be object; let x be set;
+        attr Marked: x is p-marked means x = x; end;
+    definition let p,q be object; let x be set;
+        attr Barred: x is (p,q)-barred means x <> x; end;
+    definition let q,x be set; attr Lit: x is q-lit means x = x; end;
+    registration let p,q be set;
+        cluster Join: p-marked non (p,q)-barred -> q-lit for set; coherence by Lit;
+    end;
+    theorem Use: for a,b being set holds
+        for x being a-marked non (a,b)-barred set holds x qua b-lit set = x;";
+    admit(source).unwrap();
+    admit(&source.replace("p-marked non (p,q)-barred", "non (p,q)-barred p-marked")).unwrap();
+    for bad in [
+        source.replace("(a,b)-barred", "(b,a)-barred"),
+        source.replace("(a,b)-barred", "(b,b)-barred"),
+        source.replace("a-marked non", "non a-marked non"),
+        source.replace("a-marked non", "non"),
+        source.replace("a,b being set", "a being object holds for b being set"),
+        format!(
+            "definition struct Bag where field data -> set; end; end; {}",
+            source.replace("a,b being set", "a being Bag holds for b being set")
+        ),
+        source.replace("b-lit set", "a-lit set"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_discovers_distinct_instances_without_scope_search() {
+    let source = "definition let p,x be set;
+        attr Seed: x is p-seed means x = x;
+        attr Mid: x is p-mid means x = x;
+        attr Lit: x is p-lit means x = x;
+    end;
+    registration let p be set;
+        cluster Finish: p-mid -> p-lit for set; coherence by Lit;
+        cluster Back: p-lit -> p-mid for set; coherence by Mid;
+        cluster Start: p-seed -> p-mid for set; coherence by Mid;
+    end;
+    theorem Use: for a,b being set holds for x being a-seed b-seed set
+        holds x qua a-lit b-lit set = x;";
+    let fixture = local_source_frontend("relations", source);
+    let (native, symbols) = resolve_local(&fixture).unwrap();
+    let policy = VerifierPolicy::development();
+    let accepted = check_source_definitions(&native, symbols.env(), &policy).unwrap();
+    assert_eq!(
+        check_source_definitions(&native, symbols.env(), &policy).unwrap(),
+        accepted
+    );
+    for bad in [
+        source.replace("a-seed b-seed", "a-seed"),
+        source.replace("a-seed b-seed", ""),
+        source
+            .replace("let p be set;", "let p,q be set;")
+            .replace("p-seed -> p-mid", "p-seed -> q-mid"),
+        source.replace("b-lit set = x;", "b-lit set = x & b qua a-lit set = b;"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_requires_the_exact_dependent_mode() {
+    let source = "definition let p be set;
+        mode FamilyDef: Family of p is set;
+        mode OtherDef: Other of p is set; end;
+    definition let p,x be set; attr Lit: x is p-lit means x = x; end;
+    definition let x be set; attr Warm: x is warm means x = x; end;
+    registration let p be set;
+        cluster Rule: warm -> p-lit for Family of p; coherence by Lit;
+    end;
+    theorem Use: for a,b being set holds for x being warm Family of a
+        holds x = x qua a-lit Family of a;";
+    admit(source).unwrap();
+    let lit = source.replace("a-lit Family of a", "a-lit set");
+    for bad in [
+        lit.replace("warm Family of a", "warm Other of a"),
+        lit.replace("warm Family of a", "warm Family of b"),
+        lit.replace("warm Family of a", "warm set"),
+        source.replace("a-lit Family of a", "b-lit set"),
+        source.replace("a-lit Family of a", "a-lit Family of b"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_matches_selected_nested_applications() {
+    let source = "definition let x be set;
+        func Boxed: boxed(x) -> set equals x;
+        func Other: other(x) -> set equals x; end;
+    definition let x,y,z be set; func Pick: pick(x,y,z) -> set equals x; end;
+    definition let p,x be set;
+        attr Marked: x is p-marked means x = x;
+        attr Lit: x is p-lit means x = x; end;
+    registration let p,q be set;
+        cluster Rule: pick(boxed(q),p,q) -> q-lit for p-marked set; coherence by Lit;
+        cluster Seed: pick(boxed(q),p,q) -> p-marked for set; coherence by Marked;
+    end;
+    theorem Use: for a,b being set holds pick(boxed(b),a,b) qua b-lit set = pick(boxed(b),a,b);";
+    admit(source).unwrap();
+    for bad in [
+        source.replace("boxed(b)", "other(b)"),
+        source.replace("boxed(b),a,b", "boxed(b),a,a"),
+        source.replace("for p-marked", "for q-marked"),
+        source.replace("b-lit set", "a-lit set"),
+        source.replace("pick(boxed(b),a,b)", "boxed(b)"),
+    ] {
+        assert_eq!(
+            admit(&bad).unwrap_err(),
+            "checker.registration.unsupported_view",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_keeps_the_subject_fresh_and_refuses_incomplete_matching() {
+    let defs = "definition let p,x be set;
+        attr Marked: x is p-marked means x = x;
+        attr Same: x is p-same means x = p; end;";
+    let rule = "registration let p be set;
+        cluster Capture: p-marked -> p-same for set; coherence by Same; end;";
+    assert_eq!(
+        admit(&format!("{defs} {rule}")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    assert_eq!(
+        admit(&format!(
+            "{defs} {}",
+            rule.replace("p be set", "p be object")
+        ))
+        .unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+    let view = "theorem Use: for a,b,c,d,e,f,g,h,i being set holds
+        for x being a-marked b-marked c-marked d-marked e-marked f-marked g-marked h-marked i-marked set
+        holds x qua a-marked set = x;";
+    admit(&format!("{defs} {view}")).unwrap();
+    let wide = "registration let p,q,r,s be set;
+        cluster Wide: p-marked q-marked r-marked s-marked -> s-marked for set; coherence by Marked; end;";
+    assert_eq!(
+        admit(&format!("{defs} {wide} {view}")).unwrap_err(),
+        "checker.registration.incomplete"
+    );
+}

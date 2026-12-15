@@ -1083,6 +1083,30 @@ struct SetView {
     subject: E,
     baseline: E,
     target: E,
+    non_sets: BTreeSet<usize>,
+}
+
+impl SetView {
+    // Mutate only a candidate substitution. A failed match discards it.
+    fn matches(&self, pattern: &E, actual: &E, slots: &mut [Option<E>]) -> bool {
+        match (pattern, actual) {
+            (E::Var(i), _) => {
+                if matches!(actual, E::Var(v) if self.non_sets.contains(v)) {
+                    return false;
+                }
+                slots[*i].get_or_insert_with(|| actual.clone()) == actual
+            }
+            (E::App(i, args), E::App(j, terms)) => {
+                i == j
+                    && args.len() == terms.len()
+                    && args
+                        .iter()
+                        .zip(terms)
+                        .all(|(p, t)| self.matches(p, t, slots))
+            }
+            _ => false,
+        }
+    }
 }
 
 impl DefinitionSequence<'_> {
@@ -1102,6 +1126,7 @@ impl DefinitionSequence<'_> {
         use crate::cluster_trace::{
             ClusterClosureStatus, ClusterFactFingerprint, ClusterFactInput, ClusterReplayStatus,
             ClusterRuleDraft, ClusterRuleInput, ClusterRuleKind, ClusterTraceBuilder,
+            ClusterTraversalConfig,
         };
 
         let active = database
@@ -1110,8 +1135,8 @@ impl DefinitionSequence<'_> {
             .filter_map(|a| Some((a.source().symbol()?, a)))
             .collect::<BTreeMap<_, _>>();
         for view in &self.views {
-            // The view fixes both the subject and the set radix. Only ordered
-            // prefix arguments are substituted, simultaneously, from the call.
+            // Keep structural keys until the trace boundary. A Mode key records
+            // the exact declared guard and can never be a rule conclusion.
             let episode = format!("{:?}:set:{:?}", view.range, view.subject);
             let actuals = match &view.subject {
                 E::App(_, args) => Some(args.as_slice()),
@@ -1135,7 +1160,7 @@ impl DefinitionSequence<'_> {
                     let (subject, prefix) = terms.split_last().ok_or_else(invalid)?;
                     let attr = &self.items[*i];
                     if subject != pattern
-                        || attr.kind != S::Attribute
+                        || !matches!(attr.kind, S::Attribute | S::Mode)
                         || attr.assumption != E::True
                         || attr.parameters.iter().any(|g| *g != E::True)
                     {
@@ -1147,13 +1172,11 @@ impl DefinitionSequence<'_> {
                             return Err(invalid());
                         };
                         loci.push(match args {
-                            Some(args) => args.get(*v).ok_or_else(invalid)?,
-                            None => term,
+                            Some(args) => args.get(*v).ok_or_else(invalid)?.clone(),
+                            None => term.clone(),
                         });
                     }
-                    facts.push(ClusterFactFingerprint::new(format!(
-                        "{episode}:{negative}:{i}:{loci:?}"
-                    )));
+                    facts.push((negative, *i, loci));
                     let Some(next) = rest else { break };
                     guard = next;
                 }
@@ -1164,8 +1187,15 @@ impl DefinitionSequence<'_> {
             } else {
                 &view.subject
             };
-            let seeds = keys(&view.baseline, base, actuals)?
+            let fingerprint = |(negative, i, loci): &(bool, usize, Vec<E>)| {
+                ClusterFactFingerprint::new(format!("{episode}:{negative}:{i}:{loci:?}"))
+            };
+            let mut known = keys(&view.baseline, base, actuals)?
                 .into_iter()
+                .collect::<BTreeSet<_>>();
+            let seeds = known
+                .iter()
+                .map(&fingerprint)
                 .map(|fact| {
                     ClusterFactInput::new(
                         fact.clone(),
@@ -1176,71 +1206,143 @@ impl DefinitionSequence<'_> {
                     )
                 })
                 .collect::<Vec<_>>();
-            let mut rules = Vec::new();
-            // Only source clusters with coherence have subjects. An existential
-            // registration or an ordinary theorem can never supply a rule.
-            for (&index, pattern) in self.cluster_subjects.range(..view.prefix) {
-                let item = &self.items[index];
-                let Some(active) = active.get(&item.symbol) else {
-                    continue;
-                };
-                if active.pattern().as_str() != format!("{item:?}") {
+            // Bound both the live substitutions per join and the total matching
+            // work across rounds. Saturation of either limit cannot certify a view.
+            let limits = ClusterTraversalConfig::default();
+            let mut budget = limits.max_generated_facts * limits.max_cluster_depth;
+            loop {
+                let mut rules = Vec::new();
+                let mut outputs = BTreeSet::new();
+                let mut dependent = false;
+                // Only source clusters with coherence have subjects. An existential
+                // registration or an ordinary theorem can never supply a rule.
+                for (&index, pattern) in self.cluster_subjects.range(..view.prefix) {
+                    let item = &self.items[index];
+                    let Some(active) = active.get(&item.symbol) else {
+                        continue;
+                    };
+                    if active.pattern().as_str() != format!("{item:?}") {
+                        return Err("checker.registration.replay".into());
+                    }
+                    let mut slots = vec![None; item.parameters.len()];
+                    let (kind, law) = match (pattern, &item.cases[0].1) {
+                        (E::Var(i), E::All(j, law)) if i == j => {
+                            (ClusterRuleKind::Conditional, law.as_ref())
+                        }
+                        (E::App(..), law) if view.matches(pattern, &view.subject, &mut slots) => {
+                            (ClusterRuleKind::Functorial, law)
+                        }
+                        _ => continue,
+                    };
+                    let E::Implies(guard, result) = law else {
+                        return Err(invalid());
+                    };
+                    let SourceAnchor::Range(range) = active.source().origin().anchor() else {
+                        return Err(invalid());
+                    };
+                    // Only an existing premise may supply a remaining locus. Join
+                    // shared slots by structural identity, never by logical equality.
+                    let mut bindings = vec![slots];
+                    for (sign, head, args) in keys(guard, pattern, None)? {
+                        // The trace builder checks every grounded premise, even
+                        // when it supplies no new binding.
+                        if bindings.iter().all(|b| b.iter().all(Option::is_some)) {
+                            break;
+                        }
+                        if args.is_empty() {
+                            continue;
+                        }
+                        dependent = true;
+                        let mut next = Vec::new();
+                        for (negative, i, actuals) in &known {
+                            if (*negative, *i) != (sign, head) || args.len() != actuals.len() {
+                                continue;
+                            }
+                            for binding in &bindings {
+                                budget = budget
+                                    .checked_sub(1)
+                                    .ok_or("checker.registration.incomplete")?;
+                                let mut candidate = binding.clone();
+                                if args
+                                    .iter()
+                                    .zip(actuals)
+                                    .all(|(p, t)| view.matches(p, t, &mut candidate))
+                                {
+                                    if next.len() == limits.max_generated_facts {
+                                        return Err("checker.registration.incomplete".into());
+                                    }
+                                    next.push(candidate);
+                                }
+                            }
+                        }
+                        bindings = next;
+                    }
+                    for binding in bindings {
+                        let Some(args) = binding.into_iter().collect::<Option<Vec<_>>>() else {
+                            continue;
+                        };
+                        let premises = keys(guard, pattern, Some(&args))?
+                            .iter()
+                            .map(&fingerprint)
+                            .collect::<Vec<_>>();
+                        for key in keys(result, pattern, Some(&args))? {
+                            let fact = fingerprint(&key);
+                            outputs.insert(key);
+                            rules.push(
+                                ClusterRuleInput::new(ClusterRuleDraft {
+                                    registration: active.id(),
+                                    kind,
+                                    trigger: active.trigger().clone(),
+                                    source_type: episode.clone().into(),
+                                    generated_attribute: fact.as_str().into(),
+                                    generated_type: episode.clone().into(),
+                                    generated_fact: fact,
+                                    rule_fingerprint: active.pattern().as_str().into(),
+                                    source_range: *range,
+                                })
+                                .with_antecedents(premises.iter().cloned()),
+                            );
+                        }
+                    }
+                }
+                let closure = ClusterTraceBuilder::default().close(
+                    database,
+                    self.source.source_id(),
+                    self.source.module().clone(),
+                    seeds.clone(),
+                    rules,
+                );
+                if closure.status() != ClusterClosureStatus::Complete
+                    || !closure.diagnostics().is_empty()
+                {
+                    return Err("checker.registration.incomplete".into());
+                }
+                let replay = closure.trace().replay(database, seeds.clone());
+                if replay.status() != ClusterReplayStatus::Valid
+                    || replay.replayed_facts() != closure.closure_facts()
+                {
                     return Err("checker.registration.replay".into());
                 }
-                let (kind, law) = match (pattern, &item.cases[0].1, &view.subject) {
-                    (E::Var(0), E::All(0, law), _) => (ClusterRuleKind::Conditional, law.as_ref()),
-                    (E::App(i, _), law, E::App(j, _)) if i == j => {
-                        (ClusterRuleKind::Functorial, law)
-                    }
-                    _ => continue,
-                };
-                let E::Implies(guard, result) = law else {
-                    return Err(invalid());
-                };
-                let SourceAnchor::Range(range) = active.source().origin().anchor() else {
-                    return Err(invalid());
-                };
-                let premises = keys(guard, pattern, actuals)?;
-                for fact in keys(result, pattern, actuals)? {
-                    rules.push(
-                        ClusterRuleInput::new(ClusterRuleDraft {
-                            registration: active.id(),
-                            kind,
-                            trigger: active.trigger().clone(),
-                            source_type: episode.clone().into(),
-                            generated_attribute: fact.as_str().into(),
-                            generated_type: episode.clone().into(),
-                            generated_fact: fact,
-                            rule_fingerprint: active.pattern().as_str().into(),
-                            source_range: *range,
-                        })
-                        .with_antecedents(premises.iter().cloned()),
+                // New dependent instances may use only replayed facts. Rebuild
+                // from the original seeds so depths and first support are preserved.
+                if dependent {
+                    let before = known.len();
+                    known.extend(
+                        outputs
+                            .into_iter()
+                            .filter(|key| replay.replayed_facts().contains(&fingerprint(key))),
                     );
+                    if known.len() != before {
+                        continue;
+                    }
                 }
-            }
-            let closure = ClusterTraceBuilder::default().close(
-                database,
-                self.source.source_id(),
-                self.source.module().clone(),
-                seeds.clone(),
-                rules,
-            );
-            if closure.status() != ClusterClosureStatus::Complete
-                || !closure.diagnostics().is_empty()
-            {
-                return Err("checker.registration.incomplete".into());
-            }
-            let replay = closure.trace().replay(database, seeds);
-            if replay.status() != ClusterReplayStatus::Valid
-                || replay.replayed_facts() != closure.closure_facts()
-            {
-                return Err("checker.registration.replay".into());
-            }
-            if !keys(&view.target, &view.subject, None)?
-                .iter()
-                .all(|fact| replay.replayed_facts().contains(fact))
-            {
-                return Err("checker.registration.unsupported_view".into());
+                if !keys(&view.target, &view.subject, None)?
+                    .iter()
+                    .all(|key| replay.replayed_facts().contains(&fingerprint(key)))
+                {
+                    return Err("checker.registration.unsupported_view".into());
+                }
+                break;
             }
         }
         Ok(())
@@ -1397,6 +1499,11 @@ impl Definitions<'_> {
                     subject: subject.clone(),
                     baseline,
                     target,
+                    non_sets: self
+                        .scope
+                        .iter()
+                        .filter_map(|(_, i, radix, _)| (*radix != Radix::Set).then_some(*i))
+                        .collect(),
                 });
                 return Ok((subject, Radix::Set));
             }
@@ -2041,31 +2148,38 @@ impl Definitions<'_> {
                     .position(|id| r.text(*id) == Ok("->"))
                     .ok_or_else(invalid)?;
                 let (left, right) = (&chain[..arrow], &chain[arrow + 1..]);
-                if left.is_empty() || right.is_empty() || *assumption != E::True {
+                if left.is_empty()
+                    || right.is_empty()
+                    || *assumption != E::True
+                    || self
+                        .scope
+                        .iter()
+                        .any(|(_, _, radix, g)| *radix != Radix::Set || *g != E::True)
+                {
                     return Err(invalid());
                 }
                 let conditional = form == &K::ConditionalRegistration;
                 let subject = if conditional {
-                    if !parameters.is_empty() {
-                        return Err(invalid());
-                    }
-                    E::Var(0)
+                    E::Var(parameters.len())
                 } else {
                     let [term] = left else { return Err(invalid()) };
                     let (app, _) = self.term(*term)?;
-                    let E::App(i, args) = &app else {
+                    if !matches!(app, E::App(..)) {
                         return Err(invalid());
-                    };
-                    if !args.iter().cloned().eq((0..parameters.len()).map(E::Var))
-                        || self
-                            .scope
-                            .iter()
-                            .any(|(_, _, radix, g)| *radix != Radix::Set || *g != E::True)
-                        || self.roots[*i].domains.iter().any(|t| *t != Radix::Set)
-                        || self.items[*i].parameters.iter().any(|g| *g != E::True)
-                        || self.items[*i].assumption != E::True
-                    {
-                        return Err(invalid());
+                    }
+                    let mut terms = vec![&app];
+                    while let Some(term) = terms.pop() {
+                        match term {
+                            E::Var(_) => {}
+                            E::App(i, args)
+                                if self.roots[*i].domains.iter().all(|t| *t == Radix::Set)
+                                    && self.items[*i].parameters.iter().all(|g| *g == E::True)
+                                    && self.items[*i].assumption == E::True =>
+                            {
+                                terms.extend(args)
+                            }
+                            _ => return Err(invalid()),
+                        }
                     }
                     app
                 };
@@ -2087,7 +2201,7 @@ impl Definitions<'_> {
                 item.cases.push((
                     E::True,
                     if conditional {
-                        E::All(0, implication.into())
+                        E::All(parameters.len(), implication.into())
                     } else {
                         implication
                     },
