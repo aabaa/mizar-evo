@@ -48,7 +48,7 @@ reason and zero searches before search. Require genuine search on semantic non-p
    foreign evidence or policy at the responsible stage.
 5. Delete only the second inclusion. Export the well-formed obligation,
    require real search non-proof and no success receipt.
-6. Import SubsetDef for SubsetTrans. Compare both syntax inputs, pinned
+6. Import SubsetDef for SubsetTrans. Compare [both syntax inputs](../../../../tests/coverage/subsettrans_syntax.tsv), pinned
    contract, citation, P, translation and separate receipt with M1b and
    SAT-UNIFY. Refuse changed origin, dependency version (even equal CNF),
    inventory, development policy, wrong witness and foreign receipt.
