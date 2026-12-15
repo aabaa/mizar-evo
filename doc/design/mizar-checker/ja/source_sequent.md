@@ -50,12 +50,18 @@ object/set の適用ではロック済みソースの別名の束縛を再検査
 object 型の要素を許し、結果の静的型は set とする。列挙内でも定義中の記号への自己参照は
 `checker.definition.circular` として拒否する。
 
-`check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。論理ガードが真でも静的な拡大は set から object のみである。
+`check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。set と Structure は object に拡大できる。Structure から set への拡大は認めない。
 
 定義ブロック内で単独の、パラメータのない Structure には、組込み set 型で既定値がなく
 名前の異なる格納フィールドだけを認める。`DefinitionSequence::structure` は宣言の識別子ごとに
 [検査済みのメンバー](source_structure_semantics.md)を保持する。`DefinitionRole::Structure` は
-添字の順序を保つが、引用、Mode、項、set への静的変換は提供しない。
+添字の順序を保ち、引用、Mode、コンストラクタ項は提供しない。
+
+述語の仮引数と全称量化の束縛変数には、先行する上記の Structure を使える。
+その宣言の添字を束縛変数に適用した式をガードとし、静的な引数検査でも同じ添字を照合する。
+束縛変数の直接のフィールドについて、`DefinitionExpr::Select` は宣言の添字、検査済みの
+メンバー列での位置、対象の変数を保持する。選択したフィールドの静的型は set とする。
+Structure の存在量化、セレクタ呼び出し、連鎖アクセスは未対応である。
 
 二項中置述語と `P(A)` や `P(A,B)` のような前置述語の新規宣言を扱う。
 前置述語の適用では引数列の括弧の有無にかかわらず、実引数の記述順と重複を保つ。

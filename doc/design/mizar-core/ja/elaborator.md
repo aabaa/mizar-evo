@@ -27,6 +27,8 @@ theorem は `PendingAutomaticProof` のままで、途中の証明事実・引�
 `SourceStructureCoreNormalizer::lower_declaration` は[ローカル構造体](../../mizar-checker/ja/source_sequent.md)に
 同じ有限レコード表現を用いる。各フィールドに新しい変数を割り当て、全変数の set ガードの下で
 宣言位置に集約値のガード、各フィールド位置に射影の等式を要求する。値の相異は仮定しない。
+別途、全フィールドに空集合を入れた閉じた集約値のガードを要求する。また新しい変数に
+構造体のガードだけを仮定し、各フィールドの選択結果に set ガードを要求する。
 
 状態: `mizar-core` task 7 のモジュール仕様。この文書は task 8-13 の
 task-local design であり、[architecture 06](../../architecture/ja/06.elaboration_and_core_ir.md)

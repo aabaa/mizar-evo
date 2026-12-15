@@ -22111,7 +22111,7 @@ pub fn normalize_source_membership_proof(
 }
 
 impl SourceStructureCoreNormalizer {
-    /// Generates the constructor laws only for a sealed local declaration.
+    /// Generates constructor, inhabitation and selector goals for a sealed local declaration.
     pub fn lower_declaration(
         sequence: &crate::source_sequent::DefinitionSequence<'_>,
         symbol: &SymbolId,
@@ -22157,6 +22157,38 @@ impl SourceStructureCoreNormalizer {
             lower.current_source = member.source_range();
             let left = lower.select(member.symbol(), record);
             let goal = lower.formula(CoreFormulaKind::Equals { left, right });
+            lower.obligation(
+                goal,
+                vec![domain],
+                member.source_range(),
+                ObligationSeedKind::DefinitionCorrectness,
+            );
+        }
+
+        // A definition parameter needs a closed witness, independent of its uses.
+        lower.current_source = structure.source_range();
+        let empty = lower.term_node(CoreTermKind::SetEnum(vec![]));
+        let fields = structure
+            .members()
+            .iter()
+            .map(|m| (m.symbol().clone(), empty))
+            .collect();
+        let witness = lower.aggregate(&ty, fields)?;
+        let inhabited = lower.guard(&ty, witness)?;
+        lower.obligation(
+            inhabited,
+            vec![],
+            structure.source_range(),
+            ObligationSeedKind::DefinitionCorrectness,
+        );
+
+        // A bound receiver need not be in the constructor image.
+        let (_, receiver) = lower.variable();
+        let domain = lower.guard(&ty, receiver)?;
+        for member in structure.members() {
+            lower.current_source = member.source_range();
+            let selected = lower.select(member.symbol(), receiver);
+            let goal = lower.guard(member.ty(), selected)?;
             lower.obligation(
                 goal,
                 vec![domain],

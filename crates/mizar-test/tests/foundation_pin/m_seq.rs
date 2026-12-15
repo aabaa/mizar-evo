@@ -1944,7 +1944,7 @@ end;";
     assert_eq!(structure.spelling(), "FolSignature");
     let core = SourceStructureCoreNormalizer::lower_declaration(&sequence, &item.symbol).unwrap();
     let result = check_finite_structure(&core).unwrap();
-    assert_eq!(result.goals().len(), 5);
+    assert_eq!(result.goals().len(), 10);
     let domain = core.obligation_seeds().iter().next().unwrap().1.context[0];
     let CoreFormulaKind::And(guards) = &core.formulas().get(domain).unwrap().kind else {
         panic!("tuple domain")
@@ -2004,6 +2004,63 @@ end;";
         }
     }
     assert!(check_finite_structure(&CoreIr::try_new(changed).unwrap()).is_none());
+
+    let mut extra = core.obligation_seeds().iter().skip(5);
+    let (_, witness) = extra.next().unwrap();
+    assert_eq!(witness.kind, ObligationSeedKind::DefinitionCorrectness);
+    assert!(witness.context.is_empty());
+    let CoreFormulaKind::Atom { predicate, args } =
+        &core.formulas().get(witness.goal.unwrap()).unwrap().kind
+    else {
+        panic!("closed witness guard")
+    };
+    assert_eq!(predicate, &item.symbol);
+    let [aggregate] = args.as_slice() else {
+        panic!("one witness")
+    };
+    assert!(
+        matches!(&core.terms().get(*aggregate).unwrap().kind, CoreTermKind::SetEnum(pairs) if pairs.len() == 4)
+    );
+    let mut empty = subset_core_parts(&core);
+    empty.terms.get_mut(*aggregate).unwrap().kind = CoreTermKind::SetEnum(vec![]);
+    assert!(check_finite_structure(&CoreIr::try_new(empty).unwrap()).is_none());
+
+    for member in structure.members() {
+        let (id, seed) = extra.next().unwrap();
+        assert_eq!(seed.kind, ObligationSeedKind::DefinitionCorrectness);
+        let [guard] = seed.context.as_slice() else {
+            panic!("receiver guard")
+        };
+        let CoreFormulaKind::Atom { predicate, args } = &core.formulas().get(*guard).unwrap().kind
+        else {
+            panic!("structure guard")
+        };
+        assert_eq!(predicate, &item.symbol);
+        let [base] = args.as_slice() else {
+            panic!("one receiver")
+        };
+        assert!(
+            matches!(core.terms().get(*base).unwrap().kind, CoreTermKind::Var(v) if !variables.contains(&v))
+        );
+        let CoreFormulaKind::TypePred { subject, ty } =
+            &core.formulas().get(seed.goal.unwrap()).unwrap().kind
+        else {
+            panic!("selector result guard")
+        };
+        assert_eq!(ty.as_str(), "set");
+        assert_eq!(
+            core.terms().get(*subject).unwrap().kind,
+            CoreTermKind::Select {
+                selector: member.symbol().clone(),
+                base: *base
+            }
+        );
+        for context in [vec![], vec![witness.goal.unwrap()]] {
+            let mut changed = subset_core_parts(&core);
+            changed.obligation_seeds.get_mut(id).unwrap().context = context;
+            assert!(check_finite_structure(&CoreIr::try_new(changed).unwrap()).is_none());
+        }
+    }
     let policy = VerifierPolicy::development();
     for _ in 0..2 {
         assert_eq!(
@@ -2094,14 +2151,199 @@ fn definition_structure_refuses_unchecked_shapes_and_uses() {
         admit(&format!("{block} {block}")).unwrap_err(),
         "resolver.DuplicateDeclaration"
     );
+    // EN §3.7.3. A universal type guard needs no independent witness.
+    admit(&format!(
+        "{block} theorem Bad: for x being Box holds x = x;"
+    ))
+    .unwrap();
     for use_site in [
-        "theorem Bad: for x being Box holds x = x;",
+        "theorem Bad: for x being Box holds x.missing = x;",
         "definition func Bad: bad -> set equals Box; end;",
     ] {
         assert_eq!(
             admit(&format!("{block} {use_site}")).unwrap_err(),
             "checker.definition.unknown",
             "{use_site}"
+        );
+    }
+}
+
+#[test]
+fn definition_structure_predicate_fields() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, And, App, Implies, Member, Select, True, Var},
+    };
+    let text = "definition
+  struct FolSignature where
+    field functions -> set;
+    field predicates -> set;
+    field function_arities -> set;
+    field predicate_arities -> set;
+  end;
+end;
+definition let A,B be set; pred Graph: graph(A,B) means A = B; end;
+definition
+  let S be FolSignature;
+  pred FolSignatureDef: fol_signature(S) means
+    (for f being set st f in S.functions holds f in S.function_arities) &
+    graph(S.predicate_arities, S.predicates);
+end;
+definition let x be object; let T be FolSignature;
+  pred Client: client(x,T) means fol_signature(T) & x in T.functions;
+end;";
+    let renamed = text.replace("FolSignature", "Language").replace(
+        "functions -> set;\n    field predicates",
+        "predicates -> set;\n    field functions",
+    );
+    for (src, functions, predicates) in [(text, 0, 1), (&renamed, 1, 0)] {
+        let output = local_source_frontend("syntax", src);
+        let (source, symbols) = resolve_local(&output).unwrap();
+        let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+        let [_, _, predicate, client] = sequence.items() else {
+            panic!("four definitions")
+        };
+        assert_eq!(predicate.parameters, [App(0, vec![Var(0)])]);
+        let [(True, And(left, right))] = predicate.cases.as_slice() else {
+            panic!("conjunction")
+        };
+        let All(f, body) = left.as_ref() else {
+            panic!("nested quantifier")
+        };
+        assert_ne!(*f, 0);
+        let field = |i| Select(0, i, Var(0).into());
+        assert_eq!(
+            **body,
+            Implies(
+                Member(Var(*f).into(), field(functions).into()).into(),
+                Member(Var(*f).into(), field(2).into()).into()
+            )
+        );
+        assert_eq!(**right, App(1, vec![field(3), field(predicates)]));
+        assert_eq!(client.parameters, [True, App(0, vec![Var(1)])]);
+        assert_eq!(
+            client.cases,
+            [(
+                True,
+                And(
+                    App(2, vec![Var(1)]).into(),
+                    Member(Var(0).into(), Select(0, functions, Var(1).into()).into()).into()
+                )
+            )]
+        );
+        let ids = sequence
+            .items()
+            .iter()
+            .map(|row| row.symbol.clone())
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            assert_eq!(
+                check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+                    .unwrap(),
+                ids
+            );
+        }
+    }
+}
+
+#[test]
+fn definition_structure_guarded_calls() {
+    let owner = "definition struct Box where field data -> set; field keys -> set; end; end;";
+    let guarded = "definition let S be Box; assume S.keys in S.data;
+        pred Used: used(S) means S = S; end;";
+    let client = "pred Client: client(T,U) means used(U); end;";
+    let start = format!("{owner} {guarded} definition let T,U be Box;");
+    admit(&format!("{start} assume U.keys in U.data; {client}")).unwrap();
+    for guard in ["", "assume T.keys in T.data;", "assume U.data in U.keys;"] {
+        assert_eq!(
+            admit(&format!("{start} {guard} {client}")).unwrap_err(),
+            "kernel.definition.application_guard"
+        );
+    }
+
+    let other = "definition struct Bag where field data -> set; field content -> set; end; end;";
+    assert_eq!(
+        admit(&format!("{owner} {other} theorem Bad: for x being Box holds for y being Bag holds x.data = y.data;")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for (body, reason) in [
+        (
+            "let x be set; pred P: check(x) means x.data = x;",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be object; pred P: check(x) means x.data = x;",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be Box; pred P: check(x) means x in x;",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be Box; pred P: check(x) means x qua set = x;",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be Box; pred P: check(x) means x.data qua Box = x;",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be Box; pred P: check(x) means x.content = x;",
+            "checker.definition.unknown",
+        ),
+        (
+            "let x be Bag; pred P: check(x) means used(x);",
+            "checker.definition.operand_type",
+        ),
+        (
+            "let x be set; pred P: check(x) means used(x);",
+            "checker.definition.operand_type",
+        ),
+        // A pending prefix name is still an unsupported inline predicate.
+        (
+            "let x be Box; pred P: check(x) means check(x);",
+            CHECKER_REFUSAL,
+        ),
+        (
+            "let x be Box; func F: field_of(x) -> set equals x.data;",
+            CHECKER_REFUSAL,
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{owner} {other} {guarded} definition {body} end;")).unwrap_err(),
+            reason,
+            "{body}"
+        );
+    }
+    assert_eq!(
+        admit(&format!(
+            "{owner} definition let x be Box; pred P: check(x) means later(x.data) = x.keys; end;
+            definition let A be set; func Later: later(A) -> set equals A; end;"
+        ))
+        .unwrap_err(),
+        "checker.definition.unknown"
+    );
+    for claim in [
+        "ex x being Box st x = x",
+        "for x being Box holds x.data(x) = x",
+        "for x being Box holds x.data.keys = x.data",
+    ] {
+        assert_eq!(
+            admit(&format!("{owner} theorem Bad: {claim};")).unwrap_err(),
+            CHECKER_REFUSAL
+        );
+    }
+
+    let claim = format!(
+        "{owner} definition let X be object; let A be set;
+        pred Inside: inside(X,A) means X in A; end;
+        theorem Use: for x being Box holds inside(x,x.data) iff x in"
+    );
+    admit(&format!("{claim} x.data by Inside;")).unwrap();
+    for bad in ["x.data;", "x.keys by Inside;"] {
+        assert_eq!(
+            admit(&format!("{claim} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved"
         );
     }
 }

@@ -28,7 +28,9 @@ membership from the cited direct bound; it creates no generic IR, empty VC recei
 for a [sealed local structure](../../mizar-checker/en/source_sequent.md#local-definitions).
 Give each field a fresh variable. Under their joint set guard, require the
 aggregate guard at the declaration and each projection equation at its field.
-There is no distinctness assumption on the values.
+There is no distinctness assumption on the values. Separately require the
+guard of the closed aggregate with every field empty. For a fresh receiver
+under the structure guard alone, require each selected field's set guard.
 
 Status: `mizar-core` task 7 module specification. This document is the
 normative task-local design for tasks 8-13. It refines
