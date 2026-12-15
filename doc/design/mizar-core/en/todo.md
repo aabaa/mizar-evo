@@ -1,5 +1,6 @@
 # mizar-core TODO
 
+- [A-GHOST](../../task_contracts/en/A-GHOST.md)
 - [A-STATE](../../task_contracts/en/A-STATE.md)
 
 - [ ] [EXEC-01](../../task_contracts/en/EXEC-01.md) / [EXEC-02](../../task_contracts/en/EXEC-02.md) / [EXEC-03](../../task_contracts/en/EXEC-03.md) — Coordinate value/refinement contracts, shared executable semantics and measured memory optimization; existing Core/CFG and R2 producers unchanged.

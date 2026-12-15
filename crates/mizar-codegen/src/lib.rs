@@ -56,19 +56,22 @@ pub fn emit_boolean(
         format!("    pub fn r#{name}(input: &bool) -> bool {{"),
         &algorithm.source,
     )?;
-    let dependencies = checked.dependencies();
+    // Discover helpers only from retained operands. Proof-only dependencies
+    // stay bound by validation but have no Rust body or invocation.
+    let mut dependencies = Vec::new();
     sequence(
         checked,
         flow,
         &algorithm.statements,
         2,
-        dependencies,
+        &mut dependencies,
         supervised,
         &mut emit,
     )?;
     // Private Rust items share the root's namespace for this invocation. The
     // export's source map belongs to the root, never project child offsets onto it.
-    for (index, child) in dependencies.iter().enumerate() {
+    let mut index = 0;
+    while let Some(&child) = dependencies.get(index) {
         let (core, cfg, _) = child.program();
         let (id, algorithm) = core.algorithms().iter().next().ok_or_else(invalid)?;
         let flow = cfg
@@ -83,7 +86,7 @@ pub fn emit_boolean(
             flow,
             &algorithm.statements,
             3,
-            dependencies,
+            &mut dependencies,
             supervised,
             &mut |line, _| {
                 rust.push_str(&line);
@@ -92,6 +95,7 @@ pub fn emit_boolean(
             },
         )?;
         rust.push_str("        }\n");
+        index += 1;
     }
     rust.push_str("    }\n}\n");
     Ok((rust, map))
@@ -99,12 +103,12 @@ pub fn emit_boolean(
 
 // Use the structured regions of the checked CFG to emit each continuation
 // exactly once. A join after a branch must see the writes on the taken edge.
-fn sequence(
-    checked: &BooleanAlgorithmValidation<'_>,
+fn sequence<'a>(
+    checked: &'a BooleanAlgorithmValidation<'a>,
     flow: &ControlFlowIr,
     body: &[CoreAlgorithmStmtId],
     depth: usize,
-    dependencies: &[&BooleanAlgorithmValidation<'_>],
+    dependencies: &mut Vec<&'a BooleanAlgorithmValidation<'a>>,
     supervised: bool,
     emit: &mut impl FnMut(String, &CoreSourceRef) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -118,21 +122,30 @@ fn sequence(
         .first()
         .ok_or_else(invalid)?
         .var;
-    let term = |mut id| {
+    let slot = |var| {
+        flow.locals
+            .iter()
+            .filter(|(_, local)| !local.ghost)
+            .position(|(_, local)| local.binder.var == var)
+            .ok_or_else(invalid)
+    };
+    let term = |mut id, dependencies: &mut Vec<&'a BooleanAlgorithmValidation<'a>>| {
         let mut calls = Vec::new();
         let mut value = loop {
             match &core.terms().get(id).ok_or_else(invalid)?.kind {
                 CoreTermKind::Var(v) if *v == parameter => break "*input".to_owned(),
-                CoreTermKind::Var(v) => break format!("v{}", v.index()),
+                CoreTermKind::Var(v) => break format!("v{}", slot(*v)?),
                 CoreTermKind::Numeral(n) if n == "0" => break "false".into(),
                 CoreTermKind::Numeral(n) if n == "1" => break "true".into(),
                 CoreTermKind::Apply { functor, args } => {
                     let [arg] = args.as_slice() else {
                         return Err(invalid());
                     };
-                    let index = dependencies
+                    let child = checked
+                        .dependencies()
                         .iter()
-                        .position(|d| {
+                        .copied()
+                        .find(|d| {
                             d.program()
                                 .0
                                 .algorithms()
@@ -140,6 +153,15 @@ fn sequence(
                                 .any(|(_, a)| &a.symbol == functor)
                         })
                         .ok_or_else(invalid)?;
+                    let index = dependencies
+                        .iter()
+                        .position(|dep| {
+                            dep.program().0.module_id() == child.program().0.module_id()
+                        })
+                        .unwrap_or_else(|| {
+                            dependencies.push(child);
+                            dependencies.len() - 1
+                        });
                     calls.push(index);
                     id = *arg;
                 }
@@ -166,6 +188,15 @@ fn sequence(
             .get(id)
             .ok_or_else(invalid)?;
         match (&stmt.kind, placement) {
+            (S::Let { ghost: true, .. }, Placement::LocalBinding { .. }) => continue,
+            (S::AssignLocal { target, .. }, Placement::Block { .. })
+                if flow
+                    .locals
+                    .iter()
+                    .any(|(_, l)| l.ghost && l.binder.var == *target) =>
+            {
+                continue;
+            }
             (
                 S::Let {
                     binder,
@@ -182,15 +213,19 @@ fn sequence(
                 emit(
                     format!(
                         "{pad}let {modifier}v{} = {};",
-                        binder.var.index(),
-                        term(*value)?
+                        slot(binder.var)?,
+                        term(*value, dependencies)?
                     ),
                     source,
                 )?;
             }
             (S::AssignLocal { target, value }, Placement::Block { .. }) => {
                 emit(
-                    format!("{pad}v{} = {};", target.index(), term(*value)?),
+                    format!(
+                        "{pad}v{} = {};",
+                        slot(*target)?,
+                        term(*value, dependencies)?
+                    ),
                     source,
                 )?;
             }
@@ -198,7 +233,10 @@ fn sequence(
                 let exit = &flow.blocks.get(*block).ok_or_else(invalid)?.terminator;
                 match (kind, exit) {
                     (S::Return(_), Exit::Return(Some(value))) => {
-                        emit(format!("{pad}return {};", term(*value)?), source)?;
+                        emit(
+                            format!("{pad}return {};", term(*value, dependencies)?),
+                            source,
+                        )?;
                     }
                     (S::Fail, Exit::Fail) => {
                         let CoreSourceAnchor::SourceRange(site) = source.anchor else {
@@ -257,7 +295,11 @@ fn sequence(
                             return Err(invalid());
                         };
                         emit(
-                            format!("{pad}if {} {op} {} {{", term(*left)?, term(*right)?),
+                            format!(
+                                "{pad}if {} {op} {} {{",
+                                term(*left, dependencies)?,
+                                term(*right, dependencies)?
+                            ),
                             source,
                         )?;
                         sequence(

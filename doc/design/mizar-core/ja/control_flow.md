@@ -306,8 +306,8 @@ ghost table は local visibility を記録し、assignment effect と pick local
 別 list に分ける。assertion、contract、invariant、decreasing site は specification-only として
 construction され、ghost table の別 row ではなく contract / termination table に記録される。
 ghost value は specification context (`requires`、`ensures`、`assert`、`invariant`、`decreasing`) には
-流れてよいが、runtime assignment、runtime return value、non-ghost call へ流れてはならない。
-違反は flow diagnostic である。
+流れてよいが、実行時の代入・戻り値・呼出し引数や if/while 条件へ流れてはならない。
+到達不能な文でも該当する ghost の読取り箇所を報告する。
 
 ghost-only pick も non-emptiness obligation を作るが、その runtime effect は後続 extraction で消去される。
 runtime pick は local `Pick` binding として表す。どちらの形も generated stable-choice origin を

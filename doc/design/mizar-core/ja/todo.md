@@ -1,5 +1,6 @@
 # mizar-core TODO
 
+- [A-GHOST](../../task_contracts/ja/A-GHOST.md)
 - [A-STATE](../../task_contracts/ja/A-STATE.md)
 
 - [ ] [EXEC-01](../../task_contracts/ja/EXEC-01.md) / [EXEC-02](../../task_contracts/ja/EXEC-02.md) / [EXEC-03](../../task_contracts/ja/EXEC-03.md) — 値表現対応、共通実行意味論、計測に基づくメモリ最適化の設計調整。既存Core/CFG・R2 producerを維持。

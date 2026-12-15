@@ -1287,7 +1287,9 @@ fn check_source_algorithm_types_with_mode<'a>(
             for &child in current.children() {
                 if let K::Token(token) = node(child)?.kind() {
                     match token.text.as_ref() {
-                        "ghost" => return Err("algorithms.unsupported_ghost_write".into()),
+                        "ghost" if current.kind() == &K::AssignmentStatement => {
+                            return Err("algorithms.unsupported_ghost_write".into());
+                        }
                         "as" => return Err("algorithms.obsolete_declaration".into()),
                         _ => {}
                     }
@@ -1829,7 +1831,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     let mut tuple_repeats = Vec::new();
     let mut runtime_choice = None;
     let mut local_names = BTreeSet::new();
-    let mut mutable_bindings = BTreeSet::new();
+    let mut mutable_bindings = BTreeMap::new();
     let mut snapshots = BTreeMap::new();
     let mut snapshot_names = BTreeSet::new();
     let mut statement_order = body_statements.to_vec();
@@ -2040,13 +2042,13 @@ fn check_source_algorithm_types_with_mode<'a>(
             }
             K::VariableDeclaration => {
                 let declaration = node(*statement)?.children();
-                let declaration = if let [ghost, rest @ ..] = declaration
+                let (declaration, ghost) = if let [ghost, rest @ ..] = declaration
                     && matches!(node(*ghost)?.kind(), K::Token(token) if token.text.as_ref() == "ghost")
                 {
                     tokens(&[(*ghost, "ghost")])?;
-                    rest
+                    (rest, true)
                 } else {
-                    declaration
+                    (declaration, false)
                 };
                 let [var, binding, semi] = declaration else {
                     return Err(invalid());
@@ -2077,7 +2079,7 @@ fn check_source_algorithm_types_with_mode<'a>(
                     &local,
                 ));
                 if keyword == "var" {
-                    mutable_bindings.insert(binding);
+                    mutable_bindings.insert(binding, ghost);
                 }
                 source_binding_sites.push((
                     *binder,
@@ -2552,11 +2554,18 @@ fn check_source_algorithm_types_with_mode<'a>(
                 .get(&reference.binding())
                 .ok_or_else(invalid)?
         };
-        if boolean.is_some()
-            && node(term)?.kind() == &K::Lvalue
-            && !mutable_bindings.contains(&binding)
-        {
-            return Err("algorithms.immutable_assignment_target".into());
+        if boolean.is_some() && node(term)?.kind() == &K::Lvalue {
+            let ghost = mutable_bindings
+                .get(&binding)
+                .ok_or("algorithms.immutable_assignment_target")?;
+            if *ghost
+                && node(*parents.get(&term).ok_or_else(invalid)?)?
+                    .children()
+                    .len()
+                    == 8
+            {
+                return Err("algorithms.ghost_tuple_target".into());
+            }
         }
         let field_site = if node(term)?.kind() == &K::SelectorAccess {
             let field = node(term)?.children()[2];

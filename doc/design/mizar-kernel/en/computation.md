@@ -7,7 +7,7 @@ VC authenticates source, Core, flow, Base interpretation and snapshot for the
 `boolean_paths` validates every term, formula, statement, complete storage guard
 and lexical read/write scope before rebuilding the entire CFG. Equality and
 prefix negation are the executable clause grammar. Initialized const/var locals
-capture ordinary Boolean values; writes require initialized mutable locals.
+capture Boolean values in ordinary or ghost storage and writes require initialized mutable locals.
 Nested branches and missing else paths use the actual joins. Branch-local Lets
 are unnamed const captures from authenticated tuple expansion. Unsupported or
 malformed statements refuse even on unselected paths. Rebuilding compares all
@@ -31,7 +31,14 @@ admitted failure in a declared terminating algorithm refuses with
 `boolean.e2_postcondition`. Stuck paths and cycles refuse, and CFG/frame changes
 refuse with `boolean.frame`. Failure supplies no normal-return fact.
 
-`boolean_program_paths` checks dependency bodies in order. Only executable terms can use unary Apply, with an earlier operand and a previously checked target. Each reached operand selects the corresponding complete child derivation. Excluded inputs fail the call obligation. A failing child stops the caller before any write or continuation. VC binds a public terminating citation only after E2 and E4, retaining the original universal input guard and requires, then one existential result guard with every ensures. Unsafe dependencies are ineligible.
+`boolean_program_paths` checks dependency bodies in order. Ordinary and ghost body terms can use unary Apply, with an earlier operand and a previously checked target. Each reached operand selects the corresponding complete child derivation. Excluded inputs fail the call obligation. A failing child stops the caller before any write or continuation. VC binds a public terminating citation only after E2 and E4, retaining the original universal input guard and requires, then one existential result guard with every ensures. Unsafe dependencies are ineligible.
+
+For each admitted input with ghost writes, replay the same CFG with those
+effects omitted. [Isolation](../../mizar-core/en/control_flow.md#ghost-effects)
+keeps the arguments of each retained operation identical by induction on the
+ordinary writes. Compare the exact block path and return or failure. Even a
+partial caller must establish a normal result for each reached ghost operand.
+A child failure there refuses with `boolean.ghost_return` before erasure.
 
 E5 remains limited to the original immutable identity profile. Check each
 candidate's semantics version, context, application site, actual input, ordered

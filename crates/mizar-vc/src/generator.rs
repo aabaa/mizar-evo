@@ -7141,7 +7141,7 @@ impl BooleanAlgorithmValidation<'_> {
         (self.core, self.flow, &self.spelling)
     }
 
-    /// Validated executable dependencies in declaration order, children first.
+    /// Validated dependencies including ghost calls, children first.
     pub fn dependencies(&self) -> &[&Self] {
         &self.dependencies
     }

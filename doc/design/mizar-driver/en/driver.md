@@ -71,7 +71,7 @@ The corresponding `e1_typing`, `e1_single_valuedness`, `e1_inhabitation` and `e2
 
 The [A1a plan](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) governs the `runtime` module. `BooleanRuntime::stage` uses the effective local policy, a caller-owned output directory and a fresh offline Cargo target. `export` returns the host module and line map. `run` requires the current validation, consumer policy and intact content-addressed sidecar. Its result carries no evidence. The trusted local platform requires Linux x86-64, GNU static linking, Bubblewrap with user namespaces and a systemd user manager enforcing cgroup v2 memory, swap and task ceilings. Missing isolation refuses execution.
 
-Codegen emits checked local bindings, assignments and nested branches with source spans. The runner rejects excluded inputs before invocation and distinguishes the literal failure payload from unexpected panics and resource limits. A failed execution supplies no Boolean value.
+After [Kernel validation](../../mizar-kernel/en/computation.md), Codegen numbers ordinary locals and discovers private helpers from retained operands. Both exports omit ghost initializers, writes and their source map entries. The runner rejects excluded inputs before invocation and distinguishes the literal failure payload from unexpected panics and resource limits. A failed execution supplies no Boolean value.
 
 The direct export calls private generated helpers. Its line map covers the root source. The isolated projection evaluates each operand before entering the child under the root's remaining depth. One supervisor times the entire invocation. Runtime identity includes the checked import closure, which must remain current before and after execution.
 
