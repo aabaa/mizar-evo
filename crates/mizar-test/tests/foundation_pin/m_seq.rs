@@ -1802,7 +1802,7 @@ fn definition_refinement_requires_a_strict_unique_prior_root() {
 fn definition_empty_enumeration_and_self_reference() {
     use mizar_checker::source_sequent::{
         self,
-        DefinitionExpr::{EmptySet, True},
+        DefinitionExpr::{App, EmptySet, Enumeration, True},
         DefinitionRole,
     };
 
@@ -1846,12 +1846,93 @@ fn definition_empty_enumeration_and_self_reference() {
         admit(&zero.replace("{}", "fol_zero")).unwrap_err(),
         "checker.definition.circular"
     );
+
+    let prefix =
+        format!("{zero}definition func FolOneDef: fol_one -> set equals {{fol_zero}}; end;");
+    let output = local_source_frontend("syntax", &prefix);
+    assert!(output.diagnostics.is_empty());
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let env = symbols.env();
+    let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+    let [first, one] = sequence.items() else {
+        panic!("expected both definitions")
+    };
+    assert_eq!(first.cases, [(True, EmptySet)]);
+    assert!(one.equals);
+    assert_eq!(one.result_guard, True);
+    assert_eq!(one.cases, [(True, Enumeration([App(0, vec![])].into()))]);
+    let expected = ["fol_zero", "fol_one"].map(|name| {
+        env.symbols()
+            .iter()
+            .find(|s| s.primary_spelling() == name)
+            .unwrap()
+            .symbol()
+            .clone()
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, env, &policy).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn definition_enumeration_rebuilds_sets_after_substitution() {
+    let definition = "definition let A,B be object;
+        func Nest: pack_values(A,B) -> set equals {{A,B,A},A,B}; end;";
+    let claim = "theorem Value: for X,Y being object holds pack_values(Y,X) = {X,Y,{X,Y}}";
+    admit(&format!("{definition} {claim} by Nest;")).unwrap();
+    admit(&format!(
+        "{definition} theorem Same: for X being object holds pack_values(X,X) = {{X,{{X}}}} by Nest;"
+    ))
+    .unwrap();
+    for bad in [
+        format!("{claim};"),
+        format!("{} by Nest;", claim.replace("{X,Y}", "{X}")),
+    ] {
+        assert_eq!(
+            admit(&format!("{definition} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+}
+
+#[test]
+fn definition_enumeration_checks_nested_dependencies_and_guards() {
+    let partial = "definition let A,B be set; assume A <> B;
+        func Guarded: guarded(A,B) -> set equals A; end;";
+    let body = "func Wrap: wrap(A,B) -> set equals {A,{guarded(A,B)}}; end;";
+    admit(&format!(
+        "{partial} definition let A,B be set; assume A <> B; {body}"
+    ))
+    .unwrap();
+    for (bindings, reason) in [
+        ("let A,B be set;", "kernel.definition.application_guard"),
+        ("let A,B be object;", "checker.definition.operand_type"),
+    ] {
+        assert_eq!(
+            admit(&format!("{partial} definition {bindings} {body}")).unwrap_err(),
+            reason
+        );
+    }
+    for (name, reason) in [
+        ("wrap", "checker.definition.circular"),
+        ("later", "checker.definition.unknown"),
+    ] {
+        assert_eq!(
+            admit(&format!(
+                "definition let A,B be set; {}",
+                body.replace("guarded", name)
+            ))
+            .unwrap_err(),
+            reason
+        );
+    }
     assert_eq!(
-        admit(&format!(
-            "{zero}definition func FolOneDef: fol_one -> set equals {{fol_zero}}; end;"
-        ))
-        .unwrap_err(),
-        "checker.definition.extraction.nonempty_enumeration"
+        admit("definition func Loop: cycle -> set means it = {it}; existence; uniqueness; end;")
+            .unwrap_err(),
+        "kernel.definition.existence"
     );
 }
 
@@ -2102,14 +2183,16 @@ fn definition_formation_typing_and_inhabitation_are_separate() {
         admit(&format!("{}\n{singleton} {bad_result}", relations())).unwrap_err(),
         "kernel.definition.result_guard"
     );
-    assert_eq!(
-        admit(&format!(
-            "{singleton} {}",
-            bad_result.replace("empty_set", "{}")
-        ))
-        .unwrap_err(),
-        "kernel.definition.result_guard"
-    );
+    for term in ["{}", "{A}"] {
+        assert_eq!(
+            admit(&format!(
+                "{singleton} {}",
+                bad_result.replace("empty_set", term)
+            ))
+            .unwrap_err(),
+            "kernel.definition.result_guard"
+        );
+    }
     let wrong =
         "theorem WrongCarrier: for A,x being set holds x is A-same_as iff x in A by SameDef;";
     assert_eq!(

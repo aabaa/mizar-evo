@@ -65,10 +65,12 @@ loci. Quantifier variables have disjoint identities. The last Attribute argument
 is its subject. Modes abstract their subject over the complete RHS guard.
 Static set-to-object widening is directional even when both logical guards are true.
 
-An empty enumeration contributes the set term `DefinitionExpr::EmptySet`.
-Nonempty enumerations stop at extraction with
-`checker.definition.extraction.nonempty_enumeration`. A reference to the
-pending head fails at admission with `checker.definition.circular`.
+An empty enumeration contributes `DefinitionExpr::EmptySet`. For a nonempty
+enumeration, resolve every element in source order in the current scope.
+`DefinitionExpr::Enumeration` stores structurally distinct terms in canonical
+order. Object elements are allowed and the result has static type set.
+A reference to the pending head fails with `checker.definition.circular`
+even inside an enumeration.
 
 The local profile handles binary infix predicates, named functor calls, attributed
 set types, Mode applications, explicit prior existence citations and closed theorems.

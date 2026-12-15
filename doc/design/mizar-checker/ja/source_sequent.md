@@ -45,9 +45,10 @@ object/set の適用ではロック済みソースの別名の束縛を再検査
 
 ## ローカル定義
 
-空の列挙集合は set 型の項 `DefinitionExpr::EmptySet` とする。非空の列挙集合は抽出段階で
-`checker.definition.extraction.nonempty_enumeration`、定義中の記号への自己参照は
-定義受理段階で `checker.definition.circular` として拒否する。
+空の列挙集合は `DefinitionExpr::EmptySet` とする。非空の場合は現在のスコープで各要素を
+記述順に解決し、構造上の重複を除いた項を正規順で `DefinitionExpr::Enumeration` に格納する。
+object 型の要素を許し、結果の静的型は set とする。列挙内でも定義中の記号への自己参照は
+`checker.definition.circular` として拒否する。
 
 `check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。論理ガードが真でも静的な拡大は set から object のみである。
 
