@@ -12,6 +12,8 @@
 
 - [ ] [FOL-OBLIGATION-EXPORT](../../task_contracts/en/FOL-OBLIGATION-EXPORT.md) — complete production obligation boundary/export; design and producer coverage review before implementation.
 
+- [M-EXPORT](../../task_contracts/en/M-EXPORT.md) tracks the strict SubsetTrans syntax checks.
+
 ## Status Legend
 
 - [ ] not started

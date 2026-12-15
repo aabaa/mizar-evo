@@ -12,6 +12,8 @@
 
 - [ ] [FOL-OBLIGATION-EXPORT](../../task_contracts/ja/FOL-OBLIGATION-EXPORT.md) — Production証明義務の完全な出力境界。設計とproducerの網羅性レビューを先行する。
 
+- [M-EXPORT](../../task_contracts/ja/M-EXPORT.md) で厳格検証向けの SubsetTrans の構文検査を管理する。
+
 ## 状態の凡例
 
 - [ ] 未着手

@@ -810,7 +810,10 @@ fn strict_import_formal_export() {
         problem::{ConcreteFormat, LogicProfile},
         translator::translate_source_sequent,
     };
-    use mizar_syntax::SyntaxKind as K;
+    use mizar_syntax::{
+        SurfaceAst, SurfaceAstBuilder, SurfaceFormulaConnective, SurfaceNodeKind as N,
+        SyntaxKind as K,
+    };
     use serde_json::{Value, json};
 
     let w = Workspace::new();
@@ -849,7 +852,7 @@ fn strict_import_formal_export() {
                     .unwrap()
             )
         );
-        let ast = mizar_syntax::SurfaceAst::from_canonical_bytes(
+        let ast = SurfaceAst::from_canonical_bytes(
             &serde_json::from_value::<Vec<u8>>(syntax["ast"].clone()).unwrap(),
             source.source_id(),
         )
@@ -891,6 +894,99 @@ fn strict_import_formal_export() {
             ]
         };
         assert_eq!(slots, expected);
+
+        // These two pilot trees have unqualified heads and one ordinary conjunction.
+        let misplaced = |tree: &SurfaceAst| {
+            let mut errors = Vec::new();
+            for parent in tree.nodes() {
+                let expected: &[K] = match &parent.kind {
+                    N::PredicatePattern => &[K::Token, K::Token, K::Token],
+                    N::PredicateApplication => &[K::PredicateSegment],
+                    N::PredicateSegment => {
+                        &[K::TermExpression, K::PredicateHead, K::TermExpression]
+                    }
+                    N::PredicateHead => &[K::QualifiedSymbol],
+                    N::QualifiedSymbol => &[K::PathSegment],
+                    N::PathSegment => &[K::Token],
+                    N::BinaryFormula(op) => {
+                        assert_eq!(op.connective, SurfaceFormulaConnective::And);
+                        assert!(!op.repeated);
+                        &[K::PredicateApplication, K::Token, K::PredicateApplication]
+                    }
+                    _ => continue,
+                };
+                let children = parent.children.iter().map(|id| tree.node(*id).unwrap());
+                if !children
+                    .map(|node| node.kind.syntax_kind())
+                    .eq(expected.iter().copied())
+                {
+                    errors.push(parent.kind.syntax_kind());
+                } else if let [child] = parent.children[..] {
+                    assert_eq!(tree.node(child).unwrap().range, parent.range);
+                }
+            }
+            errors
+        };
+        assert_eq!(misplaced(&ast), []);
+
+        // Bypass a unary wrapper at the first c= or wrap a direct token in a
+        // PathSegment. Moving the head to & combines both edits (Formal #60).
+        let first_head = text.find("c=").unwrap();
+        let reject = |bypass: Option<K>, wrap: Option<K>, errors: &[K]| {
+            let mut builder = SurfaceAstBuilder::new(ast.source_id);
+            let mut ids = Vec::new();
+            for node in ast.node_views() {
+                let mut children: Vec<_> =
+                    node.children().iter().map(|id| ids[id.index()]).collect();
+                let id = if let Some(token) = node.as_token() {
+                    builder.add_token(token.kind, token.text.clone(), node.range())
+                } else if Some(node.syntax_kind()) == bypass && node.range().start == first_head {
+                    let [child] = children[..] else { panic!() };
+                    child
+                } else {
+                    if Some(node.syntax_kind()) == wrap {
+                        let span = ast.node_view(node.children()[1]).unwrap().range();
+                        children[1] = builder.add_node(N::PathSegment, span, vec![children[1]]);
+                    }
+                    builder.add_node(node.kind().clone(), node.range(), children)
+                };
+                ids.push(id);
+            }
+            let altered = builder.finish(Some(ids[ast.root().unwrap().index()]), None);
+            let encoded = altered.canonical_bytes().unwrap();
+            let decoded = SurfaceAst::from_canonical_bytes(&encoded, ast.source_id).unwrap();
+            assert_eq!(decoded.token_nodes(), ast.token_nodes());
+            for id in ast.token_nodes() {
+                assert_eq!(decoded.node(*id), ast.node(*id));
+            }
+            assert_eq!(
+                decoded.green_node().to_string(),
+                ast.green_node().to_string()
+            );
+            assert_eq!(misplaced(&decoded), errors);
+            let mut foreign = data.clone();
+            foreign["syntax"][role]["ast"] = json!(encoded);
+            let bytes = serde_json::to_vec(&foreign).unwrap();
+            assert_eq!(
+                request
+                    .validity_receipt(&publish_policy(), &bytes, &[], None)
+                    .unwrap_err(),
+                "source-sequent.export.inventory_mismatch"
+            );
+        };
+        if role == "definition" {
+            reject(None, Some(K::PredicatePattern), &[K::PredicatePattern]);
+        } else {
+            reject(Some(K::PathSegment), None, &[K::QualifiedSymbol]);
+            reject(Some(K::QualifiedSymbol), None, &[K::PredicateHead]);
+            reject(Some(K::PredicateHead), None, &[K::PredicateSegment]);
+            reject(None, Some(K::BinaryFormula), &[K::BinaryFormula]);
+            reject(
+                Some(K::PredicateHead),
+                Some(K::BinaryFormula),
+                &[K::PredicateSegment, K::BinaryFormula],
+            );
+        }
     }
     let p = &data["production"];
     let [row] = p["rows"].as_array().unwrap().as_slice() else {
