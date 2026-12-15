@@ -39,12 +39,19 @@ When future refine/minimize tasks land, preserve computed steps with validated e
 Run `cargo mizar check` or `cargo mizar build` at the Cargo workspace root.
 Both always use locked, offline resolution and accept only `--locked` and
 `--offline` once each. The prototype selects one root Mizar member with one
-top-level 2026 module, a direct Base dependency and local Boolean computation
-theorems. It uses dev verification with the existing policy minima. Usage or
+top-level 2026 module. It uses dev verification with the existing policy minima. Usage or
 recursive entry exits 2, stage failures exit 1 with the reason on stderr.
 Success exits 0 for this invocation only.
 
-The external command uses the shared local Boolean path independently of
+For a member without Mizar package dependencies, check verifies one local
+subset definition and its citing theorem through M1a.
+Bind the selected theorem to the workspace and package base and dev settings.
+Require the development result with solver-trusted BatSat evidence. Refuse
+independent evidence requirements and assumption allowances. Nothing is
+published or compiled. Build still requires the Boolean path.
+
+For local Boolean computation theorems with a direct Base dependency,
+the external command uses the shared local Boolean path independently of
 the legacy batch scheduler. Bind the captured sources and Cargo inputs to
 the locked graph. Use fresh private scratch for the sidecar and checked
 claims. Discard it before ordinary compilation. Check never builds client

@@ -25,7 +25,7 @@ Stage the validated executable before [proof](../../mizar-proof/en/policy.md#cla
 No second resolver, new policy, trusted execution, retained evidence, source
 rewrite, public diagnostic, test intent, schema or trace change.
 Keep [chapter 23 coverage](../../spec_coverage_audit.md#coverage-matrix) partial.
-General workspace commands, M1a dispatch, watch and tool registration stay
+General workspace commands, watch and tool registration stay
 with S-CLI. A-PACK owns distribution and S-CACHE cross-invocation reuse.
 
 ## Matrix and exit
@@ -48,3 +48,13 @@ Require independent intent and soundness reviews, specialist diff and combined
 final review, planning and links, fmt, Driver and workspace Clippy, both policy
 suites, Driver, Boolean and genuine-solver full regression. Exit on the real
 Cargo observations and exact refusal stages with all nine gates closed.
+
+## Local theorem dispatch
+Close the [M1a](M1a.md) check and process test gap under §§23.0–5, 16.2/5 and 21.7.
+Use the same locked resolver and snapshot for the complete module. Require Proof's
+development decision for the checked target and current source, policy and Cargo inputs
+through completion. Preserve M1a limits and trust. No imports, native build or publication.
+Add up to five CLI groups. First check the [subset definition](../../../../tests/fixtures/x-base2026/foundation/src/subset.miz)
+and [local theorem](../../todo.md#first-source-pairs-to-freeze) offline without build.rs. Repeat renamed.
+Delete one inclusion for Vampire non-proof. Refuse missing citation before search, extra statements,
+stronger minima despite weaker settings and unsupported allowances. Retain all gates above plus [M1a tests](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs).

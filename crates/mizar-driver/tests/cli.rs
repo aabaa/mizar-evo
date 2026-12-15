@@ -739,6 +739,29 @@ impl SourcePathFixture {
         }
         fs::write(path, contents).unwrap();
     }
+
+    fn cargo(&self, args: &[&str], code: i32, message: &str) {
+        use std::{env, process::Command};
+        let root = self.root();
+        let bin = Path::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .parent()
+            .unwrap();
+        let paths = env::var_os("PATH").unwrap();
+        let path = env::join_paths(std::iter::once(bin.to_owned()).chain(env::split_paths(&paths)))
+            .unwrap();
+        let output = Command::new("timeout")
+            .args(["90", env!("CARGO")])
+            .args(args)
+            .current_dir(root)
+            .env("TMPDIR", root.join("scratch"))
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
 }
 
 impl Drop for SourcePathFixture {
@@ -748,8 +771,86 @@ impl Drop for SourcePathFixture {
 }
 
 #[test]
+fn cargo_checks_local_theorem_without_native_build() {
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    let manifest = r#"[workspace]
+[package]
+name = "local_math"
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+"#;
+    fixture.write("Cargo.toml", manifest);
+    fixture.write("src/lib.rs", "");
+    fixture.write(
+        "build.rs",
+        r#"compile_error!("math check compiled client Rust");"#,
+    );
+    let definition = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    let theorem =
+        "theorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;";
+    let source = format!("{definition}\n{theorem}\n");
+    fixture.write("src/local.miz", &source);
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let check = ["mizar", "check", "--locked", "--offline"];
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    fixture.cargo(&check, 0, "");
+    fixture.write(
+        "src/local.miz",
+        &source
+            .replace('X', "A")
+            .replace("SubsetTrans", "Transitive"),
+    );
+    fixture.write(
+        "Cargo.toml",
+        &format!("{manifest}optional_checks = true\n[package.metadata.mizar.profile.publish]\nproof_evidence = true\n"),
+    );
+    fixture.cargo(&check, 0, "");
+    fixture.write("Cargo.toml", manifest);
+    fixture.write("src/local.miz", &source.replace(" & Y c= Z", ""));
+    fixture.cargo(&check, 1, "no guarded Vampire candidate for source sequent");
+    fixture.write("src/local.miz", &source.replace(" by SubsetDef", ""));
+    fixture.cargo(&check, 1, "source-sequent.atp.invalid_candidate");
+    fixture.write(
+        "src/local.miz",
+        &format!("{source}{}\n", theorem.replace("SubsetTrans", "Second")),
+    );
+    fixture.cargo(&check, 1, "subset.source.unsupported_or_inconsistent");
+
+    fixture.write("src/local.miz", &source);
+    for settings in [
+        "proof_evidence = true\n[package.metadata.mizar.profile.dev]\nproof_evidence = false",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence = true",
+        "proof_evidence = false\n[workspace.metadata.mizar]\nproof_evidence = true",
+        "[workspace.metadata.mizar.profile.dev]\nproof_evidence = true",
+    ] {
+        fixture.write("Cargo.toml", &format!("{manifest}{settings}\n"));
+        fixture.cargo(
+            &check,
+            1,
+            "source sequent requires an exact development policy",
+        );
+    }
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}assumptions.allow = [{{ identity = 'foreign', fingerprint = 'unknown' }}]\n"
+        ),
+    );
+    fixture.cargo(&check, 1, "unsupported theorem assumption allowance");
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(root.join("src/local.miz")).unwrap(),
+        source
+    );
+    assert!(!root.join("claims").exists());
+}
+
+#[test]
 fn cargo_stages_computations_before_native_build() {
-    use std::{env, process::Command};
     let fixture = SourcePathFixture::new();
     let root = fixture.root();
     let scratch = root.join("scratch");
@@ -799,64 +900,44 @@ fn main() {
     fixture.write("build.rs", script);
     fixture.write("action", "");
 
-    let bin = Path::new(env!("CARGO_BIN_EXE_cargo-mizar"))
-        .parent()
-        .unwrap();
-    let paths = env::var_os("PATH").unwrap();
-    let path =
-        env::join_paths(std::iter::once(bin.to_owned()).chain(env::split_paths(&paths))).unwrap();
-    let cargo = |args: &[&str], code, message: &str| {
-        let output = Command::new("timeout")
-            .args(["90", env!("CARGO")])
-            .args(args)
-            .current_dir(root)
-            .env("TMPDIR", &scratch)
-            .env("CARGO_TARGET_DIR", root.join("target"))
-            .env("PATH", &path)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
-        assert!(stderr.contains(message), "{args:?}: {stderr}");
-    };
     let build = ["mizar", "build"];
     let lock = root.join("Cargo.lock");
     let ran = root.join("ran");
     let legacy = batch_input(Vec::new(), SourceInputSet::default(), 1);
     fixture.write("mizar.pkg", &legacy.package_manifest);
     fixture.write("mizar.lock", &legacy.lockfile);
-    cargo(&build, 1, "expected Cargo.toml and Cargo.lock");
+    fixture.cargo(&build, 1, "expected Cargo.toml and Cargo.lock");
     fixture.write("Cargo.toml", &manifest);
-    cargo(&build, 1, "expected Cargo.toml and Cargo.lock");
+    fixture.cargo(&build, 1, "expected Cargo.toml and Cargo.lock");
     assert!(!lock.exists());
-    cargo(&["generate-lockfile", "--offline"], 0, "");
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
     let locked = fs::read(&lock).unwrap();
-    cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
+    fixture.cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
     assert!(!ran.exists());
     assert!(!root.join("claims").exists());
 
-    cargo(&["mizar", "build", "--unknown"], 2, "usage");
-    cargo(&["mizar", "check", "--offline", "--offline"], 2, "usage");
+    fixture.cargo(&["mizar", "build", "--unknown"], 2, "usage");
+    fixture.cargo(&["mizar", "check", "--offline", "--offline"], 2, "usage");
     fixture.write("Cargo.toml", &manifest.replace("sample", "renamed"));
-    cargo(&build, 1, "cargo metadata failed");
+    fixture.cargo(&build, 1, "cargo metadata failed");
     assert_eq!(fs::read(&lock).unwrap(), locked);
     fixture.write("Cargo.toml", &manifest);
     fixture.write("src/extra.miz", &computation);
-    cargo(&build, 1, "expected one Mizar source");
+    fixture.cargo(&build, 1, "expected one Mizar source");
     fs::remove_file(root.join("src/extra.miz")).unwrap();
     fs::copy(fixtures.join("a-bool/wrong-literal.miz"), &input).unwrap();
-    cargo(&build, 1, "boolean.e2_postcondition");
+    fixture.cargo(&build, 1, "boolean.e2_postcondition");
     fs::write(
         &input,
         computation.replacen("true = true", "false = false", 1),
     )
     .unwrap();
-    cargo(&["mizar", "check"], 1, "computation.unproved_goal");
-    cargo(&build, 1, "computation.unproved_goal");
+    fixture.cargo(&["mizar", "check"], 1, "computation.unproved_goal");
+    fixture.cargo(&build, 1, "computation.unproved_goal");
     assert!(!ran.exists());
 
     fs::write(&input, &computation).unwrap();
-    cargo(&build, 0, "");
+    fixture.cargo(&build, 0, "");
     assert!(
         fs::read_to_string(&ran)
             .unwrap()
@@ -872,23 +953,23 @@ fn main() {
     assert_eq!(fs::read(&lock).unwrap(), locked);
     fs::remove_file(&ran).unwrap();
     fs::write(&input, format!("{computation}:: proof-only edit\n")).unwrap();
-    cargo(&build, 0, "");
+    fixture.cargo(&build, 0, "");
     assert!(!ran.exists(), "warm host build reran build.rs");
 
     let renamed = computation.replace("identity_bool", "copy_bool");
     fs::write(&input, &renamed).unwrap();
     fixture.write("src/lib.rs", &host.replace("identity_bool", "copy_bool"));
-    cargo(&build, 0, "");
+    fixture.cargo(&build, 0, "");
     assert!(fs::read_to_string(&ran).unwrap().contains("fn r#copy_bool"));
 
     fixture.write("action", "fail");
-    cargo(&build, 1, "native Cargo build failed");
+    fixture.cargo(&build, 1, "native Cargo build failed");
     fixture.write("action", "edit");
-    cargo(&build, 1, "stale staging inputs");
+    fixture.cargo(&build, 1, "stale staging inputs");
     assert_eq!(fs::read_to_string(&input).unwrap(), ":: moved");
     fs::write(&input, renamed).unwrap();
     fixture.write("action", "lock");
-    cargo(&build, 1, "stale staging inputs");
+    fixture.cargo(&build, 1, "stale staging inputs");
     assert_ne!(fs::read(&lock).unwrap(), locked);
     assert!(!root.join("claims").exists());
     assert!(fs::read_dir(scratch).unwrap().all(|e| {
