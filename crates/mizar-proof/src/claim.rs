@@ -13,6 +13,7 @@ use mizar_checker::{
     source_statement::{SourceStatementRecovery, SourceTheoremRole, SourceTheoremStatus},
     type_checker::{SourceTheoremCheck, SourceVariableSemanticsChecker},
 };
+use mizar_kernel::sat_encoding::EncodedSatProblem;
 use mizar_resolve::{env::SymbolEnv, imports::ModuleResolver, resolved_ast::SurfaceResolvedArena};
 use mizar_session::{BuildSnapshotId, Hash};
 use mizar_vc::generator::BooleanAlgorithmValidation;
@@ -373,20 +374,17 @@ pub fn publish_predicate_contract(
     write_published_artifact(root, path, &value, &domain, &[]).map_err(|e| e.to_string())
 }
 
-type SequentEvidence = (
-    EvaluatedClaimClosure,
-    Vec<u8>,
-    mizar_kernel::sat_encoding::EncodedSatProblem,
-);
+/// Closure, checked candidate and Kernel input from the same evaluation.
+pub type SequentEvidence = (EvaluatedClaimClosure, Vec<u8>, EncodedSatProblem);
 
-/// Rebuild the complete imported premise before obtaining a fresh proposal.
-/// A supplied SAT witness selects independent replay with no fallback.
+/// Rebuild the complete import and proposal before requesting a witness.
+/// Both freshly produced and saved LRAT must check against this exact problem.
 pub fn evaluate_imported_source_sequent(
     resolver: &ModuleResolver,
     export: &J,
     snapshot: BuildSnapshotId,
     policy: &VerifierPolicy,
-    lrat: Option<&[u8]>,
+    lrat: impl FnOnce(&EncodedSatProblem) -> Result<Vec<u8>, String>,
 ) -> Result<SequentEvidence, String> {
     let check = mizar_checker::source_sequent::check_imported_source_sequent(resolver)?;
     let [summary] = resolver.imports().summaries() else {
@@ -405,7 +403,9 @@ pub fn evaluate_imported_source_sequent(
     if policy.effective_context().is_some() && policy != &effective {
         return Err("source-sequent.import.policy_context".into());
     }
-    evaluate_sequent(&check, snapshot, &effective, Some(hash), lrat)
+    evaluate_sequent(&check, snapshot, &effective, Some(hash), |problem| {
+        lrat(problem).map(Some)
+    })
 }
 
 /// Retain the actual proposal and checked SAT problem alongside the fresh observation.
@@ -414,7 +414,7 @@ pub fn evaluate_source_sequent_with_evidence(
     snapshot: BuildSnapshotId,
     policy: &VerifierPolicy,
 ) -> Result<SequentEvidence, String> {
-    evaluate_sequent(check, snapshot, policy, None, None)
+    evaluate_sequent(check, snapshot, policy, None, |_| Ok(None))
 }
 
 fn evaluate_sequent(
@@ -422,7 +422,7 @@ fn evaluate_sequent(
     snapshot: BuildSnapshotId,
     policy: &VerifierPolicy,
     export: Option<Hash>,
-    lrat: Option<&[u8]>,
+    witness: impl FnOnce(&EncodedSatProblem) -> Result<Option<Vec<u8>>, String>,
 ) -> Result<SequentEvidence, String> {
     use mizar_atp::backend::{
         BackendCandidatePayload, BackendRunStatus, run_source_sequent_vampire,
@@ -473,22 +473,19 @@ fn evaluate_sequent(
     let BackendCandidatePayload::FormulaSubstitutionBytes(wire) = candidate.payload() else {
         return Err("unsupported source sequent evidence".into());
     };
-    let problem = mizar_kernel::sat_encoding::EncodedSatProblem::from_source_sequent(
-        check,
-        &vcs.debug_text(),
-        wire,
-    )?;
-    let (authority, method) = if !imported {
+    let problem = EncodedSatProblem::from_source_sequent(check, &vcs.debug_text(), wire)?;
+    let lrat = witness(&problem)?;
+    let (authority, method) = if imported {
+        mizar_kernel::sat_checker::check_lrat(
+            &problem,
+            lrat.as_deref().ok_or("missing LRAT proof")?,
+        )?;
+        ("dependency", "source-sequent-v1 text-lrat/ordered-rup/v1")
+    } else {
         if !check_sat_problem(&problem, &SatCheckContext::v1()).is_unsat() {
             return Err("source sequent refutation failed".into());
         }
         ("solver_trusted_batsat", "source-sequent-v1")
-    } else if let Some(bytes) = lrat {
-        mizar_kernel::sat_checker::check_lrat(&problem, bytes)?;
-        ("dependency", "source-sequent-v1 text-lrat/ordered-rup/v1")
-    } else {
-        problem.check_source_elimination()?;
-        ("dependency", "source-sequent-v1 signed-elimination/v1")
     };
     let source = check
         .source()
@@ -573,7 +570,10 @@ fn evaluate_sequent(
                 J::string(mizar_session::lower_hex(problem.canonical_bytes())),
             ]
             .into_iter()
-            .chain(lrat.map(|bytes| J::string(mizar_session::lower_hex(bytes)))),
+            .chain(
+                lrat.as_deref()
+                    .map(|bytes| J::string(mizar_session::lower_hex(bytes))),
+            ),
         )),
         evidence_target: Some(evidence),
         dependencies,
