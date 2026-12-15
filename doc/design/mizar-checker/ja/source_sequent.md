@@ -52,6 +52,11 @@ object 型の要素を許し、結果の静的型は set とする。列挙内�
 
 `check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。論理ガードが真でも静的な拡大は set から object のみである。
 
+定義ブロック内で単独の、パラメータのない Structure には、組込み set 型で既定値がなく
+名前の異なる格納フィールドだけを認める。`DefinitionSequence::structure` は宣言の識別子ごとに
+[検査済みのメンバー](source_structure_semantics.md)を保持する。`DefinitionRole::Structure` は
+添字の順序を保つが、引用、Mode、項、set への静的変換は提供しない。
+
 二項中置述語と `P(A)` や `P(A,B)` のような前置述語の新規宣言を扱う。
 前置述語の適用では引数列の括弧の有無にかかわらず、実引数の記述順と重複を保つ。
 再定義は二項に限る。名前付き functor、属性付き set、Mode 適用、先行する存在証明の引用、閉じた定理も扱う。再定義は元の root を保ち、ラベル指定がない場合は radix が厳密に狭まる一意な対象を要求する。局所束縛 `core` は適用と再定義対象の同名の修飾子を隠す。保留中の自己参照は宣言追加前に拒否する。各枝のガードを保持し、全明示条件の論理和の否定を残余とする。import、別名、再帰、実行による正当化は扱わない。[Kernel](../../mizar-kernel/ja/checker.md) が証明を検査する。

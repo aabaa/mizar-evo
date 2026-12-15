@@ -22111,6 +22111,62 @@ pub fn normalize_source_membership_proof(
 }
 
 impl SourceStructureCoreNormalizer {
+    /// Generates the constructor laws only for a sealed local declaration.
+    pub fn lower_declaration(
+        sequence: &crate::source_sequent::DefinitionSequence<'_>,
+        symbol: &SymbolId,
+    ) -> Result<CoreIr, String> {
+        let invalid = || "structure.view.invalid_semantics".to_owned();
+        let output = sequence.structure(symbol).ok_or_else(invalid)?;
+        let [structure] = output.structures() else {
+            return Err(invalid());
+        };
+        if structure.symbol() != symbol || structure.members().is_empty() {
+            return Err(invalid());
+        }
+        let mut lower = StructureViewLowering::new(output);
+        lower.definitions()?;
+        let ty = SourceStructureType::Structure {
+            symbol: symbol.clone(),
+            arguments: vec![],
+        };
+        let mut fields = Vec::new();
+        let mut context = Vec::new();
+        for member in structure.members() {
+            if member.kind() != SourceStructureSemanticMemberKind::Field
+                || member.ty() != &SourceStructureType::Set
+            {
+                return Err(invalid());
+            }
+            lower.current_source = member.source_range();
+            let (_, value) = lower.variable();
+            fields.push((member.symbol().clone(), value));
+            context.push(lower.guard(member.ty(), value)?);
+        }
+        lower.current_source = structure.source_range();
+        let domain = lower.formula(CoreFormulaKind::And(context));
+        let record = lower.aggregate(&ty, fields.clone())?;
+        let guard = lower.guard(&ty, record)?;
+        lower.obligation(
+            guard,
+            vec![domain],
+            structure.source_range(),
+            ObligationSeedKind::DefinitionCorrectness,
+        );
+        for (member, (_, right)) in structure.members().iter().zip(fields) {
+            lower.current_source = member.source_range();
+            let left = lower.select(member.symbol(), record);
+            let goal = lower.formula(CoreFormulaKind::Equals { left, right });
+            lower.obligation(
+                goal,
+                vec![domain],
+                member.source_range(),
+                ObligationSeedKind::DefinitionCorrectness,
+            );
+        }
+        Self::finish(lower.parts)
+    }
+
     /// Lowers fixed views to explicit finite TG records and open obligations.
     /// Unlike `normalize`, this produces no discharge receipt or proof status.
     pub fn lower_views(output: &SourceStructureSemanticsOutput) -> Result<CoreIr, String> {
@@ -22120,7 +22176,10 @@ impl SourceStructureCoreNormalizer {
         let mut lower = StructureViewLowering::new(output);
         lower.definitions()?;
         lower.obligations()?;
-        let mut parts = lower.parts;
+        Self::finish(lower.parts)
+    }
+
+    fn finish(mut parts: CoreIrParts) -> Result<CoreIr, String> {
         parts
             .source_map
             .item_sources

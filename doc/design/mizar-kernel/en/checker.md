@@ -1000,6 +1000,10 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 
 ## Local definitions
 
+For each local Structure, rebuild its [constructor obligations](../../mizar-core/en/elaborator.md)
+and require the [finite record check](#constructive-finite-records) under the
+same schema and TG basis. No field equation enters the theorem context.
+
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
 For nonempty `Enumeration`, check every element under the current guards.
 TG pairing gives a singleton and finite union adjoins each further element.

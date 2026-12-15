@@ -65,6 +65,12 @@ loci. Quantifier variables have disjoint identities. The last Attribute argument
 is its subject. Modes abstract their subject over the complete RHS guard.
 Static set-to-object widening is directional even when both logical guards are true.
 
+A lone, unparameterized Structure in a definition block may declare only
+distinct stored fields of builtin set type without defaults. The sealed
+`DefinitionSequence::structure` lookup retains the [checked members](source_structure_semantics.md)
+by declaration identity. Its `DefinitionRole::Structure` slot preserves
+indices but supplies no citation, Mode, term or static set conversion.
+
 An empty enumeration contributes `DefinitionExpr::EmptySet`. For a nonempty
 enumeration, resolve every element in source order in the current scope.
 `DefinitionExpr::Enumeration` stores structurally distinct terms in canonical

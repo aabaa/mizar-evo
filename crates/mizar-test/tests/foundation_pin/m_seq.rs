@@ -1908,6 +1908,205 @@ fn definition_unary_predicate_checks_actuals_and_guards() {
 }
 
 #[test]
+fn definition_structure_checks_signature() {
+    use mizar_checker::{
+        source_sequent::{self, DefinitionRole},
+        source_structure_semantics::{SourceStructureSemanticsChecker, SourceStructureType},
+    };
+    use mizar_core::{core_ir::ObligationSeedKind, elaborator::SourceStructureCoreNormalizer};
+    use mizar_kernel::checker::check_finite_structure;
+
+    let text = "definition
+  struct FolSignature where
+    field functions -> set;
+    field predicates -> set;
+    field function_arities -> set;
+    field predicate_arities -> set;
+  end;
+end;";
+    let output = local_source_frontend("syntax", text);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let env = symbols.env();
+    assert_eq!(env.symbols().len(), 5);
+    let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+    let [item] = sequence.items() else {
+        panic!("one structure")
+    };
+    assert_eq!(item.kind, DefinitionRole::Structure);
+    let checked = sequence.structure(&item.symbol).unwrap();
+    let direct =
+        SourceStructureSemanticsChecker::check_source(output.ast.as_ref().unwrap(), env).unwrap();
+    assert_eq!(checked.structures(), direct.structures());
+    let [structure] = checked.structures() else {
+        panic!("one structure")
+    };
+    assert_eq!(structure.symbol(), &item.symbol);
+    assert_eq!(structure.spelling(), "FolSignature");
+    let core = SourceStructureCoreNormalizer::lower_declaration(&sequence, &item.symbol).unwrap();
+    let result = check_finite_structure(&core).unwrap();
+    assert_eq!(result.goals().len(), 5);
+    let domain = core.obligation_seeds().iter().next().unwrap().1.context[0];
+    let CoreFormulaKind::And(guards) = &core.formulas().get(domain).unwrap().kind else {
+        panic!("tuple domain")
+    };
+    assert_eq!(guards.len(), 4);
+    let mut goals = core.obligation_seeds().iter().map(|(_, seed)| {
+        assert_eq!(seed.kind, ObligationSeedKind::DefinitionCorrectness);
+        assert_eq!(seed.context, [domain]);
+        seed.goal.unwrap()
+    });
+    let CoreFormulaKind::Atom { predicate, args } =
+        &core.formulas().get(goals.next().unwrap()).unwrap().kind
+    else {
+        panic!("aggregate guard")
+    };
+    assert_eq!(predicate, &item.symbol);
+    let [record] = args.as_slice() else {
+        panic!("one aggregate")
+    };
+    let mut variables = std::collections::BTreeSet::new();
+    let mut changed = subset_core_parts(&core);
+    for (i, name) in [
+        "functions",
+        "predicates",
+        "function_arities",
+        "predicate_arities",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let member = &structure.members()[i];
+        assert_eq!(member.spelling(), *name);
+        assert_eq!(member.ty(), &SourceStructureType::Set);
+        let goal = goals.next().unwrap();
+        let CoreFormulaKind::Equals { left, right } = core.formulas().get(goal).unwrap().kind
+        else {
+            panic!("projection equation")
+        };
+        assert_eq!(
+            core.terms().get(left).unwrap().kind,
+            CoreTermKind::Select {
+                selector: member.symbol().clone(),
+                base: *record,
+            }
+        );
+        let CoreTermKind::Var(var) = core.terms().get(right).unwrap().kind else {
+            panic!("field input")
+        };
+        assert!(variables.insert(var));
+        assert!(matches!(&core.formulas().get(guards[i]).unwrap().kind,
+            CoreFormulaKind::TypePred { subject, ty } if *subject == right && ty.as_str() == "set"));
+        if i == 0 {
+            changed.terms.get_mut(left).unwrap().kind = CoreTermKind::Select {
+                selector: structure.members()[1].symbol().clone(),
+                base: *record,
+            };
+        }
+    }
+    assert!(check_finite_structure(&CoreIr::try_new(changed).unwrap()).is_none());
+    let policy = VerifierPolicy::development();
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, env, &policy).unwrap(),
+            std::slice::from_ref(&item.symbol)
+        );
+    }
+    let other = local_source_frontend("syntax", &text.replace("FolSignature", "NewSignature"));
+    let (renamed, _) = resolve_local(&other).unwrap();
+    assert_eq!(
+        check_source_definitions(&renamed, env, &policy).unwrap_err(),
+        "checker.definition.source"
+    );
+    assert_eq!(
+        check_source_definitions(&source, env, &policy.with_checker_schema_version(2)).unwrap_err(),
+        "proof.definition.policy"
+    );
+}
+
+#[test]
+fn definition_structure_keeps_source_order_and_citations() {
+    let before = "definition func ZeroDef: zero -> set equals {}; end;";
+    let after = "definition func OneDef: one -> set equals {zero}; end;";
+    let claim = "theorem Client: one = {zero} by OneDef;";
+    let first =
+        "definition struct Graph where field edges -> set; field vertices -> set; end; end;";
+    let second = "definition struct Point where field x -> set; end; end;";
+    for record in [
+        first,
+        "definition struct Network where
+        field vertices -> set;
+        field edges -> set;
+    end; end;",
+    ] {
+        let text = format!("{before} {record} {after} {second}");
+        assert_eq!(admit(&format!("{text} {claim}")).unwrap().len(), 5);
+        assert_eq!(
+            admit(&format!(
+                "{text} theorem Client: one = {{zero}} by UnknownDef;"
+            ))
+            .unwrap_err(),
+            "checker.definition.citation"
+        );
+        assert_eq!(
+            admit(&format!(
+                "{text} theorem Client: one = {{zero}} by ZeroDef;"
+            ))
+            .unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+    assert_eq!(
+        admit(&format!(
+            "{first} definition func Bad: self_ref -> set equals self_ref; end;"
+        ))
+        .unwrap_err(),
+        "checker.definition.circular"
+    );
+}
+
+#[test]
+fn definition_structure_refuses_unchecked_shapes_and_uses() {
+    let plain = "struct Box where field data -> set; end;";
+    let block = format!("definition {plain} end;");
+    assert_eq!(
+        admit("definition struct DupBox where field data -> set; field data -> set; end; end;")
+            .unwrap_err(),
+        "resolver.DuplicateDeclaration"
+    );
+    for body in [
+        format!("{plain} struct Other where field x -> set; end;"),
+        format!("let A be set; {plain}"),
+        format!("assume {{}} = {{}}; {plain}"),
+        format!("{plain} inherit Box extends set where field data from it; end;"),
+        plain.replace("set", "object"),
+        plain.replace("Box", "Box[X]"),
+        plain.replace("set", "set := {}"),
+        plain.replace("set", "Box"),
+        plain.replace("field", "property"),
+    ] {
+        assert_eq!(
+            admit(&format!("definition {body} end;")).unwrap_err(),
+            CHECKER_REFUSAL,
+            "{body}"
+        );
+    }
+    assert_eq!(
+        admit(&format!("{block} {block}")).unwrap_err(),
+        "resolver.DuplicateDeclaration"
+    );
+    for use_site in [
+        "theorem Bad: for x being Box holds x = x;",
+        "definition func Bad: bad -> set equals Box; end;",
+    ] {
+        assert_eq!(
+            admit(&format!("{block} {use_site}")).unwrap_err(),
+            "checker.definition.unknown",
+            "{use_site}"
+        );
+    }
+}
+
+#[test]
 fn definition_prefix_predicate_preserves_subset() {
     use mizar_checker::source_sequent::{
         self,
