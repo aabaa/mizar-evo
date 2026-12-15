@@ -76,6 +76,7 @@ fn write_snapshot_node(output: &mut String, view: SurfaceNodeView<'_>, indent: u
         SurfaceNodeKind::ContinueStatement => output.push_str("ContinueStatement"),
         SurfaceNodeKind::FailStatement => output.push_str("FailStatement"),
         SurfaceNodeKind::BinderExpression => output.push_str("BinderExpression"),
+        SurfaceNodeKind::TypeAliasDeclaration => output.push_str("TypeAliasDeclaration"),
         SurfaceNodeKind::AlgorithmTerminationClause => {
             output.push_str("AlgorithmTerminationClause");
         }

@@ -829,3 +829,16 @@ foreign/augmented/recovered source-env の実旧結果を先に確認し、不�
 ## Terminating Algorithm Label Boundary
 
 厳密な terminating labelled direct header では algorithm projection が label/colon の後の実際の名前を選び、ラベルなしの共有 name helper は保つ。宣言全体の origin と label を含む opaque signature/raw syntax payload を維持する。[label identity producer](labels.md#目的) は実際の owner と元の token を保持する。引用・promotion は deferred のままとし、既存 variable/type/export consumer profile は維持する。
+
+## 透過的な型別名
+
+`source_type_aliases` はコンストラクタと共通の仮引数処理を使い、宣言順に各 `TypeAlias` を
+組み込み型の token または外側の型束縛へ解決する。局所束縛は定義ブロックの末尾まで有効とする。
+明示した引数と定義域を順に確認し、
+消去される引数の形成のみに必要な依存も含め、局所別名の自由な依存を代入時に保持する。
+定義内からは明示的な `public` と閉じた依存を持つ別名のみを公開する。非公開・局所の名前は公開しない。
+
+import view は公開 `type-alias` 行に版付きの起源、元の範囲、順序付きの署名を記録する。
+仮引数はゼロ始まりの位置、固定の基底型は組み込み名で表す。不正な宣言は別名候補を作らず、
+候補がなくても元のソースから宣言を再検査する。要約だけから型は復元しない。
+Mode や記法の表には別名を加えない。

@@ -44,6 +44,18 @@ identity. Citation checking authenticates the target declaration without
 inspecting proof bodies. This reference check returns the same occurrence table
 and supplies no proof, contract, body-validation or executable admission credit.
 
+## Transparent header types
+
+For object/set applications, replay the [alias bindings](../../mizar-resolve/en/symbols.md#transparent-type-aliases)
+of the locked sources. Select the original visible declaration and resolve actuals
+in caller scope. Nearer values and open template formals hide outer names.
+Expand type arguments recursively.
+Check even erased value arguments against their instantiated
+domains. Compare the resulting edition-bound `BuiltinId` exactly as for direct
+operands before applying the existing widening rule. Declaration and use errors
+retain `checker.alias.*` reasons. Imported proof checking retains its own syntax
+and admission requirements.
+
 ## Local definitions
 
 `check_source_definitions` uses the same edition and symbol replay. It returns a sealed

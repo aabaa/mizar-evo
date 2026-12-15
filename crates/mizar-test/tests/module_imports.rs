@@ -1030,3 +1030,308 @@ fn strict_import_does_not_observe_an_interrupted_replacement() {
             .0;
     assert_eq!(claim.record().decisions[0].disposition, "independent");
 }
+
+// EN 3.3, 18.12. Erasing the tag keeps its formation obligation.
+const ALIASES: &str = include_str!("../../../tests/fixtures/m-alias/types.miz");
+const ALIAS_CLIENT: &str = include_str!("../../../tests/fixtures/m-alias/client.miz");
+
+#[test]
+fn transparent_alias_matches_its_expansion_on_import() {
+    let w = Workspace::new();
+    w.write("v1/src/types.miz", ALIASES);
+    w.write("app/src/client.miz", ALIAS_CLIENT);
+    let cold = w.load(ALIAS_CLIENT, &BTreeMap::new()).unwrap();
+    let checked = check_module_references(&cold).unwrap();
+    let [producer] = cold.imports().summaries() else {
+        panic!("one imported module")
+    };
+    let [alias] = producer.exported_symbols.as_slice() else {
+        panic!("one public alias")
+    };
+    assert_eq!(alias.declaration_kind, "type-alias");
+    assert_eq!(alias.rendered_signature, "type [type,$0] = $0");
+    assert_eq!(alias.proof_status, None);
+    let warm = w.load(ALIAS_CLIENT, &saved_summaries(&cold)).unwrap();
+    assert_eq!(check_module_references(&warm).unwrap(), checked);
+    assert_eq!(checked.iter().count(), 2);
+    assert!(checked.iter().all(|(_, occurrence)| matches!(
+        occurrence.resolution(), NameResolution::ResolvedBuiltin(id)
+        if id.builtin() == &BuiltinId::language_core("in").unwrap()
+    )));
+}
+
+fn check_alias(w: &Workspace, producer: &str, client: &str) -> Result<usize, String> {
+    w.write("v1/src/types.miz", producer);
+    w.write("app/src/client.miz", client);
+    let graph = w
+        .load(client, &BTreeMap::new())
+        .expect("clean intake, parser and import graph");
+    check_module_references(&graph).map(|references| references.iter().count())
+}
+
+#[test]
+fn transparent_alias_checks_roles_and_erased_actuals() {
+    let w = Workspace::new();
+    let client = |ty: &str| ALIAS_CLIENT.replace("lib.Tagged[set,x]", ty);
+    assert_eq!(check_alias(&w, ALIASES, ALIAS_CLIENT), Ok(2));
+    let shadow = ALIAS_CLIENT.replace("for a being", "for Tagged being object for a being");
+    assert_eq!(check_alias(&w, ALIASES, &shadow), Ok(2));
+    assert_eq!(
+        check_alias(&w, ALIASES, &shadow.replace("lib.Tagged", "Tagged")).unwrap_err(),
+        "checker.alias.role"
+    );
+    let inner = ALIAS_CLIENT.replace("theorem Compare:", "definition let x be type; type Local = object; let X, Y be set; pred SubsetDef: X c= Y means") + "end;";
+    assert_eq!(check_alias(&w, ALIASES, &inner), Ok(2));
+    let open = inner.replace("for x being set", "for y being set");
+    assert_eq!(
+        check_alias(&w, ALIASES, &open).unwrap_err(),
+        "checker.alias.uninstantiated"
+    );
+    let hidden = ALIAS_CLIENT.replace("for a being", "for lib being object for a being");
+    assert_eq!(
+        check_alias(&w, ALIASES, &hidden).unwrap_err(),
+        "checker.alias.hidden-qualifier"
+    );
+    for radix in ["set", "object"] {
+        let actual =
+            client("lib.Tagged[S,x]").replace("theorem", &format!("type S = {radix}; theorem"));
+        let direct = client(&format!("lib.Tagged[{radix},x]"));
+        assert_eq!(
+            check_alias(&w, ALIASES, &actual),
+            check_alias(&w, ALIASES, &direct)
+        );
+    }
+    assert_eq!(
+        check_alias(&w, ALIASES, &client("lib.Tagged[lib.Tagged[set,x],x]")),
+        Ok(2)
+    );
+    let unused = client("lib.Tagged[set]").replace("x in a", "x in b");
+    assert_eq!(
+        check_alias(&w, ALIASES, &unused).unwrap_err(),
+        "checker.alias.arity"
+    );
+    for (application, reason) in [
+        ("lib.Tagged", "checker.alias.arity"),
+        ("lib.Tagged[set]", "checker.alias.arity"),
+        ("lib.Tagged[set,x,x]", "checker.alias.arity"),
+        ("lib.Tagged[x,set]", "checker.alias.role"),
+        ("lib.Tagged[set,set]", "checker.alias.role"),
+        ("lib.Tagged[set,missing]", "checker.alias.value"),
+        ("lib.Tagged[object,x]", "checker.operand-type"),
+    ] {
+        assert_eq!(
+            check_alias(&w, ALIASES, &client(application)).unwrap_err(),
+            reason,
+            "{application}"
+        );
+    }
+    let widened = client("lib.Tagged[object,x]").replace("x in a", "a in b");
+    assert_eq!(check_alias(&w, ALIASES, &widened), Ok(2));
+    let narrowed = ALIAS_CLIENT.replace("x being set", "x being object");
+    assert_eq!(
+        check_alias(&w, ALIASES, &narrowed).unwrap_err(),
+        "checker.alias.domain"
+    );
+    assert_eq!(
+        check_alias(&w, ALIASES, &narrowed.replace("lib.Tagged[set,x]", "set")),
+        Ok(2)
+    );
+}
+
+#[test]
+fn transparent_alias_binds_lexically_and_rejects_escaping_dependencies() {
+    let w = Workspace::new();
+    let header = "definition let A be type; let B be type; let y be A;";
+    let client = ALIAS_CLIENT
+        .replace("lib.Tagged[set,x]", "lib.Pick[set,object,x]")
+        .replace("theorem", "type Saved = object; theorem");
+    for body in [
+        "type Saved = A; public type Pick[A,B,y] = Saved;",
+        "type First[A,B] = A; public type Pick[A,B,y] = First[A,B];",
+        "type Id[A] = A; public type Pick[A,B,y] = Id[Id[A]];",
+        "type Second[A,B] = B; public type Pick[A,B,y] = Second[B,A];",
+    ] {
+        let producer = format!("{header} {body} end;");
+        assert_eq!(check_alias(&w, &producer, &client), Ok(2), "{producer}");
+        assert_eq!(
+            check_alias(
+                &w,
+                &producer,
+                &client.replace("[set,object,x]", "[object,set,x]")
+            )
+            .unwrap_err(),
+            "checker.operand-type"
+        );
+    }
+    for (body, reason) in [
+        ("public type Pick[B] = A;", "checker.alias.capture"),
+        (
+            "type Saved = A; public type Pick[B] = Saved;",
+            "checker.alias.capture",
+        ),
+        ("public type Pick[y] = set;", "checker.alias.capture"),
+        ("public type Pick[A,y] = y;", "checker.alias.role"),
+        ("public type Pick[A,A] = A;", "checker.alias.duplicate"),
+        ("public type Pick[C] = set;", "checker.alias.formals"),
+        (
+            "type Erase[A,y] = set; public type Pick[A] = Erase[A,y];",
+            "checker.alias.capture",
+        ),
+    ] {
+        let producer = format!("{header} {body} end;");
+        assert_eq!(
+            check_alias(&w, &producer, &client).unwrap_err(),
+            reason,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn transparent_alias_cycles_visibility_and_source_order() {
+    let w = Workspace::new();
+    let client = ALIAS_CLIENT.replace("lib.Tagged[set,x]", "lib.Exposed");
+    let local_use =
+        "definition type S = set; let X, Y be S; pred SubsetDef: X c= Y means X = Y; end;";
+    let use_site = CLIENT.replace("old.subset", "old.types");
+    assert_eq!(check_alias(&w, local_use, &use_site), Ok(2));
+    assert_eq!(
+        check_alias(
+            &w,
+            &local_use.replace("S = set", "S = object"),
+            &use_site.replace("X being set", "X being object")
+        ),
+        Ok(2)
+    );
+    assert_eq!(
+        check_alias(
+            &w,
+            local_use,
+            &use_site.replace("X being set", "X being object")
+        )
+        .unwrap_err(),
+        "checker.operand-type"
+    );
+    let outer = local_use.replace("definition type S = set;", "type S = set; definition");
+    assert_eq!(check_alias(&w, &outer, &use_site), Ok(2));
+    let closed = outer.replace(
+        "definition",
+        "definition let T be type; type Local = object;",
+    );
+    assert_eq!(check_alias(&w, &closed, &use_site), Ok(2));
+    let shadow = closed.replace("let T be type", "let S be type");
+    assert_eq!(
+        check_alias(&w, &shadow, &use_site).unwrap_err(),
+        "checker.alias.uninstantiated"
+    );
+    let escaped = format!("{local_use} theorem Leak: for z being S holds z in z;");
+    w.write("app/src/client.miz", &escaped);
+    let graph = w.load(&escaped, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        check_module_references(&graph).unwrap_err(),
+        "checker.alias.unresolved"
+    );
+    let valid = "private type Hidden = set; type Exposed = Hidden;";
+    assert_eq!(check_alias(&w, valid, &client), Ok(2));
+    assert_eq!(
+        check_alias(&w, valid, &client.replace("lib.Exposed", "lib.Hidden")).unwrap_err(),
+        "checker.alias.unresolved"
+    );
+    let local = "definition let T be type; type Hidden = set; public type Exposed = Hidden; end;";
+    assert_eq!(check_alias(&w, local, &client), Ok(2));
+    assert_eq!(
+        check_alias(&w, local, &client.replace("lib.Exposed", "lib.Hidden")).unwrap_err(),
+        "checker.alias.unresolved"
+    );
+    for (producer, reason) in [
+        ("type Exposed = Exposed;", "checker.alias.cycle"),
+        (
+            "type Exposed = Other; type Other = Exposed;",
+            "checker.alias.cycle",
+        ),
+        (
+            "type Exposed = Other; type Other = set;",
+            "checker.alias.forward",
+        ),
+        ("type Exposed = Absent;", "checker.alias.unresolved"),
+        (
+            "type Exposed = set; type Exposed = object;",
+            "checker.alias.duplicate",
+        ),
+    ] {
+        assert_eq!(
+            check_alias(&w, producer, &client).unwrap_err(),
+            reason,
+            "{producer}"
+        );
+    }
+}
+
+#[test]
+fn transparent_alias_interfaces_are_versioned_and_reproduced() {
+    let w = Workspace::new();
+    let original = "type First = set; type Other = object;";
+    let client = ALIAS_CLIENT.replace("lib.Tagged[set,x]", "lib.First");
+    w.write("v2/src/types.miz", "type First = object;");
+    assert_eq!(check_alias(&w, original, &client), Ok(2));
+    let cold = w.load(&client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let warm = w.load(&client, &saved).unwrap();
+    assert_eq!(saved, saved_summaries(&warm));
+    assert_eq!(
+        check_module_references(&cold).unwrap(),
+        check_module_references(&warm).unwrap()
+    );
+    let mut altered = cold.imports().summaries()[0].clone();
+    let hash = altered.interface_hash;
+    altered.exported_symbols[0].rendered_signature = "type [] = object".into();
+    altered.refresh_interface_hash().unwrap();
+    assert_ne!(altered.interface_hash, hash);
+    let forged = BTreeMap::from([(
+        saved.keys().next().unwrap().clone(),
+        module_summary_json(&altered).unwrap(),
+    )]);
+    assert_eq!(
+        w.load(&client, &forged).unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    w.write(
+        "v1/src/types.miz",
+        "type First = object; type Other = object;",
+    );
+    assert_eq!(w.load(&client, &saved).unwrap_err(), "summary.stale-source");
+    let edited = w.load(&client, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        check_module_references(&edited).unwrap_err(),
+        "checker.operand-type"
+    );
+    let reordered = "type Other = object;\n type First  =  set;";
+    assert_eq!(check_alias(&w, reordered, &client), Ok(2));
+    assert_eq!(
+        w.load(&client, &BTreeMap::new())
+            .unwrap()
+            .imports()
+            .summaries()[0]
+            .interface_hash,
+        hash
+    );
+    assert_eq!(
+        check_alias(&w, original, &client.replace("lib", "renamed")),
+        Ok(2)
+    );
+    for imports in [
+        "import modern.types as alt; import old.types as lib;",
+        "import old.types as lib; import modern.types as alt;",
+    ] {
+        let pair = client.replace("import old.types as lib;", imports);
+        assert_eq!(check_alias(&w, original, &pair), Ok(2));
+        assert_eq!(
+            check_alias(&w, original, &pair.replace("lib.First", "alt.First")).unwrap_err(),
+            "checker.operand-type"
+        );
+        assert_eq!(
+            check_alias(&w, original, &pair.replace("lib.First", "First")).unwrap_err(),
+            "checker.alias.ambiguous"
+        );
+    }
+}

@@ -2337,7 +2337,7 @@ The [central contract](../../task_contracts/en/STEP5A2-G1-LOCAL-NOTATION.md)
 extends the same parse-local template-definition boundary to a required type
 after `be`/`being` in a quantified binder. After strict parsing fails, exactly
 one bare `Identifier` is preserved as `TypeHead`; speculative type positions
-and positions outside the definition remain strict. No binding, type lookup,
+remain strict. No binding, type lookup,
 or public parser input is added. For a prefix operator, a following bracket
 group becomes `TemplateArguments` only when another term operand follows;
 otherwise the bracket group remains the built-in bracket-functor operand.
@@ -2442,3 +2442,12 @@ Input context owns call commas/closers and bounded Boolean operands, preserving 
 ## Structure type positions
 
 Stored-field/property types and typed inheritance mappings reuse template type parsing for local formal names. Bracketed inheritance targets retain their TypeExpression/argument children; bare targets keep their existing surface shape. Unbracketed `of` arguments stop before builtin predicates, including the equality after `the B of x`. Existing EN20 `be`/`being` storage annotations terminate initializer parsing and retain their type child. Legacy `as` syntax remains outside this bounded semantic admission and is refused by the structure intake. These are existing forms; semantic admission remains Checker-owned.
+
+## Transparent type aliases
+
+Accept identifier aliases at module level and in definitions. Use the existing
+Template loci and type argument parsers. Preserve identifier and dotted candidates
+on alias right-hand sides and in nested arguments. Preserve them at quantified
+and definition binder sites after an import or local alias declaration.
+Outside a template a bare identifier without an alias source still fails at the
+required binder type. Resolver owns visibility, roles and source order.

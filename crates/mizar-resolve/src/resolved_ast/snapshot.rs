@@ -751,6 +751,7 @@ fn write_surface_node_kind(output: &mut String, kind: &SurfaceNodeKind) {
         SurfaceNodeKind::TermDefiniens => output.push_str("TermDefiniens"),
         SurfaceNodeKind::TermCase => output.push_str("TermCase"),
         SurfaceNodeKind::ModeDefinition => output.push_str("ModeDefinition"),
+        SurfaceNodeKind::TypeAliasDeclaration => output.push_str("TypeAliasDeclaration"),
         SurfaceNodeKind::ModePattern => output.push_str("ModePattern"),
         SurfaceNodeKind::ModeProperty => output.push_str("ModeProperty"),
         SurfaceNodeKind::AttributeRedefinition => output.push_str("AttributeRedefinition"),

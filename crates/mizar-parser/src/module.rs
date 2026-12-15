@@ -268,6 +268,12 @@ impl Parser {
                         position = item.next_position;
                         continue;
                     }
+                    if let Some(alias) = self.parse_type_alias_at(position, false) {
+                        item_children.push(alias.id);
+                        recovery_nodes.extend(alias.recovery_nodes);
+                        position = alias.next_position;
+                        continue;
+                    }
                     if self.is_visibility_marker_at(item_head) {
                         let item = self.parse_visible_item(position);
                         item_children.push(item.id);
@@ -2208,7 +2214,11 @@ impl Parser {
         if self.is_reserved_word_at(cursor, "be") || self.is_reserved_word_at(cursor, "being") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-            if let Some(type_expression) = self.parse_type_expression_at(cursor) {
+            if let Some(type_expression) = self.parse_required_type_expression_at(
+                cursor,
+                RequiredTypePolicy::TemplateLocalBinder,
+                false,
+            ) {
                 cursor = type_expression.next_position;
                 children.push(type_expression.id);
                 recovery_nodes.extend(type_expression.recovery_nodes);
@@ -4161,7 +4171,58 @@ impl Parser {
         self.parse_definition_content_core_at(position)
     }
 
+    fn parse_type_alias_at(&mut self, position: usize, local: bool) -> Option<ParsedTypeNode> {
+        let head = position + usize::from(self.is_visibility_marker_at(position));
+        if !self.is_reserved_word_at(head, "type")
+            || (local && self.is_reserved_word_at(position, "private"))
+        {
+            return None;
+        }
+        let mut cursor = head + 1;
+        let mut recovery_nodes = Vec::new();
+        let mut children = self.token_node_ids[position..cursor].to_vec();
+        if self.is_identifier_at(cursor) {
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        } else {
+            self.diagnose_malformed_type_expression(cursor, "expected type alias name");
+        }
+        if self.is_reserved_symbol_at(cursor, "[") {
+            let loci = self.parse_template_loci_at(cursor);
+            children.push(loci.id);
+            recovery_nodes.extend(loci.recovery_nodes);
+            cursor = loci.next_position;
+        }
+        if self.is_reserved_symbol_at(cursor, "=") {
+            children.push(self.token_node_ids[cursor]);
+            cursor += 1;
+        } else {
+            self.diagnose_malformed_type_expression(cursor, "expected `=` after type alias");
+        }
+        if let Some(rhs) = self.parse_template_type_expression_at(cursor) {
+            children.push(rhs.id);
+            recovery_nodes.extend(rhs.recovery_nodes);
+            cursor = rhs.next_position;
+        } else {
+            self.diagnose_malformed_type_expression(cursor, "expected alias type expression");
+        }
+        cursor = self.parse_required_statement_semicolon(cursor, &mut children);
+        let id = self.events.emit(SyntaxEvent::Node {
+            kind: SurfaceNodeKind::TypeAliasDeclaration,
+            range: self.covering_token_range(position, cursor),
+            children,
+        });
+        Some(ParsedTypeNode {
+            id,
+            next_position: cursor,
+            recovery_nodes,
+        })
+    }
+
     fn parse_definition_content_core_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+        if let Some(alias) = self.parse_type_alias_at(position, true) {
+            return Some(alias);
+        }
         if self.definition_parameter_starts_template_ambiguous_at(position) {
             return Some(self.parse_template_parameter_at(position));
         }
@@ -4633,21 +4694,33 @@ impl Parser {
         if !(self.is_identifier_at(position) || self.is_user_symbol_at(position)) {
             return None;
         }
-
+        let mut cursor = position + 1;
+        while self.is_reserved_symbol_at(cursor, ".") && self.is_identifier_at(cursor + 1) {
+            cursor += 2;
+        }
+        let mut children = self.token_node_ids[position..cursor].to_vec();
+        let mut recovery_nodes = Vec::new();
+        if self.is_reserved_symbol_at(cursor, "[") {
+            let args = self.parse_bracket_type_arguments_at(cursor, true);
+            cursor = args.next_position;
+            children.push(args.id);
+            recovery_nodes = args.recovery_nodes;
+        }
+        let range = self.covering_token_range(position, cursor);
         let head = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::TypeHead,
-            range: self.covering_token_range(position, position + 1),
-            children: vec![self.token_node_ids[position]],
+            range,
+            children,
         });
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::TypeExpression,
-            range: self.covering_token_range(position, position + 1),
+            range,
             children: vec![head],
         });
         Some(ParsedTypeNode {
             id,
-            next_position: position + 1,
-            recovery_nodes: Vec::new(),
+            next_position: cursor,
+            recovery_nodes,
         })
     }
 
@@ -9380,30 +9453,21 @@ impl Parser {
             return Some(type_expression);
         }
 
-        match policy {
-            RequiredTypePolicy::ComprehensionGenerator
-            | RequiredTypePolicy::TemplateLocalBinder
-                if self.template_definition_depth > 0 && self.is_identifier_at(position) =>
-            {
-                let range = self.covering_token_range(position, position + 1);
-                let head = self.events.emit(SyntaxEvent::Node {
-                    kind: SurfaceNodeKind::TypeHead,
-                    range,
-                    children: vec![self.token_node_ids[position]],
-                });
-                let id = self.events.emit(SyntaxEvent::Node {
-                    kind: SurfaceNodeKind::TypeExpression,
-                    range,
-                    children: vec![head],
-                });
-                Some(ParsedTypeNode {
-                    id,
-                    next_position: position + 1,
-                    recovery_nodes: Vec::new(),
-                })
-            }
-            _ => None,
+        // Outside a template only a prior declaration or the import prelude
+        // can introduce an identifier-shaped alias. Resolution owns visibility.
+        if self.is_identifier_at(position)
+            && (self.template_definition_depth > 0
+                || (policy == RequiredTypePolicy::TemplateLocalBinder
+                    && (0..position).any(|i| {
+                        self.is_reserved_word_at(i, "import")
+                            || self.is_reserved_word_at(i, "type")
+                                && self.request.tokens[i + 1].text
+                                    == self.request.tokens[position].text
+                    })))
+        {
+            return self.parse_template_type_expression_at(position);
         }
+        None
     }
 
     fn parse_attribute_ref_from_plan(&mut self, plan: AttributeRefPlan) -> ParsedTypeNode {
@@ -10911,7 +10975,7 @@ impl Parser {
         if self.is_reserved_word_at(position, "of") || self.is_reserved_word_at(position, "over") {
             return self.parse_of_over_type_arguments_at(position, policy, stop_before_field_list);
         }
-        self.parse_bracket_type_arguments_at(position)
+        self.parse_bracket_type_arguments_at(position, false)
     }
 
     fn parse_type_arguments_for_structure_constructor_at(
@@ -10921,7 +10985,7 @@ impl Parser {
         if self.is_reserved_word_at(position, "of") || self.is_reserved_word_at(position, "over") {
             return self.parse_of_over_type_arguments_before_structure_fields_at(position);
         }
-        self.parse_bracket_type_arguments_at(position)
+        self.parse_bracket_type_arguments_at(position, false)
     }
 
     fn parse_of_over_type_arguments_at(
@@ -11062,7 +11126,7 @@ impl Parser {
         }
     }
 
-    fn parse_bracket_type_arguments_at(&mut self, position: usize) -> ParsedTypeNode {
+    fn parse_bracket_type_arguments_at(&mut self, position: usize, alias: bool) -> ParsedTypeNode {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
@@ -11114,7 +11178,13 @@ impl Parser {
                 });
             let application =
                 self.template_argument_starts_term_application_at(cursor) && !attributed_type;
-            let payload = if term_tail || constructor || prefix || application {
+            let payload = if alias
+                && self.is_identifier_at(cursor)
+                && (self.is_reserved_symbol_at(cursor + 1, "[")
+                    || self.is_reserved_symbol_at(cursor + 1, "."))
+            {
+                self.parse_template_type_expression_at(cursor)
+            } else if term_tail || constructor || prefix || application {
                 self.parse_binder_term_expression_at(cursor, false)
             } else {
                 self.parse_type_expression_at(cursor)
@@ -17967,7 +18037,9 @@ impl Parser {
     }
 
     fn item_head_position(&self, position: usize) -> Option<usize> {
-        if self.is_top_level_keyword_at(position) {
+        if self.is_top_level_keyword_at(position)
+            || self.is_reserved_word_at(position, "type") && self.is_identifier_at(position + 1)
+        {
             return Some(position);
         }
         let head = self.skip_annotations(position);

@@ -140,9 +140,62 @@ pub fn source_constructor_formals(
     if rest.is_empty() {
         return Ok(Vec::new());
     }
-    let mut formals: Vec<(ResolvedNodeId, Option<ResolvedNodeId>)> = Vec::new();
+    let formals = definition_formals(
+        source,
+        block.children().iter().take_while(|id| *id != owner),
+    )?;
+    let [open, entries @ .., close] = rest else {
+        return Err(invalid());
+    };
+    token(*open, "[")?;
+    token(*close, "]")?;
+    if entries.is_empty() || entries.len() % 2 == 0 {
+        return Err(invalid());
+    }
+    let mut selected = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (index, written) in entries.iter().enumerate() {
+        if index % 2 == 1 {
+            token(*written, ",")?;
+            continue;
+        }
+        let name = identifier(*written)?;
+        let &(binder, domain) = formals.get(name.as_str()).ok_or_else(invalid)?;
+        if !seen.insert(binder) {
+            return Err(invalid());
+        }
+        selected.push((binder, domain));
+    }
+    for (index, (_, domain)) in selected.iter().enumerate() {
+        if domain.is_some_and(|domain| {
+            formals.values().any(|(binder, _)| binder == &domain)
+                && !selected[..index]
+                    .iter()
+                    .any(|(binder, _)| binder == &domain)
+        }) {
+            return Err(invalid());
+        }
+    }
+    Ok(selected)
+}
+
+fn definition_formals<'a>(
+    source: &SurfaceResolvedArena,
+    parameters: impl Iterator<Item = &'a ResolvedNodeId>,
+) -> Result<BTreeMap<&str, (ResolvedNodeId, Option<ResolvedNodeId>)>, String> {
+    let invalid = || "unsupported source constructor interface".to_owned();
+    let node = |id| source.arena().node(id).ok_or_else(invalid);
+    let token = |id, text: &str| {
+        matches!(node(id)?.kind(), SurfaceNodeKind::Token(t) if t.text.as_ref() == text)
+            .then_some(())
+            .ok_or_else(invalid)
+    };
+    let identifier = |id| match node(id)?.kind() {
+        SurfaceNodeKind::Token(t) if t.kind == SurfaceTokenKind::Identifier => Ok(t.text.as_ref()),
+        _ => Err(invalid()),
+    };
     let mut names = BTreeMap::new();
-    for parameter in block.children().iter().take_while(|id| *id != owner) {
+    for parameter in parameters {
         let parameter = node(*parameter)?;
         let (let_kw, binder, be, declared, semi) = match parameter.kind() {
             SurfaceNodeKind::TemplateParameter => {
@@ -197,60 +250,254 @@ pub fn source_constructor_formals(
                     *name_node
                 }
                 _ => {
-                    let selected = *names.get(&identifier(*name_node)?).ok_or_else(invalid)?;
-                    if !formals
-                        .iter()
-                        .any(|(binder, domain)| *binder == selected && domain.is_none())
-                    {
+                    let &(selected, None) =
+                        names.get(identifier(*name_node)?).ok_or_else(invalid)?
+                    else {
                         return Err(invalid());
-                    }
+                    };
                     selected
                 }
             })
         };
-        if names.insert(name, binder).is_some() {
+        if names.insert(name, (binder, domain)).is_some() {
             return Err(invalid());
         }
-        formals.push((binder, domain));
     }
-    let [open, entries @ .., close] = rest else {
-        return Err(invalid());
+    Ok(names)
+}
+
+/// Declaration-bound alias interface over the object/set header profile.
+/// Each position is an original binder or radix token in the same source.
+#[derive(Debug)]
+pub struct TypeAlias {
+    pub range: SourceRange,
+    pub public: bool,
+    pub formals: Vec<(ResolvedNodeId, Option<ResolvedNodeId>)>,
+    pub expansion: ResolvedNodeId,
+    captures: BTreeSet<ResolvedNodeId>,
+    scope_end: Option<usize>,
+}
+
+impl TypeAlias {
+    /// Both the declaration and its use must belong to the same lexical scope.
+    pub fn visible_at(&self, site: SourceRange) -> bool {
+        self.range.source_id == site.source_id
+            && self.range.end <= site.start
+            && self.scope_end.is_none_or(|end| site.end <= end)
+    }
+}
+
+/// Bind in declaration order. Local names disappear at the end of the block,
+/// while their frozen dependencies remain visible to the closure check.
+pub fn source_type_aliases(
+    source: &SurfaceResolvedArena,
+) -> Result<BTreeMap<String, Vec<TypeAlias>>, String> {
+    use mizar_syntax::SurfaceNodeKind as K;
+    let invalid = || "alias.unsupported".to_owned();
+    let node = |id| source.arena().node(id).ok_or_else(invalid);
+    let text = |id| match node(id)?.kind() {
+        K::Token(t) => Ok(t.text.as_ref()),
+        _ => Err(invalid()),
     };
-    token(*open, "[")?;
-    token(*close, "]")?;
-    if entries.is_empty() || entries.len() % 2 == 0 {
-        return Err(invalid());
-    }
-    let mut selected = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (index, written) in entries.iter().enumerate() {
-        if index % 2 == 1 {
-            token(*written, ",")?;
-            continue;
+    let only = |id| match node(id)?.children() {
+        [child] => Ok(*child),
+        _ => Err(invalid()),
+    };
+    // Bare identifiers in brackets keep their term shape until the
+    // declaration determines the role. Only type slots recurse.
+    fn expand<'a>(
+        source: &SurfaceResolvedArena,
+        rhs: ResolvedNodeId,
+        parameters: &BTreeMap<&str, (ResolvedNodeId, Option<ResolvedNodeId>)>,
+        lookup: &impl Fn(&str) -> Result<&'a TypeAlias, &'static str>,
+        captures: &mut BTreeSet<ResolvedNodeId>,
+    ) -> Result<ResolvedNodeId, String> {
+        let node = |id| source.arena().node(id).ok_or("alias.unsupported");
+        let text = |id| match node(id)?.kind() {
+            K::Token(t) => Ok(t.text.as_ref()),
+            _ => Err("alias.role"),
+        };
+        let only = |id| match node(id)?.children() {
+            [child] => Ok(*child),
+            _ => Err("alias.role"),
+        };
+        let (leaf, args) = match node(only(rhs)?)?.children() {
+            [leaf] => (*leaf, &[][..]),
+            [leaf, args] if node(*args)?.kind() == &K::TypeArguments => {
+                let [_, args @ .., _] = node(*args)?.children() else {
+                    return Err("alias.arity".into());
+                };
+                (*leaf, args)
+            }
+            _ => return Err("alias.role".into()),
+        };
+        let spelling = text(leaf)?;
+        if matches!(spelling, "object" | "set") {
+            return Ok(leaf);
         }
-        let binder = *names.get(&identifier(*written)?).ok_or_else(invalid)?;
-        if !seen.insert(binder) {
-            return Err(invalid());
+        if let Some(&(binder, domain)) = parameters.get(spelling) {
+            if domain.is_some() || !args.is_empty() {
+                return Err("alias.role".into());
+            }
+            captures.insert(binder);
+            return Ok(binder);
         }
-        selected.push(
-            *formals
-                .iter()
-                .find(|(candidate, _)| *candidate == binder)
-                .ok_or_else(invalid)?,
-        );
+        let target = lookup(spelling)?;
+        if args.len().div_ceil(2) != target.formals.len() {
+            return Err("alias.arity".into());
+        }
+        let mut actuals = BTreeMap::new();
+        for (&(binder, domain), &argument) in target.formals.iter().zip(args.iter().step_by(2)) {
+            if let Some(domain) = domain {
+                let name = text(only(only(argument)?)?)?;
+                let &(value, Some(ty)) = parameters.get(name).ok_or("alias.role")? else {
+                    return Err("alias.role".into());
+                };
+                let expected = *actuals.get(&domain).unwrap_or(&domain);
+                if ty != expected
+                    && !matches!(
+                        (text(ty)?, text(expected)?),
+                        ("set", "set" | "object") | ("object", "object")
+                    )
+                {
+                    return Err("alias.domain".into());
+                }
+                captures.insert(value);
+            } else {
+                actuals.insert(
+                    binder,
+                    expand(source, argument, parameters, lookup, captures)?,
+                );
+            }
+        }
+        captures.extend(&target.captures);
+        Ok(*actuals.get(&target.expansion).unwrap_or(&target.expansion))
     }
-    for (index, (_, domain)) in selected.iter().enumerate() {
-        if domain.is_some_and(|domain| {
-            formals.iter().any(|(binder, _)| binder == &domain)
-                && !selected[..index]
+    let mut declarations = Vec::new();
+    for (parent, item) in source.arena().iter() {
+        let block = match item.kind() {
+            K::ItemList => None,
+            K::DefinitionBlockItem => Some(parent),
+            _ => continue,
+        };
+        for &id in item.children() {
+            let decl = node(id)?;
+            if decl.kind() != &K::TypeAliasDeclaration {
+                continue;
+            }
+            let parts = decl.children();
+            let visibility = text(*parts.first().ok_or_else(invalid)?)?;
+            let [_, name, loci @ .., _, rhs, _] = &parts[usize::from(visibility != "type")..]
+            else {
+                return Err(invalid());
+            };
+            let SourceAnchor::Range(range) = decl.origin().anchor() else {
+                return Err(invalid());
+            };
+            declarations.push((*range, id, block, visibility, text(*name)?, loci, *rhs));
+        }
+    }
+    declarations.sort_by_key(|d| d.0.start);
+    let mut aliases = BTreeMap::<String, Vec<TypeAlias>>::new();
+    for (i, &(range, id, owner, visibility, name, loci, rhs)) in declarations.iter().enumerate() {
+        let parameters = if let Some(block) = owner {
+            definition_formals(
+                source,
+                node(block)?
+                    .children()
                     .iter()
-                    .any(|(binder, _)| binder == &domain)
-        }) {
-            return Err(invalid());
+                    .take_while(|child| **child != id),
+            )
+            .map_err(|_| "alias.formals")?
+        } else {
+            BTreeMap::new()
+        };
+        let scope_end = match owner {
+            Some(block) if visibility != "public" => {
+                let SourceAnchor::Range(range) = node(block)?.origin().anchor() else {
+                    return Err(invalid());
+                };
+                Some(range.end)
+            }
+            _ => None,
+        };
+        let local = scope_end.is_some();
+        if aliases
+            .get(name)
+            .is_some_and(|bindings| bindings.iter().any(|a| a.scope_end == scope_end))
+            || parameters.contains_key(name)
+        {
+            return Err("alias.duplicate".into());
         }
+        let mut formals = Vec::new();
+        let mut captures = BTreeSet::new();
+        let mut exposed = BTreeSet::new();
+        if let [list] = loci {
+            for locus in node(*list)?.children().iter().skip(1).step_by(2) {
+                let &(binder, domain) = parameters
+                    .get(text(only(*locus)?)?)
+                    .ok_or("alias.formals")?;
+                if let Some(domain) = domain
+                    && parameters.contains_key(text(domain)?)
+                    && !exposed.contains(&domain)
+                {
+                    if !local {
+                        return Err("alias.capture".into());
+                    }
+                    captures.insert(domain);
+                }
+                if !exposed.insert(binder) {
+                    return Err("alias.duplicate".into());
+                }
+                formals.push((binder, domain));
+            }
+        }
+        let lookup =
+            |spelling: &str| {
+                if let Some(target) = aliases
+                    .get(spelling)
+                    .and_then(|bindings| bindings.iter().rev().find(|a| a.visible_at(range)))
+                {
+                    return Ok(target);
+                }
+                // Later declarations are never candidates. Follow their head edges
+                // only to distinguish a cycle from an ordinary forward reference.
+                let mut seen = BTreeSet::from([name]);
+                let mut next = spelling;
+                while seen.insert(next) {
+                    let Some((_, _, _, _, _, _, rhs)) = declarations[i + 1..].iter().find(
+                        |&&(_, _, block, visibility, n, _, _)| {
+                            n == next
+                                && (block.is_none() || block == owner || visibility == "public")
+                        },
+                    ) else {
+                        return Err(if seen.len() == 2 {
+                            "alias.unresolved"
+                        } else {
+                            "alias.forward"
+                        });
+                    };
+                    let head = only(*rhs).and_then(node).map_err(|_| "alias.forward")?;
+                    next = text(*head.children().first().ok_or("alias.forward")?)
+                        .map_err(|_| "alias.forward")?;
+                }
+                Err("alias.cycle")
+            };
+        let expansion = expand(source, rhs, &parameters, &lookup, &mut captures)?;
+        captures.retain(|id| !exposed.contains(id));
+        if !local && !captures.is_empty() {
+            return Err("alias.capture".into());
+        }
+        aliases.entry(name.into()).or_default().push(TypeAlias {
+            range,
+            public: !local && visibility != "private",
+            formals,
+            expansion,
+            captures,
+            scope_end,
+        });
     }
-    let formals = selected;
-    Ok(formals)
+    Ok(aliases)
 }
 
 /// Projects terminating-algorithm definition labels onto their original owners.

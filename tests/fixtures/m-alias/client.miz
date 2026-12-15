@@ -1,0 +1,5 @@
+import old.types as lib;
+theorem Compare:
+  for x being set
+  for a being lib.Tagged[set,x]
+  for b being set holds x in a & x in b;

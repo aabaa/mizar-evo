@@ -4,9 +4,10 @@ use crate::type_checker::FormulaKind;
 use mizar_resolve::{
     env::{DefinitionKind, SymbolEnv, SymbolKind},
     resolved_ast::{
-        BuiltinId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
+        BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
         SurfaceResolvedArena, SymbolId,
     },
+    symbols::{TypeAlias, source_type_aliases},
 };
 use mizar_session::{SourceAnchor, SourceRange};
 use mizar_syntax::{
@@ -339,6 +340,170 @@ impl Reader<'_> {
     }
 }
 
+// Resolve the written head at the use site. The normalized RHS and its
+// formal domains refer exclusively to tokens in the declaring module.
+struct ModuleTypes<'a> {
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    aliases: BTreeMap<ModuleId, BTreeMap<String, Vec<TypeAlias>>>,
+}
+
+impl ModuleTypes<'_> {
+    // The ordinary value lookup skips template formals. An open formal
+    // hides an outer name even when no concrete header type is available.
+    fn binding_type(&self, r: &Reader<'_>, site: Id, name: &str) -> Result<Option<Id>, String> {
+        let binding = self.resolver.binding_type(r.0.module(), site, name)?;
+        let nearest = binding.map(|id| r.range(id)).transpose()?;
+        let at = r.range(site)?;
+        for (id, block) in r.0.arena().iter() {
+            if block.kind() != &K::DefinitionBlockItem {
+                continue;
+            }
+            let scope = r.range(id)?;
+            if at.start < scope.start || at.end > scope.end {
+                continue;
+            }
+            for &param in block.children() {
+                if r.kind(param)? != &K::TemplateParameter {
+                    continue;
+                }
+                let end = r.range(param)?.end;
+                if end > at.start || nearest.is_some_and(|inner| inner.start >= end) {
+                    continue;
+                }
+                for token in r.children(param, &K::TemplateParameter)? {
+                    if matches!(r.text(token), Ok("be" | "being")) {
+                        break;
+                    }
+                    if r.identifier(token).is_ok_and(|binder| binder == name) {
+                        return Err("checker.alias.uninstantiated".into());
+                    }
+                }
+            }
+        }
+        Ok(binding)
+    }
+
+    fn expand(&self, r: &Reader<'_>, ty: Id) -> Result<BuiltinId, String> {
+        let children = match r.kind(ty)? {
+            K::TypeExpression => r.children(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?,
+            K::TermExpression => {
+                let name = r
+                    .only(ty, &K::TermExpression)
+                    .and_then(|reference| r.only(reference, &K::TermReference))
+                    .map_err(|_| "checker.alias.role")?;
+                r.identifier(name).map_err(|_| "checker.alias.role")?;
+                vec![name]
+            }
+            _ => return Err("checker.alias.role".into()),
+        };
+        let (path, args) = match children.as_slice() {
+            [path @ .., last] if r.kind(*last)? == &K::TypeArguments => {
+                let args = r.children(*last, &K::TypeArguments)?;
+                let [open, args @ .., close] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                r.tokens(&[(*open, "["), (*close, "]")])?;
+                (path, args.iter().step_by(2).copied().collect::<Vec<_>>())
+            }
+            path => (path, vec![]),
+        };
+        let module = r.0.module();
+        let (qualifier, name) = match path {
+            [token] if matches!(r.text(*token)?, "object" | "set") => {
+                let name = r.text(*token)?;
+                r.tokens(&[(*token, name)])?;
+                return BuiltinId::language_core(name);
+            }
+            [token] => (None, r.identifier(*token)?),
+            [q, dot, token] => {
+                r.tokens(&[(*dot, ".")])?;
+                let q = r.identifier(*q)?;
+                if self.binding_type(r, ty, q)?.is_some() {
+                    return Err("checker.alias.hidden-qualifier".into());
+                }
+                (Some(q), r.identifier(*token)?)
+            }
+            _ => return Err(invalid()),
+        };
+        let mut candidates = BTreeMap::new();
+        if qualifier.is_none() {
+            if self.binding_type(r, ty, name)?.is_some() {
+                return Err("checker.alias.role".into());
+            }
+            let site = r.range(ty)?;
+            if let Some(alias) = self.aliases[module]
+                .get(name)
+                .and_then(|bindings| bindings.iter().rev().find(|a| a.visible_at(site)))
+            {
+                candidates.insert(module, alias);
+            }
+        }
+        if candidates.is_empty() && module == self.resolver.entry() {
+            for (binding, identity, row, _) in self
+                .resolver
+                .imports()
+                .visible_symbols()
+                .ok_or_else(invalid)?
+            {
+                if qualifier.is_some_and(|q| binding.alias() != q)
+                    || row.declaration_kind != "type-alias"
+                    || row.fully_qualified_name.rsplit("::").next() != Some(name)
+                {
+                    continue;
+                }
+                let module = ModuleId::new(
+                    mizar_session::PackageId::new(&identity.package_id),
+                    mizar_session::ModulePath::new(&identity.module_path),
+                );
+                let (owner, aliases) = self.aliases.get_key_value(&module).ok_or_else(invalid)?;
+                let alias = aliases
+                    .get(name)
+                    .and_then(|bindings| bindings.iter().find(|a| a.public))
+                    .ok_or_else(invalid)?;
+                candidates.insert(owner, alias);
+            }
+        }
+        let mut candidates = candidates.into_iter();
+        let (owner, alias) = candidates.next().ok_or("checker.alias.unresolved")?;
+        if candidates.next().is_some() {
+            return Err("checker.alias.ambiguous".into());
+        }
+        if alias.formals.len() != args.len() {
+            return Err("checker.alias.arity".into());
+        }
+        let original = Reader(self.resolver.source(owner).ok_or_else(invalid)?.0);
+        let mut types = BTreeMap::new();
+        for (&(binder, domain), arg) in alias.formals.iter().zip(args) {
+            if let Some(domain) = domain {
+                let value = r
+                    .only(arg, &K::TermExpression)
+                    .and_then(|term| r.only(term, &K::TermReference))
+                    .map_err(|_| "checker.alias.role")?;
+                let declared = self
+                    .binding_type(r, arg, r.identifier(value)?)?
+                    .ok_or("checker.alias.value")?;
+                let actual = self.expand(r, declared)?;
+                let expected = match types.get(&domain) {
+                    Some(ty) => ty,
+                    None => &BuiltinId::language_core(original.text(domain)?)?,
+                };
+                if &actual != expected
+                    && !(actual == BuiltinId::language_core("set")?
+                        && expected == &BuiltinId::language_core("object")?)
+                {
+                    return Err("checker.alias.domain".into());
+                }
+            } else {
+                types.insert(binder, self.expand(r, arg)?);
+            }
+        }
+        match types.remove(&alias.expansion) {
+            Some(result) => Ok(result),
+            None => BuiltinId::language_core(original.text(alias.expansion)?),
+        }
+    }
+}
+
 /// Checks bounded applications against the original declarations in a module graph.
 /// This returns checked resolution occurrences, without admitting a proof or execution.
 pub fn check_module_references(
@@ -350,15 +515,35 @@ pub fn check_module_references(
         let (source, _) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
         let r = Reader(source);
         let references = resolver.references()?;
-        let primitive = |r: &Reader<'_>, ty| {
-            let token = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
-            let name = r.text(token)?;
-            if !matches!(name, "object" | "set") {
-                return Err(unsupported());
+        let mut aliases = BTreeMap::new();
+        for module in std::iter::once(resolver.entry().clone()).chain(
+            resolver.imports().summaries().iter().map(|s| {
+                ModuleId::new(
+                    mizar_session::PackageId::new(&s.module.package_id),
+                    mizar_session::ModulePath::new(&s.module.module_path),
+                )
+            }),
+        ) {
+            if let Some((original, _)) = resolver.source(&module) {
+                aliases.insert(
+                    module,
+                    source_type_aliases(original).map_err(|reason| format!("checker.{reason}"))?,
+                );
             }
-            r.tokens(&[(token, name)])?;
-            BuiltinId::language_core(name)
-        };
+        }
+        let types = ModuleTypes { resolver, aliases };
+        let primitive = |r: &Reader<'_>, ty| types.expand(r, ty);
+        // Formation is required even if the body never reads the binder.
+        for (_, segment) in source.arena().iter() {
+            if segment.kind() == &K::QuantifierVariableSegment
+                && let Some(&ty) = segment.children().last()
+                && let Ok(head) = r.only(ty, &K::TypeExpression)
+                && let Some(&name) = r.children(head, &K::TypeHead)?.first()
+                && r.identifier(name).is_ok()
+            {
+                primitive(&r, ty)?;
+            }
+        }
         let comma_list = |r: &Reader<'_>, children: &[Id]| {
             if !children.is_empty() && children.len().is_multiple_of(2) {
                 return Err(unsupported());
