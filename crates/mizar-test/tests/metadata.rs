@@ -10520,6 +10520,184 @@ fn plan_cli_reports_deterministic_metadata_summary() {
 }
 
 #[test]
+fn trace_inventory_reports_repository_links_without_activation() {
+    let mut config = repository_config();
+    config.profile = TestProfile::Full;
+    let plan = build_test_plan(&config).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mizar-test"));
+    command
+        .current_dir(&config.workspace_root)
+        .args(["plan", "--trace-inventory"]);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, command.output().unwrap().stdout);
+    let report = String::from_utf8(output.stdout).unwrap();
+    let mut rows = report.lines().filter(|line| line.starts_with("trace "));
+    assert_eq!(
+        rows.next(),
+        Some("trace inventory (all profiles, metadata only)")
+    );
+    for requirement in &plan.manifest.requirements {
+        let row = rows.next().unwrap();
+        assert!(
+            row.starts_with(&format!(
+                "trace requirement {:?} stage={} stored={} tests={} ",
+                requirement.id.0,
+                requirement.stage,
+                requirement.status.as_str(),
+                requirement.tests.len()
+            )),
+            "{row}"
+        );
+    }
+    assert!(report.contains(r#"trace requirement "spec.en.algorithm.vc.assignment_loop_exits" stage=proof_verification stored=deferred tests=0 missing=["property"]"#));
+    let mut links = BTreeSet::new();
+    for requirement in &plan.manifest.requirements {
+        for test in &requirement.tests {
+            links.insert((config.workspace_root.join(test), &requirement.id));
+        }
+    }
+    for case in &plan.cases {
+        let row = rows.next().unwrap();
+        let id = &case.id.0;
+        let expected = &case.expectation;
+        let stage = expected.stage;
+        let tags = &expected.tags;
+        let outcome = expected.expected_outcome;
+        let phase = expected.expected_phase.map_or("-", |p| p.as_str());
+        let prefix = format!(
+            "trace case {id:?} stage={stage} tags={tags:?} outcome={outcome} phase={phase} "
+        );
+        assert!(row.starts_with(&prefix), "{row}");
+        let mut linked = Vec::new();
+        let mut unlisted = Vec::new();
+        for reference in &expected.spec_refs {
+            if links.remove(&(case.expectation_path.clone(), reference)) {
+                linked.push(&reference.0);
+            } else {
+                unlisted.push(&reference.0);
+            }
+        }
+        assert!(
+            row.ends_with(&format!(" linked={linked:?} unlisted={unlisted:?}")),
+            "{row}"
+        );
+    }
+    assert!(links.is_empty());
+    assert_eq!(rows.next(), None);
+    assert!(report.contains(r#"trace case "architecture22_matrix_001" stage=advanced_semantics tags=[] outcome=metadata_only"#));
+    assert!(report.contains(r#"trace case "pass_proof_verification_term_empty_enumeration_goal_001" stage=proof_verification tags=[] outcome=pass phase=vc_generation"#));
+    assert!(report.contains(r#"trace case "pass_advanced_semantics_ordinary_root_001" stage=advanced_semantics tags=["active_advanced_semantics"]"#));
+    assert!(report.contains(r#"detail="logic.circular_definition" codes=[] linked=[] unlisted=["spec.en.10.functors.definition.equals"]"#));
+    assert!(report.contains(r#"phase=type_check category="external_dependency_gap" reason="definition_declaration_payload_extraction_gap""#));
+}
+
+#[test]
+fn trace_inventory_tracks_all_profiles_and_link_edits() {
+    let corpus = Corpus::new();
+    let pass = "tests/lexical/pass/positive.expect.toml";
+    let fail = "tests/lexical/fail/negative.expect.toml";
+    corpus.write("doc/spec/en/test.md", "# Test\n");
+    corpus.write("tests/lexical/pass/positive.src", "alpha");
+    corpus.write(
+        pass,
+        pass_expectation("positive", "positive.src", "req.a") + "profiles = [\"full\"]\n",
+    );
+    corpus.write("tests/lexical/fail/negative.src", "bad");
+    corpus.write(
+        fail,
+        fail_expectation("negative", "negative.src", "req.a")
+            .replace("[\"req.a\"]", "[\"req.a\", \"req.b\"]"),
+    );
+    let manifest = format!(
+        r#"
+[[requirement]]
+id = "req.a"
+source = "doc/spec/en/test.md"
+section = "A"
+stage = "lexical"
+status = "covered"
+required = true
+coverage = "pass_and_fail"
+tests = ["{pass}", "{fail}"]
+
+[[requirement]]
+id = "req.b"
+source = "doc/spec/en/test.md"
+section = "B"
+stage = "lexical"
+status = "planned"
+required = true
+coverage = "fail"
+tests = []
+"#
+    );
+    corpus.write("tests/coverage/spec_trace.toml", &manifest);
+    let default = plan_cli(&corpus).output().unwrap();
+    assert!(default.status.success());
+    let summary = String::from_utf8(default.stdout).unwrap();
+    assert!(summary.starts_with("test cases: 1\n"));
+    assert!(!summary.contains("trace inventory"));
+
+    let mut command = plan_cli(&corpus);
+    command.arg("--trace-inventory");
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.starts_with(&summary.replacen("test cases: 1", "test cases: 2", 1)));
+    assert!(report.contains(r#"linked=["req.a"] unlisted=["req.b"]"#));
+    assert!(
+        report.contains(r#"trace case "positive" stage=lexical tags=[] outcome=pass phase=lex"#)
+    );
+    corpus.write(
+        "tests/coverage/spec_trace.toml",
+        manifest.replace("tests = []", &format!("tests = [\"{fail}\"]")),
+    );
+    let edited = std::process::Command::new(env!("CARGO_BIN_EXE_mizar-test"))
+        .current_dir(&corpus.root)
+        .args(["plan", "--workspace-root", "./", "--trace-inventory"])
+        .output()
+        .unwrap();
+    assert!(edited.status.success());
+    let report = String::from_utf8(edited.stdout).unwrap();
+    assert!(report.contains(r#"linked=["req.a", "req.b"] unlisted=[]"#));
+    assert_eq!(report.matches("trace case ").count(), 2);
+}
+
+#[test]
+fn trace_inventory_withholds_rows_on_invalid_backref() {
+    let corpus = Corpus::new();
+    corpus.add_requirement("req.a", &["tests/lexical/pass/positive.expect.toml"]);
+    let path = "tests/coverage/spec_trace.toml";
+    let requirement = fs::read_to_string(corpus.root.join(path)).unwrap();
+    corpus.write(
+        path,
+        requirement.clone() + &requirement.replace("req.a", "req.b"),
+    );
+    corpus.add_case("tests/lexical/pass/positive", "positive", "req.b");
+    let plain = plan_cli(&corpus).output().unwrap();
+    let output = plan_cli(&corpus).arg("--trace-inventory").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stderr, plain.stderr);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E-TRACE-MISSING-BACKREF"));
+    assert_eq!(output.stdout, plain.stdout);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("trace inventory"));
+}
+
+#[test]
+fn trace_inventory_rejects_runner_commands() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mizar-test"))
+        .args(["parse-only", "--trace-inventory"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown argument `--trace-inventory`")
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn plan_cli_accepts_validation_modes() {
     for mode in ["metadata", "development", "release"] {
         let corpus = Corpus::new();
