@@ -72,8 +72,9 @@ order. Object elements are allowed and the result has static type set.
 A reference to the pending head fails with `checker.definition.circular`
 even inside an enumeration.
 
-The local profile handles binary infix predicates and fresh unary declarations
-`P(A)`. Both `P(t)` and `P t` supply one actual to the same prior predicate.
+The local profile handles binary infix predicates and fresh prefix declarations
+such as `P(A)` and `P(A,B)`. Prefix calls with or without list parentheses
+preserve the order and multiplicity of actuals.
 Refinement remains binary. The profile also handles named functor calls, attributed
 set types, Mode applications, explicit prior existence citations and closed theorems.
 A refinement keeps the old root. Without a target label require unique strict radix

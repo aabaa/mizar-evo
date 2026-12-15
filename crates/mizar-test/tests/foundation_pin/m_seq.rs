@@ -1893,12 +1893,101 @@ fn definition_unary_predicate_checks_actuals_and_guards() {
         admit(&format!("{binary} {text}")).unwrap_err(),
         "checker.definition.unknown"
     );
-    for (pattern, reason) in [
-        ("pair_test(A)", "checker.definition.loci"),
-        ("pair_test(A,B)", CHECKER_REFUSAL),
+    let pair = "definition let A,B be set; pred PairTest: pair_test(A,B) means A = B; end;";
+    admit(pair).unwrap();
+    for pattern in ["pair_test(A)", "pair_test(B,A)"] {
+        assert_eq!(
+            admit(&pair.replace("pair_test(A,B)", pattern)).unwrap_err(),
+            "checker.definition.loci"
+        );
+    }
+    assert_eq!(
+        admit(&pair.replace("A = B", "pair_test(A,B)")).unwrap_err(),
+        CHECKER_REFUSAL
+    );
+}
+
+#[test]
+fn definition_prefix_predicate_preserves_subset() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, Implies, Member, True, Var},
+        DefinitionRole,
+    };
+
+    let subset = "definition
+        let A, B be set;
+        pred FolSubsetDef: fol_subset(A, B) means
+            for x being object st x in A holds x in B;
+        end;";
+    let output = local_source_frontend("syntax", subset);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let env = symbols.env();
+    let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+    let [item] = sequence.items() else {
+        panic!("expected one definition")
+    };
+    assert_eq!(&item.symbol, env.symbols().iter().next().unwrap().symbol());
+    assert_eq!(item.kind, DefinitionRole::Predicate);
+    assert_eq!(item.parameters, [True, True]);
+    let [(True, All(x, body))] = item.cases.as_slice() else {
+        panic!("expected universal definition")
+    };
+    assert!(*x > 1);
+    let Implies(guard, consequent) = body.as_ref() else {
+        panic!("expected membership implication")
+    };
+    assert_eq!(**guard, Member(Var(*x).into(), Var(0).into()));
+    assert_eq!(**consequent, Member(Var(*x).into(), Var(1).into()));
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, env, &VerifierPolicy::development()).unwrap(),
+            std::slice::from_ref(&item.symbol)
+        );
+    }
+
+    let claim = format!("{subset} theorem Client: for A,B being set holds");
+    admit(&format!("{claim} fol_subset(A,A) by FolSubsetDef;")).unwrap();
+    for bad in ["fol_subset(A,A);", "fol_subset(A,B) by FolSubsetDef;"] {
+        assert_eq!(
+            admit(&format!("{claim} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+}
+
+#[test]
+fn definition_prefix_predicate_checks_actuals_and_guards() {
+    let pred = "definition let x be object; let A,B be set;
+        pred Diff: in_diff(x,A,B) means x in A & not x in B; end;";
+    let claim = format!("{pred} theorem Client: for X,Y,Z being set holds");
+    for call in ["in_diff(Z,X,Y)", "in_diff Z,X,Y", "in_diff (Z),X,Y"] {
+        admit(&format!("{claim} {call} iff Z in X & not Z in Y by Diff;")).unwrap();
+        assert_eq!(
+            admit(&format!("{claim} {call} iff Z in Y & not Z in X by Diff;")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+    for (call, reason) in [
+        ("in_diff(X,Y)", "checker.definition.unknown"),
+        ("in_diff(X,Y,z)", "checker.definition.operand_type"),
     ] {
-        let text = format!("definition let A,B be set; pred PairTest: {pattern} means A = B; end;");
-        assert_eq!(admit(&text).unwrap_err(), reason);
+        assert_eq!(
+            admit(&format!("{claim} for z being object holds {call} by Diff;")).unwrap_err(),
+            reason
+        );
+    }
+
+    let prior = "definition let A,B be set; assume A in B;
+        pred Guarded: guarded_pair(A,B) means A <> B; end;";
+    let client = "pred Client: swapped(X,Y) means guarded_pair(Y,X); end;";
+    let start = format!("{prior} definition let X,Y be set;");
+    admit(&format!("{start} assume Y in X; {client}")).unwrap();
+    for guard in ["", "assume X in Y;"] {
+        assert_eq!(
+            admit(&format!("{start} {guard} {client}")).unwrap_err(),
+            "kernel.definition.application_guard"
+        );
     }
 }
 
