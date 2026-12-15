@@ -5370,11 +5370,29 @@ mod definitions {
             Enumeration(xs) => {
                 Enumeration(xs.iter().map(|x| substitute(x, replacements)).collect())
             }
-            App(i, args) => App(
+            Constructor(i, fields) => Constructor(
                 *i,
-                args.iter().map(|a| substitute(a, replacements)).collect(),
+                fields.iter().map(|a| substitute(a, replacements)).collect(),
             ),
-            Select(i, field, base) => Select(*i, *field, sub(base)),
+            // Specialize only the checked declaration's own aggregate laws.
+            App(i, args) => {
+                let args: Vec<_> = args.iter().map(|a| substitute(a, replacements)).collect();
+                if matches!(args.as_slice(), [Constructor(owner, _)] if owner == i) {
+                    True
+                } else {
+                    App(*i, args)
+                }
+            }
+            Select(i, field, base) => {
+                let base = sub(base);
+                if let Constructor(owner, fields) = &*base
+                    && owner == i
+                    && let Some(value) = fields.get(*field)
+                {
+                    return value.clone();
+                }
+                Select(*i, *field, base)
+            }
             Eq(a, b) => Eq(sub(a), sub(b)),
             Member(a, b) => Member(sub(a), sub(b)),
             Not(a) => Not(sub(a)),
@@ -5444,9 +5462,12 @@ mod definitions {
                 Implies(a, b) => O::Implies(sub(a)?, sub(b)?),
                 Iff(a, b) => O::Iff(sub(a)?, sub(b)?),
                 _ => {
-                    let key = match e {
-                        Eq(a, b) if a > b => Eq(b.clone(), a.clone()),
-                        _ => e.clone(),
+                    // Compare premises and instantiated guards at the same projections.
+                    let key = match substitute(e, &[]) {
+                        True => return Some(O::True),
+                        Eq(a, b) if a == b => return Some(O::True),
+                        Eq(a, b) if a > b => Eq(b, a),
+                        atom => atom,
                     };
                     let n = u8::try_from(atoms.len()).ok()?;
                     O::Member(*atoms.entry(key).or_insert(n), 0)
@@ -5493,8 +5514,7 @@ mod definitions {
                 // makes order and repeated elements immaterial.
                 xs.iter().try_for_each(check)?;
             }
-            Select(i, field, base) => {
-                check(base)?;
+            Constructor(i, _) | Select(i, ..) => {
                 let owner = items.get(*i).ok_or("definition.circular")?;
                 let layout = sequence
                     .structure(&owner.symbol)
@@ -5502,10 +5522,19 @@ mod definitions {
                 let [structure] = layout.structures() else {
                     return Err("definition.expression");
                 };
-                if structure.members().get(*field).is_none()
-                    || !facts.contains(&App(*i, vec![(**base).clone()]))
-                {
-                    return Err("definition.application_guard");
+                if let Select(_, field, base) = e {
+                    check(base)?;
+                    let guarded = matches!(&**base, Constructor(j, _) if j == i)
+                        || facts.contains(&App(*i, vec![(**base).clone()]));
+                    if structure.members().get(*field).is_none() || !guarded {
+                        return Err("definition.application_guard");
+                    }
+                } else if let Constructor(_, fields) = e {
+                    if fields.len() != structure.members().len() {
+                        return Err("definition.expression");
+                    }
+                    // Even fields discarded by a projection must be admissible.
+                    fields.iter().try_for_each(check)?;
                 }
             }
             App(i, args) => {
@@ -5571,7 +5600,9 @@ mod definitions {
     // A cited formula is specialized only at a use whose full domain was
     // checked in this sequent. Never move instances across quantified scopes.
     fn theorem(items: &[DefinitionItem], row: &DefinitionItem) -> bool {
-        let mut goal = &row.cases[0].1;
+        // All applications have been checked, including unselected fields.
+        let reduced = substitute(&row.cases[0].1, &[]);
+        let mut goal = &reduced;
         let mut facts = vec![];
         loop {
             match goal {
@@ -5601,6 +5632,7 @@ mod definitions {
                     }
                     work.extend(args);
                 }
+                Constructor(_, fields) => work.extend(fields),
                 Enumeration(xs) => work.extend(xs),
                 Eq(a, b) | Member(a, b) | Or(a, b) | And(a, b) | Iff(a, b) => {
                     work.push(a);
@@ -5759,7 +5791,7 @@ mod definitions {
     fn occurs(e: &E, needle: &E) -> bool {
         e == needle
             || match e {
-                App(_, a) => a.iter().any(|e| occurs(e, needle)),
+                App(_, a) | Constructor(_, a) => a.iter().any(|e| occurs(e, needle)),
                 Enumeration(xs) => xs.iter().any(|x| occurs(x, needle)),
                 Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
                     occurs(a, needle) || occurs(b, needle)

@@ -2443,6 +2443,143 @@ fn definition_structure_existential_binders() {
 }
 
 #[test]
+fn definition_structure_constructor_terms() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, Constructor, Eq, Select, True, Var},
+    };
+    let owner =
+        "definition struct PairBox where field first -> set; field second -> set; end; end;";
+    let pair = "PairBox(second: b, first: a)";
+    let text = format!("{owner} theorem Get: for a,b being set holds {pair}.first = a;");
+    let output = local_source_frontend("syntax", &text);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    let [(True, All(a, body))] = sequence.items()[1].cases.as_slice() else {
+        panic!("first binder")
+    };
+    let All(b, claim) = body.as_ref() else {
+        panic!("second binder")
+    };
+    assert_ne!(a, b);
+    assert_eq!(
+        **claim,
+        Eq(
+            Select(0, 0, Constructor(0, vec![Var(*a), Var(*b)]).into()).into(),
+            Var(*a).into()
+        )
+    );
+    let ids = sequence
+        .items()
+        .iter()
+        .map(|i| i.symbol.clone())
+        .collect::<Vec<_>>();
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+                .unwrap(),
+            ids
+        );
+    }
+
+    let other = owner.replace("PairBox", "Other");
+    let prefix = format!("{owner} {other} theorem Test: for a,b being set holds");
+    for claim in [
+        format!("{pair}.second = b"),
+        format!("{pair} = PairBox(first: a, second: b)"),
+        format!("ex x being PairBox st x = {pair} & x.second = b"),
+        format!("ex z being set st z = a & PairBox(first: z, second: b) = {pair}"),
+    ] {
+        admit(&format!("{prefix} {claim};")).unwrap();
+    }
+    for claim in [
+        format!("{pair}.first = b"),
+        format!("ex x being Other st x = {pair}"),
+        format!("{pair} <> Other(first: a, second: b)"),
+        "for x being PairBox holds x = PairBox(first: x.first, second: x.second)".into(),
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{claim}"
+        );
+    }
+    for claim in [
+        "PairBox(first: a).first = a",
+        "PairBox(first: a, first: b, second: b).first = a",
+        "PairBox(first: a, second: b, extra: a).first = a",
+        "for core being set holds core.PairBox(first: a, second: b).first = a",
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            CHECKER_REFUSAL,
+            "{claim}"
+        );
+    }
+    assert_eq!(
+        admit(
+            "definition func Value: value -> set equals {}; end;
+            theorem Bad: for a being set holds value(first: a).first = a;"
+        )
+        .unwrap_err(),
+        "checker.definition.unknown"
+    );
+    assert_eq!(
+        admit(&format!(
+            "{owner} definition func Bad: bad -> set equals
+             PairBox(first: {{}}, second: bad).first; end;"
+        ))
+        .unwrap_err(),
+        "checker.definition.circular"
+    );
+}
+
+#[test]
+fn definition_structure_constructor_guards() {
+    let defs = "definition struct Box where field data -> set; field keys -> set; end; end;
+        definition struct Bag where field data -> set; field keys -> set; end; end;
+        definition let S be Box; assume S.keys in S.data; pred Used: used(S) means S = S; end;
+        definition let A,B be set; assume A in B; func F: guarded(A,B) -> set equals B; end;";
+    let prefix = format!("{defs} theorem Test: for a,b being set holds");
+    for claim in [
+        "for x being object holds Box(keys: a, data: x).keys = a",
+        "for x being Bag holds Box(keys: a, data: x).keys = a",
+        "a in Box(keys: a, data: b)",
+        "used(Bag(keys: a, data: b))",
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            "checker.definition.operand_type",
+            "{claim}"
+        );
+    }
+    for (premise, claim) in [
+        (
+            "a in b",
+            "used(Box(keys: a, data: b)) iff used(Box(data: b, keys: a))",
+        ),
+        (
+            "Box(keys: a, data: b).keys in b",
+            "Box(keys: a, data: guarded(a,b)).keys = a",
+        ),
+    ] {
+        admit(&format!("{prefix} {premise} implies ({claim});")).unwrap();
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            "kernel.definition.application_guard",
+            "{claim}"
+        );
+    }
+    assert_eq!(
+        admit(&format!(
+            "{prefix} b in a implies used(Box(keys: a, data: b));"
+        ))
+        .unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+}
+
+#[test]
 fn definition_prefix_predicate_preserves_subset() {
     use mizar_checker::source_sequent::{
         self,

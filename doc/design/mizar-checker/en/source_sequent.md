@@ -69,12 +69,17 @@ A lone, unparameterized Structure in a definition block may declare only
 distinct stored fields of builtin set type without defaults. The sealed
 `DefinitionSequence::structure` lookup retains the [checked members](source_structure_semantics.md)
 by declaration identity. Its `DefinitionRole::Structure` slot preserves
-indices without introducing a citation, Mode or constructor term.
+indices without introducing a citation or Mode.
+
+A named constructor must supply each stored field exactly once with a set
+term. Check the arguments in source order. `DefinitionExpr::Constructor`
+retains the earlier Structure slot and all values in declaration order,
+including fields that a subsequent projection discards.
 
 Predicate parameters and both quantifiers may use a prior plain Structure.
 Its guard is an application of that slot to the bound variable. Retain the
-exact slot for static argument checking. For a direct field of a bound
-receiver, `DefinitionExpr::Select` records the slot, member position in that
+exact slot for static argument checking. For a direct field of a bound or
+constructed receiver, `DefinitionExpr::Select` records the slot, member position in that
 sealed layout and receiver. The selected field has static type set.
 Each existential binds its own guard as the first conjunct before the body.
 Selector calls and chained access remain open.
