@@ -1413,18 +1413,27 @@ impl Definitions<'_> {
             }
             (K::PredicateApplication, [segment]) => {
                 let (a, head, b) = match r.children(*segment, &K::PredicateSegment)?.as_slice() {
-                    [head, arg] => {
+                    [head, args @ ..] if r.kind(*head)? == &K::PredicateHead => {
                         let name = r.local_name(r.only(*head, &K::PredicateHead)?)?;
-                        // The parser retains the parentheses in P(t) on the single term.
-                        let node = r.only(*arg, &K::TermExpression)?;
-                        let actual = if r.kind(node)? == &K::ParenthesizedTerm {
-                            let [open, term, close] = r.parts(node, &K::ParenthesizedTerm)?;
-                            r.tokens(&[(open, "("), (close, ")")])?;
-                            term
-                        } else {
-                            *arg
+                        let terms = match args {
+                            [open, terms @ .., close] if matches!(r.kind(*open)?, K::Token(_)) => {
+                                r.tokens(&[(*open, "("), (*close, ")")])?;
+                                terms
+                            }
+                            _ => args,
                         };
-                        return self.application(S::Predicate, name, vec![self.term(actual)?]);
+                        let mut actuals = Vec::new();
+                        for mut arg in r.separated(terms)? {
+                            // In P(t) and P (t), u the parentheses belong to the term.
+                            let node = r.only(arg, &K::TermExpression)?;
+                            if r.kind(node)? == &K::ParenthesizedTerm {
+                                let [open, term, close] = r.parts(node, &K::ParenthesizedTerm)?;
+                                r.tokens(&[(open, "("), (close, ")")])?;
+                                arg = term;
+                            }
+                            actuals.push(self.term(arg)?);
+                        }
+                        return self.application(S::Predicate, name, actuals);
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
@@ -1713,11 +1722,11 @@ impl Definitions<'_> {
                 r.tokens(&[(*means, "means")])?;
                 let pattern = r.children(*pattern, &K::PredicatePattern)?;
                 let (name, args) = match pattern.as_slice() {
-                    [name, open, arg, close] if kind == S::Predicate => {
-                        r.tokens(&[(*open, "("), (*close, ")")])?;
-                        (r.identifier(*name)?, vec![*arg])
-                    }
                     [a, name, b] => (r.text(*name)?, vec![*a, *b]),
+                    [name, open, args @ .., close] if kind == S::Predicate => {
+                        r.tokens(&[(*open, "("), (*close, ")")])?;
+                        (r.identifier(*name)?, r.separated(args)?)
+                    }
                     [a, path, dot, name, b]
                         if kind == S::Redefinition
                             && r.text(*path)? == "core"
