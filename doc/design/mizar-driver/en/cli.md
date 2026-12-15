@@ -36,27 +36,40 @@ When future refine/minimize tasks land, preserve computed steps with validated e
 
 ## Cargo staging prototype
 
-Run `cargo mizar check` or `cargo mizar build` at the Cargo workspace root.
-Both always use locked, offline resolution and accept only `--locked` and
-`--offline` once each. The prototype selects one root Mizar member with one
-top-level 2026 module. It uses dev verification with the existing policy minima. Usage or
-recursive entry exits 2, stage failures exit 1 with the reason on stderr.
-Success exits 0 for this invocation only.
+Run `cargo mizar check` (`verify`), `diagnostics` or `build` at a Cargo
+workspace root. Select all Mizar members in Build key order (also `--workspace`)
+or one by exact `--package NAME`. Accept `--locked` and `--offline` once each.
+Always use both. Only Cargo supplies package and lock authority. Each member
+must have one top-level 2026 module for verification. Apply existing dev minima.
+Diagnostics runs the same checks. Report the first failure with available
+package, source and owner reason on stderr or as a command status on stdout
+with `--message-format json`. This assigns no diagnostic code or span.
+Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 
-For a member without Mizar package dependencies, check verifies one local
+`fmt --check` checks selected UTF-8 Mizar files for Session normalization and
+a final newline on nonempty text. It never rewrites sources. `clean --package
+NAME` removes only validated [Cache Store](../../mizar-cache/en/cache_store.md)
+blobs under Cargo's effective target directory, in `mizar/<hash>/` where the
+hash is Session's lowercase text hash of the Cargo package ID. Check the
+whole blob set before deletion. Reject symlinks, nonfiles and mismatched
+content. Leave directories, records and native output alone. Neither command
+runs verification, builds the client or grants cache reuse.
+
+For a member without Mizar package dependencies, verify one local
 subset definition and its citing theorem through M1a.
 Bind the selected theorem to the workspace and package base and dev settings.
 Require the development result with solver-trusted BatSat evidence. Refuse
-independent evidence requirements and assumption allowances. Nothing is
-published or compiled. Build still requires the Boolean path.
+independent evidence requirements and assumption allowances. Even during
+build, math members require no native compilation or publication.
 
 For local Boolean computation theorems with a direct Base dependency,
 the external command uses the shared local Boolean path independently of
 the legacy batch scheduler. Bind the captured sources and Cargo inputs to
 the locked graph. Use fresh private scratch for the sidecar and checked
 claims. Discard it before ordinary compilation. Check never builds client
-Rust. Build runs the root library's ordinary frozen Cargo build for the
-runtime host after proof succeeds. Reject stale inputs through completion.
+Rust. After all selected proofs succeed, build runs each Boolean library's
+frozen Cargo build for the runtime host. Recheck selected inputs across
+members through completion and suppress stale results.
 The caller trusts its native project and Cargo configuration as for cargo
 build. Its build.rs must track `cargo::rerun-if-env-changed=MIZAR_GENERATED_RS`
 and write that variable's Rust text into OUT_DIR for inclusion by the library.

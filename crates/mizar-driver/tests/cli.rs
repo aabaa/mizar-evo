@@ -740,7 +740,7 @@ impl SourcePathFixture {
         fs::write(path, contents).unwrap();
     }
 
-    fn cargo(&self, args: &[&str], code: i32, message: &str) {
+    fn cargo(&self, args: &[&str], code: i32, message: &str) -> Vec<u8> {
         use std::{env, process::Command};
         let root = self.root();
         let bin = Path::new(env!("CARGO_BIN_EXE_cargo-mizar"))
@@ -761,6 +761,7 @@ impl SourcePathFixture {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
         assert!(stderr.contains(message), "{args:?}: {stderr}");
+        output.stdout
     }
 }
 
@@ -978,4 +979,235 @@ fn main() {
             .to_string_lossy()
             .starts_with("mizar-stage-")
     }));
+}
+
+#[test]
+fn cargo_workspace_dispatch_and_maintenance() {
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['math', 'client']\nresolver = '3'\n",
+    );
+    let fixtures = crate_root().join("../../tests/fixtures/x-base2026");
+    let base = fixture.base.join("base");
+    fs::create_dir_all(base.join("src")).unwrap();
+    for path in ["Cargo.toml", "src/lib.rs", "src/boolean.miz"] {
+        fs::copy(fixtures.join("foundation").join(path), base.join(path)).unwrap();
+    }
+    fs::copy(fixtures.join("Cargo.lock"), base.join("Cargo.lock")).unwrap();
+    for name in ["math", "client"] {
+        let deps = if name == "client" {
+            format!("[dependencies]\nbase = {{ path = {base:?} }}\n")
+        } else {
+            String::new()
+        };
+        fixture.write(&format!("{name}/Cargo.toml"), &format!(
+            "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n{deps}"
+        ));
+    }
+    let definition = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    let source = format!(
+        "{definition}\ntheorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;\n"
+    );
+    fixture.write("math/src/local.miz", &source);
+    fixture.write("math/src/lib.rs", "");
+    fixture.write("math/build.rs", "compile_error!(\"compiled math\");");
+    fixture.write(
+        "client/src/program.miz",
+        include_str!("../../../tests/fixtures/a-bool/computation.miz"),
+    );
+    fixture.write(
+        "client/src/lib.rs",
+        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+const _: fn(&bool) -> bool = program::identity_bool;"#,
+    );
+    fixture.write(
+        "client/build.rs",
+        r#"use std::{env, fs, path::PathBuf};
+fn main() {
+    println!("cargo::rerun-if-changed=action");
+    println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
+    let rust = env::var("MIZAR_GENERATED_RS").unwrap();
+    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("generated.rs"), &rust).unwrap();
+    fs::write("ran", rust).unwrap();
+    if fs::read_to_string("action").unwrap() == "edit" {
+        fs::write("../math/src/local.miz", ":: changed").unwrap();
+    }
+}"#,
+    );
+    fixture.write("client/action", "");
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let ran = root.join("client/ran");
+    fixture.cargo(
+        &["mizar", "verify", "--workspace", "--locked", "--offline"],
+        0,
+        "",
+    );
+    assert!(!ran.exists());
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let build = ["mizar", "build", "--workspace"];
+    let math = root.join("math/src/local.miz");
+    fixture.write("mizar.pkg", "not a Cargo manifest");
+    fixture.write("mizar.lock", "not a Cargo lock");
+    fixture.write("math/src/local.miz", &source.replace(" by SubsetDef", ""));
+    fixture.cargo(
+        &build,
+        1,
+        "math src/local.miz: source-sequent.atp.invalid_candidate",
+    );
+    assert!(!ran.exists());
+    let diagnostics = [
+        "mizar",
+        "diagnostics",
+        "--package",
+        "math",
+        "--message-format",
+        "json",
+    ];
+    let report = fixture.cargo(&diagnostics, 1, "");
+    assert_eq!(fixture.cargo(&diagnostics, 1, ""), report);
+    let status: serde_json::Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(status["kind"], "command_finished");
+    assert_eq!(status["success"], false);
+    assert!(
+        status["error"]
+            .as_str()
+            .unwrap()
+            .contains("math src/local.miz: source-sequent.atp.invalid_candidate")
+    );
+    fixture.cargo(&["mizar", "check", "--package", "client"], 0, "");
+    assert!(!ran.exists());
+    fixture.cargo(
+        &["mizar", "verify", "--package", "base"],
+        1,
+        "matching Mizar workspace member",
+    );
+    fixture.cargo(
+        &["mizar", "verify", "--workspace", "--package", "math"],
+        2,
+        "usage",
+    );
+    fixture.cargo(
+        &["mizar", "verify", "--manifest-path", "mizar.pkg"],
+        2,
+        "usage",
+    );
+
+    fixture.write("math/src/local.miz", &source);
+    fixture.write("math/Cargo.lock", "# obsolete standalone lock");
+    fixture.cargo(
+        &["mizar", "verify", "--package", "math"],
+        1,
+        "member lock shadows workspace inputs",
+    );
+    fs::remove_file(root.join("math/Cargo.lock")).unwrap();
+    fixture.cargo(&build, 0, "");
+    assert!(
+        fs::read_to_string(&ran)
+            .unwrap()
+            .contains("fn r#identity_bool")
+    );
+    fs::remove_file(&ran).unwrap();
+    fixture.write("client/action", "edit");
+    fixture.cargo(&build, 1, "stale staging inputs");
+    assert_eq!(fs::read_to_string(&math).unwrap(), ":: changed");
+    fs::remove_file(&ran).unwrap();
+
+    let fmt = ["mizar", "fmt", "--check"];
+    fixture.cargo(&fmt, 1, "math src/local.miz: formatting required");
+    assert_eq!(fs::read_to_string(&math).unwrap(), ":: changed");
+    fixture.write("math/src/local.miz", ":: text\r\n");
+    fixture.cargo(&fmt, 1, "formatting required");
+    fixture.cargo(&["mizar", "fmt", "--check", "--package", "client"], 0, "");
+    fixture.write("math/src/local.miz", ":: no proof\n");
+    fixture.cargo(&fmt, 0, "");
+
+    use mizar_cache::cache_store::CacheStoreRoot;
+    use std::os::unix::fs::symlink;
+    let packages = mizar_build::planner::read_cargo_workspace(
+        &WorkspaceRoot::new(root.to_str().unwrap()),
+        &env!("CARGO_PKG_VERSION").parse().unwrap(),
+    )
+    .unwrap();
+    let cache = |name: &str| {
+        let (_, p) = packages.iter().find(|(k, _)| k.name == name).unwrap();
+        let id = mizar_session::hash_text(p.package_id.as_str()).to_lower_hex();
+        CacheStoreRoot::new(root.join("target/mizar").join(id))
+    };
+    let clean = ["mizar", "clean", "--package", "math"];
+    let selected = cache("math");
+    let sibling = cache("client");
+    let keep = sibling.blob_path(&sibling.write_blob(b"sibling").unwrap());
+    fixture.write("target/debug/keep", "native");
+    fixture.cargo(&["mizar", "clean"], 2, "usage");
+    fixture.cargo(
+        &["mizar", "clean", "--package", "../client"],
+        1,
+        "matching Mizar workspace member",
+    );
+    symlink(sibling.root(), selected.root()).unwrap();
+    fixture.cargo(&clean, 1, "unsafe cache directory");
+    fs::remove_file(selected.root()).unwrap();
+    let blob = selected.blob_path(&selected.write_blob(b"selected").unwrap());
+    let foreign = blob.with_file_name("unexpected");
+    symlink(&math, &foreign).unwrap();
+    fixture.cargo(&clean, 1, "unexpected cache entry");
+    assert!(foreign.is_symlink());
+    fs::remove_file(&foreign).unwrap();
+    fs::hard_link(&math, &foreign).unwrap();
+    fixture.cargo(&clean, 1, "unexpected cache entry");
+    fs::remove_file(&foreign).unwrap();
+    let other = selected.blob_path(&selected.write_blob(b"other").unwrap());
+    fs::write(&other, "corrupt").unwrap();
+    fixture.cargo(&clean, 1, "invalid cache blob");
+    assert_eq!(fs::read(&blob).unwrap(), b"selected");
+    fs::write(&other, "other").unwrap();
+    fixture.cargo(&clean, 0, "");
+    assert!(!blob.exists() && !other.exists());
+    fixture.cargo(&clean, 0, "");
+    assert_eq!(fs::read(&keep).unwrap(), b"sibling");
+    assert_eq!(fs::read(root.join("target/debug/keep")).unwrap(), b"native");
+    assert_eq!(fs::read(&math).unwrap(), b":: no proof\n");
+    assert!(!ran.exists());
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    // Edit Base during its own Cargo query, after resolving the import.
+    // The failing client must not report an obsolete validation result.
+    fixture.write(
+        "client/src/program.miz",
+        include_str!("../../../tests/fixtures/a-bool/wrong-literal.miz"),
+    );
+    use std::os::unix::fs::PermissionsExt;
+    fixture.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+if [ "$PWD" = "$BASE" ]; then echo ':: drift' >> src/boolean.miz; fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    let edit = root.join("edit-cargo");
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+        .args(["mizar", "diagnostics", "--package", "client"])
+        .env("BASE", &base)
+        .env("CARGO", edit)
+        .env("REAL_CARGO", env!("CARGO"))
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        fs::read_to_string(base.join("src/boolean.miz"))
+            .unwrap()
+            .contains(":: drift")
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "cargo mizar: stale staging inputs\n"
+    );
+    fs::remove_file(root.join("Cargo.lock")).unwrap();
+    fixture.cargo(&clean, 1, "expected Cargo.toml and Cargo.lock");
+    assert!(!root.join("Cargo.lock").exists());
 }
