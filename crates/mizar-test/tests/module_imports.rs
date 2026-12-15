@@ -10,6 +10,7 @@ use mizar_driver::driver::prove_imported_source_sequent;
 use mizar_proof::{
     claim::{evaluate_imported_source_sequent, publish_predicate_contract, source_claim_identity},
     policy::VerifierPolicy,
+    status::check_source_definitions,
 };
 use mizar_resolve::{
     imports::ModuleResolver,
@@ -1730,17 +1731,18 @@ fn transparent_alias_interfaces_are_versioned_and_reproduced() {
     }
 }
 
+const REGISTRATION_RULES: &str = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Lit: x is lit means x = x; end;
+    registration cluster Rule: warm -> lit for set; coherence by Lit; end;";
+
 // §17.8.4. A visible registration header cannot stand in for its proof.
 #[test]
 fn registration_import_preserves_identity_without_activating_a_header() {
     let w = Workspace::new();
-    let rules = "definition let x be set;
-        attr Warm: x is warm means x = x;
-        attr Lit: x is lit means x = x; end;
-    registration cluster Rule: warm -> lit for set; coherence by Lit; end;";
     let client = "import old.rules;
         theorem Use: for x being warm set holds x qua lit set = x;";
-    w.write("v1/src/rules.miz", rules);
+    w.write("v1/src/rules.miz", REGISTRATION_RULES);
     w.write("app/src/client.miz", client);
     let cold = w.load(client, &BTreeMap::new()).unwrap();
     let saved = saved_summaries(&cold);
@@ -1750,9 +1752,8 @@ fn registration_import_preserves_identity_without_activating_a_header() {
         .find(|(id, _)| id.path().as_str() == "rules")
         .unwrap();
     let (source, symbols) = resolver.source(id).unwrap();
-    let check = mizar_proof::status::check_source_definitions;
     let policy = VerifierPolicy::development();
-    let proved = check(source, symbols, &policy).unwrap();
+    let proved = check_source_definitions(source, symbols, &policy).unwrap();
     let header = resolver
         .imports()
         .summaries()
@@ -1765,15 +1766,161 @@ fn registration_import_preserves_identity_without_activating_a_header() {
     let (source, symbols) = resolver.source(resolver.entry()).unwrap();
     assert!(symbols.registrations().is_empty());
     assert_eq!(
-        check(source, symbols, &policy).unwrap_err(),
+        check_source_definitions(source, symbols, &policy).unwrap_err(),
         "checker.definition.context"
     );
-    w.write("v1/src/rules.miz", &rules.replace("by Lit", "by Warm"));
+    w.write(
+        "v1/src/rules.miz",
+        &REGISTRATION_RULES.replace("by Lit", "by Warm"),
+    );
     assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
     let changed = w.load(client, &BTreeMap::new()).unwrap();
     let (source, symbols) = changed.source(id).unwrap();
     assert_eq!(
-        check(source, symbols, &policy).unwrap_err(),
+        check_source_definitions(source, symbols, &policy).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+}
+
+#[test]
+fn registration_paths_preserve_the_proved_versioned_origin() {
+    let w = Workspace::new();
+    w.write("v1/src/rules.miz", REGISTRATION_RULES);
+    w.write("v2/src/rules.miz", REGISTRATION_RULES);
+    w.write("app/src/forward.miz", "import old.rules as R; export R;");
+    w.write(
+        "app/src/facade.miz",
+        "import .forward; import old.rules as R; import modern.rules as Other;
+         export forward, R;
+         definition private cluster Secret: warm -> lit for set; coherence by Lit; end;",
+    );
+    let client = "import old.rules as A; import .facade as F; import modern.rules as B;";
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    let check = |resolver: &ModuleResolver| {
+        let imports = resolver.imports();
+        let [a, f, b] = imports.resolution().resolved() else {
+            panic!("expected both versions and the facade")
+        };
+        let prove = |id| {
+            let (source, symbols) = resolver.source(id).unwrap();
+            check_source_definitions(source, symbols, &VerifierPolicy::development())
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        let old = prove(a.target());
+        let modern = prove(b.target());
+        assert_ne!(old.module().package(), modern.module().package());
+        assert_eq!(old.local(), modern.local());
+        let (_, facade) = resolver.source(f.target()).unwrap();
+        assert_eq!(facade.registrations().iter().count(), 1);
+
+        // Both arms of F forward A. F's ordinary dependency B and private rule stay hidden.
+        let mut paths = Vec::new();
+        for (_, module, row, path) in imports.visible_symbols().unwrap() {
+            if row.declaration_kind != "registration" {
+                continue;
+            }
+            let (origin, version) = if path[0] == "B" {
+                (&modern, "2.0.0")
+            } else {
+                (&old, "1.0.0")
+            };
+            assert_eq!(module.package_version.as_deref(), Some(version));
+            assert_eq!(module.package_id, origin.module().package().as_str());
+            assert_eq!(module.module_path, origin.module().path().as_str());
+            assert_eq!(row.origin_id, origin.local().as_str());
+            assert!(row.proof_status.is_none());
+            paths.push(path.join("."));
+        }
+        paths.sort();
+        assert_eq!(paths, ["A.Rule", "B.Rule", "F.Rule"]);
+        (old, modern)
+    };
+    assert_eq!(check(&cold), check(&warm));
+}
+
+#[test]
+fn forwarded_registration_requires_current_visibility_proof_and_policy() {
+    let w = Workspace::new();
+    let facade = "import old.rules; export rules;";
+    // Keep the client parseable when the facade stops exporting the attribute notation.
+    let client = "import .facade;";
+    w.write("v1/src/rules.miz", REGISTRATION_RULES);
+    // Currentness checks each package's enclosing workspace, including the sibling producer.
+    assert!(
+        Command::new(env!("CARGO"))
+            .current_dir(w.root.join("v1"))
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    w.write("app/src/facade.miz", facade);
+    w.write("app/src/client.miz", client);
+    let resolver = w.load(client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&resolver);
+    let id = saved
+        .keys()
+        .find(|id| id.path().as_str() == "rules")
+        .unwrap();
+    let visible = |graph: &ModuleResolver| {
+        graph
+            .imports()
+            .visible_symbols()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, _, row, _)| row.declaration_kind == "registration")
+            .map(|(_, _, row, _)| {
+                assert!(row.proof_status.is_none());
+                (row.origin_id.clone(), row.interface_fingerprint)
+            })
+            .collect::<Vec<_>>()
+    };
+    let headers = visible(&resolver);
+    assert_eq!(headers.len(), 1);
+    let policy = VerifierPolicy::development();
+    let (source, symbols) = resolver.source(id).unwrap();
+    let proved = check_source_definitions(source, symbols, &policy).unwrap();
+    assert_eq!(headers[0].0, proved.last().unwrap().local().as_str());
+    let incompatible = policy.clone().with_checker_schema_version(2);
+    assert_eq!(
+        check_source_definitions(source, symbols, &incompatible).unwrap_err(),
+        "proof.definition.policy"
+    );
+    let (source, symbols) = resolver.source(resolver.entry()).unwrap();
+    assert!(symbols.registrations().is_empty());
+    assert_eq!(
+        check_source_definitions(source, symbols, &policy).unwrap_err(),
+        "checker.definition.context"
+    );
+
+    let current = Some(resolver.summary().interface_hash);
+    assert_eq!(resolver.current_interface(snapshot()), current);
+    w.write("app/src/facade.miz", "import old.rules;");
+    assert_eq!(resolver.current_interface(snapshot()), None);
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let hidden = w.load(client, &BTreeMap::new()).unwrap();
+    assert!(hidden.source(id).is_some());
+    assert!(visible(&hidden).is_empty());
+
+    // A proof-only edit leaves the public interface unchanged.
+    w.write("app/src/facade.miz", facade);
+    assert_eq!(resolver.current_interface(snapshot()), current);
+    w.write(
+        "v1/src/rules.miz",
+        &REGISTRATION_RULES.replace("by Lit", "by Warm"),
+    );
+    assert_eq!(resolver.current_interface(snapshot()), None);
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let changed = w.load(client, &BTreeMap::new()).unwrap();
+    assert_eq!(changed.current_interface(snapshot()), current);
+    assert_eq!(visible(&changed), headers);
+    let (source, symbols) = changed.source(id).unwrap();
+    assert_eq!(
+        check_source_definitions(source, symbols, &policy).unwrap_err(),
         "kernel.theorem.unproved"
     );
 }
