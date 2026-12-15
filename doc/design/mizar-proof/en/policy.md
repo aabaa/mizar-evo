@@ -638,9 +638,10 @@ eliminated reflexivity citations do not supply theorem-premise coverage.
 `publish_predicate_contract` writes one canonical `mizar-proof/predicate-contract/v1`
 object through the atomic Artifact store. It contains the locked summary, the
 complete checked definition-only text and the processor TG digest.
-`evaluate_imported_source_sequent` requires exact reproduction against the
+`check_imported_contract` reproduces the contract against the
 [locked interface](../../mizar-resolve/en/imports.md#published-import-view)
-and a single citing theorem under publish. It binds the export into the
+and checks the single citing theorem's inputs without search.
+`evaluate_imported_source_sequent` repeats that check under publish and binds the export into the
 definition fingerprint. Request fresh or saved LRAT for the reconstructed
 [Kernel problem](../../mizar-kernel/en/sat_encoding.md#closed-source-sequents).
 Only [ordered RUP](../../mizar-kernel/en/sat_checker.md#independent-registration-checking)

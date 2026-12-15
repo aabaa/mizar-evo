@@ -368,7 +368,8 @@ Resolved import は source binding と、非循環 module forwarding closure 上
 
 `ModuleResolver` は固定した Cargo metadata から
 各 import 元 package の自分自身の root と依存名を読み、使用箇所の解析前に到達可能な
-Session disk graph を構築する。Frontend は依存順に直接 import と明示的な再公開の
+Session disk graph を構築する。`load_with_frontends` では読込み中に各モジュールの認証済み Frontend 出力とディスクの証人を参照できる。
+失敗時は観測結果を破棄する。Frontend は依存順に直接 import と明示的な再公開の
 public 記法を取得する。同じ綴りでも使用箇所で選択するため元の key を保持する。
 仮想 core は edition に結び付いた primitive identity だけを提供する。明示 import または
 再公開した core の summary は再生成した prelude と完全に一致する必要がある。

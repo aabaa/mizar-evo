@@ -444,12 +444,20 @@ Frontend-parent Core publisher は廃止。現行経路は [metadata-parent publ
 構文部は元バイト、正準 SourceUnit と前処理の写像、順序付きトークン範囲、Surface AST、Frontend キーを保持し、意味は production 側だけに記録する。
 ゼロ起点で項は束縛を、原子は順序付きの項を、結合子は先行する論理式を参照する。全称量化は本体の前に束縛とガードの組を列挙する。
 範囲は読込み後の UTF-8 に対するもの。各行は元の文脈と目標を翻訳後の FOF バイト、ラベル、記号、対象に結び付ける。
-両方の宣言がこのソースに属する必要がある。インポートする定理には
-[ロックされた定義と個別の証明検査](../../mizar-proof/ja/policy.md#claim-closure) が必要となる。
+両方の宣言がこのソースに属する必要がある。
 
 `source_sequent_validity_receipt` は探索前に新しい出力とのバイト一致を要求する。
 別の `source-sequent-validity/v1` JSON が領域分離した出力ハッシュと[実際の検査](../../mizar-proof/ja/policy.md#claim-closure)を結ぶ。
-保存した結果は再評価した全体と一致する必要がある。呼出側が現在のスナップショットと方針を渡す。翻訳の正しさや厳格な検証の根拠にはならない。
+保存した結果は再評価した全体と一致する必要がある。呼出側が現在のスナップショットと方針を渡す。局所証拠の権限は開発用に限る。
+
+`driver::ImportedSourceSequent::export` は[固定した両モジュール](../../mizar-resolve/ja/imports.md#locked-source-interfaces)を再読込みし、公開契約を再現する。
+`imported-source-sequent/v1` JSON は構文を `definition` と `theorem` に分け、production の範囲の先頭にそのキーを置く。
+各論理式の `origin` に元の範囲、`span` に Core のアンカーを保持する。定義には契約の正準バイト列を含める。
+各行は引用を定義元の述語に結び付け、ガード付き目標全体を含む。
+
+`validity_receipt` は再読込みして出力全体を照合した後、[Proof](../../mizar-proof/ja/policy.md#claim-closure) で指定の LRAT を検査する。
+別の `imported-source-sequent-validity/v1` 記録は `mizar-driver/imported-source-sequent/v1` の領域で出力を対象、実際の候補、Kernel 問題、証拠、publish 依存閉包に結び付ける。
+保存したバイト列は完全一致を要する。両経路ともソースと証明義務の独立した対応検査は Formal が担う。
 
 ## Native Theorem VC Caller
 

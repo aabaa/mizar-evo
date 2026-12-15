@@ -377,6 +377,21 @@ pub fn publish_predicate_contract(
 /// Closure, checked candidate and Kernel input from the same evaluation.
 pub type SequentEvidence = (EvaluatedClaimClosure, Vec<u8>, EncodedSatProblem);
 
+/// Reconstruct the cited public contract for projection or proof, without search.
+pub fn check_imported_contract<'a>(
+    resolver: &'a ModuleResolver,
+    export: &J,
+) -> Result<mizar_checker::source_sequent::SourceSequentCheck<'a>, String> {
+    let check = mizar_checker::source_sequent::check_imported_source_sequent(resolver)?;
+    let [summary] = resolver.imports().summaries() else {
+        return Err("source-sequent.export.import_inventory".into());
+    };
+    if &predicate_contract(summary, check.definition_source())? != export {
+        return Err("source-sequent.export.contract_mismatch".into());
+    }
+    Ok(check)
+}
+
 /// Rebuild the complete import and proposal before requesting a witness.
 /// Both freshly produced and saved LRAT must check against this exact problem.
 pub fn evaluate_imported_source_sequent(
@@ -386,13 +401,7 @@ pub fn evaluate_imported_source_sequent(
     policy: &VerifierPolicy,
     lrat: impl FnOnce(&EncodedSatProblem) -> Result<Vec<u8>, String>,
 ) -> Result<SequentEvidence, String> {
-    let check = mizar_checker::source_sequent::check_imported_source_sequent(resolver)?;
-    let [summary] = resolver.imports().summaries() else {
-        return Err("source-sequent.export.import_inventory".into());
-    };
-    if &predicate_contract(summary, check.definition_source())? != export {
-        return Err("source-sequent.export.contract_mismatch".into());
-    }
+    let check = check_imported_contract(resolver, export)?;
     let hash = artifact_hash_domain(CONTRACT, SchemaVersion::new(1, 0)).hash(export, &[]);
     let effective = policy.clone().with_effective_context(
         hash,

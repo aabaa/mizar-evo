@@ -79,6 +79,15 @@ pub fn prove_registration_sat(
     Ok(checked)
 }
 
+/// Inputs reloaded for each two-module production export and strict receipt.
+pub struct ImportedSourceSequent<'a> {
+    pub workspace: mizar_session::WorkspaceRoot,
+    pub entry: &'a mizar_resolve::resolved_ast::ModuleId,
+    pub expected_source: mizar_session::Hash,
+    pub snapshot: BuildSnapshotId,
+    pub contract: &'a mizar_artifact::store::CanonicalJson,
+}
+
 /// Prove a locked import with a fresh isolated witness for its Kernel CNF.
 pub fn prove_imported_source_sequent(
     resolver: &mizar_resolve::imports::ModuleResolver,
