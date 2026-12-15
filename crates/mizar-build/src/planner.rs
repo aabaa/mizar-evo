@@ -777,6 +777,7 @@ pub fn read_cargo_workspace(
     struct Dependency {
         name: String,
         rename: Option<String>,
+        path: Option<PathBuf>,
         kind: Option<String>,
     }
     #[derive(Deserialize)]
@@ -918,7 +919,7 @@ pub fn read_cargo_workspace(
         if packages.insert(key.clone(), input).is_some() {
             return Err("duplicate Cargo package identity".into());
         }
-        keys.insert(&package.id, key);
+        keys.insert(&package.id, (key, directory));
     }
 
     let nodes: BTreeMap<_, _> = metadata
@@ -928,7 +929,7 @@ pub fn read_cargo_workspace(
         .map(|n| (&n.id, &n.deps))
         .collect();
     for package in &metadata.packages {
-        let Some(key) = keys.get(&package.id) else {
+        let Some((key, _)) = keys.get(&package.id) else {
             continue;
         };
         let deps = nodes
@@ -936,27 +937,31 @@ pub fn read_cargo_workspace(
             .ok_or("missing Cargo resolution node")?;
         let inputs = packages.get_mut(key).ok_or("missing Cargo package")?;
         // Cargo reports Rust library names and normalizes hyphens on edges.
-        // Recover the manifest spelling only after joining the exact target ID.
+        // A different path dependency can use that same name as its alias.
         let mut names = BTreeMap::new();
         for dep in &package.dependencies {
             if dep.kind.is_none() {
                 let rename = dep.rename.as_deref().unwrap_or_default().replace('-', "_");
                 names.insert(
-                    (&dep.name, rename),
+                    (&dep.name, dep.path.as_deref(), rename),
                     dep.rename.as_ref().unwrap_or(&dep.name),
                 );
             }
         }
         for edge in *deps {
-            let Some(target) = keys.get(&edge.pkg) else {
+            let Some((target, directory)) = keys.get(&edge.pkg) else {
                 continue;
             };
             if !edge.dep_kinds.iter().any(|k| k.kind.is_none()) {
                 continue;
             }
-            let &name = names
-                .get(&(&target.name, edge.name.clone()))
-                .or_else(|| names.get(&(&target.name, String::new())))
+            let &name = [Some(*directory), None]
+                .into_iter()
+                .find_map(|path| {
+                    names
+                        .get(&(&target.name, path, edge.name.clone()))
+                        .or_else(|| names.get(&(&target.name, path, String::new())))
+                })
                 .ok_or("missing Cargo dependency spelling")?;
             if !is_language_identifier(name)
                 || name == "core"

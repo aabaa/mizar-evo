@@ -15,7 +15,9 @@ Cargo package ID, scoped to that checkout. Join by that ID throughout the
 graph and preserve it for Session. Matching keys alone cannot establish
 unchanged content or context across snapshots.
 
-Each importer maps exact dependency spellings to keys. Renames, Rust
+Each importer maps exact dependency spellings to keys. A path dependency
+can supply a spelling only for the resolved package whose manifest directory
+matches that path, even when Rust library names coincide. Renames, Rust
 library names, features and API comparison pairs never enter a key.
 Defer module visibility to Resolve. Reject invalid or ambiguous source
 roots including collisions with the implicit `core` binding.
