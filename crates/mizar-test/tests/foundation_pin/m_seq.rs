@@ -1799,6 +1799,110 @@ fn definition_refinement_requires_a_strict_unique_prior_root() {
 }
 
 #[test]
+fn definition_unary_predicate_preserves_quantified_members() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, Eq, Exists, Implies, Member, True, Var},
+        DefinitionRole,
+    };
+
+    let members = "definition
+        let A be set;
+        pred FolSetMembersDef: fol_set_members(A) means
+            for x being object st x in A holds ex y being set st x = y;
+        end;";
+    let output = local_source_frontend("syntax", members);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let env = symbols.env();
+    let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+    let [item] = sequence.items() else {
+        panic!("expected one definition")
+    };
+    assert_eq!(&item.symbol, env.symbols().iter().next().unwrap().symbol());
+    assert_eq!(item.kind, DefinitionRole::Predicate);
+    assert_eq!(item.parameters, [True]);
+    let [(True, All(x, body))] = item.cases.as_slice() else {
+        panic!("expected universal definition")
+    };
+    let Implies(guard, consequent) = body.as_ref() else {
+        panic!("expected membership guard")
+    };
+    let Exists(y, equality) = consequent.as_ref() else {
+        panic!("expected existential consequent")
+    };
+    assert!(x != y && *x != 0 && *y != 0);
+    assert_eq!(**guard, Member(Var(*x).into(), Var(0).into()));
+    assert_eq!(**equality, Eq(Var(*x).into(), Var(*y).into()));
+    let policy = VerifierPolicy::development();
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, env, &policy).unwrap(),
+            std::slice::from_ref(&item.symbol)
+        );
+    }
+    let claim = format!("{members} theorem Members: for A being set holds");
+    admit(&format!("{claim} fol_set_members(A) by FolSetMembersDef;")).unwrap();
+    for bad in [
+        "fol_set_members(A);",
+        "not fol_set_members(A) by FolSetMembersDef;",
+    ] {
+        assert_eq!(
+            admit(&format!("{claim} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+}
+
+#[test]
+fn definition_unary_predicate_checks_actuals_and_guards() {
+    let blank = "definition let x be object; pred Blank: is_blank(x) means x = {}; end;
+        theorem Client: for A,B being set holds";
+    for call in ["is_blank B", "is_blank(B)"] {
+        admit(&format!("{blank} {call} iff B = {{}} by Blank;")).unwrap();
+        assert_eq!(
+            admit(&format!("{blank} {call} iff A = {{}} by Blank;")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+
+    let prior = "definition let A be set; assume A <> {};
+        pred Outer: active_set(A) means A = A; end;";
+    let client = "pred Inner: in_scope(X) means active_set(X); end;";
+    admit(&format!(
+        "{prior} definition let X be set; assume X <> {{}}; {client}"
+    ))
+    .unwrap();
+    for (bindings, reason) in [
+        ("let X be set;", "kernel.definition.application_guard"),
+        ("let X be object;", "checker.definition.operand_type"),
+    ] {
+        assert_eq!(
+            admit(&format!("{prior} definition {bindings} {client}")).unwrap_err(),
+            reason
+        );
+    }
+    // Until completion (EN 9.1), a fresh self-call has inline syntax.
+    let text = format!("definition let X be set; {client}");
+    assert_eq!(
+        admit(&text.replace("active_set", "in_scope")).unwrap_err(),
+        CHECKER_REFUSAL
+    );
+    // An active binary spelling supplies no unary root.
+    let binary = "definition let A,B be set; pred Base: A active_set B means A = B; end;";
+    assert_eq!(
+        admit(&format!("{binary} {text}")).unwrap_err(),
+        "checker.definition.unknown"
+    );
+    for (pattern, reason) in [
+        ("pair_test(A)", "checker.definition.loci"),
+        ("pair_test(A,B)", CHECKER_REFUSAL),
+    ] {
+        let text = format!("definition let A,B be set; pred PairTest: {pattern} means A = B; end;");
+        assert_eq!(admit(&text).unwrap_err(), reason);
+    }
+}
+
+#[test]
 fn definition_empty_enumeration_and_self_reference() {
     use mizar_checker::source_sequent::{
         self,
