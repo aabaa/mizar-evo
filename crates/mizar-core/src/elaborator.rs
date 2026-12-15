@@ -17784,6 +17784,14 @@ pub fn lower_source_algorithms(
             "VariableDeclaration" => {
                 let variable = only(*statement, "VariableBinding")?;
                 let initializer = term_node(variable)?;
+                let ghost = node(*statement)?
+                    .children
+                    .first()
+                    .and_then(|id| typed.node(*id))
+                    .is_some_and(|node| {
+                        node.kind.as_str()
+                            == "Token(SurfaceToken { kind: ReservedWord, text: \"ghost\" })"
+                    });
                 if node(initializer)?.kind.as_str() == "StructureConstructor" {
                     for argument in &node(initializer)?.children {
                         if check.field_index(*argument).is_some() {
@@ -17794,7 +17802,7 @@ pub fn lower_source_algorithms(
                                         .get(&term_node(*argument)?)
                                         .ok_or_else(invalid)?],
                                 ),
-                                ghost: false,
+                                ghost,
                                 source: source.clone(),
                                 provenance: provenance.clone(),
                             });
@@ -17804,14 +17812,6 @@ pub fn lower_source_algorithms(
                     continue;
                 }
                 let declaration = node(variable)?.children.first().ok_or_else(invalid)?;
-                let ghost = node(*statement)?
-                    .children
-                    .first()
-                    .and_then(|id| typed.node(*id))
-                    .is_some_and(|node| {
-                        node.kind.as_str()
-                            == "Token(SurfaceToken { kind: ReservedWord, text: \"ghost\" })"
-                    });
                 AlgorithmStmtSeed::Let {
                     binder: local_binders.remove(declaration).ok_or_else(invalid)?,
                     value: Some(lowered.term_map[term_ids.get(&initializer).ok_or_else(invalid)?]),

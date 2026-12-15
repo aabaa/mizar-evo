@@ -25,7 +25,12 @@ unsafe clause は VC の仮定として保持し、この証明には含めな�
 stuck/cycle を拒否し、CFG/frame 変更は `boolean.frame` で拒否する。failure は normal-return
 fact を与えない。
 
-`boolean_program_paths` は依存順に本体を検査する。単項 Apply は実行項だけに許し、先行する引数と検査済みの呼出し先を要求する。到達した引数値に対応する完全な子の導出を使う。定義域外なら呼出し義務を拒否し、子の失敗時は書込みや継続の前に停止する。VC は E2 と E4 の成立後に限り公開停止ラベルを束縛する。全称入力のガードと requires、単一の存在結果のガードと全 ensures を保持する。unsafe 依存は拒否する。
+`boolean_program_paths` は依存順に本体を検査する。単項 Apply は本体の通常項と ghost 項に許し、先行する引数と検査済みの呼出し先を要求する。到達した引数値に対応する完全な子の導出を使う。定義域外なら呼出し義務を拒否し、子の失敗時は書込みや継続の前に停止する。VC は E2 と E4 の成立後に限り公開停止ラベルを束縛する。全称入力のガードと requires、単一の存在結果のガードと全 ensures を保持する。unsafe 依存は拒否する。
+
+ghost 書込みがあれば許容入力ごとにその効果を省いた同一 CFG を再生する。
+[分離検査](../../mizar-core/ja/control_flow.md#ghost-effect) により、通常の書込みに関する帰納法で
+残る各操作の引数が一致する。ブロック列と戻り値または失敗を照合する。呼出し元が部分的でも、
+到達した ghost 項は正常に値を返す必要がある。子の失敗は消去前に `boolean.ghost_return` で拒否する。
 
 E5 は元の immutable identity profile のままである。意味論の版、文脈、適用箇所、実入力、
 entry から return までの順序付き block と正規化出力を同じ interpreter で照合し、欠落・余分・

@@ -241,11 +241,12 @@ pub(crate) fn state_profile<'a>(
                 S::Let {
                     binder,
                     value: Some(value),
-                    ghost: false,
+                    ghost,
                 } => {
                     if !matches!(binder.role.as_str(), "local:var" | "local:const")
                         || nested
-                            && (binder.role.as_str() != "local:const"
+                            && (*ghost
+                                || binder.role.as_str() != "local:const"
                                 || binder.source_name.is_some())
                         || !term_scope(core, *value, &scope, ordinals, true)
                         || !variables.insert(binder.var)
@@ -321,6 +322,7 @@ fn trace(
     ordinals: &TgFiniteOrdinals,
     input: u8,
     children: &Children<'_>,
+    erase: bool,
 ) -> Result<BooleanPath, &'static str> {
     let mut store = BTreeMap::from([(algorithm.params[0].var, input)]);
     let mut block = flow.entry;
@@ -329,35 +331,41 @@ fn trace(
         path.push(block);
         let node = flow.blocks.get(block).ok_or("boolean.transition")?;
         for id in &node.statements {
-            match &core
+            let statement = &core
                 .algorithm_statements()
                 .get(*id)
                 .ok_or("boolean.transition")?
-                .kind
-            {
+                .kind;
+            let (target, term, initializing) = match statement {
                 S::Let {
                     binder,
                     value: Some(term),
                     ..
-                } => {
-                    let Some(actual) = value(core, *term, &store, ordinals, children)? else {
-                        return Ok((None, path));
-                    };
-                    if store.insert(binder.var, actual).is_some() {
-                        return Err("boolean.frame");
-                    }
-                }
-                S::AssignLocal {
-                    target,
-                    value: term,
-                } => {
-                    let Some(actual) = value(core, *term, &store, ordinals, children)? else {
-                        return Ok((None, path));
-                    };
-                    *store.get_mut(target).ok_or("boolean.frame")? = actual;
-                }
-                S::If { .. } | S::Return(_) | S::Fail => {}
+                } => (binder.var, term, true),
+                S::AssignLocal { target, value } => (*target, value, false),
+                S::If { .. } | S::Return(_) | S::Fail => continue,
                 _ => return Err("boolean.transition"),
+            };
+            let ghost = flow
+                .ghost_effects
+                .ghost_assignment_effects
+                .iter()
+                .any(|effect| {
+                    flow.assignment_effects
+                        .get(*effect)
+                        .is_some_and(|e| e.statement == *id)
+                });
+            if erase && ghost {
+                continue;
+            }
+            let Some(actual) = value(core, *term, &store, ordinals, children)? else {
+                if ghost {
+                    return Err("boolean.ghost_return");
+                }
+                return Ok((None, path));
+            };
+            if store.insert(target, actual).is_none() != initializing {
+                return Err("boolean.frame");
             }
         }
         match node.terminator {
@@ -418,7 +426,16 @@ pub fn boolean_program_paths(
                     return Ok((None, Vec::new()));
                 }
             }
-            let (returned, path) = trace(core, algorithm, flow, ordinals, input, children)?;
+            // The rebuilt CFG excludes ghost reads from all ordinary operands.
+            // Starting with identical inputs, every retained write and call
+            // thus sees the same store projection. Check the actual decisions
+            // and terminal outcome again with ghost steps and storage absent.
+            let run = |erase| trace(core, algorithm, flow, ordinals, input, children, erase);
+            let execution = run(false)?;
+            if !flow.ghost_effects.ghost_assignment_effects.is_empty() && run(true)? != execution {
+                return Err("boolean.erasure");
+            }
+            let (returned, path) = execution;
             if let Some(returned) = returned {
                 bindings.insert(
                     algorithm.result.as_ref().ok_or("boolean.guard")?.var,
@@ -498,7 +515,7 @@ pub fn check_boolean_return(
         return Err("e5.input");
     }
     let (algorithm, flow) = boolean_profile(core, cfg, mode, ordinals).ok_or("e5.profile")?;
-    let (returned, path) = trace(core, algorithm, flow, ordinals, u8::from(input), &[])
+    let (returned, path) = trace(core, algorithm, flow, ordinals, u8::from(input), &[], false)
         .map_err(|_| "e5.transition")?;
     if path != record.path {
         return Err("e5.transition");

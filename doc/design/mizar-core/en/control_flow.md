@@ -332,7 +332,8 @@ and decreasing sites are specification-only by construction and are recorded in
 the contract/termination tables rather than as separate ghost-table rows. A
 ghost value may feed specification contexts (`requires`, `ensures`, `assert`,
 `invariant`, `decreasing`) but must not flow into runtime assignments, runtime
-return values, or non-ghost calls. Violations are flow diagnostics.
+return values, ordinary call arguments or if/while conditions. Report the
+actual ghost read even when its statement is unreachable.
 
 Ghost-only picks still create non-emptiness obligations, but their runtime
 effect is erased by later extraction. Runtime picks are represented as local

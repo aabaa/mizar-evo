@@ -1392,6 +1392,18 @@ impl<'a> FlowBuilder<'a> {
         loop_stack: &[LoopTarget],
     ) -> Option<BlockCursor> {
         let statement = self.statement(statement_id).clone();
+        if let CoreAlgorithmStmtKind::If { condition, .. }
+        | CoreAlgorithmStmtKind::While { condition, .. } = &statement.kind
+        {
+            let mut uses = Vec::new();
+            self.collect_formula_uses(
+                *condition,
+                &BTreeSet::new(),
+                &mut uses,
+                &mut BTreeSet::new(),
+            );
+            self.check_ghost_isolation(uses, statement_id);
+        }
         match &statement.kind {
             CoreAlgorithmStmtKind::Snapshot { captures, .. } => {
                 let locals = captures
@@ -1490,32 +1502,7 @@ impl<'a> FlowBuilder<'a> {
                     });
                 }
                 if !ghost {
-                    let mut uses = Vec::new();
-                    self.collect_term_uses(
-                        *value,
-                        &BTreeSet::new(),
-                        &mut uses,
-                        &mut BTreeSet::new(),
-                    );
-                    for usage in uses {
-                        if self
-                            .flow
-                            .locals
-                            .get(usage.local)
-                            .is_some_and(|local| local.ghost)
-                        {
-                            self.add_diagnostic(ControlFlowDiagnostic {
-                                kind: ControlFlowDiagnosticKind::GhostIsolationViolation {
-                                    local: usage.local,
-                                    var: usage.var,
-                                },
-                                algorithm: self.algorithm_id,
-                                statement: Some(statement_id),
-                                source: usage.source,
-                                carried_core_diagnostic: None,
-                            });
-                        }
-                    }
+                    self.check_runtime_term(*value, statement_id);
                 }
                 if cursor.reachable == Reachability::Reachable {
                     self.check_term_uses(*value, cursor.context, statement_id);
@@ -1620,32 +1607,7 @@ impl<'a> FlowBuilder<'a> {
             }
             CoreAlgorithmStmtKind::Return(value) => {
                 if let Some(value) = value {
-                    let mut uses = Vec::new();
-                    self.collect_term_uses(
-                        *value,
-                        &BTreeSet::new(),
-                        &mut uses,
-                        &mut BTreeSet::new(),
-                    );
-                    for usage in uses {
-                        if self
-                            .flow
-                            .locals
-                            .get(usage.local)
-                            .is_some_and(|local| local.ghost)
-                        {
-                            self.add_diagnostic(ControlFlowDiagnostic {
-                                kind: ControlFlowDiagnosticKind::GhostIsolationViolation {
-                                    local: usage.local,
-                                    var: usage.var,
-                                },
-                                algorithm: self.algorithm_id,
-                                statement: Some(statement_id),
-                                source: usage.source,
-                                carried_core_diagnostic: None,
-                            });
-                        }
-                    }
+                    self.check_runtime_term(*value, statement_id);
                 }
                 if cursor.reachable == Reachability::Reachable
                     && let Some(value) = value
@@ -1795,27 +1757,7 @@ impl<'a> FlowBuilder<'a> {
             });
         }
         if !local_ghost && let Some(value) = value {
-            let mut uses = Vec::new();
-            self.collect_term_uses(value, &BTreeSet::new(), &mut uses, &mut BTreeSet::new());
-            for usage in uses {
-                if self
-                    .flow
-                    .locals
-                    .get(usage.local)
-                    .is_some_and(|local| local.ghost)
-                {
-                    self.add_diagnostic(ControlFlowDiagnostic {
-                        kind: ControlFlowDiagnosticKind::GhostIsolationViolation {
-                            local: usage.local,
-                            var: usage.var,
-                        },
-                        algorithm: self.algorithm_id,
-                        statement: Some(statement_id),
-                        source: usage.source,
-                        carried_core_diagnostic: None,
-                    });
-                }
-            }
+            self.check_runtime_term(value, statement_id);
         }
         if cursor.reachable == Reachability::Reachable
             && let Some(value) = value
@@ -2793,6 +2735,34 @@ impl<'a> FlowBuilder<'a> {
                     .source
                     .clone()
             })
+    }
+
+    fn check_runtime_term(&mut self, term: CoreTermId, statement: CoreAlgorithmStmtId) {
+        let mut uses = Vec::new();
+        self.collect_term_uses(term, &BTreeSet::new(), &mut uses, &mut BTreeSet::new());
+        self.check_ghost_isolation(uses, statement);
+    }
+
+    fn check_ghost_isolation(&mut self, uses: Vec<LocalUse>, statement: CoreAlgorithmStmtId) {
+        for usage in uses {
+            if self
+                .flow
+                .locals
+                .get(usage.local)
+                .is_some_and(|local| local.ghost)
+            {
+                self.add_diagnostic(ControlFlowDiagnostic {
+                    kind: ControlFlowDiagnosticKind::GhostIsolationViolation {
+                        local: usage.local,
+                        var: usage.var,
+                    },
+                    algorithm: self.algorithm_id,
+                    statement: Some(statement),
+                    source: usage.source,
+                    carried_core_diagnostic: None,
+                });
+            }
+        }
     }
 
     fn check_term_uses(
@@ -6300,6 +6270,66 @@ mod tests {
             ControlFlowTerminator::Return(None)
         ));
         assert!(flow.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn ghost_loop_invariant_is_distinct_from_executable_guard() {
+        for controls in [false, true] {
+            let mut fixture = CoreFixture::new();
+            let parameter = fixture.binder(0, "parameter", 1);
+            let input = fixture.term_var(0, 2);
+            let capture = fixture.stmt(
+                CoreAlgorithmStmtKind::Let {
+                    binder: fixture.binder(1, "local:const", 3),
+                    value: Some(input),
+                    ghost: true,
+                },
+                4,
+            );
+            let ghost = fixture.term_var(1, 5);
+            let invariant = fixture.formula(
+                CoreFormulaKind::Equals {
+                    left: ghost,
+                    right: input,
+                },
+                6,
+            );
+            let condition = if controls {
+                invariant
+            } else {
+                fixture.formula(CoreFormulaKind::False, 7)
+            };
+            let loop_id = fixture.stmt(
+                CoreAlgorithmStmtKind::While {
+                    condition,
+                    invariants: vec![invariant],
+                    decreasing: vec![],
+                    body: vec![],
+                },
+                8,
+            );
+            let core = fixture.finish(vec![parameter], None, vec![capture, loop_id]);
+            let output = build_control_flow_ir(&core);
+            let violations = only_flow(&output)
+                .diagnostics
+                .iter()
+                .filter_map(|(_, d)| {
+                    matches!(
+                        d.kind,
+                        ControlFlowDiagnosticKind::GhostIsolationViolation { .. }
+                    )
+                    .then_some(d.statement)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                violations,
+                if controls {
+                    vec![Some(loop_id)]
+                } else {
+                    vec![]
+                }
+            );
+        }
     }
 
     #[test]

@@ -759,6 +759,25 @@ fn foundation_refuses_changed_body_guards_citation_and_order() {
     }
 }
 
+fn core_parts(core: &mizar_core::core_ir::CoreIr) -> mizar_core::core_ir::CoreIrParts {
+    mizar_core::core_ir::CoreIrParts {
+        source_id: core.source_id(),
+        module_id: core.module_id().clone(),
+        items: core.items().clone(),
+        terms: core.terms().clone(),
+        formulas: core.formulas().clone(),
+        definitions: core.definitions().clone(),
+        proofs: core.proofs().clone(),
+        proof_nodes: core.proof_nodes().clone(),
+        algorithms: core.algorithms().clone(),
+        algorithm_statements: core.algorithm_statements().clone(),
+        generated: core.generated().clone(),
+        obligation_seeds: core.obligation_seeds().clone(),
+        source_map: core.source_map().clone(),
+        diagnostics: core.diagnostics().clone(),
+    }
+}
+
 #[test]
 fn kernel_rejects_changed_guards_returns_and_cfg() {
     use mizar_core::{
@@ -818,22 +837,7 @@ fn kernel_rejects_changed_guards_returns_and_cfg() {
         );
         let (id, algorithm) = core.algorithms().iter().next().unwrap();
         for edit in 0..7 {
-            let mut parts = CoreIrParts {
-                source_id: core.source_id(),
-                module_id: core.module_id().clone(),
-                items: core.items().clone(),
-                terms: core.terms().clone(),
-                formulas: core.formulas().clone(),
-                definitions: core.definitions().clone(),
-                proofs: core.proofs().clone(),
-                proof_nodes: core.proof_nodes().clone(),
-                algorithms: core.algorithms().clone(),
-                algorithm_statements: core.algorithm_statements().clone(),
-                generated: core.generated().clone(),
-                obligation_seeds: core.obligation_seeds().clone(),
-                source_map: core.source_map().clone(),
-                diagnostics: core.diagnostics().clone(),
-            };
+            let mut parts = core_parts(&core);
             let row = parts.algorithms.get_mut(id).unwrap();
             match edit {
                 0 => row.params[0].ty_guard = None,
@@ -1974,6 +1978,12 @@ fn boolean_state_outcomes() {
             && d.message.as_ref()==reason), "{replacement}: {diagnostics:?}");
     }
     for (from, to, reason) in [
+        ("var x := a;", "ghost var x := a;", "ghost_tuple_target"),
+        (
+            "var y := false;",
+            "ghost const y := false;",
+            "immutable_assignment_target",
+        ),
         ("(x,y)", "(x,x)", "repeated_tuple_target"),
         ("{{y},{y,x}}", "{{x},{y,x}}", "invalid_tuple_decomposition"),
         ("var x", "const x", "immutable_assignment_target"),
@@ -2002,6 +2012,7 @@ fn boolean_state_outcomes() {
             partial.replace("algorithm positive", "terminating algorithm positive"),
             "boolean.e4_failure",
         ),
+        (state.replace("var p :=", "ghost var p :="), "boolean.frame"),
         (
             state.replace("ensures not result", "ensures result"),
             "boolean.e2_postcondition",
@@ -2219,6 +2230,16 @@ fn imported_boolean_calls() {
     .unwrap();
     assert_eq!(lower(&invalid).unwrap_err(), "boolean.non_executable_call");
 
+    let recursive = caller.replace(
+        "const saved := invert(b);",
+        "ghost const g := caller(b); const saved := invert(b);",
+    );
+    let recursive = load(client, &recursive).unwrap();
+    assert_eq!(
+        recursive.references().unwrap_err(),
+        "name.unresolved: caller"
+    );
+
     let relay_id = ModuleId::new(client.package().clone(), ModulePath::new("relay"));
     let relay = load(&relay_id, &caller.replace("caller(", "relay(")).unwrap();
     let (t, c, f) = lower(&relay).unwrap();
@@ -2229,11 +2250,117 @@ fn imported_boolean_calls() {
             "return saved;",
             "if invert(saved) = true do return relay(invert(saved)); end; return saved;",
         );
+    // §§20.1.3, 20.13.5. The same executable roots must see the same
+    // arguments in order, independently of the proof state at the join.
+    use mizar_core::core_ir::{CoreAlgorithmStmtKind, CoreIr, CoreTermKind};
+    let mut projections = Vec::new();
+    for (capture, update) in [
+        ("ghost var g := b;", "g := relay(invert(g));"),
+        (
+            "ghost const prior := invert(b); ghost var g := prior;",
+            "g := saved;",
+        ),
+    ] {
+        let variant = nested
+            .replace("const saved", &format!("{capture} const saved"))
+            .replace(
+                "if invert",
+                &format!("if b = false do {update} end; if invert"),
+            );
+        let root = load(client, &variant).unwrap();
+        let (t, c, f) = lower(&root).unwrap();
+        let proof = verify(&root, &t, &foundation, &c, &f, snapshot, &[&child, &relay]).unwrap();
+        assert_eq!(proof.results(), [Some(1), Some(0)]);
+        let run = BooleanRuntime::stage(&proof, &policy, directory, &cancel).unwrap();
+        for b in [false, true] {
+            assert_eq!(
+                run.run(&proof, &policy, b, None, Some(2), &cancel),
+                if b { Err(Depth) } else { Ok(true) }
+            );
+        }
+        assert_eq!(
+            run.run(&proof, &policy, true, None, Some(3), &cancel),
+            Ok(false)
+        );
+        let (rust, map) = run.export();
+        assert!(
+            !map.iter()
+                .any(|(_, span)| variant[span.clone()].starts_with("ghost ")
+                    || variant[span.clone()].starts_with("g :="))
+        );
+        projections.push(rust.to_owned());
+        fs::remove_file(run.path()).unwrap();
+        let mut wrong = f.clone();
+        let (_, flow) = wrong.flows.iter_mut().next().unwrap();
+        assert!(flow.ghost_effects.ghost_assignment_effects.pop().is_some());
+        assert_eq!(
+            verify(
+                &root,
+                &t,
+                &foundation,
+                &c,
+                &wrong,
+                snapshot,
+                &[&child, &relay]
+            )
+            .unwrap_err(),
+            "boolean.frame"
+        );
+    }
+    assert_eq!(projections[0], projections[1]);
+    for sink in [
+        "var x := g; return b;",
+        "var x := b; x := g; return x;",
+        "return g;",
+        "return invert(invert(g));",
+        "if not invert(g) = true do return b; end; return b;",
+        "if b = b do return b; end; if g = b do return b; end; return b;",
+    ] {
+        let text = caller
+            .replace("const saved := invert(b);", "ghost var g := b;")
+            .replace("return saved;", sink)
+            .replace("not result", "result");
+        let root = load(client, &text).unwrap();
+        let (t, c, f) = lower(&root).unwrap();
+        assert!(f.flows.iter().next().unwrap().1.diagnostics.iter().any(|(_, d)|
+            matches!(d.kind, mizar_core::control_flow::ControlFlowDiagnosticKind::GhostIsolationViolation { .. })), "{sink}");
+        assert_eq!(
+            verify(&root, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap_err(),
+            "boolean.frame"
+        );
+    }
     let entry = load(client, &nested).unwrap();
     let (t, c, f) = lower(&entry).unwrap();
     assert_eq!(
         verify(&entry, &t, &foundation, &c, &f, snapshot, &[&child]).unwrap_err(),
         "boolean.missing_child"
+    );
+    // A producer cannot erase a required executable call by changing both
+    // the declaration and its reconstructed flow.
+    let mut erased = core_parts(&c);
+    let (_, saved) = erased
+        .algorithm_statements
+        .iter_mut()
+        .find(|(_, s)| matches!(s.kind, CoreAlgorithmStmtKind::Let { .. }))
+        .unwrap();
+    let CoreAlgorithmStmtKind::Let { ghost, .. } = &mut saved.kind else {
+        unreachable!()
+    };
+    *ghost = true;
+    let erased = CoreIr::try_new(erased).unwrap();
+    let flow = build_control_flow_ir(&erased);
+    assert_eq!(
+        verify(
+            &entry,
+            &t,
+            &foundation,
+            &erased,
+            &flow,
+            snapshot,
+            &[&child, &relay]
+        )
+        .unwrap_err(),
+        "boolean.invalid_algorithm_association"
     );
     let checked = verify(&entry, &t, &foundation, &c, &f, snapshot, &[&relay, &child]).unwrap();
     assert_eq!(checked.results(), [Some(1), Some(0)]);
@@ -2269,28 +2396,32 @@ fn imported_boolean_calls() {
     );
     // Observe the ordinary export independently. Add entry logging only to
     // this host copy. Neither proof nor the isolated runner consumes the log.
-    let mut rust = runtime.export().0.to_owned();
-    assert!(!rust.contains("InvertLaw"));
-    for i in 0..2 {
-        let head = format!("fn child{i}(input: &bool) -> bool {{");
-        rust = rust.replace(
-            &head,
-            &format!(r#"{head} print!("{i}{{}} ", *input as u8);"#),
+    projections.push(runtime.export().0.to_owned());
+    for mut rust in projections {
+        assert!(!rust.contains("InvertLaw"));
+        for i in 0..2 {
+            let head = format!("fn child{i}(input: &bool) -> bool {{");
+            rust = rust.replace(
+                &head,
+                &format!(r#"{head} print!("{i}{{}} ", *input as u8);"#),
+            );
+        }
+        rust.push_str(
+            "fn main(){ assert!(client::caller(&false)); assert!(!client::caller(&true)); }",
         );
+        fs::write(directory.join("host.rs"), rust).unwrap();
+        assert!(
+            Command::new("rustc")
+                .current_dir(directory)
+                .args(["--edition=2024", "host.rs"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let host = Command::new(directory.join("host")).output().unwrap();
+        assert!(host.status.success());
+        assert_eq!(host.stdout, b"00 01 01 00 00 11 01 ");
     }
-    rust.push_str("fn main(){ assert!(client::caller(&false)); assert!(!client::caller(&true)); }");
-    fs::write(directory.join("host.rs"), rust).unwrap();
-    assert!(
-        Command::new("rustc")
-            .current_dir(directory)
-            .args(["--edition=2024", "host.rs"])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let host = Command::new(directory.join("host")).output().unwrap();
-    assert!(host.status.success());
-    assert_eq!(host.stdout, b"00 01 01 00 00 11 01 ");
     fs::write(src.join("helper.miz"), helper).unwrap();
     assert_eq!(
         runtime.run(&checked, &policy, true, None, None, &cancel),
@@ -2321,6 +2452,17 @@ fn imported_boolean_calls() {
     let (t, c, f) = lower(&dep).unwrap();
     let untrusted = verify(&dep, &t, &foundation, &c, &f, snapshot, &[]).unwrap();
     let entry = load(client, caller).unwrap();
+    let (t, c, f) = lower(&entry).unwrap();
+    assert_eq!(
+        verify(&entry, &t, &foundation, &c, &f, snapshot, &[&untrusted]).unwrap_err(),
+        "boolean.child_assumption"
+    );
+
+    let text = caller
+        .replace("const saved", "ghost const saved")
+        .replace("return saved;", "return b;")
+        .replace("not result", "result");
+    let entry = load(client, &text).unwrap();
     let (t, c, f) = lower(&entry).unwrap();
     assert_eq!(
         verify(&entry, &t, &foundation, &c, &f, snapshot, &[&untrusted]).unwrap_err(),
@@ -2371,10 +2513,99 @@ fn imported_boolean_calls() {
         );
         fs::remove_file(runtime.path()).unwrap();
     }
+    // A partial caller still owes every reached ghost call a normal result.
+    let erased = total
+        .replace("terminating algorithm", "algorithm")
+        .replace("const saved", "ghost const saved")
+        .replace("return saved;", "return b;");
+    for text in [
+        erased.clone(),
+        erased.replace("positive(b)", "positive(positive(b))"),
+        erased.replace(
+            "ghost const saved := positive(b);",
+            "ghost var g := b; g := positive(g);",
+        ),
+    ] {
+        let root = load(client, &text).unwrap();
+        let (t, c, f) = lower(&root).unwrap();
+        assert_eq!(
+            verify(&root, &t, &foundation, &c, &f, snapshot, &[&positive]).unwrap_err(),
+            "boolean.ghost_return"
+        );
+    }
+    let guarded_ghost = erased.replace(
+        "ghost const",
+        r#"if b = false do fail("no value"); end; ghost const"#,
+    );
+    let root = load(client, &guarded_ghost).unwrap();
+    let (t, c, f) = lower(&root).unwrap();
+    assert_eq!(
+        verify(&root, &t, &foundation, &c, &f, snapshot, &[]).unwrap_err(),
+        "boolean.missing_child"
+    );
+    let proof = verify(&root, &t, &foundation, &c, &f, snapshot, &[&positive]).unwrap();
+    assert_eq!(proof.results(), [None, Some(1)]);
+    assert_eq!(proof.dependencies().len(), 1);
+    // Exercise a self-dependent ghost call directly at the Kernel boundary,
+    // bypassing the source resolver's earlier refusal of recursive names.
+    let mut cyclic = core_parts(&c);
+    let symbol = cyclic.algorithms.iter().next().unwrap().1.symbol.clone();
+    let call = cyclic
+        .terms
+        .iter_mut()
+        .find_map(|(_, t)| match &mut t.kind {
+            CoreTermKind::Apply { functor, .. } => Some(functor),
+            _ => None,
+        })
+        .unwrap();
+    *call = symbol;
+    let cyclic = CoreIr::try_new(cyclic).unwrap();
+    let mode = format!("mode:{:?}", foundation.mode());
+    let ordinals = mizar_kernel::checker::check_tg_finite_ordinals(digest).unwrap();
+    let (helper_core, helper_flow, _) = positive.program();
+    let replay = |core| {
+        mizar_kernel::computation::boolean_program_paths(
+            core,
+            &build_control_flow_ir(core),
+            &mode,
+            &ordinals,
+            &[(helper_core, helper_flow)],
+        )
+    };
+    assert_eq!(replay(&c).unwrap().map(|path| path.0), proof.results());
+    assert_eq!(replay(&cyclic).unwrap_err(), "boolean.call_target");
+    let run = BooleanRuntime::stage(&proof, &policy, directory, &cancel).unwrap();
+    assert!(!run.export().0.contains("child"));
+    assert_eq!(
+        run.run(&proof, &policy, true, None, Some(1), &cancel),
+        Ok(true)
+    );
+    assert_eq!(
+        run.run(&proof, &policy, false, None, Some(1), &cancel),
+        Err(SemanticFailure)
+    );
+    let again = load(client, &guarded_ghost).unwrap();
+    let (ta, ca, fa) = lower(&again).unwrap();
+    let again = verify(&again, &ta, &foundation, &ca, &fa, snapshot, &[&positive]).unwrap();
+    assert_eq!(
+        again.runtime_context().unwrap().1,
+        proof.runtime_context().unwrap().1
+    );
     let restricted = partial.replace("ensures", "requires a = true ensures");
     let dep = load(&helper_id, &restricted).unwrap();
     let (t, c, f) = lower(&dep).unwrap();
+    assert_eq!(
+        run.run(&proof, &policy, true, None, Some(1), &cancel),
+        Err(InvalidArtifact)
+    );
+    fs::remove_file(run.path()).unwrap();
     let restricted = verify(&dep, &t, &foundation, &c, &f, snapshot, &[]).unwrap();
+    let entry = load(client, &erased).unwrap();
+    let (t, c, f) = lower(&entry).unwrap();
+    assert_eq!(
+        verify(&entry, &t, &foundation, &c, &f, snapshot, &[&restricted]).unwrap_err(),
+        "boolean.call_precondition"
+    );
     let entry = load(client, &total).unwrap();
     let (t, c, f) = lower(&entry).unwrap();
     assert_eq!(
