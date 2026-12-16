@@ -4,11 +4,11 @@ Canonical language: English. [Japanese pointer](../ja/M-DEF.md).
 Full tier, ready on M-ACT, M1a, X-REL and S-FRONT. Primary owner
 [Checker](../../mizar-checker/en/00.crate_plan.md#task-index), with
 [Resolver](../../mizar-resolve/en/00.crate_plan.md), [Kernel](../../mizar-kernel/en/00.crate_plan.md) and [Proof](../../mizar-proof/en/00.crate_plan.md).
-Implement the [M-DEF row](../../todo.md#ready-order) for local theorem consumers.
+Implement [M-DEF](../../todo.md#ready-order) locally.
 Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
 [7.8](../../../spec/en/07.modes.md), [9.5/6/9](../../../spec/en/09.predicates.md),
 [10.3–6/12](../../../spec/en/10.functors.md), [11](../../../spec/en/11.symbol_management.md),
-[12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [15.2–4/8/10–11](../../../spec/en/15.statements.md), [16.3–6](../../../spec/en/16.theorems_and_proofs.md),
+[12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [14.3–4](../../../spec/en/14.formulas.md), [15.2–4/8/10–11](../../../spec/en/15.statements.md), [16.3–6](../../../spec/en/16.theorems_and_proofs.md),
 [17.3.4](../../../spec/en/17.clusters_and_registrations.md) and [19.5](../../../spec/en/19.overload_resolution.md).
 
 ## Boundary
@@ -16,10 +16,9 @@ Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../
 Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally under edition 2026. Preserve the 2025 package and both pins.
 Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Check declarations in order,
 with scoped, ordered substitutions, complete guards and distinct static radices.
-Consume only prior admitted dependencies. Kernel checks constructive TG rules
-against actual formulas including extensionality, pairing, union, separation,
-bounded images, graph functionality and independent witnesses. Neither the X-REL
-recipes nor labels nor source proof clauses supply axioms. Keep results local.
+Use only prior admitted dependencies. Kernel checks constructive TG instances of
+extensionality, pairing, union, separation, bounded images, graph functionality
+and independent witnesses. Recipes, labels and proof clauses supply no axioms. Keep results local.
 No imported competition, general registration closure, alias search, recursion,
 formal export, execution, new trust, trace promotion or parked follow-up.
 Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
@@ -31,9 +30,9 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
    For [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) prove nonmembership in `{}` and cited unconditional definitions of it ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
    For either projection and the range cut, use a row argument only if the full substituted body matches a local fact ([§16.3.3](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules)).
    Reject positive empty membership, uncited laws, wrong coordinates or relation, missing guards and absent rows in Kernel. Preserve X-DATA and X-REL pins.
-2. Check strict primitive refinement, named target and a unique earlier local
-   predicate under the old signature. Reject wrong target, competition,
-   weak domain, false equivalence, unproved application guard and self support.
+2. Check strict primitive refinement and unique named prior predicate under the old signature. Reject wrong target, competition, weak domain, false equivalence, unproved application guard and self support.
+   For [Formal #85](https://github.com/aabaa/mizar-evo-formal/pull/85), prove cited equivalences and reuse existential facts across nested binder renaming.
+   Two tests cover Same, sharing and nested scopes. Reject complements, changed bindings, quantifiers, guards, symbols and missing citations.
 3. Reject a fresh self-reference at definition admission, forward dependencies,
    and unsupported or inconsistent descriptions. Distinguish existence from
    uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
@@ -56,5 +55,5 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
    In four tests cover renaming, replay, [ordered witnesses](../../../../tests/miz/pass/formulas/pass_formula_statement_existential_multi_witness_001.miz), unrelated terms and existential reuse. Defer named witnesses and general blocks.
    Reject scope, skeleton and radix errors at intake. Kernel checks all instantiated guards and occurrences, child proofs, cited facts and wrong witnesses or operands.
 
-Require independent intent and specialist reviews before freeze, combined diff, test integrity, volume and sufficiency review, specialist recheck and all nine gates.
-Run planning and links, fmt, affected and workspace Clippy, policy tests, focused source and proof regressions and a serialized exact-tree unfiltered genuine solver regression with inventory comparison.
+Require independent intent and specialist preflight, combined diff, test integrity, volume and sufficiency review, specialist recheck and nine gates.
+Check planning, links, fmt, affected and workspace Clippy, policies, source and proof tests. Serialize exact-tree full regression with genuine solvers and inventory comparison.

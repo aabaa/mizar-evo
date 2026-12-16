@@ -3862,6 +3862,73 @@ fn definition_existential_introduction() {
 }
 
 #[test]
+fn definition_independent_existentials() {
+    // Formal #85, proof-checks.sh, binders (EN §§9.9.3, 14.4.3, 16.5).
+    let source = "definition
+  let A be set;
+  pred HitDef: hit(A) means ex x being set st x in A;
+end;
+definition
+  let A be set;
+  pred HasDef: has(A) means ex y being set st y in A;
+end;
+theorem Same: for A being set holds (hit(A) iff has(A)) by HitDef, HasDef;
+";
+    let output = local_source_frontend("relations", source);
+    let (input, symbols) = resolve_local(&output).unwrap();
+    let check =
+        || check_source_definitions(&input, symbols.env(), &VerifierPolicy::release()).unwrap();
+    let ids = check();
+    assert_eq!(ids.len(), 3);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(check(), ids);
+    let body = "ex y being set st y in A";
+    admit(&source.replace(body, "ex x being set st x in A")).unwrap();
+    admit(&source.replace(body, "hit(A)")).unwrap();
+    for bad in [
+        source.replace(body, "not hit(A)"),
+        source.replace("by HitDef, HasDef", "by HasDef"),
+        source.replace(", HasDef;", ";"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_nested_quantifier_scopes() {
+    let source = "definition let a,b be set; pred Edge: edge(a,b) means a in b; end;
+        definition let a,b be set; pred Other: other(a,b) means not a in b; end;
+        definition let A,B be set; pred LeftDef: lhs(A,B) means
+          A in B & ex x being set st x in A & (for i being set st i in x holds
+            ex z being set st edge(i,z) & z in B); end;
+        definition let A,B be set; pred RightDef: rhs(A,B) means
+          A in B & ex y being set st y in A & (for j being set st j in y holds
+            ex w being set st edge(j,w) & w in B); end;
+        theorem Compare: for A,B being set holds (lhs(A,B) iff rhs(A,B)) by LeftDef, RightDef;";
+    for bad in [
+        source.replace("edge(j,w)", "edge(j,y)"),
+        source.replace("edge(j,w)", "edge(w,j)"),
+        source.replace("edge(j,w)", "other(j,w)"),
+        source.replace("iff rhs(A,B)", "iff rhs(B,A)"),
+        source.replace("ex w being set st", "for w being set holds"),
+        source.replace("j in y", "j in A"),
+        source.replace(", RightDef;", ";"),
+        format!(
+            "definition let x be set; attr Cold: x is cold means x <> x; end; {}",
+            source.replace("w being set", "w being cold set")
+        ),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    admit(source).unwrap();
+    admit(
+        "theorem Reuse: for A being set st (ex x,y being set st x in y & y in A)
+        holds ex u,v being set st u in v & v in A;",
+    )
+    .unwrap();
+}
+
+#[test]
 fn definition_existential_instances() {
     let source = "theorem Rename: for A,B being set st
         (ex p being object st p in A & p in B) holds
