@@ -25,8 +25,9 @@ consumer はこの不変な結果から lowering し、候補データとの一�
 証明の文脈に含める。
 
 `check_module_references` は別途 `ModuleResolver` から entry module の元の参照箇所を
-取得する。import 先の package/module identity と symbol anchor から元の述語・定理・
-Algorithm 宣言を選び、呼出し側が用意した signature は使わない。二項述語の仮引数は
+取得する。import 先の package/module identity と symbol anchor から元の宣言を選ぶ。
+引数なしの Functor 項には綴りが一致する単一トークンのパターンと展開後に object/set
+となる結果型を要求する。結果ガードの証明は定義側の責務とする。二項述語の仮引数は
 pattern 順、Algorithm は parameter 順であり、定義の外側の束縛から object/set 型を
 得る。仮引数の重複、template、複合型、複合実引数はこの限定 profile の対象外とする。
 単純な実引数には外側の束縛が必要で、set から object への widening のみを認める。

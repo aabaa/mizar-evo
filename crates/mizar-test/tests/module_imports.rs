@@ -298,6 +298,117 @@ fn imported_nullary_functor_respects_visibility() {
 }
 
 #[test]
+fn imported_nullary_functor_checks_returned_terms() {
+    let w = Workspace::new();
+    let zero = "definition func FolZeroDef: fol_zero -> set equals {}; end;";
+    let client = "import .zero as F;
+        definition algorithm read_value() -> set do return fol_zero; end; end;";
+    for term in ["fol_zero", "F.fol_zero"] {
+        let source = client.replace("fol_zero", term);
+        w.write("app/src/client.miz", &source);
+        for public in [zero.to_owned(), zero.replace("func", "public func")] {
+            w.write("app/src/zero.miz", &public);
+            let cold = w.load(&source, &BTreeMap::new()).unwrap();
+            let checked = check_module_references(&cold).unwrap();
+            let mut sites = checked.iter();
+            let (_, reference) = sites.next().expect("one returned functor");
+            assert!(sites.next().is_none());
+            let range = reference.site().range();
+            assert_eq!(&source[range.start..range.end], term);
+            let NameResolution::Resolved(target) = reference.resolution() else {
+                panic!("expected a resolved functor")
+            };
+            assert_eq!(target.symbol().module().package(), w.entry.package());
+            assert_eq!(target.symbol().module().path().as_str(), "zero");
+            assert_eq!(
+                target.symbol().local().as_str(),
+                cold.imports().summaries()[0].exported_symbols[0].origin_id
+            );
+            let warm = w.load(&source, &saved_summaries(&cold)).unwrap();
+            assert_eq!(check_module_references(&warm).unwrap(), checked);
+        }
+        w.write("app/src/zero.miz", &zero.replace("func", "private func"));
+        let private = w.load(&source, &BTreeMap::new()).unwrap();
+        let warm = w.load(&source, &saved_summaries(&private)).unwrap();
+        for graph in [&private, &warm] {
+            assert_eq!(
+                check_module_references(graph).unwrap_err(),
+                "name.private: fol_zero"
+            );
+        }
+    }
+}
+
+#[test]
+fn nullary_functor_lookup_respects_scope_and_role() {
+    let w = Workspace::new();
+    let zero = "definition func ZeroDef: zero_value -> set equals {}; end;";
+    w.write("v1/src/z.miz", zero);
+    w.write("v2/src/z.miz", &zero.replace("set", "object"));
+    let claim = "theorem T: zero_value = Z.zero_value;";
+    let source = format!("import old.z as Z; {claim}");
+    let one = w.check(&source).unwrap();
+    assert_eq!(one.len(), 2);
+    assert_eq!(one[0], one[1]);
+    let graph = w.load(&source, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        check_imported_source_sequent(&graph).unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+    for imports in [
+        "import old.z as Z; import modern.z as N;",
+        "import modern.z as N; import old.z as Z;",
+    ] {
+        assert_eq!(
+            w.check(&format!("{imports} {claim}")).unwrap_err(),
+            "name.ambiguous: zero_value"
+        );
+        let both = w
+            .check(&format!(
+                "{imports} theorem T: N.zero_value = Z.zero_value;"
+            ))
+            .unwrap();
+        assert_eq!(both[1], one[0]);
+        assert_ne!(both[0].module().package(), both[1].module().package());
+    }
+    let local = w
+        .check(&format!("import modern.z as Z; {zero} {claim}"))
+        .unwrap();
+    assert_eq!(local[0].module(), &w.entry);
+    assert_ne!(local[1].module(), &w.entry);
+    let client = "import old.z as Z; definition algorithm read_value() -> set do return zero_value; end; end;";
+    assert_eq!(w.check(client).unwrap(), one[..1]);
+    for (term, error) in [
+        ("Q.zero_value", "name.unresolved: Q.zero_value"),
+        ("ZeroDef", "name.unresolved: ZeroDef"),
+        ("zero_value()", "name.unresolved: zero_value"),
+    ] {
+        assert_eq!(
+            w.check(&client.replace("zero_value", term)).unwrap_err(),
+            error
+        );
+    }
+    let shadow = client.replace("return zero_value", "var Z := {}; return Z.zero_value");
+    assert_eq!(w.check(&shadow).unwrap_err(), "name.hidden-qualifier: Z");
+    w.write("v1/src/z.miz", &zero.replace("func", "private func"));
+    let bound = client.replace("return", "var zero_value := {}; return");
+    assert!(w.check(&bound).unwrap().is_empty());
+    w.write(
+        "v1/src/z.miz",
+        "definition private func R: result -> set equals {}; end;",
+    );
+    let reserved = client.replace("do return zero_value", "ensures result = {} do return {}");
+    assert!(w.check(&reserved).unwrap().is_empty());
+    w.write("v1/src/z.miz", &zero.replace("set", "Missing"));
+    assert_eq!(w.check(client).unwrap_err(), "checker.alias.unresolved");
+    w.write(
+        "v1/src/z.miz",
+        "definition let x be set; func ZeroDef: zero_value(x) -> set equals x; end;",
+    );
+    assert_eq!(w.check(client).unwrap_err(), "name.unresolved: zero_value");
+}
+
+#[test]
 fn private_and_hidden_names_do_not_retry() {
     let w = Workspace::new();
     let client = "import old.facts as F; theorem Client: thesis by F.Fact;";

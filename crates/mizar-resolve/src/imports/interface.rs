@@ -699,6 +699,14 @@ impl ModuleResolver {
         let namespace = NamespacePath::new(source.module().path().as_str());
         let mut table = NameRefTable::new();
         let mut occurrences = Vec::new();
+        let parents = &self.sources[self.entry()].parents;
+        let kind = |id| source.arena().node(id).map(|n| n.kind());
+        let context = |id| {
+            parents
+                .get(&id)
+                .and_then(|p| parents.get(p))
+                .and_then(|&p| kind(p))
+        };
         for (id, node) in source.arena().iter() {
             let parts = match (node.kind(), node.children()) {
                 (K::PredicateSegment, [_, head, _]) => tokens(source, *head)?,
@@ -707,6 +715,22 @@ impl ModuleResolver {
                     vec!["in".to_owned()]
                 }
                 (K::ApplicationTerm, [callee, ..]) => tokens(source, *callee)?,
+                // A visible spelling parses as a symbol. Without that lexical
+                // contribution the same use is an identifier or a selector.
+                (K::TermReference, [_]) | (K::SelectorAccess, [_, _, _]) => {
+                    if parents.get(&id).and_then(|&p| kind(p)) != Some(&K::TermExpression)
+                        || context(id) == Some(&K::TypeArguments)
+                    {
+                        continue;
+                    }
+                    let parts = tokens(source, id)?;
+                    if node.kind() == &K::SelectorAccess
+                        && !matches!(parts.as_slice(), [base, _, _] if surfaces.iter().any(|(b, _)| b.alias() == base))
+                    {
+                        continue;
+                    }
+                    parts
+                }
                 (K::SelectorAccess, [base, dot, name, _, ..]) => {
                     let mut parts = tokens(source, *base)?;
                     parts.extend(tokens(source, *dot)?);
@@ -744,11 +768,26 @@ impl ModuleResolver {
             let node = source.arena().node(id).ok_or_else(invalid)?;
             let spelling = path.last().ok_or_else(invalid)?;
             let qualified = path.len() > 1;
+            let nullary = matches!(
+                (node.kind(), node.children()),
+                (K::TermReference, _) | (K::SelectorAccess, [_, _, _])
+            );
+            if nullary && !qualified {
+                let result = spelling == "result"
+                    && std::iter::successors(parents.get(&id), |p| parents.get(p))
+                        .any(|&p| kind(p) == Some(&K::AlgorithmEnsuresClause));
+                if result || self.binding(self.entry(), id, spelling)?.is_some() {
+                    continue;
+                }
+            }
             if qualified && self.binding(self.entry(), id, &path[0])?.is_some() {
                 return Err(format!("name.hidden-qualifier: {}", path[0]));
             }
             let citation = matches!(node.kind(), K::Reference | K::QualifiedReference);
             let kind_matches = |entry: &SymbolEntry| match node.kind() {
+                _ if nullary => {
+                    entry.kind() == SymbolKind::Functor && entry.primary_spelling() == spelling
+                }
                 K::ApplicationTerm | K::SelectorAccess => entry.kind() == SymbolKind::Algorithm,
                 K::Reference | K::QualifiedReference => matches!(
                     entry.kind(),
@@ -815,12 +854,24 @@ impl ModuleResolver {
                     };
                     if !exported
                         || (!local_signatures.is_empty()
-                            && local_signatures.contains(&self.signature(entry.symbol())?))
+                            && (nullary
+                                || local_signatures.contains(&self.signature(entry.symbol())?)))
                     {
                         continue;
                     }
                     selected.insert(entry.symbol(), entry);
                 }
+            }
+            // Keep ordinary operands and contract identifiers with their
+            // existing checkers. A bare return has no enclosing application.
+            if nullary
+                && !qualified
+                && selected.is_empty()
+                && !private
+                && context(id) != Some(&K::ReturnStatement)
+                && matches!(kind(node.children()[0]), Some(K::Token(_)))
+            {
+                continue;
             }
             if (builtin && !selected.is_empty())
                 || (!local_signatures.is_empty() && selected.len() > 1)

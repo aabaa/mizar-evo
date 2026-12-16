@@ -540,6 +540,8 @@ pub fn check_module_references(
                     let [left, _, right] = r.parts(site, r.kind(site)?)?;
                     vec![left, right]
                 }
+                K::TermReference => vec![],
+                K::SelectorAccess if r.nodes(site)?.len() == 3 => vec![],
                 K::ApplicationTerm | K::SelectorAccess => {
                     let children = r.children(site, r.kind(site)?)?;
                     let offset = if r.kind(site)? == &K::SelectorAccess {
@@ -592,6 +594,23 @@ pub fn check_module_references(
                         continue;
                     }
                     let formals = match (symbol.kind(), r.kind(site)?) {
+                        (SymbolKind::Functor, K::TermReference | K::SelectorAccess) => {
+                            let [keyword, label, colon, pattern, arrow, result, ..] =
+                                p.nodes(declaration)?
+                            else {
+                                return Err(unsupported());
+                            };
+                            if p.kind(declaration)? != &K::FunctorDefinition
+                                || p.text(p.only(*pattern, &K::FunctorPattern)?)?
+                                    != reference.site().spelling()
+                            {
+                                return Err(unsupported());
+                            }
+                            p.tokens(&[(*keyword, "func"), (*colon, ":"), (*arrow, "->")])?;
+                            p.identifier(*label)?;
+                            primitive(p, *result)?;
+                            vec![]
+                        }
                         (SymbolKind::Predicate, K::PredicateSegment) => {
                             let children = p.children(declaration, &K::PredicateDefinition)?;
                             let pattern = children

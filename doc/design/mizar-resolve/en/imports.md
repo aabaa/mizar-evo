@@ -424,7 +424,11 @@ canonical summary must reproduce the source module, source hash and entire compo
 interface, including dependency hashes. The resolver retains the original declaration
 and binding nodes for Checker. The entry's reference table uses active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
-A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
+Bare and qualified nullary terms select Functor origins after lexical bindings,
+including the reserved Algorithm postcondition result. Return types do not
+distinguish nullary candidates. A missing public spelling can still denote an
+inaccessible private declaration. A hidden qualifier cannot fall back to an
+import. Resolution grants no proof credit.
 
 The query `ModuleResolver::public_inventory` returns public rows for the
 alias, theorem, predicate, functor, attribute and mode profile. Include alias

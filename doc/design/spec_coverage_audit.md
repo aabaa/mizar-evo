@@ -91,7 +91,7 @@ acceptance and broader conjunction effects remain deferred.
 
 ## Coverage Matrix
 
-[S-IMPORT](task_contracts/en/S-IMPORT.md) covers locked source imports, visibility, forwarding, notation, core aliases, calls and canonical reloads in Chapters 11, 12 and 23. Chapter 5 coverage includes [plain structure interfaces](mizar-resolve/en/imports.md#locked-source-interfaces). Imported structure typing remains open. [M1b](task_contracts/en/M1b.md) adds the strict two-module subset proof under Chapters 12, 21 and 23. General theorem imports and independent source correspondence remain open.
+[S-IMPORT](task_contracts/en/S-IMPORT.md) covers locked source imports, visibility, forwarding, notation, core aliases, calls and canonical reloads in Chapters 11, 12 and 23. For Chapters 4, 10 and 13 it checks nullary Functor term origins, visibility and result headers. M-DEF retains guard obligations. Chapter 5 coverage includes [plain structure interfaces](mizar-resolve/en/imports.md#locked-source-interfaces). Imported structure typing remains open. [M1b](task_contracts/en/M1b.md) adds the strict two-module subset proof under Chapters 12, 21 and 23. General theorem imports and independent source correspondence remain open.
 
 [M-ACT](task_contracts/en/M-ACT.md) adds bounded local dependent-application formation
 and canonical mixed-actual persistence coverage. General constructor/view/Template
