@@ -1429,7 +1429,7 @@ impl DefinitionSequence<'_> {
         Ok(())
     }
 
-    /// Isolated declaration with the original resolved field identities.
+    /// Local declaration last, after its transitive field dependencies.
     pub fn structure(&self, symbol: &SymbolId) -> Option<&SourceStructureSemanticsOutput> {
         self.structures.get(symbol)
     }
@@ -1437,6 +1437,76 @@ impl DefinitionSequence<'_> {
 
 use DefinitionExpr as E;
 use DefinitionRole as S;
+
+impl SourceStructureSemanticsOutput {
+    /// Instantiate a stored field at the supplied tuple or a guarded receiver.
+    /// A set field has no Structure instance. No guard is discharged here.
+    pub fn local_field_instance(
+        &self,
+        items: &[DefinitionItem],
+        indices: &[E],
+        field: usize,
+        receiver: &E,
+    ) -> Result<Option<(usize, Vec<E>)>, String> {
+        use crate::{
+            source_structure_semantics::SourceStructureType as T,
+            type_checker::NormalizedTypeArgument as A,
+        };
+        let owner = self.structures().last().ok_or_else(invalid)?;
+        let ty = owner.members().get(field).ok_or_else(invalid)?.ty();
+        if ty == &T::Set {
+            return Ok(None);
+        }
+        let T::Normalized {
+            symbol: Some(target),
+            application,
+        } = ty
+        else {
+            return Err(invalid());
+        };
+        let slot = |symbol| {
+            items
+                .iter()
+                .position(|item| &item.symbol == symbol)
+                .ok_or_else(invalid)
+        };
+        let index = slot(owner.symbol())?;
+        let target = slot(target)?;
+        let row = self
+            .normalized_types()
+            .get(*application)
+            .ok_or_else(invalid)?;
+        let mut actuals = Vec::new();
+        for arg in &row.args {
+            actuals.push(match arg {
+                A::Value { .. } => {
+                    let i = owner
+                        .normalized_formals()
+                        .iter()
+                        .position(|(_, _, a)| a == arg)
+                        .ok_or_else(invalid)?;
+                    indices.get(i).ok_or_else(invalid)?.clone()
+                }
+                A::Field {
+                    owner: id,
+                    selector,
+                    ..
+                } if id == owner.symbol() => {
+                    let i = owner.members()[..field]
+                        .iter()
+                        .position(|m| m.symbol() == selector)
+                        .ok_or_else(invalid)?;
+                    match receiver {
+                        E::Constructor(_, _, values) => values.get(i).ok_or_else(invalid)?.clone(),
+                        _ => E::Select(index, indices.to_vec(), i, receiver.clone().into()),
+                    }
+                }
+                _ => return Err(invalid()),
+            });
+        }
+        Ok(Some((target, actuals)))
+    }
+}
 
 // Object and set have distinct static types even when both guards hold.
 #[derive(Clone, PartialEq, Eq)]
@@ -1748,53 +1818,62 @@ impl<'a> Definitions<'a> {
                 for arg in r.separated(args)? {
                     let [field, colon, value] = r.parts(arg, &K::FieldArgument)?;
                     r.tokens(&[(colon, ":")])?;
-                    let (value, Radix::Set) = self.term(value)? else {
-                        return Err("checker.definition.operand_type".into());
-                    };
+                    let value = self.term(value)?;
                     if values.insert(r.identifier(field)?, value).is_some() {
                         return Err(invalid());
                     }
                 }
-                let [structure] = self.structures[&self.items[owner].symbol].structures() else {
-                    return Err(invalid());
-                };
-                let fields = structure
+                let layout = &self.structures[&self.items[owner].symbol];
+                let structure = layout.structures().last().ok_or_else(invalid)?;
+                let (fields, types): (Vec<_>, Vec<_>) = structure
                     .members()
                     .iter()
                     .map(|m| values.remove(m.spelling()).ok_or_else(invalid))
                     .collect::<Result<_, _>>()?;
+                let tuple = E::Constructor(owner, indices.clone(), fields);
+                for (field, actual) in types.into_iter().enumerate() {
+                    let expected = layout
+                        .local_field_instance(&self.items, &indices, field, &tuple)?
+                        .map_or(Radix::Set, |(i, args)| Radix::Structure(i, args));
+                    if actual != expected {
+                        return Err("checker.definition.operand_type".into());
+                    }
+                }
                 if !values.is_empty() {
                     return Err(invalid());
                 }
-                return Ok((
-                    E::Constructor(owner, indices.clone(), fields),
-                    Radix::Structure(owner, indices),
-                ));
+                return Ok((tuple, Radix::Structure(owner, indices)));
             }
             K::SelectorAccess => {
                 let [base, dot, field] = r.parts(node, &K::SelectorAccess)?;
                 r.tokens(&[(dot, ".")])?;
-                let receiver = if r.kind(base)? == &K::StructureConstructor {
-                    self.term(base)?
-                } else {
-                    self.bound(r.only(base, &K::TermReference)?)?
-                };
+                let receiver =
+                    if matches!(r.kind(base)?, K::StructureConstructor | K::SelectorAccess) {
+                        self.term(base)?
+                    } else {
+                        self.bound(r.only(base, &K::TermReference)?)?
+                    };
                 let (receiver, Radix::Structure(owner, indices)) = receiver else {
+                    // Chaining remains unsupported after a set-valued selection.
+                    if r.kind(base)? == &K::SelectorAccess {
+                        return Err(invalid());
+                    }
                     return Err("checker.definition.operand_type".into());
                 };
                 let name = r.identifier(field)?;
-                let [structure] = self.structures[&self.items[owner].symbol].structures() else {
-                    return Err(invalid());
-                };
-                let member = structure
+                let layout = &self.structures[&self.items[owner].symbol];
+                let member = layout
+                    .structures()
+                    .last()
+                    .ok_or_else(invalid)?
                     .members()
                     .iter()
                     .position(|m| m.spelling() == name)
                     .ok_or("checker.definition.unknown")?;
-                return Ok((
-                    E::Select(owner, indices, member, receiver.into()),
-                    Radix::Set,
-                ));
+                let ty = layout
+                    .local_field_instance(&self.items, &indices, member, &receiver)?
+                    .map_or(Radix::Set, |(i, args)| Radix::Structure(i, args));
+                return Ok((E::Select(owner, indices, member, receiver.into()), ty));
             }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
@@ -2917,9 +2996,32 @@ fn read_definitions(
             let symbol = declaration_at(symbols, range)?.symbol().clone();
             for &field in fields {
                 let [kw, member, arrow, ty, semi] = r.parts(field, &K::StructureField)?;
-                let set = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
-                r.tokens(&[(kw, "field"), (arrow, "->"), (set, "set"), (semi, ";")])?;
-                BuiltinId::language_core(r.text(set)?)?;
+                r.tokens(&[(kw, "field"), (arrow, "->"), (semi, ";")])?;
+                let parts = r.children(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+                match parts.as_slice() {
+                    [set] => {
+                        r.tokens(&[(*set, "set")])?;
+                        BuiltinId::language_core(r.text(*set)?)?;
+                    }
+                    [head, args] => {
+                        let name = r.local_name(*head)?;
+                        if !d
+                            .roots
+                            .iter()
+                            .enumerate()
+                            .any(|(i, root)| root.head == name && d.items[i].kind == S::Structure)
+                        {
+                            return Err(invalid());
+                        }
+                        let parts = r.children(*args, &K::TypeArguments)?;
+                        let [open, actuals @ .., close] = parts.as_slice() else {
+                            return Err(invalid());
+                        };
+                        r.tokens(&[(*open, "["), (*close, "]")])?;
+                        r.separated(actuals)?;
+                    }
+                    _ => return Err(invalid()),
+                }
                 r.identifier(member)?;
             }
             let checked = SourceStructureSemanticsChecker::check_local_declaration(

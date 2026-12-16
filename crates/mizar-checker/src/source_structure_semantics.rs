@@ -1668,9 +1668,7 @@ impl SourceStructureSemanticsChecker {
         let ast = mizar_resolve::symbols::validated_source_symbol_ast(arena, symbols).ok()?;
         let input =
             source::extract_program(&ast, arena.module().clone(), symbols, Some(block)).ok()?;
-        let [definition] = input.definitions() else {
-            return None;
-        };
+        let definition = input.definitions().last()?;
         if definition.symbol() != symbol
             || input.variables().len() != arity
             || definition

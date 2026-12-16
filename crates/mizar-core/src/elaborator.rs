@@ -22118,9 +22118,7 @@ impl SourceStructureCoreNormalizer {
     ) -> Result<CoreIr, String> {
         let invalid = || "structure.view.invalid_semantics".to_owned();
         let output = sequence.structure(symbol).ok_or_else(invalid)?;
-        let [structure] = output.structures() else {
-            return Err(invalid());
-        };
+        let structure = output.structures().last().ok_or_else(invalid)?;
         if structure.symbol() != symbol || structure.members().is_empty() {
             return Err(invalid());
         }
@@ -22154,15 +22152,18 @@ impl SourceStructureCoreNormalizer {
         let mut fields = Vec::new();
         let mut context = indices.clone();
         for member in structure.members() {
-            if member.kind() != SourceStructureSemanticMemberKind::Field
-                || member.ty() != &SourceStructureType::Set
-            {
+            if member.kind() != SourceStructureSemanticMemberKind::Field {
                 return Err(invalid());
             }
             lower.current_source = member.source_range();
             let (_, value) = lower.variable();
-            fields.push((member.symbol().clone(), value));
             context.push(lower.guard(member.ty(), value)?);
+            // A later field depends on the supplied value, before any projection.
+            lower.variables.insert(member.symbol().clone(), value);
+            fields.push((member.symbol().clone(), value));
+        }
+        for (symbol, _) in &fields {
+            lower.variables.remove(symbol);
         }
         lower.current_source = structure.source_range();
         let domain = lower.formula(CoreFormulaKind::And(context));
@@ -22189,12 +22190,24 @@ impl SourceStructureCoreNormalizer {
         // The aggregate witness depends only on the arbitrary guarded indices.
         lower.current_source = structure.source_range();
         let empty = lower.term_node(CoreTermKind::SetEnum(vec![]));
-        let fields = structure
-            .members()
-            .iter()
-            .map(|m| (m.symbol().clone(), empty))
-            .collect();
-        let witness = lower.aggregate(&ty, fields)?;
+        // Indices are guards, never graph entries. Reuse the finite literal
+        // for each earlier layout, then check the full instantiated guard.
+        let mut witnesses = BTreeMap::new();
+        for declaration in output.structures() {
+            let instance = output.declaration_instance(declaration, &mut lower.types);
+            let mut fields = Vec::new();
+            for member in declaration.members() {
+                let value = match member.ty() {
+                    SourceStructureType::Set => empty,
+                    ty => *witnesses
+                        .get(ty.symbol().ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?,
+                };
+                fields.push((member.symbol().clone(), value));
+            }
+            witnesses.insert(declaration.symbol(), lower.aggregate(&instance, fields)?);
+        }
+        let witness = witnesses[symbol];
         let inhabited = lower.guard(&ty, witness)?;
         lower.obligation(
             inhabited,
@@ -22206,6 +22219,7 @@ impl SourceStructureCoreNormalizer {
         // A bound receiver need not be in the constructor image.
         let (_, receiver) = lower.variable();
         let domain = lower.guard(&ty, receiver)?;
+        lower.owners.insert(symbol.clone(), receiver);
         for member in structure.members() {
             lower.current_source = member.source_range();
             let selected = lower.select(member.symbol(), receiver);
@@ -22458,6 +22472,9 @@ impl<'a> StructureViewLowering<'a> {
             A::Field {
                 owner, selector, ..
             } => {
+                if let Some(value) = self.variables.get(selector) {
+                    return Ok(*value);
+                }
                 let subject = *self
                     .owners
                     .get(owner)

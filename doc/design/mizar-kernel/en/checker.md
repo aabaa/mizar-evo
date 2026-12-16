@@ -1003,9 +1003,11 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 For each local Structure, rebuild its [Core obligations](../../mizar-core/en/elaborator.md)
 and require the [finite record check](#constructive-finite-records) under the
 same schema and TG basis. Check each definition parameter independently.
-The empty-field aggregate witnesses inhabitation at the given guarded
-indices only. Check all index terms and the complete constructor
-tuple against the earlier layout before reducing even a single projection.
+The checked aggregate witnesses inhabitation at the given guarded indices
+only. Check every index and field against the earlier layout before
+reducing any projection. For a selected argument or receiver, specialize
+the proved selector guard at the checked base and compare the complete
+instance. Check additional call premises separately.
 Substitution traverses indices and fields. Specialize the checked guard
 and projection laws only when the declaration and ordered indices match.
 Reduce projections
