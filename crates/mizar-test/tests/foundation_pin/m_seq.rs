@@ -2661,6 +2661,36 @@ fn definition_structure_indexed_binders_and_terms() {
     }
 }
 
+// EN §§3.5, 5.6, 10.5. A type-shaped bracket argument is still a term.
+#[test]
+fn definition_structure_result_is_not_a_set_index() {
+    let source = "definition struct Record where field data -> set; end; end;
+        definition let i be set; struct Entry[i] where field item -> set; end; end;
+        definition func Key: key -> set equals {}; end;
+        theorem Use: for x being Entry[key] holds x = x;";
+    admit(source).unwrap();
+    assert_eq!(
+        admit(&source.replace(
+            "key -> set equals {}",
+            "key -> Record equals Record(data: {})"
+        ))
+        .unwrap_err(),
+        "checker.definition.operand_type"
+    );
+
+    let nested = "definition let i be set; struct Cell[i] where field data -> set; end; end;
+        definition struct Packet where field k -> set; field body -> Cell[k]; end; end;";
+    admit(nested).unwrap();
+    assert_eq!(
+        admit(&format!(
+            "{nested} definition let x be set;
+            func Make: make(x) -> Packet equals Packet(k: x, body: Cell[x](data: x)); end;"
+        ))
+        .unwrap_err(),
+        "checker.definition.result_type"
+    );
+}
+
 #[test]
 fn definition_structure_indexed_use_refusals() {
     let owner = "definition let i be set; let j be set;

@@ -101,6 +101,12 @@ same declaration and ordered actuals. `DefinitionExpr::Constructor`
 retains the Structure slot, ordered indices and all values in declaration
 order, including fields that a subsequent projection discards.
 
+An `equals` Functor may return an unparameterized Structure with set fields.
+Each branch must have that exact static owner. Keep its guard on the result
+for Kernel checking, including all field obligations. Calls retain this owner
+even when nullary. Set-only operands, indices and registration subjects reject
+such calls. Indexed, dependent-field and `means` Structure results remain open.
+
 Predicate parameters and both quantifiers may use a prior Structure.
 Apply the slot to the indices followed by the bound variable. Predicate
 parameter types may index by earlier set parameters. Substitute the call
@@ -173,6 +179,8 @@ carry no proof status. Importing a header cannot activate a local rule.
 each producer’s [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces).
 Assign disjoint slots once in dependency order. Each module sees its own
 aliases, imported public roots and labels, and earlier local declarations.
+Include predicates and plain Structures. Reject ambiguous citations and
+Structure owners, including a competing nullary Mode at a type use.
 Keep private dependencies in the Kernel sequence. Imported producers with
 private existential registrations remain unsupported.
 `DefinitionSequence::imports_registration` records visibility by importer
