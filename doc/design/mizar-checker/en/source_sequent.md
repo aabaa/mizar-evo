@@ -184,8 +184,9 @@ Structure owners, including a competing nullary Mode at a type use.
 A qualified prefix call and a qualified predicate citation each select through
 the written alias. Check the cited slot against all visible label origins,
 including competing theorem labels without a slot.
-Keep private dependencies in the Kernel sequence. Imported producers with
-private existential registrations remain unsupported.
+Keep private dependencies in the Kernel sequence. A hidden Structure retains
+its slot and fields. Only visible names participate in collision checks.
+Imported producers with private existential registrations remain unsupported.
 `DefinitionSequence::imports_registration` records visibility by importer
 and original symbol. It grants no admission.
 After [admission](../../mizar-proof/en/status.md#imported-registration-evidence),

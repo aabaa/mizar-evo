@@ -319,6 +319,42 @@ theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
             "checker.definition.citation",
         );
     }
+
+    // #83 through a producer whose own dependency is not re-exported (#84).
+    w.write(
+        "app/src/hidden.miz",
+        "definition func ZeroDef: zero -> set equals {}; end;
+         definition struct Record where field data -> set; end; end;",
+    );
+    w.write("app/src/sub.miz", &format!("import .hidden; {sub}"));
+    let cold = predicate_client(&w, client);
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    for graph in [&cold, &warm] {
+        let sequence = check_imported_definitions(graph).unwrap();
+        let [_, record, predicate, theorem] = sequence.items() else {
+            panic!("keep hidden slots before the predicate")
+        };
+        assert_eq!(record.symbol.module().path().as_str(), "hidden");
+        assert!(sequence.structure(&record.symbol).is_some());
+        assert_eq!(predicate.symbol.module().path().as_str(), "sub");
+        assert_eq!(theorem.citations, [2]);
+        let [(True, All(x, body))] = theorem.cases.as_slice() else {
+            panic!("quantified client")
+        };
+        assert_eq!(**body, App(2, vec![Var(*x), Var(*x)]));
+        assert!(check(graph).unwrap().is_empty());
+    }
+    let false_goal = predicate_client(
+        &w,
+        &client.replace("holds fol_subset", "holds not fol_subset"),
+    );
+    assert_eq!(check(&false_goal).unwrap_err(), "kernel.theorem.unproved");
+    reject_predicate(
+        &w,
+        &client.replace("FolSubsetDef", "ZeroDef"),
+        "name.unresolved: ZeroDef",
+        "checker.definition.citation",
+    );
 }
 
 // EN §§9.3–5, 11.2–4, 12.3–6. The same spelling in another locked
@@ -985,6 +1021,7 @@ fn structure_import_keeps_fields_on_the_public_owner() {
 
     for unsupported in [
         leaf.replace("Leaf", "Leaf[X]"),
+        format!("let X be set; public {}", leaf.replace("Leaf", "Leaf[X]")),
         format!("let X be set; {leaf}"),
         format!("let T be type; {leaf}"),
         leaf.replace("set;", "set := x;"),
@@ -999,6 +1036,90 @@ fn structure_import_keeps_fields_on_the_public_owner() {
             "declaration.unsupported-interface",
             "{unsupported}"
         );
+    }
+}
+
+// Formal #84. A producer slot can survive even when its name is out of scope.
+#[test]
+fn unused_structure_preserves_the_importing_theorem() {
+    use mizar_checker::source_sequent::{DefinitionRole, check_imported_definitions};
+    let w = Workspace::new();
+    let zero = "definition func FolZeroDef: fol_zero -> set equals {}; end;";
+    let signature = "definition
+        struct FolSignature where
+            field functions -> set;
+            field predicates -> set;
+            field function_arities -> set;
+            field predicate_arities -> set;
+        end;
+    end;";
+    let client = "import .producer;
+theorem Test: for x being set holds x = x;";
+    let policy = VerifierPolicy::release();
+    let local = |text: &str| {
+        w.write("app/src/client.miz", text);
+        let graph = w.load(text, &BTreeMap::new()).unwrap();
+        let (source, symbols) = graph.source(graph.entry()).unwrap();
+        check_source_definitions(source, symbols, &policy)
+    };
+    let joined = client.replace("import .producer;", &format!("{zero} {signature}"));
+    assert_eq!(local(&joined).unwrap().len(), 3);
+    // Real head and label conflicts and conflicting modifiers remain invalid.
+    for invalid in [
+        format!("{signature} {}", zero.replace("fol_zero", "FolSignature")),
+        joined.replace("FolSignature", "FolZeroDef"),
+        joined.replace("struct ", "private public struct "),
+    ] {
+        assert_eq!(
+            local(&invalid).unwrap_err(),
+            "subset.source.unsupported_or_inconsistent"
+        );
+    }
+
+    let check =
+        |graph: &ModuleResolver| check_imported_registration_views(graph, snapshot(), &policy);
+    let typed = client.replace("being set", "being FolSignature");
+    for (extra, visible) in [
+        (String::new(), false),
+        (signature.to_owned(), true),
+        (signature.replace("struct ", "public struct "), true),
+        (signature.replace("struct ", "private struct "), false),
+    ] {
+        w.write("app/src/producer.miz", &format!("{zero} {extra}"));
+        let graph = predicate_client(&w, client);
+        let sequence = check_imported_definitions(&graph).unwrap();
+        let [functor, middle @ .., theorem] = sequence.items() else {
+            panic!("missing producer or client")
+        };
+        assert_eq!(functor.symbol.module().path().as_str(), "producer");
+        assert_eq!(theorem.symbol.module(), graph.entry());
+        assert_eq!(theorem.kind, DefinitionRole::Theorem);
+        assert!(theorem.citations.is_empty());
+        assert!(check(&graph).unwrap().is_empty());
+        if extra.is_empty() {
+            assert!(middle.is_empty());
+            continue;
+        }
+        let [record] = middle else {
+            panic!("one structure slot")
+        };
+        assert_eq!(record.symbol.module(), functor.symbol.module());
+        assert!(sequence.structure(&record.symbol).is_some());
+        let typed = predicate_client(&w, &typed);
+        if visible {
+            check_module_references(&typed).unwrap();
+            assert!(check(&typed).unwrap().is_empty());
+        } else {
+            // Without a public lexical contribution the type remains a bare identifier.
+            assert_eq!(
+                check_module_references(&typed).unwrap_err(),
+                "checker.alias.unresolved"
+            );
+            assert_eq!(
+                check(&typed).unwrap_err(),
+                "subset.source.unsupported_or_inconsistent"
+            );
+        }
     }
 }
 

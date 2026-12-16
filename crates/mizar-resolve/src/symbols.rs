@@ -102,11 +102,38 @@ pub fn source_constructor_formals(
     let [(owner, structure)] = owners.as_slice() else {
         return Err(invalid());
     };
+    // The block encloses the visibility wrapper, but the symbol belongs to the
+    // inner declaration. Stop collecting formals at the outer item.
+    let mut item = *owner;
+    for (id, wrapper) in source.arena().iter().filter(|(_, row)| {
+        row.kind() == &SurfaceNodeKind::VisibleItem && row.children().contains(owner)
+    }) {
+        let [marker, declaration] = wrapper.children() else {
+            return Err(invalid());
+        };
+        let marker = node(*marker)?;
+        let [keyword] = marker.children() else {
+            return Err(invalid());
+        };
+        let expected = match entry.visibility() {
+            Visibility::Private => "private",
+            Visibility::Public => "public",
+        };
+        if item != *owner
+            || declaration != owner
+            || marker.kind() != &SurfaceNodeKind::VisibilityMarker
+            || !matches!(node(*keyword)?.kind(), SurfaceNodeKind::Token(t)
+                if t.kind == SurfaceTokenKind::ReservedWord && t.text.as_ref() == expected)
+        {
+            return Err(invalid());
+        }
+        item = id;
+    }
     let blocks = source
         .arena()
         .iter()
         .filter(|(_, row)| {
-            row.kind() == &SurfaceNodeKind::DefinitionBlockItem && row.children().contains(owner)
+            row.kind() == &SurfaceNodeKind::DefinitionBlockItem && row.children().contains(&item)
         })
         .collect::<Vec<_>>();
     let [(_, block)] = blocks.as_slice() else {
@@ -142,7 +169,7 @@ pub fn source_constructor_formals(
     }
     let formals = definition_formals(
         source,
-        block.children().iter().take_while(|id| *id != owner),
+        block.children().iter().take_while(|id| **id != item),
     )?;
     let [open, entries @ .., close] = rest else {
         return Err(invalid());

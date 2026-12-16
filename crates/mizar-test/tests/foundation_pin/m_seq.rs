@@ -2270,6 +2270,17 @@ fn definition_structure_indexed_declaration_stops_before_constructor_use() {
         admitted
     );
 
+    for marker in ["public", "private"] {
+        let marked = indexed.replace("struct", &format!("{marker} struct"));
+        assert_eq!(admit(&marked).unwrap().len(), 1);
+        for bad in ["j,i", "i", "i,k"] {
+            assert_eq!(
+                admit(&marked.replace("i,j", bad)).unwrap_err(),
+                CHECKER_REFUSAL
+            );
+        }
+    }
+
     // Local declarations keep separate scopes even with the same let names.
     let other = indexed.replace("Entry", "Cell'").replace("item", "value'");
     let text = format!("{indexed} {other} {}", plain.replace("Entry", "Unit'"));

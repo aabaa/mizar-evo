@@ -642,8 +642,9 @@ The caller supplies build-owned identity/version/lockfile provenance. Canonical 
 ## Constructor Actual Roles
 
 `source_constructor_formals(source, symbols, constructor)` replays the original
-source environment and selects its actual local Structure owner. Its bounded
-explicit interface retains ordered prefix type/value formals and declared members.
+source environment and selects its actual local Structure owner. An explicit
+`public` or `private` marker must agree with that symbol. The enclosing block
+binds type and value formals in order before the wrapper. The inner declaration owns the members.
 Return each original formal binder with no domain for a type formal, or its resolved
 earlier type-formal binder/original builtin token for a value domain. Reject duplicate,
 forward, cross-role or incomplete interfaces and mismatched exposed parameter order.
