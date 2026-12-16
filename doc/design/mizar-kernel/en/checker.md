@@ -1018,9 +1018,9 @@ For an existential, check the body under the leading Structure guard on
 the exact bound variable. This context ends with the body. The checked
 aggregate at the given indices discharges existence only when the normalized
 body is that guard alone and the indices are independent of the witness.
-For an existential goal, each argument of an application in an established
-membership fact can witness the binder. Capture-avoiding substitution must
-account for the entire body, including any guard, by that fact up to membership transport.
+An application argument in a known membership can witness an existential.
+The membership must establish a conjunct up to transport. Prove all other
+conjuncts and guards with the same capture-avoiding substitution.
 
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
 Membership in it reduces to false, including through a cited unconditional
@@ -1044,11 +1044,19 @@ Replay explicit blocks before simplifying the goal. Check each witness term
 under the local context even for a vacuous binder, then substitute it into
 the entire existential body including its guard. Check every child before
 admitting its claim. Only cited local facts enter the terminal proof.
-For `iff` and reuse of an existential fact, compare the complete normalized
+For `iff` and reuse of quantified facts, compare the complete normalized
 formulas up to bound variable renaming. Open corresponding quantifiers of
 the same kind at a variable fresh for both bodies, including their guards.
 Keep outer references, free terms and resolved symbols distinct. No witness
-escapes the comparison.
+escapes the comparison. Check conjuncts independently and allow a known
+disjunct. A disjunctive premise requires both cases in separate contexts.
+
+At a leaf, specialize universal membership implications at known variable
+members, including derived inclusions. Bound added facts by the remaining
+proof budget and retire used rules before opening existential consequences.
+Specialize universal nonmembership at the queried term. For equality, try
+both operand orders under two universal binders. Require every guard
+conjunct and the exact normalized conclusion.
 
 A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.
 

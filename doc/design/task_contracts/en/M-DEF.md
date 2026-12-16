@@ -4,7 +4,7 @@ Canonical language: English. [Japanese pointer](../ja/M-DEF.md).
 Full tier, ready on M-ACT, M1a, X-REL and S-FRONT. Primary owner
 [Checker](../../mizar-checker/en/00.crate_plan.md#task-index), with
 [Resolver](../../mizar-resolve/en/00.crate_plan.md), [Kernel](../../mizar-kernel/en/00.crate_plan.md) and [Proof](../../mizar-proof/en/00.crate_plan.md).
-Implement [M-DEF](../../todo.md#ready-order) locally.
+[M-DEF](../../todo.md#ready-order).
 Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
 [7.8](../../../spec/en/07.modes.md), [9.5/6/9](../../../spec/en/09.predicates.md),
 [10.3–6/12](../../../spec/en/10.functors.md), [11](../../../spec/en/11.symbol_management.md),
@@ -14,11 +14,11 @@ Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../
 ## Boundary
 
 Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally under edition 2026. Preserve the 2025 package and both pins.
-Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Check declarations in order,
-with scoped, ordered substitutions, complete guards and distinct static radices.
-Use only prior admitted dependencies. Kernel checks constructive TG instances of
+Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Require prior admissions,
+scoped ordered substitution, complete guards and distinct static radices.
+Kernel checks constructive TG instances of
 extensionality, pairing, union, separation, bounded images, graph functionality
-and independent witnesses. Recipes, labels and proof clauses supply no axioms. Keep results local.
+and independent witnesses. Recipes, labels and proof clauses supply no axioms. Local only.
 No imported competition, general registration closure, alias search, recursion,
 formal export, execution, new trust, trace promotion or parked follow-up.
 Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
@@ -26,13 +26,13 @@ Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
 ## Matrix and exit
 
 Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) at eight families. Establish real Frontend/Resolver input first. Assert refusal stage and reason.
-1. Check full relations and projection and application clients across renaming, layout and replay. Refuse union projection, wrong citations or operands and lost domain.
-   For [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) prove nonmembership in `{}` and cited unconditional definitions of it ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
-   For either projection and the range cut, use a row argument only if the full substituted body matches a local fact ([§16.3.3](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules)).
-   Reject positive empty membership, uncited laws, wrong coordinates or relation, missing guards and absent rows in Kernel. Preserve X-DATA and X-REL pins.
-2. Check strict primitive refinement and unique named prior predicate under the old signature. Reject wrong target, competition, weak domain, false equivalence, unproved application guard and self support.
-   For [Formal #85](https://github.com/aabaa/mizar-evo-formal/pull/85), prove cited equivalences and reuse existential facts across nested binder renaming.
-   Two tests cover Same, sharing and nested scopes. Reject complements, changed bindings, quantifiers, guards, symbols and missing citations.
+1. Replay full relations, projections and application across renaming and layout. Reject union projection, wrong citations or operands and lost domain.
+   [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) checks nonmembership in `{}` and cited unconditional equivalents ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
+   Both projections and range cuts need [complete instances](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules) from established rows.
+   Kernel rejects empty membership, uncited laws, wrong coordinates, relations, missing guards or rows. Preserve X-DATA/X-REL pins.
+2. Check strict primitive refinement and unique named prior predicates under the old signature. Reject wrong targets, competition, weak domains, false equivalence, unproved guards and self-support.
+   [Formal #85](https://github.com/aabaa/mizar-evo-formal/pull/85) tests cited equivalence and existential reuse under renaming (two tests covering Same, sharing and nesting). Reject complements, changed bindings, quantifiers, guards, symbols and missing citations.
+   [Formal #90](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7775440994) and #86 (§14.4, three tests) cover Widen, Specialize and explicit graph restriction with replay. Check guarded specialization, conjunction, disjunction, nested inclusion, totality and uniqueness. Reject changed carriers, escaped witnesses, wrong keys, missing branches, guards, rows, functionality or laws.
 3. Reject a fresh self-reference at definition admission, forward dependencies,
    and unsupported or inconsistent descriptions. Distinguish existence from
    uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
