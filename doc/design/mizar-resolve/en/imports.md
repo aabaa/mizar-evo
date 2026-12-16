@@ -431,6 +431,8 @@ including the reserved Algorithm postcondition result. Return types do not
 distinguish nullary candidates. A missing public spelling can still denote an
 inaccessible private declaration. A hidden qualifier cannot fall back to an
 import. Resolution grants no proof credit.
+[Functor property clauses](symbols.md#source-lexical-contribution-producer) stay
+with the original definition. They supply no exported symbol or admitted law.
 
 The query `ModuleResolver::public_inventory` returns public rows for the
 alias, theorem, predicate, functor, attribute and mode profile. Include alias

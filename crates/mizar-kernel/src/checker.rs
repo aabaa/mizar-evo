@@ -6116,19 +6116,22 @@ mod definitions {
                 }
                 e.clone()
             }
+            Member(_, s) if **s == EmptySet => falsehood(),
             Member(x, s) => {
                 if let App(i, args) = s.as_ref()
                     && row.citations.contains(i)
                     && let Some(r) = items.get(*i)
                     && r.kind == K::Functor
-                    && !r.equals
                     && r.parameters.iter().all(|g| *g == True)
                     && let Some(b) = unique_body(r)
                 {
-                    if empty_description(b) {
+                    if r.equals {
+                        if *b == EmptySet {
+                            return falsehood();
+                        }
+                    } else if empty_description(b) {
                         return falsehood();
-                    }
-                    if let Some((v, p)) = description(b) {
+                    } else if let Some((v, p)) = description(b) {
                         return recur(&replace_var(&instantiate(p, args, None), v, x));
                     }
                 }
@@ -6294,6 +6297,15 @@ mod definitions {
         match &goal {
             And(a, b) => prove(a, &assumptions) && prove(b, &assumptions),
             All(v, p) => prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
+            // A row supplies candidate witnesses. The entire instantiated
+            // body, including any guard, must be the established fact.
+            Exists(v, p) => assumptions.iter().any(|fact| {
+                let Member(term, _) = fact else { return false };
+                let App(_, args) = term.as_ref() else {
+                    return false;
+                };
+                args.iter().any(|t| replace_var(p, *v, t) == *fact)
+            }),
             Implies(a, b) => {
                 assumptions.push(a.as_ref().clone());
                 prove(b, &assumptions)

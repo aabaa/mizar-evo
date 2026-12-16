@@ -29,11 +29,11 @@ Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
 
 ## Matrix and exit
 
-Cap at eight source families in foundation_pin. Establish the real shared
-Frontend/Resolver source first. Assert stage and reason on each negative.
-1. Full relation module and both existing projection and application clients
-   succeed. Renaming, layout and replay preserve semantics. Union projection,
-   wrong citation, lost actual domain or wrong operand cannot prove.
+Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) at eight families. Establish real Frontend/Resolver input first. Assert refusal stage and reason.
+1. Check full relations and projection and application clients across renaming, layout and replay. Refuse union projection, wrong citations or operands and lost domain.
+   For [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) prove nonmembership in `{}` and cited unconditional definitions of it ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
+   For either projection and the range cut, use a row argument only if the full substituted body matches a local fact ([§16.3.3](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules)).
+   Reject positive empty membership, uncited laws, wrong coordinates or relation, missing guards and absent rows in Kernel. Preserve X-DATA and X-REL pins.
 2. Check strict primitive refinement, named target and a unique earlier local
    predicate under the old signature. Reject wrong target, competition,
    weak domain, false equivalence, unproved application guard and self support.

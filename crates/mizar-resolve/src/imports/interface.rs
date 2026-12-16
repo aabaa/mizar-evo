@@ -416,7 +416,9 @@ impl ModuleResolver {
                     .resolved_node_for(shell.node_id())
                     .ok_or("declaration.missing-origin")?;
                 declarations.insert(symbol.symbol().clone(), id);
-                if symbol.visibility() != Visibility::Public {
+                if symbol.visibility() != Visibility::Public
+                    || shell.kind() == crate::declarations::DeclarationShellKind::PropertyClause
+                {
                     continue;
                 }
                 let origin_id = symbol.symbol().local().as_str();
