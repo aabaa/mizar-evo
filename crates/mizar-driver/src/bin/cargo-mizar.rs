@@ -9,7 +9,7 @@ use mizar_checker::{
     typed_ast::{TypedArena, TypedNode, TypedNodeId},
 };
 use mizar_driver::{cli::CliExitCode, runtime::BooleanRuntime};
-use mizar_proof::policy::VerifierPolicy;
+use mizar_proof::{claim::EvaluatedClaimClosure, policy::VerifierPolicy};
 use mizar_resolve::{
     imports::ModuleResolver,
     resolved_ast::{ModuleId, SurfaceResolvedArena, TgDeclarationIdentity, builtin_tg_interface},
@@ -297,16 +297,54 @@ fn main() -> ExitCode {
         if watch && before != Some(observe()) {
             continue;
         }
-        if format == Some("json") || seen.contains("--json") {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "schema_version": 1, "kind": "command_finished", "command": command,
-                    "success": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
-                })
-            );
+        let json = format == Some("json") || seen.contains("--json");
+        let mut sequents = Vec::new();
+        let mut summaries = Vec::new();
+        if let Ok(claims) = &result {
+            for (package, claim) in claims {
+                let closure = claim.record();
+                for decision in &closure.decisions {
+                    let Some(record) = closure
+                        .records
+                        .iter()
+                        .find(|r| r.identity == decision.target)
+                    else {
+                        continue;
+                    };
+                    let profile = &closure.profile;
+                    let disposition = &decision.disposition;
+                    let Some((method, label)) = sequent_method(
+                        disposition,
+                        &record.authority,
+                        record.evidence_target.as_deref(),
+                    ) else {
+                        continue;
+                    };
+                    if json {
+                        sequents.push(serde_json::json!({
+                            "package": package, "target": decision.target, "profile": profile,
+                            "disposition": disposition, "method": method,
+                        }));
+                    } else {
+                        summaries.push(format!("{package} [{profile}, {disposition}] {label}"));
+                    }
+                }
+            }
+        }
+        if json {
+            let mut status = serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": command,
+                "success": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
+            });
+            if !sequents.is_empty() {
+                status["sequents"] = sequents.into();
+            }
+            println!("{status}");
         } else if let Err(error) = &result {
             eprintln!("cargo mizar: {error}");
+        } else if !summaries.is_empty() {
+            let action = if watch { "check" } else { command };
+            eprintln!("cargo mizar: {action} passed ({})", summaries.join(", "));
         } else if watch {
             eprintln!("cargo mizar: check passed");
         }
@@ -869,7 +907,55 @@ impl Analysis {
     }
 }
 
-fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+// Only the method in Proof's sequent header describes the refutation.
+// The statement following the producer metadata can contain arbitrary text.
+fn sequent_method(
+    disposition: &str,
+    authority: &str,
+    evidence: Option<&str>,
+) -> Option<(&'static str, &'static str)> {
+    let (header, _) = evidence?.split_once(" producer=")?;
+    let (_, method) =
+        header.split_once(":assert_false_for_refutation kernel_verified formula_substitution ")?;
+    match (disposition, authority, method) {
+        ("development", "solver_trusted_batsat", "source-sequent-v1") => {
+            Some(("solver_trusted_batsat", "solver-trusted BatSat"))
+        }
+        ("independent", "dependency", "source-sequent-v1 text-lrat/ordered-rup/v1") => {
+            Some(("kernel_checked_lrat", "Kernel-checked LRAT"))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn sequent_method_requires_matching_decision_and_refutation() {
+    let header = "vc:digest:assert_false_for_refutation kernel_verified formula_substitution source-sequent-v1";
+    let lrat = format!("{header} text-lrat/ordered-rup/v1 producer=vampire");
+    let dev = format!("{header} producer=vampire statement={lrat}");
+    assert_eq!(
+        sequent_method("independent", "dependency", Some(&lrat)),
+        Some(("kernel_checked_lrat", "Kernel-checked LRAT"))
+    );
+    assert_eq!(
+        sequent_method("development", "solver_trusted_batsat", Some(&dev)),
+        Some(("solver_trusted_batsat", "solver-trusted BatSat"))
+    );
+    assert_eq!(
+        sequent_method("independent", "dependency", Some(&dev)),
+        None
+    );
+    assert_eq!(
+        sequent_method("development", "dependency", Some(&lrat)),
+        None
+    );
+    assert_eq!(sequent_method("independent", "dependency", None), None);
+}
+
+fn dispatch(
+    command: &str,
+    package: Option<&str>,
+) -> Result<Vec<(String, EvaluatedClaimClosure)>, Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
@@ -926,7 +1012,7 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
     };
     if command == "fmt" {
         current()?;
-        return formatting.map_or(Ok(()), |reason| Err(reason.into()));
+        return formatting.map_or(Ok(Vec::new()), |reason| Err(reason.into()));
     }
     if command == "clean" {
         // Ask Cargo for its effective output root, including config and environment overrides.
@@ -970,7 +1056,9 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
                 .open(pinned(&dir).join(name))
             {
                 Ok(dir) => dir,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return current(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return current().map(|()| Vec::new());
+                }
                 Err(error) => return Err(format!("unsafe cache directory: {error}").into()),
             };
         }
@@ -1010,7 +1098,7 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
             }
             fs::remove_file(path)?;
         }
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     // Keep every resolved import graph, including one whose later proof fails.
@@ -1028,6 +1116,7 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
         };
     let mut graphs = Vec::new();
     let mut exports = Vec::new();
+    let mut claims = Vec::new();
     for (key, member) in members {
         if command == "build" && member.dependency_policy.is_some() {
             let analysis = Analysis::load(&root, &member.root, None)?;
@@ -1050,11 +1139,12 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
         }
         let result = stage(&workspace, &packages, member, &mut graphs);
         fresh(&graphs)?;
-        if let Some(rust) = result.map_err(|error| match member.files.as_slice() {
+        match result.map_err(|error| match member.files.as_slice() {
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
             _ => format!("{}: {error}", key.name),
         })? {
-            exports.push((key, rust));
+            Staged::Rust(rust) => exports.push((key, rust)),
+            Staged::Sequent(claim) => claims.push((key.name.clone(), *claim)),
         }
     }
     if command == "build" {
@@ -1077,7 +1167,12 @@ fn dispatch(command: &str, package: Option<&str>) -> Result<(), Box<dyn std::err
             }
         }
     }
-    Ok(())
+    Ok(claims)
+}
+
+enum Staged {
+    Rust(String),
+    Sequent(Box<EvaluatedClaimClosure>),
 }
 
 fn stage(
@@ -1085,7 +1180,7 @@ fn stage(
     packages: &BTreeMap<CargoPackageKey, CargoPackage>,
     client: &CargoPackage,
     graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
+) -> Result<Staged, Box<dyn std::error::Error>> {
     let version = env!("CARGO_PKG_VERSION");
     let toolchain = version.parse()?;
     // The runtime owner locates the nearest manifest/lock pair. It must bind
@@ -1201,7 +1296,7 @@ fn stage(
             return Err("expected development theorem claim".into());
         }
         current_inputs()?;
-        return Ok(None);
+        return Ok(Staged::Sequent(Box::new(claim)));
     };
     let (library, base_symbols) = graph
         .source(&boolean)
@@ -1284,5 +1379,5 @@ fn stage(
     fs::remove_dir_all(scratch)?;
     let runtime = staged?;
     current()?;
-    Ok(Some(runtime.export().0.to_owned()))
+    Ok(Staged::Rust(runtime.export().0.to_owned()))
 }

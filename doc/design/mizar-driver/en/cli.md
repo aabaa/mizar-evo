@@ -101,6 +101,14 @@ Require the development result with solver-trusted BatSat evidence. Refuse
 independent evidence requirements and assumption allowances. Even during
 build, math members require no native compilation or publication.
 
+Only after current success, summarize each evaluated source sequent on stderr.
+In JSON, add `sequents` to `command_finished` in member order with `package`,
+`target`, `profile`, `disposition` and `method`. Report `solver_trusted_batsat`
+for the development decision. Reserve `kernel_checked_lrat` for an independent
+decision with the exact ordered RUP method. Cargo has no such import route.
+Omit members without a sequent decision, including Boolean clients, and
+omit the field when empty.
+
 For local Boolean computation theorems with a direct Base dependency,
 the external command uses the shared local Boolean path independently of
 the legacy batch scheduler. Bind the captured sources and Cargo inputs to

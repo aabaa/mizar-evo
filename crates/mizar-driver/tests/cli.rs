@@ -761,6 +761,15 @@ impl SourcePathFixture {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
         assert!(stderr.contains(message), "{args:?}: {stderr}");
+        if args.starts_with(&["mizar", "verify"]) || message.contains("solver-trusted BatSat") {
+            assert!(
+                !stderr.contains("independent") && !stderr.contains("LRAT"),
+                "{stderr}"
+            );
+        }
+        if code != 0 || args.contains(&"json") || args.contains(&"fmt") || args.contains(&"clean") {
+            assert!(!stderr.contains("solver-trusted BatSat"), "{stderr}");
+        }
         output.stdout
     }
 }
@@ -1245,7 +1254,11 @@ edition = "2026"
     fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
     let check = ["mizar", "check", "--locked", "--offline"];
     let lock = fs::read(root.join("Cargo.lock")).unwrap();
-    fixture.cargo(&check, 0, "");
+    fixture.cargo(
+        &check,
+        0,
+        "local_math [dev, development] solver-trusted BatSat",
+    );
     fixture.write(
         "src/local.miz",
         &source
@@ -1490,7 +1503,26 @@ fn main() {
     fixture.cargo(
         &["mizar", "verify", "--workspace", "--locked", "--offline"],
         0,
+        "verify passed (math [dev, development] solver-trusted BatSat)",
+    );
+    let report = fixture.cargo(
+        &["mizar", "verify", "--workspace", "--message-format", "json"],
+        0,
         "",
+    );
+    let status: serde_json::Value = serde_json::from_slice(&report).unwrap();
+    let target = status["sequents"][0]["target"].as_str().unwrap();
+    assert!(target.contains("SubsetTrans"), "{target}");
+    assert_eq!(
+        status,
+        serde_json::json!({
+            "schema_version": 1, "kind": "command_finished", "command": "verify",
+            "success": true, "error": null,
+            "sequents": [{
+                "package": "math", "target": target, "profile": "dev",
+                "disposition": "development", "method": "solver_trusted_batsat",
+            }],
+        })
     );
     assert!(!ran.exists());
     let lock = fs::read(root.join("Cargo.lock")).unwrap();
@@ -1518,6 +1550,7 @@ fn main() {
     let status: serde_json::Value = serde_json::from_slice(&report).unwrap();
     assert_eq!(status["kind"], "command_finished");
     assert_eq!(status["success"], false);
+    assert!(status.get("sequents").is_none());
     assert!(
         status["error"]
             .as_str()
@@ -1752,6 +1785,12 @@ exec "$REAL_CARGO" "$@"
             assert_eq!(report["command"], "watch");
             assert_eq!(report["kind"], "command_finished");
             assert_eq!(report["success"], error.is_none(), "{report}");
+            if name == "math" && error.is_none() {
+                assert_eq!(report["sequents"][0]["package"], "math");
+                assert_eq!(report["sequents"][0]["method"], "solver_trusted_batsat");
+            } else {
+                assert!(report.get("sequents").is_none(), "{report}");
+            }
             if let Some(message) = error {
                 assert!(
                     report["error"].as_str().unwrap().contains(message),
