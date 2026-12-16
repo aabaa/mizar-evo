@@ -525,7 +525,11 @@ impl ModuleResolver {
                     .map_err(|e| e.to_string())?;
                 let label = match &header[first..] {
                     [keyword, label, colon, ..]
-                        if colon == ":" && matches!(keyword.as_str(), "pred" | "theorem") =>
+                        if colon == ":"
+                            && matches!(
+                                keyword.as_str(),
+                                "pred" | "func" | "mode" | "attr" | "theorem"
+                            ) =>
                     {
                         Some(label)
                     }
@@ -547,7 +551,7 @@ impl ModuleResolver {
                         visibility: row.visibility.clone(),
                         source_range: row.source_range,
                         target_kind: match kind {
-                            "predicate" => "definition",
+                            "predicate" | "functor" | "mode" | "attribute" => "definition",
                             "algorithm" => "terminating-algorithm",
                             _ => "theorem",
                         }
@@ -804,6 +808,9 @@ impl ModuleResolver {
                 K::Reference | K::QualifiedReference => matches!(
                     entry.kind(),
                     SymbolKind::Predicate
+                        | SymbolKind::Functor
+                        | SymbolKind::Mode
+                        | SymbolKind::Attribute
                         | SymbolKind::Theorem
                         | SymbolKind::Lemma
                         | SymbolKind::Algorithm
@@ -1136,7 +1143,9 @@ impl ModuleResolver {
                     .and_then(|id| source.arena.arena().node(id))
                     .is_some_and(|node| matches!(node.kind(), K::Token(t) if t.text.as_ref() == spelling))));
         }
-        if entry.kind() != SymbolKind::Predicate {
+        if matches!(entry.kind(), SymbolKind::Theorem | SymbolKind::Lemma)
+            || (!citation && entry.kind() != SymbolKind::Predicate)
+        {
             return Ok(entry.primary_spelling() == spelling);
         }
         let arena = &self.sources[entry.symbol().module()].arena;

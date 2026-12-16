@@ -265,6 +265,20 @@ theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
         "checker.unsupported-application",
         "checker.definition.unknown",
     );
+    w.write(
+        "app/src/sub.miz",
+        &sub.replace("fol_subset(A, B)", "A fol_subset B"),
+    );
+    reject_predicate(
+        &w,
+        client,
+        "checker.unsupported-application",
+        "checker.definition.unknown",
+    );
+    let graph = predicate_client(&w, &infix);
+    check_module_references(&graph).unwrap();
+    assert!(check(&graph).unwrap().is_empty());
+    w.write("app/src/sub.miz", sub);
 
     // A proof-local label is never a candidate for a qualified citation.
     let proof = "import .sub as F;
@@ -355,6 +369,60 @@ theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
         "name.unresolved: ZeroDef",
         "checker.definition.citation",
     );
+}
+
+// EN §§11.2–4, 12.3–6, 16.5.1. The competing theorem has no definition slot.
+#[test]
+fn definition_labels_compete_with_visible_theorems() {
+    use mizar_checker::source_sequent::check_imported_definitions;
+    let w = Workspace::new();
+    let theorem = "theorem Shared: for x being set holds x = x;";
+    let claim = "theorem Test: for x being set holds x = x by Shared;";
+    w.write("app/src/face.miz", "import .defs; export defs;");
+    w.write("app/src/hidden.miz", "import .other;");
+    let check = |text: &str, owner: &str| {
+        let graph = predicate_client(&w, text);
+        let refs = check_module_references(&graph).unwrap();
+        let sequence = check_imported_definitions(&graph).unwrap();
+        let [definition, goal] = sequence.items() else {
+            panic!("one definition and one client")
+        };
+        assert_eq!(definition.symbol.module().path().as_str(), owner);
+        assert_eq!(goal.citations, [0]);
+        assert_eq!(refs.iter().count(), 1);
+        for (_, row) in refs.iter() {
+            assert!(matches!(row.resolution(), NameResolution::Resolved(target)
+                if target.symbol() == &definition.symbol));
+        }
+    };
+    for def in [
+        "definition func Shared: empty_value -> set equals {}; end;",
+        "definition mode Shared: Bag is set; end;",
+        "definition let x be set; attr Shared: x is plain means x = x; end;",
+    ] {
+        w.write("app/src/defs.miz", def);
+        w.write("app/src/other.miz", theorem);
+        for imports in [".defs, .other", ".other, .defs"] {
+            let graph = predicate_client(&w, &format!("import {imports}; {claim}"));
+            assert_eq!(graph.references().unwrap_err(), "name.ambiguous: Shared");
+            assert_eq!(
+                check_imported_definitions(&graph).unwrap_err(),
+                "checker.definition.ambiguous"
+            );
+        }
+        check(&format!("import .other; {def} {claim}"), "client");
+        check(&format!("import .face, .defs, .hidden; {claim}"), "defs");
+        let collision = format!("import .face as F, .other; {claim}");
+        check(&collision.replace("by ", "by F."), "defs");
+        let graph = predicate_client(&w, &collision.replace("by ", "by other."));
+        check_module_references(&graph).unwrap();
+        assert_eq!(
+            check_imported_definitions(&graph).unwrap_err(),
+            "checker.definition.citation"
+        );
+        w.write("app/src/other.miz", &format!("private {theorem}"));
+        check(&collision, "defs");
+    }
 }
 
 // EN §§9.3–5, 11.2–4, 12.3–6. The same spelling in another locked

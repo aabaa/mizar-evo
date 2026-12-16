@@ -71,6 +71,8 @@ Ignore proof tails. This creates no sequence, assumption, citation or accepted c
 Check each original once before its users, with its own import and export prelude.
 Only public roots in that module's visible surfaces enter imported lookup.
 Aliases and forwarding supply qualifiers for the same original slot.
+Check each predicate use against the declared prefix or infix pattern
+before comparing its original slot and ordered arguments.
 Pair each predicate, functor, attribute or mode candidate with its ordered
 parameter and quantifier domains, pattern kind, head and defining label.
 Include guards, assumptions, cases and properties. Keep private items in
@@ -181,8 +183,8 @@ Assign disjoint slots once in dependency order. Each module sees its own
 aliases, imported public roots and labels, and earlier local declarations.
 Include predicates and plain Structures. Reject ambiguous citations and
 Structure owners, including a competing nullary Mode at a type use.
-A qualified prefix call and a qualified predicate citation each select through
-the written alias. Check the cited slot against all visible label origins,
+A qualified prefix call and a qualified definition citation each select through
+the written alias. Check each imported definition slot against visible label origins,
 including competing theorem labels without a slot.
 Keep private dependencies in the Kernel sequence. A hidden Structure retains
 its slot and fields. Only visible names participate in collision checks.
