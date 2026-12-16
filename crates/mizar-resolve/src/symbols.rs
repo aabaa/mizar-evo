@@ -3555,6 +3555,31 @@ impl SymbolCollectionResult {
         };
         let locals = frontend.tokens.local_declarations();
         let pairs = self.pair_local_lexical_declarations(locals, map)?;
+        // The lexer activates a functor after its consecutive property
+        // clauses. These shells have local identities but no notation.
+        let mut activation_ends = BTreeMap::new();
+        let mut properties = BTreeSet::new();
+        for block in ast
+            .node_views()
+            .filter(|n| n.kind() == &SurfaceNodeKind::DefinitionBlockItem)
+        {
+            let mut functor = None;
+            for item in block.child_views() {
+                let item = if item.kind() == &SurfaceNodeKind::VisibleItem {
+                    item.child_views().last()?
+                } else {
+                    item
+                };
+                match item.kind() {
+                    SurfaceNodeKind::FunctorDefinition => functor = Some(item.range().end),
+                    SurfaceNodeKind::PropertyClause => {
+                        activation_ends.insert(functor?, item.range().end);
+                        properties.insert(item.range().start);
+                    }
+                    _ => functor = None,
+                }
+            }
+        }
         let mut declarations = Vec::new();
         for (owner, local) in pairs {
             let declared_at = map(local.declared_at)?;
@@ -3565,7 +3590,7 @@ impl SymbolCollectionResult {
             let SourceAnchor::Range(range) = owner.origin().anchor() else {
                 return None;
             };
-            if activation.primary.start != range.end {
+            if activation.primary.start != *activation_ends.get(&range.end).unwrap_or(&range.end) {
                 return None;
             }
             let mut declaration = local.clone();
@@ -3593,6 +3618,10 @@ impl SymbolCollectionResult {
                     | SymbolKind::Redefinition
             )
         }) {
+            if matches!(owner.origin().anchor(), SourceAnchor::Range(range) if properties.contains(&range.start))
+            {
+                continue;
+            }
             if !declarations
                 .iter()
                 .any(|local| local.owner.symbol() == owner.symbol())

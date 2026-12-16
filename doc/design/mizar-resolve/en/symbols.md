@@ -627,6 +627,10 @@ not implement a production lexical-summary provider.
 
 ### Source lexical contribution producer
 
+For a functor with consecutive property clauses, require activation at the end
+of the last clause in that definition block. The suffixes retain local identities
+without introducing lexical declarations.
+
 `SymbolCollectionResult::source_notation_view(frontend)` returns a getter-only `SourceNotationView` bound to exact retained source identity/hash. It validates the complete notation/operator inventory, genuine frontend correspondence, unrecovered owners and exact declaration/activation mappings, including original-input offsets. Each piece retains its resolver owner, visibility and relations; private declarations and earlier operator events remain local. No AST or mutable environment is retained. Standalone events require an already-active authenticated local functor/arity; inactive or imported-only targets withhold the whole local notation view.
 
 `export_frontend_lexical_contributions(frontend, identity)` applies approved [Q1/Q2-A](../../mizar-lsp/en/producer_metadata_publication.md#notation-publication-proposal). Supported binary local functor synonyms and predicate antonyms require one authenticated resolver relation under the existing extractor profile (including its visibility-wrapper restrictions); imported targets, chains and other unsupported profiles withhold the whole product. Alias lexical keys use their own declaration origins. Standalone operators add no spelling: the final public spelling-level event requires a matching exported functor/arity and must encode on every retained public shape of that spelling without changing its kind or arity. Incompatible mixed-arity shapes withhold the whole outgoing lexical product under Q5; private determining events or effects without a local exported owner also withhold it.

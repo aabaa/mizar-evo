@@ -1016,8 +1016,13 @@ For an existential, check the body under the leading Structure guard on
 the exact bound variable. This context ends with the body. The checked
 aggregate at the given indices discharges existence only when the normalized
 body is that guard alone and the indices are independent of the witness.
+For an existential goal, each argument of an application in an established
+membership fact can witness the binder. Capture-avoiding substitution must
+reproduce the complete fact, including the relation and any remaining guard.
 
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
+Membership in it reduces to false, including through a cited unconditional
+functor equation with trivial parameter guards and that literal as its value.
 For nonempty `Enumeration`, check every element under the current guards.
 TG pairing gives a singleton and finite union adjoins each further element.
 Extensionality permits structural deduplication, including after substitution.

@@ -409,6 +409,83 @@ fn nullary_functor_lookup_respects_scope_and_role() {
 }
 
 #[test]
+fn imported_relations_keep_properties_on_their_functors() {
+    let w = Workspace::new();
+    let relations = include_str!("../../../tests/fixtures/x-rel/foundation/src/relations.miz");
+    w.write("v1/src/relations.miz", relations);
+    w.write(
+        "app/src/facade.miz",
+        "import old.relations; export relations;",
+    );
+    let client = "import .facade as Rel;";
+    w.write("app/src/client.miz", client);
+    let graph = w.load(client, &BTreeMap::new()).unwrap();
+    let mut visible = graph.imports().visible_symbols().unwrap();
+    assert_eq!(visible.len(), 23);
+    assert!(visible.iter().all(|(_, owner, row, path)| {
+        owner.module_path == "relations"
+            && row.proof_status.is_none()
+            && !matches!(
+                path.last().unwrap().as_str(),
+                "commutativity" | "idempotence"
+            )
+    }));
+    let saved = saved_summaries(&graph);
+    let module = saved
+        .keys()
+        .find(|id| id.path().as_str() == "relations")
+        .unwrap();
+    let (source, symbols) = graph.source(module).unwrap();
+    let checked =
+        check_source_definitions(source, symbols, &VerifierPolicy::development()).unwrap();
+    assert_eq!(checked.len(), 23);
+    for name in ["set_union", "set_intersection", "graph_range"] {
+        let (_, _, row, _) = visible
+            .iter()
+            .find(|(_, _, _, path)| path == &["Rel", name])
+            .unwrap();
+        assert_eq!(row.declaration_kind, "functor");
+        let original = symbols
+            .symbols()
+            .iter()
+            .find(|s| s.primary_spelling().split_whitespace().next() == Some(name))
+            .unwrap();
+        assert_eq!(row.origin_id, original.symbol().local().as_str());
+        assert!(checked.contains(original.symbol()));
+    }
+    let warm = w.load(client, &saved).unwrap();
+    assert_eq!(saved_summaries(&warm), saved);
+    let mut reloaded = warm.imports().visible_symbols().unwrap();
+    visible.sort_by_key(|row| &row.2.origin_id);
+    reloaded.sort_by_key(|row| &row.2.origin_id);
+    assert_eq!(reloaded, visible);
+    let producer = "v1/src/relations.miz";
+    w.write(
+        producer,
+        &relations.replace("func SetUnionDef", "private func SetUnionDef"),
+    );
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let private = w.load(client, &BTreeMap::new()).unwrap();
+    let remaining = private.imports().visible_symbols().unwrap();
+    assert_eq!(remaining.len(), 22);
+    assert!(
+        remaining
+            .iter()
+            .all(|(_, _, _, path)| path != &["Rel", "set_union"])
+    );
+    for (suffix, error) in [
+        (
+            "let c be set; commutativity;",
+            "declaration.unsupported-notation",
+        ),
+        ("commutativity; commutativity;", "declaration.conflict"),
+    ] {
+        w.write(producer, &relations.replacen("commutativity;", suffix, 1));
+        assert_eq!(w.load(client, &BTreeMap::new()).unwrap_err(), error);
+    }
+}
+
+#[test]
 fn private_and_hidden_names_do_not_retry() {
     let w = Workspace::new();
     let client = "import old.facts as F; theorem Client: thesis by F.Fact;";

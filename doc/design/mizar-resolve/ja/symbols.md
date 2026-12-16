@@ -559,6 +559,8 @@ AST から宣言 shell と signature を再収集し、この collection との�
 
 `SymbolCollectionResult::source_notation_view(frontend)` は、保持した source identity/hash に結び付く getter-only `SourceNotationView` を返す。完全な notation/operator inventory、同一 frontend 対応、未回復 owner、元入力 offset を含む宣言/activation の正確な写像を検証する。各片は resolver owner、visibility、relation を保持し、private 宣言と以前の operator event は local に残す。AST や可変 environment は保持しない。独立 event には既に active な認証済み local functor/arity を要求し、inactive/imported-only target は local notation view 全体を unavailable とする。
 
+関手の直後に性質の節が連続する場合、同じ定義ブロック内の最後の節の末尾を有効化位置とする。各節の局所識別子を保持し、独立した字句宣言は作らない。
+
 `export_frontend_lexical_contributions(frontend, identity)` は承認済み [Q1/Q2-A](../../mizar-lsp/en/producer_metadata_publication.md#notation-publication-proposal) に従う。対応する binary local functor synonym/predicate antonym には既存 extractor profile（visibility wrapper の制限を含む）の認証済み resolver relation を一つ要求し、imported target、chain、未対応 profile は product 全体を unavailable とする。Alias の lexical key は自身の宣言 origin を使う。独立 operator は spelling を追加せず、最終 public spelling-level event は対応する exported functor/arity を必要とし、同じ spelling の全 public shape で kind/arity を変更せず encoding できなければならない。混在する arity と互換性がなければ Q5 により outgoing lexical product 全体を公開しない。最終 private 効果や local exported owner のない効果も同様に公開しない。
 
 呼出側は build-owned identity/version/lockfile provenance を供給する。Canonical A10 envelope は lexer の spelling、arity、rank、同一 origin の複数片を保持する。mapping/inventory/codec 不足は `None`、完全な空入力は空 product とする。

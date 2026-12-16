@@ -1745,6 +1745,85 @@ fn definition_relation_clients() {
 }
 
 #[test]
+fn definition_empty_enumeration_membership() {
+    let literal = "theorem NoMember: for x being object holds not x in {};";
+    assert_eq!(admit(literal).unwrap().len(), 1);
+    let named = "definition func ZeroDef: zero_value -> set equals {}; end;
+        theorem Empty: for x being object holds not x in zero_value by ZeroDef;";
+    assert_eq!(admit(named).unwrap().len(), 2);
+    for invalid in [
+        literal.replace("not ", ""),
+        literal.replace("{}", "{x}"),
+        named.replace(" by ZeroDef", ""),
+        named.replace("{}", "{{}}").replace("not x", "not {}"),
+    ] {
+        assert_eq!(admit(&invalid).unwrap_err(), "kernel.theorem.unproved");
+    }
+}
+
+#[test]
+fn definition_row_witnesses_projection() {
+    let source = relations();
+    let covered = "theorem RangeWitness:
+        for R, i, x being set st ordered_pair(i, x) in R holds
+          ex a being object st a = i & ordered_pair(a, x) in R;
+        theorem Covered: for R being set holds
+          (for i, x being set st ordered_pair(i, x) in R holds x in graph_range(R))
+          by RangeWitness, GraphRangeDef;";
+    let text = format!("{source}\n{covered}");
+    let output = local_source_frontend("relations", &text);
+    let (arena, symbols) = resolve_local(&output).unwrap();
+    let replay = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::development());
+    let result = replay().unwrap();
+    assert_eq!(result.len(), 25);
+    assert_eq!(replay().unwrap(), result);
+    let projection = "theorem Row: for R, S, i, x being set st ordered_pair(i, x) in R
+        holds x in graph_range(R) by GraphRangeDef;";
+    let check = |goal: &str| admit(&format!("{source}\n{goal}"));
+    assert_eq!(check(projection).unwrap().len(), 24);
+    assert_eq!(
+        check(&projection.replace("(i, x)", "({}, x)"))
+            .unwrap()
+            .len(),
+        24
+    );
+    let domain = projection
+        .replace("x in graph_range", "i in graph_domain")
+        .replace("GraphRangeDef", "GraphDomainDef");
+    assert_eq!(check(&domain).unwrap().len(), 24);
+    let cut = "theorem RangeCut:
+        for R, m being set holds ex P being set st
+          P = set_intersection(R, cartesian_product(m, graph_range(R))) &
+          (for p being object st p in P holds p in R) &
+          (for i, x being set holds (ordered_pair(i, x) in P iff ordered_pair(i, x) in R & i in m))
+        by GraphRangeDef, SetIntersectionDef, CartesianProductDef, OrderedPairDef, UnorderedPairDef;";
+    assert_eq!(check(cut).unwrap().len(), 24);
+    assert_eq!(
+        admit(
+            &text
+                .replace("graph_range", "image_of")
+                .replace("ordered_pair", "cell")
+        )
+        .unwrap()
+        .len(),
+        25
+    );
+    for invalid in [
+        covered.replace(", GraphRangeDef", ""),
+        projection.replace("x in graph_range", "i in graph_range"),
+        projection.replace("graph_range(R)", "graph_range(S)"),
+        projection.replace("st ordered_pair(i, x) in R", ""),
+        projection.replace(
+            "x in graph_range(R) by GraphRangeDef",
+            "ex a being RelationGraph st ordered_pair(a, x) in R",
+        ),
+        cut.replace("ordered_pair(i, x) in R & ", ""),
+    ] {
+        assert_eq!(check(&invalid).unwrap_err(), "kernel.theorem.unproved");
+    }
+}
+
+#[test]
 fn definition_refinement_requires_a_strict_unique_prior_root() {
     // The primitive refinement names its root explicitly. The later local
     // refinement narrows the first operand of a unique earlier relation.

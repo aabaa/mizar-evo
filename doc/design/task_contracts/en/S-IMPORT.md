@@ -23,12 +23,10 @@ Only existing edition-bound core carries primitive identity.
 Cover public predicate notation, definition labels, theorem references and ordinary
 Algorithm calls over object/set headers. Refuse unsupported applications.
 Keep resolution separate from body validation, proof, trust and executable admission.
-For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7755128030),
-extend [locked source interfaces](../../mizar-resolve/en/imports.md#locked-source-interfaces)
-to [plain structures](../../../spec/en/05.structures.md#52-syntax) with stored fields.
-The loader currently refuses their heads and selectors. Publish one lexical owner
-with all field declarations in order. Keep selectors on that owner. Refuse
-parameters, defaults and properties. Defer imported construction, selection and typing.
+For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7755128030), extend [locked source interfaces](../../mizar-resolve/en/imports.md#locked-source-interfaces) to [plain structures](../../../spec/en/05.structures.md#52-syntax) with stored fields.
+Keep selectors and ordered field declarations on one lexical owner. Refuse parameters, defaults and properties. Defer imported construction, selection and typing.
+For [X-REL](X-REL.md), bind functor activation through its last consecutive property clause under [§10.6.1](../../../spec/en/10.functors.md#1061-functor-properties) and §12.
+Close the notation gap by loading each original functor without separate property names or proof status. M-DEF retains proof obligations.
 Defer general overload/instance and signed alias selection to M-ROOT, alias expansion
 to M-ALIAS, execution to A-CALL and strict artifact use to M1b. No registration,
 Kernel, wire schema, cache policy, public diagnostic or trace change.
@@ -54,6 +52,7 @@ stage and reason. Parser failure cannot stand in for a semantic refusal.
 
 Within 2, 5 and 9 test Leaf and FolSignature, private hiding, forwarded identity, complete signatures, deterministic reload and a changed later field. Check unsupported
 forms at interface loading. Retry Formal's dependency and multi-source probes separately.
+In the same families load Base relations, check forwarded functor origins, private hiding and reload. Reject detached or duplicate clauses.
 
 Require independent intent and boundary review, combined diff and specialist recheck,
 fmt, affected and workspace Clippy, policy and documentation checks, resolver and
