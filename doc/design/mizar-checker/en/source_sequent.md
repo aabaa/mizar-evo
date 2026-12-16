@@ -85,7 +85,8 @@ is its subject. Modes abstract their subject over the complete RHS guard.
 Set and Structure values widen to object. A Structure never widens to set.
 
 A local definition block may declare one Structure with distinct stored
-set fields and no defaults. It may begin with distinct builtin set `let`
+fields and no defaults. A field has type set or an earlier local Structure
+indexed by set parameters and preceding set fields. It may begin with distinct builtin set `let`
 bindings. The brackets must expose each binding once in declaration order.
 `DefinitionSequence::structure` seals the [checked members](source_structure_semantics.md)
 and scoped formals, including unused indices. Its slot preserves source
@@ -93,8 +94,10 @@ order without introducing a citation or Mode. At use sites, resolve all exposed
 indices in brackets as set terms in the caller's scope. Preserve their
 order and repetitions. Plain Structures take no indices.
 
-A named constructor must supply each stored field exactly once with a set
-term. Check the arguments in source order. `DefinitionExpr::Constructor`
+Resolve each named argument in source order and require every field exactly
+once. Check types in declaration order. `local_field_instance` substitutes
+indices and preceding values into the resolved field type. Require the
+same declaration and ordered actuals. `DefinitionExpr::Constructor`
 retains the Structure slot, ordered indices and all values in declaration
 order, including fields that a subsequent projection discards.
 
@@ -102,10 +105,11 @@ Predicate parameters and both quantifiers may use a prior Structure.
 Apply the slot to the indices followed by the bound variable. Predicate
 parameter types may index by earlier set parameters. Substitute the call
 operands before comparing the slot and indices of each Structure argument.
-For a direct field of a bound or constructed receiver, `DefinitionExpr::Select`
-records the slot, indices, member position and receiver. The field has static type set.
+Each `DefinitionExpr::Select` records the slot, indices, member position
+and receiver. Use preceding projections on that receiver for a dependent
+result, or the supplied values on a constructor. Chained selections use
+the resulting instance. Selector calls remain open.
 Each existential binds its own guard as the first conjunct before the body.
-Selector calls and chained access remain open.
 
 An empty enumeration contributes `DefinitionExpr::EmptySet`. For a nonempty
 enumeration, resolve every element in source order in the current scope.

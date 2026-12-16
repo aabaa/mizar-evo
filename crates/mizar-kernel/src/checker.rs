@@ -5510,6 +5510,24 @@ mod definitions {
     ) -> Result<(), &'static str> {
         let items = &sequence.items()[..end];
         let check = |e| applications(sequence, end, e, facts);
+        // Called only after checking the complete subject. A selected value
+        // inherits just the result guard proved for this receiver and field.
+        let guarded = |i: usize, indices: &[E], subject: &E| match subject {
+            Constructor(j, actuals, _) => *j == i && actuals == indices,
+            Select(j, actuals, member, receiver) => sequence
+                .structure(&items[*j].symbol)
+                .and_then(|layout| {
+                    layout
+                        .local_field_instance(items, actuals, *member, receiver)
+                        .ok()?
+                })
+                .is_some_and(|(target, args)| target == i && args == indices),
+            _ => {
+                let mut args = indices.to_vec();
+                args.push(subject.clone());
+                facts.contains(&App(i, args))
+            }
+        };
         match e {
             EmptySet => {
                 // The checked empty image is the unique set with no members.
@@ -5528,24 +5546,14 @@ mod definitions {
                 let layout = sequence
                     .structure(&owner.symbol)
                     .ok_or("definition.expression")?;
-                let [structure] = layout.structures() else {
-                    return Err("definition.expression");
-                };
+                let structure = layout.structures().last().ok_or("definition.expression")?;
                 if indices.len() != owner.parameters.len() {
                     return Err("definition.expression");
                 }
                 indices.iter().try_for_each(check)?;
                 if let Select(_, _, field, base) = e {
                     check(base)?;
-                    let guarded = match &**base {
-                        Constructor(j, actuals, _) => j == i && actuals == indices,
-                        _ => {
-                            let mut args = indices.clone();
-                            args.push((**base).clone());
-                            facts.contains(&App(*i, args))
-                        }
-                    };
-                    if structure.members().get(*field).is_none() || !guarded {
+                    if structure.members().get(*field).is_none() || !guarded(*i, indices, base) {
                         return Err("definition.application_guard");
                     }
                 } else if let Constructor(_, _, fields) = e {
@@ -5553,7 +5561,16 @@ mod definitions {
                         return Err("definition.expression");
                     }
                     // Even fields discarded by a projection must be admissible.
-                    fields.iter().try_for_each(check)?;
+                    for (field, value) in fields.iter().enumerate() {
+                        check(value)?;
+                        if let Some((target, args)) = layout
+                            .local_field_instance(items, indices, field, e)
+                            .map_err(|_| "definition.expression")?
+                            && !guarded(target, &args, value)
+                        {
+                            return Err("definition.application_guard");
+                        }
+                    }
                 }
             }
             App(i, args) => {
@@ -5564,11 +5581,16 @@ mod definitions {
                 if args.len()
                     != row.parameters.len()
                         + usize::from(matches!(row.kind, K::Mode | K::Structure))
-                    || !row
-                        .parameters
-                        .iter()
-                        .chain([&row.assumption])
-                        .all(|g| boolean_consequence(facts, &instantiate(g, args, None)))
+                    || !row.parameters.iter().chain([&row.assumption]).all(|g| {
+                        let goal = instantiate(g, args, None);
+                        if let App(j, terms) = &goal
+                            && items[*j].kind == K::Structure
+                            && let [indices @ .., subject @ Select(..)] = terms.as_slice()
+                        {
+                            return guarded(*j, indices, subject);
+                        }
+                        boolean_consequence(facts, &goal)
+                    })
                 {
                     return Err("definition.application_guard");
                 }

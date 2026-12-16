@@ -2717,6 +2717,241 @@ fn definition_structure_indexed_use_refusals() {
     }
 }
 
+const DEPENDENT: &str = "definition let i be set; let j be set;
+    struct Entry[i,j] where field item -> set; end; end;
+    definition struct Frame where field first -> set; field second -> set;
+    field data -> Entry[first,second]; end; end;";
+
+#[test]
+fn definition_structure_dependent_fields() {
+    let text = format!(
+        "{DEPENDENT} theorem Get: for a,b,c being set holds
+        Frame(data:Entry[a,b](item:c),second:b,first:a).data.item = c;"
+    );
+    let output = local_source_frontend("relations", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence =
+        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    let [entry, frame, theorem] = sequence.items() else {
+        panic!("two declarations and a client")
+    };
+    let expected = [&entry.symbol, &frame.symbol, &theorem.symbol];
+    for _ in 0..2 {
+        let ids = check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+            .unwrap();
+        assert!(ids.iter().eq(expected));
+    }
+
+    use mizar_checker::{
+        source_structure_semantics::SourceStructureType, type_checker::NormalizedTypeArgument,
+    };
+    use mizar_core::elaborator::SourceStructureCoreNormalizer;
+    use mizar_kernel::checker::check_finite_structure;
+    let layout = sequence.structure(&frame.symbol).unwrap();
+    let [inner, outer] = layout.structures() else {
+        panic!("field dependency")
+    };
+    assert_eq!(inner.symbol(), &entry.symbol);
+    assert_eq!(outer.symbol(), &frame.symbol);
+    let SourceStructureType::Normalized {
+        symbol: Some(symbol),
+        application,
+    } = outer.members()[2].ty()
+    else {
+        panic!("dependent field")
+    };
+    assert_eq!(symbol, &entry.symbol);
+    let args = &layout.normalized_types().get(*application).unwrap().args;
+    assert_eq!(args.len(), 2);
+    for (arg, field) in args.iter().zip(outer.members()) {
+        assert!(
+            matches!(arg, NormalizedTypeArgument::Field{owner, selector, ..}
+            if owner == &frame.symbol && selector == field.symbol())
+        );
+    }
+
+    // §5.8.2/4. Inspect dependency positions before TG set guards simplify.
+    let core = SourceStructureCoreNormalizer::lower_declaration(&sequence, &frame.symbol).unwrap();
+    let seeds = core.obligation_seeds().iter().collect::<Vec<_>>();
+    assert_eq!(check_finite_structure(&core).unwrap().goals().len(), 8);
+    for (_, seed) in &seeds {
+        assert_eq!(core.items().get(seed.owner).unwrap().symbol, frame.symbol);
+    }
+    let parts = |id| {
+        let CoreFormulaKind::And(parts) = &core.formulas().get(id).unwrap().kind else {
+            panic!("conjuncts")
+        };
+        parts
+    };
+    let set = |id| {
+        let CoreFormulaKind::TypePred { subject, ty } = &core.formulas().get(id).unwrap().kind
+        else {
+            panic!("type guard")
+        };
+        assert_eq!(ty.as_str(), "set");
+        *subject
+    };
+    let tuple = parts(seeds[0].1.context[0]);
+    let inputs = parts(tuple[2]);
+    let result = parts(seeds[7].1.goal.unwrap());
+    let CoreFormulaKind::Atom { predicate, args } =
+        &core.formulas().get(seeds[7].1.context[0]).unwrap().kind
+    else {
+        panic!("receiver guard")
+    };
+    assert_eq!(predicate, &frame.symbol);
+    for i in 0..2 {
+        assert_eq!(set(inputs[i]), set(tuple[i]));
+        assert_eq!(
+            core.terms().get(set(result[i])).unwrap().kind,
+            CoreTermKind::Select {
+                selector: outer.members()[i].symbol().clone(),
+                base: args[0],
+            }
+        );
+    }
+    let witness = seeds[4].1;
+    assert!(witness.context.is_empty());
+    let CoreFormulaKind::Atom { args, .. } =
+        &core.formulas().get(witness.goal.unwrap()).unwrap().kind
+    else {
+        panic!("witness guard")
+    };
+    let elements = |id| {
+        let CoreTermKind::SetEnum(xs) = &core.terms().get(id).unwrap().kind else {
+            panic!("finite record")
+        };
+        xs
+    };
+    let pair = elements(args[0])[2];
+    let data = elements(elements(pair)[1])[1];
+    assert_eq!(elements(data).len(), 1);
+    let mut broken = subset_core_parts(&core);
+    broken.terms.get_mut(data).unwrap().kind = CoreTermKind::SetEnum(vec![]);
+    assert!(check_finite_structure(&CoreIr::try_new(broken).unwrap()).is_none());
+    let mut unguarded = subset_core_parts(&core);
+    unguarded
+        .obligation_seeds
+        .get_mut(seeds[7].0)
+        .unwrap()
+        .context
+        .clear();
+    assert!(check_finite_structure(&CoreIr::try_new(unguarded).unwrap()).is_none());
+}
+
+#[test]
+fn definition_structure_dependent_uses() {
+    let indexed = "definition let i be set;
+        struct Packet[i] where field key -> set; field body -> Entry[key,i]; end; end;
+        definition let j be set;
+        struct Wrap[j] where field part -> Packet[j]; end; end;";
+    let call = "definition let i,j be set; let v be Entry[i,j]; assume v.item in i;
+        pred Used: used(i,j,v) means v.item in i; end;";
+    let prefix = format!("{DEPENDENT} {indexed} {call} theorem Use: for a,b,c being set holds");
+    let tuple = "Frame(first:a,second:b,data:Entry[a,b](item:c))";
+    for claim in [
+        "ex x being Frame st x = x".to_owned(),
+        format!("ex x being Frame st x = {tuple} & x.data.item = c"),
+        "for v being Entry[a,b] holds Frame(data:v,second:b,first:a).data = v".into(),
+        "for x being Frame holds Frame(data:x.data,first:x.first,second:x.second).data = x.data"
+            .into(),
+        "for x being Frame holds x.data.item in x.first implies
+         (used(x.first,x.second,x.data) iff used(x.first,x.second,x.data))"
+            .into(),
+        "for x being Wrap[b] holds x.part.body.item in x.part.key implies
+         (used(x.part.key,b,x.part.body) iff used(x.part.key,b,x.part.body))"
+            .into(),
+        "for x being Frame holds for y being Entry[x.first,x.second] holds
+         Frame(data:y,second:x.second,first:x.first).data = y"
+            .into(),
+        "Wrap[b](part:Packet[b](body:Entry[a,b](item:c),key:a)).part.body.item = c".into(),
+    ] {
+        admit(&format!("{prefix} {claim};")).unwrap_or_else(|e| panic!("{claim}: {e}"));
+    }
+    let repeated = DEPENDENT.replace("[first,second]", "[second,second]");
+    admit(&format!(
+        "{repeated} theorem Rep: for a,b being set holds
+        Frame(first:a,second:b,data:Entry[b,b](item:a)).data.item = a;"
+    ))
+    .unwrap();
+    let ty = "checker.definition.operand_type";
+    for (claim, reason) in [
+        (
+            "a=b implies Frame(data:Entry[b,a](item:c),second:b,first:a).first = a",
+            ty,
+        ),
+        ("Packet[b](key:a,body:Entry[a,c](item:{})).key = a", ty),
+        (
+            "for x being Wrap[b] holds used(x.part.key,a,x.part.body)",
+            ty,
+        ),
+        (
+            "Frame(first:a,second:b,data:Packet[b](key:a,body:Entry[a,b](item:c))).first = a",
+            ty,
+        ),
+        ("Frame(first:a,second:b,data:c).first = a", ty),
+        (
+            "for x being Frame holds Entry[x.data,b](item:c).item = c",
+            ty,
+        ),
+        (
+            "for x,y being Frame holds used(y.first,x.second,x.data)",
+            ty,
+        ),
+        ("Frame(first:a,second:b).first = a", CHECKER_REFUSAL),
+        (
+            "for x being Frame holds used(x.first,x.second,x.data)",
+            "kernel.definition.application_guard",
+        ),
+        (
+            "for x being Frame holds x = Frame(first:x.first,second:x.second,data:x.data)",
+            "kernel.theorem.unproved",
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            reason,
+            "{claim}"
+        );
+    }
+    for claim in [
+        format!("{tuple}.data.item = b"),
+        format!("ex x being Frame st x = {tuple} & x.data.item = a"),
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+    let guarded =
+        "definition let i,j be set; assume i in j; func F: guarded(i,j) -> set equals i; end;";
+    let discarded = format!(
+        "{DEPENDENT} {guarded} theorem Get: for a,b being set holds
+        Frame(first:a,second:b,data:Entry[a,b](item:guarded(a,b))).first = a;"
+    );
+    assert_eq!(
+        admit(&discarded).unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+    admit(&discarded.replace("holds", "holds a in b implies")).unwrap();
+    for bad in [
+        DEPENDENT.replace("first,second", "i,second"),
+        DEPENDENT.replace("first,second", "data,second"),
+        DEPENDENT.replace("first,second", "second"),
+        DEPENDENT.replace("Entry[first", "Frame[first"),
+        DEPENDENT
+            .replace("field second -> set;", "")
+            .replace("second];", "second]; field second -> set;"),
+        DEPENDENT.replace(
+            "field second -> set;",
+            "field second -> Entry[first,first];",
+        ),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), CHECKER_REFUSAL, "{bad}");
+    }
+}
+
 #[test]
 fn definition_structure_predicate_fields() {
     use mizar_checker::source_sequent::{

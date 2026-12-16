@@ -30,9 +30,10 @@ Match the ordered normalized formals against the scoped bindings before
 lowering the guard. Give every index and field a fresh variable. For each
 index require the empty set to satisfy its guard without premises. Under
 the joint index and field guards require the aggregate guard and each
-projection equation. Under just the index guards check the aggregate with
-every field empty. For a fresh receiver under the full instance guard
-require each selected field's set guard. The expanded guard retains the
+projection equation. Use preceding field variables in the tuple guard.
+Under just the index guards check a nested aggregate built in dependency
+order with empty sets at the leaves. For a fresh receiver under the full
+instance guard require each field's declared guard using preceding selectors. The expanded guard retains the
 ordered index guards before the field relations. Only fields enter the graph.
 
 Status: `mizar-core` task 7 module specification. This document is the

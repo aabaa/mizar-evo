@@ -87,8 +87,22 @@ pub(super) fn extract_program(
     let (mut definitions, extracted_definitions) = extract_definitions(ast, symbols, &types)?;
     let (variables, extracted_variables) =
         extract_variables(ast, &module, &extracted_definitions, &types)?;
-    // Local admission sees only this declaration, never a later use or implementation.
+    // Keep only the selected declaration and its earlier field types.
     if local_block.is_some() {
+        let mut needed = std::collections::BTreeSet::new();
+        for definition in definitions.iter().rev() {
+            if needed.is_empty() || needed.contains(definition.symbol()) {
+                needed.insert(definition.symbol().clone());
+                needed.extend(
+                    definition
+                        .members()
+                        .iter()
+                        .filter_map(|m| m.ty().symbol())
+                        .cloned(),
+                );
+            }
+        }
+        definitions.retain(|d| needed.contains(d.symbol()));
         let mut input = SourceStructureProgramInput::new(
             ast.source_id,
             module,
@@ -310,7 +324,7 @@ fn extract_definitions(
         matches!(kind, SurfaceNodeKind::StructureDefinition)
     });
     if let Some(block) = types.local_block {
-        nodes.retain(|node| block.start <= node.range.start && node.range.end <= block.end);
+        nodes.retain(|node| node.range.end <= block.end);
     }
     nodes.sort_by_key(|node| node.range.start);
     if nodes.is_empty() {
@@ -1416,6 +1430,14 @@ fn extract_type(
         } else {
             let (term, _) = extract_term(ast, argument, definitions, variables, types)?;
             let actual = normalized_argument(&term, definitions, variables, types)?;
+            if types.local_block.is_some()
+                && !matches!(
+                    actual,
+                    NormalizedTypeArgument::Field { .. } | NormalizedTypeArgument::Value { .. }
+                )
+            {
+                return Err("unsupported field dependency".into());
+            }
             if !matches!(actual, NormalizedTypeArgument::Field { .. }) {
                 types.actual_terms.borrow_mut().push(term);
             }

@@ -25,7 +25,7 @@ equals-selector 実装の source order と明示経路を保持する。Property
 一般 Property admission、default、証明探索、overload 解決は対象外。
 局所・量化束縛は構文上の scope を保持し、前提にする制約は atomic 等式だけとする。receiver と先行 constructor field を宣言順で依存 member guard に代入する。継承を含むパラメータ付き具体 Property 実装は instance-bound な一般 Property admission まで拒否する。private source intake もこの module が所有する。
 
-[ローカル定義](source_sequent.md)では、`check_local_declaration` が検証済みモジュールから指定されたブロックだけを抽出する。ローカルの識別子規則を使い、公開された各仮引数をスコープ内の束縛と順に照合する。後続の使用箇所や実装を証拠には使わない。
+[ローカル定義](source_sequent.md)では、`check_local_declaration` が検証済みモジュールからフィールド型が推移的に参照する先行宣言と、その後に対象の宣言を保持する。ローカル束縛は対象のブロックからのみ取得する。ローカルの識別子規則を使い、公開された各仮引数をスコープ内の束縛と順に照合する。後続の使用箇所や実装を証拠には使わない。
 
 抽象 signature 対応は宣言済み child guard の下で任意の結果を検査し、抽象 selector を評価しない。ソースの全称等式制約は claim の前提として保持し、広い structure guard 上の一意性を導かない。
 
