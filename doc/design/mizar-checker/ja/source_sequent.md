@@ -58,16 +58,18 @@ object 型の要素を許し、結果の静的型は set とする。列挙内�
 
 `check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。set と Structure は object に拡大できる。Structure から set への拡大は認めない。
 
-定義ブロック内で単独の、パラメータのない Structure には、組込み set 型で既定値がなく
-名前の異なる格納フィールドだけを認める。`DefinitionSequence::structure` は宣言の識別子ごとに
-[検査済みのメンバー](source_structure_semantics.md)を保持する。`DefinitionRole::Structure` は
-添字の順序を保ち、引用や Mode は提供しない。
+ローカル定義ブロックでは、既定値がなく名前の異なる set 型の格納フィールドからなる
+Structure を一つ宣言できる。先行する組込み set 型の `let` 束縛には異なる名前を付け、
+角括弧内に宣言順に一度ずつ記す。`DefinitionSequence::structure` は宣言ごとに
+[検査済みのメンバー](source_structure_semantics.md)と未使用の添字を含む仮引数のスコープを保持する。
+宣言順を保ち、引用や Mode は提供しない。束縛変数の型やコンストラクタとして
+使用できるのはパラメータのない Structure に限る。
 
 コンストラクタでは各格納フィールドに名前を付け、set 型の項を一つずつ指定する。
 記述順に引数を検査し、`DefinitionExpr::Constructor` は先行する Structure の添字と
 全フィールドの値を宣言順に保持する。後続の射影で使わない値も保持する。
 
-述語の仮引数と全称・存在量化の束縛変数には、先行する上記の Structure を使える。
+述語の仮引数と全称・存在量化の束縛変数には、先行するパラメータのない Structure を使える。
 その宣言の添字を束縛変数に適用した式をガードとし、静的な引数検査でも同じ添字を照合する。
 束縛変数またはコンストラクタ項の直接のフィールドについて、`DefinitionExpr::Select` は
 宣言の添字、検査済みのメンバー列での位置、対象の項を保持する。選択したフィールドの静的型は set とする。

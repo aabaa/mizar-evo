@@ -1653,8 +1653,38 @@ impl SourceStructureSemanticsChecker {
         ast: &mizar_syntax::SurfaceAst,
         symbols: &SymbolEnv,
     ) -> Result<SourceStructureSemanticsOutput, String> {
-        let input = source::extract_program(ast, symbols.module_id().clone(), symbols)?;
+        let input = source::extract_program(ast, symbols.module_id().clone(), symbols, None)?;
         Self::check(input, symbols).map_err(|error| error.to_string())
+    }
+
+    /// Seal one local declaration against its enclosing bindings, including unused indices.
+    pub(super) fn check_local_declaration(
+        arena: &mizar_resolve::resolved_ast::SurfaceResolvedArena,
+        symbols: &SymbolEnv,
+        block: SourceRange,
+        symbol: &SymbolId,
+        arity: usize,
+    ) -> Option<SourceStructureSemanticsOutput> {
+        let ast = mizar_resolve::symbols::validated_source_symbol_ast(arena, symbols).ok()?;
+        let input =
+            source::extract_program(&ast, arena.module().clone(), symbols, Some(block)).ok()?;
+        let [definition] = input.definitions() else {
+            return None;
+        };
+        if definition.symbol() != symbol
+            || input.variables().len() != arity
+            || definition
+                .parameters()
+                .iter()
+                .map(String::as_str)
+                .ne(input.variables().iter().map(|v| v.spelling()))
+            || input.variables().iter().any(|v| {
+                v.ty() != &SourceStructureType::Set || !v.visible_at(definition.source_range())
+            })
+        {
+            return None;
+        }
+        Self::check(input, symbols).ok()
     }
 
     /// Checks one syntax-free source structure program against resolver identities.

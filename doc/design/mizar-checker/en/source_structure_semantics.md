@@ -39,6 +39,8 @@ Incomplete construction/forgetting, implicit changing views and extends-set refu
 General Property admission, defaults, proof search and overload resolution remain outside.
 Local/quantified bindings retain their syntax scope; only atomic equality restrictions become premises. Receiver and preceding constructor fields instantiate dependent member guards in declaration order. Parameterized concrete Property implementations, including inherited implementations, refuse pending instance-bound general Property admission. The private source intake shares this module owner.
 
+For [local definitions](source_sequent.md#local-definitions), `check_local_declaration` extracts only the selected block from the validated module. It uses the local identifier rules and compares every exposed parameter to its scoped binding in order. Later uses and implementations supply no evidence.
+
 Abstract signature correspondence checks an arbitrary possible result under its declared child guard; it does not evaluate an abstract selector. Source-written universal equality restrictions become claim premises, and cannot establish uniqueness over a broad structure guard.
 
 ## Public Enum Policy

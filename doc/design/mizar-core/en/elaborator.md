@@ -26,11 +26,14 @@ membership from the cited direct bound; it creates no generic IR, empty VC recei
 
 `SourceStructureCoreNormalizer::lower_declaration` uses the same record encoding
 for a [sealed local structure](../../mizar-checker/en/source_sequent.md#local-definitions).
-Give each field a fresh variable. Under their joint set guard, require the
-aggregate guard at the declaration and each projection equation at its field.
-There is no distinctness assumption on the values. Separately require the
-guard of the closed aggregate with every field empty. For a fresh receiver
-under the structure guard alone, require each selected field's set guard.
+Match the ordered normalized formals against the scoped bindings before
+lowering the guard. Give every index and field a fresh variable. For each
+index require the empty set to satisfy its guard without premises. Under
+the joint index and field guards require the aggregate guard and each
+projection equation. Under just the index guards check the aggregate with
+every field empty. For a fresh receiver under the full instance guard
+require each selected field's set guard. The expanded guard retains the
+ordered index guards before the field relations. Only fields enter the graph.
 
 Status: `mizar-core` task 7 module specification. This document is the
 normative task-local design for tasks 8-13. It refines
