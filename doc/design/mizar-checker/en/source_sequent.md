@@ -84,19 +84,21 @@ set fields and no defaults. It may begin with distinct builtin set `let`
 bindings. The brackets must expose each binding once in declaration order.
 `DefinitionSequence::structure` seals the [checked members](source_structure_semantics.md)
 and scoped formals, including unused indices. Its slot preserves source
-order without introducing a citation or Mode. Only plain Structures are
-available as binder types or constructors here.
+order without introducing a citation or Mode. At use sites, resolve all exposed
+indices in brackets as set terms in the caller's scope. Preserve their
+order and repetitions. Plain Structures take no indices.
 
 A named constructor must supply each stored field exactly once with a set
 term. Check the arguments in source order. `DefinitionExpr::Constructor`
-retains the earlier Structure slot and all values in declaration order,
-including fields that a subsequent projection discards.
+retains the Structure slot, ordered indices and all values in declaration
+order, including fields that a subsequent projection discards.
 
-Predicate parameters and both quantifiers may use a prior plain Structure.
-Its guard is an application of that slot to the bound variable. Retain the
-exact slot for static argument checking. For a direct field of a bound or
-constructed receiver, `DefinitionExpr::Select` records the slot, member position in that
-sealed layout and receiver. The selected field has static type set.
+Predicate parameters and both quantifiers may use a prior Structure.
+Apply the slot to the indices followed by the bound variable. Predicate
+parameter types may index by earlier set parameters. Substitute the call
+operands before comparing the slot and indices of each Structure argument.
+For a direct field of a bound or constructed receiver, `DefinitionExpr::Select`
+records the slot, indices, member position and receiver. The field has static type set.
 Each existential binds its own guard as the first conjunct before the body.
 Selector calls and chained access remain open.
 

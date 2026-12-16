@@ -5362,6 +5362,11 @@ mod definitions {
 
     fn substitute(e: &E, replacements: &[(E, E)]) -> E {
         let sub = |t: &E| Box::new(substitute(t, replacements));
+        let terms = |ts: &[E]| {
+            ts.iter()
+                .map(|t| substitute(t, replacements))
+                .collect::<Vec<_>>()
+        };
         match e {
             Var(_) | It => replacements
                 .iter()
@@ -5370,28 +5375,30 @@ mod definitions {
             Enumeration(xs) => {
                 Enumeration(xs.iter().map(|x| substitute(x, replacements)).collect())
             }
-            Constructor(i, fields) => Constructor(
-                *i,
-                fields.iter().map(|a| substitute(a, replacements)).collect(),
-            ),
+            Constructor(i, indices, fields) => Constructor(*i, terms(indices), terms(fields)),
             // Specialize only the checked declaration's own aggregate laws.
             App(i, args) => {
-                let args: Vec<_> = args.iter().map(|a| substitute(a, replacements)).collect();
-                if matches!(args.as_slice(), [Constructor(owner, _)] if owner == i) {
+                let args = terms(args);
+                if let [actuals @ .., Constructor(owner, indices, _)] = args.as_slice()
+                    && owner == i
+                    && actuals == indices
+                {
                     True
                 } else {
                     App(*i, args)
                 }
             }
-            Select(i, field, base) => {
+            Select(i, indices, field, base) => {
+                let indices = terms(indices);
                 let base = sub(base);
-                if let Constructor(owner, fields) = &*base
+                if let Constructor(owner, actuals, fields) = &*base
                     && owner == i
+                    && *actuals == indices
                     && let Some(value) = fields.get(*field)
                 {
                     return value.clone();
                 }
-                Select(*i, *field, base)
+                Select(*i, indices, *field, base)
             }
             Eq(a, b) => Eq(sub(a), sub(b)),
             Member(a, b) => Member(sub(a), sub(b)),
@@ -5487,10 +5494,12 @@ mod definitions {
 
     fn structure_subject<'a>(items: &[DefinitionItem], guard: &'a E) -> Option<&'a E> {
         let App(i, args) = guard else { return None };
-        let [subject] = args.as_slice() else {
-            return None;
-        };
-        (items.get(*i)?.kind == K::Structure).then_some(subject)
+        let owner = items.get(*i)?;
+        let (subject, indices) = args.split_last()?;
+        (owner.kind == K::Structure
+            && indices.len() == owner.parameters.len()
+            && !indices.iter().any(|arg| occurs(arg, subject)))
+        .then_some(subject)
     }
 
     fn applications(
@@ -5514,7 +5523,7 @@ mod definitions {
                 // makes order and repeated elements immaterial.
                 xs.iter().try_for_each(check)?;
             }
-            Constructor(i, _) | Select(i, ..) => {
+            Constructor(i, indices, _) | Select(i, indices, ..) => {
                 let owner = items.get(*i).ok_or("definition.circular")?;
                 let layout = sequence
                     .structure(&owner.symbol)
@@ -5522,14 +5531,24 @@ mod definitions {
                 let [structure] = layout.structures() else {
                     return Err("definition.expression");
                 };
-                if let Select(_, field, base) = e {
+                if indices.len() != owner.parameters.len() {
+                    return Err("definition.expression");
+                }
+                indices.iter().try_for_each(check)?;
+                if let Select(_, _, field, base) = e {
                     check(base)?;
-                    let guarded = matches!(&**base, Constructor(j, _) if j == i)
-                        || facts.contains(&App(*i, vec![(**base).clone()]));
+                    let guarded = match &**base {
+                        Constructor(j, actuals, _) => j == i && actuals == indices,
+                        _ => {
+                            let mut args = indices.clone();
+                            args.push((**base).clone());
+                            facts.contains(&App(*i, args))
+                        }
+                    };
                     if structure.members().get(*field).is_none() || !guarded {
                         return Err("definition.application_guard");
                     }
-                } else if let Constructor(_, fields) = e {
+                } else if let Constructor(_, _, fields) = e {
                     if fields.len() != structure.members().len() {
                         return Err("definition.expression");
                     }
@@ -5632,7 +5651,8 @@ mod definitions {
                     }
                     work.extend(args);
                 }
-                Constructor(_, fields) => work.extend(fields),
+                Constructor(_, indices, fields) => work.extend(indices.iter().chain(fields)),
+                Select(_, indices, _, _) => work.extend(indices),
                 Enumeration(xs) => work.extend(xs),
                 Eq(a, b) | Member(a, b) | Or(a, b) | And(a, b) | Iff(a, b) => {
                     work.push(a);
@@ -5791,12 +5811,18 @@ mod definitions {
     fn occurs(e: &E, needle: &E) -> bool {
         e == needle
             || match e {
-                App(_, a) | Constructor(_, a) => a.iter().any(|e| occurs(e, needle)),
+                App(_, a) => a.iter().any(|e| occurs(e, needle)),
+                Constructor(_, indices, fields) => {
+                    indices.iter().chain(fields).any(|e| occurs(e, needle))
+                }
+                Select(_, indices, _, base) => {
+                    indices.iter().any(|e| occurs(e, needle)) || occurs(base, needle)
+                }
                 Enumeration(xs) => xs.iter().any(|x| occurs(x, needle)),
                 Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
                     occurs(a, needle) || occurs(b, needle)
                 }
-                Select(_, _, a) | Not(a) | All(_, a) | Exists(_, a) => occurs(a, needle),
+                Not(a) | All(_, a) | Exists(_, a) => occurs(a, needle),
                 _ => false,
             }
     }

@@ -2208,6 +2208,25 @@ fn definition_structure_indexed_refuses_incomplete_interfaces_and_uses() {
         ))
     );
     let with_use = |claim: &str| format!("{declaration} theorem Use: {claim};");
+    // EN §§5.5–8, 14.4, 18.5. Exposed indices are required at both uses.
+    for text in [
+        with_use("for a,b being set holds for x being Entry[a,b] holds x = x"),
+        with_use("for a,b being set holds Entry[a,b](item:a).item = a"),
+    ] {
+        let output = local_source_frontend("relations", &text);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{text} {:?}",
+            output.diagnostics
+        );
+        let (source, symbols) = resolve_local(&output).unwrap();
+        assert_eq!(
+            check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+                .unwrap()
+                .len(),
+            2
+        );
+    }
     for text in [
         declaration.replace("i,j", "i,k"),
         declaration.replace("i,j", "i,i"),
@@ -2217,9 +2236,7 @@ fn definition_structure_indexed_refuses_incomplete_interfaces_and_uses() {
         declaration.replace("-> set", "-> object"),
         declaration.replace("struct", "assume i = j; struct"),
         with_use("for x being Entry holds x = x"),
-        with_use("for a,b being set holds for x being Entry[a,b] holds x = x"),
         with_use("for a being set holds Entry(item:a).item = a"),
-        with_use("for a,b being set holds Entry[a,b](item:a).item = a"),
     ] {
         let output = local_source_frontend("relations", &text);
         assert!(
@@ -2463,6 +2480,165 @@ fn definition_structure_indexed_checks_every_guard_and_projection() {
 }
 
 #[test]
+fn definition_structure_indexed_binders_and_terms() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, App, Constructor, Eq, Implies, Select, True, Var},
+    };
+    let owner = "definition let i be set; let j be set;
+        struct Entry[i,j] where field first -> set; field second -> set; end; end;";
+    let pair = "Entry[b,a](second: b, first: a)";
+    let prefix = format!("{owner} theorem Get: for a,b being set holds");
+    let text = format!(
+        "{prefix} for x being Entry[b,a] holds
+        x.second = b implies x.second = {pair}.second;"
+    );
+    let output = local_source_frontend("relations", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    let [(True, All(a, body))] = sequence.items()[1].cases.as_slice() else {
+        panic!("first set binder")
+    };
+    let All(b, body) = body.as_ref() else {
+        panic!("second set binder")
+    };
+    let All(x, body) = body.as_ref() else {
+        panic!("indexed binder")
+    };
+    assert_ne!(a, b);
+    let indices = vec![Var(*b), Var(*a)];
+    let second =
+        |base: source_sequent::DefinitionExpr| Select(0, indices.clone(), 1, base.into()).into();
+    let tuple = Constructor(0, indices.clone(), vec![Var(*a), Var(*b)]);
+    assert_eq!(
+        **body,
+        Implies(
+            App(0, vec![Var(*b), Var(*a), Var(*x)]).into(),
+            Implies(
+                Eq(second(Var(*x)), Var(*b).into()).into(),
+                Eq(second(Var(*x)), second(tuple)).into(),
+            )
+            .into(),
+        )
+    );
+    let ids = sequence
+        .items()
+        .iter()
+        .map(|item| item.symbol.clone())
+        .collect::<Vec<_>>();
+    for _ in 0..2 {
+        assert_eq!(
+            check_source_definitions(&source, symbols.env(), &VerifierPolicy::development())
+                .unwrap(),
+            ids
+        );
+    }
+
+    for claim in [
+        "ex x being Entry[a,a] st x = x".to_owned(),
+        format!("ex x being Entry[b,a] st x = {pair} & x.first = a"),
+        // §18.2.6. The outer variable occurs only in an index beneath a binder.
+        "ex t being set st t = a & (for z being set holds
+            Entry[t,z](first:{},second:{}) = Entry[a,z](first:{},second:{}))"
+            .to_owned(),
+    ] {
+        admit(&format!("{prefix} {claim};")).unwrap();
+    }
+    let predicate = "definition let a be set; let b be set; let x be Entry[b,a];
+        assume x.first in b; pred Used: used(a,b,x) means x = x; end;";
+    let caller = format!("{owner} {predicate} theorem Call: for u,v being set holds");
+    for call in [
+        "for y being Entry[u,v] holds y.first in u implies (used(v,u,y) iff used(v,u,y))",
+        "v in u implies (used(v,u,Entry[u,v](first:v,second:u)) iff used(v,u,Entry[u,v](second:u,first:v)))",
+    ] {
+        admit(&format!("{caller} {call};")).unwrap();
+    }
+    assert_eq!(
+        admit(&format!(
+            "{caller} for y being Entry[u,v] holds used(v,u,y);"
+        ))
+        .unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+    let single = "definition let i be set; struct Box[i] where field item -> set; end; end;
+        definition func ZeroDef: zero -> set equals {}; end;
+        definition let a,b be set; assume a in b; func F: guarded(a,b) -> set equals b; end;
+        theorem Test: for a,b being set holds";
+    for claim in [
+        "Box[guarded(a,b)](item:a).item = Box[zero](item:a).item",
+        "for x being Box[guarded(a,b)] holds x.item = x.item",
+    ] {
+        admit(&format!("{single} a in b implies ({claim});")).unwrap();
+        assert_eq!(
+            admit(&format!("{single} {claim};")).unwrap_err(),
+            "kernel.definition.application_guard"
+        );
+    }
+}
+
+#[test]
+fn definition_structure_indexed_use_refusals() {
+    let owner = "definition let i be set; let j be set;
+        struct Entry[i,j] where field first -> set; field second -> set; end; end;";
+    let other = owner.replace("Entry", "Other");
+    let prefix = format!(
+        "{owner} {other}
+        definition struct Plain where field item -> set; end; end;
+        definition let i,j be set; let x be Entry[i,j]; pred P: used(i,j,x) means x = x; end;
+        definition let i,j be set; assume i in j; func F: guarded(i,j) -> set equals j; end;
+        theorem Bad: for a,b being set holds"
+    );
+    let wrong_type = "checker.definition.operand_type";
+    for (claim, reason) in [
+        ("for x being Entry[a] holds x = x", CHECKER_REFUSAL),
+        ("Entry[a,b,a](first:a,second:b).first = a", CHECKER_REFUSAL),
+        ("for x being Plain[a] holds x = x", CHECKER_REFUSAL),
+        ("Plain[a](item:a).item = a", CHECKER_REFUSAL),
+        ("Entry[a,b](first:a).first = a", CHECKER_REFUSAL),
+        (
+            "for x being Entry[a,k] holds x = x",
+            "checker.definition.unknown",
+        ),
+        (
+            "for x being object holds Entry[a,x](first:a,second:b).first = a",
+            wrong_type,
+        ),
+        (
+            "for x being Plain holds for y being Entry[x,a] holds y = y",
+            wrong_type,
+        ),
+        ("for x being Other[a,b] holds used(a,b,x)", wrong_type),
+        (
+            "a = b implies used(a,b,Entry[b,a](first:a,second:b))",
+            wrong_type,
+        ),
+        (
+            "Entry[a,b](first:a,second:guarded(a,b)).first = a",
+            "kernel.definition.application_guard",
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            reason,
+            "{claim}"
+        );
+    }
+    for claim in [
+        "Entry[a,b](first:a,second:b).second = a",
+        "ex x being Entry[a,b] st x = Entry[b,a](first:a,second:b)",
+        "Entry[a,b](first:a,second:b) = Entry[b,a](first:a,second:b)",
+        "Entry[a,b](first:a,second:b) <> Entry[b,a](first:a,second:b)",
+    ] {
+        assert_eq!(
+            admit(&format!("{prefix} {claim};")).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{claim}"
+        );
+    }
+}
+
+#[test]
 fn definition_structure_predicate_fields() {
     use mizar_checker::source_sequent::{
         self,
@@ -2505,7 +2681,7 @@ end;";
             panic!("nested quantifier")
         };
         assert_ne!(*f, 0);
-        let field = |i| Select(0, i, Var(0).into());
+        let field = |i| Select(0, vec![], i, Var(0).into());
         assert_eq!(
             **body,
             Implies(
@@ -2521,7 +2697,11 @@ end;";
                 True,
                 And(
                     App(2, vec![Var(1)]).into(),
-                    Member(Var(0).into(), Select(0, functions, Var(1).into()).into()).into()
+                    Member(
+                        Var(0).into(),
+                        Select(0, vec![], functions, Var(1).into()).into()
+                    )
+                    .into()
                 )
             )]
         );
@@ -2699,7 +2879,7 @@ fn definition_structure_existential_binders() {
     assert_ne!(*y, 0);
     assert_eq!(**gx, App(0, vec![Var(*x)]));
     assert_eq!(**gy, App(0, vec![Var(*y)]));
-    let field = |v, i| Select(0, i, Var(v).into()).into();
+    let field = |v, i| Select(0, vec![], i, Var(v).into()).into();
     assert_eq!(
         **body,
         Implies(
@@ -2759,7 +2939,13 @@ fn definition_structure_constructor_terms() {
     assert_eq!(
         **claim,
         Eq(
-            Select(0, 0, Constructor(0, vec![Var(*a), Var(*b)]).into()).into(),
+            Select(
+                0,
+                vec![],
+                0,
+                Constructor(0, vec![], vec![Var(*a), Var(*b)]).into()
+            )
+            .into(),
             Var(*a).into()
         )
     );

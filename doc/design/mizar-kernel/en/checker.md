@@ -1004,17 +1004,18 @@ For each local Structure, rebuild its [Core obligations](../../mizar-core/en/ela
 and require the [finite record check](#constructive-finite-records) under the
 same schema and TG basis. Check each definition parameter independently.
 The empty-field aggregate witnesses inhabitation at the given guarded
-indices only. For plain Structures check the complete constructor tuple against
-the earlier layout and check every argument, even for a single projection.
-Substitution traverses the fields and specializes the checked guard and
-projection laws only for a constructor of that declaration. Reduce projections
+indices only. Check all index terms and the complete constructor
+tuple against the earlier layout before reducing even a single projection.
+Substitution traverses indices and fields. Specialize the checked guard
+and projection laws only when the declaration and ordered indices match.
+Reduce projections
 on both sides of a call condition check. A bound receiver still requires
 its own guard in scope. No field equation enters the theorem context.
 
 For an existential, check the body under the leading Structure guard on
-the exact bound variable. This context ends with the body. The closed
-aggregate discharges existence only when the normalized body is that
-guard alone.
+the exact bound variable. This context ends with the body. The checked
+aggregate at the given indices discharges existence only when the normalized
+body is that guard alone and the indices are independent of the witness.
 
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
 For nonempty `Enumeration`, check every element under the current guards.
