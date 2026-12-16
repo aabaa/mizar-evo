@@ -1128,6 +1128,121 @@ fn cargo_semver_compares_resolved_origins() {
     assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
     assert_eq!(git(&["rev-parse", "HEAD"]), tip);
     assert!(!f.root().join("target").exists());
+
+    let tagged = include_str!("../../../tests/fixtures/m-alias/types.miz");
+    f.write("src/aliases.miz", tagged);
+    f.write("src/subset.miz", "import .aliases as A; export A;");
+    let mixed = "import .subset as Lib; private type Local = set; private type Spare = set;
+        theorem Compare: for x being set holds for a being Lib.Tagged[Local,x] holds x in a;
+        theorem SpareBinder: for x being Local holds for y being set holds y = y;";
+    f.write("src/mixed.miz", mixed);
+    git(&["add", "."]);
+    git(&["commit", "-m", "alias domains"]);
+    let unchanged = compare(&gate, 0);
+    assert_eq!(unchanged["required_bump"], "none");
+    let released = git(&["rev-parse", "HEAD"]);
+    let version = |name: &str, code| {
+        compare(
+            &["mizar", "semver-check", "--baseline", name, "--json"],
+            code,
+        )
+    };
+    git(&["tag", "-a", "2.0.0", "-m", "release"]);
+    git(&["tag", "v2.0.0"]);
+    git(&["tag", "9.9.9"]);
+    git(&["tag", "1.0.0"]);
+    git(&["branch", "2.0.1"]);
+    assert_eq!(version("2.0.0", 0), unchanged);
+    assert_eq!(version("refs/tags/1.0.0", 0), unchanged);
+    for (name, reason) in [
+        ("1.0.0", "conflicting baseline tags"),
+        ("9.9.9", "baseline version mismatch"),
+        ("2.0.1", "unavailable Git baseline"),
+    ] {
+        let refused = version(name, 1);
+        assert_eq!(refused["complete"], false);
+        assert_eq!(refused["error"], reason);
+    }
+
+    let direct = mixed
+        .replace("Lib.Tagged[Local,x]", "set")
+        .replace("Spare = set", "Spare = object")
+        .replace("theorem Compare", "public theorem Compare");
+    f.write("src/mixed.miz", &direct);
+    let first = f.cargo(&gate, 0, "");
+    assert_eq!(first, f.cargo(&gate, 0, ""));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&first).unwrap(),
+        unchanged
+    );
+    f.write("src/subset.miz", subset);
+    assert_eq!(compare(&gate, 1)["error"], "unsupported theorem context");
+    f.write("src/subset.miz", "import .aliases as A; export A;");
+    for (edit, element, change) in [
+        (
+            direct.replace("Local = set", "Local = object"),
+            "SpareBinder",
+            "changed",
+        ),
+        (
+            mixed.replace("theorem Compare", "private theorem Compare"),
+            "Compare",
+            "removed",
+        ),
+    ] {
+        f.write("src/mixed.miz", &edit);
+        let report = compare(&gate, 1);
+        assert_eq!(report["required_bump"], "MAJOR");
+        assert_eq!(report["changes"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            report["changes"][0]["element"],
+            format!("sample.mixed theorem {element}")
+        );
+        assert_eq!(report["changes"][0]["change"], change);
+        assert_eq!(report["changes"][0]["code"], "W0301");
+        assert_eq!(report["changes"][1]["code"], "W0304");
+    }
+    for (edit, reason) in [
+        (
+            mixed.replace("x being set", "x being object"),
+            "checker.alias.domain",
+        ),
+        (
+            mixed.replace("Local,x", "object,x"),
+            "checker.definition.operand_type",
+        ),
+        (
+            mixed.replace("for x being set", "for Lib being set holds for x being set"),
+            "checker.alias.hidden-qualifier",
+        ),
+        (
+            format!(
+                "import .types; import .peer; {}",
+                mixed.replace("being Local", "being Scalar")
+            ),
+            "checker.alias.ambiguous",
+        ),
+    ] {
+        f.write("src/mixed.miz", &edit);
+        let refused = compare(&gate, 1);
+        assert_eq!(refused["complete"], false);
+        assert_eq!(refused["error"], reason);
+    }
+    f.write("src/mixed.miz", &mixed.replace("Local,x", "Local,z"));
+    assert_eq!(compare(&gate, 1)["error"], "checker.alias.value");
+    git(&["commit", "-am", "unavailable value argument"]);
+    let invalid_tip = git(&["rev-parse", "HEAD"]);
+    f.write("src/mixed.miz", mixed);
+    assert_eq!(compare(&gate, 1)["error"], "checker.alias.value");
+    assert_eq!(version("2.0.0", 0), unchanged);
+    assert_eq!(git(&["rev-parse", "v2.0.0"]), released);
+    assert_eq!(git(&["rev-parse", "HEAD"]), invalid_tip);
+    assert_eq!(
+        fs::read_to_string(f.root().join("src/mixed.miz")).unwrap(),
+        mixed
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert!(!f.root().join("target").exists());
 }
 
 #[test]

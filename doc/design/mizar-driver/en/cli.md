@@ -66,8 +66,11 @@ Only `deps-check` gates violations. Native builds also check active rules for
 each selected member and retain the inputs through staging.
 
 `semver-check` reads ordinary locked Cargo, Rust and Mizar blobs at a local
-Git ref or version tag. Require an explicit baseline until publication history
-can establish a release or permit a merge base. Pair owned public names across versions,
+Git ref or version tag. For a bare SemVer, peel the exact tag and its
+v-prefixed form when present. Require one distinct commit and a matching
+locked package version. Use a full ref to select a particular tag or branch.
+Require an explicit baseline until publication history can establish a release
+or permit a merge base. Pair owned public names across versions,
 retaining the defining package, version and checkout-relative path or Cargo
 source of forwarded dependencies. Compare expanded type slots, checked local
 builtin theorem formulas with normalized binders, and the checked subset

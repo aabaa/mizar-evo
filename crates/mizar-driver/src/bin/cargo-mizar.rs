@@ -758,8 +758,7 @@ impl Analysis {
                             json!(["subset", label.label])
                         }
                         "theorem" => {
-                            let (body, domains) =
-                                check_public_statement(source, symbols, &row.origin_id)?;
+                            let (body, domains) = check_public_statement(g, &row.origin_id)?;
                             json!([domains, formula(&body, &mut Vec::new())?])
                         }
                         _ => return Err("incomplete public interface".into()),
@@ -787,21 +786,37 @@ impl Analysis {
         let rev = |args: &[&str]| -> AnalysisResult<String> {
             Ok(String::from_utf8(git(args)?)?.trim_end().to_owned())
         };
-        let commit = match baseline {
-            Some(name) => rev(&[
+        let name = baseline.ok_or("published baseline unknown: specify --baseline")?;
+        let requested = name.parse().ok();
+        let commit = if requested.is_some() {
+            // Only exact version tags can stand in for a local version. Peel
+            // annotated tags before checking whether the two spellings agree.
+            let tags = rev(&[
+                "tag",
+                "--list",
+                "--format=%(refname)",
+                name,
+                &format!("v{name}"),
+            ])?;
+            let mut commits = BTreeSet::new();
+            for tag in tags.lines() {
+                commits.insert(rev(&[
+                    "rev-parse",
+                    "--verify",
+                    &format!("{tag}^{{commit}}"),
+                ])?);
+            }
+            if commits.len() > 1 {
+                return Err("conflicting baseline tags".into());
+            }
+            commits.pop_first().ok_or("unavailable Git baseline")?
+        } else {
+            rev(&[
                 "rev-parse",
                 "--verify",
                 "--end-of-options",
                 &format!("{name}^{{commit}}"),
-            ])
-            .or_else(|_| {
-                rev(&[
-                    "rev-parse",
-                    "--verify",
-                    &format!("refs/tags/v{name}^{{commit}}"),
-                ])
-            })?,
-            None => return Err("published baseline unknown: specify --baseline".into()),
+            ])?
         };
         let checkout = PathBuf::from(rev(&["rev-parse", "--show-toplevel"])?);
         let tmp = env::temp_dir();
@@ -847,6 +862,9 @@ impl Analysis {
             let old = Self::load(&base_root, &base_root, None)?;
             if old.owner.name != self.owner.name {
                 return Err("different baseline package".into());
+            }
+            if requested.is_some_and(|version| old.owner.version != version) {
+                return Err("baseline version mismatch".into());
             }
             let before = old.surface(&scratch)?;
             let now = self.surface(&checkout)?;

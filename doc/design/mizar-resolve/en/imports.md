@@ -427,7 +427,8 @@ visible aliases, and signature-specific shadowing for calls and predicate notati
 A hidden qualifier cannot fall back to an import. Resolution grants no proof credit.
 
 The query `ModuleResolver::public_inventory` returns public rows for the
-alias, theorem and predicate profile. Withhold the inventory on unsupported
+alias, theorem and predicate profile. Include template parameters of alias
+declarations and honor explicit theorem visibility. Withhold the inventory on unsupported
 items or failed alias expansion. Consumers still need Checker for formulas
 and definitions.
 

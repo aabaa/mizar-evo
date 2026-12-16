@@ -71,9 +71,13 @@ impl ModuleResolver {
                                 | K::TypeAliasDeclaration
                                 | K::DefinitionBlockItem
                                 | K::TheoremItem
+                                | K::VisibleItem
                         )
                     })
                 }),
+                K::VisibleItem => matches!(node.children(), [marker, item]
+                    if arena.node(*marker).is_some_and(|n| n.kind() == &K::VisibilityMarker)
+                        && arena.node(*item).is_some_and(|n| n.kind() == &K::TheoremItem)),
                 K::DefinitionBlockItem => node.children().iter().all(|&id| {
                     arena.node(id).is_some_and(|item| {
                         matches!(
@@ -82,7 +86,12 @@ impl ModuleResolver {
                                 | K::DefinitionParameter
                                 | K::TypeAliasDeclaration
                                 | K::PredicateDefinition
-                        )
+                        ) || item.kind() == &K::TemplateParameter
+                            && node.children().iter().any(|&child| {
+                                arena
+                                    .node(child)
+                                    .is_some_and(|n| n.kind() == &K::TypeAliasDeclaration)
+                            })
                     })
                 }),
                 _ => true,

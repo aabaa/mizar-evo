@@ -58,10 +58,12 @@ and admission requirements.
 
 ## Local definitions
 
-`check_public_statement` checks an isolated builtin theorem formula and
-returns its expression and ordered binder domains for API comparison.
-Only theorem items are allowed in the module. Ignore the proof tail.
-This creates no sequence, assumption, citation, or accepted claim.
+`check_public_statement` selects the public theorem by original symbol in the
+locked entry. Limit the visible context to imports, forwarding, transparent
+aliases and theorems. Use [header expansion](#transparent-header-types) for
+each quantifier. The expanded domain determines operand types and remains in
+binder order alongside the closed builtin formula, even for unused variables.
+Ignore proof tails. This creates no sequence, assumption, citation or accepted claim.
 
 `check_source_definitions` uses the same edition and symbol replay. It returns a sealed
 `DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices

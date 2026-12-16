@@ -1806,7 +1806,12 @@ impl Definitions<'_> {
         Ok(guard)
     }
 
-    fn bind(&mut self, segment: Id, formal: bool) -> Result<Vec<(usize, E)>, String> {
+    fn bind(
+        &mut self,
+        segment: Id,
+        formal: bool,
+        domain: &mut impl FnMut(Id) -> Result<Option<Radix>, String>,
+    ) -> Result<Vec<(usize, E)>, String> {
         let kind = if formal {
             K::QualifiedVariableSegment
         } else {
@@ -1829,7 +1834,10 @@ impl Definitions<'_> {
             } else {
                 self.r.0.arena().len() + id.index()
             };
-            let (guard, radix) = self.guard(*ty, E::Var(v))?;
+            let (guard, radix) = match domain(*ty)? {
+                Some(radix) => (E::True, radix),
+                None => self.guard(*ty, E::Var(v))?,
+            };
             self.scope.push((name, v, radix, guard.clone()));
             guards.push((v, guard));
         }
@@ -1869,14 +1877,22 @@ impl Definitions<'_> {
     }
 
     fn formula(&mut self, id: Id) -> Result<E, String> {
+        self.formula_with_domains(id, &mut |_| Ok(None))
+    }
+
+    fn formula_with_domains(
+        &mut self,
+        id: Id,
+        domain: &mut impl FnMut(Id) -> Result<Option<Radix>, String>,
+    ) -> Result<E, String> {
         let r = Reader(self.r.0);
         let parts = r.nodes(id)?.to_vec();
         match (r.kind(id)?, parts.as_slice()) {
             (K::FormulaExpression, [child]) | (K::ParenthesizedFormula, [_, child, _]) => {
-                self.formula(*child)
+                self.formula_with_domains(*child, domain)
             }
             (K::PrefixFormula(_), [op, p]) if r.text(*op)? == "not" => {
-                Ok(E::Not(self.formula(*p)?.into()))
+                Ok(E::Not(self.formula_with_domains(*p, domain)?.into()))
             }
             (K::BinaryFormula(op), [a, _, b]) if !op.repeated => {
                 let make = match op.connective {
@@ -1885,7 +1901,10 @@ impl Definitions<'_> {
                     SurfaceFormulaConnective::Implies => E::Implies,
                     SurfaceFormulaConnective::Iff => E::Iff,
                 };
-                Ok(make(self.formula(*a)?.into(), self.formula(*b)?.into()))
+                Ok(make(
+                    self.formula_with_domains(*a, domain)?.into(),
+                    self.formula_with_domains(*b, domain)?.into(),
+                ))
             }
             (K::BuiltinPredicateApplication, [a, op, b]) => {
                 let (a, b) = (self.term(*a)?, self.term(*b)?);
@@ -1946,15 +1965,18 @@ impl Definitions<'_> {
             (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
                 let all = *q == SurfaceQuantifierKind::Universal;
                 let start = self.scope.len();
-                let vars = self.bind(*segment, false)?;
+                let vars = self.bind(*segment, false, domain)?;
                 let mut body = match tail {
                     [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
-                        self.formula(*body)?
+                        self.formula_with_domains(*body, domain)?
                     }
                     [st, p, holds, body]
                         if all && self.r.text(*st)? == "st" && self.r.text(*holds)? == "holds" =>
                     {
-                        E::Implies(self.formula(*p)?.into(), self.formula(*body)?.into())
+                        E::Implies(
+                            self.formula_with_domains(*p, domain)?.into(),
+                            self.formula_with_domains(*body, domain)?.into(),
+                        )
                     }
                     _ => return Err(invalid()),
                 };
@@ -2395,33 +2417,67 @@ impl Definitions<'_> {
     }
 }
 
-/// Check only the closed builtin formula of a public theorem for API comparison.
+/// Compare a closed builtin statement using the entry's locked type aliases.
 /// Neither the statement nor the ignored proof tail supplies an admitted fact.
 pub fn check_public_statement(
-    source: &SurfaceResolvedArena,
-    symbols: &SymbolEnv,
+    resolver: &mizar_resolve::imports::ModuleResolver,
     origin: &str,
 ) -> Result<(DefinitionExpr, Vec<String>), String> {
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
     let r = Reader(source);
-    let list = source_items(source, symbols)?;
+    let mut aliases = BTreeMap::new();
     let mut statement = None;
-    for id in r.children(list, &K::ItemList)? {
-        if r.kind(id)? != &K::TheoremItem {
-            return Err("unsupported theorem context".into());
-        }
-        let symbol = declaration_at(symbols, r.range(id)?)?;
-        if symbol.symbol().local().as_str() == origin {
-            let [_, _, _, formula, ..] = r.nodes(id)? else {
-                return Err(invalid());
+    // Exclude declarations that could change builtin lookup on either side
+    // of a forwarding edge. Alias actuals are checked in the caller's scope.
+    for summary in std::iter::once(resolver.summary()).chain(resolver.imports().summaries()) {
+        let module = ModuleId::new(
+            mizar_session::PackageId::new(&summary.module.package_id),
+            mizar_session::ModulePath::new(&summary.module.module_path),
+        );
+        let (original, env) = resolver.source(&module).ok_or_else(invalid)?;
+        let reader = Reader(original);
+        let list = source_items(original, env)?;
+        for id in reader.children(list, &K::ItemList)? {
+            let id = match reader.kind(id)? {
+                K::ImportItem | K::ExportItem | K::TypeAliasDeclaration => continue,
+                K::DefinitionBlockItem
+                    if reader.nodes(id)?.iter().all(|&child| {
+                        matches!(
+                            reader.kind(child),
+                            Ok(K::Token(_)
+                                | K::DefinitionParameter
+                                | K::TemplateParameter
+                                | K::TypeAliasDeclaration)
+                        )
+                    }) =>
+                {
+                    continue;
+                }
+                K::VisibleItem => reader.parts::<2>(id, &K::VisibleItem)?[1],
+                _ => id,
             };
-            if symbol.kind() != SymbolKind::Theorem
-                || symbol.visibility() != mizar_resolve::env::Visibility::Public
-                || statement.replace(*formula).is_some()
-            {
-                return Err(invalid());
+            if reader.kind(id)? != &K::TheoremItem {
+                return Err("unsupported theorem context".into());
+            }
+            if &module != resolver.entry() {
+                continue;
+            }
+            let symbol = declaration_at(symbols, r.range(id)?)?;
+            if symbol.symbol().local().as_str() == origin {
+                let [_, _, _, formula, ..] = r.nodes(id)? else {
+                    return Err(invalid());
+                };
+                if symbol.kind() != SymbolKind::Theorem
+                    || symbol.visibility() != mizar_resolve::env::Visibility::Public
+                    || statement.replace(*formula).is_some()
+                {
+                    return Err(invalid());
+                }
             }
         }
+        aliases.insert(module, source_type_aliases(original)?);
     }
+    let types = ModuleTypes { resolver, aliases };
     let formula = statement.ok_or_else(invalid)?;
     let mut checker = Definitions {
         r: Reader(source),
@@ -2435,25 +2491,21 @@ pub fn check_public_statement(
         structures: BTreeMap::new(),
         result: false,
     };
-    let body = checker.formula(formula)?;
-    // Both builtin domains have a true logical guard, but remain distinct API types.
+    // The logical guards are identical. Retain each static domain, even
+    // when its variable does not occur in the body.
     let mut domains = Vec::new();
-    let mut pending = vec![formula];
-    while let Some(id) = pending.pop() {
-        if r.kind(id)? == &K::QuantifierVariableSegment {
-            let [names @ .., _, ty] = r.nodes(id)? else {
-                return Err(invalid());
-            };
-            let head = r.only(*ty, &K::TypeExpression)?;
-            let domain = r.text(r.only(head, &K::TypeHead)?)?;
-            domains.extend(std::iter::repeat_n(
-                domain.to_owned(),
-                r.separated(names)?.len(),
-            ));
+    let body = checker.formula_with_domains(formula, &mut |ty| {
+        let builtin = types.expand(&r, ty)?;
+        let (name, radix) = if builtin == BuiltinId::language_core("set")? {
+            ("set", Radix::Set)
+        } else if builtin == BuiltinId::language_core("object")? {
+            ("object", Radix::Object)
         } else {
-            pending.extend(r.nodes(id)?.iter().rev());
-        }
-    }
+            return Err(invalid());
+        };
+        domains.push(name.to_owned());
+        Ok(Some(radix))
+    })?;
     Ok((body, domains))
 }
 
@@ -2709,7 +2761,11 @@ fn read_definitions(
                 K::DefinitionParameter | K::RegistrationParameter => {
                     let [kw, segment, semi] = r.parts(part, r.kind(part)?)?;
                     r.tokens(&[(kw, "let"), (semi, ";")])?;
-                    parameters.extend(d.bind(segment, true)?.into_iter().map(|(_, g)| g));
+                    parameters.extend(
+                        d.bind(segment, true, &mut |_| Ok(None))?
+                            .into_iter()
+                            .map(|(_, g)| g),
+                    );
                     owner = false;
                 }
                 K::AssumptionStatement if assumption == E::True => {
