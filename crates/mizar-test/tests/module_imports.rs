@@ -262,6 +262,34 @@ theorem Trans: for X,Y,Z being set st X c= Y & Y c= Z holds X G.c= Z by G.Subset
 }
 
 #[test]
+fn imported_nullary_functor_respects_visibility() {
+    let w = Workspace::new();
+    let client = "import .zero as FolSyntax;";
+    w.write("app/src/client.miz", client);
+    let zero = "definition func FolZeroDef: fol_zero -> set equals {}; end;";
+    for public in [zero.to_owned(), zero.replace("func", "public func")] {
+        w.write("app/src/zero.miz", &public);
+        let graph = w.load(client, &BTreeMap::new()).unwrap();
+        let visible = graph.imports().visible_symbols().unwrap();
+        let [(_, owner, row, path)] = visible.as_slice() else {
+            panic!("expected one visible functor")
+        };
+        assert_eq!(owner.package_id, w.entry.package().as_str());
+        assert_eq!(owner.module_path, "zero");
+        assert_eq!(path, &["FolSyntax", "fol_zero"]);
+        assert_eq!(row.declaration_kind, "functor");
+        assert!(row.proof_status.is_none());
+
+        let saved = saved_summaries(&graph);
+        w.load(client, &saved).unwrap();
+        w.write("app/src/zero.miz", &zero.replace("func", "private func"));
+        assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+        let private = w.load(client, &BTreeMap::new()).unwrap();
+        assert!(private.imports().visible_symbols().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn private_and_hidden_names_do_not_retry() {
     let w = Workspace::new();
     let client = "import old.facts as F; theorem Client: thesis by F.Fact;";
