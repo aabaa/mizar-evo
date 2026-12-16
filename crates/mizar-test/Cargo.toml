@@ -22,6 +22,8 @@ mizar-syntax = { path = "../mizar-syntax" }
 mizar-vc = { path = "../mizar-vc" }
 
 [dev-dependencies]
+mizar-codegen = { path = "../mizar-codegen", features = ["nat-sequence"] }
+rug = { version = "1.30", default-features = false, features = ["integer"] }
 mizar-driver = { path = "../mizar-driver" }
 serde_json = "1"
 mizar-build = { path = "../mizar-build" }

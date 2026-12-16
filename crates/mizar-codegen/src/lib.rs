@@ -1,4 +1,4 @@
-//! Rust emission for the authenticated Boolean fragment of the shared CFG.
+//! Rust emission for the authenticated Boolean CFG and optional native value operations.
 #![forbid(unsafe_code)]
 
 use mizar_core::{
@@ -15,6 +15,52 @@ use mizar_vc::generator::BooleanAlgorithmValidation;
 use std::ops::Range;
 
 type SourceMap = Vec<(usize, Range<usize>)>;
+
+/// Rust operations on the standard Seq[Nat] representation (§3.0).
+/// Availability here grants no source declaration or executable admission.
+#[cfg(feature = "nat-sequence")]
+pub mod nat_sequence {
+    use rug::Integer;
+
+    fn validate(values: &[Integer]) -> Result<(), &'static str> {
+        if values.iter().any(Integer::is_negative) {
+            return Err("negative Nat element");
+        }
+        Ok(())
+    }
+
+    /// Transfer the sequence and its new element, retaining the original prefix.
+    pub fn append(mut values: Vec<Integer>, value: Integer) -> Result<Vec<Integer>, &'static str> {
+        validate(&values)?;
+        if value.is_negative() {
+            return Err("negative Nat element");
+        }
+        values.push(value);
+        Ok(values)
+    }
+
+    pub fn len(values: &[Integer]) -> Result<Integer, &'static str> {
+        validate(values)?;
+        Ok(Integer::from(values.len()))
+    }
+
+    pub fn last_index(values: &[Integer]) -> Result<Option<Integer>, &'static str> {
+        let n = len(values)?;
+        Ok((!n.is_zero()).then(|| n - 1))
+    }
+
+    /// A valid Nat too large for usize is beyond every Vec index.
+    pub fn get<'a>(
+        values: &'a [Integer],
+        index: &Integer,
+    ) -> Result<Option<&'a Integer>, &'static str> {
+        validate(values)?;
+        if index.is_negative() {
+            return Err("negative Nat index");
+        }
+        Ok(index.to_usize().and_then(|i| values.get(i)))
+    }
+}
 
 /// Return a direct Rust export and its line-to-source byte ranges.
 pub fn emit_boolean(

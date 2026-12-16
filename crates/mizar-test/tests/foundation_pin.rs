@@ -5,6 +5,7 @@ use std::{
 };
 
 use mizar_build::planner::{CargoPackage, CargoPackageKey, read_cargo_workspace};
+use mizar_codegen::nat_sequence;
 use mizar_frontend::{
     lexical_env::{
         FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
@@ -19,6 +20,7 @@ use mizar_session::{
     SnapshotRegistry, SourceInput, SourceOrigin, SourceOriginInput, ToolchainInfo, WorkspaceRoot,
     hash_text, normalize_source_path,
 };
+use rug::Integer;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -3136,11 +3138,62 @@ fn finite_graph_guards_cover_empty_lengths_slices_tuples_sums_and_exact_keys() {
 }
 
 #[test]
+fn finite_nat_sequence_preserves_exact_borrowed_values_and_prefixes() {
+    let zero = Integer::from(0);
+    assert_eq!(nat_sequence::len(&[]).unwrap(), zero);
+    assert_eq!(nat_sequence::last_index(&[]).unwrap(), None);
+    assert_eq!(nat_sequence::get(&[], &zero).unwrap(), None);
+
+    let large: Integer = (Integer::from(1) << 130_u32) + 1;
+    let original = nat_sequence::append(Vec::new(), large.clone()).unwrap();
+    let saved = nat_sequence::get(&original, &zero).unwrap().unwrap();
+    let pair = nat_sequence::append(original.clone(), zero.clone()).unwrap();
+    let result = nat_sequence::append(pair, large.clone()).unwrap();
+    assert_eq!(saved, &large);
+    assert_eq!(nat_sequence::len(&original).unwrap(), 1);
+    assert_eq!(nat_sequence::len(&result).unwrap(), 3);
+    assert_eq!(nat_sequence::last_index(&result).unwrap(), Some(2.into()));
+    assert_eq!(nat_sequence::get(&result, &zero).unwrap(), Some(saved));
+    assert_eq!(nat_sequence::get(&result, &1.into()).unwrap(), Some(&zero));
+    assert_eq!(nat_sequence::get(&result, &2.into()).unwrap(), Some(&large));
+    // Truncation would incorrectly return the stored zero at index 1.
+    assert_eq!(nat_sequence::get(&result, &large).unwrap(), None);
+}
+
+#[test]
+fn finite_nat_sequence_refuses_invalid_inputs_before_lookup() {
+    let zero = Integer::from(0);
+    let negative = Integer::from(-1);
+    assert!(nat_sequence::append(Vec::new(), negative.clone()).is_err());
+    assert!(nat_sequence::get(&[], &negative).is_err());
+    let invalid = vec![zero.clone(), negative];
+    assert!(nat_sequence::len(&invalid).is_err());
+    assert!(nat_sequence::last_index(&invalid).is_err());
+    assert!(nat_sequence::get(&invalid, &zero).is_err());
+    assert!(nat_sequence::get(&invalid, &2.into()).is_err());
+    assert!(nat_sequence::append(invalid, zero).is_err());
+}
+
+#[test]
 fn finite_sequence_append_preserves_present_zero() {
-    // Exercise the Rust representations on machine-sized naturals only.
+    // Compare the machine-sized reference with the exact Rust operations.
     // The X-DATA source pin supplies no executable Algorithm binding.
     let root = finite_root();
     assert!(finite_snapshot_matches_pin(&root));
+    let numeric: Value =
+        serde_json::from_slice(&fs::read(root.join("foundation/numeric-interface.json")).unwrap())
+            .unwrap();
+    assert_eq!(numeric["boundaries"]["native_available"], false);
+    assert!(
+        numeric["representations"]["Nat"]["identity"]
+            .as_str()
+            .unwrap()
+            .contains("rug::Integer/GMP")
+    );
+    assert_eq!(
+        numeric["representations"]["Nat"]["validity"],
+        "v>=0, with no machine maximum"
+    );
     let packet = finite_packet(&root);
     let representations = packet["representations"].as_array().unwrap();
     for (declaration, rust) in [
@@ -3187,9 +3240,22 @@ fn finite_sequence_append_preserves_present_zero() {
             values.iter().copied().enumerate().collect::<Vec<_>>(),
             graph
         );
+        let mut exact = Vec::new();
+        for &element in values {
+            exact = nat_sequence::append(exact, Integer::from(element)).unwrap();
+        }
+        assert_eq!(nat_sequence::len(&exact).unwrap(), graph.len());
+        assert_eq!(
+            nat_sequence::last_index(&exact).unwrap(),
+            graph.last().map(|&(i, _)| Integer::from(i))
+        );
         for i in (0..=graph.len()).chain([usize::MAX]) {
             let (n, last, value) = observe(values, i);
             assert_eq!((n, last), (graph.len(), graph.last().unwrap().0));
+            assert_eq!(
+                nat_sequence::get(&exact, &Integer::from(i)).unwrap(),
+                value.map(Integer::from).as_ref()
+            );
             let tag_and_payload = value.map_or((0, 0), |x| (1, x));
             match graph.iter().find(|&&(key, _)| key == i) {
                 Some(&(_, x)) => assert_eq!(tag_and_payload, (1, x)),

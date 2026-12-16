@@ -245,6 +245,8 @@ Use the Base source itself in the local module, including its prelude, before im
 
 Base repeats the X-BASE pin and compatibility checks for each extension **before the consuming contract freezes**. X-REL and X-NUM can extend the initial source independently. X-DATA reconciles both against one lock. Compare inherited declaration identities and definitions across pins, then repin and rerun affected consumers on drift. These are reviewed source inputs only. X-STD later verifies reuse and executable Stdlib against the combined Foundation pin. X-MML and X-FORMAL check their own prerequisites.
 
+A-MAP, A-NUM, A-DATA and X-STD share the [first finite sequence example](mizar-core/en/tracer_computability.md#finite-operations-from-pilot_pair-to-pilot_reference_terms).
+
 ```mizar
 definition
   let X, Y be set;
