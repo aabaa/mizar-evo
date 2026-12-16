@@ -13,11 +13,8 @@ Authority is EN [3.5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec
 
 ## Boundary
 
-Close source, proof and consumer gaps after [X-REL](X-REL.md).
-Read its unchanged [relation declarations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz)
-as a local module in the 2026 Base fixture. Preserve the 2025 package and both pins. Reuse [edition-bound sequent intake](../../mizar-checker/en/source_sequent.md)
-and M-VIEW's guarded native [Kernel](../../mizar-kernel/en/checker.md)
-and [policy](../../mizar-proof/en/policy.md) boundary. Check declarations in order,
+Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally under edition 2026. Preserve the 2025 package and both pins.
+Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Check declarations in order,
 with scoped, ordered substitutions, complete guards and distinct static radices.
 Consume only prior admitted dependencies. Kernel checks constructive TG rules
 against actual formulas including extensionality, pairing, union, separation,
@@ -40,6 +37,9 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
 3. Reject a fresh self-reference at definition admission, forward dependencies,
    and unsupported or inconsistent descriptions. Distinguish existence from
    uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
+   For [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595), prove [listed object membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), direct pair equations and PairForms. Retain listed row premises for existential witnesses. Preserve open and block intake refusals.
+   Prove SameCode and separately [X-DATA](X-DATA.md) pair correspondence locally. Expand at most one cited unconditional equals definition per side and use extensionality for cited unordered pair laws.
+   Reject missing citations, changed pair laws or coordinates, unguarded calls and unwarranted nonmembership. [S-IMPORT](S-IMPORT.md) owns structure and property loading and separate public lemma reuse.
    Distinct functors can repeat a property. Duplicate suffixes on one owner still fail.
 4. Check all overlapping guards for equivalent means or equal terms and
    prove the otherwise branch under the negation of their union. Refuse

@@ -1028,7 +1028,11 @@ functor equation with trivial parameter guards and that literal as its value.
 For nonempty `Enumeration`, check every element under the current guards.
 TG pairing gives a singleton and finite union adjoins each further element.
 Extensionality permits structural deduplication, including after substitution.
-Distinct terms need not denote distinct values. The full result guard still applies.
+A listed term discharges a membership goal. Keep such premises available for witnesses.
+For equality, compare at most one cited unconditional `equals` expansion per side.
+A cited two-argument description with the exact unordered pair membership law
+reduces to an enumeration by extensionality, including inside another pair.
+A mismatch leaves equality undecided. The full result guard still applies.
 
 `check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
 

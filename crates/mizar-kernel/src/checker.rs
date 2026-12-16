@@ -6130,6 +6130,11 @@ mod definitions {
                 let Some(r) = items.get(*i) else {
                     return e.clone();
                 };
+                // Extensionality identifies the cited two-element membership
+                // description with the enumeration, including equal actuals.
+                if pair_constructor(items, *i) {
+                    return Enumeration(args.iter().map(recur).collect());
+                }
                 if matches!(r.kind, K::Attribute | K::Mode | K::Predicate)
                     && r.parameters.iter().all(|g| *g == True)
                     && let Some(b) = unique_body(r)
@@ -6139,6 +6144,7 @@ mod definitions {
                 e.clone()
             }
             Member(_, s) if **s == EmptySet => falsehood(),
+            Enumeration(xs) => Enumeration(xs.iter().map(recur).collect()),
             Member(x, s) => {
                 if let App(i, args) = s.as_ref()
                     && row.citations.contains(i)
@@ -6317,6 +6323,8 @@ mod definitions {
         }
         let prove = |g: &E, fs: &[E]| prove_from(items, row, fs, g, fuel - 1);
         match &goal {
+            // Keep listed rows intact in premises for existential witnesses.
+            Member(x, s) => matches!(&**s, Enumeration(xs) if xs.contains(&**x)),
             And(a, b) => prove(a, &assumptions) && prove(b, &assumptions),
             All(v, p) => prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
             // A row supplies candidate witnesses. The entire instantiated
@@ -6337,6 +6345,24 @@ mod definitions {
                     && prove(&Implies(b.clone(), a.clone()), &assumptions)
             }
             Eq(a, b) => {
+                // Compare one explicit equation per side at the checked
+                // actuals. Different terms can still denote the same object.
+                let value = |term: &E| {
+                    if let App(i, args) = term
+                        && row.citations.contains(i)
+                        && let Some(r) = items.get(*i)
+                        && r.kind == K::Functor
+                        && r.equals
+                        && r.parameters.iter().all(|g| *g == True)
+                        && let Some(body) = unique_body(r)
+                    {
+                        return norm(&instantiate(body, args, None));
+                    }
+                    norm(term)
+                };
+                if value(a) == value(b) {
+                    return true;
+                }
                 // Extensionality only compares two already existing sets.
                 let x = Var(fresh);
                 let left = Member(Box::new(x.clone()), a.clone());
