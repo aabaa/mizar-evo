@@ -6173,6 +6173,29 @@ mod definitions {
     fn falsehood() -> E {
         Not(Box::new(True))
     }
+    // Open matching binders together, keeping outer variables distinct even
+    // inside guards. The shared variable never leaves this comparison.
+    fn alpha_equivalent(left: &E, right: &E) -> bool {
+        match (left, right) {
+            (Exists(v, p), Exists(w, q)) | (All(v, p), All(w, q)) => {
+                let mut fresh = usize::MAX;
+                while occurs(p, &Var(fresh)) || occurs(q, &Var(fresh)) {
+                    fresh -= 1;
+                }
+                alpha_equivalent(
+                    &replace_var(p, *v, &Var(fresh)),
+                    &replace_var(q, *w, &Var(fresh)),
+                )
+            }
+            (Not(p), Not(q)) => alpha_equivalent(p, q),
+            (And(a, b), And(c, d))
+            | (Or(a, b), Or(c, d))
+            | (Implies(a, b), Implies(c, d))
+            | (Iff(a, b), Iff(c, d)) => alpha_equivalent(a, c) && alpha_equivalent(b, d),
+            _ => left == right,
+        }
+    }
+
     // Expand only the cited, already checked laws. In particular an uncited
     // attribute, Mode or membership law remains an uninterpreted atom.
     fn normalize(items: &[DefinitionItem], citations: &[usize], e: &E, fuel: usize) -> E {
@@ -6267,7 +6290,7 @@ mod definitions {
                     Implies(..) if a == falsehood() || b == True || a == b => True,
                     Implies(..) if a == True => b,
                     Implies(..) if b == falsehood() => recur(&Not(Box::new(a))),
-                    Iff(..) if a == b => True,
+                    Iff(..) if alpha_equivalent(&a, &b) => True,
                     Iff(..) if a == True => b,
                     Iff(..) if b == True => a,
                     Iff(..) if a == falsehood() => recur(&Not(Box::new(b))),
@@ -6356,24 +6379,15 @@ mod definitions {
                 }
             }
         }
-        if boolean_consequence(&assumptions, &goal) {
+        if boolean_consequence(&assumptions, &goal)
+            || (matches!(goal, Exists(..))
+                && assumptions.iter().any(|p| alpha_equivalent(p, &goal)))
+        {
             return true;
         }
         let mut fresh = usize::MAX;
         while occurs(&goal, &Var(fresh)) || assumptions.iter().any(|p| occurs(p, &Var(fresh))) {
             fresh -= 1;
-        }
-        // A cited existential may use a different binder. Compare the complete
-        // guarded bodies at one fresh variable without exporting a witness.
-        if let Exists(v, p) = &goal {
-            let instance = replace_var(p, *v, &Var(fresh));
-            for fact in &assumptions {
-                if let Exists(w, q) = fact
-                    && replace_var(q, *w, &Var(fresh)) == instance
-                {
-                    return true;
-                }
-            }
         }
         // Existential elimination opens a fresh local witness, not a registration
         // fact. Its freshness is checked across the complete current sequent.

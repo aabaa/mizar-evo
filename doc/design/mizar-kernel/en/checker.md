@@ -1040,8 +1040,11 @@ Replay explicit blocks before simplifying the goal. Check each witness term
 under the local context even for a vacuous binder, then substitute it into
 the entire existential body including its guard. Check every child before
 admitting its claim. Only cited local facts enter the terminal proof.
-Existentials with different binder names agree when their complete normalized
-bodies match after opening both at one variable fresh across the sequent.
+For `iff` and reuse of an existential fact, compare the complete normalized
+formulas up to bound variable renaming. Open corresponding quantifiers of
+the same kind at a variable fresh for both bodies, including their guards.
+Keep outer references, free terms and resolved symbols distinct. No witness
+escapes the comparison.
 
 A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.
 
