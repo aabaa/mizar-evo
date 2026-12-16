@@ -156,6 +156,38 @@ A01 measures the development/runtime baseline; A06 supplies component and genuin
 
 Per-slice workload series reuse PERF instruments with fresh revision, host and toolchain records. Aggregate proof/inference, Algorithm VC, emitted Rust, compilation, IPC, run, copy, evidence, cancellation and reuse samples. Keep failures, tails and missing data visible. Reject toy, interpreter or older-revision timings as current baselines.
 
+### Cross-system performance evaluation (owner direction 2026-12-16)
+
+Reuse EXEC-05, PERF-A06/A08/C05/E04 and D12. Distinguish four comparison
+tracks:
+
+- Kernel replay of already generated, independently checkable evidence.
+- Frontend/elaboration, holding search fixed or excluding it where supported.
+- First proof discovery (ATP/SMT/SAT or tactics) with equivalent goals,
+  allowed premises and matched resource budgets.
+- Idiomatic source-to-accepted-artifact builds, including automation.
+
+Never compare one system's first search with another's replay as a
+verification-speed result. Measure first discovery and dependency-valid
+evidence reuse separately, preserving trust and checking obligations.
+For replay, include official Lean and representative high-performance
+independent Lean kernels where compatible; disclose acceptance scope,
+export format, import/I/O, parallelism and timing units.
+
+Match hardware, resources and mathematical semantics; pin and report
+tool versions. Report coverage, refusals, failures and timeouts alongside
+costs. Record phase wall/CPU time (including external solvers), peak RSS,
+evidence bytes and cold/warm/edit conditions. For proof productivity,
+record source tokens and, where applicable, AI generation tokens/time/cost
+and accepted proofs per fixed budget.
+
+For Algorithm execution, follow EXEC-05's matched native Rust/Lean
+comparisons; at least 90% of hand-written Rust throughput on representative
+matched workloads is an aspirational research target, not a universal
+promise or release gate. This direction adds no work package, dispatch,
+implementation mandate, numeric release threshold or change to current
+release priority.
+
 ### Cargo workspace freshness
 
 For S-SCALE, put the [Driver CLI](../../crates/mizar-driver/tests/cli.rs)
