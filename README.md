@@ -1,5 +1,7 @@
 # Mizar Evolution
 
+[Start here](doc/README.md) · [日本語](doc/tutorial/ja/README.md) · [Language specification](doc/spec/en/00.index.md) · [Research and talks](https://github.com/aabaa/mizar-evo-research)
+
 ***Building the Next Generation of Formal Mathematics Environment Using 50 Years of Heritage***
 
 Mizar, which began development in 1973, is one of the oldest interactive theorem provers (ITPs). For over five decades, it has played a vital role in formalization of mathematics. Throughout its long history, Mizar has built an extensive formal library called the Mizar Mathematical Library (MML). This library has significantly contributed to the precise description and verification of mathematical knowledge.
@@ -24,12 +26,12 @@ This is the place to discuss future directions for the Mizar language / system /
 
 The adopted architecture separates the processor from its libraries and independent assurance project:
 
-- **mizar-evo** — the language processor, proof verification, planned Rust code generation and tools.
-- [mizar-evo-base](https://github.com/aabaa/mizar-evo-base) — small shared Foundation and executable Stdlib, independent of the large mathematics library. Documentation-only bootstrap; packages and implementation remain planned.
+- **mizar-evo** — the language processor, proof verification, Rust code generation under development and tools.
+- [mizar-evo-base](https://github.com/aabaa/mizar-evo-base) — small shared Foundation and executable Stdlib, independent of the large mathematics library.
 - [mizar-evo-mml](https://github.com/aabaa/mizar-evo-mml) — advanced native mathematical library and release coverage inventory.
 - [mizar-evo-formal](https://github.com/aabaa/mizar-evo-formal) — independent formalization and translation validation.
 
-Base is shared by downstream projects; it does not depend on MML. See the [library strategy](doc/design/library_strategy.md). The four repositories retain the three formal release gates below.
+Base is shared by downstream projects; it does not depend on MML. See the [library strategy](doc/design/library_strategy.md). The four repositories share the three release gates below. [Research materials](https://github.com/aabaa/mizar-evo-research) are maintained separately and add no release gate.
 
 ## Formal release criteria
 
@@ -90,38 +92,14 @@ git worktree add ../mizar-evo-pre-rollback archive/pre-artifact-cache-rollback-2
 
 ## Project Layout
 
-```
-mizar-evo/
-├── README.md
-├── LICENSE
-├── logo/
-│   └── evo0.png
-│
-├── doc/
-│   ├── spec/              ← Language specification (external)
-│   │   ├── README.md
-│   │   ├── en/            Canonical English language specs
-│   │   │   ├── 00.index.md
-│   │   │   ├── 01.introduction.md
-│   │   │   ├── ...
-│   │   │   └── 24.documentation_generation.md
-│   │   └── ja/            Japanese companion language specs
-│   │
-│   ├── design/            ← Implementation specification (internal)
-│   │   ├── README.md
-│   │   ├── architecture/          Cross-cutting design decisions
-│   │   │   ├── README.md
-│   │   │   ├── reasoning_boundary.md
-│   │   │   ├── atp_interface_protocol.md
-│   │   │   └── atp_backend_integration.md
-│   │   └── <crate>/               Maps 1:1 to Rust source files
-│   │
-│   └── idea/              ← Design notes and ideas
-│       ├── algorithm_verification.md
-│       └── property_verification_and_atp.md
-│
-└── crates/                ← Rust workspace (to be created)
-```
+| Path | Contents |
+| --- | --- |
+| [crates/](crates/) | Rust workspace members |
+| [tests/](tests/) | Integration fixtures and coverage records |
+| [doc/](doc/README.md) | Reading paths, tutorials and documentation policy |
+| [doc/spec/](doc/spec/README.md) | Language specification in English and Japanese |
+| [doc/design/](doc/design/README.md) | Architecture, crate contracts and implementation plans |
+| [doc/publications/](doc/publications/) | Links to the research archive |
 
 ### AI-Driven Development
 
