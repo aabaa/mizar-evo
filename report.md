@@ -1,5 +1,62 @@
 # Phase 5b remaining estimate and historical Phase 4 plan
 
+## Remaining work at 2026-12-16
+
+At [PR #111](https://github.com/aabaa/mizar-evo/pull/111) all four initial paths had landed within their bounded scopes. **The base estimate is 12.6 service days to processor features and 146.7 to a possible release decision.** The estimate for independent validation of the first theorem rose from 5.9 to 8.6 service days. The strict export is available, but running the independent checker on it still requires capabilities beyond the Boolean examples.
+
+This [Issue #30 update](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7752254095) covers first-parent landings in `9123d0d0f..f7a80a203`, from December 14 03:49:57 to December 16 07:45:27 JST (51.93 calendar hours). The [ready order](doc/design/todo.md#ready-order), [completion gates](doc/design/todo.md#completion-gates) and [release criteria](doc/design/release_criteria.md) still govern. All three release gates are open.
+
+| Cumulative from cutoff | Worker hours, optimistic / base / stress | Service days, optimistic / base / stress | Change from [December 14](#remaining-work-at-2026-12-14), base days |
+|---|---:|---:|---:|
+| M1c | 41.6 / 131.2 / 725.2 | 2.3 / 8.6 / 100.0 | +2.7 |
+| Processor features | 65.3 / 197.3 / 974.1 | 3.4 / 12.6 / 134.3 | −9.9 |
+| G1 | 353.4 / 1,336.4 / 6,150.0 | 19.0 / 89.9 / 846.0 | −11.6 including the split below |
+| G2 | 360.0 / 1,362.6 / 6,276.6 | 19.4 / 91.7 / 863.4 | −9.8 against the previous joint G1/G2 window |
+| G3 and final Owner decision | 584.9 / 2,172.2 / 9,981.7 | 31.6 / 146.7 / 1,373.0 | −9.8 |
+
+Each row includes work sharing capacity up to that point. Do not sum rows. Changes compare displayed remaining budgets at different cutoffs. The previous G1 figure included G2 with no separate finish estimate. Service days allow 20 / 16 / 8 available hours, overlap, serial integration and specified decision reserves. Calendar dates remain unbounded by these scenarios if capabilities, approvals, proof scope or capacity change.
+
+### First paths against plan
+
+Calendar hours run from the December 14 baseline to each merge commit on December 15. Planned service days are cumulative. Planned worker hours use the individual [item estimates](#item-estimates). A1b and M1a shared one forecast window.
+
+| Verified scope | Planned service days | Calendar hours | Planned base worker h | Observed gross min | Of which listing + full min | Other min after known lock waits |
+|---|---:|---:|---:|---:|---:|---:|
+| [A1a #66](https://github.com/aabaa/mizar-evo/pull/66) Boolean Rust host and isolated runner | 0.9 / 2.0 / 13.2 | 21.20 | 11.8 | 71.9 | 3.0 + 12.6 | 56.4 |
+| [A1b #68](https://github.com/aabaa/mizar-evo/pull/68) exact Boolean E5, guarded clause use and publication | 1.3 / 3.2 / 21.4 | 23.25 | 11.8 | 75.0 | 3.2 + 13.9 | 57.8 |
+| [M1a #69](https://github.com/aabaa/mizar-evo/pull/69) quantified local theorem with development provenance | 1.3 / 3.2 / 21.4 | 24.12 | 8.3 | 130.8 | 8.9 + 38.4 | 69.7 |
+| [M1b #74](https://github.com/aabaa/mizar-evo/pull/74) strict two-module SubsetTrans citation | 1.8 / 4.1 / 29.9 | 27.55 | 7.1 | 66.8 | 3.7 + 14.2 | 48.9 |
+
+- Local `~/orchestration/runs/2026-12-{14,15}-mizar-*/run.log` creation to last write, whole seconds, for day 14 `a1a2`, `m1a2` and day 15 `a1b`, `m1a-land`, `m1a-final`, `m1b`. The six runs span 452.5 minutes. Their 344.4 summed minutes cover 262.8 distinct minutes with 81.7 overlapping (1.31×). Exclude earlier readiness attempts, prerequisite jobs and gaps from these worker totals. They cannot measure total project labor.
+- Command records on the checked trees give 18.8 minutes listing and 79.1 full across six runs. M1a alone spent 84.3 gross minutes in landing and final review, included above. Its three trees `243e7b954`, `32934b2ff`, `327811266` include the retest after #68. Deduct 13.7 recorded lock minutes there. The remaining 232.8 minutes include implementation, review, fixes, focused checks, other integration and any unidentified waits. Pure coding time is unknown.
+- The old forecast left TG work and waits unpriced. [Initial approval](https://github.com/aabaa/mizar-evo/issues/32#issuecomment-7681362312) came 3 h 19 min after the December 14 baseline. [Replacement approval](https://github.com/aabaa/mizar-evo/pull/59#issuecomment-7694594562) and [final Base approval](https://github.com/aabaa/mizar-evo/pull/58#issuecomment-7697083630) followed. The [exact Base request](https://github.com/aabaa/mizar-evo/pull/58#issuecomment-7696165985) took 28 min 48 s to decision. Concurrent work continued, so the net delay is unknown.
+
+### Remaining processor work
+
+Use the [coverage audit](doc/design/spec_coverage_audit.md#coverage-matrix) and landed contracts to size residual work. The following allowances are estimates in historical large pieces. They confer no coverage credit.
+
+| Area through feature completion | Landed scope and remaining constraints | Base pieces | Worker h, optimistic / base / stress |
+|---|---|---:|---:|
+| Mathematics | Local sequents, bounded actuals and imported aliases feed the vertical paths. Keep M-DEF 6, M-REG 4 and M-VIEW 3 for broader admission, dependent producers and views. [#109](https://github.com/aabaa/mizar-evo/pull/109) tested the local declaration limit. #111 replays supported imported rules. Templates and registration meet at root selection before implementation resolution and proof replay. | 87 | 14.0 / 47.9 / 285.3 |
+| Algorithm/Rust | Boolean state, calls, checked clauses and erasure work within their profiles. Reserve two each for A-STATE, A-CALL, A-CHECK and A-GHOST integration beyond them. Mapping, native bindings, numbers, data, loops and termination feed exports, composite evidence and packaging. | 101 | 12.2 / 50.5 / 330.8 |
+| Shared infrastructure | Edition-bound local intake, locked imports and [strict LRAT migration](https://github.com/aabaa/mizar-evo/pull/81) landed. Reserve S-IMPORT 2 and S-CLI 3 for broader imports and dispatch. Workspace checks and watch work on bounded inputs. [Command registration](https://github.com/aabaa/mizar-evo/pull/108) still needs S-DEPS and S-REFINE services. Cache, scheduling, editor, installation, trace and performance exits remain. | 83 | 21.7 / 67.0 / 270.1 |
+
+After the deductions above, M1a/b used 9.1 minutes per planned piece and A1a/b 5.7. [S-IMPORT #72](https://github.com/aabaa/mizar-evo/pull/72) used 9.5 (December 15 `s-import`, 87.6 gross less 7.2 listing and 13.9 full, seven pieces). The optimistic case rounds up these small samples. For scale, the S-CLI runs for #87, #96, #101, #103 and #108 used 12.2 gross hours including integration and waits (day 15 `s-cli`, `s-cli-int`, `next3` and day 16 `next10`, `next15`, `next17`), already beyond the old discounted allowance. Allow 12 / 33, 9 / 30 and 15 / 45 minutes per piece respectively for optimistic / base work including review and repair. The base assumption allows roughly three to five times the observed minutes per piece for new consumers, repeated reviews and repairs. Preserve historical stress costs and all original rates for S-TRACE, S-PERF, S-SCALE, external work and gates.
+
+### Independent work and bottlenecks
+
+- **M1c.** [#88](https://github.com/aabaa/mizar-evo/pull/88) binds the strict production obligations P and separate validity evidence. [Formal #73](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7751771449) passed 17 Python checks and rejected 400 + 968 substitutions on two saved inputs. Its Algorithms remain drafts. [The pinned tool](https://github.com/aabaa/mizar-evo/pull/105) cannot parse the pair. Budget the full 4.8 / 9.5 / 27.4 direct hours once. Allow for [actual representation, traversal, runtime and codec needs](https://github.com/aabaa/mizar-evo/pull/98) before the pilot. Require independent source fidelity, authentic imports, resolution, typing, obligations R, complete P ⇒ R coverage, refusals and separate production validity. Pin decisions and additional missing capabilities are unpriced.
+- **G1 and G2.** [MML #4](https://github.com/aabaa/mizar-evo-mml/pull/4) supplies an inventory design. Retain X-ORDER acceptance for order, scope, Base overlap and `core.in` alignment. Under [MML #3](https://github.com/aabaa/mizar-evo-mml/issues/3#issuecomment-7752247766), allow the two-citation client, missing-premise control and early ports alongside processor work after acceptance. Keep all 100 ordered articles plus prerequisites and supplements budgeted. No partial article counts. X-MML needs X-STD and working dependency and refinement tools for final checks. Its corpus drives S-SCALE, measured budgets, install and equivalence at G1 and separate full-library validation at G2.
+- **G3.** After G2 and X-FORMAL, validate the compatible corpus and its dependencies with the proved Tracer and Translation Checker. At base the remaining Formal work after the joint corpus window alone costs 747 worker hours before 62.8 for G3. This dominates the tail. Only the Owner can release. Keep the [external assumptions](#estimation-method-and-limits) until MML reports article-specific work and waits apart from shared setup, and Formal reports mechanically accepted independent proofs and actual execution. Reprice each separately as samples arrive.
+
+### Reproducing the scenarios
+
+Use the [historical windows](#two-lane-schedule-and-critical-path) as capacity accounting only. Apply the [membership changes](doc/design/todo.md#membership-amendment-proposal) once and retain eight S-TRACE pieces. Override partial counts above before historical rounding. Replace windows 4–12 with S-IMPORT and S-CLI opposite X-ORDER and eight X-MML pilot pieces. Keep 13–19 without the delivered X-DATA pin. Charge M1c alone just after window 17 as a conservative proxy for executable readiness through A-PACK. The [pilot](doc/design/todo.md#first-source-pairs-to-freeze) still depends on demonstrated capabilities. This allocation sets no new dependency or dispatch order. Earlier capability evidence can bring it forward.
+
+Through features use the larger lane or the sum divided by 1.30 / 1.15 / 1, whichever is greater. Discount overlap for shared writers and serialized builds. Keep [integration reserves](#resource-and-calendar-calculation) per window, including separate listing and regression capacity. At base, 197.3 hours including 31.9 for X-ORDER, pilot ports, M1c and X-STD become 172.8 scheduled plus 29.1 integration. Serial workers would need 14.1 days. At one hour per repriced piece with base overlap the estimate rises to 18.4 days.
+
+Keep 20–23 serial, splitting 21 into S-SCALE plus G1, then G2 for accounting only. Keep one decision reserve at G1 and one at final judgment. Subtract the pilot ports from X-MML and retain the quarter split of X-FORMAL excluding M1c. The shorter feature estimate reflects landed work and revised processor rates. Base release work still includes 198.9 serial integration hours on top of 2,147.7 scheduled hours. Neither article nor independent proof throughput has been measured here.
+
 ## Remaining work at 2026-12-14
 
 Cutoff: main `9123d0d0f`, after [TG-PIN proposal #41](https://github.com/aabaa/mizar-evo/pull/41). This updates the first-four-task forecast recorded in `ada52aefa`, which is absent from the current report. Omit recovery and the landed S-PKG, SAT-EVAL, S-FRONT, SAT-CHECK, S-POL, X-BASE, X-NUM, X-REL, X-DATA and S-CLAIM work. Source handoffs discharge only their own pin scope; mathematical admission and executable consumers retain their budgets. Give no completion credit to unlanded work or the TG proposal.
