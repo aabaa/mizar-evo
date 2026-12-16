@@ -73,10 +73,10 @@ Require an explicit baseline until publication history can establish a release
 or permit a merge base. Pair owned public names across versions,
 retaining the defining package, version and checkout-relative path or Cargo
 source of forwarded dependencies. Compare expanded type slots, checked local
-builtin theorem formulas and [local definition interfaces](../../mizar-checker/en/source_sequent.md#local-definitions).
+builtin theorem formulas and [local and imported definition interfaces](../../mizar-checker/en/source_sequent.md#local-definitions).
 Normalize bound variables by position. In each definition fingerprint, replace
-earlier applications with the referenced fingerprint and ordered arguments
-before sorting enumeration elements. Retain private dependencies but pair only
+applications with the original module and package, checked fingerprint and
+ordered arguments before sorting enumeration elements. Ordinary imports add no API rows. Retain private dependencies but pair only
 public rows. Refuse unsupported declarations or missing evidence.
 Report structural changes, edition increases and short bumps under §22.6.6.
 Only `--check` gates an insufficient increment. Exercise both output modes,

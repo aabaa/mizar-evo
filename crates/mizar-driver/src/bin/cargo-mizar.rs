@@ -719,6 +719,26 @@ impl Analysis {
     fn surface(&self, checkout: &Path) -> AnalysisResult<BTreeMap<String, mizar_session::Hash>> {
         use mizar_checker::source_sequent::{check_definition_interfaces, check_public_statement};
         use mizar_resolve::env::SymbolKind;
+        let package_origin = |id: &ModuleId| -> AnalysisResult<String> {
+            let (key, pkg) = self
+                .packages
+                .iter()
+                .find(|(_, p)| &p.package_id == id.package())
+                .ok_or("missing API package")?;
+            Ok(if key == &self.owner {
+                key.name.clone()
+            } else {
+                let location = if key.source == pkg.package_id.as_str() {
+                    pkg.root
+                        .strip_prefix(checkout)?
+                        .to_str()
+                        .ok_or("non-Unicode origin")?
+                } else {
+                    &key.source
+                };
+                format!("{}@{}#{location}", key.name, key.version)
+            })
+        };
         let mut api = BTreeMap::new();
         for owner in &self.selected {
             let graph = &self.graphs[owner];
@@ -740,28 +760,14 @@ impl Analysis {
             }
             for id in modules {
                 let g = self.graphs.get(&id).ok_or("missing re-export source")?;
-                let (source, symbols) = g.source(&id).ok_or("missing API source")?;
-                let (key, pkg) = self
-                    .packages
-                    .iter()
-                    .find(|(_, p)| &p.package_id == id.package())
-                    .ok_or("missing API package")?;
+                let (_, symbols) = g.source(&id).ok_or("missing API source")?;
                 let mut prefix = format!("{}.{}", self.owner.name, owner.path().as_str());
                 if &id != owner {
-                    let origin = if key == &self.owner {
-                        key.name.clone()
-                    } else {
-                        let location = if key.source == pkg.package_id.as_str() {
-                            pkg.root
-                                .strip_prefix(checkout)?
-                                .to_str()
-                                .ok_or("non-Unicode origin")?
-                        } else {
-                            &key.source
-                        };
-                        format!("{}@{}#{location}", key.name, key.version)
-                    };
-                    prefix = format!("{prefix} export {origin}.{}", id.path().as_str());
+                    prefix = format!(
+                        "{prefix} export {}.{}",
+                        package_origin(&id)?,
+                        id.path().as_str()
+                    );
                     api.insert(prefix.clone(), hash_text("module"));
                 }
                 let inventory = g.public_inventory().ok_or("incomplete public inventory")?;
@@ -776,7 +782,7 @@ impl Analysis {
                     )
                 }) {
                     let mut prior = Vec::new();
-                    for (item, header) in check_definition_interfaces(source, symbols)? {
+                    for (item, header) in check_definition_interfaces(g)? {
                         let mut scope = (0..item.parameters.len()).collect();
                         let mut project = |expr| formula(expr, &mut scope, Some(&prior));
                         let parameters = item
@@ -789,6 +795,8 @@ impl Analysis {
                             cases.push((project(guard)?, project(value)?));
                         }
                         let value = json!([
+                            package_origin(item.symbol.module())?,
+                            item.symbol.module().path().as_str(),
                             header,
                             parameters,
                             project(&item.assumption)?,
@@ -799,7 +807,10 @@ impl Analysis {
                         ]);
                         let fingerprint = hash_text(&value.to_string());
                         prior.push(fingerprint.to_lower_hex());
-                        definitions.insert(item.symbol.local().as_str().to_owned(), fingerprint);
+                        if item.symbol.module() == &id {
+                            definitions
+                                .insert(item.symbol.local().as_str().to_owned(), fingerprint);
+                        }
                     }
                 }
                 for row in inventory {

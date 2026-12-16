@@ -1,7 +1,7 @@
 # Task S-DEPS: Cargo dependency and compatibility commands
 
 Canonical language: English. [Japanese pointer](../ja/S-DEPS.md).
-Full after #117 for a new Checker output and semantic class.
+Full after #124 for cross-module Checker input and visibility refusals.
 Owner [mizar-driver](../../mizar-driver/en/00.crate_plan.md#task-index). Ready after [S-CLI](S-CLI.md) and [S-IMPORT](S-IMPORT.md). Consumers are Cargo users.
 Apply EN §§6–7, 9–11, [S-DEPS](../../todo.md#ready-order), [Q5-7](../../spec_phase4_19a_decisions.md),
 [§12.2–6](../../../spec/en/12.modules_and_namespaces.md),
@@ -18,17 +18,15 @@ for actual source edges, declarations and interfaces. Apply enabled rules before
 Keep analysis read-only, deterministic and separate from proof. Reject collisions and incomplete inputs.
 Pair by owner, module, public kind and name, never ordinal or signature. Preserve dependency versions
 and sources through forwarding. Compare expanded alias slots, closed builtin theorem statements with
-ordered binder domains and checked local mathematical definitions. Header tokens alone cannot establish compatibility.
+ordered binder domains and checked local and imported mathematical definitions. Header tokens alone cannot establish compatibility.
 No source diff, alias matching, second resolver, proof acceptance, new axioms, execution authority,
 trace changes or editing. Defer registry acquisition, unsupported surfaces including computational exports
 without evidence, complete proof footprints, publication and --rdeps. Keep [chapter 23](../../spec_coverage_audit.md#coverage-matrix) partial.
 
-Extend groups 4–6, CLI comparison, [Checker](../../mizar-checker/en/source_sequent.md#local-definitions)
-projection, Resolve inventory and owner text. Close the subset-only comparison gap for local
-definition blocks with predicates, functors, attributes and modes. Check ordered domains,
-labels, patterns, guards, assumptions, branches, properties and earlier applications including
-private dependencies. Separate proof obligations from the interface. Defer mixed definition
-contexts, imports within producers, overloads, refinements, registration and structure semantics. Retain local version tags without treating them as publication.
+For groups 4–6 [Checker](../../mizar-checker/en/source_sequent.md#local-definitions) replays predicates, functors,
+attributes and modes in each producer's locked scope. Retain private dependencies and original module and
+package identity through forwarding. Ordinary imports add no public rows. Defer mixed contexts, overloads,
+refinements, registrations and structures. Local version tags do not establish publication.
 
 ## Matrix and exit
 
@@ -42,18 +40,18 @@ and [local definitions](../../../../crates/mizar-test/tests/foundation_pin/m_seq
 2. Compose deny, allow union and limits. Test component boundaries, equality, disabled and absent policies,
    shortest ordered witnesses and build refusal.
 3. Reject malformed or disabled-invalid policies, foreign selections, missing imports, illegal exports and cycles.
-4. Compare Git baseline and working package. Include each definition kind and forwarding. Ignore proof, comment, layout, local alias churn and unused
-   private aliases. Equivalent private, qualified, forwarded and parameterized domains compare equal.
-   Rename binders and insert an unrelated earlier definition. Report compatible additions and smallest version. Repeat JSON.
-5. Distinguish statement change from removal and addition. Reject accidental pairing across origins.
-   Detect changes behind unchanged aliases, including unused binder domains. Loss of public visibility
-   removes the identity. Test maximum bump, advisory and --check. Edition increase alone requires MAJOR
-   and W0305. Gate a short bump. Change the checked subset formula, domains, defining label,
-   guards, body and a used helper. Require paired MAJOR changes and distinguish visibility loss.
-6. Refuse unavailable baselines, incomplete interfaces, unsupported contexts, invalid or ill-typed erased
-   actuals, hidden qualifiers and ambiguous bindings on either side. For bare versions require one commit
-   across plain and v-prefixed tags and the matching locked version. Exercise annotated tags, conflicts,
-   mismatches and explicit Git refs. Reject ill-typed, circular and unsupported definitions.    Preserve source, lock and checkout. Do not build clients.
+4. Compare Git and working versions for each kind, including [Base relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) definitions.
+   Ignore proofs, comments, layout, binder renames, unrelated earlier definitions, unused imports and private aliases.
+   Equivalent private, qualified, forwarded and parameterized domains, alias changes and duplicate routes to one
+   origin compare equal. Report compatible additions and smallest version. Repeat JSON.
+5. Changing statements, the subset formula, domains (even unused or aliased), defining labels, guards, bodies
+   or used helpers requires paired MAJOR changes. Propagate imports through dependent definitions and exports.
+   Distinguish equal bodies at different origins. Visibility loss removes an identity. Test maximum bump,
+   advisory and --check, short bumps and an edition increase alone (MAJOR, W0305).
+6. Refuse unavailable baselines, incomplete interfaces, invalid or ill-typed erased actuals, hidden qualifiers,
+   private or unforwarded names, ambiguity, wrong domains, circular definitions and unsupported or mixed contexts
+   on either side. Require one commit across plain and v-prefixed tags and a matching locked version for bare
+   versions. Cover annotated tags, conflicts, mismatches and explicit refs. Preserve source, lock and checkout. Do not build clients.
 
 Require independent intent, specialist and integrated review. Run format, affected and workspace Clippy,
 both lint policies, Build, Resolve, Checker, Driver, import and alias tests, CLI smoke and full regression

@@ -67,12 +67,15 @@ each quantifier. The expanded domain determines operand types and remains in
 binder order alongside the closed builtin formula, even for unused variables.
 Ignore proof tails. This creates no sequence, assumption, citation or accepted claim.
 
-`check_definition_interfaces` replays local definition blocks for comparison.
+`check_definition_interfaces` replays the locked definition graph for comparison.
+Check each original once before its users, with its own import and export prelude.
+Only public roots in that module's visible surfaces enter imported lookup.
+Aliases and forwarding supply qualifiers for the same original slot.
 Pair each predicate, functor, attribute or mode candidate with its ordered
 parameter and quantifier domains, pattern kind, head and defining label.
 Include guards, assumptions, cases and properties. Keep private items in
-sequence order for application lookup. Reject imports, mixed contexts and
-overloads. This query neither discharges obligations nor supplies proof evidence.
+sequence order for application lookup. Reject ambiguous or hidden references,
+mixed contexts and overloads. This query neither discharges obligations nor supplies proof evidence.
 
 `check_source_definitions` uses the same edition and symbol replay. It returns a sealed
 `DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices
