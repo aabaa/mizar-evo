@@ -380,7 +380,9 @@ Resolver は公開 header と label を published view と合成する。与え�
 Checker 用に元の宣言・束縛 node を保持する。`ModuleResolver::import_views` は各モジュール固有の
 公開済みビューを依存順に返す。末尾は entry の `imports()` と同じビューである。
 Entry の参照表では有効な局所宣言、可視 alias、
-呼出しと述語記法の signature ごとの shadowing を使う。修飾の有無にかかわらず、引数なしの
+呼出しと述語記法の signature ごとの shadowing を使う。
+前置述語の適用は先頭の述語名を一つの参照として扱う。定義の引用はラベル名前空間で
+独立に解決し、いずれも宣言元の記号を保持する。修飾の有無にかかわらず、引数なしの
 Functor は Algorithm の事後条件で予約された result を含む局所束縛を優先してから解決する。
 結果型で候補を区別しない。公開名がなくても非公開宣言の使用は拒否する。
 隠れた修飾名で import に再試行しない。

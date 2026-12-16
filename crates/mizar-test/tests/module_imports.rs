@@ -160,6 +160,246 @@ fn imported_predicate_and_label_share_the_original_declaration() {
     );
 }
 
+fn predicate_client(w: &Workspace, text: &str) -> ModuleResolver {
+    w.write("app/src/client.miz", text);
+    w.load(text, &BTreeMap::new()).unwrap()
+}
+
+fn reject_predicate(w: &Workspace, text: &str, reference: &str, replay: &str) {
+    let graph = predicate_client(w, text);
+    assert_eq!(check_module_references(&graph).unwrap_err(), reference);
+    assert_eq!(
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+            .unwrap_err(),
+        replay
+    );
+}
+
+// EN §§9.3, 12.3–6, 16.5. Formal #83's two modules, including its repeated actual.
+#[test]
+fn imported_prefix_predicate_checks_the_cited_definition() {
+    use mizar_checker::source_sequent::{
+        DefinitionExpr::*, DefinitionStep::Thus, check_imported_definitions,
+    };
+    let w = Workspace::new();
+    let sub = "definition
+  let A, B be set;
+  pred FolSubsetDef: fol_subset(A, B) means
+    for x being object st x in A holds x in B;
+end;";
+    let client = "import .sub;
+theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
+    let check = |graph: &ModuleResolver| {
+        check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+    };
+    w.write("app/src/sub.miz", sub);
+    w.write("app/src/facade.miz", "import .sub; export sub;");
+    for text in [
+        client.to_owned(),
+        client
+            .replace(".sub;", ".facade as F, .sub;")
+            .replace("fol_subset", "F.fol_subset")
+            .replace("by ", "by F."),
+    ] {
+        let cold = predicate_client(&w, &text);
+        let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+        for graph in [&cold, &warm] {
+            let refs = check_module_references(graph).unwrap();
+            let sequence = check_imported_definitions(graph).unwrap();
+            let [predicate, theorem] = sequence.items() else {
+                panic!("one original and one client")
+            };
+            assert_eq!(predicate.symbol.module().path().as_str(), "sub");
+            assert_eq!(refs.iter().count(), 2);
+            for (_, row) in refs.iter() {
+                assert!(
+                    matches!(row.resolution(), NameResolution::Resolved(target) if target.symbol() == &predicate.symbol)
+                );
+            }
+            assert_eq!(theorem.citations, [0]);
+            let [(True, All(x, body))] = theorem.cases.as_slice() else {
+                panic!("quantified client")
+            };
+            assert_eq!(**body, App(0, vec![Var(*x), Var(*x)]));
+            assert!(check(graph).unwrap().is_empty());
+        }
+    }
+
+    reject_predicate(
+        &w,
+        &client.replace("FolSubsetDef", "Missing"),
+        "name.unresolved: Missing",
+        "checker.definition.citation",
+    );
+    for text in [
+        client.replace(" by FolSubsetDef", ""),
+        client.replace("holds fol_subset", "holds not fol_subset"),
+    ] {
+        let graph = predicate_client(&w, &text);
+        check_module_references(&graph).unwrap();
+        assert_eq!(check(&graph).unwrap_err(), "kernel.theorem.unproved");
+    }
+
+    // A visible theorem competes for the label even though it contributes no
+    // definition slot. Qualification must remove just that competitor.
+    w.write(
+        "app/src/other.miz",
+        "theorem FolSubsetDef: for x being set holds x = x;",
+    );
+    let collision = client.replace(".sub;", ".sub, .other;");
+    reject_predicate(
+        &w,
+        &collision,
+        "name.ambiguous: FolSubsetDef",
+        "checker.definition.ambiguous",
+    );
+    let graph = predicate_client(&w, &collision.replace("by ", "by sub."));
+    check_module_references(&graph).unwrap();
+    assert!(check(&graph).unwrap().is_empty());
+
+    // EN §§9.3, 14.2.1. A different operand pattern needs its own notation.
+    let infix = client.replace("fol_subset(A,A)", "A fol_subset A");
+    reject_predicate(
+        &w,
+        &infix,
+        "checker.unsupported-application",
+        "checker.definition.unknown",
+    );
+
+    // A proof-local label is never a candidate for a qualified citation.
+    let proof = "import .sub as F;
+        theorem Scoped: for x being set st x = x holds ex y being set st fol_subset(x,y)
+        proof let x be set; assume Fact: x = x; take x; thus thesis by Fact, F.FolSubsetDef; end;";
+    let graph = predicate_client(&w, proof);
+    let sequence = check_imported_definitions(&graph).unwrap();
+    let Some([.., Thus { citations, facts }]) = sequence.proof(1) else {
+        panic!("scoped conclusion")
+    };
+    assert_eq!(facts, &[0]);
+    assert_eq!(citations, &[0]);
+    assert!(check(&graph).unwrap().is_empty());
+    let escaped = predicate_client(&w, &proof.replace("F.FolSubsetDef", "F.Fact"));
+    assert_eq!(check(&escaped).unwrap_err(), "checker.definition.citation");
+    let shadowed = predicate_client(&w, &proof.replace("as F", "as x").replace("F.", "x."));
+    assert_eq!(
+        check(&shadowed).unwrap_err(),
+        "checker.definition.hidden_qualifier"
+    );
+
+    // Keep the token visible via D. Neither a private declaration nor an ordinary
+    // dependency of F may be selected through F or retried under D.
+    w.write("app/src/direct.miz", sub);
+    let text = client.replace(".sub;", ".facade as F, .direct as D;");
+    for (producer, facade, error) in [
+        (
+            sub.replace("pred ", "private pred "),
+            "import .sub; export sub;",
+            "name.private: ",
+        ),
+        (sub.to_owned(), "import .sub;", "name.unresolved: F."),
+    ] {
+        w.write("app/src/sub.miz", &producer);
+        w.write("app/src/facade.miz", facade);
+        let head = text
+            .replace("fol_subset", "F.fol_subset")
+            .replace("by ", "by D.");
+        let label = text
+            .replace("fol_subset", "D.fol_subset")
+            .replace("by ", "by F.");
+        reject_predicate(
+            &w,
+            &head,
+            &format!("{error}fol_subset"),
+            "checker.definition.unknown",
+        );
+        reject_predicate(
+            &w,
+            &label,
+            &format!("{error}FolSubsetDef"),
+            "checker.definition.citation",
+        );
+    }
+}
+
+// EN §§9.3–5, 11.2–4, 12.3–6. The same spelling in another locked
+// package cannot supply a defining fact for this application.
+#[test]
+fn prefix_predicate_uses_the_selected_package_and_ordered_header() {
+    use mizar_checker::source_sequent::check_imported_definitions;
+    let w = registration_workspace(); // Includes a lockfile for each producer.
+    let source = "definition let z be object; let B be set;
+        public pred InsideDef: inside(z,B) means z in B; end;";
+    for version in ["v1", "v2"] {
+        w.write(&format!("{version}/src/member.miz"), source);
+    }
+    let client = "import old.member as L, modern.member as R;
+        theorem Test: for x being object holds for S being set holds L.inside(x,S) iff x in S by L.InsideDef;";
+    let check = |graph: &ModuleResolver| {
+        check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+    };
+    for (label, expected) in [("L", 0), ("R", 1)] {
+        let graph = predicate_client(&w, &client.replace("by L.", &format!("by {label}.")));
+        let refs = check_module_references(&graph).unwrap();
+        let sequence = check_imported_definitions(&graph).unwrap();
+        let [left, right, goal] = sequence.items() else {
+            panic!("two packages and client")
+        };
+        let bindings = graph.imports().resolution().resolved();
+        assert_eq!(left.symbol.module(), bindings[0].target());
+        assert_eq!(right.symbol.module(), bindings[1].target());
+        assert_ne!(
+            left.symbol.module().package(),
+            right.symbol.module().package()
+        );
+        let sites: Vec<_> = refs
+            .iter()
+            .filter_map(|(_, r)| match r.resolution() {
+                NameResolution::Resolved(target) => Some(target.symbol()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sites, [&left.symbol, &sequence.items()[expected].symbol]);
+        assert_eq!(goal.citations, [expected]);
+        if expected == 0 {
+            assert!(check(&graph).unwrap().is_empty());
+        } else {
+            assert_eq!(check(&graph).unwrap_err(), "kernel.theorem.unproved");
+        }
+    }
+    for (text, name, definition) in [
+        (
+            client.replace("L.inside", "inside"),
+            "name.ambiguous: inside",
+            "checker.definition.ambiguous",
+        ),
+        (
+            client.replace("L.InsideDef", "InsideDef"),
+            "name.ambiguous: InsideDef",
+            "checker.definition.ambiguous",
+        ),
+        (
+            client
+                .replace("S being", "L being")
+                .replace(",S)", ",L)")
+                .replace("in S", "in L"),
+            "name.hidden-qualifier: L",
+            "checker.definition.hidden_qualifier",
+        ),
+        (
+            client.replace("(x,S)", "(S,x)"),
+            "checker.operand-type",
+            "checker.definition.operand_type",
+        ),
+        (
+            client.replace("(x,S)", "(S)"),
+            "checker.arity",
+            "checker.definition.unknown",
+        ),
+    ] {
+        reject_predicate(&w, &text, name, definition);
+    }
+}
+
 #[test]
 fn versioned_keys_qualification_and_ambiguity_are_independent_of_order() {
     let w = Workspace::new();
