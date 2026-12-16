@@ -179,6 +179,18 @@ through output collection, including its own I/O. Separately time JSON decoding
 and local filesystem calls for discovery, path checks and reads. Count graph
 I/O once. Report the remainder, including hashing and policy validation.
 
+To isolate compiler discovery, start each run with the same external
+`CARGO_TARGET_DIR` path either absent or present and empty. Trace `rustc`
+launches separately from timings. Check whether Cargo writes and reuses
+`.rustc_info.json` and repeat with `CARGO_CACHE_RUSTC_INFO=0` as a control.
+Keep all `3k` locked offline metadata queries during revalidation.
+
+In both directory states, select one member and temporarily change an
+unselected sibling's Mizar edition for a single metadata query. Restore the
+manifest before returning Cargo's output. Test each side of proof evaluation
+and the final staging check separately. Require stale-input failure without
+reported sequents even though the files on disk match the original capture.
+
 ### Development test costs
 
 For a performance experiment only, use existing `mizar-test` work packages
