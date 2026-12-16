@@ -149,6 +149,16 @@ Keep full logs outside `doc/`.
   migrated only through
   `doc/design/task_contracts/legacy_compactions.tsv`.
 
+### Research evidence
+
+For significant findings such as an ATP success rejected by the Kernel,
+a performance change or a gap reported by Formal or MML, reuse the existing
+issue or PR. Supply only missing details from the [research agenda](https://github.com/aabaa/mizar-evo-research/blob/main/research-agenda.md):
+the tested SHAs, input, command, conditions, observed results before and
+after where available, and limits. Link the regression case at a fixed
+revision and cross-link the originating report and fix. No extra gate,
+tracking issue or retrospective rewrite is needed.
+
 ## Commits And Push
 
 Inspect the worktree; include only task-related changes and never revert
