@@ -6170,6 +6170,24 @@ mod definitions {
         Ok(())
     }
 
+    // Compare one cited unconditional equation per side at the actual operands.
+    fn same_value(items: &[DefinitionItem], citations: &[usize], a: &E, b: &E) -> bool {
+        let value = |term: &E| {
+            if let App(i, args) = term
+                && citations.contains(i)
+                && let Some(r) = items.get(*i)
+                && r.kind == K::Functor
+                && r.equals
+                && r.parameters.iter().all(|g| *g == True)
+                && let Some(body) = unique_body(r)
+            {
+                return normalize(items, citations, &instantiate(body, args, None), 64);
+            }
+            normalize(items, citations, term, 64)
+        };
+        a == b || value(a) == value(b)
+    }
+
     fn falsehood() -> E {
         Not(Box::new(True))
     }
@@ -6248,11 +6266,15 @@ mod definitions {
                     return True;
                 }
                 if let (App(i, x), App(j, y)) = (a.as_ref(), b.as_ref())
-                    && i == j
                     && x.len() == 2
                     && y.len() == 2
-                    && citations.contains(i)
-                    && ordered_constructor(items, *i).is_some_and(|p| citations.contains(&p))
+                    // Use injectivity only after proving the other application
+                    // equals this total constructor at its own ordered actuals.
+                    && [(i, b, y), (j, a, x)].into_iter().any(|(k, other, args)| {
+                        citations.contains(k)
+                            && ordered_constructor(items, *k).is_some_and(|p| citations.contains(&p))
+                            && (i == j || same_value(items, citations, other, &App(*k, args.clone())))
+                    })
                 {
                     return recur(&And(
                         Box::new(Eq(Box::new(x[0].clone()), Box::new(y[0].clone()))),
@@ -6403,9 +6425,27 @@ mod definitions {
             return prove_from(items, citations, &assumptions, &goal, fuel - 1);
         }
         let prove = |g: &E, fs: &[E]| prove_from(items, citations, fs, g, fuel - 1);
+        // Transport only an established row in this branch. Never rewrite
+        // under a binder or infer equality from matching functor names.
+        let transport = |fact: &E, target: &E| {
+            let (Member(x, s), Member(y, t)) = (fact, target) else {
+                return false;
+            };
+            let equal = |a: &E, b: &E| {
+                same_value(items, citations, a, b)
+                    || assumptions.iter().any(|p| {
+                        matches!(p, Eq(l, r) if (l.as_ref() == a && r.as_ref() == b)
+                            || (l.as_ref() == b && r.as_ref() == a))
+                    })
+            };
+            equal(s, t) && equal(x, y)
+        };
         match &goal {
             // Keep listed rows intact in premises for existential witnesses.
-            Member(x, s) => matches!(&**s, Enumeration(xs) if xs.contains(&**x)),
+            Member(x, s) => {
+                matches!(&**s, Enumeration(xs) if xs.contains(&**x))
+                    || assumptions.iter().any(|fact| transport(fact, &goal))
+            }
             And(a, b) => prove(a, &assumptions) && prove(b, &assumptions),
             All(v, p) => prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
             // A row supplies candidate witnesses. The entire instantiated
@@ -6415,7 +6455,7 @@ mod definitions {
                 let App(_, args) = term.as_ref() else {
                     return false;
                 };
-                args.iter().any(|t| replace_var(p, *v, t) == *fact)
+                args.iter().any(|t| transport(fact, &replace_var(p, *v, t)))
             }),
             Implies(a, b) => {
                 assumptions.push(a.as_ref().clone());
@@ -6426,22 +6466,7 @@ mod definitions {
                     && prove(&Implies(b.clone(), a.clone()), &assumptions)
             }
             Eq(a, b) => {
-                // Compare one explicit equation per side at the checked
-                // actuals. Different terms can still denote the same object.
-                let value = |term: &E| {
-                    if let App(i, args) = term
-                        && citations.contains(i)
-                        && let Some(r) = items.get(*i)
-                        && r.kind == K::Functor
-                        && r.equals
-                        && r.parameters.iter().all(|g| *g == True)
-                        && let Some(body) = unique_body(r)
-                    {
-                        return norm(&instantiate(body, args, None));
-                    }
-                    norm(term)
-                };
-                if value(a) == value(b) {
+                if same_value(items, citations, a, b) {
                     return true;
                 }
                 // Extensionality only compares two already existing sets.

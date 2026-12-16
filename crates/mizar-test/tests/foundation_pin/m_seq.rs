@@ -3659,6 +3659,107 @@ fn definition_common_values_require_both_cited_equations() {
 }
 
 #[test]
+fn definition_membership_transport_is_local() {
+    let pair = "definition let x, y be set;
+        func FolPairDef: fol_pair(x, y) -> set equals {{x}, {x, y}}; end;";
+    let transfer = "theorem Transfer: for R, i, x being set st fol_pair(i, x) in R
+        holds {{i}, {i, x}} in R by FolPairDef;";
+    let input = format!("{pair} {transfer}");
+    let output = local_source_frontend("relations", &input);
+    assert!(output.diagnostics.is_empty());
+    let (arena, symbols) = resolve_local(&output).unwrap();
+    let replay = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::development());
+    let checked = replay().unwrap();
+    assert_eq!(checked.len(), 2);
+    assert_eq!(replay().unwrap(), checked);
+
+    let explicit = "theorem Move: for R,i,x being set st {x} = {i} & {x} in R holds {i} in R;";
+    admit(explicit).unwrap();
+    admit(&explicit.replace("{x} = {i}", "{i} = {x}")).unwrap();
+    let block = "theorem Move: for R,i,x being set st {x} = {i} holds
+        ({x} in R implies ex a being object st a in R)
+        proof
+          let R,i,x be set;
+          assume Same: {x} = {i};
+          assume Old: {x} in R;
+          take {i};
+          thus thesis by Same, Old;
+        end;";
+    admit(block).unwrap();
+    let container = "theorem Container: for R,i,x being set st R in fol_pair(i,x)
+        holds R in {{i},{i,x}} by FolPairDef;";
+    admit(&format!("{pair} {container}")).unwrap();
+    for bad in [
+        block.replace("by Same, Old", "by Old"),
+        block.replace("by Same, Old", "by Same"),
+        transfer.replace(" by FolPairDef", ""),
+        transfer.replace("{{i},", "{{x},"),
+        container.replace(" by FolPairDef", ""),
+        explicit.replace("{x} = {i} & ", ""),
+        explicit.replace("{x} in R", "{x} in i"),
+        explicit.replace("{x} = ", "{x} <> "),
+        explicit.replace("{x} = {i}", "({x} = {i} or x = R)"),
+        explicit.replace("{x} = {i}", "(ex j being set st {x} = {j})"),
+    ] {
+        assert_eq!(
+            admit(&format!("{pair} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{bad}"
+        );
+    }
+    let guarded = input.replace("func FolPairDef", "assume x <> y; func FolPairDef");
+    assert_eq!(
+        admit(&guarded).unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+}
+
+#[test]
+fn definition_membership_transport_between_applications() {
+    let source = relations()
+        + "\ndefinition let x,y be set;
+        func FolPairDef: fol_pair(x,y) -> set equals {{x},{x,y}}; end;";
+    let check = |claim: &str| admit(&format!("{source}\n{claim}"));
+    let equal = "theorem Transfer: for R, i, x being set st fol_pair(i, x) = ordered_pair(i, x) &
+        fol_pair(i, x) in R holds ordered_pair(i, x) in R";
+    let laws = "by FolPairDef, OrderedPairDef, UnorderedPairDef;";
+    check(&format!("{equal} {laws}")).unwrap();
+    check(&format!("{equal};")).unwrap();
+    let implicit = equal.replace("fol_pair(i, x) = ordered_pair(i, x) &", "");
+    check(&format!("{implicit} {laws}")).unwrap();
+    let cut = "theorem Cut: for R,m being set holds for p being object holds
+        (p in set_intersection(R, cartesian_product(m, graph_range(R))) iff
+         p in R & (ex i,x being set st i in m & p = fol_pair(i,x)))
+        by SetIntersectionDef, CartesianProductDef, GraphRangeDef,
+        FolPairDef, OrderedPairDef, UnorderedPairDef;";
+    check(cut).unwrap();
+    let changed = source.replace("{{x},{x,y}}", "{{y},{x,y}}");
+    assert_eq!(
+        admit(&format!("{changed} {cut}")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for bad in [
+        format!("{implicit};"),
+        format!("{equal};").replace("holds ordered_pair(i, x)", "holds ordered_pair(x, i)"),
+        format!("{implicit} {laws}").replace("FolPairDef, ", ""),
+        format!("{implicit} {laws}").replace("OrderedPairDef, ", ""),
+        format!("{implicit} {laws}").replace(", UnorderedPairDef", ""),
+        cut.replace("i in m", "x in m"),
+        cut.replace("fol_pair(i,x)", "fol_pair(x,i)"),
+        cut.replace("p in R & ", ""),
+        cut.replace("GraphRangeDef,", ""),
+        cut.replace("FolPairDef, ", ""),
+        cut.replace(", UnorderedPairDef", ""),
+        "theorem Guard: for R,i,x being set st fol_pair(i,x) in R holds
+            ex a being object st ordered_pair(a,x) in R & a in R
+            by FolPairDef, OrderedPairDef, UnorderedPairDef;"
+            .to_owned(),
+    ] {
+        assert_eq!(check(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
 fn definition_finite_pair_correspondence_requires_the_cited_pair_law() {
     // Use the original declarations locally, without importing the 2025 package.
     let mut source = String::new();

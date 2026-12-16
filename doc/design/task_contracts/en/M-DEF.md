@@ -36,10 +36,9 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
 3. Reject a fresh self-reference at definition admission, forward dependencies,
    and unsupported or inconsistent descriptions. Distinguish existence from
    uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
-   For [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595), prove [listed object membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), direct pair equations and PairForms. Retain listed row premises for existential witnesses. Preserve refusals for open items and blocks without `take`.
-   Prove SameCode and separately [X-DATA](X-DATA.md) pair correspondence locally. Expand at most one cited unconditional equals definition per side and use extensionality for cited unordered pair laws.
-   Reject missing citations, changed pair laws or coordinates, unguarded calls and unwarranted nonmembership. [S-IMPORT](S-IMPORT.md) owns structure and property loading and separate public lemma reuse.
-   Distinct functors can repeat a property. Duplicate suffixes on one owner still fail.
+   [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595) covers [listed membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), pair equations, PairForms, SameCode and local [X-DATA](X-DATA.md) correspondence. Preserve row witnesses and refusals for open items, missing `take`, changed laws, unguarded calls and unjustified nonmembership.
+   [Formal #86](https://github.com/aabaa/mizar-evo-formal/pull/86) needs [membership transport](../../../spec/en/14.formulas.md#1452-equality-and-inequality) by scoped equality or common values (one cited unconditional equation per side, cited pair extensionality). Two tests cover Transfer, equalpairs, reversal, replay and Restrict's range step. Reject changed coordinates, relations, scope and missing citations.
+   [S-IMPORT](S-IMPORT.md) owns structure and property loading and public lemma reuse. Different functors may repeat properties. Reject duplicate suffixes per owner.
 4. Check all overlapping guards for equivalent means or equal terms and
    prove the otherwise branch under the negation of their union. Refuse
    conflicting overlaps, uncovered application guards and bad branch results.

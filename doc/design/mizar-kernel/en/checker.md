@@ -1020,7 +1020,7 @@ aggregate at the given indices discharges existence only when the normalized
 body is that guard alone and the indices are independent of the witness.
 For an existential goal, each argument of an application in an established
 membership fact can witness the binder. Capture-avoiding substitution must
-reproduce the complete fact, including the relation and any remaining guard.
+account for the entire body, including any guard, by that fact up to membership transport.
 
 For `EmptySet`, replay the [TG empty-image derivation](#bounded-ordinary-tg-ordinals).
 Membership in it reduces to false, including through a cited unconditional
@@ -1033,6 +1033,10 @@ For equality, compare at most one cited unconditional `equals` expansion per sid
 A cited two-argument description with the exact unordered pair membership law
 reduces to an enumeration by extensionality, including inside another pair.
 A mismatch leaves equality undecided. The full result guard still applies.
+Transport membership only when both operands match by value or by a positive
+equality in this branch. Keep resolved identities and static types fixed.
+Use ordered pair injectivity across different functors only after proving
+the other application equals the cited constructor at its own arguments.
 
 `check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
 
