@@ -5,7 +5,7 @@ use mizar_build::{
 };
 use mizar_cache::cache_store::{CacheBlobRef, CacheStoreRoot};
 use mizar_checker::{
-    type_checker::check_source_boolean_algorithm_types,
+    type_checker::{check_importing_boolean_algorithm_types, check_source_boolean_algorithm_types},
     typed_ast::{TypedArena, TypedNode, TypedNodeId},
 };
 use mizar_driver::{cli::CliExitCode, runtime::BooleanRuntime};
@@ -19,7 +19,10 @@ use mizar_session::{
     SnapshotRegistry, SourceInput, SourceOriginInput, ToolchainInfo, WorkspaceRoot, hash_text,
     normalize_source_path,
 };
-use mizar_vc::generator::{check_source_boolean_algorithm, check_source_boolean_foundation};
+use mizar_vc::generator::{
+    check_importing_boolean_algorithm, check_source_boolean_algorithm,
+    check_source_boolean_foundation,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1280,17 +1283,12 @@ fn stage(
         return Err("member lock shadows workspace inputs".into());
     }
     let inputs = default_runtime_hash(&client.root, Some(client)).ok_or("invalid member inputs")?;
-    let [file] = client.files.as_slice() else {
-        return Err("expected one Mizar source".into());
-    };
-    if file.source_relative_path.contains('/') || client.edition.as_str() != "2026" {
+    let multiple = client.files.len() > 1;
+    if client.edition.as_str() != "2026"
+        || matches!(client.files.as_slice(), [file] if file.source_relative_path.contains('/'))
+    {
         return Err("expected a top-level 2026 module".into());
     }
-    let module = file
-        .source_relative_path
-        .strip_suffix(".miz")
-        .ok_or("invalid module")?;
-    let entry = ModuleId::new(client.package_id.clone(), ModulePath::new(module));
     let mut policy = VerifierPolicy::development();
     let boolean = if client.dependencies.is_empty() {
         let mut minimum = false;
@@ -1320,15 +1318,22 @@ fn stage(
         Some((base, boolean))
     };
     let mut sources = Vec::new();
-    let modules =
-        std::iter::once((client, &entry)).chain(boolean.as_ref().map(|(base, id)| (*base, id)));
-    for (package, id) in modules {
-        let path = package.root.join(format!("src/{}.miz", id.path().as_str()));
+    let modules = client
+        .files
+        .iter()
+        .map(|file| (client, file.source_relative_path.as_str()))
+        .chain(boolean.as_ref().map(|(base, _)| (*base, "boolean.miz")));
+    for (package, relative) in modules {
+        let path = package.root.join("src").join(relative);
+        let module = relative
+            .strip_suffix(".miz")
+            .ok_or("invalid module")?
+            .replace('/', ".");
         sources.push((
             DiskSourceLoader::new(&package.root),
             SourceInput {
                 package_id: package.package_id.clone(),
-                module_path: id.path().clone(),
+                module_path: ModulePath::new(module),
                 normalized_path: normalize_source_path(&package.root, &path)?,
                 edition: package.edition.clone(),
                 origin: SourceOriginInput::Disk { path },
@@ -1350,26 +1355,64 @@ fn stage(
         ),
         sources,
     )?;
-    let graph = ModuleResolver::load(
-        workspace,
-        &entry,
-        loaded[0].0.source_hash,
-        snapshot.id,
-        &ids,
-        &Default::default(),
-    )?;
-    let (graph, _) = graphs.push_mut((graph, snapshot.id));
+    let start = graphs.len();
+    for (source, input) in &loaded[..client.files.len()] {
+        let entry = ModuleId::new(client.package_id.clone(), input.module_path.clone());
+        let graph = ModuleResolver::load(
+            workspace,
+            &entry,
+            source.source_hash,
+            snapshot.id,
+            &ids,
+            &Default::default(),
+        )
+        .map_err(|error| {
+            if multiple {
+                format!("{}: {error}", input.normalized_path.as_str())
+            } else {
+                error
+            }
+        })?;
+        graphs.push((graph, snapshot.id));
+    }
+    let owned = graphs[start..]
+        .iter()
+        .map(|(g, _)| (g.entry(), g))
+        .collect::<BTreeMap<_, _>>();
+    // A single locked closure must account for every file. Resolver owns
+    // dependency order, including imports that have no executable call site.
+    let graph = owned
+        .values()
+        .find(|g| owned.keys().all(|id| g.source(id).is_some()))
+        .ok_or("expected one Mizar source closure")?;
+    let order = graph
+        .import_views()
+        .iter()
+        .filter_map(|view| owned.get(view.module()).copied())
+        .collect::<Vec<_>>();
+    if order.len() != client.files.len() {
+        return Err("incomplete source closure".into());
+    }
     let current_inputs = || -> Result<(), Box<dyn std::error::Error>> {
         if &read_cargo_workspace(workspace, &toolchain)? != packages
             || default_runtime_hash(&client.root, Some(client)) != Some(inputs)
-            || graph.current_interface(snapshot.id).is_none()
+            || order
+                .iter()
+                .any(|g| g.current_interface(snapshot.id).is_none())
         {
             return Err("stale staging inputs".into());
         }
         Ok(())
     };
-    let (source, symbols) = graph.source(&entry).ok_or("missing entry")?;
     let Some((_, boolean)) = boolean else {
+        if multiple {
+            for module in &order {
+                mizar_checker::source_sequent::check_module_references(module)
+                    .map_err(|error| format!("{}: {error}", module.entry().path().as_str()))?;
+            }
+            return Err("unsupported linked verification".into());
+        }
+        let (source, symbols) = graph.source(graph.entry()).ok_or("missing entry")?;
         let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
         let target = mizar_proof::claim::source_claim_identity(checked.symbols().1);
         let policy = policy.with_effective_context(inputs, vec![target.clone()], false, None);
@@ -1388,7 +1431,7 @@ fn stage(
         .source(&boolean)
         .ok_or("missing base.boolean import")?;
     let context = library.source_context().ok_or("missing Base source")?;
-    if context.source_hash != loaded[1].0.source_hash {
+    if context.source_hash != loaded[client.files.len()].0.source_hash {
         return Err("Base source changed".into());
     }
     let project = |source: &SurfaceResolvedArena| {
@@ -1421,49 +1464,99 @@ fn stage(
         &boolean,
         member,
     )?;
-    let typed = project(source)?;
-    let check = check_source_boolean_algorithm_types(
-        source,
-        &typed,
-        symbols,
-        foundation.symbols(),
-        foundation.mode(),
-    )?;
-    let core = mizar_core::elaborator::lower_source_algorithms(&check)?;
-    let flow = mizar_core::control_flow::build_control_flow_ir(&core);
-    let checked = check_source_boolean_algorithm(
-        source,
-        &typed,
-        symbols,
-        &foundation,
-        &core,
-        &flow,
-        snapshot.id,
-    )?;
-    let current = || -> Result<(), Box<dyn std::error::Error>> {
-        current_inputs()?;
+    // Keep each Core, CFG and validation alive for later consumers. Only
+    // checked children are available to VC, keyed by their original symbols.
+    let mut slots = Vec::new();
+    slots.resize_with(order.len(), || (None, None));
+    let mut available = Vec::new();
+    let mut rust = String::new();
+    current_inputs()?;
+    for (module, (program, validation)) in order.iter().zip(&mut slots) {
+        let (source, symbols) = module.source(module.entry()).ok_or("missing entry")?;
+        let describe = |error: String| {
+            if multiple {
+                format!("{}: {error}", module.entry().path().as_str())
+            } else {
+                error
+            }
+        };
+        let typed = project(source)?;
+        let check = if multiple {
+            check_importing_boolean_algorithm_types(
+                module,
+                &typed,
+                foundation.symbols(),
+                foundation.mode(),
+            )
+        } else {
+            check_source_boolean_algorithm_types(
+                source,
+                &typed,
+                symbols,
+                foundation.symbols(),
+                foundation.mode(),
+            )
+        }
+        .map_err(describe)?;
+        let core = mizar_core::elaborator::lower_source_algorithms(&check).map_err(describe)?;
+        let flow = mizar_core::control_flow::build_control_flow_ir(&core);
+        let (core, flow) = program.insert((core, flow));
+        let checked = if multiple {
+            check_importing_boolean_algorithm(
+                module,
+                &typed,
+                &foundation,
+                core,
+                flow,
+                snapshot.id,
+                &available,
+            )
+        } else {
+            check_source_boolean_algorithm(
+                source,
+                &typed,
+                symbols,
+                &foundation,
+                core,
+                flow,
+                snapshot.id,
+            )
+        }
+        .map_err(describe)?;
+        if multiple && !checked.assumptions().is_empty() {
+            return Err(describe("unsupported Algorithm assumption".into()).into());
+        }
+        let checked = &*validation.insert(checked);
+        available.push(checked);
+        if checked.boolean_theorems().is_empty() {
+            if !multiple {
+                return Err("expected computation theorems".into());
+            }
+            let effective =
+                mizar_proof::claim::boolean_policy(checked, &policy).map_err(describe)?;
+            let optional = effective.optional_checks().unwrap_or(false);
+            let (export, _) =
+                mizar_codegen::emit_boolean(checked, false, optional).map_err(describe)?;
+            rust.push_str(&export);
+            continue;
+        }
+
+        // The caller's Cargo build never holds a target lock during proof-time staging.
+        let scratch = env::temp_dir().join(format!("mizar-stage-{}", process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+        let cancel = CancellationSignal::default();
+        let staged = BooleanRuntime::stage(checked, &policy, &scratch, &cancel)
+            .map_err(|error| format!("staging failed: {error:?}"))
+            .and_then(|runtime| {
+                runtime.publish_computations(checked, &policy, &cancel)?;
+                Ok(runtime)
+            });
+        fs::remove_dir_all(scratch)?;
+        rust.push_str(staged.map_err(describe)?.export().0);
         if checked.runtime_context().is_none() {
             return Err("stale staging inputs".into());
         }
-        Ok(())
-    };
-    current()?;
-    if checked.boolean_theorems().is_empty() {
-        return Err("expected computation theorems".into());
     }
-
-    // The caller's Cargo build never holds a target lock during proof-time staging.
-    let scratch = env::temp_dir().join(format!("mizar-stage-{}", process::id()));
-    fs::DirBuilder::new().mode(0o700).create(&scratch)?;
-    let cancel = CancellationSignal::default();
-    let staged = BooleanRuntime::stage(&checked, &policy, &scratch, &cancel)
-        .map_err(|error| format!("staging failed: {error:?}"))
-        .and_then(|runtime| {
-            runtime.publish_computations(&checked, &policy, &cancel)?;
-            Ok(runtime)
-        });
-    fs::remove_dir_all(scratch)?;
-    let runtime = staged?;
-    current()?;
-    Ok(Staged::Rust(runtime.export().0.to_owned()))
+    current_inputs()?;
+    Ok(Staged::Rust(rust))
 }

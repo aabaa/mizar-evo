@@ -39,8 +39,11 @@ When implementing citation edits, preserve computed steps with validated executa
 Run `cargo mizar check` (`verify`), `diagnostics` or `build` at a Cargo
 workspace root. Select all Mizar members in Build key order (also `--workspace`)
 or one by exact `--package NAME`. Accept `--locked` and `--offline` once each.
-Always use both. Only Cargo supplies package and lock authority. Each member
-must have one top-level 2026 module for verification. Apply existing dev minima.
+Always use both. Only Cargo supplies package and lock authority. Require edition 2026 and
+apply existing dev minima. A single source must be a top-level module.
+For multiple sources require one import closure covering all owned files.
+Capture them together, use locked dependency order and retain all graphs
+for freshness checks. Reject disconnected sources and cycles.
 Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
@@ -100,8 +103,10 @@ whole blob set before deletion. Reject symlinks, nonfiles and mismatched
 content. Leave directories, records and native output alone. Neither command
 runs verification, builds the client or grants cache reuse.
 
-For a member without Mizar package dependencies, verify one local
-subset definition and its citing theorem through M1a.
+Without Mizar package dependencies, check a single local subset definition
+and its citing theorem through M1a. For multiple files, check bounded
+references including nested module paths. Refuse linked verification
+and native build even if all references resolve.
 Bind the selected theorem to the workspace and package base and dev settings.
 Require the development result with solver-trusted BatSat evidence. Refuse
 independent evidence requirements and assumption allowances. Even during
@@ -115,13 +120,16 @@ decision with the exact ordered RUP method. Cargo has no such import route.
 Omit members without a sequent decision, including Boolean clients, and
 omit the field when empty.
 
-For local Boolean computation theorems with a direct Base dependency,
-the external command uses the shared local Boolean path independently of
-the legacy batch scheduler. Bind the captured sources and Cargo inputs to
-the locked graph. Use fresh private scratch for the sidecar and checked
-claims. Discard it before ordinary compilation. Check never builds client
-Rust. After all selected proofs succeed, build runs each Boolean library's
-frozen Cargo build for the runtime host. Recheck selected inputs across
+With a direct Base dependency, require local Boolean computation theorems
+for a single file. For multiple files, validate one public unary Boolean
+Algorithm per top-level module against the same Base mode. Bind calls
+to checked bodies by original symbol. Reject assumptions. Emit each
+module under the effective policy, checking all computation theorems
+through the isolated runtime. A body alone supplies no proof claim.
+Discard private scratch for the sidecar and checked claims before ordinary
+compilation. Check never builds client Rust. After all selected proofs
+succeed, pass each member's combined exports to one frozen Cargo build
+for the runtime host. Recheck selected inputs across
 members through completion and suppress stale results.
 The caller trusts its native project and Cargo configuration as for cargo
 build. Its build.rs must track `cargo::rerun-if-env-changed=MIZAR_GENERATED_RS`
