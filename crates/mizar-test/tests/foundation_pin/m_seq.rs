@@ -1780,6 +1780,9 @@ fn definition_row_witnesses_projection() {
     let projection = "theorem Row: for R, S, i, x being set st ordered_pair(i, x) in R
         holds x in graph_range(R) by GraphRangeDef;";
     let check = |goal: &str| admit(&format!("{source}\n{goal}"));
+    let listed = "theorem Row: for R,i,x being set st ordered_pair(i,x) in {ordered_pair(i,x)}
+        holds ex a being object st ordered_pair(a,x) in {ordered_pair(i,x)};";
+    assert_eq!(check(listed).unwrap().len(), 24);
     assert_eq!(check(projection).unwrap().len(), 24);
     assert_eq!(
         check(&projection.replace("(i, x)", "({}, x)"))
@@ -1809,6 +1812,8 @@ fn definition_row_witnesses_projection() {
         25
     );
     for invalid in [
+        listed.replace("ordered_pair(a,x)", "ordered_pair(a,i)"),
+        listed.replace("in {ordered_pair(i,x)};", "in R;"),
         covered.replace(", GraphRangeDef", ""),
         projection.replace("x in graph_range", "i in graph_range"),
         projection.replace("graph_range(R)", "graph_range(S)"),
@@ -3554,6 +3559,102 @@ fn definition_enumeration_rebuilds_sets_after_substitution() {
             admit(&format!("{definition} {bad}")).unwrap_err(),
             "kernel.theorem.unproved"
         );
+    }
+}
+
+#[test]
+fn definition_listed_membership_requires_an_admitted_value() {
+    let prefix = "theorem Listed: for x,y being object holds";
+    let listed = "x in {x} & y in {x,y,x} & {y,x} in {{x,y},{y}}";
+    admit(&format!("{prefix} {listed};")).unwrap();
+    for goal in ["x in {y}", "not x in {y}", "not x in {x,y}", "x in {{x}}"] {
+        assert_eq!(
+            admit(&format!("{prefix} {goal};")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+    let guarded = "definition let x,y be set; assume x <> y;
+        func Guarded: guarded(x,y) -> set equals x; end;
+        theorem Listed: for x,y being set holds x in {x,guarded(x,y)};";
+    assert_eq!(
+        admit(guarded).unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+}
+
+#[test]
+fn definition_common_values_require_both_cited_equations() {
+    let defs = "definition let a,b be set;
+        func Pack: pack(a,b) -> set equals {{a},{a,b}};
+        func Copy: copy(a,b) -> set equals {{b,a,b},{b}}; end;";
+    let direct = "theorem Form: for x,y being set holds pack(x,y) = {{x},{x,y}} by Pack;";
+    admit(&format!("{defs} {direct}")).unwrap();
+    for refusal in [
+        format!("open {direct}"),
+        direct.replace(
+            "by Pack;",
+            "proof let x,y be set; thus thesis by Pack; end;",
+        ),
+    ] {
+        assert_eq!(
+            admit(&format!("{defs} {refusal}")).unwrap_err(),
+            CHECKER_REFUSAL
+        );
+    }
+    let same = "theorem Same: for x,y being set holds pack(x,y) = copy(y,x) by Pack, Copy;";
+    admit(&format!("{defs} {same}")).unwrap();
+    for bad in [
+        same.replace("Pack, ", ""),
+        same.replace(", Copy", ""),
+        same.replace("copy(y,x)", "copy(x,y)"),
+        same.replace("pack(x,y) =", "pack(x,y) <>")
+            .replace("copy(y,x)", "copy(x,y)"),
+    ] {
+        assert_eq!(
+            admit(&format!("{defs} {bad}")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+}
+
+#[test]
+fn definition_finite_pair_correspondence_requires_the_cited_pair_law() {
+    // Use the original declarations locally, without importing the 2025 package.
+    let mut source = String::new();
+    for (file, label) in [
+        ("relations", "UnorderedPairDef:"),
+        ("relations", "OrderedPairDef:"),
+        ("numeric", "NumericPairDef:"),
+        ("finite", "FinitePairCorrespondence:"),
+    ] {
+        let path = finite_root().join(format!("foundation/src/{file}.miz"));
+        let text = fs::read_to_string(path).unwrap();
+        source.push_str(
+            text.split("\n\n")
+                .find(|block| block.contains(label))
+                .unwrap(),
+        );
+        source.push('\n');
+    }
+    let claim = "theorem Correspond: for i,x being set holds (finite_pair_correspondence i,x)
+        by FinitePairCorrespondence, NumericPairDef, OrderedPairDef, UnorderedPairDef;";
+    let input = format!("{source}{claim}");
+    let output = local_source_frontend("relations", &input);
+    assert!(output.diagnostics.is_empty());
+    let (arena, symbols) = resolve_local(&output).unwrap();
+    let replay = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::development());
+    let checked = replay().unwrap();
+    assert_eq!(checked.len(), 5);
+    assert_eq!(replay().unwrap(), checked);
+    for bad in [
+        input.replace("FinitePairCorrespondence, ", ""),
+        input.replace("NumericPairDef, ", ""),
+        input.replace("OrderedPairDef, ", ""),
+        input.replace(", UnorderedPairDef", ""),
+        input.replace("x = a or x = b", "x = a or x = a"),
+        input.replace("{{a}, {a, b}}", "{{b}, {a, b}}"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved");
     }
 }
 
