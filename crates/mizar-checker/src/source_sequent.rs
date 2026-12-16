@@ -535,7 +535,10 @@ pub fn check_module_references(
                 return Err(unsupported());
             }
             let site = reference.site().node();
+            let prefix = r.kind(site)? == &K::PredicateSegment
+                && matches!(r.nodes(site)?, [head, ..] if r.kind(*head)? == &K::PredicateHead);
             let actuals = match r.kind(site)? {
+                K::PredicateSegment if prefix => r.predicate_list(&r.nodes(site)?[1..])?,
                 K::PredicateSegment | K::BuiltinPredicateApplication => {
                     let [left, _, right] = r.parts(site, r.kind(site)?)?;
                     vec![left, right]
@@ -619,8 +622,16 @@ pub fn check_module_references(
                                     p.kind(*id).is_ok_and(|kind| kind == &K::PredicatePattern)
                                 })
                                 .ok_or_else(unsupported)?;
-                            let [left, _, right] = p.parts(pattern, &K::PredicatePattern)?;
-                            vec![left, right]
+                            match p.nodes(pattern)? {
+                                [left, _, right] if !prefix => vec![*left, *right],
+                                [head, args @ ..]
+                                    if prefix
+                                        && p.identifier(*head)? == reference.site().spelling() =>
+                                {
+                                    p.predicate_list(args)?
+                                }
+                                _ => return Err(unsupported()),
+                            }
                         }
                         (SymbolKind::Algorithm, K::ApplicationTerm | K::SelectorAccess) => {
                             let children = p.children(declaration, &K::AlgorithmDefinition)?;
@@ -1539,12 +1550,14 @@ enum Radix {
 
 #[derive(Default)]
 struct Root {
+    infix: bool,
     label: String,
     head: String,
     domains: Vec<Radix>,
 }
 
 struct Definitions<'a> {
+    imports: Option<&'a mizar_resolve::imports::PublishedImportView>,
     aliases: BTreeMap<SymbolId, BTreeSet<String>>,
     r: Reader<'a>,
     items: Vec<DefinitionItem>,
@@ -1602,6 +1615,29 @@ impl Reader<'_> {
         Ok(ids.iter().step_by(2).copied().collect())
     }
 
+    fn predicate_list(&self, ids: &[Id]) -> Result<Vec<Id>, String> {
+        let terms = match ids {
+            [open, terms @ .., close] if matches!(self.kind(*open)?, K::Token(_)) => {
+                self.tokens(&[(*open, "("), (*close, ")")])?;
+                terms
+            }
+            _ => ids,
+        };
+        let mut args = self.separated(terms)?;
+        for arg in &mut args {
+            // In P(t) and P (t), u the parentheses belong to the term.
+            if self.kind(*arg)? == &K::TermExpression {
+                let node = self.only(*arg, &K::TermExpression)?;
+                if self.kind(node)? == &K::ParenthesizedTerm {
+                    let [open, term, close] = self.parts(node, &K::ParenthesizedTerm)?;
+                    self.tokens(&[(open, "("), (close, ")")])?;
+                    *arg = term;
+                }
+            }
+        }
+        Ok(args)
+    }
+
     fn prefix(&self, id: Id) -> Result<Vec<Id>, String> {
         let parts = self.children(id, &K::ParameterPrefix)?;
         match parts.as_slice() {
@@ -1627,6 +1663,7 @@ impl<'a> Definitions<'a> {
             quantified: BTreeMap::new(),
             views: vec![],
             cluster_subjects: BTreeMap::new(),
+            imports: None,
             aliases: BTreeMap::new(),
             structures: BTreeMap::new(),
             result: false,
@@ -2147,7 +2184,22 @@ impl<'a> Definitions<'a> {
         if qualified {
             return Err("checker.refinement.target".into());
         }
-        self.application(S::Predicate, (name, None), vec![a, b])
+        self.predicate_call((name, None), vec![a, b], true)
+    }
+
+    fn predicate_call(
+        &self,
+        head: (&str, Option<&str>),
+        args: Vec<(E, Radix)>,
+        infix: bool,
+    ) -> Result<E, String> {
+        let app = self.application(S::Predicate, head, args)?;
+        // Interface comparison records the declared notation separately and
+        // compares applications by origin and ordered arguments.
+        if self.header.is_none() && matches!(app, E::App(i, _) if self.roots[i].infix != infix) {
+            return Err("checker.definition.unknown".into());
+        }
+        Ok(app)
     }
 
     fn formula(&mut self, id: Id) -> Result<E, String> {
@@ -2192,31 +2244,13 @@ impl<'a> Definitions<'a> {
             (K::PredicateApplication, [segment]) => {
                 let (a, head, b) = match r.children(*segment, &K::PredicateSegment)?.as_slice() {
                     [head, args @ ..] if r.kind(*head)? == &K::PredicateHead => {
-                        let symbol = r.only(*head, &K::PredicateHead)?;
-                        let name = if self.header.is_some() {
-                            r.symbol_name(symbol)?
-                        } else {
-                            (r.local_name(symbol)?, None)
-                        };
-                        let terms = match args {
-                            [open, terms @ .., close] if matches!(r.kind(*open)?, K::Token(_)) => {
-                                r.tokens(&[(*open, "("), (*close, ")")])?;
-                                terms
-                            }
-                            _ => args,
-                        };
-                        let mut actuals = Vec::new();
-                        for mut arg in r.separated(terms)? {
-                            // In P(t) and P (t), u the parentheses belong to the term.
-                            let node = r.only(arg, &K::TermExpression)?;
-                            if r.kind(node)? == &K::ParenthesizedTerm {
-                                let [open, term, close] = r.parts(node, &K::ParenthesizedTerm)?;
-                                r.tokens(&[(open, "("), (close, ")")])?;
-                                arg = term;
-                            }
-                            actuals.push(self.term(arg)?);
-                        }
-                        return self.application(S::Predicate, name, actuals);
+                        let name = r.symbol_name(r.only(*head, &K::PredicateHead)?)?;
+                        let actuals = r
+                            .predicate_list(args)?
+                            .into_iter()
+                            .map(|arg| self.term(arg))
+                            .collect::<Result<_, _>>()?;
+                        return self.predicate_call(name, actuals, false);
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
@@ -2226,7 +2260,7 @@ impl<'a> Definitions<'a> {
                     [h] if self.header.is_some() && r.nodes(*h)?.len() > 1 => {
                         let name = r.symbol_name(*h)?;
                         let args = vec![self.term(a)?, self.term(b)?];
-                        return self.application(S::Predicate, name, args);
+                        return self.predicate_call(name, args, true);
                     }
                     [h] => (r.local_name(*h)?, false),
                     [path, dot, h]
@@ -2348,19 +2382,63 @@ impl<'a> Definitions<'a> {
             .r
             .separated(&self.r.children(list, &K::ReferenceList)?)?
         {
-            let name = self.r.identifier(self.r.only(id, &K::Reference)?)?;
-            if let Some(index) = labels.iter().position(|label| label == name) {
-                facts.push(index);
-                continue;
-            }
-            let mut matches = self
-                .roots
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.label == name);
+            let r = &self.r;
+            let (name, qualifier) = if r.kind(id)? == &K::QualifiedReference {
+                let [path, dot, label] = r.parts(id, &K::QualifiedReference)?;
+                r.tokens(&[(dot, ".")])?;
+                let alias =
+                    r.identifier(r.only(r.only(path, &K::NamespacePath)?, &K::PathSegment)?)?;
+                if self.binding(alias).is_some() {
+                    return Err("checker.definition.hidden_qualifier".into());
+                }
+                (r.identifier(label)?, Some(alias))
+            } else {
+                let name = r.identifier(r.only(id, &K::Reference)?)?;
+                if let Some(index) = labels.iter().position(|label| label == name) {
+                    facts.push(index);
+                    continue;
+                }
+                (name, None)
+            };
+            let mut matches = self.roots.iter().enumerate().filter(|(i, root)| {
+                root.label == name
+                    && qualifier.is_none_or(|q| {
+                        let item = &self.items[*i];
+                        item.kind == S::Predicate
+                            && self
+                                .aliases
+                                .get(&item.symbol)
+                                .is_some_and(|aliases| aliases.contains(q))
+                    })
+            });
             let (index, _) = matches.next().ok_or("checker.definition.citation")?;
             if matches.next().is_some() {
                 return Err("checker.definition.ambiguous".into());
+            }
+            // Public labels can compete even when their declarations (e.g.
+            // theorems) do not contribute slots to the definition sequence.
+            let item = &self.items[index];
+            if item.kind == S::Predicate && self.aliases.contains_key(&item.symbol) {
+                let view = self.imports.ok_or_else(invalid)?;
+                let mut found = false;
+                for (binding, summary) in view.visible_surfaces().ok_or_else(invalid)? {
+                    if qualifier.is_some_and(|q| q != binding.alias()) {
+                        continue;
+                    }
+                    for label in summary.exported_labels.iter().filter(|l| l.label == name) {
+                        let module = item.symbol.module();
+                        if summary.module.package_id != module.package().as_str()
+                            || summary.module.module_path != module.path().as_str()
+                            || label.origin_id != item.symbol.local().as_str()
+                        {
+                            return Err("checker.definition.ambiguous".into());
+                        }
+                        found = true;
+                    }
+                }
+                if !found {
+                    return Err("checker.definition.citation".into());
+                }
             }
             citations.push(index);
         }
@@ -2524,7 +2602,7 @@ impl<'a> Definitions<'a> {
         }
         if !qualified {
             for (i, root) in self.roots.iter().enumerate() {
-                if root.head == head && self.items[i].kind == S::Predicate {
+                if root.infix && root.head == head && self.items[i].kind == S::Predicate {
                     consider(
                         &root.label,
                         &root.domains,
@@ -2858,6 +2936,7 @@ impl<'a> Definitions<'a> {
             header.extend([role.into(), head.clone(), label.clone()]);
         }
         self.roots.push(Root {
+            infix,
             label,
             head,
             domains: self.scope.iter().map(|(_, _, s, _)| s.clone()).collect(),
@@ -3062,6 +3141,7 @@ fn definitions<'a>(
             };
             let (original, env) = resolver.source(module).ok_or_else(invalid)?;
             d.r = Reader(original);
+            d.imports = Some(view);
             d.aliases = aliases;
             let mut hidden = Vec::new();
             for (i, root) in d.roots.iter_mut().enumerate() {
@@ -3130,7 +3210,7 @@ fn read_definitions(
     let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
     let r = Reader(source);
     let start = d.items.len();
-    let mut prelude = imports.is_some();
+    let mut prelude = d.imports.is_some();
     for id in r.children(list, &K::ItemList)? {
         if prelude && matches!(r.kind(id)?, K::ImportItem | K::ExportItem) {
             continue;
@@ -3237,6 +3317,7 @@ fn read_definitions(
             d.structures.insert(symbol.clone(), checked);
             // Preserve sequence indices without introducing a citable label.
             d.roots.push(Root {
+                infix: false,
                 label: String::new(),
                 head: name.to_owned(),
                 domains: vec![],

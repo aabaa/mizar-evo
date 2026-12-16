@@ -34,8 +34,8 @@ sites from `ModuleResolver`. Imported targets retain their declaring package
 and module. Symbol anchors select the original declaration. A nullary
 Functor term requires the single matching pattern token and an object/set
 result after header expansion. Its result guard remains a definition obligation.
-Binary predicate formals follow
-pattern order. Algorithm formals follow parameter order and obtain object/set
+Prefix and binary infix predicates require the declared operand pattern.
+Check actuals in written order, including repeats. Algorithm formals follow parameter order and obtain object/set
 types from enclosing definition bindings. Duplicate formals, templates, complex
 types and complex actual terms are outside this bounded profile. Bare actuals
 must have an enclosing binding. Only set-to-object widening is allowed.
@@ -181,6 +181,9 @@ Assign disjoint slots once in dependency order. Each module sees its own
 aliases, imported public roots and labels, and earlier local declarations.
 Include predicates and plain Structures. Reject ambiguous citations and
 Structure owners, including a competing nullary Mode at a type use.
+A qualified prefix call and a qualified predicate citation each select through
+the written alias. Check the cited slot against all visible label origins,
+including competing theorem labels without a slot.
 Keep private dependencies in the Kernel sequence. Imported producers with
 private existential registrations remain unsupported.
 `DefinitionSequence::imports_registration` records visibility by importer

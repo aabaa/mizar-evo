@@ -426,6 +426,8 @@ and binding nodes for Checker. `ModuleResolver::import_views` exposes each modul
 own published view in dependency order. The last view is the entry’s `imports()`.
 The entry's reference table uses active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
+A prefix segment contributes its head as one occurrence. Resolve a definition
+citation independently in the label namespace, retaining the original symbol in each case.
 Bare and qualified nullary terms select Functor origins after lexical bindings,
 including the reserved Algorithm postcondition result. Return types do not
 distinguish nullary candidates. A missing public spelling can still denote an

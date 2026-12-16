@@ -718,6 +718,9 @@ impl ModuleResolver {
         };
         for (id, node) in source.arena().iter() {
             let parts = match (node.kind(), node.children()) {
+                (K::PredicateSegment, [head, _, ..]) if kind(*head) == Some(&K::PredicateHead) => {
+                    tokens(source, *head)?
+                }
                 (K::PredicateSegment, [_, head, _]) => tokens(source, *head)?,
                 (K::BuiltinPredicateApplication, [_, head, _]) if matches!(source.arena().node(*head).map(|n|n.kind()), Some(K::Token(t)) if t.text.as_ref()=="in") =>
                 {
@@ -1153,7 +1156,15 @@ impl ModuleResolver {
             .filter_map(|child| arena.arena().node(*child))
             .any(|node| {
                 node.kind() == &K::PredicatePattern
-                    && matches!(node.children(), [_, head, _] if token_is(*head, spelling))
+                    && match node.children() {
+                        [_, head, _] => token_is(*head, spelling),
+                        [head, open, .., close] => {
+                            token_is(*head, spelling)
+                                && token_is(*open, "(")
+                                && token_is(*close, ")")
+                        }
+                        _ => false,
+                    }
             }))
     }
 

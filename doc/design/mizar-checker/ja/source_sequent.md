@@ -27,9 +27,9 @@ consumer はこの不変な結果から lowering し、候補データとの一�
 `check_module_references` は別途 `ModuleResolver` から entry module の元の参照箇所を
 取得する。import 先の package/module identity と symbol anchor から元の宣言を選ぶ。
 引数なしの Functor 項には綴りが一致する単一トークンのパターンと展開後に object/set
-となる結果型を要求する。結果ガードの証明は定義側の責務とする。二項述語の仮引数は
-pattern 順、Algorithm は parameter 順であり、定義の外側の束縛から object/set 型を
-得る。仮引数の重複、template、複合型、複合実引数はこの限定 profile の対象外とする。
+となる結果型を要求する。結果ガードの証明は定義側の責務とする。前置述語と二項中置述語は宣言のパターンに照らし、
+実引数を重複も含めて記述順に検査する。Algorithm は parameter 順で、定義の外側の束縛から
+object/set 型を得る。仮引数の重複、template、複合型、複合実引数はこの限定 profile の対象外とする。
 単純な実引数には外側の束縛が必要で、set から object への widening のみを認める。
 個数違反は `checker.arity`、束縛・型違反は `checker.operand-type`、未対応の適用構造は
 `checker.unsupported-application` とする。membership は解決済み core identity を使う。
@@ -139,6 +139,8 @@ set でない変数は除く。完全な代入をすべて保持し、未束縛�
 各モジュールでは自身の別名、取り込んだ公開宣言とラベル、局所の先行宣言を参照できる。
 述語とパラメータなしの Structure も対象とする。曖昧な引用や Structure の宣言元は拒否する。
 型の使用箇所で引数なしの Mode と競合する場合も拒否する。
+修飾付き前置述語の適用と定義ラベルの引用は、それぞれ記述された別名を通して解決する。
+引用先の項目番号を、列に入らない競合定理も含め、可視な全ラベルの宣言元と照合する。
 非公開の依存先も Kernel の列に残す。非公開の存在登録を含む宣言元の取り込みは未対応とする。
 `DefinitionSequence::imports_registration` は利用モジュールと元の symbol ごとの可視性を表す。
 これだけでは登録を受理しない。
