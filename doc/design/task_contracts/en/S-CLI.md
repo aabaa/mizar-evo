@@ -10,7 +10,7 @@ and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md). Close Cargo bootstrap and 
 Follow the [command and test boundary](../../mizar-driver/en/cli.md#cargo-staging-prototype) and [isolated runtime](../../mizar-driver/en/driver.md#local-boolean-runtime).
 Use [locked identity](../../mizar-build/en/planner.md#cargo-package-identity), Session capture and the [import view](../../mizar-resolve/en/imports.md#published-import-view).
 Stage the validated executable before [proof](../../mizar-proof/en/policy.md#claim-closure).
-No second resolver, new policy, trusted execution, retained evidence, source rewrite, public diagnostic, test intent, schema or trace change. Keep [chapter 23](../../spec_coverage_audit.md#coverage-matrix) partial.
+No second resolver, new policy, trusted execution, retained evidence, source rewrite, public diagnostic, test intent, artifact schema or trace change. Keep [chapter 23](../../spec_coverage_audit.md#coverage-matrix) partial.
 S-CLI retains general modules and tools. A-PACK owns distribution and S-CACHE cross-invocation reuse.
 
 ## Matrix and exit
@@ -35,14 +35,15 @@ Delete one inclusion for Vampire non-proof. Refuse missing citation before searc
 stronger minima despite weaker settings and unsupported allowances. Retain all gates above plus [M1a tests](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs).
 
 ## Workspace dispatch
-Keep existing proof limits per member and no new semantic authority.
-Use [Cache Store](../../mizar-cache/en/cache_store.md) for blob identity. Retain all gates and run Cache tests.
+Keep proof limits per member. Use [Cache Store](../../mizar-cache/en/cache_store.md) for blob identity. Retain all gates and run Cache tests.
 Add up to four CLI groups. Establish a locked offline virtual workspace with the local theorem and Boolean client first. Verify both without host compilation.
-Build the client only after all checks. Reject a failing sibling before build
-and a sibling edit during build. Exercise package selection, deterministic
+Build only after all checks. Reject sibling failure before build and edits during build. Exercise package selection, deterministic
 failure context, unsupported selection and obsolete authority. Check formatting
 without writes or proof. Clean real selected blobs only, preserving siblings,
 native outputs and sources. Refuse redirects and invalid blobs before unlink.
+Under [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7751623880) and §21.7.5, extend existing CLI groups and one presentation test.
+Distinguish BatSat from LRAT in per-member sequent reports. Check both formats, mixed workspaces and suppression without current success.
+Measure workspace and package freshness costs at equal work per member for S-SCALE. No caching or acceptance changes.
 
 ## Watch dispatch
 Close the Cargo watch and process test gaps under Q5-7. Keep verification limits, all gates above and partial §23 status. Add up to three CLI groups. Exercise

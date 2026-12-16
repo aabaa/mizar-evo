@@ -94,6 +94,13 @@ Mizar パッケージへの依存がない場合、ローカルな部分集合�
 BatSat を信頼する開発用の検証結果を要求し、独立証拠の要求や仮定の許可設定は
 拒否する。build でも数学メンバーは公開もコンパイルも行わない。
 
+入力の鮮度を確認して成功した場合に限り、評価した各シーケントの要約を標準エラーに出す。
+JSON では `command_finished` に `sequents` を追加し、メンバー順に `package`、
+`target`、`profile`、`disposition`、`method` を記録する。開発用の判定は
+`solver_trusted_batsat` とする。`kernel_checked_lrat` は ordered RUP 方式が
+明記された独立検査の判定に限る。Cargo にはまだこの import 経路はない。
+Boolean クライアントなどシーケントの判定がないメンバーは含めず、空ならフィールドを省く。
+
 Base に直接依存するローカルな Boolean 計算定理の場合、
 外部コマンドは従来のバッチスケジューラと独立に、共通のローカル Boolean
 経路を使う。取得したソースと Cargo 入力をロック済みグラフに結び付ける。
