@@ -515,6 +515,126 @@ end;";
 }
 
 #[test]
+fn structure_import_keeps_fields_on_the_public_owner() {
+    let w = Workspace::new();
+    let client = "import old.records;";
+    w.write("app/src/client.miz", client);
+    let leaf = "struct Leaf where field payload -> set; end;";
+    w.write("v1/src/records.miz", &format!("definition {leaf} end;"));
+    let graph = w.load(client, &BTreeMap::new()).unwrap();
+    let [summary] = graph.imports().summaries() else {
+        panic!("expected one imported module")
+    };
+    let [row] = summary.exported_symbols.as_slice() else {
+        panic!("only the structure is a module symbol")
+    };
+    assert_eq!(row.declaration_kind, "structure");
+    assert_eq!(
+        row.rendered_signature,
+        "struct Leaf where field payload -> set ; end ;"
+    );
+    assert!(row.proof_status.is_none());
+    assert_eq!(summary.lexical_summary.contributions.len(), 1);
+    assert_eq!(summary.lexical_summary.contributions[0].key, row.origin_id);
+    assert_eq!(
+        w.check("import old.records; theorem Test: thesis by records.payload;")
+            .unwrap_err(),
+        "name.unresolved: records.payload"
+    );
+    w.write("app/src/client.miz", client);
+    w.write(
+        "v1/src/records.miz",
+        &format!("definition private {leaf} end;"),
+    );
+    let private = w.load(client, &BTreeMap::new()).unwrap();
+    assert!(private.imports().visible_symbols().unwrap().is_empty());
+    assert!(
+        private.imports().summaries()[0]
+            .lexical_summary
+            .contributions
+            .is_empty()
+    );
+
+    for unsupported in [
+        leaf.replace("Leaf", "Leaf[X]"),
+        format!("let X be set; {leaf}"),
+        format!("let T be type; {leaf}"),
+        leaf.replace("set;", "set := x;"),
+        leaf.replace("field", "property"),
+    ] {
+        w.write(
+            "v1/src/records.miz",
+            &format!("definition {unsupported} end;"),
+        );
+        assert_eq!(
+            w.load(client, &BTreeMap::new()).unwrap_err(),
+            "declaration.unsupported-interface",
+            "{unsupported}"
+        );
+    }
+}
+
+#[test]
+fn forwarded_structure_binds_the_entire_field_list() {
+    let w = Workspace::new();
+    let source = "definition
+        public struct FolSignature where
+            field functions -> set;
+            field predicates -> set;
+            field function_arities -> set;
+            field predicate_arities -> set;
+        end;
+    end;";
+    let client = "import .facade as F;";
+    w.write("v1/src/fol.miz", source);
+    assert!(
+        Command::new(env!("CARGO"))
+            .current_dir(w.root.join("v1"))
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    w.write("app/src/facade.miz", "import old.fol; export fol;");
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let warm = w.load(client, &saved).unwrap();
+    assert_eq!(saved_summaries(&warm), saved);
+    let visible = warm.imports().visible_symbols().unwrap();
+    let [(_, owner, row, path)] = visible.as_slice() else {
+        panic!("expected one forwarded structure")
+    };
+    assert_eq!(path.join("."), "F.FolSignature");
+    assert!(warm.current_interface(snapshot()).is_some());
+    assert_eq!(owner.module_path, "fol");
+    assert_eq!(owner.package_version.as_deref(), Some("1.0.0"));
+    assert_eq!(
+        row.rendered_signature,
+        "struct FolSignature where field functions -> set ; field predicates -> set ; \
+         field function_arities -> set ; field predicate_arities -> set ; end ;"
+    );
+    w.write(
+        "v1/src/fol.miz",
+        &source.replace("predicate_arities -> set", "predicate_arities -> object"),
+    );
+    assert!(warm.current_interface(snapshot()).is_none());
+    let facade = ModuleId::new(w.entry.package().clone(), ModulePath::new("facade"));
+    let stale = BTreeMap::from([(facade.clone(), saved[&facade].clone())]);
+    assert_eq!(
+        w.load(client, &stale).unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    let changed = w.load(client, &BTreeMap::new()).unwrap();
+    assert_ne!(
+        changed.imports().visible_symbols().unwrap()[0]
+            .2
+            .interface_fingerprint,
+        row.interface_fingerprint
+    );
+}
+
+#[test]
 fn canonical_reload_is_bound_to_the_entire_source_closure() {
     let w = Workspace::new();
     let original = w.check(CLIENT).unwrap();

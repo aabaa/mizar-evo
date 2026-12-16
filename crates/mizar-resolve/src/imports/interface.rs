@@ -418,6 +418,7 @@ impl ModuleResolver {
                     kind @ (SymbolKind::Predicate
                     | SymbolKind::Functor
                     | SymbolKind::Mode
+                    | SymbolKind::Structure
                     | SymbolKind::Attribute) => {
                         let shape = base
                             .lexical_summary
@@ -434,10 +435,13 @@ impl ModuleResolver {
                             SymbolKind::Predicate => "predicate",
                             SymbolKind::Functor => "functor",
                             SymbolKind::Mode => "mode",
+                            SymbolKind::Structure => "structure",
                             _ => "attribute",
                         };
                         (kind, shape.spelling)
                     }
+                    // Members stay in the structure signature and the original symbol table.
+                    SymbolKind::Selector => continue,
                     SymbolKind::Theorem => ("theorem", symbol.primary_spelling().to_owned()),
                     SymbolKind::Algorithm => ("algorithm", symbol.primary_spelling().to_owned()),
                     // Retain declaration identity only. Admission requires the original proof.
@@ -447,7 +451,27 @@ impl ModuleResolver {
                     _ => return Err("declaration.unsupported-interface".into()),
                 };
                 let mut header = Vec::new();
-                if let Some(block) = shell.parent().and_then(|id| shells.declaration(id)) {
+                let parent = shell.parent().and_then(|id| shells.declaration(id));
+                if symbol.kind() == SymbolKind::Structure {
+                    let block = parent
+                        .and_then(|block| ast.node_view(block.node_id()))
+                        .ok_or("declaration.missing-block")?;
+                    let structure = ast
+                        .node_view(shell.node_id())
+                        .ok_or("declaration.missing-origin")?;
+                    if block.child_views().any(|n| {
+                        matches!(n.kind(), K::DefinitionParameter | K::TemplateParameter)
+                            && n.range().end <= range.start
+                    }) || !structure.child_views().all(|part| match part.kind() {
+                        K::Token(_) => true,
+                        K::StructurePattern => part.children().len() == 1,
+                        // field name -> type ;   (no default)
+                        K::StructureField => part.children().len() == 5,
+                        _ => false,
+                    }) {
+                        return Err("declaration.unsupported-interface".into());
+                    }
+                } else if let Some(block) = parent {
                     let block = ast
                         .node_view(block.node_id())
                         .ok_or("declaration.missing-block")?;
@@ -465,10 +489,11 @@ impl ModuleResolver {
                 }
                 let first = header.len();
                 header.extend(tokens(&arena, id)?.into_iter().take_while(|token| {
-                    !matches!(
-                        token.as_str(),
-                        "means" | "proof" | "by" | "from" | "do" | ";"
-                    )
+                    symbol.kind() == SymbolKind::Structure
+                        || !matches!(
+                            token.as_str(),
+                            "means" | "proof" | "by" | "from" | "do" | ";"
+                        )
                 }));
                 let mut row = ExportedSymbolSummary {
                     origin_id: origin_id.to_owned(),
