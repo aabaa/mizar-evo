@@ -56,6 +56,12 @@ API 比較用に組込み演算の閉じた論理式と、未使用変数を含�
 object 型の要素を許し、結果の静的型は set とする。列挙内でも定義中の記号への自己参照は
 `checker.definition.circular` として拒否する。
 
+`check_definition_interfaces` は比較用に局所定義ブロックを再検査する。
+各述語、関手、属性、モードの候補に、仮引数と量化変数の束縛順の領域、
+パターンの種類、先頭記号、定義ラベルを対応付ける。ガード、仮定、各分岐、
+性質を含める。適用先を引くため非公開項目も宣言順に保持する。インポート、
+他の宣言との混在、オーバーロードは拒否する。証明責務の充足や証明根拠の提供は行わない。
+
 `check_source_definitions` は同じ edition と symbol の照合後、順序付き `DefinitionItem` 候補を封じた `DefinitionSequence` を返す。適用の添字は同じ source 内の先行 symbol を指す。仮引数は記述順、量化変数は別の識別子を持つ。Attribute の末尾は主語であり、Mode は完全な右辺ガード上で主語を抽象化する。set と Structure は object に拡大できる。Structure から set への拡大は認めない。
 
 ローカル定義ブロックでは、既定値がなく名前の異なる set 型の格納フィールドからなる

@@ -73,8 +73,11 @@ Require an explicit baseline until publication history can establish a release
 or permit a merge base. Pair owned public names across versions,
 retaining the defining package, version and checkout-relative path or Cargo
 source of forwarded dependencies. Compare expanded type slots, checked local
-builtin theorem formulas with normalized binders, and the checked subset
-predicate contract. Refuse unsupported declarations or missing evidence.
+builtin theorem formulas and [local definition interfaces](../../mizar-checker/en/source_sequent.md#local-definitions).
+Normalize bound variables by position. In each definition fingerprint, replace
+earlier applications with the referenced fingerprint and ordered arguments
+before sorting enumeration elements. Retain private dependencies but pair only
+public rows. Refuse unsupported declarations or missing evidence.
 Report structural changes, edition increases and short bumps under §22.6.6.
 Only `--check` gates an insufficient increment. Exercise both output modes,
 edited versions, unresolved graphs and policy failures in CLI process tests.
