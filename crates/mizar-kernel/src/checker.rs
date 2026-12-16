@@ -6401,11 +6401,17 @@ mod definitions {
                 }
             }
         }
+        let known = |q: &E| assumptions.iter().any(|p| alpha_equivalent(p, q));
         if boolean_consequence(&assumptions, &goal)
-            || (matches!(goal, Exists(..))
-                && assumptions.iter().any(|p| alpha_equivalent(p, &goal)))
+            || (matches!(goal, Exists(..) | All(..)) && known(&goal))
+            || matches!(&goal, Or(a, b) if known(a) || known(b))
         {
             return true;
+        }
+        let prove = |g: &E, fs: &[E]| prove_from(items, citations, fs, g, fuel - 1);
+        // Keep quantified premises intact for both conjuncts.
+        if let And(a, b) = &goal {
+            return prove(a, &assumptions) && prove(b, &assumptions);
         }
         let mut fresh = usize::MAX;
         while occurs(&goal, &Var(fresh)) || assumptions.iter().any(|p| occurs(p, &Var(fresh))) {
@@ -6422,9 +6428,8 @@ mod definitions {
         }) {
             assumptions.remove(position);
             assumptions.push(replace_var(&p, v, &Var(fresh)));
-            return prove_from(items, citations, &assumptions, &goal, fuel - 1);
+            return prove(&goal, &assumptions);
         }
-        let prove = |g: &E, fs: &[E]| prove_from(items, citations, fs, g, fuel - 1);
         // Transport only an established row in this branch. Never rewrite
         // under a binder or infer equality from matching functor names.
         let transport = |fact: &E, target: &E| {
@@ -6440,30 +6445,37 @@ mod definitions {
             };
             equal(s, t) && equal(x, y)
         };
-        match &goal {
+        let proved = match &goal {
             // Keep listed rows intact in premises for existential witnesses.
             Member(x, s) => {
                 matches!(&**s, Enumeration(xs) if xs.contains(&**x))
                     || assumptions.iter().any(|fact| transport(fact, &goal))
             }
-            And(a, b) => prove(a, &assumptions) && prove(b, &assumptions),
-            All(v, p) => prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
-            // A row supplies candidate witnesses. The entire instantiated
-            // body, including any guard, must be the established fact.
+            All(v, p) => return prove(&replace_var(p, *v, &Var(fresh)), &assumptions),
+            // Anchor the witness at a known row and prove every remaining
+            // conjunct with that same witness, including its guard.
             Exists(v, p) => assumptions.iter().any(|fact| {
                 let Member(term, _) = fact else { return false };
                 let App(_, args) = term.as_ref() else {
                     return false;
                 };
-                args.iter().any(|t| transport(fact, &replace_var(p, *v, t)))
+                args.iter().any(|t| {
+                    let instance = replace_var(p, *v, t);
+                    let mut parts = Vec::new();
+                    conjuncts(&instance, &mut parts);
+                    parts.iter().any(|q| transport(fact, q))
+                        && parts
+                            .iter()
+                            .all(|q| transport(fact, q) || prove(q, &assumptions))
+                })
             }),
             Implies(a, b) => {
                 assumptions.push(a.as_ref().clone());
-                prove(b, &assumptions)
+                return prove(b, &assumptions);
             }
             Iff(a, b) => {
-                prove(&Implies(a.clone(), b.clone()), &assumptions)
-                    && prove(&Implies(b.clone(), a.clone()), &assumptions)
+                return prove(&Implies(a.clone(), b.clone()), &assumptions)
+                    && prove(&Implies(b.clone(), a.clone()), &assumptions);
             }
             Eq(a, b) => {
                 if same_value(items, citations, a, b) {
@@ -6477,7 +6489,84 @@ mod definitions {
                     && prove(&Iff(left.into(), right.into()), &assumptions)
             }
             _ => false,
+        };
+        if proved {
+            return true;
         }
+        if let Some(i) = assumptions.iter().position(|p| matches!(p, Or(..))) {
+            let Or(a, b) = assumptions.remove(i) else {
+                return false;
+            };
+            // Divide the remaining search budget between independent cases.
+            return [a, b].into_iter().all(|branch| {
+                let mut local = assumptions.clone();
+                local.push(*branch);
+                prove_from(items, citations, &local, &goal, fuel / 2)
+            });
+        }
+
+        // Join each guarded universal with each variable membership once,
+        // including newly derived inclusions in either premise order.
+        let start = assumptions.len();
+        let mut used = BTreeSet::new();
+        let mut next = 0;
+        while next < assumptions.len() {
+            for prev in 0..next {
+                let (i, j) = if matches!(assumptions[prev], All(..)) {
+                    (prev, next)
+                } else {
+                    (next, prev)
+                };
+                let (All(v, body), fact @ Member(t, _)) = (&assumptions[i], &assumptions[j]) else {
+                    continue;
+                };
+                if let Implies(guard, result) = body.as_ref()
+                    && matches!(guard.as_ref(), Member(key, _) if **key == Var(*v))
+                    && matches!(**t, Var(_))
+                    && replace_var(guard, *v, t) == *fact
+                {
+                    used.insert(i);
+                    let instance = replace_var(result, *v, t);
+                    let mut parts = Vec::new();
+                    conjuncts(&instance, &mut parts);
+                    for part in parts {
+                        if !assumptions.contains(part) {
+                            if assumptions.len() - start >= fuel {
+                                return false;
+                            }
+                            assumptions.push(part.clone());
+                        }
+                    }
+                }
+            }
+            next += 1;
+        }
+        if assumptions.len() > start {
+            // Do not repeatedly open the same existential consequence.
+            for i in used.into_iter().rev() {
+                assumptions.remove(i);
+            }
+            return prove(&goal, &assumptions);
+        }
+        // Specialize at the actual operands, checking the entire implication.
+        assumptions.iter().any(|fact| {
+            let All(v, p) = fact else { return false };
+            match &goal {
+                Not(q) if let Member(t, _) = q.as_ref() => replace_var(p, *v, t) == goal,
+                Eq(a, b) if matches!(**p, All(..)) => [(a, b), (b, a)].into_iter().any(|(x, y)| {
+                    let All(w, q) = replace_var(p, *v, x) else {
+                        return false;
+                    };
+                    let Implies(guard, result) = replace_var(&q, w, y) else {
+                        return false;
+                    };
+                    let mut parts = Vec::new();
+                    conjuncts(&guard, &mut parts);
+                    norm(&result) == goal && parts.iter().all(|g| assumptions.contains(g))
+                }),
+                _ => false,
+            }
+        })
     }
 
     fn witness(items: &[DefinitionItem], row: &DefinitionItem) -> Result<(), &'static str> {

@@ -4030,6 +4030,116 @@ fn definition_nested_quantifier_scopes() {
 }
 
 #[test]
+fn definition_quantified_premises() {
+    // Formal #90, comparison/imports.sh (EN §14.4).
+    let widen = "theorem Widen: for A, B being set st (ex x being set st x in A)
+        holds A = B or (ex y being set st y in A);";
+    let both = "theorem Widen: for A, B being set st (ex x being set st x in A) & A in B
+        holds A in B & (ex y being set st y in A);";
+    let specialize = "theorem Specialize: for A, x being set st
+        (for y being object holds not y in A) holds not x in A;";
+    for source in [widen, both, specialize] {
+        assert_eq!(admit(source).unwrap().len(), 1);
+    }
+    for bad in [
+        widen.replace("y in A", "y in B"),
+        both.replace("holds A in B", "holds B in A"),
+        both.replace("y in A", "y in B"),
+        specialize.replace("object holds", "object st y <> x holds"),
+        specialize.replace("not x in A", "not A in x"),
+        "theorem Escape: for A being set st (ex x being set st x in A)
+          holds for y being set holds y in A;"
+            .to_owned(),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_graph_domain_and_uniqueness() {
+    let domain = "theorem Domain: for m,n,i being set st
+        (for x being set st x in n holds for z being object st z in x holds z in n) &
+        (m in n or m = n) & i in m holds i in n;";
+    let unique = "theorem Unique: for A,i,y,z being set st
+        (for x being set st x in A holds for a,b being set st
+            a in x & b in x holds a = b) &
+        i in A & y in i & z in i holds y = z;";
+    let total = "theorem Total: for A,i being set st
+        (for x being set st x in A holds ex y being set st y in x) &
+        i in A holds ex z being set st z in i;";
+    admit(domain).unwrap();
+    admit(total).unwrap();
+    admit(unique).unwrap();
+    for bad in [
+        domain.replace("m = n", "i = n"),
+        domain.replace("m in n or", "n in m or"),
+        domain.replace("z in x", "z in n"),
+        total.replace("i in A holds", "A in i holds"),
+        total.replace("y in x", "y in A"),
+        total.replace("z in i", "z in i & z in A"),
+        unique.replace("i in A & ", ""),
+        unique.replace("y in i & ", ""),
+        unique.replace("z in i", "z in A"),
+        unique.replace("a in x & b in x", "a in x & b in x & a in A"),
+        unique.replace("y = z", "y = i"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_graph_restriction() {
+    // Formal #86 prefixcut with just the transitivity part of naturality.
+    let prefix = "definition let x,y be set;
+          func Pair: pair(x,y) -> set equals {{x},{x,y}}; end;
+        definition let R,x,y be set;
+          pred Row: row(R,x,y) means pair(x,y) in R; end;
+        definition let R,A be set;
+          pred Graph: graph(R,A) means
+            (for p being object st p in R holds
+              ex x,y being set st x in A & p = pair(x,y)) &
+            (for x being set st x in A holds
+              (ex y being set st row(R,x,y)) &
+              (for y,z being set st row(R,x,y) & row(R,x,z) holds y = z)); end;
+        definition let n be set;
+          pred Closed: closed(n) means
+            for x being set st x in n holds for i being object st i in x holds i in n; end;
+        definition let R,n be set;
+          pred Seq: seq(R,n) means graph(R,n) & closed(n); end;
+        theorem Prefix: for R,n,m being set st seq(R,n) & closed(m) & (m in n or m = n)
+          holds ex P being set st seq(P,m) &
+            (for i,y being set st i in m holds (row(P,i,y) iff row(R,i,y)))
+        proof let R,n,m be set;
+          assume Input: seq(R,n) & closed(m) & (m in n or m = n);
+          take set_intersection(R,cartesian_product(m,graph_range(R)));
+          thus thesis by Input, Seq, Closed, Graph, Row, Pair, SetIntersectionDef,
+            CartesianProductDef, GraphRangeDef, OrderedPairDef, UnorderedPairDef;
+        end;";
+    let base = relations();
+    let output = local_source_frontend("relations", &format!("{base}{prefix}"));
+    let (input, symbols) = resolve_local(&output).unwrap();
+    let check = || check_source_definitions(&input, symbols.env(), &VerifierPolicy::release());
+    let ids = check().unwrap();
+    assert_eq!(ids.len(), 29);
+    assert_eq!(check().unwrap(), ids);
+    for bad in [
+        prefix.replace("m in n or m = n", "m in n or n in m"),
+        prefix.replace("cartesian_product(m,", "cartesian_product(n,"),
+        prefix.replace("graph_range(R)", "graph_range(m)"),
+        prefix.replace("st i in m holds (row", "holds (row"),
+        prefix.replace("Input, Seq,", "Seq,"),
+        prefix.replace("GraphRangeDef, ", ""),
+        prefix.replace("Row, Pair,", "Row,"),
+    ] {
+        assert_eq!(
+            admit(&format!("{base}{bad}")).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn definition_existential_instances() {
     let source = "theorem Rename: for A,B being set st
         (ex p being object st p in A & p in B) holds
