@@ -3175,6 +3175,108 @@ fn finite_nat_sequence_refuses_invalid_inputs_before_lookup() {
 }
 
 #[test]
+fn base_aliases_preserve_the_two_foundation_owners() {
+    let root = scratch_from(&foundation_2026_root(), "a-map");
+    let historical = root.join("historical");
+    copy_tree(&finite_root(), &historical);
+    assert!(snapshot_matches_pin(&root));
+    assert!(finite_snapshot_matches_pin(&historical));
+    let current = packages(&root);
+    let previous = packages(&historical);
+    let (base, active) = current.first_key_value().unwrap();
+    let (foundation, legacy) = previous.first_key_value().unwrap();
+    assert_eq!(base.name, "base");
+    assert_eq!(foundation.name, "evo_foundation");
+    assert_eq!(active.edition.as_str(), "2026");
+    assert_eq!(legacy.edition.as_str(), "2025");
+    assert_eq!(base.version, foundation.version);
+    assert_ne!(base.source, foundation.source);
+
+    // Compare source correspondence only. Equal bodies do not transfer ownership.
+    let packet = |package: &CargoPackage, file: &str| -> Value {
+        serde_json::from_slice(&fs::read(package.root.join(file)).unwrap()).unwrap()
+    };
+    let before = packet(legacy, "interface.json");
+    let after = packet(active, "interface.json");
+    assert_eq!(before["context"]["primitive"]["id"], "miz_core.in");
+    assert_eq!(after["context"]["primitive"]["id"], "core.in");
+    for (from, to) in [("subset", "subset"), ("truth", "boolean")] {
+        assert_eq!(
+            fs::read(legacy.root.join(format!("src/{from}.miz"))).unwrap(),
+            fs::read(active.root.join(format!("src/{to}.miz"))).unwrap()
+        );
+    }
+    let mut expected = before["declarations"].clone();
+    let rows = expected.as_array_mut().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        let (from, to) = match row["label"].as_str().unwrap() {
+            "SubsetDef" => {
+                for atom in row["atoms"].as_array_mut().unwrap() {
+                    assert_eq!(atom["root"], "miz_core.in");
+                    atom["root"] = json!("core.in");
+                }
+                ("subset", "subset")
+            }
+            "TruthValueDef" | "TruthValueExists" | "BooleanDef" => ("truth", "boolean"),
+            label => panic!("unexpected inherited declaration {label}"),
+        };
+        assert_eq!(row["module"], format!("{}.{from}", foundation.name));
+        assert_eq!(row["path"], format!("foundation/src/{from}.miz"));
+        row["module"] = Value::String(format!("{}.{to}", base.name));
+        row["path"] = Value::String(format!("foundation/src/{to}.miz"));
+    }
+    assert_eq!(after["declarations"], expected);
+
+    // The representation inventories for Nat, sequences and options are historical.
+    for module in ["numeric", "finite"] {
+        let file = format!("{module}-interface.json");
+        let inventory = packet(legacy, &file);
+        let owner = format!("{}.{module}", foundation.name);
+        assert_eq!(inventory["ownership"]["module"], owner);
+        assert_eq!(
+            inventory["ownership"]["version"],
+            foundation.version.to_string()
+        );
+        assert!(!active.root.join(file).try_exists().unwrap());
+    }
+
+    let probe = root.join("probe");
+    fs::create_dir_all(probe.join("src")).unwrap();
+    fs::write(probe.join("src/lib.rs"), "").unwrap();
+    fs::write(probe.join("src/main.miz"), "").unwrap();
+    for (now, old) in [("base", "evo_foundation"), ("evo_foundation", "base")] {
+        fs::write(
+            probe.join("Cargo.toml"),
+            format!(
+                "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n\
+                 [dependencies]\n{now}={{package='base',path='../foundation'}}\n\
+                 {old}={{package='evo_foundation',path='../historical/foundation'}}\n"
+            ),
+        )
+        .unwrap();
+        refresh_local_lock(&probe);
+        let graph = packages(&probe);
+        let client = graph.values().find(|p| p.workspace_member).unwrap();
+        for (alias, key, owner) in [(now, base, active), (old, foundation, legacy)] {
+            assert_eq!(&client.dependencies[alias], key);
+            let package = &graph[key];
+            assert_eq!(package.package_id, owner.package_id);
+            assert_eq!(package.edition, owner.edition);
+            assert_eq!(package.files, owner.files);
+            for file in ["relations.miz", "numeric.miz", "finite.miz"] {
+                assert_eq!(
+                    package.files.iter().any(|f| f.source_relative_path == file),
+                    alias == old,
+                    "{alias} / {file}"
+                );
+            }
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn finite_sequence_append_preserves_present_zero() {
     // Compare the machine-sized reference with the exact Rust operations.
     // The X-DATA source pin supplies no executable Algorithm binding.

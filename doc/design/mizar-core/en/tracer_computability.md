@@ -86,7 +86,9 @@ For [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7753736644),
 
 ### Finite operations from pilot_pair to pilot_reference_terms
 
-The [Boolean emitter](../../../../crates/mizar-codegen/src/lib.rs) needs a validated Boolean program. A-MAP must reconcile the [X-DATA](../../../../tests/fixtures/x-data/pin.json) sources and representation obligations for edition 2025 `evo_foundation` with the 2026 `base` identities before reuse. [Stdlib at that revision](https://github.com/aabaa/mizar-evo-base/blob/34f59e1bc38fc75ecb254069abfc86c12578d6de/stdlib/README.md) is planned. None supplies the following executable closure.
+The [A-MAP check](../../../../crates/mizar-test/tests/foundation_pin.rs) resolves [2025 `evo_foundation`](../../../../tests/fixtures/x-data/pin.json) and [2026 `base`](../../../../tests/fixtures/x-base2026/pin.json) as distinct Cargo packages even when their dependency names are swapped. The `subset` and `truth` (now `boolean`) sources match byte for byte. The four declarations retain distinct owners. In `subset`, membership refers to `miz_core.in` in 2025 and `core.in` in 2026.
+
+Only the 2025 pin supplies relations, numeric and finite sources and the representation obligations for Nat, sequences and options. Base must supply compatible 2026 inputs before A-MAP can check those mappings. The [Boolean emitter](../../../../crates/mizar-codegen/src/lib.rs) requires a validated Boolean program and [Stdlib at the X-DATA revision](https://github.com/aabaa/mizar-evo-base/blob/34f59e1bc38fc75ecb254069abfc86c12578d6de/stdlib/README.md) is planned.
 
 | Required operation | Representation and correspondence still needed |
 | --- | --- |
