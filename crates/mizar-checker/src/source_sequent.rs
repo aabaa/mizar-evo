@@ -2058,7 +2058,12 @@ impl<'a> Definitions<'a> {
             (K::PredicateApplication, [segment]) => {
                 let (a, head, b) = match r.children(*segment, &K::PredicateSegment)?.as_slice() {
                     [head, args @ ..] if r.kind(*head)? == &K::PredicateHead => {
-                        let name = r.local_name(r.only(*head, &K::PredicateHead)?)?;
+                        let symbol = r.only(*head, &K::PredicateHead)?;
+                        let name = if self.header.is_some() {
+                            r.symbol_name(symbol)?
+                        } else {
+                            (r.local_name(symbol)?, None)
+                        };
                         let terms = match args {
                             [open, terms @ .., close] if matches!(r.kind(*open)?, K::Token(_)) => {
                                 r.tokens(&[(*open, "("), (*close, ")")])?;
@@ -2077,13 +2082,18 @@ impl<'a> Definitions<'a> {
                             }
                             actuals.push(self.term(arg)?);
                         }
-                        return self.application(S::Predicate, (name, None), actuals);
+                        return self.application(S::Predicate, name, actuals);
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
                 };
                 let head = r.children(head, &K::PredicateHead)?;
                 let (name, qualified) = match head.as_slice() {
+                    [h] if self.header.is_some() && r.nodes(*h)?.len() > 1 => {
+                        let name = r.symbol_name(*h)?;
+                        let args = vec![self.term(a)?, self.term(b)?];
+                        return self.application(S::Predicate, name, args);
+                    }
                     [h] => (r.local_name(*h)?, false),
                     [path, dot, h]
                         if r.text(*dot)? == "."
@@ -2660,19 +2670,19 @@ pub fn check_public_statement(
     Ok((body, checker.header.ok_or_else(invalid)?))
 }
 
-/// Local definition candidates and their ordered static domains, pattern and label.
-/// Keep private dependencies in slot order. This does not admit any definition.
+/// Replay locked originals before their users. Application slots retain private
+/// dependencies, but lookup sees only the current module's visible roots.
+/// Return comparison data without granting access to proof evidence.
 pub fn check_definition_interfaces(
-    source: &SurfaceResolvedArena,
-    symbols: &SymbolEnv,
+    resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
-    let mut d = Definitions::new(source);
-    d.header = Some(Vec::new());
-    let headers = read_definitions(&mut d, symbols, None)?;
-    if headers.len() != d.items.len() {
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let mut headers = Vec::new();
+    let items = definitions(source, symbols, Some(resolver), Some(&mut headers))?.items;
+    if headers.len() != items.len() {
         return Err(invalid());
     }
-    Ok(d.items.into_iter().zip(headers).collect())
+    Ok(items.into_iter().zip(headers).collect())
 }
 
 /// Replays every local declaration against the authenticated prelude and
@@ -2681,7 +2691,7 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None)
+    definitions(source, symbols, None, None)
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -2690,15 +2700,19 @@ pub fn check_imported_definitions(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<DefinitionSequence<'_>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
-    definitions(source, symbols, Some(resolver))
+    definitions(source, symbols, Some(resolver), None)
 }
 
 fn definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
+    mut headers: Option<&mut Vec<Vec<String>>>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
+    if headers.is_some() {
+        d.header = Some(Vec::new());
+    }
     let mut imported_registrations = BTreeMap::new();
     if let Some(resolver) = resolver {
         // Follow visible originals backwards. Ordinary imports of a producer
@@ -2713,11 +2727,12 @@ fn definitions<'a>(
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
-                if !matches!(
-                    row.declaration_kind.as_str(),
-                    "registration" | "attribute" | "mode" | "functor"
-                ) {
-                    continue;
+                match row.declaration_kind.as_str() {
+                    "attribute" | "mode" | "functor" => {}
+                    "predicate" if headers.is_some() => {}
+                    "registration" if headers.is_none() => {}
+                    _ if headers.is_some() => return Err("unsupported definition context".into()),
+                    _ => continue,
                 }
                 let module = ModuleId::new(
                     mizar_session::PackageId::new(&owner.package_id),
@@ -2735,6 +2750,7 @@ fn definitions<'a>(
                     || !matches!(
                         (entry.kind(), row.declaration_kind.as_str()),
                         (SymbolKind::Registration, "registration")
+                            | (SymbolKind::Predicate, "predicate")
                             | (SymbolKind::Attribute, "attribute")
                             | (SymbolKind::Mode, "mode")
                             | (SymbolKind::Functor, "functor")
@@ -2778,7 +2794,14 @@ fn definitions<'a>(
                 }
             }
             let start = d.items.len();
-            read_definitions(&mut d, env, imported_registrations.get(module))?;
+            let local = read_definitions(&mut d, env, imported_registrations.get(module))?;
+            if let Some(headers) = &mut headers {
+                headers.extend(local);
+                // Labels distinguish interfaces but do not supply imported citations.
+                for root in &mut d.roots[start..] {
+                    root.label.clear();
+                }
+            }
             for (i, root) in hidden {
                 d.roots[i] = root;
             }

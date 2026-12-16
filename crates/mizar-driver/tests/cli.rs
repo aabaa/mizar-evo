@@ -1388,12 +1388,134 @@ fn cargo_semver_compares_resolved_origins() {
     assert_eq!(changed["changes"].as_array().unwrap().len(), 2);
     f.write("src/sets.miz", subset);
     f.write("src/defs.miz", &format!("import .sets; {defs}"));
+    assert_eq!(compare(&gate, 0)["required_bump"], "none");
+    f.write(
+        "src/defs.miz",
+        &format!("import .sets; type Extra = set; {defs}"),
+    );
     assert_eq!(compare(&gate, 1)["error"], "unsupported definition context");
     f.write("src/defs.miz", &defs.replace("{a}", "helper(a)"));
     assert_eq!(compare(&gate, 1)["error"], "checker.definition.circular");
     git(&["commit", "-am", "circular helper"]);
     f.write("src/defs.miz", defs);
     assert_eq!(compare(&gate, 1)["error"], "checker.definition.circular");
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert!(!f.root().join("target").exists());
+
+    // The ordered pair and projection definitions from Formal/Base. Registration
+    // and proof obligations are separate from these public interface cases.
+    let base = include_str!("../../../tests/fixtures/x-rel/foundation/src/relations.miz");
+    let pairs = base.find("definition\n  let a, b be object;").unwrap();
+    let product = base
+        .find("definition\n  let A, B be set;\n  func CartesianProductDef")
+        .unwrap();
+    let projections = base
+        .find("definition\n  let R be set;\n  func GraphDomainDef")
+        .unwrap();
+    let value = base.find("definition\n  let f be FunctionGraph;").unwrap();
+    let relations = &format!("{}{}", &base[pairs..product], &base[projections..value]);
+    f.write("Cargo.toml", "[workspace]\n[package]\nname='sample'\nversion='2.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n");
+    f.write("vendor/Cargo.toml","[package]\nname='other'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n");
+    f.write("vendor/src/lib.rs", "");
+    f.write("vendor/src/relations.miz", relations);
+    f.write("src/relations.miz", relations);
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let bridge = "import foreign.relations as Rel; import .defs as D; export D;
+        definition let x be D.Bag;
+        func ImageDef: image(x) -> set equals Rel.graph_domain(D.wrap(x)); end;";
+    let api = "import .bridge as B; import .show as F;
+        definition let x be B.Bag;
+        pred TestDef: test(x) means B.seen(x) & x is F.plain & x B.same x & image(x) = x; end;";
+    f.write("src/bridge.miz", bridge);
+    f.write("src/api.miz", api);
+    f.write("src/facade.miz", "import .api; export api;");
+    git(&["add", "."]);
+    git(&["commit", "-m", "imported definitions"]);
+    let same = compare(&gate, 0);
+    assert_eq!(same["required_bump"], "none");
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    f.write("src/api.miz", &api.replace("B.", "").replace("F.", ""));
+    f.write("src/bridge.miz", &bridge.replace("Rel", "Lib"));
+    assert_eq!(compare(&gate, 0), same);
+    f.write("src/api.miz", api);
+    f.write("src/bridge.miz", bridge);
+    // A plain import exposes no API row for the unused graph_range.
+    f.write(
+        "vendor/src/relations.miz",
+        &relations.replace("b in it iff", "b in it implies"),
+    );
+    assert_eq!(compare(&gate, 0), same);
+    f.write("vendor/src/relations.miz", base);
+    assert_eq!(compare(&gate, 1)["error"], "unsupported definition context");
+    let private = relations.replace("func OrderedPairDef", "private func OrderedPairDef");
+    f.write("vendor/src/relations.miz", &private);
+    assert_eq!(compare(&gate, 0), same);
+    for (source, client) in [
+        (
+            private.replace("unordered_pair(a,a)", "unordered_pair(b,b)"),
+            bridge.to_owned(),
+        ),
+        (
+            relations.replace("a in it iff", "a in it implies"),
+            bridge.to_owned(),
+        ),
+        (
+            relations.clone(),
+            bridge.replace("foreign.relations", ".relations"),
+        ),
+    ] {
+        f.write("vendor/src/relations.miz", &source);
+        f.write("src/bridge.miz", &client);
+        let changed = compare(&gate, 1);
+        assert_eq!(changed["required_bump"], "MAJOR", "{changed}");
+        let changes = changed["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 4);
+        for (row, element) in changes.iter().zip([
+            "sample.api predicate test",
+            "sample.bridge functor image",
+            "sample.facade export sample.api predicate test",
+        ]) {
+            assert_eq!(
+                row,
+                &serde_json::json!({
+                    "element":element, "change":"changed", "code":"W0301", "bump":"MAJOR"
+                })
+            );
+        }
+        assert_eq!(changes[3]["code"], "W0304");
+    }
+    f.write("src/bridge.miz", bridge);
+    for hidden in ["helper(x)", "graph_domain(x)"] {
+        f.write("src/api.miz", &api.replace("image(x)", hidden));
+        assert_eq!(compare(&gate, 1)["error"], "checker.definition.unknown");
+    }
+    f.write("src/api.miz", api);
+    for (client, reason) in [
+        (bridge.replace("Rel.", "D."), "checker.definition.unknown"),
+        (
+            bridge.replace("Rel", "x"),
+            "checker.definition.hidden_qualifier",
+        ),
+        (
+            format!("import .relations; {}", bridge.replace("Rel.", "")),
+            "checker.definition.ambiguous",
+        ),
+        (
+            bridge.replace("D.Bag", "object"),
+            "checker.definition.operand_type",
+        ),
+    ] {
+        f.write("src/bridge.miz", &client);
+        let refused = compare(&gate, 1);
+        assert_eq!(refused["complete"], false);
+        assert_eq!(refused["error"], reason);
+    }
+    git(&["commit", "-am", "invalid imported operand"]);
+    f.write("src/bridge.miz", bridge);
+    assert_eq!(
+        compare(&gate, 1)["error"],
+        "checker.definition.operand_type"
+    );
     assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
     assert!(!f.root().join("target").exists());
 }
