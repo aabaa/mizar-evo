@@ -1214,7 +1214,8 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 ## Imported registration evidence
 
 `check_imported_registration_views` checks same-value set views from source.
-It returns the visible original registration identities for this check only.
+It returns only the entry’s visible original registration identities for this
+check, even when the entry contains just the import prelude.
 The local entry point still rejects imports. Its returned symbols, a header,
 an [artifact projection](../../mizar-artifact/en/registration_summary.md#activated-registrations)
 or a caller-supplied activation cannot attest to a rule.
@@ -1232,7 +1233,8 @@ or a caller-supplied activation cannot attest to a rule.
    including prefix checks, Kernel discharge, policy and local view replay.
    Bind each rule to its own completed correctness clause and the checked
    sequence with its edition, TG basis, checker schema and effective policy.
-   The profile covers self-contained producers and pure forwarding paths.
+   Check dependent producers under their own imports. An ordinary import
+   can support a producer without exposing its rules to that producer’s clients.
    Check all client obligations too, including any local coherence clause. Never assume a
    pending or circular proof, omit a dependency or try a weaker rule.
 3. Keep this association internal to the check through [use-site replay](../../mizar-checker/en/source_sequent.md#imported-registration-views).

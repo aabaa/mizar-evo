@@ -112,7 +112,7 @@ fn admit_definitions<'a>(
                 .iter()
                 .find(|row| Some(&row.symbol) == entry.symbol())
                 .ok_or("proof.definition.registration")?;
-            if row.symbol.module() != sequence.source().module()
+            if sequence.imports_registration(sequence.source().module(), &row.symbol)
                 && entry.visibility() == mizar_resolve::env::Visibility::Public
             {
                 visible.push(row.symbol.clone());

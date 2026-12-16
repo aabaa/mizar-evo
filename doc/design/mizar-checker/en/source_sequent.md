@@ -153,17 +153,20 @@ carry no proof status. Importing a header cannot activate a local rule.
 
 ### Imported registration views
 
-`check_imported_definitions` assigns disjoint slots in canonical module order.
-Each producer sees only its own preceding roots. The client sees public roots
-through the locked paths to their original symbols. Private dependencies stay
-in the Kernel sequence. A private existential is unsupported because the
-Kernel searches the whole prefix for exact inhabitation.
+`check_imported_definitions` follows visible originals from the client through
+each producer’s [locked imports](../../mizar-resolve/en/imports.md#locked-source-interfaces).
+Assign disjoint slots once in dependency order. Each module sees its own
+aliases, imported public roots and labels, and earlier local declarations.
+Keep private dependencies in the Kernel sequence. Imported producers with
+private existential registrations remain unsupported.
+`DefinitionSequence::imports_registration` records visibility by importer
+and original symbol. It grants no admission.
 After [admission](../../mizar-proof/en/status.md#imported-registration-evidence),
 `check_module_views` assigns temporary trace IDs across the databases while
 retaining the original symbols and resolver IDs. Labels and fingerprints
 cannot establish correspondence.
 
-Start the client with visible admitted conditional and functorial rules.
+Start each module with its visible admitted conditional and functorial rules.
 Add completed local rules only at their source position. Existential evidence
 can establish exact inhabitation only. For each use, replay the original
 pattern against the frozen occurrence, subject, view and selected application.

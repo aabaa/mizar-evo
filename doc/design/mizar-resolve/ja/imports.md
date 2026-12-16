@@ -377,7 +377,9 @@ public 記法を取得する。同じ綴りでも使用箇所で選択するた�
 
 Resolver は公開 header と label を published view と合成する。与えた canonical summary は
 元の module、source hash、依存 hash を含む合成済み interface 全体に一致する必要がある。
-Checker 用に元の宣言・束縛 node を保持する。Entry の参照表では有効な局所宣言、可視 alias、
+Checker 用に元の宣言・束縛 node を保持する。`ModuleResolver::import_views` は各モジュール固有の
+公開済みビューを依存順に返す。末尾は entry の `imports()` と同じビューである。
+Entry の参照表では有効な局所宣言、可視 alias、
 呼出しと述語記法の signature ごとの shadowing を使う。修飾の有無にかかわらず、引数なしの
 Functor は Algorithm の事後条件で予約された result を含む局所束縛を優先してから解決する。
 結果型で候補を区別しない。公開名がなくても非公開宣言の使用は拒否する。

@@ -422,7 +422,9 @@ outside this profile fail at resolution with `name.unsupported-application`.
 The resolver composes public headers and labels with the published view. A supplied
 canonical summary must reproduce the source module, source hash and entire composed
 interface, including dependency hashes. The resolver retains the original declaration
-and binding nodes for Checker. The entry's reference table uses active local declarations,
+and binding nodes for Checker. `ModuleResolver::import_views` exposes each module’s
+own published view in dependency order. The last view is the entry’s `imports()`.
+The entry's reference table uses active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 Bare and qualified nullary terms select Functor origins after lexical bindings,
 including the reserved Algorithm postcondition result. Return types do not
