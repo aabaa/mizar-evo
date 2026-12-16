@@ -2,3 +2,5 @@ slice	family	predecessor	status	note
 import-aware	M1c-SYNTAX-60	#98	implemented	#105 full-tier direct child roles and locked provider substitution
 predicate-head	M1c-SYNTAX-60	import-aware	implemented	Distinguish the declaration token from the imported predicate head and its nested symbol
 conjunction	M1c-SYNTAX-60	import-aware	implemented	Check the direct ampersand between predicate applications even when a displaced wrapper preserves the yield
+operand-ids	M1c-SYNTAX-60	import-aware	implemented	Reindex both units' operands without changing the ordered tree and reject reuse of the original arena and export
+citation	M1c-SYNTAX-60	import-aware	implemented	Keep the formula and by clause separate and reject moving their wrappers to the final semicolon or by token
