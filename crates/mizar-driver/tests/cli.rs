@@ -1116,9 +1116,13 @@ fn cargo_semver_compares_resolved_origins() {
     let subset = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
     f.write("src/subset.miz", subset);
     assert_eq!(compare(&gate, 0)["sufficient"], true);
-    let unsupported = subset.replace("holds x in Y", "holds x in X");
-    f.write("src/subset.miz", &unsupported);
-    assert_eq!(compare(&gate, 1)["complete"], false);
+    f.write(
+        "src/subset.miz",
+        &subset.replace("holds x in Y", "holds x in x"),
+    );
+    let ill_typed = compare(&gate, 1);
+    assert_eq!(ill_typed["complete"], false);
+    assert_eq!(ill_typed["error"], "checker.definition.operand_type");
     f.write("src/subset.miz", "import .missing;");
     assert_eq!(compare(&gate, 1)["error"], "path.UnknownModule");
     assert_eq!(
@@ -1241,6 +1245,125 @@ fn cargo_semver_compares_resolved_origins() {
         fs::read_to_string(f.root().join("src/mixed.miz")).unwrap(),
         mixed
     );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert!(!f.root().join("target").exists());
+
+    let helper = "private func HelperDef: helper(a) -> set equals {a};";
+    let other = "private func OtherDef: other(a) -> set equals a;";
+    let defs = &format!(
+        "definition let a be set; {helper} {other}
+        func WrapDef: wrap(a) -> set equals {{{{helper(a),other(a)}}}};
+        attr PlainDef: a is plain means a = a;
+        public pred SeenDef: seen(a) means for x being object holds x = x;
+        end;
+        definition mode BagDef: Bag is plain set; end;
+        definition let z be set; func PutDef: put(z) -> set means it = z; end;
+        definition let a,b be set;
+          pred SameDef: same(a,b) means a = b;
+          assume a = a;
+          func PickDef: pick(a,b) -> set equals a if a = b otherwise b;
+        end;"
+    );
+    f.write("src/defs.miz", defs);
+    f.write("src/show.miz", "import .defs as D; export D;");
+    f.write("src/sets.miz", subset);
+    git(&["add", "."]);
+    git(&["commit", "-m", "local definitions"]);
+    let deps = compare(&["mizar", "deps", "--file", "src/show.miz", "--json"], 0);
+    let footprint = &deps["modules"][0]["footprint"];
+    assert_eq!(footprint["reexport_count"], 7);
+    assert_eq!(footprint["other_declarations"], 8); // includes primitive membership
+    assert!(footprint["used_theorems"].is_null());
+    let same = compare(&gate, 0);
+    assert_eq!(same["required_bump"], "none");
+    let earlier = "definition private func SpareDef: spare -> set equals {}; end;";
+    let renamed = defs
+        .replace(&format!("{helper} {other}"), &format!("{other} {helper}"))
+        .replace("x being object holds x = x", "u being object holds u = u")
+        .replace("z be set", "v be set")
+        .replace("put(z) -> set means it = z", "put(v) -> set means it = v");
+    f.write("src/defs.miz", &format!("{earlier}\n{renamed}"));
+    f.write("src/show.miz", "import .defs as Other; export Other;");
+    assert_eq!(compare(&gate, 0), same);
+    f.write(
+        "src/defs.miz",
+        &format!("{}\n{renamed}", earlier.replace("private ", "")),
+    );
+    let addition = compare(&gate, 1);
+    assert_eq!(addition["required_bump"], "MINOR");
+    assert_eq!(addition["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        addition["changes"][0]["element"],
+        "sample.defs functor spare"
+    );
+    assert_eq!(addition["changes"][1]["code"], "W0302");
+    for (from, to, element) in [
+        ("{a}", "{}", "functor wrap"),
+        ("SeenDef", "Observed", "predicate seen"),
+        ("being object", "being set", "predicate seen"),
+        ("z be set", "z be object", "functor put"),
+        ("put(z) -> set", "put(z) -> plain set", "functor put"),
+        ("same(a,b)", "a same b", "predicate same"),
+        ("assume a = a", "assume a = b", "functor pick"),
+        ("if a = b", "if a <> b", "functor pick"),
+        ("otherwise b", "otherwise a", "functor pick"),
+        ("plain set;", "plain set; sethood;", "mode Bag"),
+        ("public pred", "private pred", "predicate seen"),
+    ] {
+        f.write("src/defs.miz", &defs.replace(from, to));
+        let report = compare(&gate, 1);
+        let changes = report["changes"].as_array().unwrap();
+        assert_eq!(report["required_bump"], "MAJOR", "{from}: {report}");
+        assert_eq!(changes.len(), 3, "{report}");
+        for (row, owner) in changes
+            .iter()
+            .zip(["sample.defs", "sample.show export sample.defs"])
+        {
+            assert_eq!(row["element"], format!("{owner} {element}"));
+            assert_eq!(
+                row["change"],
+                if to == "private pred" {
+                    "removed"
+                } else {
+                    "changed"
+                }
+            );
+            assert_eq!(row["code"], "W0301");
+        }
+        assert_eq!(changes[2]["code"], "W0304");
+    }
+    f.write(
+        "src/defs.miz",
+        &defs.replace("is plain means a = a", "is plain means a <> a"),
+    );
+    let affected = compare(&gate, 1);
+    assert_eq!(affected["changes"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        affected["changes"][0]["element"],
+        "sample.defs attribute plain"
+    );
+    assert_eq!(affected["changes"][1]["element"], "sample.defs mode Bag");
+    f.write("src/defs.miz", defs);
+    f.write(
+        "src/sets.miz",
+        &subset.replace("holds x in Y", "holds x in X"),
+    );
+    let changed = compare(&gate, 1);
+    assert_eq!(
+        changed["changes"][0],
+        serde_json::json!({
+            "element":"sample.sets predicate c=", "change":"changed", "code":"W0301", "bump":"MAJOR"
+        })
+    );
+    assert_eq!(changed["changes"].as_array().unwrap().len(), 2);
+    f.write("src/sets.miz", subset);
+    f.write("src/defs.miz", &format!("import .sets; {defs}"));
+    assert_eq!(compare(&gate, 1)["error"], "unsupported definition context");
+    f.write("src/defs.miz", &defs.replace("{a}", "helper(a)"));
+    assert_eq!(compare(&gate, 1)["error"], "checker.definition.circular");
+    git(&["commit", "-am", "circular helper"]);
+    f.write("src/defs.miz", defs);
+    assert_eq!(compare(&gate, 1)["error"], "checker.definition.circular");
     assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
     assert!(!f.root().join("target").exists());
 }

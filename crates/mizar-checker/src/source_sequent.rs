@@ -1439,6 +1439,8 @@ struct Definitions<'a> {
     cluster_subjects: BTreeMap<usize, E>,
     structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
     result: bool,
+    // Only interface comparison retains static binders after their scopes close.
+    header: Option<Vec<String>>,
 }
 
 fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
@@ -1494,7 +1496,23 @@ impl Reader<'_> {
     }
 }
 
-impl Definitions<'_> {
+impl<'a> Definitions<'a> {
+    fn new(source: &'a SurfaceResolvedArena) -> Self {
+        Self {
+            r: Reader(source),
+            items: vec![],
+            roots: vec![],
+            pending: None,
+            scope: vec![],
+            views: vec![],
+            cluster_subjects: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            structures: BTreeMap::new(),
+            result: false,
+            header: None,
+        }
+    }
+
     fn binding(&self, name: &str) -> Option<(E, Radix)> {
         self.scope
             .iter()
@@ -1845,6 +1863,18 @@ impl Definitions<'_> {
                 Some(radix) => (E::True, radix),
                 None => self.guard(*ty, E::Var(v))?,
             };
+            if let Some(header) = &mut self.header {
+                let domain = match radix {
+                    Radix::Set => "set",
+                    Radix::Object => "object",
+                    Radix::Structure(_) => return Err(invalid()),
+                };
+                header.push(if formal {
+                    format!("let:{domain}")
+                } else {
+                    domain.to_owned()
+                });
+            }
             self.scope.push((name, v, radix, guard.clone()));
             guards.push((v, guard));
         }
@@ -2199,6 +2229,7 @@ impl Definitions<'_> {
             citations: vec![],
             properties: vec![],
         };
+        let mut infix = false;
         let mut head = String::new();
         let mut loci = vec![];
         let mut qualified = false;
@@ -2247,7 +2278,10 @@ impl Definitions<'_> {
                 r.tokens(&[(*means, "means")])?;
                 let pattern = r.children(*pattern, &K::PredicatePattern)?;
                 let (name, args) = match pattern.as_slice() {
-                    [a, name, b] => (r.text(*name)?, vec![*a, *b]),
+                    [a, name, b] => {
+                        infix = true;
+                        (r.text(*name)?, vec![*a, *b])
+                    }
                     [name, open, args @ .., close] if kind == S::Predicate => {
                         r.tokens(&[(*open, "("), (*close, ")")])?;
                         (r.identifier(*name)?, r.separated(args)?)
@@ -2414,6 +2448,26 @@ impl Definitions<'_> {
             item.cases = self.cases(rhs, kind == S::Functor, item.equals)?;
         }
         self.pending = None;
+        if let Some(header) = &mut self.header {
+            let role = match kind {
+                S::Predicate if infix => "infix",
+                S::Predicate => "predicate",
+                S::Functor => "functor",
+                S::Attribute => "attribute",
+                S::Mode => "mode",
+                _ => return Err("unsupported definition context".into()),
+            };
+            if (kind == S::Predicate && head == "in")
+                || self
+                    .roots
+                    .iter()
+                    .zip(&self.items)
+                    .any(|(root, prior)| prior.kind == kind && root.head == head)
+            {
+                return Err("unsupported definition overload".into());
+            }
+            header.extend([role.into(), head.clone(), label.clone()]);
+        }
         self.roots.push(Root {
             label,
             head,
@@ -2486,34 +2540,36 @@ pub fn check_public_statement(
     }
     let types = ModuleTypes { resolver, aliases };
     let formula = statement.ok_or_else(invalid)?;
-    let mut checker = Definitions {
-        r: Reader(source),
-        items: vec![],
-        roots: vec![],
-        pending: None,
-        scope: vec![],
-        views: vec![],
-        cluster_subjects: BTreeMap::new(),
-        aliases: BTreeMap::new(),
-        structures: BTreeMap::new(),
-        result: false,
-    };
+    let mut checker = Definitions::new(source);
     // The logical guards are identical. Retain each static domain, even
     // when its variable does not occur in the body.
-    let mut domains = Vec::new();
+    checker.header = Some(Vec::new());
     let body = checker.formula_with_domains(formula, &mut |ty| {
         let builtin = types.expand(&r, ty)?;
-        let (name, radix) = if builtin == BuiltinId::language_core("set")? {
-            ("set", Radix::Set)
+        if builtin == BuiltinId::language_core("set")? {
+            Ok(Some(Radix::Set))
         } else if builtin == BuiltinId::language_core("object")? {
-            ("object", Radix::Object)
+            Ok(Some(Radix::Object))
         } else {
-            return Err(invalid());
-        };
-        domains.push(name.to_owned());
-        Ok(Some(radix))
+            Err(invalid())
+        }
     })?;
-    Ok((body, domains))
+    Ok((body, checker.header.ok_or_else(invalid)?))
+}
+
+/// Local definition candidates and their ordered static domains, pattern and label.
+/// Keep private dependencies in slot order. This does not admit any definition.
+pub fn check_definition_interfaces(
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
+    let mut d = Definitions::new(source);
+    d.header = Some(Vec::new());
+    let headers = read_definitions(&mut d, symbols, false)?;
+    if headers.len() != d.items.len() {
+        return Err(invalid());
+    }
+    Ok(d.items.into_iter().zip(headers).collect())
 }
 
 /// Replays every local declaration against the authenticated prelude and
@@ -2539,18 +2595,7 @@ fn definitions<'a>(
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
 ) -> Result<DefinitionSequence<'a>, String> {
-    let mut d = Definitions {
-        aliases: BTreeMap::new(),
-        r: Reader(source),
-        items: vec![],
-        roots: vec![],
-        pending: None,
-        scope: vec![],
-        views: vec![],
-        cluster_subjects: BTreeMap::new(),
-        structures: BTreeMap::new(),
-        result: false,
-    };
+    let mut d = Definitions::new(source);
     if let Some(resolver) = resolver {
         let mut originals = BTreeSet::new();
         let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
@@ -2652,7 +2697,8 @@ fn read_definitions(
     d: &mut Definitions<'_>,
     symbols: &SymbolEnv,
     importing: bool,
-) -> Result<(), String> {
+) -> Result<Vec<Vec<String>>, String> {
+    let mut headers = Vec::new();
     let source = d.r.0;
     let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
     let r = Reader(source);
@@ -2662,6 +2708,12 @@ fn read_definitions(
             continue;
         }
         d.scope.clear();
+        if let Some(header) = &mut d.header {
+            if r.kind(id)? != &K::DefinitionBlockItem {
+                return Err("unsupported definition context".into());
+            }
+            header.clear();
+        }
         if r.kind(id)? == &K::TheoremItem {
             d.item(id, symbols, &[], &E::True)?;
             continue;
@@ -2812,7 +2864,12 @@ fn read_definitions(
                     } else {
                         part
                     };
+                    // Later items in this block share the enclosing bindings and assumption.
+                    let prefix = d.header.clone();
                     d.item(part, symbols, &parameters, &assumption)?;
+                    if let Some(header) = std::mem::replace(&mut d.header, prefix) {
+                        headers.push(header);
+                    }
                     owner = true;
                     correctness = None;
                 }
@@ -2822,5 +2879,5 @@ fn read_definitions(
     if d.items.len() == start {
         return Err("checker.definition.empty".into());
     }
-    Ok(())
+    Ok(headers)
 }

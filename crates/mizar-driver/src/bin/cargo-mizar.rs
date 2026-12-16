@@ -641,11 +641,12 @@ impl Analysis {
     }
 }
 
-// Local theorem expressions carry arena-local binder ids. Compare bound positions,
+// Local expressions carry arena-local binder ids. Compare bound positions,
 // retaining the checked builtin domains separately. No citation or proof data.
 fn formula(
     expr: &mizar_checker::source_sequent::DefinitionExpr,
     scope: &mut Vec<usize>,
+    definitions: Option<&[String]>,
 ) -> AnalysisResult<Value> {
     use mizar_checker::source_sequent::DefinitionExpr as E;
     Ok(match expr {
@@ -654,14 +655,35 @@ fn formula(
             scope
                 .iter()
                 .rposition(|x| x == v)
-                .ok_or("unbound theorem variable")?
+                .ok_or("unbound interface variable")?
         ]),
+        E::It if definitions.is_some() => json!("it"),
+        E::App(i, args) => {
+            let dependency = definitions
+                .and_then(|d| d.get(*i))
+                .ok_or("missing definition dependency")?;
+            let args = args
+                .iter()
+                .map(|arg| formula(arg, scope, definitions))
+                .collect::<AnalysisResult<Vec<_>>>()?;
+            json!(["apply", dependency, args])
+        }
+        E::Enumeration(terms) if definitions.is_some() => {
+            // Local slot order disappears only after applications have been projected.
+            let mut values = terms
+                .iter()
+                .map(|t| formula(t, scope, definitions))
+                .collect::<AnalysisResult<Vec<_>>>()?;
+            values.sort_by_cached_key(Value::to_string);
+            values.dedup();
+            json!(["set", values])
+        }
         E::EmptySet => json!("empty"),
         E::True => json!("true"),
-        E::Not(x) => json!(["not", formula(x, scope)?]),
+        E::Not(x) => json!(["not", formula(x, scope, definitions)?]),
         E::All(v, x) | E::Exists(v, x) => {
             scope.push(*v);
-            let body = formula(x, scope)?;
+            let body = formula(x, scope, definitions)?;
             scope.pop();
             json!([
                 if matches!(expr, E::All(..)) {
@@ -686,15 +708,20 @@ fn formula(
                 E::Implies(..) => "=>",
                 _ => "<=>",
             };
-            json!([op, formula(a, scope)?, formula(b, scope)?])
+            json!([
+                op,
+                formula(a, scope, definitions)?,
+                formula(b, scope, definitions)?
+            ])
         }
-        _ => return Err("incomplete theorem semantics".into()),
+        _ => return Err("incomplete interface semantics".into()),
     })
 }
 
 impl Analysis {
     fn surface(&self, checkout: &Path) -> AnalysisResult<BTreeMap<String, mizar_session::Hash>> {
-        use mizar_checker::source_sequent::{check_predicate_contract, check_public_statement};
+        use mizar_checker::source_sequent::{check_definition_interfaces, check_public_statement};
+        use mizar_resolve::env::SymbolKind;
         let mut api = BTreeMap::new();
         for owner in &self.selected {
             let graph = &self.graphs[owner];
@@ -740,8 +767,45 @@ impl Analysis {
                     prefix = format!("{prefix} export {origin}.{}", id.path().as_str());
                     api.insert(prefix.clone(), hash_text("module"));
                 }
-                let summary = g.summary();
-                for row in g.public_inventory().ok_or("incomplete public inventory")? {
+                let inventory = g.public_inventory().ok_or("incomplete public inventory")?;
+                let mut definitions = BTreeMap::new();
+                if symbols.symbols().iter().any(|s| {
+                    matches!(
+                        s.kind(),
+                        SymbolKind::Predicate
+                            | SymbolKind::Functor
+                            | SymbolKind::Attribute
+                            | SymbolKind::Mode
+                    )
+                }) {
+                    let mut prior = Vec::new();
+                    for (item, header) in check_definition_interfaces(source, symbols)? {
+                        let mut scope = (0..item.parameters.len()).collect();
+                        let mut project = |expr| formula(expr, &mut scope, Some(&prior));
+                        let parameters = item
+                            .parameters
+                            .iter()
+                            .map(&mut project)
+                            .collect::<AnalysisResult<Vec<_>>>()?;
+                        let mut cases = Vec::new();
+                        for (guard, value) in &item.cases {
+                            cases.push((project(guard)?, project(value)?));
+                        }
+                        let value = json!([
+                            header,
+                            parameters,
+                            project(&item.assumption)?,
+                            project(&item.result_guard)?,
+                            item.equals,
+                            cases,
+                            item.properties
+                        ]);
+                        let fingerprint = hash_text(&value.to_string());
+                        prior.push(fingerprint.to_lower_hex());
+                        definitions.insert(item.symbol.local().as_str().to_owned(), fingerprint);
+                    }
+                }
+                for row in inventory {
                     let name = row
                         .fully_qualified_name
                         .rsplit("::")
@@ -749,24 +813,20 @@ impl Analysis {
                         .ok_or("missing name")?;
                     let identity = format!("{prefix} {} {name}", row.declaration_kind);
                     let value = match row.declaration_kind.as_str() {
-                        "type-alias" => json!(row.rendered_signature),
-                        "predicate" => {
-                            check_predicate_contract(source, symbols)?;
-                            let [label] = summary.exported_labels.as_slice() else {
-                                return Err("missing predicate label".into());
-                            };
-                            json!(["subset", label.label])
-                        }
+                        "type-alias" => hash_text(&json!(row.rendered_signature).to_string()),
+                        "predicate" | "functor" | "attribute" | "mode" => definitions
+                            .remove(&row.origin_id)
+                            .ok_or("missing checked definition")?,
                         "theorem" => {
                             let (body, domains) = check_public_statement(g, &row.origin_id)?;
-                            json!([domains, formula(&body, &mut Vec::new())?])
+                            hash_text(
+                                &json!([domains, formula(&body, &mut Vec::new(), None)?])
+                                    .to_string(),
+                            )
                         }
                         _ => return Err("incomplete public interface".into()),
                     };
-                    if api
-                        .insert(identity, hash_text(&value.to_string()))
-                        .is_some()
-                    {
+                    if api.insert(identity, value).is_some() {
                         return Err("ambiguous public identity".into());
                     }
                 }

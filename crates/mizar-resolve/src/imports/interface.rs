@@ -77,7 +77,8 @@ impl ModuleResolver {
                 }),
                 K::VisibleItem => matches!(node.children(), [marker, item]
                     if arena.node(*marker).is_some_and(|n| n.kind() == &K::VisibilityMarker)
-                        && arena.node(*item).is_some_and(|n| n.kind() == &K::TheoremItem)),
+                        && arena.node(*item).is_some_and(|n| matches!(n.kind(), K::TheoremItem
+                            | K::PredicateDefinition | K::FunctorDefinition | K::AttributeDefinition | K::ModeDefinition))),
                 K::DefinitionBlockItem => node.children().iter().all(|&id| {
                     arena.node(id).is_some_and(|item| {
                         matches!(
@@ -86,6 +87,13 @@ impl ModuleResolver {
                                 | K::DefinitionParameter
                                 | K::TypeAliasDeclaration
                                 | K::PredicateDefinition
+                                | K::FunctorDefinition
+                                | K::AttributeDefinition
+                                | K::ModeDefinition
+                                | K::VisibleItem
+                                | K::AssumptionStatement
+                                | K::PropertyClause
+                                | K::CorrectnessCondition
                         ) || item.kind() == &K::TemplateParameter
                             && node.children().iter().any(|&child| {
                                 arena
