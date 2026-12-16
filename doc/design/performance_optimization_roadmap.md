@@ -156,6 +156,29 @@ A01 measures the development/runtime baseline; A06 supplies component and genuin
 
 Per-slice workload series reuse PERF instruments with fresh revision, host and toolchain records. Aggregate proof/inference, Algorithm VC, emitted Rust, compilation, IPC, run, copy, evidence, cancellation and reuse samples. Keep failures, tails and missing data visible. Reject toy, interpreter or older-revision timings as current baselines.
 
+### Cargo workspace freshness
+
+For S-SCALE, put the [Driver CLI](../../crates/mizar-driver/tests/cli.rs)
+`SubsetTrans` example in each of `n` independent members of a virtual workspace.
+Compare locked offline `verify --workspace` with `verify --package NAME` at
+each size. Pair ordinary and instrumented runs. Require identical ordered
+decisions and unchanged inputs. Keep the stale-input rejection tests.
+
+Exclude initial loading. For `k` selected members the current successful path
+checks inputs twice around each proof and once after staging each member.
+Use these baseline counts to check the timing probes.
+
+| Recheck | Metadata calls | Package scans | Manifest and lock reads | Source reads |
+|---|---:|---:|---:|---:|
+| Around proofs, excluding graphs | 2k | 2kn | 6k | 0 |
+| After staging, excluding graphs | k | kn | 3k(k+1) | k² |
+| [Graph checks](../../crates/mizar-resolve/src/imports/interface.rs) across both, g = 2k + k(k+1)/2 | 0 | 0 | 3g | g |
+
+Time the [Cargo metadata](../../crates/mizar-build/src/planner.rs) subprocess
+through output collection, including its own I/O. Separately time JSON decoding
+and local filesystem calls for discovery, path checks and reads. Count graph
+I/O once. Report the remainder, including hashing and policy validation.
+
 ### Development test costs
 
 For a performance experiment only, use existing `mizar-test` work packages
