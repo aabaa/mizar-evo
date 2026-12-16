@@ -99,7 +99,6 @@ git worktree add ../mizar-evo-pre-rollback archive/pre-artifact-cache-rollback-2
 | [doc/](doc/README.md) | Reading paths, tutorials and documentation policy |
 | [doc/spec/](doc/spec/README.md) | Language specification in English and Japanese |
 | [doc/design/](doc/design/README.md) | Architecture, crate contracts and implementation plans |
-| [doc/publications/](doc/publications/) | Links to the research archive |
 
 ### AI-Driven Development
 

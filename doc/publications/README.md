@@ -1,7 +1,0 @@
-# Mizar Evolution research
-
-[Open the research archive](https://github.com/aabaa/mizar-evo-research) · [Original snapshot](https://github.com/aabaa/mizar-evo/tree/b992209fd91ae77c6043b42ac4b810bb0acae6aa/doc/publications)
-
-The presentation sources, slides and build instructions moved to [mizar-evo-research](https://github.com/aabaa/mizar-evo-research). Please make future edits there.
-
-発表資料・原稿・生成手順は[研究リポジトリ](https://github.com/aabaa/mizar-evo-research)へ移管しました。移管前の内容は上記の固定版からも参照できます。
