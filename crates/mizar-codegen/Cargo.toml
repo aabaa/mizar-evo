@@ -8,7 +8,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+nat-sequence = ["dep:rug"]
+
 [dependencies]
 mizar-core = { path = "../mizar-core" }
 mizar-session = { path = "../mizar-session" }
 mizar-vc = { path = "../mizar-vc" }
+rug = { version = "1.30", default-features = false, features = ["integer"], optional = true }
