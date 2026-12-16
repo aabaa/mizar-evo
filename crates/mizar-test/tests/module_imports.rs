@@ -810,6 +810,7 @@ fn strict_import_formal_export() {
         problem::{ConcreteFormat, LogicProfile},
         translator::translate_source_sequent,
     };
+    use mizar_resolve::resolved_ast::{SurfaceResolvedArena, SurfaceResolvedArenaError};
     use mizar_syntax::{
         SurfaceAst, SurfaceAstBuilder, SurfaceFormulaConnective, SurfaceNodeKind as N,
         SyntaxKind as K,
@@ -868,6 +869,7 @@ fn strict_import_formal_export() {
                 K::QuantifiedFormula => K::QuantifierVariableSegment,
                 K::PredicatePattern | K::BuiltinPredicateApplication | K::BinaryFormula => K::Token,
                 K::PredicateSegment => K::PredicateHead,
+                K::JustificationClause => K::ReferenceList,
                 _ => continue,
             };
             let child = ast.node_view(parent.children()[1]).unwrap();
@@ -891,6 +893,7 @@ fn strict_import_formal_export() {
                 (72, K::BinaryFormula, "&"),
                 (76, K::PredicateSegment, "c="),
                 (89, K::PredicateSegment, "c="),
+                (97, K::JustificationClause, "SubsetDef"),
             ]
         };
         assert_eq!(slots, expected);
@@ -901,6 +904,17 @@ fn strict_import_formal_export() {
             for parent in tree.nodes() {
                 let expected: &[K] = match &parent.kind {
                     N::PredicatePattern => &[K::Token, K::Token, K::Token],
+                    N::TheoremItem => &[
+                        K::Token,
+                        K::Token,
+                        K::Token,
+                        K::FormulaExpression,
+                        K::JustificationClause,
+                        K::Token,
+                    ],
+                    N::JustificationClause => &[K::Token, K::ReferenceList],
+                    N::ReferenceList => &[K::Reference],
+                    N::Reference => &[K::Token],
                     N::PredicateApplication => &[K::PredicateSegment],
                     N::PredicateSegment => {
                         &[K::TermExpression, K::PredicateHead, K::TermExpression]
@@ -929,31 +943,55 @@ fn strict_import_formal_export() {
         };
         assert_eq!(misplaced(&ast), []);
 
-        // Bypass a unary wrapper at the first c= or wrap a direct token in a
-        // PathSegment. Moving the head to & combines both edits (Formal #60).
-        let first_head = text.find("c=").unwrap();
+        // Move a wrapper to punctuation, or change only storage IDs (Formal #60).
         let reject = |bypass: Option<K>, wrap: Option<K>, errors: &[K]| {
+            let mut order: Vec<_> = ast.node_views().collect();
+            let reindex = bypass.is_none() && wrap.is_none();
+            if reindex {
+                // Exchange both operand subtrees of the first application in storage.
+                // Follow the original child IDs so their written order is unchanged.
+                let mut terms = ast
+                    .node_views()
+                    .filter(|n| n.syntax_kind() == K::TermExpression);
+                let left = terms.next().unwrap();
+                let right = terms.next().unwrap();
+                order.swap(left.children()[0].index(), right.children()[0].index());
+                order.swap(left.id().index(), right.id().index());
+            }
+            let start = text
+                .find(match bypass {
+                    Some(K::ReferenceList) => "SubsetDef",
+                    Some(K::FormulaExpression) => "for",
+                    _ => "c=",
+                })
+                .unwrap();
             let mut builder = SurfaceAstBuilder::new(ast.source_id);
-            let mut ids = Vec::new();
-            for node in ast.node_views() {
-                let mut children: Vec<_> =
-                    node.children().iter().map(|id| ids[id.index()]).collect();
+            let mut ids = BTreeMap::new();
+            for node in order {
+                let mut children: Vec<_> = node.children().iter().map(|id| ids[id]).collect();
                 let id = if let Some(token) = node.as_token() {
                     builder.add_token(token.kind, token.text.clone(), node.range())
-                } else if Some(node.syntax_kind()) == bypass && node.range().start == first_head {
+                } else if Some(node.syntax_kind()) == bypass && node.range().start == start {
                     let [child] = children[..] else { panic!() };
                     child
                 } else {
                     if Some(node.syntax_kind()) == wrap {
-                        let span = ast.node_view(node.children()[1]).unwrap().range();
-                        children[1] = builder.add_node(N::PathSegment, span, vec![children[1]]);
+                        let slot = match node.syntax_kind() {
+                            K::JustificationClause => 0,
+                            K::TheoremItem => 5,
+                            _ => 1,
+                        };
+                        let span = ast.node_view(node.children()[slot]).unwrap().range();
+                        children[slot] =
+                            builder.add_node(N::PathSegment, span, vec![children[slot]]);
                     }
                     builder.add_node(node.kind().clone(), node.range(), children)
                 };
-                ids.push(id);
+                ids.insert(node.id(), id);
             }
-            let altered = builder.finish(Some(ids[ast.root().unwrap().index()]), None);
+            let altered = builder.finish(Some(ids[&ast.root().unwrap()]), None);
             let encoded = altered.canonical_bytes().unwrap();
+            assert_ne!(encoded, ast.canonical_bytes().unwrap());
             let decoded = SurfaceAst::from_canonical_bytes(&encoded, ast.source_id).unwrap();
             assert_eq!(decoded.token_nodes(), ast.token_nodes());
             for id in ast.token_nodes() {
@@ -964,6 +1002,14 @@ fn strict_import_formal_export() {
                 ast.green_node().to_string()
             );
             assert_eq!(misplaced(&decoded), errors);
+            if reindex {
+                assert_eq!(decoded.green_node(), ast.green_node());
+                SurfaceResolvedArena::lower(&decoded, source.module()).unwrap();
+                assert!(matches!(
+                    source.validate_against(&decoded, source.module()),
+                    Err(SurfaceResolvedArenaError::ChildListMismatch { .. })
+                ));
+            }
             let mut foreign = data.clone();
             foreign["syntax"][role]["ast"] = json!(encoded);
             let bytes = serde_json::to_vec(&foreign).unwrap();
@@ -974,9 +1020,20 @@ fn strict_import_formal_export() {
                 "source-sequent.export.inventory_mismatch"
             );
         };
+        reject(None, None, &[]);
         if role == "definition" {
             reject(None, Some(K::PredicatePattern), &[K::PredicatePattern]);
         } else {
+            reject(
+                Some(K::FormulaExpression),
+                Some(K::TheoremItem),
+                &[K::TheoremItem],
+            );
+            reject(
+                Some(K::ReferenceList),
+                Some(K::JustificationClause),
+                &[K::JustificationClause],
+            );
             reject(Some(K::PathSegment), None, &[K::QualifiedSymbol]);
             reject(Some(K::QualifiedSymbol), None, &[K::PredicateHead]);
             reject(Some(K::PredicateHead), None, &[K::PredicateSegment]);
