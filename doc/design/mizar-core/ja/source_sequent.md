@@ -15,4 +15,4 @@ symbol と source range を残す。定義の根には定理とは別に定義�
 lowering と VC 生成の完全一致を再検査する。表示された formula が同じだけでは
 source や context を認証できない。
 
-また [ローカル定義列](../../mizar-checker/ja/source_sequent.md) とその項目・式の型を変更せず再公開し、Kernel が直接検査する。この経路から ATP 前提は生成しない。
+また [ローカル定義列](../../mizar-checker/ja/source_sequent.md) とその項目・式・証明手順の型を変更せず再公開し、Kernel が直接検査する。この経路から ATP 前提は生成しない。

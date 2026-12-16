@@ -130,6 +130,15 @@ every branch with its own guard and use the complement of their union for fallba
 No import, alias, recursive definition or executable justification is admitted here.
 See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
 
+For a theorem block containing an anonymous `take` directly or in a nested claim,
+`DefinitionSequence::proof` retains scoped
+`DefinitionStep`s by item position. Match plain set or object `let` names
+to the original universal slots and labeled assumptions to exact antecedents.
+Check each anonymous `take` against the next existential radix before erasing
+static distinctions. A nested claim becomes visible after its block.
+Keep local references separate from earlier item citations and close every
+block with one `thus thesis` and optional `by`. Reject unsupported steps.
+
 ### Signed registration views
 
 Conditional and functorial registrations keep their resolved subject and lower
