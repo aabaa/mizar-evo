@@ -1002,8 +1002,9 @@ encoding, and SAT-backed checking. The legacy task-16 coverage includes:
 
 For each local Structure, rebuild its [Core obligations](../../mizar-core/en/elaborator.md)
 and require the [finite record check](#constructive-finite-records) under the
-same schema and TG basis. The checked closed aggregate witnesses inhabitation
-for that declaration alone. Check the complete constructor tuple against
+same schema and TG basis. Check each definition parameter independently.
+The empty-field aggregate witnesses inhabitation at the given guarded
+indices only. For plain Structures check the complete constructor tuple against
 the earlier layout and check every argument, even for a single projection.
 Substitution traverses the fields and specializes the checked guard and
 projection laws only for a constructor of that declaration. Reduce projections

@@ -1624,6 +1624,9 @@ impl Definitions<'_> {
                     .enumerate()
                     .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
                     .ok_or("checker.definition.unknown")?;
+                if !self.items[owner].parameters.is_empty() {
+                    return Err(invalid());
+                }
                 let mut values = BTreeMap::new();
                 for arg in r.separated(args)? {
                     let [field, colon, value] = r.parts(arg, &K::FieldArgument)?;
@@ -1757,7 +1760,11 @@ impl Definitions<'_> {
                         root.head == name && self.items[i].kind == S::Structure
                     })
             {
-                if !params.is_empty() || !attributes.is_empty() || self.binding(name).is_some() {
+                if !self.items[owner].parameters.is_empty()
+                    || !params.is_empty()
+                    || !attributes.is_empty()
+                    || self.binding(name).is_some()
+                {
                     return Err(invalid());
                 }
                 return Ok((E::App(owner, vec![subject]), Radix::Structure(owner)));
@@ -2625,6 +2632,13 @@ fn definitions<'a>(
         d.r = Reader(source);
     }
     read_definitions(&mut d, symbols, resolver.is_some())?;
+    if resolver.is_some()
+        && d.items
+            .iter()
+            .any(|item| item.kind == S::Structure && !item.parameters.is_empty())
+    {
+        return Err(invalid());
+    }
     Ok(DefinitionSequence {
         source,
         items: d.items,
@@ -2661,15 +2675,19 @@ fn read_definitions(
         let [_, content @ .., _, _] = r.nodes(id)? else {
             return Err(invalid());
         };
-        if let [part] = content
+        if let [parameters @ .., part] = content
             && r.kind(id)? == &K::DefinitionBlockItem
             && r.kind(*part)? == &K::StructureDefinition
         {
-            use crate::source_structure_semantics::{
-                SourceStructureDefinitionInput, SourceStructureMemberInput,
-                SourceStructureMemberKind, SourceStructureProgramInput,
-                SourceStructureSemanticsChecker, SourceStructureType,
-            };
+            use crate::source_structure_semantics::SourceStructureSemanticsChecker;
+            for &parameter in parameters {
+                let [kw, segment, semi] = r.parts(parameter, &K::DefinitionParameter)?;
+                r.tokens(&[(kw, "let"), (semi, ";")])?;
+                let [_, be, ty] = r.parts(segment, &K::QualifiedVariableSegment)?;
+                let set = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+                r.tokens(&[(be, "be"), (set, "set")])?;
+                BuiltinId::language_core(r.text(set)?)?;
+            }
             let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(*part)? else {
                 return Err(invalid());
             };
@@ -2679,7 +2697,11 @@ fn read_definitions(
                 (*end, "end"),
                 (*semi, ";"),
             ])?;
-            let name = r.identifier(r.only(*pattern, &K::StructurePattern)?)?;
+            let name = r.identifier(
+                *r.children(*pattern, &K::StructurePattern)?
+                    .first()
+                    .ok_or_else(invalid)?,
+            )?;
             if fields.is_empty()
                 || d.roots
                     .iter()
@@ -2689,45 +2711,21 @@ fn read_definitions(
             }
             let range = r.range(*part)?;
             let symbol = declaration_at(symbols, range)?.symbol().clone();
-            let mut members = Vec::new();
             for &field in fields {
                 let [kw, member, arrow, ty, semi] = r.parts(field, &K::StructureField)?;
                 let set = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
                 r.tokens(&[(kw, "field"), (arrow, "->"), (set, "set"), (semi, ";")])?;
                 BuiltinId::language_core(r.text(set)?)?;
-                let range = r.range(field)?;
-                let selector = declaration_at(symbols, range)?;
-                members.push(SourceStructureMemberInput::new(
-                    selector.symbol().clone(),
-                    r.identifier(member)?,
-                    selector.primary_spelling(),
-                    SourceStructureMemberKind::Field,
-                    SourceStructureType::Set,
-                    range,
-                    members.len(),
-                    false,
-                ));
+                r.identifier(member)?;
             }
-            let definition = SourceStructureDefinitionInput::new(
-                symbol.clone(),
-                name,
-                vec![],
-                members,
-                range,
-                0,
-                false,
-            );
-            let input = SourceStructureProgramInput::new(
-                source.source_id(),
-                source.module().clone(),
-                vec![definition],
-                vec![],
-                vec![],
-                vec![],
-                vec![],
-            );
-            let checked =
-                SourceStructureSemanticsChecker::check(input, symbols).map_err(|_| invalid())?;
+            let checked = SourceStructureSemanticsChecker::check_local_declaration(
+                source,
+                symbols,
+                r.range(id)?,
+                &symbol,
+                parameters.len(),
+            )
+            .ok_or_else(invalid)?;
             if let Some(diagnostic) = checked.diagnostics().first() {
                 return Err(diagnostic.detail_key().into());
             }
@@ -2741,7 +2739,7 @@ fn read_definitions(
             d.items.push(DefinitionItem {
                 symbol,
                 kind: S::Structure,
-                parameters: vec![],
+                parameters: vec![E::True; parameters.len()],
                 assumption: E::True,
                 result_guard: E::True,
                 cases: vec![],

@@ -22126,12 +22126,33 @@ impl SourceStructureCoreNormalizer {
         }
         let mut lower = StructureViewLowering::new(output);
         lower.definitions()?;
-        let ty = SourceStructureType::Structure {
-            symbol: symbol.clone(),
-            arguments: vec![],
-        };
+        let ty = output.declaration_instance(structure, &mut lower.types);
+        // Match the declaration spine to the enclosing lets before set guards simplify.
+        lower.current_source = structure.source_range();
+        let indices = lower.context(structure.source_range())?;
+        if indices.len() != structure.parameters().len()
+            || structure.normalized_formals().len() != indices.len()
+            || structure
+                .normalized_formals()
+                .iter()
+                .map(|(_, _, a)| a)
+                .ne(output.variable_arguments().iter().map(|(_, a)| a))
+        {
+            return Err(invalid());
+        }
+        for parameter in output.variable_declarations() {
+            lower.current_source = parameter.source_range();
+            let empty = lower.term_node(CoreTermKind::SetEnum(vec![]));
+            let inhabited = lower.guard(parameter.ty(), empty)?;
+            lower.obligation(
+                inhabited,
+                vec![],
+                structure.source_range(),
+                ObligationSeedKind::DefinitionCorrectness,
+            );
+        }
         let mut fields = Vec::new();
-        let mut context = Vec::new();
+        let mut context = indices.clone();
         for member in structure.members() {
             if member.kind() != SourceStructureSemanticMemberKind::Field
                 || member.ty() != &SourceStructureType::Set
@@ -22165,7 +22186,7 @@ impl SourceStructureCoreNormalizer {
             );
         }
 
-        // A definition parameter needs a closed witness, independent of its uses.
+        // The aggregate witness depends only on the arbitrary guarded indices.
         lower.current_source = structure.source_range();
         let empty = lower.term_node(CoreTermKind::SetEnum(vec![]));
         let fields = structure
@@ -22177,7 +22198,7 @@ impl SourceStructureCoreNormalizer {
         let inhabited = lower.guard(&ty, witness)?;
         lower.obligation(
             inhabited,
-            vec![],
+            indices,
             structure.source_range(),
             ObligationSeedKind::DefinitionCorrectness,
         );

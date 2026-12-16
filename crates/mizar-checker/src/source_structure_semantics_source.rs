@@ -21,8 +21,20 @@ use std::cell::RefCell;
 
 struct ExtractedTypes<'a> {
     ast: &'a SurfaceAst,
+    local_block: Option<SourceRange>,
     table: RefCell<NormalizedTypeTable>,
     actual_terms: RefCell<Vec<SourceStructureTerm>>,
+}
+
+impl ExtractedTypes<'_> {
+    fn identifier(&self, spelling: &str) -> bool {
+        // The local definition reader also admits primed identifiers.
+        if self.local_block.is_some() {
+            mizar_lexer::is_identifier(spelling)
+        } else {
+            is_identifier_spelling(spelling)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +72,7 @@ pub(super) fn extract_program(
     ast: &SurfaceAst,
     module: ModuleId,
     symbols: &SymbolEnv,
+    local_block: Option<SourceRange>,
 ) -> Result<SourceStructureProgramInput, String> {
     if symbols.module_id() != &module || ast.nodes().iter().any(|node| node.recovered) {
         return Err("source/module or recovery boundary mismatch".to_owned());
@@ -67,12 +80,27 @@ pub(super) fn extract_program(
 
     let types = ExtractedTypes {
         ast,
+        local_block,
         table: RefCell::new(NormalizedTypeTable::new()),
         actual_terms: RefCell::new(Vec::new()),
     };
     let (mut definitions, extracted_definitions) = extract_definitions(ast, symbols, &types)?;
     let (variables, extracted_variables) =
         extract_variables(ast, &module, &extracted_definitions, &types)?;
+    // Local admission sees only this declaration, never a later use or implementation.
+    if local_block.is_some() {
+        let mut input = SourceStructureProgramInput::new(
+            ast.source_id,
+            module,
+            definitions,
+            vec![],
+            variables,
+            vec![],
+            vec![],
+        );
+        input.normalized_types = types.table.into_inner();
+        return Ok(input);
+    }
     let inheritances = extract_inheritances(
         ast,
         &extracted_definitions,
@@ -281,6 +309,9 @@ fn extract_definitions(
     let mut nodes = nodes_of_kind(ast, |kind| {
         matches!(kind, SurfaceNodeKind::StructureDefinition)
     });
+    if let Some(block) = types.local_block {
+        nodes.retain(|node| block.start <= node.range.start && node.range.end <= block.end);
+    }
     nodes.sort_by_key(|node| node.range.start);
     if nodes.is_empty() {
         return Err("structure program has no definition".to_owned());
@@ -298,10 +329,10 @@ fn extract_definitions(
         let pattern_tokens = direct_token_texts(ast, pattern);
         let base_spelling = pattern_tokens
             .first()
-            .filter(|spelling| is_identifier_spelling(spelling))
+            .filter(|spelling| types.identifier(spelling))
             .cloned()
             .ok_or_else(|| "structure pattern has no base spelling".to_owned())?;
-        let parameters = parse_bracket_parameters(&pattern_tokens)?;
+        let parameters = parse_bracket_parameters(&pattern_tokens, types)?;
         let (structure_symbol, resolver_spelling) =
             symbol_declared_at(symbols, node.range, SymbolKind::Structure)?;
 
@@ -424,7 +455,7 @@ fn extract_definitions(
             let member_tokens = direct_token_texts(ast, child);
             let spelling = member_tokens
                 .get(1)
-                .filter(|spelling| is_identifier_spelling(spelling))
+                .filter(|spelling| types.identifier(spelling))
                 .cloned()
                 .ok_or_else(|| "structure member has no spelling".to_owned())?;
             if member_tokens.iter().any(|token| token == ":=") {
@@ -665,6 +696,9 @@ fn extract_variables(
                 | SurfaceNodeKind::QualifiedVariableSegment
         )
     });
+    if let Some(block) = types.local_block {
+        segments.retain(|node| block.start <= node.range.start && node.range.end <= block.end);
+    }
     segments.sort_by_key(|node| node.range.start);
     let mut inputs = Vec::new();
     let mut generalized = std::collections::BTreeSet::new();
@@ -708,7 +742,7 @@ fn extract_variables(
             .filter(|token| token.as_str() != ",")
             .cloned()
             .collect::<Vec<_>>();
-        if names.is_empty() || names.iter().any(|name| !is_identifier_spelling(name)) {
+        if names.is_empty() || names.iter().any(|name| !types.identifier(name)) {
             return Err("variable segment has unsupported spelling".to_owned());
         }
         let type_node = structural_child_ids(ast, segment)
@@ -1826,7 +1860,10 @@ fn unique_member_by_spelling<'a>(
     matches.next().is_none().then_some(first)
 }
 
-fn parse_bracket_parameters(tokens: &[String]) -> Result<Vec<String>, String> {
+fn parse_bracket_parameters(
+    tokens: &[String],
+    types: &ExtractedTypes<'_>,
+) -> Result<Vec<String>, String> {
     match tokens {
         [_] => Ok(Vec::new()),
         [_, open, entries @ .., close]
@@ -1838,7 +1875,7 @@ fn parse_bracket_parameters(tokens: &[String]) -> Result<Vec<String>, String> {
                     if token != "," {
                         return Err("invalid parameter separator".into());
                     }
-                } else if is_identifier_spelling(token) && !names.contains(token) {
+                } else if types.identifier(token) && !names.contains(token) {
                     names.push(token.clone());
                 } else {
                     return Err("invalid or repeated parameter".into());

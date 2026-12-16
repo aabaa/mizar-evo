@@ -2177,11 +2177,289 @@ fn definition_structure_indexed_declaration_stops_before_constructor_use() {
     let output = local_source_frontend("relations", indexed);
     assert!(output.diagnostics.is_empty());
     let (source, symbols) = resolve_local(&output).unwrap();
+    // EN §§5.6, 18.5. The enclosing set bindings determine the declaration.
+    let policy = VerifierPolicy::development();
+    let admitted = check_source_definitions(&source, symbols.env(), &policy).unwrap();
+    assert_eq!(admitted.len(), 1);
     assert_eq!(
-        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env())
-            .unwrap_err(),
-        CHECKER_REFUSAL
+        check_source_definitions(&source, symbols.env(), &policy).unwrap(),
+        admitted
     );
+
+    // Local declarations keep separate scopes even with the same let names.
+    let other = indexed.replace("Entry", "Cell'").replace("item", "value'");
+    let text = format!("{indexed} {other} {}", plain.replace("Entry", "Unit'"));
+    assert_eq!(admit(&text).unwrap().len(), 3);
+}
+
+#[test]
+fn definition_structure_indexed_refuses_incomplete_interfaces_and_uses() {
+    use mizar_frontend::{lexing::LexingDiagnosticKind, orchestration::DiagnosticCode};
+    use mizar_lexer::ScopeSkeletonDiagnosticCode;
+
+    let declaration = "definition let i be set; let j be set;
+        struct Entry[i,j] where field item -> set; end; end;";
+    let duplicate = local_source_frontend("relations", &declaration.replace("let j", "let i"));
+    assert_eq!(duplicate.diagnostics.len(), 1);
+    assert_eq!(
+        duplicate.diagnostics[0].code,
+        DiagnosticCode::Lexing(LexingDiagnosticKind::ScopeSkeleton(
+            ScopeSkeletonDiagnosticCode::DuplicateBindingName
+        ))
+    );
+    let with_use = |claim: &str| format!("{declaration} theorem Use: {claim};");
+    for text in [
+        declaration.replace("i,j", "i,k"),
+        declaration.replace("i,j", "i,i"),
+        declaration.replace("i,j", "i"),
+        declaration.replace("i,j", "j,i"),
+        declaration.replace("j be set", "j be object"),
+        declaration.replace("-> set", "-> object"),
+        declaration.replace("struct", "assume i = j; struct"),
+        with_use("for x being Entry holds x = x"),
+        with_use("for a,b being set holds for x being Entry[a,b] holds x = x"),
+        with_use("for a being set holds Entry(item:a).item = a"),
+        with_use("for a,b being set holds Entry[a,b](item:a).item = a"),
+    ] {
+        let output = local_source_frontend("relations", &text);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{text} {:?}",
+            output.diagnostics
+        );
+        let (source, symbols) = resolve_local(&output).unwrap();
+        assert_eq!(
+            mizar_checker::source_sequent::check_source_definitions(&source, symbols.env())
+                .unwrap_err(),
+            CHECKER_REFUSAL,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn definition_structure_indexed_checks_every_guard_and_projection() {
+    use mizar_checker::{
+        source_sequent::{self, DefinitionRole},
+        source_structure_semantics::SourceStructureSemanticsChecker,
+        type_checker::{NormalizedTypeArgument, TypeHeadRef},
+    };
+    use mizar_core::{
+        core_ir::{CoreFormulaId, ObligationSeedKind},
+        elaborator::SourceStructureCoreNormalizer,
+    };
+    use mizar_kernel::checker::check_finite_structure;
+
+    for names in [&["axis"][..], &["row", "column"][..]] {
+        let lets = names
+            .iter()
+            .map(|name| format!("let {name} be set; "))
+            .collect::<String>();
+        let text = format!(
+            "definition {lets}struct Grid[{}] where field first -> set; field second -> set; end; end;",
+            names.join(",")
+        );
+        let output = local_source_frontend("relations", &text);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{text} {:?}",
+            output.diagnostics
+        );
+        let (source, symbols) = resolve_local(&output).unwrap();
+        let env = symbols.env();
+        let sequence = source_sequent::check_source_definitions(&source, env).unwrap();
+        let [item] = sequence.items() else {
+            panic!("one declaration")
+        };
+        assert_eq!(item.kind, DefinitionRole::Structure);
+        let n = names.len();
+        assert_eq!(item.parameters.len(), n);
+        let checked = sequence.structure(&item.symbol).unwrap();
+        let direct =
+            SourceStructureSemanticsChecker::check_source(output.ast.as_ref().unwrap(), env)
+                .unwrap();
+        assert_eq!(checked.structures(), direct.structures());
+        assert_eq!(
+            checked.variable_declarations(),
+            direct.variable_declarations()
+        );
+        let [structure] = checked.structures() else {
+            panic!("one structure")
+        };
+        assert_eq!(structure.parameters(), names);
+        assert_eq!(structure.normalized_formals().len(), n);
+        assert_eq!(checked.variable_declarations().len(), n);
+        let core =
+            SourceStructureCoreNormalizer::lower_declaration(&sequence, &item.symbol).unwrap();
+        let formulas = |id| &core.formulas().get(id).unwrap().kind;
+        let term = |id| &core.terms().get(id).unwrap().kind;
+        let set = |id| {
+            let CoreFormulaKind::TypePred { subject, ty } = formulas(id) else {
+                panic!("set guard")
+            };
+            assert_eq!(ty.as_str(), "set");
+            *subject
+        };
+        let conjuncts = |id| {
+            let CoreFormulaKind::And(parts) = formulas(id) else {
+                panic!("guard conjunction")
+            };
+            parts.as_slice()
+        };
+        let seeds = core.obligation_seeds().iter().collect::<Vec<_>>();
+        assert_eq!(seeds.len(), n + 6);
+        for (_, seed) in &seeds {
+            assert_eq!(seed.kind, ObligationSeedKind::DefinitionCorrectness);
+            assert_eq!(core.items().get(seed.owner).unwrap().symbol, item.symbol);
+        }
+        let goal = |i: usize| seeds[i].1.goal.unwrap();
+        let [domain] = seeds[n].1.context[..] else {
+            panic!("tuple domain")
+        };
+        let tuple = conjuncts(domain);
+        assert_eq!(tuple.len(), n + 2);
+        let mut fresh = std::collections::BTreeSet::new();
+        for guard in tuple {
+            let CoreTermKind::Var(v) = term(set(*guard)) else {
+                panic!("fresh input")
+            };
+            assert!(fresh.insert(v));
+        }
+        for (i, binding) in checked.variable_declarations().iter().enumerate() {
+            assert_eq!(binding.spelling(), names[i]);
+            let (ty, domain, arg) = &structure.normalized_formals()[i];
+            assert_eq!(*domain, Some(*ty));
+            assert_eq!(
+                checked.normalized_types().get(*ty).unwrap().head,
+                TypeHeadRef::BuiltinSet
+            );
+            assert!(
+                matches!(arg, NormalizedTypeArgument::Value {module,ty:t,..} if module == source.module() && t == ty)
+            );
+            assert_eq!(
+                &checked.variable_arguments()[i],
+                &(binding.symbol().clone(), arg.clone())
+            );
+            assert_eq!(
+                core.terms().get(set(tuple[i])).unwrap().source.anchor,
+                CoreSourceAnchor::SourceRange(binding.source_range())
+            );
+            assert!(seeds[i].1.context.is_empty());
+            assert!(matches!(term(set(goal(i))),CoreTermKind::SetEnum(xs) if xs.is_empty()));
+            assert_eq!(
+                core.formulas().get(goal(i)).unwrap().source.anchor,
+                CoreSourceAnchor::SourceRange(binding.source_range())
+            );
+        }
+
+        // Check actuals structurally before the finite proof simplifies set guards.
+        let same_instance = |parts: &[CoreFormulaId]| {
+            parts.len() == n + 4
+                && parts[..n]
+                    .iter()
+                    .map(|id| set(*id))
+                    .eq(tuple[..n].iter().map(|id| set(*id)))
+        };
+        let aggregate = conjuncts(goal(n));
+        assert!(same_instance(aggregate));
+        if n == 2 {
+            assert!(!same_instance(&aggregate[1..]));
+            let mut swapped = aggregate.to_vec();
+            swapped.swap(0, 1);
+            assert!(!same_instance(&swapped));
+        }
+        let witness = seeds[n + 3].1;
+        assert_eq!(witness.context, tuple[..n]);
+        let [receiver_guard] = seeds[n + 4].1.context[..] else {
+            panic!("full receiver guard")
+        };
+        let [record, empty, receiver] = [goal(n), goal(n + 3), receiver_guard].map(|id| {
+            let parts = conjuncts(id);
+            assert!(same_instance(parts));
+            let mut subject = None;
+            for (i, member) in structure.members().iter().enumerate() {
+                let CoreFormulaKind::Atom { predicate, args } = formulas(parts[n + 2 * i]) else {
+                    panic!("guarded field")
+                };
+                assert_eq!(predicate, member.symbol());
+                let [base, selected] = args[..] else {
+                    panic!("field edge")
+                };
+                assert_eq!(base, *subject.get_or_insert(base));
+                assert_eq!(selected, set(parts[n + 2 * i + 1]));
+                assert_eq!(
+                    *term(selected),
+                    CoreTermKind::Select {
+                        selector: member.symbol().clone(),
+                        base
+                    }
+                );
+            }
+            subject.unwrap()
+        });
+        assert_eq!(structure.members().len(), 2);
+        let CoreTermKind::Var(v) = term(receiver) else {
+            panic!("arbitrary receiver")
+        };
+        assert!(fresh.insert(v));
+        for base in [record, empty] {
+            let CoreTermKind::SetEnum(pairs) = term(base) else {
+                panic!("record graph")
+            };
+            assert_eq!(pairs.len(), 2);
+            if base == empty {
+                for pair in pairs {
+                    let CoreTermKind::SetEnum(edge) = term(*pair) else {
+                        panic!("pair")
+                    };
+                    let CoreTermKind::SetEnum(values) = term(edge[1]) else {
+                        panic!("doubleton")
+                    };
+                    assert!(matches!(term(values[1]), CoreTermKind::SetEnum(xs) if xs.is_empty()));
+                }
+            }
+        }
+        for (i, member) in structure.members().iter().enumerate() {
+            let select = |base| CoreTermKind::Select {
+                selector: member.symbol().clone(),
+                base,
+            };
+            assert_eq!(seeds[n + 1 + i].1.context, [domain]);
+            let CoreFormulaKind::Equals { left, right } = formulas(goal(n + 1 + i)) else {
+                panic!("projection")
+            };
+            assert_eq!(*term(*left), select(record));
+            assert_eq!(*right, set(tuple[n + i]));
+            assert_eq!(seeds[n + 4 + i].1.context, [receiver_guard]);
+            assert_eq!(*term(set(goal(n + 4 + i))), select(receiver));
+        }
+        assert_eq!(
+            check_finite_structure(&core).unwrap().goals().len(),
+            seeds.len()
+        );
+        let mut wrong = subset_core_parts(&core);
+        let CoreFormulaKind::Equals { left, .. } = formulas(goal(n + 1)) else {
+            unreachable!()
+        };
+        wrong.terms.get_mut(*left).unwrap().kind = CoreTermKind::Select {
+            selector: structure.members()[1].symbol().clone(),
+            base: record,
+        };
+        assert!(check_finite_structure(&CoreIr::try_new(wrong).unwrap()).is_none());
+        let mut unsupported = subset_core_parts(&core);
+        unsupported
+            .obligation_seeds
+            .get_mut(seeds[n + 4].0)
+            .unwrap()
+            .context = vec![goal(n + 3)];
+        assert!(check_finite_structure(&CoreIr::try_new(unsupported).unwrap()).is_none());
+        for _ in 0..2 {
+            assert_eq!(
+                check_source_definitions(&source, env, &VerifierPolicy::development()).unwrap(),
+                std::slice::from_ref(&item.symbol)
+            );
+        }
+    }
 }
 
 #[test]

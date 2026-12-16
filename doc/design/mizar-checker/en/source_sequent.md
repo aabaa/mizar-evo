@@ -72,11 +72,13 @@ loci. Quantifier variables have disjoint identities. The last Attribute argument
 is its subject. Modes abstract their subject over the complete RHS guard.
 Set and Structure values widen to object. A Structure never widens to set.
 
-A lone, unparameterized Structure in a definition block may declare only
-distinct stored fields of builtin set type without defaults. The sealed
-`DefinitionSequence::structure` lookup retains the [checked members](source_structure_semantics.md)
-by declaration identity. Its `DefinitionRole::Structure` slot preserves
-indices without introducing a citation or Mode.
+A local definition block may declare one Structure with distinct stored
+set fields and no defaults. It may begin with distinct builtin set `let`
+bindings. The brackets must expose each binding once in declaration order.
+`DefinitionSequence::structure` seals the [checked members](source_structure_semantics.md)
+and scoped formals, including unused indices. Its slot preserves source
+order without introducing a citation or Mode. Only plain Structures are
+available as binder types or constructors here.
 
 A named constructor must supply each stored field exactly once with a set
 term. Check the arguments in source order. `DefinitionExpr::Constructor`

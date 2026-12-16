@@ -25,10 +25,12 @@ theorem は `PendingAutomaticProof` のままで、途中の証明事実・引�
 `SourceStructureCoreNormalizer::lower_views` は [固定 view](../../mizar-checker/en/source_structure_semantics.md) を既存の有限集合項・guard 付き selector 定義・未解決義務に lower する。Identity 辺は項を保持し、aggregate 辺は対応する stored field だけを構成する。外側 forgetting は入れ子値を保持し、declared storage は宣言先へ再帰射影して不動点義務を作る。完全な normalized actual・選択 receiver・先行 supplied/projected 値を guard に代入する。定義は member/body の source を保持し、辺・theorem・生成 storage-use item が各義務を所有する。use guard の前提は source 上で可視な変数宣言だけから得る。親 Property の実装が継承後でも、具体値対応は辺所有の guard 付き義務として残し、対応する子の body がなければ lowering を拒否する。抽象親は signature 対応だけを要求する。field key の byte ordinal は一回の lowering 内で必要に応じて共有し、閉じた共有 node は最初の構成 source、key の pair と義務は各 source を保持する。この lowering と従来の Step 5C.2 receipt は証明・constructor-image status を与えない。
 
 `SourceStructureCoreNormalizer::lower_declaration` は[ローカル構造体](../../mizar-checker/ja/source_sequent.md)に
-同じ有限レコード表現を用いる。各フィールドに新しい変数を割り当て、全変数の set ガードの下で
-宣言位置に集約値のガード、各フィールド位置に射影の等式を要求する。値の相異は仮定しない。
-別途、全フィールドに空集合を入れた閉じた集約値のガードを要求する。また新しい変数に
-構造体のガードだけを仮定し、各フィールドの選択結果に set ガードを要求する。
+同じ有限レコード表現を用いる。ガードの変換前に、正規化した仮引数をスコープ内の束縛と
+順に照合する。各添字と各フィールドに新しい変数を割り当てる。添字ごとに前提なしで
+空集合がガードを満たすことを要求する。添字とフィールドの全ガードの下で集約値のガードと
+各射影の等式を、添字のガードだけの下で全フィールドが空集合の集約値のガードを検査する。
+新しい変数にインスタンスの完全なガードを仮定し、各選択結果に set ガードを要求する。
+展開したガードではフィールドの関係の前に添字のガードを順に保持する。グラフにはフィールドだけを格納する。
 
 状態: `mizar-core` task 7 のモジュール仕様。この文書は task 8-13 の
 task-local design であり、[architecture 06](../../architecture/ja/06.elaboration_and_core_ir.md)
