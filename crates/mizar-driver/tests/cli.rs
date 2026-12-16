@@ -1425,7 +1425,7 @@ fn cargo_semver_compares_resolved_origins() {
         func ImageDef: image(x) -> set equals Rel.graph_domain(D.wrap(x)); end;";
     let api = "import .bridge as B; import .show as F;
         definition let x be B.Bag;
-        pred TestDef: test(x) means B.seen(x) & x is F.plain & x B.same x & image(x) = x; end;";
+        pred TestDef: test(x) means B.seen(x) & x is F.plain & B.same(x,x) & image(x) = x; end;";
     f.write("src/bridge.miz", bridge);
     f.write("src/api.miz", api);
     f.write("src/facade.miz", "import .api; export api;");
@@ -1439,6 +1439,15 @@ fn cargo_semver_compares_resolved_origins() {
     assert_eq!(compare(&gate, 0), same);
     f.write("src/api.miz", api);
     f.write("src/bridge.miz", bridge);
+    // Check the declared pattern on both sides before comparing applications.
+    let infix = api.replace("B.same(x,x)", "x B.same x");
+    f.write("src/api.miz", &infix);
+    assert_eq!(compare(&gate, 1)["error"], "checker.definition.unknown");
+    f.write("src/defs.miz", &defs.replace("same(a,b)", "a same b"));
+    assert_eq!(compare(&gate, 1)["required_bump"], "MAJOR");
+    f.write("src/api.miz", api);
+    assert_eq!(compare(&gate, 1)["error"], "checker.definition.unknown");
+    f.write("src/defs.miz", defs);
     // A plain import exposes no API row for the unused graph_range.
     f.write(
         "vendor/src/relations.miz",
@@ -1515,6 +1524,25 @@ fn cargo_semver_compares_resolved_origins() {
     assert_eq!(
         compare(&gate, 1)["error"],
         "checker.definition.operand_type"
+    );
+    f.write("src/api.miz", &infix);
+    git(&["commit", "-am", "infix use of prefix declaration"]);
+    f.write("src/api.miz", api);
+    assert_eq!(compare(&gate, 1)["error"], "checker.definition.unknown");
+    f.write(
+        "src/api.miz",
+        &api.replace("B.same(x,x)", "B.same(x,image(x))"),
+    );
+    git(&["commit", "-am", "ordered predicate arguments"]);
+    f.write(
+        "src/api.miz",
+        &api.replace("B.same(x,x)", "B.same(image(x),x)"),
+    );
+    let swapped = compare(&gate, 1);
+    assert_eq!(swapped["required_bump"], "MAJOR");
+    assert_eq!(
+        swapped["changes"][0]["element"],
+        "sample.api predicate test"
     );
     assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
     assert!(!f.root().join("target").exists());

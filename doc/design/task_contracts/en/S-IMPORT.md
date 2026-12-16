@@ -37,7 +37,7 @@ Ten families maximum. Pair failures with passing controls. Assert exact stage an
 
 1. Identical APIs in two versions select different Cargo keys via renames.
 2. Relative, branch, alias and transitive re-export paths preserve origin and lexical activation. Ordinary dependencies stay hidden.
-3. Resolve public labels and theorem references without proof bodies or credit. For [next50](https://github.com/aabaa/mizar-evo-formal/pull/84), retain masked structure slots across visibility modifiers. Check collisions, predicate identity, citations and refusals.
+3. Resolve competing public definition/theorem labels without proof bodies or credit (next53). For [next50](https://github.com/aabaa/mizar-evo-formal/pull/84), retain masked structure slots across visibility modifiers. Check collisions, predicate identity, citations and refusals.
 4. Reject direct/indirect cycles, unknown roots, package escape and non-import exports.
 5. Reject private and ambiguous uses in either order and conflicting aliases. Include qualified success and bare/qualified nullary Functors (§§4.7.3,10.10,13.2,19.4).
 6. Check current declaration priority and lexical qualifier shadowing. Reject hidden and invisible paths without fallback.

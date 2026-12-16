@@ -41,6 +41,8 @@ and [local definitions](../../../../crates/mizar-test/tests/foundation_pin/m_seq
    shortest ordered witnesses and build refusal.
 3. Reject malformed or disabled-invalid policies, foreign selections, missing imports, illegal exports and cycles.
 4. Compare Git and working versions for each kind, including [Base relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) definitions.
+   For next53, require the declared prefix or infix pattern before comparing origins and ordered arguments.
+   Keep public notation changes visible and reject both mismatches in group 6.
    Ignore proofs, comments, layout, binder renames, unrelated earlier definitions, unused imports and private aliases.
    Equivalent private, qualified, forwarded and parameterized domains, alias changes and duplicate routes to one
    origin compare equal. Report compatible additions and smallest version. Repeat JSON.

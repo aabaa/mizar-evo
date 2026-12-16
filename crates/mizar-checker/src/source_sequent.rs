@@ -590,6 +590,9 @@ pub fn check_module_references(
                         if !matches!(
                             (symbol.kind(), p.kind(declaration)?),
                             (SymbolKind::Predicate, K::PredicateDefinition)
+                                | (SymbolKind::Functor, K::FunctorDefinition)
+                                | (SymbolKind::Mode, K::ModeDefinition)
+                                | (SymbolKind::Attribute, K::AttributeDefinition)
                                 | (SymbolKind::Theorem, K::TheoremItem)
                         ) {
                             return Err(unsupported());
@@ -2194,9 +2197,7 @@ impl<'a> Definitions<'a> {
         infix: bool,
     ) -> Result<E, String> {
         let app = self.application(S::Predicate, head, args)?;
-        // Interface comparison records the declared notation separately and
-        // compares applications by origin and ordered arguments.
-        if self.header.is_none() && matches!(app, E::App(i, _) if self.roots[i].infix != infix) {
+        if matches!(app, E::App(i, _) if self.roots[i].infix != infix) {
             return Err("checker.definition.unknown".into());
         }
         Ok(app)
@@ -2400,11 +2401,13 @@ impl<'a> Definitions<'a> {
                 }
                 (name, None)
             };
+            let definition =
+                |kind| matches!(kind, S::Predicate | S::Functor | S::Mode | S::Attribute);
             let mut matches = self.roots.iter().enumerate().filter(|(i, root)| {
                 root.label == name
                     && qualifier.is_none_or(|q| {
                         let item = &self.items[*i];
-                        item.kind == S::Predicate
+                        definition(item.kind)
                             && self
                                 .aliases
                                 .get(&item.symbol)
@@ -2418,7 +2421,7 @@ impl<'a> Definitions<'a> {
             // Public labels can compete even when their declarations (e.g.
             // theorems) do not contribute slots to the definition sequence.
             let item = &self.items[index];
-            if item.kind == S::Predicate && self.aliases.contains_key(&item.symbol) {
+            if definition(item.kind) && self.aliases.contains_key(&item.symbol) {
                 let view = self.imports.ok_or_else(invalid)?;
                 let mut found = false;
                 for (binding, summary) in view.visible_surfaces().ok_or_else(invalid)? {
