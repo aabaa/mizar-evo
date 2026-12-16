@@ -47,7 +47,7 @@ The separate [local definition sequence](mizar-checker/en/source_sequent.md#loca
 ## Guarded functor definiens
 
 The [functor definition owner](./mizar-checker/en/source_functor_definition.md) retains ordered value/guard/fallback source associations and Pending consistency for the bounded explicit-Set profile.
-[Local TG checking](mizar-kernel/en/checker.md#local-definitions) covers listed membership, common values of cited equations, local finite pair correspondence, set and relation descriptions, residuals, overlap agreement, attributed Mode witnesses and cited theorem consumers. General guarded VC lowering, registration closure, mathematical function-Binder certification and execution remain open.
+[Local TG checking](mizar-kernel/en/checker.md#local-definitions) covers listed membership, membership transport by scoped equality or common values of cited equations, local finite pair correspondence, set and relation descriptions, residuals, overlap agreement, attributed Mode witnesses and cited theorem consumers. General guarded VC lowering, registration closure, mathematical function-Binder certification and execution remain open.
 
 ## Native proof-local binding metadata
 
