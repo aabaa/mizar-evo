@@ -576,6 +576,8 @@ impl Analysis {
                 }
             }
             let mut visible = BTreeSet::new();
+            let mut symbols = BTreeSet::new();
+            let mut theorems = 0;
             let mut forwarded = BTreeSet::new();
             let mut bytes = prelude.len();
             let mut complete = true;
@@ -595,9 +597,13 @@ impl Analysis {
                     }
                     continue;
                 }
-                if forwarding {
-                    for row in &surface.exported_symbols {
-                        forwarded.insert((&names[&origin], row.origin_id.as_str()));
+                for row in &surface.exported_symbols {
+                    let item = (&names[&origin], row.origin_id.as_str());
+                    if symbols.insert(item) && row.declaration_kind == "theorem" {
+                        theorems += 1;
+                    }
+                    if forwarding {
+                        forwarded.insert(item);
                     }
                 }
                 if visible.insert(&surface.module) {
@@ -609,19 +615,10 @@ impl Analysis {
                         .is_some();
                 }
             }
-            let symbols = graph
-                .imports()
-                .summaries()
-                .iter()
-                .flat_map(|s| &s.exported_symbols);
-            let theorems = symbols
-                .clone()
-                .filter(|s| s.declaration_kind == "theorem")
-                .count();
             modules.push(json!({"module":source,"direct":edges[source],"direct_count":edges[source].len(),
                 "reachable":targets,"transitive_count":paths.len(),
                 "footprint":{"complete":false,"visible_theorems":complete.then_some(theorems),
-                    "other_declarations":complete.then(||1+symbols.count()-theorems),
+                    "other_declarations":complete.then(||1+symbols.len()-theorems),
                     "interface_bytes":complete.then_some(bytes),"reexported_items":complete.then_some(&forwarded),
                     "reexport_count":complete.then_some(forwarded.len()),"registrations_by_kind":null,
                     "cited_theorems":null,"used_theorems":null}}));

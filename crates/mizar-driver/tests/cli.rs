@@ -789,10 +789,8 @@ fn cargo_dependency_graph_and_policy() {
     f.write("build.rs", "compile_error!(\"unexpected build\");");
     f.write("vendor/Cargo.toml","[package]\nname='other'\nversion='2.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n");
     f.write("vendor/src/lib.rs", "");
-    f.write(
-        "vendor/src/data.miz",
-        "type Scalar = set; theorem Fact: for x being set holds x = x;",
-    );
+    let declarations = "type Scalar = set; theorem Fact: for x being set holds x = x;";
+    f.write("vendor/src/data.miz", declarations);
     f.write(
         "src/east.miz",
         "import core as C; import foreign.data as D; export D;",
@@ -929,6 +927,38 @@ fn cargo_dependency_graph_and_policy() {
             read(&args, 0);
         }
     }
+
+    // Identical declarations from east and other.data have distinct origins.
+    f.write("src/east.miz", declarations);
+    let distinct = read(&args, 0);
+    let footprint = &distinct["modules"][0]["footprint"];
+    assert_eq!(footprint["visible_theorems"], 2);
+    assert_eq!(footprint["other_declarations"], 3);
+    f.write("src/east.miz", "reserve z for set;");
+    let incomplete = read(&args, 0);
+    let footprint = &incomplete["modules"][0]["footprint"];
+    assert!(footprint["visible_theorems"].is_null());
+    assert!(footprint["other_declarations"].is_null());
+
+    // A single re-export contributes the same rows as the diamond above.
+    f.write("src/top.miz", "import sample.west;");
+    let single = read(&args, 0);
+    let footprint = &single["modules"][0]["footprint"];
+    assert_eq!(footprint["visible_theorems"], 1);
+    assert_eq!(footprint["other_declarations"], 2);
+
+    // Previously the hidden route also reported (1, 2). Only core.in is visible.
+    f.write("src/west.miz", "import foreign.data;");
+    let hidden = read(&args, 0);
+    let top = &hidden["modules"][0];
+    assert_eq!(top["reachable"], single["modules"][0]["reachable"]);
+    assert_eq!(top["reachable"][1], target);
+    assert_eq!(top["footprint"]["visible_theorems"], 0);
+    assert_eq!(top["footprint"]["other_declarations"], 1);
+    assert_eq!(
+        read(&check, 1)["violations"][0]["witness"],
+        serde_json::json!([top["module"], top["reachable"][2], target])
+    );
     assert!(!f.root().join("target").exists());
 }
 
