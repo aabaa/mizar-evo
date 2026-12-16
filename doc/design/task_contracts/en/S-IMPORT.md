@@ -23,6 +23,12 @@ Only existing edition-bound core carries primitive identity.
 Cover public predicate notation, definition labels, theorem references and ordinary
 Algorithm calls over object/set headers. Refuse unsupported applications.
 Keep resolution separate from body validation, proof, trust and executable admission.
+For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7755128030),
+extend [locked source interfaces](../../mizar-resolve/en/imports.md#locked-source-interfaces)
+to [plain structures](../../../spec/en/05.structures.md#52-syntax) with stored fields.
+The loader currently refuses their heads and selectors. Publish one lexical owner
+with all field declarations in order. Keep selectors on that owner. Refuse
+parameters, defaults and properties. Defer imported construction, selection and typing.
 Defer general overload/instance and signed alias selection to M-ROOT, alias expansion
 to M-ALIAS, execution to A-CALL and strict artifact use to M1b. No registration,
 Kernel, wire schema, cache policy, public diagnostic or trace change.
@@ -30,7 +36,7 @@ Update paired owners and the [coverage audit](../../spec_coverage_audit.md#cover
 
 ## Matrix and exit
 
-Close the integration test gap in mizar-test with real locked 2026 packages.
+Use [locked 2026 tests](../../../../crates/mizar-test/tests/module_imports.rs).
 Start with a producer like [symbolic predicate](../../../../tests/miz/pass/predicates/pass_proof_verification_pred_symbolic_infix_001.miz)
 and an importing theorem. Cap at ten families. Pair each negative with a valid control reaching its owner. Assert exact internal
 stage and reason. Parser failure cannot stand in for a semantic refusal.
@@ -45,6 +51,9 @@ stage and reason. Parser failure cannot stand in for a semantic refusal.
 8. Check imported call target and ordered actuals. Checker rejects arity and operand type mismatches against original headers.
 9. Reload canonical summaries deterministically. Intake rejects mismatched source. Summary loading rejects foreign identity, stale source hash and altered direct or transitive interfaces.
 10. Compare cold, warm, edited, renamed, layout and reordered inputs at Checker.
+
+Within 2, 5 and 9 test Leaf and FolSignature, private hiding, forwarded identity, complete signatures, deterministic reload and a changed later field. Check unsupported
+forms at interface loading. Retry Formal's dependency and multi-source probes separately.
 
 Require independent intent and boundary review, combined diff and specialist recheck,
 fmt, affected and workspace Clippy, policy and documentation checks, resolver and

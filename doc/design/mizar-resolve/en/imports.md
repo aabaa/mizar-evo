@@ -438,6 +438,11 @@ the site's module. It follows validated parents to enclosing definitions only.
 A preceding open template formal hides the name unless a nearer value binds it.
 Checker uses this lookup for alias names, qualifiers and value arguments.
 
-Mode, attribute and functor heads use their exported lexical spelling. Registration headers include preceding parameters and carry no proof status. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.
+Mode, attribute, functor and structure heads use their exported lexical spelling.
+A public structure without parameters, defaults or properties contributes one
+signature with every stored field in declaration order. Selectors remain with
+their owner. Loading the signature grants no construction or selection rights.
+
+Registration headers include preceding parameters and carry no proof status. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.
 
 Attached checker roots and nested data calls use the same locked original Algorithm references as body calls. Recipe arguments resolve in header scope with the generated result available; body locals remain unavailable. Following ordinary local theorem applications and earlier theorem citations keep their existing identities.
