@@ -991,6 +991,159 @@ fn graph_and_prelude_rejections_precede_interface_use() {
 }
 
 #[test]
+fn imported_functors_check_nested_operands_at_their_original_headers() {
+    let w = Workspace::new();
+    let provider = "definition func EmptyDef: blank -> set equals {}; end;
+        definition let a be object; let s be set;
+          func JoinDef: join_pair(s,a) -> set equals s;
+        end;
+        definition let s be set; func WrapDef: wrap_row(s) -> set equals s; end;
+        definition let s,t be set; pred HoldsDef: both(s,t) means s = t; end;";
+    w.write("v1/src/rows.miz", provider);
+    w.write("app/src/facade.miz", "import old.rows; export rows;");
+    let client = "import .facade as F;
+        definition let i be set;
+          algorithm read_row(i) -> set
+            requires i in F.blank
+            ensures (both wrap_row(blank), result)
+          do
+            var r := blank;
+            r := F.join_pair(r, wrap_row(i));
+            const raw := join_pair(r,r);
+            if i in wrap_row(r) do return wrap_row(raw); end;
+            return blank;
+          end;
+        end;";
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let refs = check_module_references(&cold).unwrap();
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    assert_eq!(check_module_references(&warm).unwrap(), refs);
+    let rows = cold
+        .imports()
+        .summaries()
+        .iter()
+        .find(|s| s.module.module_path == "rows")
+        .unwrap();
+    let expected = "in blank both wrap_row blank blank join_pair wrap_row join_pair in wrap_row wrap_row blank";
+    assert_eq!(refs.len(), expected.split_whitespace().count());
+    for ((_, reference), name) in refs.iter().zip(expected.split_whitespace()) {
+        assert_eq!(reference.site().spelling(), name);
+        if name == "in" {
+            assert!(matches!(
+                reference.resolution(),
+                NameResolution::ResolvedBuiltin(_)
+            ));
+            continue;
+        }
+        let NameResolution::Resolved(target) = reference.resolution() else {
+            panic!("expected an original declaration");
+        };
+        let symbol = target.symbol();
+        assert_eq!(symbol.module().path().as_str(), "rows");
+        assert_eq!(rows.module.package_id, symbol.module().package().as_str());
+        assert!(
+            rows.exported_symbols
+                .iter()
+                .any(|s| s.origin_id == symbol.local().as_str()
+                    && s.fully_qualified_name.rsplit("::").next() == Some(name))
+        );
+    }
+    assert_eq!(
+        check_imported_source_sequent(&cold).unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+
+    for (from, to, error) in [
+        ("wrap_row(i)", "wrap_row(i,i)", "checker.arity"),
+        ("wrap_row(raw)", "wrap_row(later)", "checker.operand-type"),
+        ("wrap_row(raw)", "wrap_row(result)", "checker.operand-type"),
+        ("blank), result", "blank), raw", "checker.operand-type"),
+        ("-> set", "-> object", "checker.operand-type"),
+        (
+            "var r := blank",
+            "var F := blank; var r := blank",
+            "name.hidden-qualifier: F",
+        ),
+    ] {
+        let text = client.replace(from, to);
+        w.write("app/src/client.miz", &text);
+        let graph = w.load(&text, &BTreeMap::new()).unwrap();
+        assert_eq!(check_module_references(&graph).unwrap_err(), error, "{to}");
+    }
+    w.write("app/src/client.miz", client);
+    for from in ["blank", "wrap_row(s)", "join_pair(s,a)"] {
+        let header = format!("{from} -> set");
+        w.write(
+            "v1/src/rows.miz",
+            &provider.replace(&header, &format!("{from} -> object")),
+        );
+        let edited = w.load(client, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            check_module_references(&edited).unwrap_err(),
+            "checker.operand-type",
+            "{from}"
+        );
+        assert_eq!(
+            w.load(client, &saved_summaries(&cold)).unwrap_err(),
+            "summary.stale-source"
+        );
+    }
+}
+
+#[test]
+fn prefix_functor_calls_preserve_qualification_scope_and_operand_order() {
+    let w = Workspace::new();
+    let provider = "definition let x be object; let y be set;
+        func PickDef: pick_row(y,x) -> set equals y; end;";
+    let body = "definition let a be object; let b be set;
+        algorithm read_row(a,b) -> set do return pick_row(b,a); end; end;";
+    let client = format!("import old.rows as R; {body}");
+    w.write("v1/src/rows.miz", provider);
+    w.write("v2/src/rows.miz", provider);
+    let original = w.check(&client).unwrap();
+    assert_eq!(original.len(), 1);
+    assert_eq!(
+        w.check(&client.replace("pick_row", "R.pick_row")).unwrap(),
+        original
+    );
+    assert_eq!(
+        w.check(&client.replace("pick_row(b,a)", "pick_row(a,b)"))
+            .unwrap_err(),
+        "checker.operand-type"
+    );
+    for imports in [
+        "old.rows as R, modern.rows as M",
+        "modern.rows as M, old.rows as R",
+    ] {
+        let text = format!("import {imports}; {body}");
+        assert_eq!(w.check(&text).unwrap_err(), "name.ambiguous: pick_row");
+        assert_eq!(
+            w.check(&text.replace("pick_row", "R.pick_row")).unwrap(),
+            original
+        );
+        assert_ne!(
+            w.check(&text.replace("pick_row", "M.pick_row")).unwrap()[0]
+                .module()
+                .package(),
+            original[0].module().package()
+        );
+    }
+    let local = format!(
+        "import old.rows as R; {} {body}",
+        provider.replace("-> set", "-> object")
+    );
+    assert_eq!(w.check(&local).unwrap()[0].module(), &w.entry);
+    w.write(
+        "v1/src/rows.miz",
+        &provider.replace("pick_row(y,x)", "y pick_row x"),
+    );
+    assert_eq!(w.check(&client).unwrap_err(), "name.unresolved: pick_row");
+    w.write("v1/src/rows.miz", &provider.replace("func", "private func"));
+    assert_eq!(w.check(&client).unwrap_err(), "name.private: pick_row");
+}
+
+#[test]
 fn imported_algorithm_uses_original_ordered_header() {
     let w = Workspace::new();
     let callee = "definition let x be object; let S be set;

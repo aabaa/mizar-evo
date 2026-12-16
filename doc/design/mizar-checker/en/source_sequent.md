@@ -31,14 +31,16 @@ Only the defining equivalence enters the proof context.
 
 `check_module_references` separately consumes the entry module's original use
 sites from `ModuleResolver`. Imported targets retain their declaring package
-and module. Symbol anchors select the original declaration. A nullary
-Functor term requires the single matching pattern token and an object/set
-result after header expansion. Its result guard remains a definition obligation.
-Prefix and binary infix predicates require the declared operand pattern.
-Check actuals in written order, including repeats. Algorithm formals follow parameter order and obtain object/set
-types from enclosing definition bindings. Duplicate formals, templates, complex
-types and complex actual terms are outside this bounded profile. Bare actuals
-must have an enclosing binding. Only set-to-object widening is allowed.
+and module. Symbol anchors select the original declaration. Match nullary and named
+prefix Functors against their patterns. Collect the object/set result of each
+occurrence from its original header before checking nested operands, including
+the initializing Functor of an inferred local. Its guard remains a definition
+obligation. Prefix and binary infix predicates require their declared pattern.
+Check ordered operands including repeats against the enclosing definition
+bindings in pattern or Algorithm parameter order. Only set widens to object.
+Reject duplicate formals, templates, complex types and unbound operands.
+An Algorithm call supplies no mathematical operand. Boolean execution requires
+an Algorithm declaration even when a Functor has matching types.
 Arity and binding/type failures report `checker.arity` and
 `checker.operand-type`. Unsupported application shapes report
 `checker.unsupported-application`. Primitive membership uses its resolved core

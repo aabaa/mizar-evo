@@ -26,11 +26,13 @@ consumer はこの不変な結果から lowering し、候補データとの一�
 
 `check_module_references` は別途 `ModuleResolver` から entry module の元の参照箇所を
 取得する。import 先の package/module identity と symbol anchor から元の宣言を選ぶ。
-引数なしの Functor 項には綴りが一致する単一トークンのパターンと展開後に object/set
-となる結果型を要求する。結果ガードの証明は定義側の責務とする。前置述語と二項中置述語は宣言のパターンに照らし、
-実引数を重複も含めて記述順に検査する。Algorithm は parameter 順で、定義の外側の束縛から
-object/set 型を得る。仮引数の重複、template、複合型、複合実引数はこの限定 profile の対象外とする。
-単純な実引数には外側の束縛が必要で、set から object への widening のみを認める。
+引数なしと名前付き前置の Functor を宣言パターンに照らす。入れ子の実引数を検査する前に、
+型推論される局所変数の初期化を含め、各 Functor の出現について元のヘッダーから
+object/set の結果型を得る。ガードの証明は定義側の責務とする。前置述語と二項中置述語は
+宣言パターンを要求する。実引数を重複も含めてパターンまたは Algorithm の引数順で
+定義の束縛に照らす。set から object への拡大のみを許し、仮引数の重複、template、
+複合型と未束縛の実引数を拒否する。Algorithm 呼出しを数学的な実引数にはできない。
+Boolean 実行には型が一致する Functor があっても Algorithm の宣言を要求する。
 個数違反は `checker.arity`、束縛・型違反は `checker.operand-type`、未対応の適用構造は
 `checker.unsupported-application` とする。membership は解決済み core identity を使う。
 引用は証明本体を調べずに対象宣言を照合する。同じ occurrence table を返すこの検査は、

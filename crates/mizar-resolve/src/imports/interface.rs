@@ -804,7 +804,11 @@ impl ModuleResolver {
                 _ if nullary => {
                     entry.kind() == SymbolKind::Functor && entry.primary_spelling() == spelling
                 }
-                K::ApplicationTerm | K::SelectorAccess => entry.kind() == SymbolKind::Algorithm,
+                K::ApplicationTerm | K::SelectorAccess => {
+                    entry.kind() == SymbolKind::Algorithm
+                        || (entry.kind() == SymbolKind::Functor
+                            && entry.primary_spelling() != spelling)
+                }
                 K::Reference | K::QualifiedReference => matches!(
                     entry.kind(),
                     SymbolKind::Predicate
@@ -872,6 +876,9 @@ impl ModuleResolver {
                         })
                     };
                     if !exported
+                        || (!citation
+                            && entry.kind() == SymbolKind::Functor
+                            && !self.matches(entry, spelling, false)?)
                         || (!local_signatures.is_empty()
                             && (nullary
                                 || local_signatures.contains(&self.signature(entry.symbol())?)))
@@ -1064,12 +1071,26 @@ impl ModuleResolver {
         Ok(binding)
     }
 
-    fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {
+    /// Nearest lexical type, or the VariableBinding for an inferred local.
+    /// Only the owning Algorithm supplies the result inside its postcondition.
+    pub fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {
         let invalid = || "name.unsupported-scope".to_owned();
         let input = self.sources.get(module).ok_or_else(invalid)?;
         let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
         let mut cursor = site;
         while let Some(parent) = input.parents.get(&cursor).copied() {
+            if name == "result"
+                && node(cursor)?.kind() == &K::AlgorithmEnsuresClause
+                && node(parent)?.kind() == &K::AlgorithmDefinition
+            {
+                return node(parent)?
+                    .children()
+                    .iter()
+                    .copied()
+                    .find(|&id| node(id).is_ok_and(|n| n.kind() == &K::TypeExpression))
+                    .map(Some)
+                    .ok_or_else(invalid);
+            }
             let mut found = None;
             for &sibling in node(parent)?
                 .children()
@@ -1144,7 +1165,7 @@ impl ModuleResolver {
                     .is_some_and(|node| matches!(node.kind(), K::Token(t) if t.text.as_ref() == spelling))));
         }
         if matches!(entry.kind(), SymbolKind::Theorem | SymbolKind::Lemma)
-            || (!citation && entry.kind() != SymbolKind::Predicate)
+            || (!citation && !matches!(entry.kind(), SymbolKind::Predicate | SymbolKind::Functor))
         {
             return Ok(entry.primary_spelling() == spelling);
         }
@@ -1164,9 +1185,12 @@ impl ModuleResolver {
             .iter()
             .filter_map(|child| arena.arena().node(*child))
             .any(|node| {
-                node.kind() == &K::PredicatePattern
+                matches!(node.kind(), K::PredicatePattern | K::FunctorPattern)
                     && match node.children() {
-                        [_, head, _] => token_is(*head, spelling),
+                        [head] if entry.kind() == SymbolKind::Functor => token_is(*head, spelling),
+                        [_, head, _] if entry.kind() == SymbolKind::Predicate => {
+                            token_is(*head, spelling)
+                        }
                         [head, open, .., close] => {
                             token_is(*head, spelling)
                                 && token_is(*open, "(")
@@ -1178,6 +1202,7 @@ impl ModuleResolver {
     }
 
     /// Original declaration tokens with the declared domains of the formal parameters.
+    /// A Functor's result does not distinguish competing argument signatures.
     pub fn signature(&self, symbol: &SymbolId) -> Result<Vec<String>, String> {
         let owner = self.declaration(symbol)?;
         let module = symbol.module();
@@ -1191,7 +1216,7 @@ impl ModuleResolver {
                 .ok_or("name.missing-origin")?
                 .kind();
             match kind {
-                K::PredicatePattern | K::AlgorithmParameters => {
+                K::PredicatePattern | K::FunctorPattern | K::AlgorithmParameters => {
                     for token in tokens(source, child)? {
                         if let Some(ty) = self.binding_type(module, owner, &token)? {
                             let domain = tokens(source, ty)?;
@@ -1206,7 +1231,9 @@ impl ModuleResolver {
                         }
                     }
                 }
-                K::TypeExpression => signature.extend(tokens(source, child)?),
+                K::TypeExpression if node.kind() != &K::FunctorDefinition => {
+                    signature.extend(tokens(source, child)?)
+                }
                 K::TemplateLoci => return Err("name.unsupported-signature".into()),
                 _ => {}
             }
