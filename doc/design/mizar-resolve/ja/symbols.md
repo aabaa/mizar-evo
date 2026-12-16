@@ -570,7 +570,8 @@ AST から宣言 shell と signature を再収集し、この collection との�
 ## Constructor Actual Roles
 
 `source_constructor_formals(source, symbols, constructor)` は元 source environment を再生し、
-実 local Structure owner を選択する。対象 interface は順序付き prefix type/value formal と宣言済み member を保持する。
+実際のローカル Structure の宣言元を選択する。明示した `public` または `private` はそのシンボルの可視性と一致しなければならない。
+型と値の仮引数は可視性指定の前に外側のブロックで順に束縛し、メンバーは内側の宣言に属する。
 元 formal binder と、type formal なら domain なし、value formal なら宣言 scope の先行 type-formal binder または
 元 builtin token を返す。duplicate/forward/cross-role/不完全 interface と exposed parameter 順序不一致を拒否する。
 caller actual の綴りから role を推測しない。[checker](../../mizar-checker/ja/type_checker.md#ordered-dependent-actuals)

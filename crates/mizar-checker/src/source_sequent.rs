@@ -2867,7 +2867,10 @@ impl<'a> Definitions<'a> {
             _ => return Err(invalid()),
         }
         if self.roots.iter().zip(&self.items).any(|(root, item)| {
-            item.kind == S::Structure && (root.head == head || root.head == label)
+            // A masked structure keeps its slot, but has no name to collide with.
+            item.kind == S::Structure
+                && !root.head.is_empty()
+                && (root.head == head || root.head == label)
         }) {
             return Err(invalid());
         }
@@ -3237,11 +3240,18 @@ fn read_definitions(
         let [_, content @ .., _, _] = r.nodes(id)? else {
             return Err(invalid());
         };
-        if let [parameters @ .., part] = content
+        let last = match content.last() {
+            Some(&item) if r.kind(item)? == &K::VisibleItem => {
+                Some(r.parts::<2>(item, &K::VisibleItem)?[1])
+            }
+            item => item.copied(),
+        };
+        if let Some(part) = last
             && r.kind(id)? == &K::DefinitionBlockItem
-            && r.kind(*part)? == &K::StructureDefinition
+            && r.kind(part)? == &K::StructureDefinition
         {
             use crate::source_structure_semantics::SourceStructureSemanticsChecker;
+            let parameters = &content[..content.len() - 1];
             for &parameter in parameters {
                 let [kw, segment, semi] = r.parts(parameter, &K::DefinitionParameter)?;
                 r.tokens(&[(kw, "let"), (semi, ";")])?;
@@ -3250,7 +3260,7 @@ fn read_definitions(
                 r.tokens(&[(be, "be"), (set, "set")])?;
                 BuiltinId::language_core(r.text(set)?)?;
             }
-            let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(*part)? else {
+            let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(part)? else {
                 return Err(invalid());
             };
             r.tokens(&[
@@ -3271,7 +3281,7 @@ fn read_definitions(
             {
                 return Err(invalid());
             }
-            let range = r.range(*part)?;
+            let range = r.range(part)?;
             let symbol = declaration_at(symbols, range)?.symbol().clone();
             for &field in fields {
                 let [kw, member, arrow, ty, semi] = r.parts(field, &K::StructureField)?;
