@@ -2296,3 +2296,80 @@ fn imported_registration_replays_the_selected_instance_and_prefix() {
         );
     }
 }
+
+#[test]
+fn dependent_registration_separates_entry_replay_from_imported_admission() {
+    let w = registration_workspace();
+    let policy = VerifierPolicy::development();
+    let check =
+        |graph: &ModuleResolver| check_imported_registration_views(graph, snapshot(), &policy);
+    let producer = ModuleId::new(w.entry.package().clone(), ModulePath::new("producer"));
+    let body = "import old.rules;
+        definition let x be set; attr Bright: x is bright means x = x; end;
+        registration cluster Next: lit -> bright for set; coherence by Bright; end;
+        theorem Use: for x being warm set holds x qua bright set = x;";
+    let load = |text: &str| {
+        w.write("app/src/producer.miz", text);
+        w.load_entry(&producer, text, &BTreeMap::new()).unwrap()
+    };
+    assert_eq!(
+        check(&load(&body.replace("being warm", "being non warm"))).unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+    assert_eq!(
+        check(&load(&body.replace("by Bright", "by Lit"))).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    let entry = load(body);
+    let rules = entry.imports().resolution().resolved()[0].target();
+    let registration = |id: &ModuleId| {
+        let (_, env) = entry.source(id).unwrap();
+        let mut rows = env.registrations().iter();
+        let symbol = rows.next().unwrap().symbol().unwrap();
+        assert!(rows.next().is_none());
+        symbol
+    };
+    let rule = registration(rules);
+    let next = registration(&producer);
+    assert_eq!(check(&entry).unwrap(), std::slice::from_ref(rule));
+
+    // An ordinary import retains the dependency without re-exporting its rule.
+    for (client, expected) in [
+        ("import .producer;", vec![next]),
+        (
+            "import .producer; import old.rules;
+             theorem Client: for x being warm set holds x qua bright set = x;",
+            vec![next, rule],
+        ),
+    ] {
+        w.write("app/src/client.miz", client);
+        let cold = w.load(client, &BTreeMap::new()).unwrap();
+        let saved = saved_summaries(&cold);
+        assert!(saved.contains_key(rules));
+        let reloaded = w.load(client, &saved).unwrap();
+        for graph in [&cold, &reloaded] {
+            let mut visible = Vec::new();
+            for (binding, owner, row, _) in graph.imports().visible_symbols().unwrap() {
+                if row.declaration_kind == "registration" {
+                    let symbol = registration(binding.target());
+                    assert_eq!(owner.package_id, symbol.module().package().as_str());
+                    assert_eq!(owner.module_path, symbol.module().path().as_str());
+                    assert_eq!(row.origin_id, symbol.local().as_str());
+                    assert!(row.proof_status.is_none());
+                    visible.push(symbol);
+                }
+            }
+            assert_eq!(visible.len(), expected.len());
+            assert!(expected.iter().all(|symbol| visible.contains(symbol)));
+            // The current Checker reads each imported producer in isolation.
+            assert_eq!(check(graph).unwrap_err(), "checker.definition.context");
+        }
+        w.write(
+            "v1/src/rules.miz",
+            &REGISTRATION_RULES.replace("by Lit", "by Warm"),
+        );
+        assert_eq!(check(&reloaded).unwrap_err(), "proof.registration.stale");
+        assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+        w.write("v1/src/rules.miz", REGISTRATION_RULES);
+    }
+}
