@@ -31,8 +31,10 @@ Only the defining equivalence enters the proof context.
 
 `check_module_references` separately consumes the entry module's original use
 sites from `ModuleResolver`. Imported targets retain their declaring package
-and module. Symbol anchors select the original predicate, theorem or Algorithm
-header. Binary predicate formals follow
+and module. Symbol anchors select the original declaration. A nullary
+Functor term requires the single matching pattern token and an object/set
+result after header expansion. Its result guard remains a definition obligation.
+Binary predicate formals follow
 pattern order. Algorithm formals follow parameter order and obtain object/set
 types from enclosing definition bindings. Duplicate formals, templates, complex
 types and complex actual terms are outside this bounded profile. Bare actuals

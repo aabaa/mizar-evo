@@ -45,12 +45,12 @@ stage and reason. Parser failure cannot stand in for a semantic refusal.
 2. Relative, branch, alias and transitive re-export paths preserve one origin and imported lexical activation. Ordinary dependencies stay hidden.
 3. Resolve a citing client through public labels and theorem names without proof bodies or proof credit.
 4. Graph rejects direct and indirect cycles. Path resolution rejects unknown roots and package escape. Export resolution rejects non-imports.
-5. Name lookup rejects private and ambiguous uses in either order. Path resolution rejects conflicting aliases. Qualified uses succeed.
+5. Name lookup rejects private and ambiguous uses in either order. Path resolution rejects conflicting aliases. Qualified uses succeed. Include bare and qualified nullary Functor terms under §§4.7.3, 10.10, 13.2 and 19.4.
 6. Check current declaration priority and lexical qualifier shadowing. Name lookup rejects hidden and invisible paths without fallback.
 7. Fresh core alias and original select one primitive. Path resolution rejects core collisions and invalid paths.
-8. Check imported call target and ordered actuals. Checker rejects arity and operand type mismatches against original headers.
+8. Check imported call target and ordered actuals. Checker rejects arity and operand type mismatches against original headers. For an Algorithm returning `fol_zero`, check the original zero-operand pattern and object/set result header. Keep calls and citations distinct.
 9. Reload canonical summaries deterministically. Intake rejects mismatched source. Summary loading rejects foreign identity, stale source hash and altered direct or transitive interfaces.
-10. Compare cold, warm, edited, renamed, layout and reordered inputs at Checker.
+10. Compare cold, warm, edited, renamed, layout and reordered inputs at Checker. For S-IMPORT-M-DEF-NULLARY require the exact default or explicit public origin on reload. [M-DEF](M-DEF.md) retains definition and result guard obligations.
 
 Within 2, 5 and 9 test Leaf and FolSignature, private hiding, forwarded identity, complete signatures, deterministic reload and a changed later field. Check unsupported
 forms at interface loading. Retry Formal's dependency and multi-source probes separately.
