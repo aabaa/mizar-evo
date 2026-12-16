@@ -1860,6 +1860,219 @@ fn main() {
 }
 
 #[test]
+fn cargo_builds_imported_algorithms() {
+    use std::process::Command;
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    let base = crate_root()
+        .join("../../tests/fixtures/x-base2026/foundation")
+        .canonicalize()
+        .unwrap();
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            r#"[workspace]
+[package]
+name = "linked"
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+[dependencies]
+base = {{ path = {base:?} }}
+"#
+        ),
+    );
+    fixture.write(
+        "src/lib.rs",
+        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+    );
+    fixture.write(
+        "build.rs",
+        r#"use std::{env, fs, path::PathBuf};
+fn main() {
+    println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
+    println!("cargo::rerun-if-changed=action");
+    let rust = env::var("MIZAR_GENERATED_RS").unwrap();
+    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("generated.rs"), &rust).unwrap();
+    fs::write("ran", rust).unwrap();
+    if fs::read_to_string("action").unwrap() == "edit" {
+        fs::write("src/helper.miz", ":: changed").unwrap();
+    }
+}"#,
+    );
+    fixture.write("action", "");
+    let caller = include_str!("../../../tests/fixtures/a-bool/caller.miz");
+    let helper = include_str!("../../../tests/fixtures/a-bool/negation.miz");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let ran = root.join("ran");
+    fixture.write("src/caller.miz", caller);
+    fixture.write("src/helper.miz", helper);
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    fixture.cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[workspace.metadata.mizar]\n\
+             assumptions.allow = [{{ identity = 'foreign', fingerprint = 'unknown' }}]\n"
+        ),
+    );
+    fixture.cargo(&build, 1, "helper: computation.policy_context");
+    fixture.write("Cargo.toml", &manifest);
+    for (client, child, reason) in [
+        (
+            caller.replace("invert(b)", "lost(b)"),
+            helper.into(),
+            "caller: name.unresolved: lost",
+        ),
+        (
+            caller.replace("invert(b)", "invert(b,b)"),
+            helper.into(),
+            "caller: checker.arity",
+        ),
+        (
+            caller.into(),
+            helper.replace("terminating", "private terminating"),
+            "helper: algorithms.unsupported_source_types",
+        ),
+        (
+            caller.into(),
+            helper.replace("terminating", "unsafe terminating"),
+            "helper: unsupported Algorithm assumption",
+        ),
+        (
+            caller.into(),
+            helper.replace("not result", "result"),
+            "helper: boolean.e2_postcondition",
+        ),
+        (
+            caller.into(),
+            format!("import .caller;\n{helper}"),
+            "graph.cycle",
+        ),
+    ] {
+        fixture.write("src/caller.miz", &client);
+        fixture.write("src/helper.miz", &child);
+        fixture.cargo(&build, 1, reason);
+    }
+
+    // Both modules export invert. Only the explicitly selected origin negates.
+    fixture.write("src/helper.miz", helper);
+    fixture.write(
+        "src/caller.miz",
+        &caller
+            .replace(".helper;", ".helper as H; import .other as O;")
+            .replace("invert(b)", "H.invert(O.invert(b))"),
+    );
+    fixture.write(
+        "src/entry.miz",
+        &caller
+            .replace(".helper;", ".caller;")
+            .replace("algorithm caller", "algorithm apply")
+            .replace("invert(b)", "caller(b)"),
+    );
+    let other = format!(
+        "{}\ntheorem Yes: true = true by computation(invert(true), evidence: true);\n",
+        include_str!("../../../tests/fixtures/a-bool/identity.miz")
+            .replace("boolean_identity", "invert")
+    );
+    fixture.write(
+        "src/other.miz",
+        &other.replace("true = true", "false = false"),
+    );
+    fixture.cargo(&build, 1, "other: computation.unproved_goal");
+    assert!(!ran.exists());
+    fixture.write("src/other.miz", &other);
+    fixture.cargo(&build, 0, "");
+    let rust = fs::read_to_string(&ran).unwrap();
+    fixture.write(
+        "probe.rs",
+        r#"fn main() {
+    for b in [true, false] {
+        assert_eq!(linked::helper::invert(&b), !b);
+        assert_eq!(linked::other::invert(&b), b);
+        assert_eq!(linked::caller::caller(&b), !b);
+        assert_eq!(linked::entry::apply(&b), !b);
+    }
+}"#,
+    );
+    assert!(
+        Command::new("rustc")
+            .current_dir(root)
+            .args([
+                "--edition=2024",
+                "--extern",
+                "linked=target/x86_64-unknown-linux-gnu/debug/liblinked.rlib",
+                "probe.rs",
+                "-o",
+                "probe"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(root.join("probe")).status().unwrap().success());
+    fs::remove_file(&ran).unwrap();
+    fixture.cargo(&build, 0, "");
+    assert!(!ran.exists(), "warm build changed the generated export");
+    fixture.write("action", "edit");
+    fixture.cargo(&build, 1, "stale staging inputs");
+    assert_eq!(fs::read_to_string(&ran).unwrap(), rust);
+    assert_eq!(
+        fs::read_to_string(root.join("src/helper.miz")).unwrap(),
+        ":: changed"
+    );
+}
+
+#[test]
+fn cargo_checks_nested_set_references_before_refusing_verification() {
+    // Formal #60, processor #30 comment 7787433638. No admitted set representation.
+    let fixture = SourcePathFixture::new();
+    fixture.write(
+        "Cargo.toml",
+        r#"[package]
+name = "formal"
+version = "0.1.0"
+edition = "2021"
+[package.metadata.mizar]
+edition = "2026"
+"#,
+    );
+    fixture.write("src/lib.rs", "");
+    fixture.write(
+        "build.rs",
+        r#"fn main() { std::fs::write("ran", "").unwrap(); }"#,
+    );
+    let identity = "definition let x be set; algorithm my_id(x) -> set
+        ensures result = x do return x; end; end;";
+    fixture.write("src/nested/identity.miz", identity);
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    for (call, reason) in [
+        ("lost(a)", "nested.call: name.unresolved: lost"),
+        ("my_id(a,a)", "nested.call: checker.arity"),
+        ("my_id(a)", "unsupported linked verification"),
+    ] {
+        fixture.write(
+            "src/nested/call.miz",
+            &format!(
+                "import .identity; definition let a be set; algorithm use_identity(a) -> set
+             ensures result = a do return {call}; end; end;"
+            ),
+        );
+        fixture.cargo(&["mizar", "check", "--locked", "--offline"], 1, reason);
+        fixture.cargo(&["mizar", "build", "--locked", "--offline"], 1, reason);
+    }
+    fixture.write(
+        "src/nested/identity.miz",
+        &identity.replace("algorithm", "private algorithm"),
+    );
+    fixture.cargo(&["mizar", "build"], 1, "nested.call: name.private: my_id");
+    assert!(!fixture.root().join("ran").exists());
+}
+
+#[test]
 fn cargo_workspace_dispatch_and_maintenance() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();
