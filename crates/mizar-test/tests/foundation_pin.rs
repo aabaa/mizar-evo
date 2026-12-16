@@ -3136,6 +3136,70 @@ fn finite_graph_guards_cover_empty_lengths_slices_tuples_sums_and_exact_keys() {
 }
 
 #[test]
+fn finite_sequence_append_preserves_present_zero() {
+    // Exercise the Rust representations on machine-sized naturals only.
+    // The X-DATA source pin supplies no executable Algorithm binding.
+    let root = finite_root();
+    assert!(finite_snapshot_matches_pin(&root));
+    let packet = finite_packet(&root);
+    let representations = packet["representations"].as_array().unwrap();
+    for (declaration, rust) in [
+        ("FiniteSequenceDef", "Vec<T>"),
+        ("FiniteOptionDef", "Option<T>"),
+    ] {
+        assert!(
+            representations
+                .iter()
+                .any(|r| r["declaration"] == declaration && r["rust"] == rust)
+        );
+    }
+
+    fn append<T>(mut values: Vec<T>, value: T) -> Vec<T> {
+        values.push(value);
+        values
+    }
+
+    fn observe(values: &[usize], i: usize) -> (usize, usize, Option<usize>) {
+        let n = values.len();
+        let last = n.saturating_sub(1); // Formal defaults to zero on empty.
+        (n, last, values.get(i).copied())
+    }
+
+    let empty = Vec::new();
+    assert_eq!(observe(&empty, 0), (0, 0, None));
+    let one = append(empty, 0);
+    let (n, last, at_zero) = observe(&one, 0);
+    let (_, _, at_one) = observe(&one, 1);
+    assert_eq!((n, last, at_zero, at_one), (1, 0, Some(0), None));
+    // pc_get alone loses the distinction made by lib_at.
+    assert_eq!((at_zero.unwrap_or(0), at_one.unwrap_or(0)), (0, 0));
+
+    let duplicate = append(one.clone(), 0);
+    let distinct = append(append(Vec::new(), 7), 0);
+    // Compare against explicit ordinal graphs over {0, 7}. The lookup
+    // oracle uses the graph keys and X-DATA's None/Some ordered pairs.
+    for (values, graph) in [
+        (&one, &[(0, 0)][..]),
+        (&duplicate, &[(0, 0), (1, 0)]),
+        (&distinct, &[(0, 7), (1, 0)]),
+    ] {
+        assert_eq!(
+            values.iter().copied().enumerate().collect::<Vec<_>>(),
+            graph
+        );
+        for i in (0..=graph.len()).chain([usize::MAX]) {
+            let (n, last, value) = observe(values, i);
+            assert_eq!((n, last), (graph.len(), graph.last().unwrap().0));
+            let tag_and_payload = value.map_or((0, 0), |x| (1, x));
+            match graph.iter().find(|&&(key, _)| key == i) {
+                Some(&(_, x)) => assert_eq!(tag_and_payload, (1, x)),
+                None => assert_eq!(tag_and_payload, (0, 0)),
+            }
+        }
+    }
+}
+
+#[test]
 fn finite_representation_inventory_preserves_unicode_and_utf8_byte_contracts() {
     let root = finite_root();
     let packet = finite_packet(&root);
