@@ -1022,10 +1022,10 @@ pub enum DefinitionExpr {
     EmptySet,
     Enumeration(BTreeSet<Self>),
     App(usize, Vec<Self>),
-    /// Earlier structure index and all stored values in declaration order.
-    Constructor(usize, Vec<Self>),
-    /// Earlier structure index, member position in its sealed layout, receiver.
-    Select(usize, usize, Box<Self>),
+    /// Earlier Structure slot, ordered indices and declaration-ordered fields.
+    Constructor(usize, Vec<Self>, Vec<Self>),
+    /// Structure slot, ordered indices, member position and receiver.
+    Select(usize, Vec<Self>, usize, Box<Self>),
     True,
     Eq(Box<Self>, Box<Self>),
     Member(Box<Self>, Box<Self>),
@@ -1414,11 +1414,11 @@ use DefinitionExpr as E;
 use DefinitionRole as S;
 
 // Object and set have distinct static types even when both guards hold.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Radix {
     Object,
     Set,
-    Structure(usize),
+    Structure(usize, Vec<E>),
 }
 
 #[derive(Default)]
@@ -1518,7 +1518,7 @@ impl<'a> Definitions<'a> {
             .iter()
             .rev()
             .find(|(n, _, _, _)| n == name)
-            .map(|(_, v, ty, _)| (E::Var(*v), *ty))
+            .map(|(_, v, ty, _)| (E::Var(*v), ty.clone()))
     }
 
     fn bound(&self, id: Id) -> Result<(E, Radix), String> {
@@ -1556,17 +1556,83 @@ impl<'a> Definitions<'a> {
         if roots.next().is_some() {
             return Err("checker.definition.ambiguous".into());
         }
-        if args
-            .iter()
-            .zip(&root.domains)
-            .any(|((_, actual), required)| *required != Radix::Object && actual != required)
-        {
-            return Err("checker.definition.operand_type".into());
+        for ((_, actual), required) in args.iter().zip(&root.domains) {
+            let matches = match (required, actual) {
+                (Radix::Object, _) => true,
+                (Radix::Structure(i, formals), Radix::Structure(j, indices)) => {
+                    // Loci follow binding order. Specialize the earlier set parameters
+                    // before comparing instances, even when their guards simplify.
+                    i == j && formals.len() == indices.len()
+                        && formals.iter().zip(indices).all(|(formal, index)| {
+                            matches!(formal, E::Var(v) if args.get(*v).is_some_and(|(arg, _)| arg == index))
+                        })
+                }
+                _ => actual == required,
+            };
+            if !matches {
+                return Err("checker.definition.operand_type".into());
+            }
         }
         Ok(E::App(
             index,
             args.into_iter().map(|(arg, _)| arg).collect(),
         ))
+    }
+
+    // A Structure exposes all its set indices in brackets. Modes use `of`.
+    fn type_arguments(
+        &mut self,
+        params: &[Id],
+        structure: Option<usize>,
+    ) -> Result<Vec<(E, Radix)>, String> {
+        let r = Reader(self.r.0);
+        let terms = match params {
+            [] => vec![],
+            [id] => {
+                let parts = r.children(*id, &K::TypeArguments)?;
+                let terms = match (structure, parts.as_slice()) {
+                    (Some(_), [open, terms @ .., close]) => {
+                        r.tokens(&[(*open, "["), (*close, "]")])?;
+                        terms
+                    }
+                    (None, [of, terms @ ..]) => {
+                        r.tokens(&[(*of, "of")])?;
+                        terms
+                    }
+                    _ => return Err(invalid()),
+                };
+                r.separated(terms)?
+            }
+            _ => return Err(invalid()),
+        };
+        if let Some(i) = structure
+            && terms.len() != self.items[i].parameters.len()
+        {
+            return Err(invalid());
+        }
+        terms
+            .into_iter()
+            .map(|term| {
+                // A bare identifier in brackets can have a type-shaped parse.
+                let arg = if structure.is_some() && r.kind(term)? == &K::TypeExpression {
+                    let head = r.only(r.only(term, &K::TypeExpression)?, &K::TypeHead)?;
+                    let name = r.local_name(head)?;
+                    match self.binding(name) {
+                        Some(binding) => binding,
+                        None => (
+                            self.application(S::Functor, (name, None), vec![])?,
+                            Radix::Set,
+                        ),
+                    }
+                } else {
+                    self.term(term)?
+                };
+                if structure.is_some() && arg.1 != Radix::Set {
+                    return Err("checker.definition.operand_type".into());
+                }
+                Ok(arg)
+            })
+            .collect()
     }
 
     fn term(&mut self, id: Id) -> Result<(E, Radix), String> {
@@ -1628,8 +1694,14 @@ impl<'a> Definitions<'a> {
                 return Ok((E::Enumeration(elements), Radix::Set));
             }
             K::StructureConstructor => {
-                let [head, open, args @ .., close] = r.nodes(node)? else {
+                let [head, next, tail @ .., close] = r.nodes(node)? else {
                     return Err(invalid());
+                };
+                let (params, open, args) = if r.kind(*next)? == &K::TypeArguments {
+                    let (open, args) = tail.split_first().ok_or_else(invalid)?;
+                    (std::slice::from_ref(next), open, args)
+                } else {
+                    (&[][..], next, tail)
                 };
                 r.tokens(&[(*open, "("), (*close, ")")])?;
                 let name = r.local_name(*head)?;
@@ -1642,9 +1714,11 @@ impl<'a> Definitions<'a> {
                     .enumerate()
                     .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
                     .ok_or("checker.definition.unknown")?;
-                if !self.items[owner].parameters.is_empty() {
-                    return Err(invalid());
-                }
+                let indices = self
+                    .type_arguments(params, Some(owner))?
+                    .into_iter()
+                    .map(|(e, _)| e)
+                    .collect::<Vec<_>>();
                 let mut values = BTreeMap::new();
                 for arg in r.separated(args)? {
                     let [field, colon, value] = r.parts(arg, &K::FieldArgument)?;
@@ -1667,7 +1741,10 @@ impl<'a> Definitions<'a> {
                 if !values.is_empty() {
                     return Err(invalid());
                 }
-                return Ok((E::Constructor(owner, fields), Radix::Structure(owner)));
+                return Ok((
+                    E::Constructor(owner, indices.clone(), fields),
+                    Radix::Structure(owner, indices),
+                ));
             }
             K::SelectorAccess => {
                 let [base, dot, field] = r.parts(node, &K::SelectorAccess)?;
@@ -1677,7 +1754,7 @@ impl<'a> Definitions<'a> {
                 } else {
                     self.bound(r.only(base, &K::TermReference)?)?
                 };
-                let (receiver, Radix::Structure(owner)) = receiver else {
+                let (receiver, Radix::Structure(owner, indices)) = receiver else {
                     return Err("checker.definition.operand_type".into());
                 };
                 let name = r.identifier(field)?;
@@ -1689,7 +1766,10 @@ impl<'a> Definitions<'a> {
                     .iter()
                     .position(|m| m.spelling() == name)
                     .ok_or("checker.definition.unknown")?;
-                return Ok((E::Select(owner, member, receiver.into()), Radix::Set));
+                return Ok((
+                    E::Select(owner, indices, member, receiver.into()),
+                    Radix::Set,
+                ));
             }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
@@ -1778,30 +1858,19 @@ impl<'a> Definitions<'a> {
                         root.head == name && self.items[i].kind == S::Structure
                     })
             {
-                if !self.items[owner].parameters.is_empty()
-                    || !params.is_empty()
-                    || !attributes.is_empty()
-                    || self.binding(name).is_some()
-                {
+                if !attributes.is_empty() || self.binding(name).is_some() {
                     return Err(invalid());
                 }
-                return Ok((E::App(owner, vec![subject]), Radix::Structure(owner)));
+                let mut args = self
+                    .type_arguments(params, Some(owner))?
+                    .into_iter()
+                    .map(|(e, _)| e)
+                    .collect::<Vec<_>>();
+                let radix = Radix::Structure(owner, args.clone());
+                args.push(subject);
+                return Ok((E::App(owner, args), radix));
             }
-            let mut args = vec![];
-            if let [params] = params {
-                let [of, terms @ ..] = r.nodes(*params)? else {
-                    return Err(invalid());
-                };
-                if r.kind(*params)? != &K::TypeArguments {
-                    return Err(invalid());
-                }
-                r.tokens(&[(*of, "of")])?;
-                for t in r.separated(terms)? {
-                    args.push(self.term(t)?);
-                }
-            } else if !params.is_empty() {
-                return Err(invalid());
-            }
+            let args = self.type_arguments(params, None)?;
             // Modes in the bounded profile have set radix. Their subject is
             // the final logical argument, outside the parameter interface.
             let E::App(i, mut actuals) = self.application(S::Mode, (name, qualifier), args)? else {
@@ -1810,7 +1879,10 @@ impl<'a> Definitions<'a> {
             actuals.push(subject.clone());
             (E::App(i, actuals), Radix::Set)
         };
-        Ok((self.attributes(guard, &attributes, &subject, radix)?, radix))
+        Ok((
+            self.attributes(guard, &attributes, &subject, radix.clone())?,
+            radix,
+        ))
     }
 
     fn attributes(
@@ -1821,7 +1893,7 @@ impl<'a> Definitions<'a> {
         radix: Radix,
     ) -> Result<E, String> {
         for &attr in attributes {
-            let fact = self.attribute(attr, (subject.clone(), radix))?;
+            let fact = self.attribute(attr, (subject.clone(), radix.clone()))?;
             guard = if guard == E::True {
                 fact
             } else {
@@ -1867,13 +1939,19 @@ impl<'a> Definitions<'a> {
                 let domain = match radix {
                     Radix::Set => "set",
                     Radix::Object => "object",
-                    Radix::Structure(_) => return Err(invalid()),
+                    Radix::Structure(..) => return Err(invalid()),
                 };
                 header.push(if formal {
                     format!("let:{domain}")
                 } else {
                     domain.to_owned()
                 });
+            }
+            if formal
+                && let Radix::Structure(_, indices) = &radix
+                && !indices.iter().all(|e| matches!(e, E::Var(_)))
+            {
+                return Err(invalid());
             }
             self.scope.push((name, v, radix, guard.clone()));
             guards.push((v, guard));
@@ -2200,7 +2278,7 @@ impl<'a> Definitions<'a> {
             && self
                 .scope
                 .iter()
-                .any(|(_, _, t, _)| matches!(t, Radix::Structure(_)))
+                .any(|(_, _, t, _)| matches!(t, Radix::Structure(..)))
         {
             return Err(invalid());
         }
@@ -2471,7 +2549,7 @@ impl<'a> Definitions<'a> {
         self.roots.push(Root {
             label,
             head,
-            domains: self.scope.iter().map(|(_, _, s, _)| *s).collect(),
+            domains: self.scope.iter().map(|(_, _, s, _)| s.clone()).collect(),
         });
         self.items.push(item);
         Ok(())
