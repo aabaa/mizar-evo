@@ -17,4 +17,4 @@ Existing VC generation consumes this ordinary Core graph. ATP must replay
 this lowering and VC generation before assembling a solver problem; matching
 printed formulas alone do not authenticate source or context.
 
-The module also re-exports the immutable [local definition sequence](../../mizar-checker/en/source_sequent.md#local-definitions) and its item and expression types for direct native Kernel checking. This handoff generates no ATP premises.
+The module also re-exports the immutable [local definition sequence](../../mizar-checker/en/source_sequent.md#local-definitions) and its item, expression and proof step types for direct native Kernel checking. This handoff generates no ATP premises.

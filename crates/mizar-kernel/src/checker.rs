@@ -5358,6 +5358,7 @@ mod definitions {
     use E::*;
     use mizar_core::source_sequent::{
         DefinitionExpr as E, DefinitionItem, DefinitionRole as K, DefinitionSequence,
+        DefinitionStep as Step,
     };
 
     fn substitute(e: &E, replacements: &[(E, E)]) -> E {
@@ -5644,13 +5645,65 @@ mod definitions {
         }
     }
 
+    fn block(
+        sequence: &DefinitionSequence<'_>,
+        index: usize,
+        mut goal: E,
+        steps: &[Step],
+        mut local: Vec<E>,
+    ) -> Result<(), &'static str> {
+        let unproved = "theorem.unproved";
+        let Some((Step::Thus { citations, facts }, steps)) = steps.split_last() else {
+            return Err(unproved);
+        };
+        // Replay before normalization, even if the original goal was automatic.
+        for step in steps {
+            match step {
+                Step::Let => {
+                    let All(_, body) = goal else {
+                        return Err(unproved);
+                    };
+                    goal = *body;
+                }
+                Step::Assume => {
+                    let Implies(p, body) = goal else {
+                        return Err(unproved);
+                    };
+                    local.push(*p);
+                    goal = *body;
+                }
+                Step::Take(t) => {
+                    let Exists(v, body) = goal else {
+                        return Err(unproved);
+                    };
+                    applications(sequence, index, t, &local)?;
+                    goal = replace_var(&body, v, t);
+                }
+                Step::Claim(p, child) => {
+                    applications(sequence, index, p, &local)?;
+                    block(sequence, index, p.clone(), child, local.clone())?;
+                    local.push(p.clone());
+                }
+                _ => return Err(unproved),
+            }
+        }
+        // Formation can use the context. Only cited local facts justify this leaf.
+        let premises = facts
+            .iter()
+            .map(|i| local.get(*i).cloned())
+            .collect::<Option<Vec<_>>>()
+            .ok_or(unproved)?;
+        theorem(&sequence.items()[..index], citations, premises, &goal)
+            .then_some(())
+            .ok_or(unproved)
+    }
+
     // A cited formula is specialized only at a use whose full domain was
     // checked in this sequent. Never move instances across quantified scopes.
-    fn theorem(items: &[DefinitionItem], row: &DefinitionItem) -> bool {
+    fn theorem(items: &[DefinitionItem], citations: &[usize], mut facts: Vec<E>, goal: &E) -> bool {
         // All applications have been checked, including unselected fields.
-        let reduced = substitute(&row.cases[0].1, &[]);
+        let reduced = substitute(goal, &[]);
         let mut goal = &reduced;
-        let mut facts = vec![];
         loop {
             match goal {
                 All(_, body) => goal = body,
@@ -5666,7 +5719,7 @@ mod definitions {
             match e {
                 App(i, args) => {
                     let def = &items[*i];
-                    if row.citations.contains(i) && def.kind == K::Functor {
+                    if citations.contains(i) && def.kind == K::Functor {
                         for (guard, body) in &def.cases {
                             let instance = instantiate(body, args, Some(e));
                             let law = if def.equals {
@@ -5690,7 +5743,7 @@ mod definitions {
                 _ => {}
             }
         }
-        prove_from(items, row, &facts, goal, 64)
+        prove_from(items, citations, &facts, goal, 64)
     }
 
     pub(super) fn check(
@@ -5830,7 +5883,9 @@ mod definitions {
                     }
                 }
                 K::Theorem => {
-                    if !theorem(items, row) {
+                    if let Some(steps) = sequence.proof(index) {
+                        block(sequence, index, body.clone(), steps, vec![])?;
+                    } else if !theorem(items, &row.citations, vec![], body) {
                         return Err("theorem.unproved");
                     }
                 }
@@ -6120,13 +6175,13 @@ mod definitions {
     }
     // Expand only the cited, already checked laws. In particular an uncited
     // attribute, Mode or membership law remains an uninterpreted atom.
-    fn normalize(items: &[DefinitionItem], row: &DefinitionItem, e: &E, fuel: usize) -> E {
+    fn normalize(items: &[DefinitionItem], citations: &[usize], e: &E, fuel: usize) -> E {
         if fuel == 0 {
             return e.clone();
         }
-        let recur = |e: &E| normalize(items, row, e, fuel - 1);
+        let recur = |e: &E| normalize(items, citations, e, fuel - 1);
         match e {
-            App(i, args) if row.citations.contains(i) => {
+            App(i, args) if citations.contains(i) => {
                 let Some(r) = items.get(*i) else {
                     return e.clone();
                 };
@@ -6147,7 +6202,7 @@ mod definitions {
             Enumeration(xs) => Enumeration(xs.iter().map(recur).collect()),
             Member(x, s) => {
                 if let App(i, args) = s.as_ref()
-                    && row.citations.contains(i)
+                    && citations.contains(i)
                     && let Some(r) = items.get(*i)
                     && r.kind == K::Functor
                     && r.parameters.iter().all(|g| *g == True)
@@ -6173,8 +6228,8 @@ mod definitions {
                     && i == j
                     && x.len() == 2
                     && y.len() == 2
-                    && row.citations.contains(i)
-                    && ordered_constructor(items, *i).is_some_and(|p| row.citations.contains(&p))
+                    && citations.contains(i)
+                    && ordered_constructor(items, *i).is_some_and(|p| citations.contains(&p))
                 {
                     return recur(&And(
                         Box::new(Eq(Box::new(x[0].clone()), Box::new(y[0].clone()))),
@@ -6264,7 +6319,7 @@ mod definitions {
     }
     fn prove_from(
         items: &[DefinitionItem],
-        row: &DefinitionItem,
+        citations: &[usize],
         facts: &[E],
         goal: &E,
         fuel: usize,
@@ -6272,7 +6327,7 @@ mod definitions {
         if fuel == 0 {
             return false;
         }
-        let norm = |e: &E| normalize(items, row, e, 64);
+        let norm = |e: &E| normalize(items, citations, e, 64);
         let mut assumptions = Vec::new();
         for fact in facts {
             let fact = norm(fact);
@@ -6308,6 +6363,18 @@ mod definitions {
         while occurs(&goal, &Var(fresh)) || assumptions.iter().any(|p| occurs(p, &Var(fresh))) {
             fresh -= 1;
         }
+        // A cited existential may use a different binder. Compare the complete
+        // guarded bodies at one fresh variable without exporting a witness.
+        if let Exists(v, p) = &goal {
+            let instance = replace_var(p, *v, &Var(fresh));
+            for fact in &assumptions {
+                if let Exists(w, q) = fact
+                    && replace_var(q, *w, &Var(fresh)) == instance
+                {
+                    return true;
+                }
+            }
+        }
         // Existential elimination opens a fresh local witness, not a registration
         // fact. Its freshness is checked across the complete current sequent.
         if let Some((position, v, p)) = assumptions.iter().enumerate().find_map(|(i, p)| {
@@ -6319,9 +6386,9 @@ mod definitions {
         }) {
             assumptions.remove(position);
             assumptions.push(replace_var(&p, v, &Var(fresh)));
-            return prove_from(items, row, &assumptions, &goal, fuel - 1);
+            return prove_from(items, citations, &assumptions, &goal, fuel - 1);
         }
-        let prove = |g: &E, fs: &[E]| prove_from(items, row, fs, g, fuel - 1);
+        let prove = |g: &E, fs: &[E]| prove_from(items, citations, fs, g, fuel - 1);
         match &goal {
             // Keep listed rows intact in premises for existential witnesses.
             Member(x, s) => matches!(&**s, Enumeration(xs) if xs.contains(&**x)),
@@ -6349,7 +6416,7 @@ mod definitions {
                 // actuals. Different terms can still denote the same object.
                 let value = |term: &E| {
                     if let App(i, args) = term
-                        && row.citations.contains(i)
+                        && citations.contains(i)
                         && let Some(r) = items.get(*i)
                         && r.kind == K::Functor
                         && r.equals
@@ -6390,7 +6457,13 @@ mod definitions {
         let test = |w: &E, extra: &[E]| {
             let mut fs = facts.clone();
             fs.extend_from_slice(extra);
-            prove_from(items, row, &fs, &instantiate(body, &[], Some(w)), 64)
+            prove_from(
+                items,
+                &row.citations,
+                &fs,
+                &instantiate(body, &[], Some(w)),
+                64,
+            )
         };
 
         // Fixed witness rules. A single parameter can itself witness its

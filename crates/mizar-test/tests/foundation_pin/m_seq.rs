@@ -3787,6 +3787,184 @@ fn definition_conditional_branches_check_overlap_and_residual_guards() {
 }
 
 #[test]
+fn definition_existential_introduction() {
+    use mizar_checker::source_sequent::{self, DefinitionExpr as E, DefinitionStep as Step};
+    let proof = "theorem Repeat: for A,x being set st {x} in A holds
+        ex a being object st a in A & a = {x}
+        proof
+          let B,y be set;
+          assume Row: {y} in B;
+          take {y};
+          thus thesis by Row;
+        end;";
+    let output = local_source_frontend("relations", proof);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    assert!(matches!(sequence.proof(0),
+        Some([Step::Let, Step::Let, Step::Assume, Step::Take(E::Enumeration(_)), Step::Thus { citations, facts }])
+        if citations.is_empty() && facts == &[0]));
+    let replay =
+        || check_source_definitions(&source, symbols.env(), &VerifierPolicy::development());
+    let result = replay().unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(replay().unwrap(), result);
+    for bad in [
+        proof.replace("take {y}", "take y"),
+        proof.replace("a = {x}", "a = x"),
+        proof.replace("by Row", ""),
+        "theorem Capture: for x being set holds ex a being set st for y being set holds a = y
+         proof let y be set; take y; thus thesis; end;"
+            .to_owned(),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_existential_instances() {
+    let source = "theorem Rename: for A,B being set st
+        (ex p being object st p in A & p in B) holds
+        ex q being object st q in A & q in B;";
+    admit(source).unwrap();
+    for bad in [
+        source.replace("q in B", "B in B"),
+        source.replace("p in B", "p in A"),
+        source.replace("q in A", "q in {A}"),
+        format!(
+            "definition let x be set; attr Cold: x is cold means x <> x; end; {}",
+            source.replace("q being object", "q being cold set")
+        ),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_take_block() {
+    let proof = "theorem Covered: for R being set holds
+        (for i,x being set st ordered_pair(i,x) in R holds x in graph_range(R))
+        proof
+          let R be set;
+          let i,x be set;
+          assume Old: ordered_pair(i,x) in R;
+          Key: (ex a being object st ordered_pair(a,x) in R)
+          proof
+            take i;
+            thus thesis by Old;
+          end;
+          thus thesis by Key, GraphRangeDef;
+        end;";
+    let base = relations();
+    let check = |text: &str| admit(&format!("{base}\n{text}"));
+    assert_eq!(check(proof).unwrap().len(), 24);
+    check(&proof.replace("Key", "Found").replace("Old", "Premise")).unwrap();
+    for bad in [
+        proof.replace("take i", "take x"),
+        proof.replace("holds x in", "holds i in"),
+        proof.replace("by Old", "by OrderedPairDef"),
+        proof.replace(", GraphRangeDef", ""),
+        proof.replace("Key, ", ""),
+        proof
+            .replace("take i", "take x")
+            .replace("x in graph_range(R)", "x = x")
+            .replace(" by Key, GraphRangeDef", ""),
+    ] {
+        assert_eq!(check(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    for (bad, error) in [
+        (
+            proof.replace("by Old", "by Key"),
+            "checker.definition.citation",
+        ),
+        (
+            proof.replace("Key:", "Old:"),
+            "checker.definition.duplicate_label",
+        ),
+        (
+            proof.replace("take i", "take a"),
+            "checker.definition.unknown",
+        ),
+        (
+            proof.replace("Old: ordered_pair(i,x)", "Old: ordered_pair(x,i)"),
+            CHECKER_REFUSAL,
+        ),
+        (proof.replace("thus thesis by Old;", ""), CHECKER_REFUSAL),
+        (
+            proof.replace("thus thesis by Key, GraphRangeDef;", ""),
+            CHECKER_REFUSAL,
+        ),
+        (
+            format!("{proof} theorem Leak: for z being set holds z = z by Key;"),
+            "checker.definition.citation",
+        ),
+    ] {
+        assert_eq!(check(&bad).unwrap_err(), error, "{bad}");
+    }
+}
+
+#[test]
+fn definition_take_obligations() {
+    let proof = "theorem Ordered: for x,y being set st x in y holds ex a,b being set st a in b
+        proof let x,y be set; assume Fact: x in y; take x,y; thus thesis by Fact; end;";
+    admit(proof).unwrap();
+    admit(&proof.replace("take x,y", "take x; take y")).unwrap();
+    let guarded = "definition let x be set; attr Cold: x is cold means x <> x; end;
+        theorem Guard: for x being set holds ex a being non cold set st a = x
+        proof let x be set; take x; thus thesis by Cold; end;";
+    admit(guarded).unwrap();
+    assert_eq!(
+        admit("theorem Other: for x being set holds x = x proof let x be set; thus thesis; end;")
+            .unwrap_err(),
+        CHECKER_REFUSAL
+    );
+    let scoped = "theorem Local: ex a being set st a = a proof
+        Child: (for z being set st z in z holds z in z)
+        proof let z be set; assume Hidden: z in z; thus thesis by Hidden; end;
+        take {}; thus thesis; end;";
+    admit(scoped).unwrap();
+    for (bad, error) in [
+        (
+            scoped.replace("take {}", "take z"),
+            "checker.definition.unknown",
+        ),
+        (
+            scoped.replace("thus thesis;", "thus thesis by Hidden;"),
+            "checker.definition.citation",
+        ),
+        (
+            proof.replace("take x,y", "take y,x"),
+            "kernel.theorem.unproved",
+        ),
+        (proof.replace("take x,y", "take x,y,x"), CHECKER_REFUSAL),
+        (
+            proof.replace("let x,y be set", "let x,y be object"),
+            "checker.definition.operand_type",
+        ),
+        (
+            guarded.replace("non cold", "cold"),
+            "kernel.theorem.unproved",
+        ),
+        (guarded.replace(" by Cold", ""), "kernel.theorem.unproved"),
+        (
+            "theorem Bad: for x being object holds ex a being set st a = x
+          proof let x be object; take x; thus thesis; end;"
+                .to_owned(),
+            "checker.definition.operand_type",
+        ),
+        (
+            format!(
+                "{} theorem Bad: for f being set holds ex a being object st f = f
+          proof let f be set; take graph_value(f,f); thus thesis; end;",
+                relations()
+            ),
+            "kernel.definition.application_guard",
+        ),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), error, "{bad}");
+    }
+}
+
+#[test]
 fn definition_relation_guards_and_cited_laws() {
     let base = relations();
     let off = "theorem Off: for f being FunctionGraph holds for a being object st not a in graph_domain(f) holds graph_value(f,a) = empty_set by GraphValueDef;";

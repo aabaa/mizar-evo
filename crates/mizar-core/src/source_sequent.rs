@@ -2,7 +2,8 @@
 
 use crate::core_ir::*;
 pub use mizar_checker::source_sequent::{
-    DefinitionExpr, DefinitionItem, DefinitionRole, DefinitionSequence, SourceSequentCheck,
+    DefinitionExpr, DefinitionItem, DefinitionRole, DefinitionSequence, DefinitionStep,
+    SourceSequentCheck,
 };
 use mizar_checker::type_checker::FormulaKind;
 use std::collections::BTreeMap;

@@ -5,10 +5,10 @@ Full tier, ready on M-ACT, M1a, X-REL and S-FRONT. Primary owner
 [Checker](../../mizar-checker/en/00.crate_plan.md#task-index), with
 [Resolver](../../mizar-resolve/en/00.crate_plan.md), [Kernel](../../mizar-kernel/en/00.crate_plan.md) and [Proof](../../mizar-proof/en/00.crate_plan.md).
 Implement the [M-DEF row](../../todo.md#ready-order) for local theorem consumers.
-Authority is EN [3.5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
+Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
 [7.8](../../../spec/en/07.modes.md), [9.5/6/9](../../../spec/en/09.predicates.md),
 [10.3–6/12](../../../spec/en/10.functors.md), [11](../../../spec/en/11.symbol_management.md),
-[12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [16.5/6](../../../spec/en/16.theorems_and_proofs.md),
+[12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [15.2–4/8/10–11](../../../spec/en/15.statements.md), [16.3–6](../../../spec/en/16.theorems_and_proofs.md),
 [17.3.4](../../../spec/en/17.clusters_and_registrations.md) and [19.5](../../../spec/en/19.overload_resolution.md).
 
 ## Boundary
@@ -37,7 +37,7 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
 3. Reject a fresh self-reference at definition admission, forward dependencies,
    and unsupported or inconsistent descriptions. Distinguish existence from
    uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
-   For [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595), prove [listed object membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), direct pair equations and PairForms. Retain listed row premises for existential witnesses. Preserve open and block intake refusals.
+   For [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595), prove [listed object membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), direct pair equations and PairForms. Retain listed row premises for existential witnesses. Preserve refusals for open items and blocks without `take`.
    Prove SameCode and separately [X-DATA](X-DATA.md) pair correspondence locally. Expand at most one cited unconditional equals definition per side and use extensionality for cited unordered pair laws.
    Reject missing citations, changed pair laws or coordinates, unguarded calls and unwarranted nonmembership. [S-IMPORT](S-IMPORT.md) owns structure and property loading and separate public lemma reuse.
    Distinct functors can repeat a property. Duplicate suffixes on one owner still fail.
@@ -51,10 +51,10 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
    evidence and empty-guard witnesses. Guarded quantification needs no witness.
 7. Exercise separate formation, actual typing, inhabitation, set bound, exact
    carrier and executable requirements. No implicit evidence upgrades.
-8. Preserve S-LOCAL source/environment and policy refusals. Reject recovery,
-   unsupported context, changed dependencies and unsupported proof authority.
+8. Preserve S-LOCAL source/environment and policy refusals. Reject recovery, unsupported context, changed dependencies and unsupported proof authority.
+   Formal #81 Covered needs [scoped steps](../../mizar-core/en/source_sequent.md) for explicit `take`, including in nested claims. Verify FromRow with row introduction.
+   In four tests cover renaming, replay, [ordered witnesses](../../../../tests/miz/pass/formulas/pass_formula_statement_existential_multi_witness_001.miz), unrelated terms and existential reuse. Defer named witnesses and general blocks.
+   Reject scope, skeleton and radix errors at intake. Kernel checks all instantiated guards and occurrences, child proofs, cited facts and wrong witnesses or operands.
 
-Require independent intent and specialist reviews before freeze, fresh combined
-diff, integrity, volume and sufficiency review, specialist recheck and final gates.
-Run planning and links, fmt, affected and workspace Clippy, policy tests, focused
-source and proof regressions and one serialized exact-tree unfiltered genuine solver regression with inventory comparison. Exit on all nine gates.
+Require independent intent and specialist reviews before freeze, combined diff, test integrity, volume and sufficiency review, specialist recheck and all nine gates.
+Run planning and links, fmt, affected and workspace Clippy, policy tests, focused source and proof regressions and a serialized exact-tree unfiltered genuine solver regression with inventory comparison.

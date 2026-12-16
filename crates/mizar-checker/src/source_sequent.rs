@@ -1072,6 +1072,21 @@ pub enum DefinitionRole {
     Structure,
 }
 
+/// Scoped instructions for replay against the original, unsimplified goal.
+/// Assumptions and proved claims occupy successive local slots.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum DefinitionStep {
+    Let,
+    Assume,
+    Take(DefinitionExpr),
+    Claim(DefinitionExpr, Vec<Self>),
+    Thus {
+        citations: Vec<usize>,
+        facts: Vec<usize>,
+    },
+}
+
 /// One declaration, registration or theorem in source order.
 #[derive(Debug)]
 pub struct DefinitionItem {
@@ -1093,6 +1108,7 @@ pub struct DefinitionSequence<'a> {
     imported_registrations: BTreeMap<ModuleId, BTreeSet<SymbolId>>,
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
+    proofs: BTreeMap<usize, Vec<DefinitionStep>>,
     structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
     views: Vec<SetView>,
     cluster_subjects: BTreeMap<usize, E>,
@@ -1138,6 +1154,11 @@ impl DefinitionSequence<'_> {
     }
     pub fn items(&self) -> &[DefinitionItem] {
         &self.items
+    }
+
+    /// Explicit theorem block at this source-order slot, separate from registration data.
+    pub fn proof(&self, index: usize) -> Option<&[DefinitionStep]> {
+        self.proofs.get(&index).map(Vec::as_slice)
     }
 
     /// Scope only. Callers still require the checked prefix and exact evidence.
@@ -1527,9 +1548,12 @@ struct Definitions<'a> {
     aliases: BTreeMap<SymbolId, BTreeSet<String>>,
     r: Reader<'a>,
     items: Vec<DefinitionItem>,
+    proofs: BTreeMap<usize, Vec<DefinitionStep>>,
     roots: Vec<Root>,
     pending: Option<(S, String)>,
     scope: Vec<(String, usize, Radix, E)>,
+    // Logical True erases the distinction between set and object.
+    quantified: BTreeMap<usize, (Radix, bool)>,
     views: Vec<SetView>,
     cluster_subjects: BTreeMap<usize, E>,
     structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
@@ -1596,9 +1620,11 @@ impl<'a> Definitions<'a> {
         Self {
             r: Reader(source),
             items: vec![],
+            proofs: BTreeMap::new(),
             roots: vec![],
             pending: None,
             scope: vec![],
+            quantified: BTreeMap::new(),
             views: vec![],
             cluster_subjects: BTreeMap::new(),
             aliases: BTreeMap::new(),
@@ -2057,6 +2083,9 @@ impl<'a> Definitions<'a> {
             {
                 return Err(invalid());
             }
+            if !formal {
+                self.quantified.insert(v, (radix.clone(), guard == E::True));
+            }
             self.scope.push((name, v, radix, guard.clone()));
             guards.push((v, guard));
         }
@@ -2276,29 +2305,141 @@ impl<'a> Definitions<'a> {
         Ok(bodies)
     }
 
-    fn citations(&self, id: Id) -> Result<Vec<usize>, String> {
+    fn citations(&self, id: Id, labels: &[String]) -> Result<(Vec<usize>, Vec<usize>), String> {
         let [by, list] = self.r.parts(id, &K::JustificationClause)?;
         self.r.tokens(&[(by, "by")])?;
         if self.r.kind(list)? == &K::ComputationJustification {
             return Err("checker.definition.executable".into());
         }
-        self.r
+        let mut citations = vec![];
+        let mut facts = vec![];
+        for id in self
+            .r
             .separated(&self.r.children(list, &K::ReferenceList)?)?
-            .into_iter()
-            .map(|id| {
-                let name = self.r.identifier(self.r.only(id, &K::Reference)?)?;
-                let mut matches = self
-                    .roots
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| r.label == name);
-                let (index, _) = matches.next().ok_or("checker.definition.citation")?;
-                if matches.next().is_some() {
-                    return Err("checker.definition.ambiguous".into());
+        {
+            let name = self.r.identifier(self.r.only(id, &K::Reference)?)?;
+            if let Some(index) = labels.iter().position(|label| label == name) {
+                facts.push(index);
+                continue;
+            }
+            let mut matches = self
+                .roots
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.label == name);
+            let (index, _) = matches.next().ok_or("checker.definition.citation")?;
+            if matches.next().is_some() {
+                return Err("checker.definition.ambiguous".into());
+            }
+            citations.push(index);
+        }
+        Ok((citations, facts))
+    }
+
+    fn proof(
+        &mut self,
+        id: Id,
+        mut goal: &E,
+        labels: &mut Vec<String>,
+        has_take: &mut bool,
+    ) -> Result<Vec<DefinitionStep>, String> {
+        use DefinitionStep as Step;
+        let r = Reader(self.r.0);
+        let block = r.children(id, &K::ProofBlock)?;
+        let [open, statements @ .., last, end] = block.as_slice() else {
+            return Err(invalid());
+        };
+        r.tokens(&[(*open, "proof"), (*end, "end")])?;
+        let start = (self.scope.len(), labels.len());
+        let mut steps = vec![];
+        for &statement in statements {
+            let (semi, parts) = r.nodes(statement)?.split_last().ok_or_else(invalid)?;
+            r.tokens(&[(*semi, ";")])?;
+            match (r.kind(statement)?, parts) {
+                (K::LetStatement, [kw, segment]) => {
+                    r.tokens(&[(*kw, "let")])?;
+                    let offset = self.scope.len();
+                    self.bind(*segment, true, &mut |_| Ok(None))?;
+                    for (_, slot, ty, guard) in &mut self.scope[offset..] {
+                        let E::All(v, body) = goal else {
+                            return Err(invalid());
+                        };
+                        if *guard != E::True
+                            || !matches!(self.quantified.get(v), Some((required, true)) if required == ty)
+                        {
+                            return Err("checker.definition.operand_type".into());
+                        }
+                        *slot = *v;
+                        goal = body;
+                        steps.push(Step::Let);
+                    }
                 }
-                Ok(index)
-            })
-            .collect()
+                (K::TakeStatement, [kw, witnesses @ ..]) => {
+                    r.tokens(&[(*kw, "take")])?;
+                    for witness in r.separated(witnesses)? {
+                        let E::Exists(v, body) = goal else {
+                            return Err(invalid());
+                        };
+                        let (term, ty) = self.term(r.only(witness, &K::Witness)?)?;
+                        let (required, _) = self.quantified.get(v).ok_or_else(invalid)?;
+                        if *required != Radix::Object && *required != ty {
+                            return Err("checker.definition.operand_type".into());
+                        }
+                        steps.push(Step::Take(term));
+                        *has_take = true;
+                        goal = body;
+                    }
+                }
+                (K::AssumptionStatement, [_, prop]) | (K::CompactStatement, [prop, _]) => {
+                    let [label, colon, formula] = r.parts(*prop, &K::Proposition)?;
+                    r.tokens(&[(colon, ":")])?;
+                    let label = r.identifier(label)?.to_owned();
+                    if labels.contains(&label) || self.roots.iter().any(|root| root.label == label)
+                    {
+                        return Err("checker.definition.duplicate_label".into());
+                    }
+                    let claim = self.formula(formula)?;
+                    if r.kind(statement)? == &K::AssumptionStatement {
+                        r.tokens(&[(parts[0], "assume")])?;
+                        let E::Implies(p, body) = goal else {
+                            return Err(invalid());
+                        };
+                        if **p != claim {
+                            return Err(invalid());
+                        }
+                        steps.push(Step::Assume);
+                        goal = body;
+                    } else {
+                        let proof = self.proof(parts[1], &claim, labels, has_take)?;
+                        steps.push(Step::Claim(claim, proof));
+                    }
+                    labels.push(label);
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        let parts = r.children(*last, &K::ConclusionStatement)?;
+        let [kw, prop, by @ .., semi] = parts.as_slice() else {
+            return Err(invalid());
+        };
+        let thesis = r.only(r.only(*prop, &K::Proposition)?, &K::FormulaExpression)?;
+        if !matches!(r.kind(thesis)?, K::FormulaConstant(_)) {
+            return Err(invalid());
+        }
+        r.tokens(&[
+            (*kw, "thus"),
+            (r.only(thesis, r.kind(thesis)?)?, "thesis"),
+            (*semi, ";"),
+        ])?;
+        let (citations, facts) = match by {
+            [] => (vec![], vec![]),
+            [by] => self.citations(*by, labels)?,
+            _ => return Err(invalid()),
+        };
+        steps.push(Step::Thus { citations, facts });
+        self.scope.truncate(start.0);
+        labels.truncate(start.1);
+        Ok(steps)
     }
 
     fn refinement(&self, head: &str, qualified: bool, coherence: Id) -> Result<E, String> {
@@ -2525,7 +2666,7 @@ impl<'a> Definitions<'a> {
                     (coherence, "coherence"),
                     (end, ";"),
                 ])?;
-                item.citations = self.citations(by)?;
+                item.citations = self.citations(by, &[])?.0;
                 let arrow = chain
                     .iter()
                     .position(|id| r.text(*id) == Ok("->"))
@@ -2593,16 +2734,26 @@ impl<'a> Definitions<'a> {
             (K::ExistentialRegistration, S::Registration, [ty, _, proof]) => {
                 let [existence, by, semi] = r.parts(*proof, &K::CorrectnessCondition)?;
                 r.tokens(&[(existence, "existence"), (semi, ";")])?;
-                item.citations = self.citations(by)?;
+                item.citations = self.citations(by, &[])?.0;
                 result_ty = Some(*ty);
             }
             (K::TheoremItem, S::Theorem, [formula, tail @ ..]) => {
+                let goal = self.formula(*formula)?;
                 match tail {
-                    [by, _] => item.citations = self.citations(*by)?,
+                    [block, _] if r.kind(*block)? == &K::ProofBlock => {
+                        // This profile covers explicit introduction, including inside a local claim.
+                        let mut has_take = false;
+                        let proof = self.proof(*block, &goal, &mut vec![], &mut has_take)?;
+                        if !has_take {
+                            return Err(invalid());
+                        }
+                        self.proofs.insert(self.items.len(), proof);
+                    }
+                    [by, _] => item.citations = self.citations(*by, &[])?.0,
                     [_] => {}
                     _ => return Err(invalid()),
                 }
-                item.cases.push((E::True, self.formula(*formula)?));
+                item.cases.push((E::True, goal));
             }
             _ => return Err(invalid()),
         }
@@ -2916,6 +3067,7 @@ fn definitions<'a>(
         source,
         imported_registrations,
         items: d.items,
+        proofs: d.proofs,
         views: d.views,
         cluster_subjects: d.cluster_subjects,
         structures: d.structures,
@@ -2939,6 +3091,7 @@ fn read_definitions(
         }
         prelude = false;
         d.scope.clear();
+        d.quantified.clear();
         if let Some(header) = &mut d.header {
             if r.kind(id)? != &K::DefinitionBlockItem {
                 return Err("unsupported definition context".into());
