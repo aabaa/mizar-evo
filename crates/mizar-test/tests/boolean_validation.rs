@@ -2259,6 +2259,14 @@ fn imported_boolean_calls() {
         discarded.starts_with("frontend.") && discarded.contains("expected algorithm statement"),
         "{discarded}"
     );
+    fs::write(
+        src.join("helper.miz"),
+        "import base.boolean; definition let a be Boolean;
+        func InvertDef: invert(a) -> Boolean equals a; end;",
+    )
+    .unwrap();
+    let mathematical = load(client, caller).unwrap();
+    assert_eq!(lower(&mathematical).unwrap_err(), "boolean.call_target");
     let private = label.replace("terminating algorithm", "private terminating algorithm");
     fs::write(src.join("helper.miz"), private).unwrap();
     assert_eq!(

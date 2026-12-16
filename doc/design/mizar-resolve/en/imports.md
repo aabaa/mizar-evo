@@ -430,9 +430,12 @@ A prefix segment contributes its head as one occurrence. Predicate, Functor,
 Mode and Attribute labels share the citation namespace with theorem labels.
 Prefer a completed current-module label for a bare citation. Count each
 visible imported origin once, even through several aliases or re-exports.
-Bare and qualified nullary terms select Functor origins after lexical bindings,
-including the reserved Algorithm postcondition result. Return types do not
-distinguish nullary candidates. A missing public spelling can still denote an
+Bare and qualified terms distinguish nullary Functors from named prefix
+applications. Match the original pattern and compare local and imported
+Functor argument signatures independently of result type. Keep Algorithm
+targets distinct. `ModuleResolver::binding` returns the lexical type or the
+inferred local's binding node. An ensures clause binds `result` to its
+own Algorithm's return type. A missing public spelling can still denote an
 inaccessible private declaration. A hidden qualifier cannot fall back to an
 import. Resolution grants no proof credit.
 [Functor property clauses](symbols.md#source-lexical-contribution-producer) stay

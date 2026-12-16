@@ -1309,6 +1309,13 @@ pub fn check_importing_boolean_algorithm_types<'a>(
         if matches!(node.kind(), K::Reference | K::QualifiedReference) {
             continue;
         }
+        if resolver
+            .source(target.symbol().module())
+            .and_then(|(_, env)| env.symbols().get(target.symbol()))
+            .is_none_or(|entry| entry.kind() != SymbolKind::Algorithm)
+        {
+            return Err("boolean.call_target".into());
+        }
         let arity = match node.kind() {
             K::ApplicationTerm => 4,
             K::SelectorAccess => 6,

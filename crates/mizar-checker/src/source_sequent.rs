@@ -530,6 +530,8 @@ pub fn check_module_references(
             }
             Ok(values)
         };
+        let mut results = BTreeMap::new();
+        let mut operands = Vec::new();
         for (_, reference) in references.iter() {
             if reference.recovery() != RecoveryState::Normal {
                 return Err(unsupported());
@@ -600,22 +602,37 @@ pub fn check_module_references(
                         continue;
                     }
                     let formals = match (symbol.kind(), r.kind(site)?) {
-                        (SymbolKind::Functor, K::TermReference | K::SelectorAccess) => {
+                        (
+                            SymbolKind::Functor,
+                            K::TermReference | K::ApplicationTerm | K::SelectorAccess,
+                        ) => {
                             let [keyword, label, colon, pattern, arrow, result, ..] =
                                 p.nodes(declaration)?
                             else {
                                 return Err(unsupported());
                             };
                             if p.kind(declaration)? != &K::FunctorDefinition
-                                || p.text(p.only(*pattern, &K::FunctorPattern)?)?
-                                    != reference.site().spelling()
+                                || p.kind(*pattern)? != &K::FunctorPattern
                             {
                                 return Err(unsupported());
                             }
                             p.tokens(&[(*keyword, "func"), (*colon, ":"), (*arrow, "->")])?;
                             p.identifier(*label)?;
-                            primitive(p, *result)?;
-                            vec![]
+                            let [head, tail @ ..] = p.nodes(*pattern)? else {
+                                return Err(unsupported());
+                            };
+                            if p.text(*head)? != reference.site().spelling() {
+                                return Err(unsupported());
+                            }
+                            results.insert(site, primitive(p, *result)?);
+                            match tail {
+                                [] if actuals.is_empty() => vec![],
+                                [open, args @ .., close] if !args.is_empty() => {
+                                    p.tokens(&[(*open, "("), (*close, ")")])?;
+                                    comma_list(p, args)?
+                                }
+                                _ => return Err(unsupported()),
+                            }
                         }
                         (SymbolKind::Predicate, K::PredicateSegment) => {
                             let children = p.children(declaration, &K::PredicateDefinition)?;
@@ -698,19 +715,35 @@ pub fn check_module_references(
             if actuals.len() != expected.len() {
                 return Err("checker.arity".to_owned());
             }
-            for (actual, expected) in actuals.into_iter().zip(expected) {
-                let token = r.only(r.only(actual, &K::TermExpression)?, &K::TermReference)?;
-                let name = r.identifier(token)?;
-                let ty = resolver
-                    .binding_type(source.module(), site, name)?
+            operands.extend(actuals.into_iter().zip(expected));
+        }
+        // References are in source order. An outer use precedes the headers
+        // of its nested operands, so compare only after checking every head.
+        for (actual, expected) in operands {
+            let term = r.only(actual, &K::TermExpression)?;
+            let actual = if let Some(ty) = results.get(&term) {
+                ty.clone()
+            } else {
+                let name = r.identifier(r.only(term, &K::TermReference)?)?;
+                let binding = resolver
+                    .binding(source.module(), term, name)?
                     .ok_or_else(operand)?;
-                let actual = primitive(&r, ty)?;
-                if actual != expected
-                    && !(actual == BuiltinId::language_core("set")?
-                        && expected == BuiltinId::language_core("object")?)
-                {
-                    return Err(operand());
+                if r.kind(binding)? == &K::VariableBinding {
+                    let [_, assign, init] = r.parts(binding, &K::VariableBinding)?;
+                    r.tokens(&[(assign, ":=")])?;
+                    results
+                        .get(&r.only(init, &K::TermExpression)?)
+                        .ok_or_else(unsupported)?
+                        .clone()
+                } else {
+                    primitive(&r, binding)?
                 }
+            };
+            if actual != expected
+                && !(actual == BuiltinId::language_core("set")?
+                    && expected == BuiltinId::language_core("object")?)
+            {
+                return Err(operand());
             }
         }
         Ok(references)
