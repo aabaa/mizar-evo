@@ -271,7 +271,7 @@ fn imported_nullary_functor_respects_visibility() {
         w.write("app/src/zero.miz", &public);
         let graph = w.load(client, &BTreeMap::new()).unwrap();
         let visible = graph.imports().visible_symbols().unwrap();
-        let [(_, owner, row, path)] = visible.as_slice() else {
+        let [(binding, owner, row, path)] = visible.as_slice() else {
             panic!("expected one visible functor")
         };
         assert_eq!(owner.package_id, w.entry.package().as_str());
@@ -279,9 +279,17 @@ fn imported_nullary_functor_respects_visibility() {
         assert_eq!(path, &["FolSyntax", "fol_zero"]);
         assert_eq!(row.declaration_kind, "functor");
         assert!(row.proof_status.is_none());
+        let (_, source) = graph.source(binding.target()).unwrap();
+        let zero_symbol = source
+            .symbols()
+            .iter()
+            .find(|s| s.primary_spelling() == "fol_zero")
+            .unwrap();
+        assert_eq!(row.origin_id, zero_symbol.symbol().local().as_str());
 
         let saved = saved_summaries(&graph);
-        w.load(client, &saved).unwrap();
+        let warm = w.load(client, &saved).unwrap();
+        assert_eq!(warm.imports().visible_symbols().unwrap(), visible);
         w.write("app/src/zero.miz", &zero.replace("func", "private func"));
         assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
         let private = w.load(client, &BTreeMap::new()).unwrap();
