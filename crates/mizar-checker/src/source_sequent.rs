@@ -1647,6 +1647,30 @@ impl<'a> Definitions<'a> {
             .ok_or_else(|| "checker.definition.unknown".into())
     }
 
+    fn root(
+        &self,
+        kind: S,
+        name: &str,
+        arity: Option<usize>,
+        qualifier: Option<&str>,
+    ) -> Result<Option<usize>, String> {
+        let mut matches = self.roots.iter().enumerate().filter(|(i, r)| {
+            r.head == name
+                && self.items[*i].kind == kind
+                && arity.is_none_or(|n| r.domains.len() == n)
+                && qualifier.is_none_or(|q| {
+                    self.aliases
+                        .get(&self.items[*i].symbol)
+                        .is_some_and(|aliases| aliases.contains(q))
+                })
+        });
+        let index = matches.next().map(|(i, _)| i);
+        if matches.next().is_some() {
+            return Err("checker.definition.ambiguous".into());
+        }
+        Ok(index)
+    }
+
     fn application(
         &self,
         kind: S,
@@ -1663,20 +1687,10 @@ impl<'a> Definitions<'a> {
         {
             return Err("checker.definition.circular".into());
         }
-        let mut roots = self.roots.iter().enumerate().filter(|(i, r)| {
-            r.head == name
-                && self.items[*i].kind == kind
-                && r.domains.len() == args.len()
-                && qualifier.is_none_or(|q| {
-                    self.aliases
-                        .get(&self.items[*i].symbol)
-                        .is_some_and(|aliases| aliases.contains(q))
-                })
-        });
-        let (index, root) = roots.next().ok_or("checker.definition.unknown")?;
-        if roots.next().is_some() {
-            return Err("checker.definition.ambiguous".into());
-        }
+        let index = self
+            .root(kind, name, Some(args.len()), qualifier)?
+            .ok_or("checker.definition.unknown")?;
+        let root = &self.roots[index];
         for ((_, actual), required) in args.iter().zip(&root.domains) {
             let matches = match (required, actual) {
                 (Radix::Object, _) => true,
@@ -1740,10 +1754,7 @@ impl<'a> Definitions<'a> {
                     let name = r.local_name(head)?;
                     match self.binding(name) {
                         Some(binding) => binding,
-                        None => (
-                            self.application(S::Functor, (name, None), vec![])?,
-                            Radix::Set,
-                        ),
+                        None => self.functor((name, None), vec![])?,
                     }
                 } else {
                     self.term(term)?
@@ -1763,7 +1774,7 @@ impl<'a> Definitions<'a> {
         } else {
             id // The base of a qua expression has no TermExpression wrapper.
         };
-        let (head, args) = match r.kind(node)? {
+        match r.kind(node)? {
             K::QuaExpression => {
                 let [base, qua, ty] = r.parts(node, &K::QuaExpression)?;
                 r.tokens(&[(qua, "qua")])?;
@@ -1797,9 +1808,9 @@ impl<'a> Definitions<'a> {
                         .filter_map(|(_, i, radix, _)| (*radix != Radix::Set).then_some(*i))
                         .collect(),
                 });
-                return Ok((subject, Radix::Set));
+                Ok((subject, Radix::Set))
             }
-            K::ItTerm if self.result => return Ok((E::It, Radix::Set)),
+            K::ItTerm if self.result => Ok((E::It, Radix::Set)),
             K::SetEnumeration => {
                 let [open, terms @ .., close] = r.nodes(node)? else {
                     return Err(invalid());
@@ -1812,7 +1823,7 @@ impl<'a> Definitions<'a> {
                 for term in r.separated(terms)? {
                     elements.insert(self.term(term)?.0);
                 }
-                return Ok((E::Enumeration(elements), Radix::Set));
+                Ok((E::Enumeration(elements), Radix::Set))
             }
             K::StructureConstructor => {
                 let [head, next, tail @ .., close] = r.nodes(node)? else {
@@ -1830,10 +1841,7 @@ impl<'a> Definitions<'a> {
                     return Err(invalid());
                 }
                 let owner = self
-                    .roots
-                    .iter()
-                    .enumerate()
-                    .position(|(i, root)| root.head == name && self.items[i].kind == S::Structure)
+                    .root(S::Structure, name, None, None)?
                     .ok_or("checker.definition.unknown")?;
                 let indices = self
                     .type_arguments(params, Some(owner))?
@@ -1868,7 +1876,7 @@ impl<'a> Definitions<'a> {
                 if !values.is_empty() {
                     return Err(invalid());
                 }
-                return Ok((tuple, Radix::Structure(owner, indices)));
+                Ok((tuple, Radix::Structure(owner, indices)))
             }
             K::SelectorAccess => {
                 let [base, dot, field] = r.parts(node, &K::SelectorAccess)?;
@@ -1899,19 +1907,20 @@ impl<'a> Definitions<'a> {
                 let ty = layout
                     .local_field_instance(&self.items, &indices, member, &receiver)?
                     .map_or(Radix::Set, |(i, args)| Radix::Structure(i, args));
-                return Ok((E::Select(owner, indices, member, receiver.into()), ty));
+                Ok((E::Select(owner, indices, member, receiver.into()), ty))
             }
             K::TermReference => {
                 let name = r.only(node, &K::TermReference)?;
-                if matches!(r.kind(name)?, K::Token(_)) {
+                let head = if matches!(r.kind(name)?, K::Token(_)) {
                     let name = r.text(name)?;
                     if let Some(binding) = self.binding(name) {
                         return Ok(binding);
                     }
-                    ((name, None), vec![])
+                    (name, None)
                 } else {
-                    (r.symbol_name(name)?, vec![])
-                }
+                    r.symbol_name(name)?
+                };
+                self.functor(head, vec![])
             }
             K::ApplicationTerm => {
                 let [head, open, terms @ .., close] = r.nodes(node)? else {
@@ -1929,11 +1938,28 @@ impl<'a> Definitions<'a> {
                     .into_iter()
                     .map(|t| self.term(t))
                     .collect::<Result<_, _>>()?;
-                (name, args)
+                self.functor(name, args)
             }
-            _ => return Err(invalid()),
+            _ => Err(invalid()),
+        }
+    }
+
+    fn functor(
+        &self,
+        head: (&str, Option<&str>),
+        args: Vec<(E, Radix)>,
+    ) -> Result<(E, Radix), String> {
+        let term = self.application(S::Functor, head, args)?;
+        let E::App(i, _) = &term else {
+            return Err(invalid());
         };
-        Ok((self.application(S::Functor, head, args)?, Radix::Set))
+        let radix = match &self.items[*i].result_guard {
+            E::App(owner, _) if self.items[*owner].kind == S::Structure => {
+                Radix::Structure(*owner, vec![])
+            }
+            _ => Radix::Set,
+        };
+        Ok((term, radix))
     }
 
     fn attribute(&self, id: Id, subject: (E, Radix)) -> Result<E, String> {
@@ -1983,11 +2009,11 @@ impl<'a> Definitions<'a> {
         } else {
             let (name, qualifier) = r.symbol_name(*head)?;
             if qualifier.is_none()
-                && let Some(owner) =
-                    self.roots.iter().enumerate().position(|(i, root)| {
-                        root.head == name && self.items[i].kind == S::Structure
-                    })
+                && let Some(owner) = self.root(S::Structure, name, None, None)?
             {
+                if params.is_empty() && self.root(S::Mode, name, Some(0), None)?.is_some() {
+                    return Err("checker.definition.ambiguous".into());
+                }
                 if !attributes.is_empty() || self.binding(name).is_some() {
                     return Err(invalid());
                 }
@@ -2259,8 +2285,13 @@ impl<'a> Definitions<'a> {
         }
     }
 
-    fn cases(&mut self, id: Id, functor: bool, equals: bool) -> Result<Vec<(E, E)>, String> {
-        let (list, case) = if equals {
+    fn cases(
+        &mut self,
+        id: Id,
+        functor: bool,
+        result: Option<Radix>,
+    ) -> Result<Vec<(E, E)>, String> {
+        let (list, case) = if result.is_some() {
             (K::TermDefiniens, K::TermCase)
         } else {
             (K::FormulaDefiniens, K::FormulaCase)
@@ -2269,9 +2300,9 @@ impl<'a> Definitions<'a> {
         let mut bodies = vec![];
         let mut remaining = E::True;
         let value = |this: &mut Self, node| -> Result<E, String> {
-            if equals {
+            if let Some(expected) = &result {
                 let (term, radix) = this.term(node)?;
-                if radix != Radix::Set {
+                if &radix != expected {
                     return Err("checker.definition.result_type".into());
                 }
                 Ok(term)
@@ -2687,8 +2718,8 @@ impl<'a> Definitions<'a> {
                     E::Var(parameters.len())
                 } else {
                     let [term] = left else { return Err(invalid()) };
-                    let (app, _) = self.term(*term)?;
-                    if !matches!(app, E::App(..)) {
+                    let (app, radix) = self.term(*term)?;
+                    if radix != Radix::Set || !matches!(app, E::App(..)) {
                         return Err(invalid());
                     }
                     let mut terms = vec![&app];
@@ -2776,19 +2807,34 @@ impl<'a> Definitions<'a> {
         } else {
             self.pending = Some((kind, head.clone()));
         }
+        let mut result = None;
         if let Some(ty) = result_ty {
             let (guard, radix) = self.guard(ty, E::It)?;
-            if radix != Radix::Set {
+            let supported = match &radix {
+                Radix::Set => true,
+                Radix::Structure(owner, args) if item.equals && args.is_empty() => {
+                    use crate::source_structure_semantics::SourceStructureType;
+                    let layout = &self.structures[&self.items[*owner].symbol];
+                    let structure = layout.structures().last().ok_or_else(invalid)?;
+                    structure
+                        .members()
+                        .iter()
+                        .all(|m| m.ty() == &SourceStructureType::Set)
+                }
+                _ => false,
+            };
+            if !supported {
                 return Err("checker.definition.result_type".into());
             }
             if kind == S::Functor {
+                result = item.equals.then_some(radix);
                 item.result_guard = guard;
             } else {
                 item.cases.push((E::True, guard));
             }
         }
         if let Some(rhs) = body {
-            item.cases = self.cases(rhs, kind == S::Functor, item.equals)?;
+            item.cases = self.cases(rhs, kind == S::Functor, result)?;
         }
         self.pending = None;
         if let Some(header) = &mut self.header {
@@ -2958,9 +3004,8 @@ fn definitions<'a>(
             let mut registrations = BTreeSet::new();
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
                 match row.declaration_kind.as_str() {
-                    "attribute" | "mode" | "functor" => {}
-                    "predicate" if headers.is_some() => {}
-                    "registration" if headers.is_none() => {}
+                    "attribute" | "mode" | "functor" | "predicate" => {}
+                    "registration" | "structure" if headers.is_none() => {}
                     _ if headers.is_some() => return Err("unsupported definition context".into()),
                     _ => continue,
                 }
@@ -2984,6 +3029,7 @@ fn definitions<'a>(
                             | (SymbolKind::Attribute, "attribute")
                             | (SymbolKind::Mode, "mode")
                             | (SymbolKind::Functor, "functor")
+                            | (SymbolKind::Structure, "structure")
                     )
                     || seen
                         .insert(symbol, (owner, row))

@@ -2893,3 +2893,235 @@ fn dependent_registration_scopes_rules_and_witnesses_per_module() {
         }
     }
 }
+
+// EN §§11.2–4, 12.3–6, 16.5. The client needs the predicate's original
+// definition, including dependencies that it cannot cite itself.
+#[test]
+fn linked_definitions_keep_each_importers_scope() {
+    use mizar_checker::source_sequent::check_imported_definitions;
+    let w = Workspace::new();
+    let leaf = "definition func Zero: origin -> set equals {}; end;
+        definition let x be set; pred Base: base_test(x) means x in x; end;";
+    let middle = "import .leaf as L;
+        definition private func Secret: hidden -> set equals origin; end;
+        definition let x be set; pred Guard: guarded(x) means base_test(x) & x = hidden; end;";
+    let claim = "theorem Check: for x being set st not base_test(x) holds not guarded(x) by Guard;";
+    w.write("app/src/leaf.miz", leaf);
+    w.write("app/src/middle.miz", middle);
+    let check = |graph: &ModuleResolver| {
+        check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+    };
+    for imports in ["import .middle, .leaf;", "import .leaf, .middle;"] {
+        let client = format!("{imports} {claim}");
+        w.write("app/src/client.miz", &client);
+        let cold = w.load(&client, &BTreeMap::new()).unwrap();
+        let saved = saved_summaries(&cold);
+        let warm = w.load(&client, &saved).unwrap();
+        for graph in [&cold, &warm] {
+            let sequence = check_imported_definitions(graph).unwrap();
+            let [zero, base, helper, guard, theorem] = sequence.items() else {
+                panic!("one slot per original")
+            };
+            assert_eq!(zero.symbol.module(), base.symbol.module());
+            assert_eq!(base.symbol.module().path().as_str(), "leaf");
+            assert_eq!(guard.symbol.module().path().as_str(), "middle");
+            assert_eq!(guard.symbol.module(), helper.symbol.module());
+            assert_eq!(theorem.citations, [3]);
+            assert!(check(graph).unwrap().is_empty());
+        }
+        w.write("app/src/leaf.miz", &leaf.replace("x in x", "x = x"));
+        assert_eq!(check(&warm).unwrap_err(), "proof.registration.stale");
+        assert_eq!(w.load(&client, &saved).unwrap_err(), "summary.stale-source");
+        w.write("app/src/leaf.miz", leaf);
+    }
+    let reject = |text: &str, reason: &str| {
+        w.write("app/src/client.miz", text);
+        let graph = w
+            .load(text, &BTreeMap::new())
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(check(&graph).unwrap_err(), reason, "{text}");
+    };
+    let client = format!("import .leaf, .middle; {claim}");
+    for bad in [
+        client.replace("by Guard", "by Base"),
+        client.replace("by Guard", ""),
+        client.replace("not guarded", "guarded"),
+    ] {
+        reject(&bad, "kernel.theorem.unproved");
+    }
+    let isolated = "import .middle; theorem Check: {} = {} by Guard;";
+    w.write("app/src/client.miz", isolated);
+    assert!(
+        check(&w.load(isolated, &BTreeMap::new()).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    w.write("app/src/leaf.miz", &format!("{leaf} {REGISTRATION_RULES}"));
+    // A rule used only in the dependency graph is not visible to the client.
+    assert!(
+        check(&w.load(isolated, &BTreeMap::new()).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    w.write("app/src/leaf.miz", leaf);
+    let hidden = "import .middle; theorem Check: {} = {} by Base;";
+    reject(hidden, "checker.definition.citation");
+    reject(
+        &hidden.replace("Base", "Secret"),
+        "checker.definition.citation",
+    );
+    w.write("app/src/facade.miz", "import .leaf; export leaf;");
+    let forwarded = client.replace(".leaf", ".facade");
+    w.write("app/src/client.miz", &forwarded);
+    assert!(
+        check(&w.load(&forwarded, &BTreeMap::new()).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    // An earlier sibling of middle is visible only in the client.
+    w.write(
+        "app/src/another.miz",
+        "definition func Extra: extra -> set equals {}; end;",
+    );
+    w.write("app/src/middle.miz", &middle.replace("origin", "extra"));
+    reject(
+        &client.replace(".leaf,", ".another, .leaf,"),
+        "checker.definition.unknown",
+    );
+    w.write(
+        "app/src/middle.miz",
+        &format!("{middle} theorem Bad: origin <> origin;"),
+    );
+    reject(&client, "kernel.theorem.unproved");
+    w.write("app/src/middle.miz", middle);
+    w.write(
+        "app/src/another.miz",
+        "definition let x be set; pred Guard: other(x) means x = x; end;",
+    );
+    reject(
+        &client.replace(".leaf,", ".another, .leaf,"),
+        "checker.definition.ambiguous",
+    );
+}
+
+// EN §§5.5/8, 10.3/6/12. A constructor proves its own result guard
+// only after checking every field, including unused fields.
+#[test]
+fn linked_definitions_preserve_structure_results() {
+    use mizar_checker::source_sequent::{
+        DefinitionExpr::{App, Constructor, It, True, Var},
+        check_imported_definitions,
+    };
+    let w = Workspace::new();
+    let records = "definition struct PairBox where field a -> set; field b -> set; end; end;
+        definition struct Other where field a -> set; field b -> set; end; end;";
+    let pack = "definition let x,y be set;
+        func Pack: pack(x,y) -> PairBox equals PairBox(b: y, a: x); end;";
+    let client = "import .records;
+        definition func First: first -> PairBox equals PairBox(b: {}, a: {}); end;
+        theorem Use: pack({},{}) = first implies first = pack({},{});";
+    let other = "definition func Second: second -> Other equals Other(a: {}, b: {}); end;
+        definition let q be Other; pred Uses: uses(q) means q = q; end;";
+    w.write("app/src/records.miz", &format!("{records} {pack} {other}"));
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    let check = |graph: &ModuleResolver| {
+        check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+    };
+    for graph in [&cold, &warm] {
+        let sequence = check_imported_definitions(graph).unwrap();
+        let [owner, _, function, second, _, first, _] = sequence.items() else {
+            panic!("structure sequence")
+        };
+        assert_eq!(owner.symbol.module().path().as_str(), "records");
+        assert_eq!(function.result_guard, App(0, vec![It]));
+        assert_eq!(first.result_guard, function.result_guard);
+        assert_eq!(second.result_guard, App(1, vec![It]));
+        assert_eq!(
+            function.cases,
+            [(True, Constructor(0, vec![], vec![Var(0), Var(1)]))]
+        );
+        assert!(check(graph).unwrap().is_empty());
+    }
+    // Check the static owner of each call separately from Kernel guard discharge.
+    for term in ["second", "first", "pack({},{})"] {
+        let text = format!("{client} theorem Typed: uses({term});");
+        w.write("app/src/client.miz", &text);
+        let cold = w.load(&text, &BTreeMap::new()).unwrap();
+        let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+        for graph in [&cold, &warm] {
+            let result = check_imported_definitions(graph);
+            if term == "second" {
+                assert_eq!(
+                    result.unwrap().items().last().unwrap().cases,
+                    [(True, App(4, vec![App(3, vec![])]))]
+                );
+            } else {
+                assert_eq!(result.unwrap_err(), "checker.definition.operand_type");
+            }
+        }
+    }
+    let local = |body: &str| {
+        let text = format!("{records} {body}");
+        w.write("app/src/client.miz", &text);
+        let graph = w.load(&text, &BTreeMap::new()).unwrap();
+        let (source, symbols) = graph.source(graph.entry()).unwrap();
+        check_source_definitions(source, symbols, &VerifierPolicy::release())
+    };
+    assert_eq!(local(pack).unwrap().len(), 3);
+    assert!(
+        local(&pack.replace("a: x);", "a: x) if x = y otherwise PairBox(a: y, b: x);")).is_ok()
+    );
+    for bad in [
+        pack.replace("equals PairBox", "equals Other"),
+        pack.replace("-> PairBox", "-> set"),
+        pack.replace("PairBox(b: y, a: x)", "x"),
+        pack.replace("a: x);", "a: x) if x = y otherwise Other(a: x, b: y);"),
+        pack.replace("equals", "means it ="),
+    ] {
+        assert_eq!(
+            local(&bad).unwrap_err(),
+            "checker.definition.result_type",
+            "{bad}"
+        );
+    }
+    let rule = "definition let z be set; attr Tag: z is tagged means z = z; end;
+        registration let x,y be set; cluster Rule: pack(x,y) -> tagged for set; coherence by Tag; end;";
+    let set_pack = pack.replace("PairBox equals PairBox(b: y, a: x)", "set equals y");
+    assert!(local(&format!("{set_pack} {rule}")).is_ok());
+    assert_eq!(
+        local(&format!("{pack} {rule}")).unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+    let partial =
+        "definition let x,y be set; assume x in y; func Pick: pick(x,y) -> set equals y; end;";
+    let guarded = pack.replace("b: y", "b: pick(x,y)");
+    assert_eq!(
+        local(&format!("{partial} {guarded}")).unwrap_err(),
+        "kernel.definition.application_guard"
+    );
+    assert!(
+        local(&format!(
+            "{partial} {}",
+            guarded.replace("func Pack", "assume x in y; func Pack")
+        ))
+        .is_ok()
+    );
+    for term in ["first", "pack({},{})"] {
+        let text = format!("{client} theorem Wrong: {{}} in {term};");
+        w.write("app/src/client.miz", &text);
+        let graph = w.load(&text, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            check(&graph).unwrap_err(),
+            "checker.definition.operand_type"
+        );
+    }
+    for conflict in [records, "definition mode BoxType: PairBox is set; end;"] {
+        w.write("app/src/other.miz", conflict);
+        let text = client.replace(".records", ".records, .other");
+        w.write("app/src/client.miz", &text);
+        let graph = w.load(&text, &BTreeMap::new()).unwrap();
+        assert_eq!(check(&graph).unwrap_err(), "checker.definition.ambiguous");
+    }
+}
