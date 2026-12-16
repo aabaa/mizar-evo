@@ -2665,6 +2665,11 @@ fn dependent_registration_separates_entry_replay_from_imported_admission() {
              theorem Client: for x being warm set holds x qua bright set = x;",
             vec![next, rule],
         ),
+        (
+            "import old.rules as R; import .producer as P;
+             theorem Client: for y being R.warm set holds y qua P.bright set = y;",
+            vec![next, rule],
+        ),
     ] {
         w.write("app/src/client.miz", client);
         let cold = w.load(client, &BTreeMap::new()).unwrap();
@@ -2685,15 +2690,129 @@ fn dependent_registration_separates_entry_replay_from_imported_admission() {
             }
             assert_eq!(visible.len(), expected.len());
             assert!(expected.iter().all(|symbol| visible.contains(symbol)));
-            // The current Checker reads each imported producer in isolation.
-            assert_eq!(check(graph).unwrap_err(), "checker.definition.context");
+            let admitted = check(graph).unwrap();
+            assert_eq!(admitted.len(), expected.len());
+            assert!(expected.iter().all(|symbol| admitted.contains(symbol)));
         }
+        assert_eq!(
+            check_imported_registration_views(
+                &reloaded,
+                snapshot(),
+                &policy.clone().with_checker_schema_version(2)
+            )
+            .unwrap_err(),
+            "proof.definition.policy"
+        );
         w.write(
             "v1/src/rules.miz",
             &REGISTRATION_RULES.replace("by Lit", "by Warm"),
         );
         assert_eq!(check(&reloaded).unwrap_err(), "proof.registration.stale");
         assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+        let fresh = w.load(client, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            fresh.summary().interface_hash,
+            cold.summary().interface_hash
+        );
+        assert_eq!(check(&fresh).unwrap_err(), "kernel.theorem.unproved");
         w.write("v1/src/rules.miz", REGISTRATION_RULES);
+    }
+
+    let mixed = "import modern.rules as M; import .producer;
+        theorem Client: for x being M.warm set holds x qua bright set = x;";
+    w.write("app/src/client.miz", mixed);
+    assert_eq!(
+        check(&w.load(mixed, &BTreeMap::new()).unwrap()).unwrap_err(),
+        "checker.registration.unsupported_view"
+    );
+    let client = "import .producer;";
+    w.write("app/src/client.miz", client);
+    for (bad, reason) in [
+        (
+            body.replace("being warm", "being non warm"),
+            "checker.registration.unsupported_view",
+        ),
+        (
+            body.replace("by Bright", "by Lit"),
+            "kernel.theorem.unproved",
+        ),
+    ] {
+        w.write("app/src/producer.miz", &bad);
+        assert_eq!(
+            check(&w.load(client, &BTreeMap::new()).unwrap()).unwrap_err(),
+            reason
+        );
+    }
+}
+
+// §§17.3.4, 17.8.4. A shared attribute identity does not import its evidence.
+#[test]
+fn dependent_registration_scopes_rules_and_witnesses_per_module() {
+    let w = registration_workspace();
+    let (attributes, rule) = REGISTRATION_RULES.split_once("registration").unwrap();
+    w.write("app/src/attrs.miz", attributes);
+    w.write(
+        "app/src/support.miz",
+        &format!(
+            "import .attrs; registration{rule}
+            registration cluster Exists: warm set; existence by Warm; end;
+            registration let y be set; cluster Param: warm set; existence by Warm; end;"
+        ),
+    );
+    let check = |client: &str| {
+        w.write("app/src/client.miz", client);
+        let graph = w.load(client, &BTreeMap::new()).unwrap();
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::development())
+    };
+    let view = "theorem Use: for x being warm set holds x qua lit set = x;";
+    let direct = check(&format!("import .attrs; import .support; {view}")).unwrap();
+    assert_eq!(direct.len(), 3);
+    let imports = "import .attrs; import .bridge;";
+    let consumer = "import .support; import .producer;";
+    for (item, reason) in [
+        (view, "checker.registration.unsupported_view"),
+        (
+            "theorem Cite: for x being set holds x = x by Rule;",
+            "checker.definition.citation",
+        ),
+        (
+            "definition let x be warm set; func Id: echo(x) -> set equals x; end;",
+            "kernel.definition.inhabitation",
+        ),
+        (
+            "definition let x be set; func Id: echo(x) -> warm set equals x; end;",
+            "kernel.definition.inhabitation",
+        ),
+        (
+            "definition mode Hot: HotSet is warm set; end;",
+            "kernel.mode.inhabitation",
+        ),
+    ] {
+        // The bridge forces support into the checked prefix in both graphs.
+        let client = format!("{imports} {item}");
+        w.write(
+            "app/src/producer.miz",
+            &format!(
+                "{imports}
+            definition let x be set; attr Extra: x is extra means x = x; end; {item}"
+            ),
+        );
+        for export in ["export support;", ""] {
+            w.write(
+                "app/src/bridge.miz",
+                &format!(
+                    "import .support; {export}
+                definition let x be set; attr Marker: x is marked means x = x; end;"
+                ),
+            );
+            for source in [client.as_str(), consumer] {
+                let result = check(source);
+                if export.is_empty() {
+                    assert_eq!(result.unwrap_err(), reason, "{source}");
+                } else {
+                    assert_eq!(result.unwrap(), direct, "{source}");
+                }
+            }
+        }
     }
 }

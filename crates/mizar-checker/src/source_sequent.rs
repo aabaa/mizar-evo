@@ -1090,6 +1090,7 @@ pub struct DefinitionItem {
 /// Opaque edition-bound candidate. No fact is active before Kernel checking.
 #[derive(Debug)]
 pub struct DefinitionSequence<'a> {
+    imported_registrations: BTreeMap<ModuleId, BTreeSet<SymbolId>>,
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
     structures: BTreeMap<SymbolId, SourceStructureSemanticsOutput>,
@@ -1137,6 +1138,13 @@ impl DefinitionSequence<'_> {
     }
     pub fn items(&self) -> &[DefinitionItem] {
         &self.items
+    }
+
+    /// Scope only. Callers still require the checked prefix and exact evidence.
+    pub fn imports_registration(&self, module: &ModuleId, symbol: &SymbolId) -> bool {
+        self.imported_registrations
+            .get(module)
+            .is_some_and(|visible| visible.contains(symbol))
     }
 
     /// Check pending same-value views against the registrations of this sequence.
@@ -1244,10 +1252,8 @@ impl DefinitionSequence<'_> {
                     let Some(active) = active.get(&item.symbol) else {
                         continue;
                     };
-                    // A producer replays only its own prefix. In the entry, a
-                    // private producer dependency is never a usable rule.
                     if item.symbol.module() != &view.module
-                        && (&view.module != self.source.module()
+                        && (!self.imports_registration(&view.module, &item.symbol)
                             || active.source().visibility()
                                 != mizar_resolve::env::Visibility::Public)
                     {
@@ -2662,7 +2668,7 @@ pub fn check_definition_interfaces(
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
     let mut d = Definitions::new(source);
     d.header = Some(Vec::new());
-    let headers = read_definitions(&mut d, symbols, false)?;
+    let headers = read_definitions(&mut d, symbols, None)?;
     if headers.len() != d.items.len() {
         return Err(invalid());
     }
@@ -2693,87 +2699,110 @@ fn definitions<'a>(
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
+    let mut imported_registrations = BTreeMap::new();
     if let Some(resolver) = resolver {
-        let mut originals = BTreeSet::new();
-        let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+        // Follow visible originals backwards. Ordinary imports of a producer
+        // contribute to its own environment, never to its client's aliases.
+        let mut originals = BTreeSet::from([source.module().clone()]);
+        let mut environments = BTreeMap::new();
         let mut seen = BTreeMap::new();
-        // The locked loader has already reconstructed every signature and
-        // export edge, including those read from supplied summaries.
-        for (binding, owner, row, _) in resolver.imports().visible_symbols().ok_or_else(invalid)? {
-            if !matches!(
-                row.declaration_kind.as_str(),
-                "registration" | "attribute" | "mode" | "functor"
-            ) {
+        for view in resolver.import_views().iter().rev() {
+            if !originals.remove(view.module()) {
                 continue;
             }
-            let module = ModuleId::new(
-                mizar_session::PackageId::new(&owner.package_id),
-                mizar_session::ModulePath::new(&owner.module_path),
-            );
-            let (_, env) = resolver.source(&module).ok_or_else(invalid)?;
-            let mut entries = env
-                .symbols()
-                .iter()
-                .filter(|e| e.symbol().local().as_str() == row.origin_id);
-            let entry = entries.next().ok_or_else(invalid)?;
-            let symbol = entry.symbol();
-            if entries.next().is_some()
-                || entry.visibility() != mizar_resolve::env::Visibility::Public
-                || !matches!(
-                    (entry.kind(), row.declaration_kind.as_str()),
-                    (SymbolKind::Registration, "registration")
-                        | (SymbolKind::Attribute, "attribute")
-                        | (SymbolKind::Mode, "mode")
-                        | (SymbolKind::Functor, "functor")
-                )
-                || seen
-                    .insert(symbol, (owner, row))
-                    .is_some_and(|prior| prior != (owner, row))
-            {
-                return Err("checker.registration.origin".into());
+            let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+            let mut registrations = BTreeSet::new();
+            for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
+                if !matches!(
+                    row.declaration_kind.as_str(),
+                    "registration" | "attribute" | "mode" | "functor"
+                ) {
+                    continue;
+                }
+                let module = ModuleId::new(
+                    mizar_session::PackageId::new(&owner.package_id),
+                    mizar_session::ModulePath::new(&owner.module_path),
+                );
+                let (_, env) = resolver.source(&module).ok_or_else(invalid)?;
+                let mut entries = env
+                    .symbols()
+                    .iter()
+                    .filter(|e| e.symbol().local().as_str() == row.origin_id);
+                let entry = entries.next().ok_or_else(invalid)?;
+                let symbol = entry.symbol();
+                if entries.next().is_some()
+                    || entry.visibility() != mizar_resolve::env::Visibility::Public
+                    || !matches!(
+                        (entry.kind(), row.declaration_kind.as_str()),
+                        (SymbolKind::Registration, "registration")
+                            | (SymbolKind::Attribute, "attribute")
+                            | (SymbolKind::Mode, "mode")
+                            | (SymbolKind::Functor, "functor")
+                    )
+                    || seen
+                        .insert(symbol, (owner, row))
+                        .is_some_and(|prior| prior != (owner, row))
+                {
+                    return Err("checker.registration.origin".into());
+                }
+                originals.insert(module);
+                if entry.kind() == SymbolKind::Registration {
+                    registrations.insert(symbol.clone());
+                }
+                aliases
+                    .entry(symbol.clone())
+                    .or_default()
+                    .insert(binding.alias().to_owned());
             }
-            originals.insert(module);
-            aliases
-                .entry(symbol.clone())
-                .or_default()
-                .insert(binding.alias().to_owned());
+            imported_registrations.insert(view.module().clone(), registrations);
+            environments.insert(view.module(), aliases);
+        }
+        if !originals.is_empty() {
+            return Err("checker.registration.origin".into());
         }
 
-        // Allocate slots once in canonical origin order. Hide every earlier
-        // root until the client starts, retaining the producer's private
-        // dependencies and exact item indices in the Kernel sequence.
-        let mut public = Vec::new();
-        for module in originals {
-            let (original, env) = resolver.source(&module).ok_or_else(invalid)?;
+        // Keep stable indices in one Kernel prefix. Mask unrelated roots
+        // (including citation labels) while reading each module.
+        for view in resolver.import_views() {
+            let module = view.module();
+            let Some(aliases) = environments.remove(module) else {
+                continue;
+            };
+            let (original, env) = resolver.source(module).ok_or_else(invalid)?;
             d.r = Reader(original);
-            read_definitions(&mut d, env, false)?;
+            d.aliases = aliases;
+            let mut hidden = Vec::new();
+            for (i, root) in d.roots.iter_mut().enumerate() {
+                if !d.aliases.contains_key(&d.items[i].symbol) {
+                    hidden.push((i, std::mem::take(root)));
+                }
+            }
+            let start = d.items.len();
+            read_definitions(&mut d, env, imported_registrations.get(module))?;
+            for (i, root) in hidden {
+                d.roots[i] = root;
+            }
+            if module == source.module() {
+                continue;
+            }
             for entry in env.registrations().iter() {
                 let symbol = entry.symbol().ok_or("checker.registration.origin")?;
-                if aliases.contains_key(symbol)
+                if seen.contains_key(symbol)
                     != (entry.visibility() == mizar_resolve::env::Visibility::Public)
                 {
                     return Err("checker.registration.origin".into());
                 }
             }
-            for (i, root) in d.roots.iter_mut().enumerate().skip(public.len()) {
-                let mut root = std::mem::take(root);
-                if !aliases.contains_key(&d.items[i].symbol) {
-                    // The Kernel's exact inhabitation search sees the whole prefix.
-                    // A private existential cannot enter that shared search.
-                    if d.items[i].kind == S::Registration {
-                        return Err("checker.registration.origin".into());
-                    }
-                    root.head.clear();
-                    root.label.clear();
-                }
-                public.push(root);
+            if d.items[start..]
+                .iter()
+                .any(|item| item.kind == S::Registration && !seen.contains_key(&item.symbol))
+            {
+                return Err("checker.registration.origin".into());
             }
         }
-        d.aliases = aliases;
-        d.roots = public;
-        d.r = Reader(source);
+    } else {
+        read_definitions(&mut d, symbols, None)?;
     }
-    read_definitions(&mut d, symbols, resolver.is_some())?;
     if resolver.is_some()
         && d.items
             .iter()
@@ -2783,6 +2812,7 @@ fn definitions<'a>(
     }
     Ok(DefinitionSequence {
         source,
+        imported_registrations,
         items: d.items,
         views: d.views,
         cluster_subjects: d.cluster_subjects,
@@ -2793,17 +2823,19 @@ fn definitions<'a>(
 fn read_definitions(
     d: &mut Definitions<'_>,
     symbols: &SymbolEnv,
-    importing: bool,
+    imports: Option<&BTreeSet<SymbolId>>,
 ) -> Result<Vec<Vec<String>>, String> {
     let mut headers = Vec::new();
     let source = d.r.0;
     let list = source_items(source, symbols).map_err(|_| "checker.definition.source")?;
     let r = Reader(source);
     let start = d.items.len();
+    let mut prelude = imports.is_some();
     for id in r.children(list, &K::ItemList)? {
-        if importing && d.items.len() == start && r.kind(id)? == &K::ImportItem {
+        if prelude && matches!(r.kind(id)?, K::ImportItem | K::ExportItem) {
             continue;
         }
+        prelude = false;
         d.scope.clear();
         if let Some(header) = &mut d.header {
             if r.kind(id)? != &K::DefinitionBlockItem {
@@ -2973,7 +3005,8 @@ fn read_definitions(
             }
         }
     }
-    if d.items.len() == start {
+    // An import-only client can request the visible registration identities.
+    if d.items.len() == start && (!prelude || imports.is_none_or(BTreeSet::is_empty)) {
         return Err("checker.definition.empty".into());
     }
     Ok(headers)

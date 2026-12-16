@@ -5603,7 +5603,9 @@ mod definitions {
         Ok(())
     }
 
-    fn inhabited(items: &[DefinitionItem], guard: &E, params: &[E]) -> bool {
+    fn inhabited(sequence: &DefinitionSequence<'_>, index: usize, guard: &E, params: &[E]) -> bool {
+        let items = &sequence.items()[..index];
+        let module = sequence.items()[index].symbol.module();
         if let Some(subject) = structure_subject(items, guard) {
             return *subject == It;
         }
@@ -5611,7 +5613,11 @@ mod definitions {
             True => true,
             App(i, _) if items[*i].kind == K::Mode => true,
             _ => items.iter().any(|r| {
-                r.kind == K::Registration && r.parameters == params && unique_body(r) == Some(guard)
+                r.kind == K::Registration
+                    && (r.symbol.module() == module
+                        || sequence.imports_registration(module, &r.symbol))
+                    && r.parameters == params
+                    && unique_body(r) == Some(guard)
             }),
         }
     }
@@ -5675,7 +5681,12 @@ mod definitions {
         let mut facts = vec![];
         for (i, g) in row.parameters.iter().enumerate() {
             check(g, &facts)?;
-            if !inhabited(items, &replace_var(g, i, &It), &row.parameters[..i]) {
+            if !inhabited(
+                sequence,
+                index,
+                &replace_var(g, i, &It),
+                &row.parameters[..i],
+            ) {
                 return Err("definition.inhabitation");
             }
             facts.push(g.clone());
@@ -5683,7 +5694,7 @@ mod definitions {
         check(&row.assumption, &facts)?;
         facts.push(row.assumption.clone());
         check(&row.result_guard, &facts)?;
-        if !inhabited(items, &row.result_guard, &row.parameters) {
+        if !inhabited(sequence, index, &row.result_guard, &row.parameters) {
             return Err("definition.inhabitation");
         }
         if let Some(root) = &row.original {
@@ -5734,7 +5745,7 @@ mod definitions {
                 }
                 K::Registration => witness(items, row)?,
                 K::Mode => {
-                    if !inhabited(items, body, &row.parameters) {
+                    if !inhabited(sequence, index, body, &row.parameters) {
                         return Err("mode.inhabitation");
                     }
                     if !row.properties.is_empty() {

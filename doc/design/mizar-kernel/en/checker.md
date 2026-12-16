@@ -1027,4 +1027,6 @@ Distinct terms need not denote distinct values. The full result guard still appl
 
 A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.
 
+For parameters, results and Mode bodies, an exact existential must precede the
+item and be local or [visible to its module](../../mizar-checker/en/source_sequent.md#imported-registration-views).
 Check registration witnesses while the registration and dependent Mode are absent. For the conditional total graph use the empty graph when the codomain is empty and the product with a singleton member otherwise. Only cited prior laws unfold in these witnesses and theorems. A Mode requires full RHS inhabitation. Sethood requires a separate bound and exact carrier equality needs both implications. No executable or export evidence follows.

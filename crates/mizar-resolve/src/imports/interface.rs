@@ -27,13 +27,13 @@ struct ModuleSource {
 pub struct ModuleResolver {
     snapshot: mizar_session::BuildSnapshotId,
     sources: BTreeMap<ModuleId, ModuleSource>,
-    imports: PublishedImportView,
+    imports: Vec<PublishedImportView>,
     summary: ModuleSummary,
 }
 
 impl ModuleResolver {
     pub fn entry(&self) -> &ModuleId {
-        self.imports.module()
+        self.imports().module()
     }
 
     pub fn source(
@@ -46,6 +46,11 @@ impl ModuleResolver {
     }
 
     pub fn imports(&self) -> &PublishedImportView {
+        self.import_views().last().expect("load requires the entry")
+    }
+
+    /// Locked import environments in dependency order, ending with the entry.
+    pub fn import_views(&self) -> &[PublishedImportView] {
         &self.imports
     }
 
@@ -347,6 +352,7 @@ impl ModuleResolver {
         }
         let mut summaries = BTreeMap::from([(core, prelude)]);
         let mut sources = BTreeMap::new();
+        let mut views = Vec::new();
         for module in graph.graph().topological_order() {
             let (source, loader, imports) = inputs.remove(module).ok_or("intake.module")?;
             let text =
@@ -591,11 +597,12 @@ impl ModuleResolver {
                     parents,
                 },
             );
+            views.push(view);
             if module == entry {
                 return Ok(Self {
                     snapshot,
                     sources,
-                    imports: view,
+                    imports: views,
                     summary,
                 });
             }
