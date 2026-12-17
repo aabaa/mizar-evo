@@ -1192,7 +1192,7 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 ## インポートした登録の証拠
 
-`check_staged_definitions` はロックしたモジュールの数学部分に同じ検査を適用する。[ドライバ](../../mizar-driver/ja/cli.md#public-set-transfers)は別途特定した Algorithm を全件検査する。記号だけを前提や証明、実行許可には使わない。
+`check_staged_definitions` はロックしたモジュールの数学部分と対象の assert の証明義務に同じ検査を適用する。[ドライバ](../../mizar-driver/ja/cli.md#public-set-transfers)は別途特定した Algorithm を全件検査する。記号だけを前提や証明、実行許可には使わない。
 
 `check_imported_registration_views` はソースに基づいて同じ値の set ビューを検査する。
 利用側が import 前置部だけの場合も、今回の検査で entry から可視な登録の宣言元の識別子だけを返す。

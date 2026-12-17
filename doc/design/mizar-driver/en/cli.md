@@ -148,6 +148,9 @@ Definition-only success emits no native export or sequent decision.
 For mixed modules check the mathematical prefix and every separate public
 Algorithm block in order. Pure re-exports retain freshness and visibility checks.
 Require default development settings without assumptions for this route.
+Even without a mathematical prefix, replay all [set assertions](../../mizar-checker/en/source_sequent.md)
+before projecting the executable statements. Raw asserted bodies remain
+ineligible for direct Rust emission.
 
 Validate each [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
 and CFG before the frozen Cargo handoff. Unary set functions borrow `&Set`,

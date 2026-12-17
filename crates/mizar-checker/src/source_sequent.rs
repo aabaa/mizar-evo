@@ -1096,6 +1096,13 @@ fn check_set_block(
     let ty = inputs.first().map(|&(_, ty)| ty);
     let [_, list, _] = r.parts(*body, &K::AlgorithmBody)?;
     let entry = declaration_at(symbols, r.range(algorithm)?)?;
+    let assertions = r
+        .nodes(list)?
+        .iter()
+        .copied()
+        .filter(|&id| r.kind(id) == Ok(&K::AssertStatement))
+        .map(|id| r.range(id))
+        .collect::<Result<Vec<_>, _>>()?;
     let is_set = |id| {
         r.only(id, &K::TypeExpression)
             .and_then(|head| r.only(head, &K::TypeHead))
@@ -1285,15 +1292,25 @@ fn check_set_block(
                             return Err(unsupported());
                         }
                     }
-                    if staged
-                        && (!available.contains(target.symbol())
-                            || !resolver
-                                .source(target.symbol().module())
-                                .and_then(|(_, env)| env.symbols().get(target.symbol()))
-                                .is_some_and(|s| s.kind() == SymbolKind::Algorithm))
-                    {
-                        // Mathematical declarations alone provide no implementation.
-                        return Err(unsupported());
+                    if staged {
+                        let kind = resolver
+                            .source(target.symbol().module())
+                            .and_then(|(_, env)| env.symbols().get(target.symbol()))
+                            .ok_or_else(unsupported)?
+                            .kind();
+                        // Mathematical terms in an assertion never supply executable values.
+                        if assertions
+                            .iter()
+                            .any(|a| a.start <= range.start && range.end <= a.end)
+                        {
+                            if kind != SymbolKind::Functor {
+                                return Err(unsupported());
+                            }
+                        } else if kind != SymbolKind::Algorithm
+                            || !available.contains(target.symbol())
+                        {
+                            return Err(unsupported());
+                        }
                     }
                     origin = Some(target.symbol().clone());
                     let args = r
@@ -1388,6 +1405,12 @@ fn check_set_block(
                 r.tokens(&[(*assign, ":=")])?;
                 ("assign", vec![get(&dest)?, value(expr)?])
             }
+            (K::AssertStatement, [_, expr, by @ .., _])
+                if by.is_empty()
+                    || matches!(by, [clause] if r.kind(*clause)? == &K::JustificationClause) =>
+            {
+                ("assert", vec![get(expr)?])
+            }
             (K::ReturnStatement, [_, expr, _]) => ("return", vec![value(expr)?]),
             (K::IfStatement, [_, condition, _, branch, _, _]) => {
                 ("if", vec![get(condition)?, get(branch)?])
@@ -1415,6 +1438,7 @@ fn check_set_block(
                             r.kind(i),
                             Ok(K::VariableDeclaration
                                 | K::AssignmentStatement
+                                | K::AssertStatement
                                 | K::IfStatement
                                 | K::WhileStatement)
                         )
@@ -1804,6 +1828,8 @@ pub enum DefinitionRole {
     Redefinition,
     Registration,
     Theorem,
+    /// Local program-point goal. Never a declaration or a citation target.
+    Assertion,
     Structure,
 }
 
@@ -4083,6 +4109,15 @@ fn definitions<'a>(
     }
     let mut imported_registrations = BTreeMap::new();
     if let Some(resolver) = resolver {
+        let assertions = !algorithms.is_empty()
+            && source
+                .arena()
+                .iter()
+                .any(|(_, node)| node.kind() == &K::AssertStatement);
+        if assertions {
+            // Replay the source bindings before constructing any logical context.
+            check_set_module(resolver, algorithms)?;
+        }
         // Follow visible originals backwards. Ordinary imports of a producer
         // contribute to its own environment, never to its client's aliases.
         let mut originals = BTreeSet::from([source.module().clone()]);
@@ -4097,7 +4132,9 @@ fn definitions<'a>(
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
                 match row.declaration_kind.as_str() {
                     "attribute" | "mode" | "functor" | "predicate" => {}
-                    "registration" | "structure" | "theorem" if headers.is_none() => {}
+                    "registration" | "structure" if headers.is_none() => {}
+                    // Mathematical modules and staged assertions both replay originals.
+                    "theorem" if headers.is_none() => {}
                     _ if headers.is_some() => return Err("unsupported definition context".into()),
                     _ => continue,
                 }
@@ -4277,6 +4314,91 @@ fn read_definitions(
             && !algorithms.is_empty()
             && algorithms.contains(declaration_at(symbols, r.range(*decl)?)?.symbol())
         {
+            let [_, _, _, _, _, clauses @ .., body, _] = r.nodes(*decl)? else {
+                return Err(invalid());
+            };
+            let [_, list, _] = r.parts(*body, &K::AlgorithmBody)?;
+            let statements = r.nodes(list)?;
+            let Some(last) = statements
+                .iter()
+                .rposition(|&id| r.kind(id) == Ok(&K::AssertStatement))
+            else {
+                continue;
+            };
+            let symbol = declaration_at(symbols, r.range(*decl)?)?.symbol();
+            for &parameter in parameters {
+                let [_, segment, _] = r.parts(parameter, &K::DefinitionParameter)?;
+                d.bind(segment, true, &mut |_| Ok(None))?;
+            }
+            if d.scope
+                .iter()
+                .any(|(_, _, ty, guard)| *ty != Radix::Set || *guard != E::True)
+            {
+                return Err(invalid());
+            }
+            let arity = d.scope.len();
+            let mut facts = Vec::new();
+            for &clause in clauses {
+                if r.kind(clause)? == &K::AlgorithmRequiresClause {
+                    let [_, expr] = r.parts(clause, &K::AlgorithmRequiresClause)?;
+                    facts.push(d.formula(expr)?);
+                }
+            }
+            // A copy names its current input value. Rebinding it must not
+            // change the meaning of earlier assumptions or assertions.
+            for &statement in &statements[..=last] {
+                match (r.kind(statement)?, r.nodes(statement)?) {
+                    (K::VariableDeclaration, [_, local, _]) => {
+                        let [name, _, value] = r.parts(*local, &K::VariableBinding)?;
+                        let (E::Var(v), Radix::Set) = d.term(value)? else {
+                            return Err(invalid());
+                        };
+                        d.scope
+                            .push((r.identifier(name)?.to_owned(), v, Radix::Set, E::True));
+                    }
+                    (K::AssignmentStatement, [place, _, value, _]) => {
+                        let name = r.identifier(r.only(*place, &K::Lvalue)?)?;
+                        let (E::Var(v), Radix::Set) = d.term(*value)? else {
+                            return Err(invalid());
+                        };
+                        d.scope[arity..]
+                            .iter_mut()
+                            .find(|(n, ..)| n == name)
+                            .ok_or_else(invalid)?
+                            .1 = v;
+                    }
+                    (K::AssertStatement, [_, expr, by @ .., _]) => {
+                        let citations = match by {
+                            [] => vec![],
+                            [by] => d.citations(*by, &[])?.0,
+                            _ => return Err(invalid()),
+                        };
+                        let assertion = d.formula(*expr)?;
+                        let mut goal = assertion.clone();
+                        for fact in facts.iter().rev() {
+                            goal = E::Implies(fact.clone().into(), goal.into());
+                        }
+                        for i in (0..arity).rev() {
+                            goal = E::All(i, goal.into());
+                        }
+                        d.roots.push(Root::default());
+                        d.items.push(DefinitionItem {
+                            symbol: symbol.clone(),
+                            kind: S::Assertion,
+                            parameters: vec![],
+                            assumption: E::True,
+                            result_guard: E::True,
+                            cases: vec![(E::True, goal)],
+                            equals: false,
+                            original: None,
+                            citations,
+                            properties: vec![],
+                        });
+                        facts.push(assertion);
+                    }
+                    _ => return Err("algorithms.unsupported_source_types".into()),
+                }
+            }
             continue;
         }
         let last = match content.last() {
