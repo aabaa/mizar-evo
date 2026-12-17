@@ -10593,6 +10593,49 @@ fn trace_inventory_reports_repository_links_without_activation() {
 }
 
 #[test]
+fn trace_inventory_matches_each_tagged_sidecar_to_one_stage_result() {
+    let mut config = repository_config();
+    config.profile = TestProfile::Full;
+    let plan = build_test_plan(&config).unwrap();
+    assert_eq!(plan.error_count(), 0, "{:#?}", plan.diagnostics);
+
+    // Count sidecars once, independently of the number of reciprocal trace links.
+    let mut pending = BTreeSet::new();
+    for case in plan.cases {
+        let stage = case.expectation.stage;
+        for tag in &case.expectation.tags {
+            if let Some(active) = tag.strip_prefix("active_") {
+                assert_eq!(active, stage.as_str(), "{}", case.id.0);
+                assert!(pending.insert((stage, case.id.clone(), case.expectation_path.clone())));
+            }
+        }
+    }
+
+    // Syntax smoke also sees inactive seeds and cannot stand in for a stage result.
+    macro_rules! reconcile {
+        ($stage:ident, $runner:ident) => {{
+            let report = mizar_test::$runner(&config).unwrap();
+            assert_eq!(report.error_count(), 0, "{:#?}", report.diagnostics);
+            assert_eq!(report.passed_count(), report.results.len());
+            for result in report.results {
+                let key = (Stage::$stage, result.id, result.expectation_path);
+                assert!(
+                    pending.remove(&key),
+                    "unexpected or duplicate result: {key:?}"
+                );
+            }
+        }};
+    }
+    reconcile!(ParseOnly, run_parse_only_corpus);
+    reconcile!(DeclarationSymbol, run_declaration_symbol_corpus);
+    reconcile!(TypeElaboration, run_type_elaboration_corpus);
+    reconcile!(FormulaStatement, run_formula_statement_corpus);
+    reconcile!(ProofVerification, run_proof_verification_corpus);
+    reconcile!(AdvancedSemantics, run_advanced_semantics_corpus);
+    assert!(pending.is_empty(), "missing stage results: {pending:#?}");
+}
+
+#[test]
 fn trace_inventory_tracks_all_profiles_and_link_edits() {
     let corpus = Corpus::new();
     let pass = "tests/lexical/pass/positive.expect.toml";
