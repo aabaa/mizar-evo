@@ -160,8 +160,11 @@ for a projection or every handle for identity. Forwarders use the original type.
 Multiple set parameters may return one operand or call an earlier checked
 multi-argument transfer on parameter values. Track the returned parameter
 through the operand order. Only accept postconditions equating result to that
-parameter. A copy loop starts with one parameter and copies another while
-unequal. The false guard gives equality immediately or after that assignment.
+parameter. For variable copies and sequential while loops, require each
+[generated equality](../../mizar-vc/en/generator.md#staged-set-copies) before using the
+returned argument index. Compare structural values, copy shared references
+in source order and clone the returned handle. Unary loop calls use the
+same owned transfer interface. Verification annotations produce no Rust code.
 Reject other loops, requires, unproved clauses and implicit implementations.
 
 The compiler owns this restricted Rust boundary for builtin set. Interpret each finite

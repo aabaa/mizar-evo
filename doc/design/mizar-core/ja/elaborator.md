@@ -941,7 +941,7 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 ## Static source algorithm lowering
 
-`lower_set_module` は各 Algorithm を記述順に別々の Core に変換する。仮引数の順序、構造体を返す場合の宣言元のガード、while の条件と代入と出口を保持する。先頭の数学部分はコンパイル前に別途検査するように返す。
+`lower_set_module` は各 Algorithm を記述順に別々の Core に変換する。仮引数の順序、構造体を返す場合の宣言元のガード、while の条件、不変条件と代入の順序、出口を保持する。先頭の数学部分はコンパイル前に別途検査するように返す。
 選択時も全体検査時も各 `Assert` を式とソース位置とともに保存する。この変換では証明を受理しない。
 
 `lower_module_set_algorithm` はロックされた入口を再検査し、引数・結果・局所変数の set ガード、Apply と Atom の引数順、通常の契約と分岐の戻り値を Core に保持する。
