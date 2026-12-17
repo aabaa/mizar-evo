@@ -105,8 +105,8 @@ runs verification, builds the client or grants cache reuse.
 
 Without Mizar package dependencies, check a single local subset definition
 and its citing theorem through M1a. For multiple files, check bounded
-references including nested module paths. Refuse linked verification
-and native build even if all references resolve.
+references including nested module paths. Require [public set transfers](#public-set-transfers)
+for linked execution.
 Bind the selected theorem to the workspace and package base and dev settings.
 Require the development result with solver-trusted BatSat evidence. Refuse
 independent evidence requirements and assumption allowances. Even during
@@ -137,6 +137,26 @@ and write that variable's Rust text into OUT_DIR for inclusion by the library.
 Refuse entry from build scripts or during the handoff. Host output is outside
 proof authority. Process tests use a real Cargo subcommand, compile-time
 checks on the included module and script markers to distinguish phases.
+
+### Public set transfers
+
+For a locked multi-file package without dependencies, require one complete public unary
+set Algorithm per top-level module after imports. Reject trailing items and all clauses.
+Validate every [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
+and CFG in dependency order before the same frozen Cargo handoff. Each const initializer
+and final return consumes the preceding value exactly once, starting at the input.
+Only previously checked Algorithms can intervene. This induction preserves the input
+through every nested call without copying the payload or invoking user code.
+
+The default §23.0 read export borrows `&Set` and returns an owned `Set`.
+Clone only the immutable Arc handle once on entry, then move it internally.
+The compiler owns this restricted Rust boundary for builtin set. Interpret each finite
+`Set(Arc<BTreeSet<Set>>)` as the set of its members' interpretations. Structural order
+agrees with extensional equality by induction from the empty set. No arbitrary set
+encoding, widening, operation mapping, proof claim, assumption or artifact reuse.
+Test direct, nested and local calls, repeatability and stale inputs. Refuse hidden,
+missing, malformed, wrong-type or unbound callees, incomplete closures, unsupported
+statements and non-linear uses before build. Comparison emission never supplies a fallback.
 
 ## Command Surface
 

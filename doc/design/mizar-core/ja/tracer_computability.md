@@ -3,7 +3,7 @@
 canonical English: [capability-to-owner matrix](../en/tracer_computability.md)。Owner: [Core](00.crate_plan.md)。英語版を正本とする設計資料。定義元・実装状態・直接import・段階的fixture設計・既存所有者への限定的な引継ぎを記載する。言語変更、実装、実行済み・証明受理の主張は含まない。
 
 [SubsetTrans の再確認](../en/tracer_computability.md#subsettrans-pilot-recheck)では、Formal #74・#75 の依存先の公開範囲、Algorithm の型検査、単一パッケージ内の複数ソース、有限データ操作の担当と未実装部分を区別する。
-`Leaf` と `FolSignature` の読込み後、`terms` は依存先 12 件を含めて参照検査に到達する。Formal #86 の singleton は依存先 7 件を保った先頭 23 行で参照検査を通る。公開補題を含む完全ファイルからも Algorithm 単独で型検査と Core 変換に進む。object と set の恒等関数は未束縛の戻り値を拒否する。証明内ラベルの解決、`whole` と `terms` のシグネチャと構造体メンバー、実装と表現の対応は残る。
+`Leaf` と `FolSignature` の読込み後、`terms` は依存先 12 件を含めて参照検査に到達する。Formal #86 の singleton は依存先 7 件を保った先頭 23 行で参照検査を通る。公開補題を含む完全ファイルからも Algorithm 単独で型検査と Core 変換に進む。object と set の恒等関数は未束縛の戻り値を拒否する。[通常ビルド](../../mizar-driver/ja/cli.md#public-set-transfers) は公開 Boolean 呼出しと set の線形な受け渡しに対応する。引数なしの呼出元と検査した定義からの構成子展開は比較用であり、グラフ演算、証明内ラベルの解決、`whole` と `terms` のシグネチャと構造体メンバー、実装と表現の対応は残る。
 
 A-MAP では依存名を入れ替えても 2025 年版 `evo_foundation` と 2026 年版 `base` の Cargo 識別子は異なる。 `subset` と `truth`（現 `boolean`）のソースはバイト単位で一致するが、4 つの宣言の所有元は異なる。`subset` における所属関係の参照先はそれぞれ `miz_core.in` と `core.in` である。Nat・列・Option の表現の検査には、Base 側で relations・numeric・finite のソースと表現の検証要件を 2026 年版に対応させる必要がある。
 

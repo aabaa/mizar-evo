@@ -105,36 +105,114 @@ pub mod nat_sequence {
     }
 }
 
-/// Emit a finite-set comparison unit, never an admitted export. Each required
-/// opN is intentionally undefined. Its representative Apply site binds N to
-/// an original symbol, including dependencies on paths the host never takes.
-pub fn emit_set_comparison(
+/// Emit a whole, dependency-ordered closure of contract-free set transfers.
+/// Each statement must consume exactly the previous value. The induction
+/// starts at the parameter and extends only through already checked bodies.
+pub fn emit_set_transfers(
+    programs: &[(mizar_core::core_ir::CoreIr, &str)],
+) -> Result<String, String> {
+    use mizar_core::core_ir::CoreTermKind as T;
+    let invalid = || "unsupported linked verification".to_owned();
+    let mut available = std::collections::BTreeMap::new();
+    let mut rust = String::from(
+        "#[derive(Debug,Eq,Ord,PartialEq,PartialOrd)]\npub struct Set(pub ::std::sync::Arc<::std::collections::BTreeSet<Set>>);\n",
+    );
+    for (core, name) in programs {
+        let module = core.module_id().path().as_str();
+        if module == "Set" || !rust_identifier(module) || !rust_identifier(name) {
+            return Err(invalid());
+        }
+        let entry = set_entry(core).map_err(|_| invalid())?;
+        let [input] = entry.params.as_slice() else {
+            return Err(invalid());
+        };
+        if entry.contracts != Default::default() || entry.statements.is_empty() {
+            return Err(invalid());
+        }
+        rust.push_str(&format!(
+            "pub mod r#{module} {{
+    pub fn r#{name}(value: &super::Set) -> super::Set {{
+        __transfer_{name}(super::Set(::std::sync::Arc::clone(&value.0)))
+    }}
+    pub(super) fn __transfer_{name}(value: super::Set) -> super::Set {{\n"
+        ));
+        let mut current = input.var;
+        for (i, &id) in entry.statements.iter().enumerate() {
+            let stmt = core.algorithm_statements().get(id).ok_or_else(invalid)?;
+            let (mut term, next) = match (&stmt.kind, i + 1 == entry.statements.len()) {
+                (
+                    S::Let {
+                        binder,
+                        value: Some(value),
+                        ghost: false,
+                    },
+                    false,
+                ) if binder.role.as_str() == "local:const" && set_binder(core, binder) => {
+                    (*value, Some(binder.var))
+                }
+                (S::Return(Some(value)), true) => (*value, None),
+                _ => return Err(invalid()),
+            };
+            let mut calls = vec![];
+            loop {
+                match &core.terms().get(term).ok_or_else(invalid)?.kind {
+                    T::Var(var) if *var == current => break,
+                    T::Apply { functor, args } => {
+                        let [arg] = args.as_slice() else {
+                            return Err(invalid());
+                        };
+                        if arg.index() >= term.index() {
+                            return Err(invalid());
+                        }
+                        calls.push(available.get(functor).ok_or_else(invalid)?);
+                        term = *arg;
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            for target in calls.into_iter().rev() {
+                rust.push_str(&format!("        let value = super::{target}(value);\n"));
+            }
+            if let Some(var) = next {
+                current = var;
+            }
+        }
+        rust.push_str("        value\n    }\n}\n");
+        if available
+            .insert(&entry.symbol, format!("r#{module}::__transfer_{name}"))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(rust)
+}
+
+fn rust_identifier(ident: &str) -> bool {
+    ident.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+        && ident.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+        && !matches!(ident, "_" | "self" | "Self" | "super" | "crate")
+}
+
+fn set_binder(
     core: &mizar_core::core_ir::CoreIr,
-) -> Result<(String, Vec<mizar_core::core_ir::CoreTermId>), String> {
-    use mizar_core::core_ir::{CoreBinder, CoreFormulaKind as F, CoreTermId, CoreTermKind as T};
+    binder: &mizar_core::core_ir::CoreBinder,
+) -> bool {
+    matches!(binder.ty_guard.and_then(|id| core.formulas().get(id)).map(|f| &f.kind),
+        Some(CoreFormulaKind::TypePred { subject, ty }) if ty.as_str() == "set"
+            && core.terms().get(*subject).is_some_and(|t| t.kind == CoreTermKind::Var(binder.var)))
+}
+
+fn set_entry(
+    core: &mizar_core::core_ir::CoreIr,
+) -> Result<&mizar_core::core_ir::CoreAlgorithm, String> {
     let invalid = || "algorithms.unsupported_source_types".to_owned();
     let mut algorithms = core.algorithms().iter();
     let (_, entry) = algorithms.next().ok_or_else(invalid)?;
-    let [input] = entry.params.as_slice() else {
-        return Err(invalid());
-    };
-    let check = |b: &CoreBinder| match &core
-        .formulas()
-        .get(b.ty_guard.ok_or_else(invalid)?)
-        .ok_or_else(invalid)?
-        .kind
-    {
-        F::TypePred { subject, ty }
-            if ty.as_str() == "set"
-                && core.terms().get(*subject).ok_or_else(invalid)?.kind == T::Var(b.var) =>
-        {
-            Ok(())
-        }
-        _ => Err(invalid()),
-    };
-    check(input)?;
-    check(entry.result.as_ref().ok_or_else(invalid)?)?;
-    if algorithms.next().is_some()
+    if entry.params.len() > 1
+        || entry.params.iter().any(|b| !set_binder(core, b))
+        || !set_binder(core, entry.result.as_ref().ok_or_else(invalid)?)
+        || algorithms.next().is_some()
         || !core.diagnostics().is_empty()
         || !entry.contracts.recipes.is_empty()
         || !entry.ghost_effects.is_empty()
@@ -147,100 +225,243 @@ pub fn emit_set_comparison(
     if !flow.diagnostics.is_empty() {
         return Err(invalid());
     }
-    let mut rust = format!(
-        "#[derive(Clone,Debug,Eq,Ord,PartialEq,PartialOrd)]\nstruct Set(std::collections::BTreeSet<Set>);\nfn evaluate(v{}: Set) -> Result<Set, &'static str> {{\n",
-        input.var.index()
+    Ok(entry)
+}
+
+/// Expand a separately selected, checked sequence of unconditional equals
+/// definitions for finite-set comparisons. Names use sequence indices.
+/// The comparison client must explicitly associate operations with these
+/// constructors. No implementation is registered for ordinary compilation.
+pub fn emit_set_constructors(
+    definitions: &mizar_core::source_sequent::DefinitionSequence<'_>,
+) -> Result<String, String> {
+    use mizar_core::source_sequent::{DefinitionExpr as E, DefinitionRole};
+    let invalid = || "algorithms.unsupported_source_types".to_owned();
+    let mut rust = String::new();
+    for (i, item) in definitions.items().iter().enumerate() {
+        let [(E::True, rhs)] = item.cases.as_slice() else {
+            return Err(invalid());
+        };
+        if item.kind != DefinitionRole::Functor
+            || !item.equals
+            || item.assumption != E::True
+            || item.result_guard != E::True
+            || item.parameters.iter().any(|g| g != &E::True)
+        {
+            return Err(invalid());
+        }
+        let args = (0..item.parameters.len())
+            .map(|n| format!("x{n}: Set"))
+            .collect::<Vec<_>>();
+        let mut todo = vec![(rhs, false)];
+        let mut values = Vec::new();
+        while let Some((expr, finish)) = todo.pop() {
+            let term = match expr {
+                E::Var(n) if *n < args.len() => format!("x{n}.clone()"),
+                E::EmptySet => "Set(Default::default())".into(),
+                E::Enumeration(xs) if finish => {
+                    let elements = values.split_off(values.len() - xs.len());
+                    format!("Set([{}].into())", elements.join(", "))
+                }
+                E::Enumeration(xs) => {
+                    todo.push((expr, true));
+                    todo.extend(xs.iter().rev().map(|x| (x, false)));
+                    continue;
+                }
+                E::App(j, xs) if *j < i && xs.len() == definitions.items()[*j].parameters.len() => {
+                    if !finish {
+                        todo.push((expr, true));
+                        todo.extend(xs.iter().rev().map(|x| (x, false)));
+                        continue;
+                    }
+                    let terms = values.split_off(values.len() - xs.len());
+                    format!("ctor{j}({})", terms.join(", "))
+                }
+                _ => return Err(invalid()),
+            };
+            values.push(term);
+        }
+        rust.push_str(&format!(
+            "fn ctor{i}({}) -> Set {{ {} }}\n",
+            args.join(", "),
+            values.pop().ok_or_else(invalid)?
+        ));
+    }
+    Ok(rust)
+}
+
+/// Emit a finite-set comparison unit, never an admitted export. Each required
+/// opN is intentionally undefined. Its representative Apply site binds N to
+/// an original symbol, including dependencies on paths the host never takes.
+pub fn emit_set_comparison(
+    core: &mizar_core::core_ir::CoreIr,
+) -> Result<(String, Vec<mizar_core::core_ir::CoreTermId>), String> {
+    let (rust, slots) = emit_linked_set_comparison(std::slice::from_ref(core))?;
+    Ok((rust, slots.into_iter().map(|(_, id)| id).collect()))
+}
+
+/// Emit selected bodies in dependency order. The last is the entry. Slots for
+/// unresolved operations identify their representative program and term.
+/// This comparison surface has no execution or proof authority.
+pub fn emit_linked_set_comparison(
+    programs: &[mizar_core::core_ir::CoreIr],
+) -> Result<(String, Vec<(usize, mizar_core::core_ir::CoreTermId)>), String> {
+    use mizar_core::core_ir::{CoreFormulaKind as F, CoreTermId, CoreTermKind as T};
+    let invalid = || "algorithms.unsupported_source_types".to_owned();
+    if programs.is_empty() {
+        return Err(invalid());
+    }
+    let mut rust = String::from(
+        "#[derive(Clone,Debug,Eq,Ord,PartialEq,PartialOrd)]\nstruct Set(std::collections::BTreeSet<Set>);\n",
     );
     let mut slots = std::collections::BTreeMap::new();
     let mut operations = vec![];
-    let mut term = |root| {
-        let mut todo = vec![(root, false)];
-        let mut values = Vec::<String>::new();
-        while let Some((id, finish)) = todo.pop() {
-            match &core.terms().get(id).ok_or_else(invalid)?.kind {
-                T::Var(v) => values.push(format!("v{}.clone()", v.index())),
-                T::Apply { functor, args } if finish => {
-                    let i = slots.entry(functor).or_insert_with(|| {
-                        operations.push(id);
-                        operations.len() - 1
-                    });
-                    let args = values.split_off(values.len() - args.len());
-                    values.push(format!("op{i}({})", args.join(", ")));
-                }
-                T::Apply { args, .. } if args.iter().all(|arg| arg.index() < id.index()) => {
-                    todo.push((id, true));
-                    todo.extend(args.iter().rev().map(|&a| (a, false)));
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        values.pop().ok_or_else(invalid)
-    };
-    let condition = |id, term: &mut dyn FnMut(CoreTermId) -> Result<String, String>| match core
-        .formulas()
-        .get(id)
-        .ok_or_else(invalid)?
-        .kind
-    {
-        F::Equals { left, right } => Ok(format!("{} == {}", term(left)?, term(right)?)),
-        F::Membership { element, set } => Ok(format!(
-            "{{ let element = {}; {}.0.contains(&element) }}",
-            term(element)?,
-            term(set)?
-        )),
-        _ => Err(invalid()),
-    };
-    for &id in &entry.contracts.requires {
-        rust.push_str(&format!(
-            "    if !({}) {{ return Err(\"precondition\"); }}\n",
-            condition(id, &mut term)?
-        ));
-    }
-    for &id in &entry.statements {
-        let stmt = |id| {
-            core.algorithm_statements()
-                .get(id)
-                .map(|s| &s.kind)
-                .ok_or_else(invalid)
+    let mut helpers = std::collections::BTreeMap::new();
+    for (index, core) in programs.iter().enumerate() {
+        let entry = set_entry(core)?;
+        let name = if index + 1 == programs.len() {
+            "evaluate".into()
+        } else {
+            format!("helper{index}")
         };
-        let line = match stmt(id)? {
-            S::Let {
-                binder,
-                value: Some(value),
-                ghost: false,
-            } => {
-                check(binder)?;
-                let modifier = match binder.role.as_str() {
-                    "local:var" => "mut ",
-                    "local:const" => "",
+        let param = entry
+            .params
+            .first()
+            .map(|p| format!("v{}: Set", p.var.index()))
+            .unwrap_or_default();
+        rust.push_str(&format!(
+            "fn {name}({param}) -> Result<Set, &'static str> {{\n"
+        ));
+        let mut term = |root| {
+            let mut todo = vec![(root, false)];
+            let mut values = Vec::<String>::new();
+            while let Some((id, finish)) = todo.pop() {
+                match &core.terms().get(id).ok_or_else(invalid)?.kind {
+                    T::Var(v) => values.push(format!("v{}.clone()", v.index())),
+                    T::Apply { functor, args } if finish => {
+                        let args = values.split_off(values.len() - args.len());
+                        if let Some((callee, arity)) = helpers.get(functor) {
+                            if args.len() != *arity {
+                                return Err(invalid());
+                            }
+                            values.push(format!("{callee}({})?", args.join(", ")));
+                        } else {
+                            let i = slots.entry(functor).or_insert_with(|| {
+                                operations.push((index, id));
+                                operations.len() - 1
+                            });
+                            values.push(format!("op{i}({})", args.join(", ")));
+                        }
+                    }
+                    T::Apply { args, .. } if args.iter().all(|arg| arg.index() < id.index()) => {
+                        todo.push((id, true));
+                        todo.extend(args.iter().rev().map(|&a| (a, false)));
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            values.pop().ok_or_else(invalid)
+        };
+        let condition = |id, term: &mut dyn FnMut(CoreTermId) -> Result<String, String>| {
+            let mut todo = vec![(id, false)];
+            let mut values = Vec::<String>::new();
+            while let Some((id, finish)) = todo.pop() {
+                let kind = &core.formulas().get(id).ok_or_else(invalid)?.kind;
+                let value = match kind {
+                    F::Equals { left, right } => format!("{} == {}", term(*left)?, term(*right)?),
+                    F::Membership { element, set } => format!(
+                        "{{ let element = {}; {}.0.contains(&element) }}",
+                        term(*element)?,
+                        term(*set)?
+                    ),
+                    F::Not(_) if finish => format!("!({})", values.pop().ok_or_else(invalid)?),
+                    F::Not(child) if child.index() < id.index() => {
+                        todo.extend([(id, true), (*child, false)]);
+                        continue;
+                    }
+                    F::Or(_) if finish => {
+                        let right = values.pop().ok_or_else(invalid)?;
+                        format!("({}) || ({right})", values.pop().ok_or_else(invalid)?)
+                    }
+                    F::Or(children) => {
+                        let [left, right] = children.as_slice() else {
+                            return Err(invalid());
+                        };
+                        if left.index() >= id.index() || right.index() >= id.index() {
+                            return Err(invalid());
+                        }
+                        todo.extend([(id, true), (*right, false), (*left, false)]);
+                        continue;
+                    }
                     _ => return Err(invalid()),
                 };
-                format!("let {modifier}v{} = {};", binder.var.index(), term(*value)?)
+                values.push(value);
             }
-            S::AssignLocal { target, value } => format!("v{} = {};", target.index(), term(*value)?),
-            S::If {
-                condition: test,
-                then_body,
-                else_body,
-            } if else_body.is_empty() => {
-                let [branch] = then_body.as_slice() else {
-                    return Err(invalid());
-                };
-                let S::Return(Some(value)) = stmt(*branch)? else {
-                    return Err(invalid());
-                };
-                format!(
-                    "if {} {{ return Ok({}); }}",
-                    condition(*test, &mut term)?,
-                    term(*value)?
-                )
-            }
-            S::Return(Some(value)) => format!("return Ok({});", term(*value)?),
-            _ => return Err(invalid()),
+            values.pop().ok_or_else(invalid)
         };
-        rust.push_str(&format!("    {line}\n"));
+        for &id in &entry.contracts.requires {
+            rust.push_str(&format!(
+                "    if !({}) {{ return Err(\"precondition\"); }}\n",
+                condition(id, &mut term)?
+            ));
+        }
+        for &id in &entry.statements {
+            let stmt = |id| {
+                core.algorithm_statements()
+                    .get(id)
+                    .map(|s| &s.kind)
+                    .ok_or_else(invalid)
+            };
+            let line = match stmt(id)? {
+                S::Let {
+                    binder,
+                    value: Some(value),
+                    ghost: false,
+                } => {
+                    if !set_binder(core, binder) {
+                        return Err(invalid());
+                    }
+                    let modifier = match binder.role.as_str() {
+                        "local:var" => "mut ",
+                        "local:const" => "",
+                        _ => return Err(invalid()),
+                    };
+                    format!("let {modifier}v{} = {};", binder.var.index(), term(*value)?)
+                }
+                S::AssignLocal { target, value } => {
+                    format!("v{} = {};", target.index(), term(*value)?)
+                }
+                S::If {
+                    condition: test,
+                    then_body,
+                    else_body,
+                } if else_body.is_empty() => {
+                    let [branch] = then_body.as_slice() else {
+                        return Err(invalid());
+                    };
+                    let S::Return(Some(value)) = stmt(*branch)? else {
+                        return Err(invalid());
+                    };
+                    format!(
+                        "if {} {{ return Ok({}); }}",
+                        condition(*test, &mut term)?,
+                        term(*value)?
+                    )
+                }
+                S::Return(Some(value)) => format!("return Ok({});", term(*value)?),
+                _ => return Err(invalid()),
+            };
+            rust.push_str(&format!("    {line}\n"));
+        }
+        rust.push_str("}\n");
+        if slots.contains_key(&entry.symbol)
+            || helpers
+                .insert(&entry.symbol, (name, entry.params.len()))
+                .is_some()
+        {
+            return Err(invalid());
+        }
     }
-    rust.push_str("}\n");
     Ok((rust, operations))
 }
 
@@ -255,10 +476,7 @@ pub fn emit_boolean(
     let (core, cfg, name) = checked.program();
     let module = core.module_id().path().as_str();
     for ident in [module, name] {
-        if !ident.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
-            || !ident.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
-            || matches!(ident, "_" | "self" | "Self" | "super" | "crate")
-        {
+        if !rust_identifier(ident) {
             return Err(invalid());
         }
     }

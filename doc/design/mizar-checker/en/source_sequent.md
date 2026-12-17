@@ -48,7 +48,12 @@ identity. Citation checking authenticates the target declaration without
 inspecting proof bodies. This reference check returns the same occurrence table
 and supplies no proof, contract, body-validation or executable admission credit.
 
-`check_module_set_algorithm` checks a public unary set entry after the imports.
+`check_module_set_algorithm` checks a public nullary or unary set entry after imports.
+`check_linked_set_algorithm` additionally accepts calls to supplied original imported
+Algorithm symbols within executable bodies. Never accept them in clauses or infer
+availability from visibility. The standalone path has no such callees. Preserve
+result types for nested operands and initializers, including calls via aliases.
+Complete modules cannot have trailing items.
 Check every term against set storage, every call against its original header
 and every write against a prior mutable local. Allow initialized var/const,
 assignments, conditional returns and a final return. Preserve equality,

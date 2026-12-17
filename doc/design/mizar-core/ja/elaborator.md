@@ -942,7 +942,9 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 ## Static source algorithm lowering
 
 `lower_module_set_algorithm` はロックされた入口を再検査し、引数・結果・局所変数の set ガード、Apply と Atom の引数順、通常の契約と分岐の戻り値を Core に保持する。
-有限集合の比較用コード生成では CFG を検査し、必要な記号ごとに Apply の一箇所を返す。未選択分岐を含め実装のない演算は Rust の未解決名として残す。表現、実行、証明の受理は行わない。
+[リンク検査](../../mizar-checker/ja/source_sequent.md) と `lower_linked_set_algorithm` は引数なしの入口、実行本体から元の import 先 Algorithm への呼出し、不等、否定、選言を扱う。単独検査では未提供の呼出し先を拒否し、契約に呼出しを許さない。[通常の値の受け渡し](../../mizar-driver/ja/cli.md#public-set-transfers) にはモジュール全体を要求する。
+有限集合の比較用生成では個々の本体を選択する。先行 Algorithm を記号で結び、前提違反を伝播し、選言は短絡評価する。未選択分岐も含め、残る演算ごとにプログラムと Apply 位置を返す。
+`emit_set_constructors` は別途検査した DefinitionSequence から変数・有限列挙・先行適用だけの無条件 equals を順に展開する。means・仮定・制約付きガードは拒否する。利用者が構成子の対応を明示し、実装のない演算は Rust の未解決名として残す。比較は実装登録・実行の受理・証明を与えない。
 
 最上位の `ForRange` または `ForCollection` 一つと後続 return は、認証済み変数入力、型 guard のない loop-local immutable binder、等式 invariant と assert 本体を保持する。bound/domain/step は将来の hidden eval-once 値への外側 scope 入力で、省略 step は既定値一を示す不在 metadata のままとする。collection 分類、processed 追跡、数値・有限型、hidden 値、CFG/VC 意味論は延期し、semantic payload consumer は shell を拒否する。
 

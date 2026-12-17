@@ -1083,10 +1083,20 @@ definition, route, acceptance, fact, or coverage credit is created.
 
 `lower_module_set_algorithm` rechecks the locked entry and retains the
 parameter, result and local set guards, ordered Apply and Atom operands,
-plain contracts and branch returns in Core. The finite-set comparison emitter
-uses the resulting CFG and reports one Apply site per required symbol.
-Missing operations remain unresolved Rust names, including in unselected
-branches. This confers no representation, executable or proof admission.
+plain contracts and branch returns in Core. [Linked checking](../../mizar-checker/en/source_sequent.md)
+and `lower_linked_set_algorithm` support nullary entries, original imported
+Algorithm calls in executable bodies only, inequality, negation and disjunction.
+Standalone checking rejects unavailable callees. Calls never enter contracts.
+[Ordinary transfers](../../mizar-driver/en/cli.md#public-set-transfers) require complete modules.
+
+Finite-set comparisons select individual bodies. Link earlier Algorithms by symbol,
+propagate precondition failures, short-circuit disjunction and report one program
+and Apply site per remaining operation, including those on unselected branches.
+`emit_set_constructors` expands a separate checked DefinitionSequence in item order.
+Allow unconditional equals Functors built from variables, finite enumerations
+and earlier applications. Reject means, assumptions and restricted guards.
+The client explicitly binds constructor slots. Missing operations remain unresolved
+Rust names. Comparison grants no implementation, executable admission or proof.
 
 `lower_source_unary_child_call(&SourceUnaryChildCallCheck)` consumes the separate bounded Checker seal and returns existing CoreIr plus one `SourceUnaryChildCallRequest`. Two algorithm owners, their parameter/result binders, the callee return and the caller's selected Apply/Return retain checked identity, object guards and source provenance. An optional checked caller equality retains its exact operand ranges and provenance in existing Equals/Var rows and CoreContractSet.ensures, using the caller result and parameter slots. The request references these actual Core rows for later call substitution and normal-return work; it supplies no substitution, VC53 admission, proof/evidence adoption, promotion or execution. Existing static lowering and downstream direct-return consumers retain their profile boundaries.
 
