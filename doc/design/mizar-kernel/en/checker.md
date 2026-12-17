@@ -1051,8 +1051,11 @@ Keep outer references, free terms and resolved symbols distinct. No witness
 escapes the comparison. Check conjuncts independently and allow a known
 disjunct. A disjunctive premise requires both cases in separate contexts.
 
-A cited earlier closed local theorem can discharge the same goal modulo
-binder renaming. Checker excludes imports and registration coherence rows.
+A cited earlier closed theorem can discharge the same goal modulo
+binder renaming. Assertion replay can cite a checked public original.
+Check every `Assertion` by the same guarded theorem procedure before
+advancing. Failure reports `kernel.assertion.unproved`. Neither assertions
+nor registration coherence rows serve as theorem citations.
 For universal premises and these theorems, infer all leading variables
 from corresponding term positions outside unopened binders. Apply one
 capture-free simultaneous substitution and require the whole formula,

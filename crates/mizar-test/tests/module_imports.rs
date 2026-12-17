@@ -4736,3 +4736,241 @@ fn staged_functor_calls_keep_public_origins_without_implicit_implementations() {
             .starts_with("name.unresolved: F.")
     );
 }
+
+// EN §§20.4.2–3, 20.9.7. The logical and executable paths share the locked source.
+#[test]
+fn set_assertions_type_before_proof_and_require_discharge() {
+    use mizar_core::{
+        core_ir::CoreAlgorithmStmtKind as Stmt,
+        elaborator::{lower_module_set_algorithm, lower_set_module},
+    };
+    let w = Workspace::new();
+    for (assertion, expected) in [
+        ("", Ok(vec![])),
+        ("assert x = x;", Ok(vec![])),
+        (
+            "assert x <> x;",
+            Err("kernel.assertion.unproved".to_owned()),
+        ),
+    ] {
+        let text = format!(
+            "definition let x be set; algorithm keep(x) -> set do {assertion} return x; end; end;"
+        );
+        let graph = predicate_client(&w, &text);
+        let core = lower_module_set_algorithm(&graph).unwrap();
+        let (_, blocks) = lower_set_module(&graph, &[]).unwrap();
+        assert_eq!(blocks, std::slice::from_ref(&core));
+        let (_, entry) = core.algorithms().iter().next().unwrap();
+        let symbols = std::slice::from_ref(&entry.symbol);
+        let count = usize::from(!assertion.is_empty());
+        assert_eq!(entry.statements.len(), count + 1);
+        if count == 1 {
+            assert!(matches!(
+                core.algorithm_statements()
+                    .get(entry.statements[0])
+                    .unwrap()
+                    .kind,
+                Stmt::Assert { .. }
+            ));
+            assert!(mizar_codegen::emit_set_transfers(&[(core.clone(), "keep")]).is_err());
+            assert!(mizar_codegen::emit_set_comparison(&core).is_err());
+        }
+        if count == 0 {
+            mizar_codegen::emit_set_transfers(&[(core, "keep")]).unwrap();
+            continue;
+        }
+        let sequence =
+            mizar_checker::source_sequent::check_staged_definitions(&graph, symbols).unwrap();
+        assert_eq!(sequence.items().len(), count);
+        assert_eq!(
+            mizar_proof::status::check_staged_definitions(
+                &graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                symbols
+            ),
+            expected
+        );
+    }
+}
+
+#[test]
+fn set_assertions_close_only_over_prior_state() {
+    use mizar_checker::source_sequent::{DefinitionExpr::*, check_staged_definitions};
+    let w = Workspace::new();
+    let body = "definition let x,y be set; algorithm keep(x,y) -> set requires x in y
+        ensures x = y do var t := x; assert t in y; t := y; assert t = y; return x; end; end;";
+    let graph = predicate_client(&w, body);
+    let (_, blocks) = mizar_core::elaborator::lower_set_module(&graph, &[]).unwrap();
+    let (_, entry) = blocks[0].algorithms().iter().next().unwrap();
+    let symbol = std::slice::from_ref(&entry.symbol);
+    let sequence = check_staged_definitions(&graph, symbol).unwrap();
+    let [first, second] = sequence.items() else {
+        panic!("two sites")
+    };
+    let member = Member(Var(0).into(), Var(1).into());
+    let close = |goal| {
+        All(
+            0,
+            All(1, Implies(member.clone().into(), Box::new(goal)).into()).into(),
+        )
+    };
+    assert_eq!(first.cases, [(True, close(member.clone()))]);
+    assert_eq!(
+        second.cases,
+        [(
+            True,
+            close(Implies(
+                member.clone().into(),
+                Eq(Var(1).into(), Var(1).into()).into()
+            ))
+        )]
+    );
+    mizar_kernel::checker::check_definitions(&sequence).unwrap();
+    for text in [
+        body.replace("requires x in y", ""),
+        body.replace("assert t = y", "assert t in y"),
+        body.replace("assert t = y", "assert x = y"),
+        body.replace("assert t in y", "assert x = y; assert x = y"),
+        format!(
+            "{body} definition let a,b be set; algorithm other(a,b) -> set
+            do assert a in b; return a; end; end;"
+        ),
+    ] {
+        let graph = predicate_client(&w, &text);
+        let (_, blocks) = mizar_core::elaborator::lower_set_module(&graph, &[]).unwrap();
+        let ids = blocks
+            .iter()
+            .map(|c| c.algorithms().iter().next().unwrap().1.symbol.clone())
+            .collect::<Vec<_>>();
+        let sequence = check_staged_definitions(&graph, &ids).unwrap();
+        assert_eq!(
+            mizar_kernel::checker::check_definitions(&sequence).unwrap_err(),
+            "kernel.assertion.unproved"
+        );
+    }
+}
+
+#[test]
+fn set_assertions_replay_the_public_theorem_and_its_original_dependencies() {
+    let w = registration_workspace();
+    let dep = "definition func Zero: blank -> set equals {}; end;";
+    let law = "import .data; theorem Empty: for a being set holds not a in blank by Zero;";
+    let client = "import .face as F, old.data, modern.laws as M;
+        definition let x be set; algorithm keep(x) -> set do
+        assert not x in blank by F.Empty; assert not x in blank; return x; end; end;";
+    for version in ["v1", "v2"] {
+        w.write(&format!("{version}/src/data.miz"), dep);
+        w.write(&format!("{version}/src/laws.miz"), law);
+    }
+    w.write("app/src/face.miz", "import old.laws; export laws;");
+    let check = |g: &ModuleResolver| {
+        let (_, cores) = mizar_core::elaborator::lower_set_module(g, &[])?;
+        let (_, entry) = cores[0].algorithms().iter().next().unwrap();
+        mizar_proof::status::check_staged_definitions(
+            g,
+            snapshot(),
+            &VerifierPolicy::release(),
+            std::slice::from_ref(&entry.symbol),
+        )
+    };
+    let cold = predicate_client(&w, client);
+    let saved = saved_summaries(&cold);
+    let warm = w.load(client, &saved).unwrap();
+    for g in [&cold, &warm] {
+        check(g).unwrap();
+        let (_, cores) = mizar_core::elaborator::lower_set_module(g, &[]).unwrap();
+        let (_, entry) = cores[0].algorithms().iter().next().unwrap();
+        let seq = mizar_checker::source_sequent::check_staged_definitions(
+            g,
+            std::slice::from_ref(&entry.symbol),
+        )
+        .unwrap();
+        let [.., first, last] = seq.items() else {
+            panic!()
+        };
+        let [index] = first.citations[..] else {
+            panic!()
+        };
+        assert_eq!(
+            &seq.items()[index].symbol,
+            check_module_references(g)
+                .unwrap()
+                .iter()
+                .find_map(|(_, r)| match r.resolution() {
+                    NameResolution::Resolved(target) if r.site().spelling() == "Empty" =>
+                        Some(target.symbol()),
+                    _ => None,
+                })
+                .unwrap()
+        );
+        assert!(last.citations.is_empty());
+    }
+    w.write("v1/src/data.miz", &dep.replace("{}", "{{}}"));
+    assert!(warm.current_interface(snapshot()).is_none());
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    assert_eq!(
+        check(&predicate_client(&w, client)).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    w.write("v1/src/data.miz", dep);
+    for text in [
+        client.replace("F.Empty", "M.Empty"),
+        client.replace(" by F.Empty", ""),
+        client.replace("not x in blank by", "x in blank by"),
+    ] {
+        assert_eq!(
+            check(&predicate_client(&w, &text)).unwrap_err(),
+            "kernel.assertion.unproved"
+        );
+    }
+    for (from, to) in [
+        ("F.Empty", "Empty"),
+        ("F.Empty", "F.Zero"),
+        ("F.Empty", "F.Absent"),
+    ] {
+        assert!(w.check(&client.replace(from, to)).is_err());
+    }
+    for text in [
+        law.replace(" by Zero", ""),
+        law.replace("theorem", "open theorem"),
+        law.replace("theorem", "assumed theorem")
+            .replace(" by Zero", ""),
+    ] {
+        w.write("v1/src/laws.miz", &text);
+        assert!(check(&predicate_client(&w, client)).is_err());
+    }
+}
+
+#[test]
+fn set_assertions_require_application_guards_even_for_reflexivity() {
+    let w = Workspace::new();
+    let text =
+        "definition let a,b be set; assume a in b; func Pick: pick(a,b) -> set equals b; end;
+      definition let x,y be set; algorithm keep(x,y) -> set requires x in y
+      do assert pick(x,y) = pick(x,y); return x; end; end;";
+    for (text, expected) in [
+        (text.to_owned(), Ok(vec![])),
+        (
+            text.replace("requires x in y", ""),
+            Err("kernel.definition.application_guard".to_owned()),
+        ),
+        (
+            text.replace("x in y", "y in x"),
+            Err("kernel.definition.application_guard".to_owned()),
+        ),
+    ] {
+        let graph = predicate_client(&w, &text);
+        let (_, blocks) = mizar_core::elaborator::lower_set_module(&graph, &[]).unwrap();
+        let (_, entry) = blocks[0].algorithms().iter().next().unwrap();
+        assert_eq!(
+            mizar_proof::status::check_staged_definitions(
+                &graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                std::slice::from_ref(&entry.symbol)
+            ),
+            expected
+        );
+    }
+}

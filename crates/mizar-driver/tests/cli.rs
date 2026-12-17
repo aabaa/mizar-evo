@@ -3164,3 +3164,61 @@ fn cargo_checks_every_body_and_policy_before_standalone_transfer() {
     f.cargo(&build, 0, "");
     assert!(f.root().join("built").exists());
 }
+
+#[test]
+fn cargo_checks_set_assertions_before_emitting_transfers() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let keep =
+        "definition let x be set; algorithm keep(x) -> set do assert x = x; return x; end; end;";
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let check = ["mizar", "check", "--locked", "--offline"];
+    let verify = ["mizar", "verify", "--locked", "--offline"];
+    f.write("src/only.miz", &keep.replace("assert x = x;", ""));
+    f.cargo(&check, 0, "");
+    f.write("src/only.miz", keep);
+    f.cargo(&verify, 0, "");
+    f.write("src/only.miz", &keep.replace(" = ", " <> "));
+    for cmd in [&check, &verify, &build] {
+        f.cargo(cmd, 1, "only: kernel.assertion.unproved");
+    }
+    f.write(
+        "src/only.miz",
+        &keep.replace("assert", "if x = x do return x; end; assert"),
+    );
+    f.cargo(&check, 1, "unsupported");
+    assert!(!f.root().join("built").exists());
+    f.write("src/only.miz", keep);
+    f.cargo(&build, 0, "");
+    assert!(f.root().join("built").exists());
+}
+
+#[test]
+fn cargo_replays_forwarded_assertion_proofs_and_checks_the_actual_return() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let data = "definition func Zero: blank -> set equals {}; end;";
+    f.write("src/data.miz", data);
+    f.write(
+        "src/laws.miz",
+        "import .data; theorem Empty: for x being set holds not x in blank by Zero;",
+    );
+    f.write("src/face.miz", "import .laws; export laws;");
+    let keep = "import .data, .face; definition let a,b be set;
+        algorithm keep(a,b) -> set ensures result = a do
+        assert not b in blank by Empty; return a; end; end;";
+    f.write("src/entry.miz", keep);
+    f.cargo(&["mizar", "verify", "--locked", "--offline"], 0, "");
+    f.write("src/data.miz", &data.replace("{}", "{{}}"));
+    f.cargo(&build, 1, "laws: kernel.theorem.unproved");
+    f.write("src/data.miz", data);
+    f.write("src/entry.miz", &keep.replace(" by Empty", ""));
+    f.cargo(&build, 1, "entry: kernel.assertion.unproved");
+    f.write("src/entry.miz", &keep.replace("return a", "return b"));
+    f.cargo(&build, 1, "unsupported linked verification");
+    assert!(!f.root().join("built").exists());
+    f.write("src/entry.miz", keep);
+    f.cargo(&build, 0, "");
+    assert!(f.root().join("built").exists());
+}

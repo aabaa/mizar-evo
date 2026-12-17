@@ -1214,7 +1214,7 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 ## Imported registration evidence
 
 `check_staged_definitions` applies the same checks to the mathematical
-component of a locked module. The [driver](../../mizar-driver/en/cli.md#public-set-transfers)
+component and staged assertion obligations of a locked module. The [driver](../../mizar-driver/en/cli.md#public-set-transfers)
 must also validate every separately identified Algorithm. Its symbol provides
 no premise, evidence or permission to execute.
 
