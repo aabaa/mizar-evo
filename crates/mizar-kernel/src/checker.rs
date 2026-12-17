@@ -5701,8 +5701,8 @@ mod definitions {
             .ok_or(unproved)
     }
 
-    // The whole producer has passed. No statement, path test or other
-    // assertion supplies a premise. Check the exact unsimplified instance.
+    // Check the full obligation after replaying its producer. A transferred
+    // theorem needs both the original instance and the same post-write fact.
     pub(super) fn assertion(
         sequence: &DefinitionSequence<'_>,
         index: usize,
@@ -5711,11 +5711,20 @@ mod definitions {
         let items = sequence.items();
         applications(sequence, items.len(), goal, &[])?;
         let row = &items[index];
-        (row.kind == K::Theorem
-            && row.parameters.is_empty()
-            && unique_body(row).is_some_and(|law| universal_instance(law, goal)))
-        .then_some(())
-        .ok_or("theorem.unproved")
+        let proved = match row.kind {
+            K::Theorem if row.parameters.is_empty() => {
+                unique_body(row).is_some_and(|law| match goal {
+                    And(before, after) => universal_instance(law, before) && before == after,
+                    _ => universal_instance(law, goal),
+                })
+            }
+            K::Functor => {
+                let expanded = normalize(items, &[index], goal, 64);
+                boolean_consequence(&[], &expanded)
+            }
+            _ => false,
+        };
+        proved.then_some(()).ok_or("theorem.unproved")
     }
 
     // A cited formula is specialized only at a use whose full domain was

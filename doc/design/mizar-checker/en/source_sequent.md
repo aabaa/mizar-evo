@@ -223,11 +223,15 @@ Status markers, implicit justifications and lemma interfaces cannot supply
 imported theorem slots. Earlier local labels take priority over imported theorems.
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
-Check all entry references and bind its sole citation to a public theorem in
-another module. Replay that module and its dependencies in the same graph.
-Compare two set Functor terms by equality or inequality. Each term is nullary
-or applied to set variables. Use the resolved origin of each head and distinguish
-each current binding by scope and name, even under a shared type declaration.
+Check entry references and replay the cited public theorem or set description
+in its original module. Keep nullary Functors and applications to set variables
+distinct by resolved origin. Identify variables by scope and name.
+For a bare equality or inequality on a written variable, pair the assertion
+immediately before the write with the target after substituting the pre-state
+RHS for that mutable set binding. Stay in one statement list and skip only
+intervening assertions, without assuming them. Primitive membership in the
+cited set uses the write alone. For an initialized variable followed by a
+conditional copy, generate both guarded goals with the default on fallthrough.
 The resulting obligation is separate from every declaration and registration.
 
 Keep private dependencies in the Kernel sequence. A hidden Structure retains

@@ -1,43 +1,39 @@
 # Task S-IMPORT: Versioned module interfaces
 Canonical language: English. [Japanese pointer](../ja/S-IMPORT.md).
-Full tier, ready after [S-LOCAL](S-LOCAL.md) and [S-PKG](S-PKG.md).
+Full after [S-LOCAL](S-LOCAL.md)/[S-PKG](S-PKG.md).
 Owner [mizar-resolve](../../mizar-resolve/en/00.crate_plan.md#task-index).
-Consumer [Checker](../../mizar-checker/en/source_sequent.md). Downstream M1b.
+Consumers [Checker](../../mizar-checker/en/source_sequent.md), M1b.
 
 ## Boundary
 
-Apply [S-IMPORT](../../todo.md#ready-order), [Q1-2 and Q5-1](../../spec_phase4_19a_decisions.md),
-EN [11.2–4](../../../spec/en/11.symbol_management.md#112-scope-and-visibility),
-[12.1–6](../../../spec/en/12.modules_and_namespaces.md) and
-[23.2–5](../../../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution).
-Join [Cargo keys](../../mizar-build/en/planner.md#cargo-package-identity), Session disk sources,
-[real intake](../../mizar-resolve/en/resolved_ast.md#edition-bound-frontend-intake) and the [import view](../../mizar-resolve/en/imports.md#published-import-view).
-Reload original signatures/interfaces and references with edition-bound primitives, excluding caller bindings.
-Resolve predicate notation, labels and supported calls without proof/trust/execution.
-For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7755128030), publish [plain structures](../../../spec/en/05.structures.md#52-syntax)
-as one [lexical owner](../../mizar-resolve/en/imports.md#locked-source-interfaces) with ordered fields and selectors. Refuse parameters, defaults and properties.
+[S-IMPORT](../../todo.md#ready-order), [Q1-2/Q5-1](../../spec_phase4_19a_decisions.md),
+EN [11.2–4](../../../spec/en/11.symbol_management.md#112-scope-and-visibility), [12.1–6](../../../spec/en/12.modules_and_namespaces.md), [23.2–5](../../../spec/en/23.package_management_and_build_system.md#232-versioning-and-dependency-resolution).
+Join [Cargo keys](../../mizar-build/en/planner.md#cargo-package-identity), Session files, [intake](../../mizar-resolve/en/resolved_ast.md#edition-bound-frontend-intake) and [imports](../../mizar-resolve/en/imports.md#published-import-view).
+Reload signatures/interfaces/references with edition-bound primitives, excluding caller bindings.
+Resolve predicate notation/labels/calls without proof/trust/execution.
+[Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7755128030) [plain structures](../../../spec/en/05.structures.md#52-syntax) retain [lexical ownership](../../mizar-resolve/en/imports.md#locked-source-interfaces), ordered fields/selectors. Refuse parameters/defaults/properties.
 
 [X-REL](X-REL.md) activates Functors after consecutive [properties](../../../spec/en/10.functors.md#1061-functor-properties), without separate names or proof.
 **next48** (full after #129–138, Structure results). [Checker](../../mizar-checker/en/source_sequent.md#imported-registration-views) replays origins once in dependency/declaration order, including hidden producers. Preserve visibility.
 Apply [M-DEF](M-DEF.md), EN [3.5/7](../../../spec/en/03.type_system.md), [5.5/7/8](../../../spec/en/05.structures.md), [10.3–6/12](../../../spec/en/10.functors.md) and [16.5–6](../../../spec/en/16.theorems_and_proofs.md).
-Keep constructor/call owners, set-field Structure equals guards and [registration scopes](M-REG.md). Exclude indexed/dependent results, implicit descriptions and new selectors.
-Defer overloads/instances/signed aliases to M-ROOT, expansion to M-ALIAS, execution to A-CALL, artifacts to M1b. Preserve registrations, Kernel, schemas, cache, diagnostics and trace.
+Keep constructor/call owners, set-field Structure equals guards and [registration scopes](M-REG.md). Exclude indexed/dependent results, implicit descriptions, new selectors.
+Defer overloads/instances/signed aliases (M-ROOT), expansion (M-ALIAS), execution (A-CALL), artifacts (M1b). Preserve registrations/Kernel/schemas/cache/diagnostics/trace.
 Update paired owners and [coverage audit](../../spec_coverage_audit.md#coverage-matrix).
 
 ## Matrix and exit
 
-[Locked tests](../../../../crates/mizar-test/tests/module_imports.rs), [predicate](../../../../tests/miz/pass/predicates/pass_proof_verification_pred_symbolic_infix_001.miz) and client. Assert refusal stages/reasons.
+[Locked tests](../../../../crates/mizar-test/tests/module_imports.rs), [predicate](../../../../tests/miz/pass/predicates/pass_proof_verification_pred_symbolic_infix_001.miz)/client. Check refusal stages/reasons.
 
-1. Renamed identical APIs retain distinct versioned Cargo keys.
-2. Preserve origins/activation across relative/branch imports, aliases and reexports. Hide ordinary dependencies.
+1. Renaming preserves versioned key distinctions.
+2. Preserve origins/activation across relative/branch imports, aliases/reexports. Hide ordinary dependencies.
 3. Resolve competing public definition/theorem labels without bodies/credit (next53). [next50](https://github.com/aabaa/mizar-evo-formal/pull/84) preserves masked structure slots across visibility modifiers. Check collisions, predicate identity, citations and refusals.
-4. Reject cycles, unknown roots, package escape and non-import exports.
-5. Reject private/ambiguous uses (both orders), alias conflicts. Include bare/qualified nullary Functors (§§4.7.3,10.10,13.2,19.4).
-6. Check local priority and qualifier shadowing without fallback.
-7. Core aliases preserve primitives. Reject collisions/invalid paths.
-8. Check ordered operands, arity/types and nullary results against originals. Separate citations.
-9. Reload deterministically. Reject mismatched intake, foreign/stale sources and altered direct/transitive interfaces.
-10. Compare reloads/edits/renames/layout/order and default/explicit public origins.
+4. Reject cycles, unknown roots, escapes, non-import exports.
+5. Reject private/ambiguous uses (both orders) and alias conflicts, including bare/qualified nullaries (§§4.7.3,10.10,13.2,19.4).
+6. Local priority/shadowing prohibit fallback.
+7. Aliases preserve primitives. Reject collisions/invalid paths.
+8. Check original operand order/arity/types and nullary results. Separate citations.
+9. Reject intake mismatches, foreign/stale sources, altered direct/transitive interfaces.
+10. Compare deterministic reloads/edits/renames/layout/order and default/explicit public origins.
 
 **[next54](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7773283997)** full after #142. Resolve [prefix Functors](../../../../tests/miz/pass/overload/pass_advanced_semantics_ordinary_root_001.miz) (§§3.5,10.8/10,13.2,19.6.3,20.1.3/4.1).
 2/5/6/8/10 (three groups) cover nested operands, repetition, widening, notation, Boolean separation, initializer/result scope.
@@ -58,3 +54,7 @@ Retry [#88](https://github.com/aabaa/mizar-evo-formal/pull/88) full/prefix/CLI. 
 [next60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7789342349) §§3.5,5.7,10.3.2,13.4,14.2 (2/5/6/8–10). Bind plain Structure predicate/Functor/set-result Algorithm domains and fields at origin. Check enumeration elements and primitive `it` in unconditional Functor `means` only. Deduplicate paths. Reject stale/forward names, competing/wrong owners, fields, arity and Structure-to-set. References only.
 [next61](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7796781628) §§4.6,5.0/7,15.10,16.4–5,20.1 (3/6/8, four groups). Resolve completed proof labels lexically, nested fields and Structure Algorithm results by origin (including Leaf identity). Reject duplicates/escapes, wrong owners and unlinked execution.
 [next65](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7805309445) full §§5.8,9.9,16.5 (2/3/5/8/9). Replay explicitly justified imported public theorems before cited use. Kernel checks guarded Structure predicate equivalences and complete instances. Reject wrong fields/guards, missing hypotheses/citations, hidden/open/unproved producers and capture. §20.4.2/13.3 check isolated Algorithm assertions by exact universal instantiation only. No state/contract credit.
+[next66](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7810321417) full after #160 §§14.5.2–3,20.1.3–4/2.1/4.2/13.3. [One plain set write per statement list](../../mizar-checker/en/source_sequent.md). Replay adjacent instance, matching equality/inequality after pre-state substitution. Ignore intervening assertions.
+Prove cited membership including both branches (initialized default). ≤3 groups reject resets/stale facts, false/missing support, wrong targets/definitions and swaps.
+Compare [#104](https://github.com/aabaa/mizar-evo-formal/pull/104) before/after mutations separating direct/membership/helpers/CLI. Preserve pins/policy/trace/execution. Repeat next49 checks.
+Defer general joins, quantified/nested goals, loops/contracts.

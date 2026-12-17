@@ -1062,9 +1062,12 @@ For universal premises and these theorems, infer all leading variables
 from corresponding term positions outside unopened binders. Apply one
 capture-free simultaneous substitution and require the whole formula,
 including every guard. No instance enters the global context.
-For an isolated Algorithm assertion, first check every producer row and
-the goal's applications without program premises. Require the complete goal
-to match a universal instance of the one selected theorem.
+For an individual Algorithm assertion, first check every producer row and
+the applications in the complete obligation. Require the exact universal
+instance of the cited theorem. For transfer across a write, also require the
+substituted post-write conjunct to equal that instance. For membership, expand
+only the cited set description and check the resulting proposition without
+assumed facts, including both implications for a conditional write.
 
 At a leaf, specialize universal membership implications at known variable
 members, including derived inclusions. Bound added facts by the remaining
