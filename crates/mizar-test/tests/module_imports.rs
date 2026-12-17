@@ -725,6 +725,184 @@ fn algorithm_assertion_tracks_the_written_value() {
     }
 }
 
+// EN §§14.2–4, 20.1.3–4, 20.4.2, 20.13.3. Collection alone never closes a site.
+fn check_last_assertion(w: &Workspace, client: &str, expected: Result<(), &str>) {
+    use mizar_checker::source_sequent::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let graph = predicate_client(w, client);
+    let (source, _) = graph.source(graph.entry()).unwrap();
+    let site = source
+        .arena()
+        .iter()
+        .filter(|(_, n)| n.kind() == &K::AssertStatement)
+        .last()
+        .unwrap()
+        .0;
+    let sequence = check_assertion_instance(&graph, site).unwrap();
+    assert!(sequence.assertion().is_some());
+    assert_eq!(
+        mizar_proof::status::check_assertion_instance(
+            &graph,
+            snapshot(),
+            &VerifierPolicy::release(),
+            site
+        ),
+        expected.map_err(str::to_owned),
+        "{client}"
+    );
+}
+
+#[test]
+fn algorithm_assertion_uses_proved_local_facts() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "
+        definition let x,y be set; pred Binding: bound(x,y) means x = y; end;
+        theorem Same: for x being set holds (bound x,x) by Binding;
+        theorem Copy: for x,y being set st x = y holds (bound x,y) by Binding;
+        definition let k,x,y be set;
+          func Selected: selected(k,x,y) -> set means
+            for z being object holds z in it iff (k = x & z = x) or (k <> x & z = y);
+        end;
+        definition let p,r be set;
+          func Written: written(p,r) -> set means
+            for z being object holds z in it iff z = r & r = p;
+        end;
+        definition let k,x,y,r be set;
+          pred Linked: linked(k,x,y,r) means ex p being set st
+            (bound x,x) & p in selected(k,x,y) & r in written(p,r);
+        end;
+        theorem Join: for k,x,y,p,r being set st
+            (bound x,x) & p in selected(k,x,y) & r in written(p,r)
+          holds (linked k,x,y,r)
+        proof
+          let k,x,y,p,r be set;
+          assume Input: (bound x,x) & p in selected(k,x,y) & r in written(p,r);
+          Witness: (ex q being set st (bound x,x) & q in selected(k,x,y) & r in written(q,r))
+          proof take p; thus thesis by Input; end;
+          thus thesis by Witness, Linked;
+        end;",
+    );
+    let check = |body: &str, expected| {
+        check_last_assertion(
+            &w,
+            &format!(
+                "import .laws as L;
+            definition let k,x,y be set; algorithm decide(k,x,y) -> set do
+            {body} return x; end; end;"
+            ),
+            expected,
+        );
+    };
+    let unproved = Err("kernel.theorem.unproved");
+    check("assert (bound x,x) by L.Same;", Ok(()));
+    check("assert (bound x,y) by L.Same;", unproved);
+    check("assert (bound x,y) by L.Copy;", unproved);
+    check(
+        "assert x = y by L.Same; assert (bound x,y) by L.Copy;",
+        unproved,
+    );
+    let via = "var row := y; assert (bound x,x) by L.Same;
+        var p := y; if k = x do p := x; end;
+        assert p in selected(k,x,y) by Selected;
+        row := p; assert row in written(p,row) by Written;
+        assert (linked k,x,y,row) by L.Join;";
+    check(via, Ok(()));
+    // A failed, unrelated statement cannot make the local context explode.
+    check(
+        &via.replace("assert (linked", "assert x = y by L.Same; assert (linked"),
+        Ok(()),
+    );
+    for bad in [
+        via.replace("assert (bound x,x) by L.Same;", ""),
+        via.replace("assert p in selected(k,x,y) by Selected;", ""),
+        via.replace("assert row in written(p,row) by Written;", ""),
+        via.replace("row := p;", "row := y;"),
+        via.replace("row := p;", "p := y; row := p;"),
+        via.replace("assert (linked", "row := y; assert (linked"),
+        via.replace("p := x;", "p := y;"),
+        via.replace("var p := y", "var p := x"),
+    ] {
+        check(&bad, unproved);
+    }
+}
+
+#[test]
+fn algorithm_assertion_preserves_captured_fields() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "
+        definition struct Input where field nodes -> set; field tokens -> set; end; end;
+        definition let x,y be set; func Read: read(x,y) -> set equals {x,{y}}; end;
+        definition let x be set; func Tag: tag(x) -> set equals x; end;
+        definition let x,y be set; pred Match: same(x,y) means x = y; end;
+        theorem Same: for x,y being set st x = y holds (same x,y) by Match;",
+    );
+    let client = "import .laws;
+        definition let I be Input; let x,y be set; algorithm decide(I,x,y) -> set do
+        var t := x; const k := tag(read(I.nodes,t));
+        assert k = tag(read(I.nodes,t)); return x; end; end;";
+    let unproved = Err("kernel.theorem.unproved");
+    check_last_assertion(&w, client, Ok(()));
+    for bad in [
+        client.replacen("I.nodes", "I.tokens", 1),
+        client.replacen("read(I.nodes,t)", "read(t,I.nodes)", 1),
+        client.replace("assert k", "t := y; assert k"),
+    ] {
+        check_last_assertion(&w, &bad, unproved);
+    }
+    let named = client.replace(
+        "k = tag(read(I.nodes,t));",
+        "(same k,tag(read(I.nodes,t))) by Same;",
+    );
+    check_last_assertion(&w, &named, Ok(()));
+    check_last_assertion(&w, &named.replace("tag(read(I.nodes,t))", "x"), Ok(()));
+    check_last_assertion(&w, &named.replacen("I.nodes", "I.tokens", 1), unproved);
+}
+
+#[test]
+fn algorithm_assertion_checks_quantifier_scope() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "
+        definition let x,y be set; pred Match: same(x,y) means x = y; end;
+        definition let x be set; algorithm identity(x) -> set do return x; end; end;
+        theorem Witness: ex x being set st (same x,x)
+        proof take {}; thus thesis by Match; end;
+        theorem Guarded: for x,y being set st x = y holds (same x,y) by Match;",
+    );
+    let check = |claim: &str, expected| {
+        check_last_assertion(
+            &w,
+            &format!(
+                "import .laws;
+            definition let a be set; algorithm decide(a) -> set do
+            assert {claim}; return a; end; end;"
+            ),
+            expected,
+        );
+    };
+    let unproved = Err("kernel.theorem.unproved");
+    check("ex w being set st (same w,w) by Witness", Ok(()));
+    // The witness must meet the entire claim at the free input.
+    check("ex w being set st (same a,w) & w <> a by Witness", unproved);
+    check("for w being set holds (same w,w) by Witness", unproved);
+    check("for w being set holds (same w,w) by Match", Ok(()));
+    check("for w being set holds (same w,a) by Match", unproved);
+    check(
+        "for u,v being set st u = v holds (same u,v) by Guarded",
+        Ok(()),
+    );
+    check(
+        "for u,v being set st u = a holds (same u,v) by Guarded",
+        unproved,
+    );
+    check("for u,v being set holds (same u,v) by Guarded", unproved);
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. The competing theorem has no definition slot.
 #[test]
 fn definition_labels_compete_with_visible_theorems() {

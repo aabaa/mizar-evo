@@ -223,16 +223,24 @@ Status markers, implicit justifications and lemma interfaces cannot supply
 imported theorem slots. Earlier local labels take priority over imported theorems.
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
-Check entry references and replay the cited public theorem or set description
-in its original module. Keep nullary Functors and applications to set variables
-distinct by resolved origin. Identify variables by scope and name.
-For a bare equality or inequality on a written variable, pair the assertion
-immediately before the write with the target after substituting the pre-state
-RHS for that mutable set binding. Stay in one statement list and skip only
-intervening assertions, without assuming them. Primitive membership in the
-cited set uses the write alone. For an initialized variable followed by a
-conditional copy, generate both guarded goals with the default on fallthrough.
-The resulting obligation is separate from every declaration and registration.
+Resolve the complete formula and citation against the locked source. Replay
+the mathematical origins of the selected terms and law in one signature.
+Quantified set goals can use the mathematical part of a mixed module.
+An Algorithm body contributes no mathematical fact.
+
+For a named predicate, collect single-citation claims and transitions in the
+same statement list, back to the nearest plain const or unsupported control.
+Use lexical identities and fresh variables for writes. The RHS reads the old
+state. A conditional assignment includes the unchanged exit. A const equality
+can check its initializer against a nested Functor term. Keep field positions,
+Structure guards and set binders distinct. An unavailable initializer leaves
+the new value unconstrained. The proof slot after the declarations orders
+local assumptions and claims for [Kernel replay](../../mizar-kernel/en/checker.md).
+
+The isolated transfer rule pairs a cited equality or inequality immediately
+before a write with the substituted post-state goal. Direct membership uses
+the write alone, covering both exits of an initialized conditional copy.
+Neither rule takes intervening assertions as premises.
 
 Keep private dependencies in the Kernel sequence. A hidden Structure retains
 its slot and fields. Only visible names participate in collision checks.
