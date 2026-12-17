@@ -561,6 +561,94 @@ theorem T: for X being set holds X A.c= X & X B.c= X by A.SubsetDef,B.SubsetDef;
     }
 }
 
+// EN §§11.2, 12.3–6, 16.1–2. A visible label does not establish its proposition.
+#[test]
+fn lemma_interfaces_preserve_status_and_citation_identity_without_proof() {
+    let w = Workspace::new();
+    let producer = "v1/src/facts.miz";
+    let client = "import .facade as F; import old.facts as D;
+        theorem Client: thesis by F.Fact, D.Fact, Fact;";
+    w.write("app/src/facade.miz", "import old.facts; export facts;");
+    for prefix in ["", "public ", "draft ", "open ", "assumed "] {
+        let text = format!("{prefix}lemma Fact: for x being set holds x = x;");
+        w.write(producer, &text);
+        let ids = w.check(client).unwrap();
+        assert_eq!(ids.len(), 3);
+        assert!(ids.iter().all(|id| id == &ids[0]));
+        let graph = w.load(client, &BTreeMap::new()).unwrap();
+        let facts = graph
+            .imports()
+            .summaries()
+            .iter()
+            .find(|s| s.module.module_path == "facts")
+            .unwrap();
+        let [row] = facts.exported_symbols.as_slice() else {
+            panic!()
+        };
+        assert_eq!(row.declaration_kind, "lemma");
+        assert_eq!(row.origin_id, ids[0].local().as_str());
+        assert_eq!(
+            row.rendered_signature,
+            format!(
+                "{}lemma Fact : for x being set holds x = x",
+                prefix.trim_start_matches("public ")
+            )
+        );
+        assert!(row.proof_status.is_none());
+        assert_eq!(facts.exported_labels[0].origin_id, row.origin_id);
+        assert_eq!(facts.exported_labels[0].target_kind, "lemma");
+        let saved = saved_summaries(&graph);
+        let warm = w.load(client, &saved).unwrap();
+        assert_eq!(
+            check_module_references(&warm).unwrap(),
+            check_module_references(&graph).unwrap()
+        );
+        assert!(mizar_checker::source_sequent::check_imported_definitions(&warm).is_err());
+        w.write(producer, &text.replace("x = x", "x in x"));
+        assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    }
+    for kind in ["lemma", "theorem"] {
+        w.write(
+            producer,
+            &format!("open {kind} Fact: for i being set holds i in i;"),
+        );
+        let claim = "import old.facts; theorem Client: for i being set holds i in i by Fact;";
+        w.write("app/src/client.miz", claim);
+        let graph = w.load(claim, &BTreeMap::new()).unwrap();
+        assert_eq!(check_module_references(&graph).unwrap().iter().count(), 2);
+        assert_eq!(
+            mizar_checker::source_sequent::check_imported_definitions(&graph).unwrap_err(),
+            "checker.definition.citation"
+        );
+        let proof = format!(
+            "open {kind} Test: for i being set holds i = i
+            proof let i be set; A1: i = i; thus thesis by Lost; end;"
+        );
+        assert_eq!(w.check(&proof).unwrap_err(), "name.unresolved: Lost");
+        w.write(producer, &proof);
+        assert_eq!(
+            w.check("import old.facts as F; theorem Client: thesis by F.A1;")
+                .unwrap_err(),
+            "name.unresolved: F.A1"
+        );
+    }
+    w.write(producer, "private lemma Fact: thesis;");
+    assert_eq!(w.check(client).unwrap_err(), "name.private: Fact");
+    w.write(producer, "open lemma Fact: thesis;");
+    w.write("app/src/facade.miz", "import old.facts;");
+    assert_eq!(
+        w.check("import .facade as F; theorem T: thesis by F.Fact;")
+            .unwrap_err(),
+        "name.unresolved: F.Fact"
+    );
+    w.write("v2/src/facts.miz", "theorem Fact: thesis;");
+    assert_eq!(
+        w.check("import old.facts as A, modern.facts as B; theorem T: thesis by Fact;")
+            .unwrap_err(),
+        "name.ambiguous: Fact"
+    );
+}
+
 #[test]
 fn forwarding_and_ordinary_dependencies_have_distinct_visibility() {
     let w = Workspace::new();
@@ -987,6 +1075,231 @@ fn graph_and_prelude_rejections_precede_interface_use() {
     assert_eq!(
         w.check("import .peer; export peer;").unwrap_err(),
         "graph.cycle"
+    );
+}
+
+// Formal #60. Preserve both same-spelled origins, branch order and the
+// separation between an imported mathematical operation and executable code.
+#[test]
+fn locked_set_algorithm_compiles_with_explicit_comparison_operations() {
+    use mizar_core::{
+        core_ir::{CoreFormulaKind as F, CoreTermKind as T},
+        elaborator::lower_module_set_algorithm as lower,
+    };
+    let w = Workspace::new();
+    let provider = "definition let a,b be set; func Pick: pick(a,b) -> set equals {a}; end;";
+    w.write("v1/src/ops.miz", provider);
+    w.write(
+        "v2/src/ops.miz",
+        &provider.replace("equals {a}", "equals b"),
+    );
+    w.write("app/src/facade.miz", "import old.ops; export ops;");
+    let client = "import .facade as A, modern.ops as B;
+        definition let x be set;
+          algorithm select_value(x) -> set
+            requires x = x
+            ensures (result = x iff x = x) & result = x
+          do
+            var t := x;
+            t := A.pick(t, x);
+            const saved := B.pick(t, A.pick(x, t));
+            if x in saved do return B.pick(t, x); end;
+            return saved;
+          end;
+        end;";
+    let full = format!("{client} open lemma Later: thesis by Missing;");
+    w.write("app/src/client.miz", &full);
+    let graph = w.load(&full, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        check_module_references(&graph).unwrap_err(),
+        "name.unresolved: Missing"
+    );
+    let (typed, origins) =
+        mizar_checker::source_sequent::check_module_set_algorithm(&graph).unwrap();
+    assert_eq!(origins.len(), 5);
+    assert_eq!(origins[&typed.root().unwrap()].module(), graph.entry());
+    let core = lower(&graph).unwrap();
+    let warm = w.load(&full, &saved_summaries(&graph)).unwrap();
+    assert_eq!(lower(&warm).unwrap(), core);
+    let (_, entry) = core.algorithms().iter().next().unwrap();
+    assert!(core.proofs().is_empty() && core.obligation_seeds().is_empty());
+    assert_eq!(entry.contracts.requires.len(), 1);
+    let [post] = entry.contracts.ensures.as_slice() else {
+        panic!()
+    };
+    let F::And(parts) = &core.formulas().get(*post).unwrap().kind else {
+        panic!()
+    };
+    assert!(matches!(
+        core.formulas().get(parts[0]).unwrap().kind,
+        F::Iff { .. }
+    ));
+    let F::Equals { left, right } = core.formulas().get(parts[1]).unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(
+        core.terms().get(left).unwrap().kind,
+        T::Var(entry.result.as_ref().unwrap().var)
+    );
+    assert_eq!(
+        core.terms().get(right).unwrap().kind,
+        T::Var(entry.params[0].var)
+    );
+    let cfg = mizar_core::control_flow::build_control_flow_ir(&core);
+    let (_, flow) = cfg.flows.iter().next().unwrap();
+    assert!(flow.diagnostics.is_empty());
+    assert_eq!(flow.locals.len(), 4);
+    for (_, local) in flow.locals.iter() {
+        let F::TypePred { subject, ty } = &core
+            .formulas()
+            .get(local.binder.ty_guard.unwrap())
+            .unwrap()
+            .kind
+        else {
+            panic!()
+        };
+        assert_eq!(ty.as_str(), "set");
+        assert_eq!(
+            core.terms().get(*subject).unwrap().kind,
+            T::Var(local.binder.var)
+        );
+    }
+    let (rust, slots) = mizar_codegen::emit_set_comparison(&core).unwrap();
+    assert_eq!(slots.len(), 2);
+    for (&id, version) in slots.iter().zip(["1.0.0", "2.0.0"]) {
+        let T::Apply { functor, args } = &core.terms().get(id).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!(functor.module().path().as_str(), "ops");
+        assert!(functor.module().package().as_str().ends_with(version));
+        assert_eq!(args.len(), 2);
+    }
+    w.write("app/src/client.miz", client);
+    let prefix = lower(&w.load(client, &BTreeMap::new()).unwrap()).unwrap();
+    assert_eq!(mizar_codegen::emit_set_comparison(&prefix).unwrap().0, rust);
+    let compile = |unit: &str| {
+        w.write("program.rs", unit);
+        Command::new("rustc")
+            .current_dir(&w.root)
+            .args(["--edition=2024", "program.rs"])
+            .output()
+            .unwrap()
+    };
+    let host = r#"
+        fn op0(x:Set,_:Set)->Set {Set([x].into_iter().collect())}
+        fn op1(_:Set,y:Set)->Set {y}
+        fn main(){
+            let z=Set(Default::default());
+            assert_eq!(evaluate(z.clone()),Ok(z));
+        }"#;
+    let missing = compile(&format!("{rust}{}", host.replace("fn op1", "fn other")));
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot find function `op1`"));
+    let ok = compile(&format!("{rust}{host}"));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert!(
+        Command::new(w.root.join("program"))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn locked_set_algorithm_refuses_bad_bindings_and_unimplemented_branches() {
+    use mizar_core::elaborator::lower_module_set_algorithm as lower;
+    let w = Workspace::new();
+    let identity = "definition let x be set; func IdDef: my_id(x) -> set equals x; end;";
+    let client = "import .identity;
+        definition let a be set; algorithm use_identity(a) -> set ensures result = a
+        do if a in a do return my_id(a); end; return a; end; end;";
+    let check = |text: &str| {
+        w.write("app/src/client.miz", text);
+        lower(&w.load(text, &BTreeMap::new())?)
+    };
+    w.write("app/src/identity.miz", identity);
+    let core = check(client).unwrap();
+    let (rust, slots) = mizar_codegen::emit_set_comparison(&core).unwrap();
+    assert_eq!(slots.len(), 1);
+    w.write("dead.rs", &rust);
+    let failed = Command::new("rustc")
+        .current_dir(&w.root)
+        .args(["--crate-type", "lib", "dead.rs"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("cannot find function `op0`"));
+    let invalid = "algorithms.unsupported_source_types";
+    for (from, to, error) in [
+        ("my_id(a)", "my_id(a,a)", "checker.arity"),
+        ("my_id(a)", "lost(a)", "name.unresolved: lost"),
+        ("return a;", "return b;", "name.unresolved: b"),
+        ("use_identity(a)", "use_identity(b)", invalid),
+        ("a be set", "a be object", invalid),
+        ("-> set", "-> object", invalid),
+        ("do if", "do a := a; if", invalid),
+        ("do if", "do const t := a; t := a; if", invalid),
+        ("do if", "do t := a; var t := a; if", invalid),
+        ("result = a", "result = b", invalid),
+        ("do if", "do var t := a = a; if", invalid),
+    ] {
+        assert_eq!(check(&client.replace(from, to)).unwrap_err(), error, "{to}");
+    }
+    w.write(
+        "app/src/identity.miz",
+        &identity.replace("-> set", "-> object"),
+    );
+    assert_eq!(check(client).unwrap_err(), "checker.operand-type");
+    w.write(
+        "app/src/identity.miz",
+        &identity.replace("func", "private func"),
+    );
+    assert_eq!(check(client).unwrap_err(), "name.private: my_id");
+    w.write(
+        "app/src/identity.miz",
+        "definition let x be set; algorithm my_id(x) -> set do return x; end; end;",
+    );
+    assert_eq!(
+        check(client).unwrap_err(),
+        "checker.unsupported-application"
+    );
+    let closed = check(&client.replace("my_id(a)", "a")).unwrap();
+    let (rust, slots) = mizar_codegen::emit_set_comparison(&closed).unwrap();
+    assert!(slots.is_empty());
+    let host = "fn main(){let z=Set(Default::default());assert_eq!(evaluate(z.clone()),Ok(z));}";
+    w.write("closed.rs", &format!("{rust}{host}"));
+    assert!(
+        Command::new("rustc")
+            .current_dir(&w.root)
+            .arg("closed.rs")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(w.root.join("closed"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let record = "definition struct Leaf where field payload -> set; end; end;
+        definition let x be Leaf; algorithm my_id(x) -> Leaf do return x; end; end;";
+    w.write("app/src/identity.miz", record);
+    let call = "import .identity; definition let a be Leaf;
+        algorithm use_identity(a) -> Leaf do return my_id(a); end; end;";
+    assert_eq!(
+        w.check(call).unwrap_err(),
+        "checker.unsupported-application"
+    );
+    assert_eq!(check(call).unwrap_err(), invalid);
+    assert_eq!(
+        w.check(&call.replace("import .identity;", record))
+            .unwrap_err(),
+        "name.unsupported-signature"
     );
 }
 

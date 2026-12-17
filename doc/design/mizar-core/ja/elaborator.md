@@ -941,6 +941,9 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 ## Static source algorithm lowering
 
+`lower_module_set_algorithm` はロックされた入口を再検査し、引数・結果・局所変数の set ガード、Apply と Atom の引数順、通常の契約と分岐の戻り値を Core に保持する。
+有限集合の比較用コード生成では CFG を検査し、必要な記号ごとに Apply の一箇所を返す。未選択分岐を含め実装のない演算は Rust の未解決名として残す。表現、実行、証明の受理は行わない。
+
 最上位の `ForRange` または `ForCollection` 一つと後続 return は、認証済み変数入力、型 guard のない loop-local immutable binder、等式 invariant と assert 本体を保持する。bound/domain/step は将来の hidden eval-once 値への外側 scope 入力で、省略 step は既定値一を示す不在 metadata のままとする。collection 分類、processed 追跡、数値・有限型、hidden 値、CFG/VC 意味論は延期し、semantic payload consumer は shell を拒否する。
 
 `lower_source_algorithms(&SourceAlgorithmCheck) -> Result<CoreIr, String>` は封印された静的 profile または平坦な object 状態 profile を消費する。実際の仮引数・局所変数・result 同一性、記述された return 型、var/const/ghost role、初期化子、文順序と checker 由来を既存 lowering で保持する。直接変数への書込みは検査済み代入先 BindingId から型付き AssignLocal seed にし、同じ algorithm の束縛を要求する。opaque CorePlace 文字列に束縛同一性を符号化しない。ソース所有の式 map は header 等式だけを CoreContractSet.ensures に、本文 assertion を各 Assert seed に渡し、契約 result 束縛を既存の独立した暗黙 result slot に対応させる。prefix 否定等式は既存 Equals と Not(child) に下げ、両 checked formula の同一性・親子辺・範囲・由来を保持し、Assert は外側を参照する。source map と空の Core obligation 表の境界を維持し、配置と静的代入診断は CFG、値の世代と具体的な式は VC が所有する。生の resolver 権限、algorithm 承認、terminating 昇格を導入しない。

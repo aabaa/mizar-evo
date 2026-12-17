@@ -62,6 +62,145 @@ pub mod nat_sequence {
     }
 }
 
+/// Emit a finite-set comparison unit, never an admitted export. Each required
+/// opN is intentionally undefined. Its representative Apply site binds N to
+/// an original symbol, including dependencies on paths the host never takes.
+pub fn emit_set_comparison(
+    core: &mizar_core::core_ir::CoreIr,
+) -> Result<(String, Vec<mizar_core::core_ir::CoreTermId>), String> {
+    use mizar_core::core_ir::{CoreBinder, CoreFormulaKind as F, CoreTermId, CoreTermKind as T};
+    let invalid = || "algorithms.unsupported_source_types".to_owned();
+    let mut algorithms = core.algorithms().iter();
+    let (_, entry) = algorithms.next().ok_or_else(invalid)?;
+    let [input] = entry.params.as_slice() else {
+        return Err(invalid());
+    };
+    let check = |b: &CoreBinder| match &core
+        .formulas()
+        .get(b.ty_guard.ok_or_else(invalid)?)
+        .ok_or_else(invalid)?
+        .kind
+    {
+        F::TypePred { subject, ty }
+            if ty.as_str() == "set"
+                && core.terms().get(*subject).ok_or_else(invalid)?.kind == T::Var(b.var) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid()),
+    };
+    check(input)?;
+    check(entry.result.as_ref().ok_or_else(invalid)?)?;
+    if algorithms.next().is_some()
+        || !core.diagnostics().is_empty()
+        || !entry.contracts.recipes.is_empty()
+        || !entry.ghost_effects.is_empty()
+        || !core.obligation_seeds().is_empty()
+    {
+        return Err(invalid());
+    }
+    let cfg = mizar_core::control_flow::build_control_flow_ir(core);
+    let (_, flow) = cfg.flows.iter().next().ok_or_else(invalid)?;
+    if !flow.diagnostics.is_empty() {
+        return Err(invalid());
+    }
+    let mut rust = format!(
+        "#[derive(Clone,Debug,Eq,Ord,PartialEq,PartialOrd)]\nstruct Set(std::collections::BTreeSet<Set>);\nfn evaluate(v{}: Set) -> Result<Set, &'static str> {{\n",
+        input.var.index()
+    );
+    let mut slots = std::collections::BTreeMap::new();
+    let mut operations = vec![];
+    let mut term = |root| {
+        let mut todo = vec![(root, false)];
+        let mut values = Vec::<String>::new();
+        while let Some((id, finish)) = todo.pop() {
+            match &core.terms().get(id).ok_or_else(invalid)?.kind {
+                T::Var(v) => values.push(format!("v{}.clone()", v.index())),
+                T::Apply { functor, args } if finish => {
+                    let i = slots.entry(functor).or_insert_with(|| {
+                        operations.push(id);
+                        operations.len() - 1
+                    });
+                    let args = values.split_off(values.len() - args.len());
+                    values.push(format!("op{i}({})", args.join(", ")));
+                }
+                T::Apply { args, .. } if args.iter().all(|arg| arg.index() < id.index()) => {
+                    todo.push((id, true));
+                    todo.extend(args.iter().rev().map(|&a| (a, false)));
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        values.pop().ok_or_else(invalid)
+    };
+    let condition = |id, term: &mut dyn FnMut(CoreTermId) -> Result<String, String>| match core
+        .formulas()
+        .get(id)
+        .ok_or_else(invalid)?
+        .kind
+    {
+        F::Equals { left, right } => Ok(format!("{} == {}", term(left)?, term(right)?)),
+        F::Membership { element, set } => Ok(format!(
+            "{{ let element = {}; {}.0.contains(&element) }}",
+            term(element)?,
+            term(set)?
+        )),
+        _ => Err(invalid()),
+    };
+    for &id in &entry.contracts.requires {
+        rust.push_str(&format!(
+            "    if !({}) {{ return Err(\"precondition\"); }}\n",
+            condition(id, &mut term)?
+        ));
+    }
+    for &id in &entry.statements {
+        let stmt = |id| {
+            core.algorithm_statements()
+                .get(id)
+                .map(|s| &s.kind)
+                .ok_or_else(invalid)
+        };
+        let line = match stmt(id)? {
+            S::Let {
+                binder,
+                value: Some(value),
+                ghost: false,
+            } => {
+                check(binder)?;
+                let modifier = match binder.role.as_str() {
+                    "local:var" => "mut ",
+                    "local:const" => "",
+                    _ => return Err(invalid()),
+                };
+                format!("let {modifier}v{} = {};", binder.var.index(), term(*value)?)
+            }
+            S::AssignLocal { target, value } => format!("v{} = {};", target.index(), term(*value)?),
+            S::If {
+                condition: test,
+                then_body,
+                else_body,
+            } if else_body.is_empty() => {
+                let [branch] = then_body.as_slice() else {
+                    return Err(invalid());
+                };
+                let S::Return(Some(value)) = stmt(*branch)? else {
+                    return Err(invalid());
+                };
+                format!(
+                    "if {} {{ return Ok({}); }}",
+                    condition(*test, &mut term)?,
+                    term(*value)?
+                )
+            }
+            S::Return(Some(value)) => format!("return Ok({});", term(*value)?),
+            _ => return Err(invalid()),
+        };
+        rust.push_str(&format!("    {line}\n"));
+    }
+    rust.push_str("}\n");
+    Ok((rust, operations))
+}
+
 /// Return a direct Rust export and its line-to-source byte ranges.
 pub fn emit_boolean(
     checked: &BooleanAlgorithmValidation<'_>,

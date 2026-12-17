@@ -451,6 +451,7 @@ impl ModuleResolver {
                     // Members stay in the structure signature and the original symbol table.
                     SymbolKind::Selector => continue,
                     SymbolKind::Theorem => ("theorem", symbol.primary_spelling().to_owned()),
+                    SymbolKind::Lemma => ("lemma", symbol.primary_spelling().to_owned()),
                     SymbolKind::Algorithm => ("algorithm", symbol.primary_spelling().to_owned()),
                     // Retain declaration identity only. Admission requires the original proof.
                     SymbolKind::Registration => {
@@ -524,11 +525,18 @@ impl ModuleResolver {
                     .compute_interface_fingerprint(base.schema_version, &base.module)
                     .map_err(|e| e.to_string())?;
                 let label = match &header[first..] {
+                    [status, role, label, colon, ..]
+                        if matches!(status.as_str(), "draft" | "open" | "assumed")
+                            && matches!(role.as_str(), "theorem" | "lemma")
+                            && colon == ":" =>
+                    {
+                        Some(label)
+                    }
                     [keyword, label, colon, ..]
                         if colon == ":"
                             && matches!(
                                 keyword.as_str(),
-                                "pred" | "func" | "mode" | "attr" | "theorem"
+                                "pred" | "func" | "mode" | "attr" | "theorem" | "lemma"
                             ) =>
                     {
                         Some(label)
@@ -553,6 +561,7 @@ impl ModuleResolver {
                         target_kind: match kind {
                             "predicate" | "functor" | "mode" | "attribute" => "definition",
                             "algorithm" => "terminating-algorithm",
+                            "lemma" => "lemma",
                             _ => "theorem",
                         }
                         .into(),
@@ -701,6 +710,11 @@ impl mizar_frontend::lexical_env::LexicalSummaryProvider for ImportLexicon<'_> {
 impl ModuleResolver {
     /// Resolves supported original-source occurrences against the locked import view.
     pub fn references(&self) -> Result<NameRefTable, String> {
+        self.references_in(None)
+    }
+
+    /// Select an entry Algorithm without resolving independent theorem proofs.
+    pub fn references_in(&self, algorithm: Option<Id>) -> Result<NameRefTable, String> {
         let invalid = || "name.unresolved: unsupported source occurrence".to_owned();
         let (source, env) = self.source(self.entry()).ok_or_else(invalid)?;
         let imports = self.imports();
@@ -720,7 +734,22 @@ impl ModuleResolver {
                 .and_then(|p| parents.get(p))
                 .and_then(|&p| kind(p))
         };
+        let selected = algorithm
+            .map(|id| {
+                let node = source.arena().node(id).ok_or_else(invalid)?;
+                if node.kind() != &K::AlgorithmDefinition {
+                    return Err(invalid());
+                }
+                source_range(node.origin())
+            })
+            .transpose()?;
         for (id, node) in source.arena().iter() {
+            if let Some(span) = selected {
+                let range = source_range(node.origin())?;
+                if range.start < span.start || range.end > span.end {
+                    continue;
+                }
+            }
             let parts = match (node.kind(), node.children()) {
                 (K::PredicateSegment, [head, _, ..]) if kind(*head) == Some(&K::PredicateHead) => {
                     tokens(source, *head)?
