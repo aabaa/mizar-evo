@@ -40,6 +40,193 @@ mod task180;
 
 pub use task180::{ExactTask180VcError, ExactTask180VcInput, generate_exact_task180_vc};
 
+/// Generate equality obligations for a staged, set-guarded copy program.
+/// Each side is the representative of a symbolic value, local to this run.
+/// The consumer must establish every equality before using the returned
+/// parameter index. This produces no proof evidence or executable authority.
+pub fn generate_set_copy_conditions(
+    core: &mizar_core::core_ir::CoreIr,
+    mut require: impl FnMut(VcKind, CoreFormulaId, usize, usize) -> Result<(), String>,
+) -> Result<usize, String> {
+    use mizar_core::core_ir::{
+        CoreAlgorithmStmtKind as S, CoreFormulaKind as F, CoreTermKind as T,
+    };
+    let invalid = || "unsupported linked verification".to_owned();
+    let mut entries = core.algorithms().iter();
+    let (_, entry) = entries.next().ok_or_else(invalid)?;
+    let result = entry.result.as_ref().ok_or_else(invalid)?.var;
+    if entries.next().is_some() || !entry.contracts.requires.is_empty() {
+        return Err(invalid());
+    }
+    let stmt = |id| {
+        core.algorithm_statements()
+            .get(id)
+            .map(|s| &s.kind)
+            .ok_or_else(invalid)
+    };
+    let formula = |id| core.formulas().get(id).map(|f| &f.kind).ok_or_else(invalid);
+    let var = |id| match core.terms().get(id).map(|t| &t.kind) {
+        Some(T::Var(v)) => Ok(*v),
+        _ => Err(invalid()),
+    };
+    let equality = |id| match formula(id)? {
+        F::Equals { left, right } => Ok((var(*left)?, var(*right)?)),
+        _ => Err(invalid()),
+    };
+    type State = BTreeMap<CoreVarId, usize>;
+    let read = |state: &State, v| state.get(&v).copied().ok_or_else(invalid);
+    let assume = |state: &mut State, (x, y)| -> Result<(), String> {
+        let (a, b) = (read(state, x)?, read(state, y)?);
+        for value in state.values_mut() {
+            if *value == b {
+                *value = a;
+            }
+        }
+        Ok(())
+    };
+    let mut state = State::new();
+    for (index, p) in entry.params.iter().enumerate() {
+        if p.var == result || state.insert(p.var, index).is_some() {
+            return Err(invalid());
+        }
+    }
+    let mut fresh = state.len();
+    let mut mutable = BTreeSet::new();
+    let (last, before) = entry.statements.split_last().ok_or_else(invalid)?;
+    for &id in before {
+        let write = |id| match stmt(id)? {
+            S::AssignLocal { target, value } if mutable.contains(target) => {
+                Ok((*target, var(*value)?))
+            }
+            _ => Err(invalid()),
+        };
+        match stmt(id)? {
+            S::Let {
+                binder,
+                value: Some(value),
+                ghost: false,
+            } => {
+                let source = read(&state, var(*value)?)?;
+                if binder.var == result || state.insert(binder.var, source).is_some() {
+                    return Err(invalid());
+                }
+                match binder.role.as_str() {
+                    "local:var" => {
+                        mutable.insert(binder.var);
+                    }
+                    "local:const" => {}
+                    _ => return Err(invalid()),
+                }
+            }
+            S::AssignLocal { .. } => {
+                let (target, from) = write(id)?;
+                state.insert(target, read(&state, from)?);
+            }
+            S::While {
+                condition,
+                invariants,
+                decreasing,
+                body,
+            } if decreasing.is_empty() && !body.is_empty() => {
+                let F::Not(test) = formula(*condition)? else {
+                    return Err(invalid());
+                };
+                let guard = equality(*test)?;
+                let mut pending: Vec<_> = invariants.iter().rev().copied().collect();
+                let mut clauses = Vec::new();
+                while let Some(clause) = pending.pop() {
+                    if let F::And(parts) = formula(clause)? {
+                        if parts.is_empty() || parts.iter().any(|p| p.index() >= clause.index()) {
+                            return Err(invalid());
+                        }
+                        pending.extend(parts.iter().rev().copied());
+                    } else {
+                        clauses.push((clause, equality(clause)?));
+                    }
+                }
+                let invariant = |phase| VcKind::LoopInvariant { phase };
+                for &(clause, (x, y)) in &clauses {
+                    require(
+                        invariant(LoopInvariantPhase::Entry),
+                        clause,
+                        read(&state, x)?,
+                        read(&state, y)?,
+                    )?;
+                }
+
+                // Cut at an arbitrary boundary. Forget all written values
+                // together, retaining aliases among the untouched bindings.
+                let steps = body
+                    .iter()
+                    .copied()
+                    .map(write)
+                    .collect::<Result<Vec<_>, _>>()?;
+                for &(target, _) in &steps {
+                    state.insert(target, fresh);
+                    fresh += 1;
+                }
+                for &(_, pair) in &clauses {
+                    assume(&mut state, pair)?;
+                }
+                // Compute one simultaneous substitution from sequential
+                // writes. After k bodies v reads the head value of W^k(v).
+                let mut sources = state.keys().map(|&v| (v, v)).collect::<BTreeMap<_, _>>();
+                for (target, from) in steps {
+                    let source = *sources.get(&from).ok_or_else(invalid)?;
+                    sources.insert(target, source);
+                }
+                let next = |v| sources.get(&v).copied().ok_or_else(invalid);
+                // Prove preservation even without exploiting the disequality.
+                for &(clause, (x, y)) in &clauses {
+                    require(
+                        invariant(LoopInvariantPhase::Preservation),
+                        clause,
+                        read(&state, next(x)?)?,
+                        read(&state, next(y)?)?,
+                    )?;
+                }
+                // Find a finite bound on iterations. Track variable identities,
+                // since equal values now may come from distinct sources later.
+                // A cycle without a guaranteed false guard fails the goal.
+                let mut pair = guard;
+                let mut seen = BTreeSet::new();
+                loop {
+                    pair = (next(pair.0)?, next(pair.1)?);
+                    let (a, b) = (read(&state, pair.0)?, read(&state, pair.1)?);
+                    if a == b || !seen.insert(pair) {
+                        require(VcKind::Termination, *test, a, b)?;
+                        break;
+                    }
+                }
+                // Include the zero-trip exit. No body-only facts escape.
+                assume(&mut state, guard)?;
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    let S::Return(Some(value)) = stmt(*last)? else {
+        return Err(invalid());
+    };
+    let returned = read(&state, var(*value)?)?;
+    for &clause in &entry.contracts.ensures {
+        let (left, right) = equality(clause)?;
+        if left != result || !entry.params.iter().any(|p| p.var == right) {
+            return Err(invalid());
+        }
+        require(
+            VcKind::AlgorithmPostcondition,
+            clause,
+            returned,
+            read(&state, right)?,
+        )?;
+    }
+    entry
+        .params
+        .iter()
+        .position(|p| state[&p.var] == returned)
+        .ok_or_else(invalid)
+}
+
 /// Materialize the same checked Core and complete raw inventory for proof and export.
 pub fn generate_source_sequent(
     check: &mizar_core::source_sequent::SourceSequentCheck<'_>,

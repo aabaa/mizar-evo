@@ -1376,21 +1376,38 @@ fn check_set_block(
             }
             (K::ReturnStatement, [_, expr, _]) => ("return", vec![value(expr)?]),
             (K::IfStatement, [_, condition, _, branch, _, _]) => {
-                ("if", vec![get(condition)?, get(branch)?])
-            }
-            (K::WhileStatement, [_, condition, _, branch, _, _]) if staged => {
-                let [stmt] = r.nodes(*branch)? else {
-                    return Err(unsupported());
-                };
-                if r.kind(*stmt)? != &K::AssignmentStatement {
+                if staged && r.nodes(*branch)?.len() != 1 {
                     return Err(unsupported());
                 }
-                ("while", vec![get(condition)?, get(branch)?])
+                ("if", vec![get(condition)?, get(branch)?])
             }
-            (K::AlgorithmStatementList, [stmt])
-                if staged && id != list && r.kind(*stmt)? == &K::AssignmentStatement =>
+            (K::WhileStatement, [_, condition, _, clauses @ .., branch, _, _]) if staged => {
+                // A nested list is either a single return or a nonempty
+                // sequence of assignments. Only the latter is a loop body.
+                if !matches!(r.nodes(*branch)?, [first, ..] if r.kind(*first)? == &K::AssignmentStatement)
+                {
+                    return Err(unsupported());
+                }
+                let mut children = vec![get(condition)?];
+                for &clause in clauses {
+                    let [keyword, expr, semi] = r
+                        .parts(clause, &K::LoopInvariantClause)
+                        .map_err(|_| unsupported())?;
+                    r.tokens(&[(keyword, "invariant"), (semi, ";")])?;
+                    children.push(get(&expr)?);
+                }
+                children.push(get(branch)?);
+                ("while", children)
+            }
+            (K::AlgorithmStatementList, steps)
+                if staged
+                    && id != list
+                    && !steps.is_empty()
+                    && steps
+                        .iter()
+                        .all(|&s| r.kind(s) == Ok(&K::AssignmentStatement)) =>
             {
-                ("body", vec![get(stmt)?])
+                ("body", steps.iter().map(get).collect::<Result<_, _>>()?)
             }
             (K::AlgorithmStatementList, statements) => {
                 let (last, before) = statements.split_last().ok_or_else(unsupported)?;

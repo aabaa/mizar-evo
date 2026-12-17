@@ -57,6 +57,8 @@ and supplies no proof, contract, body-validation or executable admission credit.
 `check_set_module` checks every Algorithm block after a mathematical prefix.
 Bind grouped parameters by declaration token and type, even when their type
 node is shared. Require an earlier original Algorithm for each executable call.
+Keep each plain invariant between the while condition and body in source order.
+Allow a nonempty list of assignments. Refuse loop decreases and justifications.
 `check_staged_definitions` excludes only separate Algorithm blocks identified
 by the driver. All other declarations still require complete proof replay.
 

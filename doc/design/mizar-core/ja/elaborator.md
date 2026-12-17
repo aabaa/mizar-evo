@@ -941,7 +941,7 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 ## Static source algorithm lowering
 
-`lower_set_module` は各 Algorithm を記述順に別々の Core に変換する。仮引数の順序、構造体を返す場合の宣言元のガード、while の条件と代入と出口を保持する。先頭の数学部分はコンパイル前に別途検査するように返す。
+`lower_set_module` は各 Algorithm を記述順に別々の Core に変換する。仮引数の順序、構造体を返す場合の宣言元のガード、while の条件、不変条件と代入の順序、出口を保持する。先頭の数学部分はコンパイル前に別途検査するように返す。
 
 `lower_module_set_algorithm` はロックされた入口を再検査し、引数・結果・局所変数の set ガード、Apply と Atom の引数順、通常の契約と分岐の戻り値を Core に保持する。
 [リンク検査](../../mizar-checker/ja/source_sequent.md) と `lower_linked_set_algorithm` は引数なしの入口、実行本体から元の import 先 Algorithm への呼出し、不等、否定、選言を扱う。単独検査では未提供の呼出し先を拒否し、契約に呼出しを許さない。[通常の値の受け渡し](../../mizar-driver/ja/cli.md#public-set-transfers) にはモジュール全体を要求する。

@@ -287,7 +287,13 @@ pub fn emit_set_transfers(
             }
             Ok(())
         };
-        if entry.params.len() > 1 {
+        if entry.params.len() > 1
+            || entry.statements.iter().any(|&id| {
+                core.algorithm_statements()
+                    .get(id)
+                    .is_some_and(|s| matches!(s.kind, S::While { .. }))
+            })
+        {
             let statement = |id| {
                 core.algorithm_statements()
                     .get(id)
@@ -323,64 +329,85 @@ pub fn emit_set_transfers(
                     }
                     _ => return Err(invalid()),
                 },
-                [init, repeat] => {
-                    let S::Let {
-                        binder,
-                        value: Some(first),
-                        ghost: false,
-                    } = statement(*init)?
-                    else {
-                        return Err(invalid());
-                    };
-                    let S::While {
-                        condition,
-                        invariants,
-                        decreasing,
-                        body,
-                    } = statement(*repeat)?
-                    else {
-                        return Err(invalid());
-                    };
-                    let [step] = body.as_slice() else {
-                        return Err(invalid());
-                    };
-                    let S::AssignLocal {
-                        target,
-                        value: next,
-                    } = statement(*step)?
-                    else {
-                        return Err(invalid());
-                    };
-                    let CoreFormulaKind::Not(test) = formula(*condition)? else {
-                        return Err(invalid());
-                    };
-                    let CoreFormulaKind::Equals { left, right } = formula(*test)? else {
-                        return Err(invalid());
-                    };
-                    let start = parameter(*first)?;
-                    let end = parameter(*right)?;
-                    // A false guard already establishes the returned equality.
-                    // A true guard copies that immutable operand, restoring the
-                    // set guard and making the next comparison false.
-                    if !invariants.is_empty()
-                        || !decreasing.is_empty()
-                        || binder.role.as_str() != "local:var"
-                        || !set_binder(core, binder)
-                        || *target != binder.var
-                        || var(*left)? != binder.var
-                        || var(*value)? != binder.var
-                        || parameter(*next)? != end
-                    {
-                        return Err(invalid());
+                _ => {
+                    use mizar_vc::vc_ir::VcKind;
+                    let index = mizar_vc::generator::generate_set_copy_conditions(
+                        core,
+                        |kind, site, a, b| {
+                            if a == b {
+                                return Ok(());
+                            }
+                            let reason = if matches!(kind, VcKind::LoopInvariant { .. }) {
+                                "algorithms.unsupported_source_types"
+                            } else {
+                                "unsupported linked verification"
+                            };
+                            Err(format!("{reason}: {kind:?} at formula {}", site.index()))
+                        },
+                    )?;
+                    // All sources are immutable handles. Rebinding a local
+                    // changes neither earlier copies nor any input.
+                    let mut body = String::new();
+                    for (i, p) in entry.params.iter().enumerate() {
+                        body.push_str(&format!("let _v{} = _x{i}; ", p.var.index()));
                     }
-                    (
-                        end,
-                        format!(
-                            "let mut v = super::Set::clone(_x{start}); while &v != _x{end} {{ v = super::Set::clone(_x{end}); }} v"
-                        ),
-                    )
+                    let assignment = |id| {
+                        let S::AssignLocal { target, value } = statement(id)? else {
+                            return Err(invalid());
+                        };
+                        Ok(format!(
+                            "_v{} = _v{}; ",
+                            target.index(),
+                            var(*value)?.index()
+                        ))
+                    };
+                    for &id in before {
+                        match statement(id)? {
+                            S::Let {
+                                binder,
+                                value: Some(value),
+                                ghost: false,
+                            } if set_binder(core, binder) => {
+                                let modifier = if binder.role.as_str() == "local:var" {
+                                    "mut "
+                                } else {
+                                    ""
+                                };
+                                body.push_str(&format!(
+                                    "let {modifier}_v{} = _v{}; ",
+                                    binder.var.index(),
+                                    var(*value)?.index()
+                                ));
+                            }
+                            S::AssignLocal { .. } => body.push_str(&assignment(id)?),
+                            S::While {
+                                condition,
+                                body: steps,
+                                ..
+                            } => {
+                                let CoreFormulaKind::Not(test) = formula(*condition)? else {
+                                    return Err(invalid());
+                                };
+                                let CoreFormulaKind::Equals { left, right } = formula(*test)?
+                                else {
+                                    return Err(invalid());
+                                };
+                                body.push_str(&format!(
+                                    "while _v{} != _v{} {{ ",
+                                    var(*left)?.index(),
+                                    var(*right)?.index()
+                                ));
+                                for &step in steps {
+                                    body.push_str(&assignment(step)?);
+                                }
+                                body.push_str("} ");
+                            }
+                            _ => return Err(invalid()),
+                        }
+                    }
+                    body.push_str(&format!("super::Set::clone(_v{})", var(*value)?.index()));
+                    (index, body)
                 }
-                _ => return Err(invalid()),
             };
             ensures(index)?;
             let args = (0..entry.params.len())
@@ -390,6 +417,17 @@ pub fn emit_set_transfers(
                 "pub fn r#{name}({}) -> super::Set {{ {body} }}\n",
                 args.join(", ")
             ));
+            if entry.params.len() == 1 {
+                if !exports.insert((module, format!("__transfer_{name}")))
+                    || available
+                        .insert(&entry.symbol, format!("r#{module}::__transfer_{name}"))
+                        .is_some()
+                {
+                    return Err(invalid());
+                }
+                rust.push_str(&format!("pub(super) fn __transfer_{name}(value: super::Set) -> super::Set {{ r#{name}(&value) }}\n"));
+                continue;
+            }
             if functions
                 .insert(
                     &entry.symbol,

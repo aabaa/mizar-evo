@@ -3164,3 +3164,270 @@ fn cargo_checks_every_body_and_policy_before_standalone_transfer() {
     f.cargo(&build, 0, "");
     assert!(f.root().join("built").exists());
 }
+
+#[test]
+fn cargo_checks_invariants_at_each_copy_boundary() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let producer = "theorem Refl: for t being set holds t = t;
+        definition let a,b,c be set;
+        algorithm route(a,b,c) -> set ensures result = c do
+          var x := a; var y := a; const saved := c;
+          while b <> x do
+            invariant x = y;
+            invariant saved = c & y = x;
+            x := b; y := x;
+          end;
+          var z := y;
+          while z <> saved do
+            invariant x = b & y = b;
+            z := saved;
+          end;
+          y := z;
+          return y;
+        end; end;
+        definition let p,q be set; algorithm shift(p,q) -> set ensures result = q do
+          var u := p; var v := p;
+          while u <> q do invariant u = u; u := v; v := q; end;
+          return u;
+        end; end;
+        definition let s be set; algorithm fixed(s) -> set ensures result = s do
+          var t := s; while t <> s do invariant t = s; t := s; end; return t;
+        end; end;";
+    let caller = "import .producer;
+        definition let p,q,r be set; algorithm forward(p,q,r) -> set
+          ensures result = p do return route(q,r,p); end; end;
+        definition let a be set; algorithm relay(a) -> set do return fixed(a); end; end;";
+    f.write("src/producer.miz", producer);
+    f.write("src/client.miz", caller);
+    f.cargo(&["mizar", "verify", "--locked", "--offline"], 0, "");
+    let invalid = "unsupported linked verification";
+    for (source, reason) in [
+        (producer.replace("var y := a", "var y := c"), "phase: Entry"),
+        (
+            producer.replace("y := x;", "y := a;"),
+            "phase: Preservation",
+        ),
+        (
+            producer.replace("x := b; y := x;", "y := x; x := b;"),
+            "phase: Preservation",
+        ),
+        (producer.replace("y = x;", "y = a;"), "phase: Preservation"),
+        (producer.replace("z := saved;", "z := y;"), "Termination"),
+        (
+            producer.replace("y := z;", "y := x;"),
+            "AlgorithmPostcondition",
+        ),
+        (
+            producer.replace("u := v; v := q;", "u := v; v := u;"),
+            "Termination",
+        ),
+        (
+            producer.replace("invariant x = y;", "invariant x = y by Refl;"),
+            "algorithms.unsupported_source_types",
+        ),
+        (producer.replace("x = y;", "x in y;"), invalid),
+        (
+            producer.replace("saved = c & y = x", "saved = c or y = x"),
+            invalid,
+        ),
+        (
+            producer.replace("y := x;", "saved := x;"),
+            "algorithms.unsupported_source_types",
+        ),
+        (
+            producer.replace("invariant x = y;", "decreasing x;"),
+            "algorithms.unsupported_source_types",
+        ),
+        (
+            producer.replace("x := b; y := x;", "return c;"),
+            "algorithms.unsupported_source_types",
+        ),
+        (
+            producer.replace(
+                "var z := y;",
+                "if y = c do x := a; y := b; end; var z := y;",
+            ),
+            "algorithms.unsupported_source_types",
+        ),
+        // Only the body sets y to c. At the zero-trip exit x=b does not imply y=c.
+        (
+            producer
+                .replace("invariant x = y;", "")
+                .replace(" & y = x", "")
+                .replace("y := x;", "y := c;")
+                .replace("invariant x = b & y = b;", "")
+                .replace("y := z;", ""),
+            "AlgorithmPostcondition",
+        ),
+    ] {
+        f.write("src/producer.miz", &source);
+        f.cargo(&build, 1, reason);
+        assert!(!f.root().join("built").exists());
+    }
+    f.write("src/producer.miz", producer);
+    f.write(
+        "src/client.miz",
+        &caller.replace("route(q,r,p)", "route(p,r,q)"),
+    );
+    f.cargo(&build, 1, invalid);
+    assert!(!f.root().join("built").exists());
+    f.write("src/client.miz", caller);
+    f.cargo(&build, 0, "");
+    f.write(
+        "probe.rs",
+        r#"use linked::{Set, producer, client};
+fn main() {
+    let zero = Set(Default::default());
+    let one = Set(std::sync::Arc::new([zero.clone()].into()));
+    for a in [&zero, &one] {
+        for b in [&zero, &one] {
+            for c in [&zero, &one] {
+                assert_eq!(&producer::route(a,b,c), c);
+                assert_eq!(&producer::shift(a,b), b);
+                assert_eq!(&client::relay(a), a);
+                assert_eq!(&client::forward(a,b,c), a);
+            }
+        }
+    }
+}"#,
+    );
+    run_linked_probe(f.root());
+}
+
+#[test]
+fn cargo_replays_imported_set_witnesses_before_build() {
+    let f = SourcePathFixture::new();
+    let manifest = "[package]\nname='base'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n";
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{}[dependencies]\nbase={{path='foundation'}}\n",
+            manifest.replace("base", "client")
+        ),
+    );
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"no native implementation\");");
+    f.write("foundation/Cargo.toml", manifest);
+    f.write("foundation/src/lib.rs", "");
+    // Replay the X-REL constructor blocks, including SetUnionDef (absent
+    // from Base #5). The later mode and registration surface is separate.
+    let relations = include_str!("../../../tests/fixtures/x-rel/foundation/src/relations.miz");
+    let relations = relations
+        .split_inclusive("end;")
+        .filter(|block| {
+            [
+                "SetUnionDef",
+                "UnorderedPairDef",
+                "OrderedPairDef",
+                "CartesianProductDef",
+                "GraphRangeDef",
+            ]
+            .iter()
+            .any(|name| block.contains(&format!("func {name}:")))
+        })
+        .collect::<String>();
+    f.write("foundation/src/relations.miz", &relations);
+    let client = "import base.relations;
+      definition let A,t be set;
+        func InsertDef: insert_one(A,t) -> set equals set_union(A,unordered_pair(t,t));
+      end;
+      definition let R,m be set;
+        func CutDef: cut_graph(R,m) -> set equals
+          set_intersection(R,cartesian_product(m,graph_range(R)));
+      end;
+      theorem Adjoin:
+        for A,t being set holds ex B being set st B = insert_one(A,t) &
+          (for p being object holds (p in B iff p in A or p = t))
+      proof
+        let A,t be set;
+        take set_union(A, unordered_pair(t,t));
+        thus thesis by InsertDef, SetUnionDef, UnorderedPairDef;
+      end;
+      theorem Intersect:
+        for A,n being set holds ex B being set st
+          for p being object holds (p in B iff p in A & p in n)
+      proof
+        let A,n be set;
+        take set_intersection(A,n);
+        thus thesis by SetIntersectionDef;
+      end;
+      theorem Restrict:
+        for R,m being set holds ex P being set st P = cut_graph(R,m) &
+          (for p being object st p in P holds p in R) &
+          (for i,x being set holds (ordered_pair(i,x) in P iff
+            ordered_pair(i,x) in R & i in m & x in graph_range(R)))
+      proof
+        let R,m be set;
+        take set_intersection(R,cartesian_product(m,graph_range(R)));
+        thus thesis by CutDef, SetIntersectionDef, CartesianProductDef, OrderedPairDef, UnorderedPairDef;
+      end;";
+    f.write("src/ops.miz", client);
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    f.cargo(&build, 0, "");
+    for bad in [
+        client.replacen("unordered_pair(t,t)", "unordered_pair(A,t)", 1),
+        client.replace("set_intersection(A,n)", "set_intersection(A,A)"),
+        client.replace(
+            "take set_intersection(R,cartesian_product(m",
+            "take set_intersection(R,cartesian_product(R",
+        ),
+        client.replace("SetUnionDef, UnorderedPairDef", "UnorderedPairDef"),
+    ] {
+        f.write("src/ops.miz", &bad);
+        f.cargo(&build, 1, "ops: kernel.theorem.unproved");
+    }
+    f.write("src/ops.miz", client);
+    f.write(
+        "foundation/src/relations.miz",
+        &relations.replace("x in A or x in B", "x in A & x in B"),
+    );
+    f.cargo(&build, 1, "ops: kernel.theorem.unproved");
+}
+
+#[test]
+fn cargo_distinguishes_supplied_witnesses_from_total_definitions() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    f.write(
+        "src/domain.miz",
+        "definition let x be set; pred Good: good(x) means x = {}; end;",
+    );
+    let branches = "import .domain;
+        theorem Hit: for x,y being set st good(x) holds ex z being set st
+            (good(x) & z = y) or (not good(x) & z = {})
+        proof let x,y be set; assume P: good(x); take y; thus thesis by P; end;
+        theorem Miss: for x,y being set st not good(x) holds ex z being set st
+            (good(x) & z = y) or (not good(x) & z = {})
+        proof let x,y be set; assume P: not good(x); take {}; thus thesis by P; end;";
+    let head = "definition let x,y be set; func SelectDef: choose(x,y) -> set";
+    let build = ["mizar", "build", "--locked", "--offline"];
+    f.write(
+        "src/client.miz",
+        &format!("{branches} {head} equals y if (good(x)) otherwise {{}}; end;"),
+    );
+    f.cargo(&build, 0, "");
+    assert!(!f.root().join("built").exists());
+    for (source, error) in [
+        (
+            branches.replace("take y;", "take x;"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            branches.replace("take {};", "take y;"),
+            "kernel.theorem.unproved",
+        ),
+        (
+            format!(
+                "{branches} {head} means (good(x) & it = y) or (not good(x) & it = {{}}); end;"
+            ),
+            "kernel.definition.existence",
+        ),
+    ] {
+        f.write("src/client.miz", &source);
+        f.cargo(&build, 1, error);
+        assert!(!f.root().join("built").exists());
+    }
+}
