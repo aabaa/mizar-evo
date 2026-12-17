@@ -1227,6 +1227,7 @@ fn dispatch(
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
             _ => format!("{}: {error}", key.name),
         })? {
+            Staged::Definitions => {}
             Staged::Rust(rust) => exports.push((key, rust)),
             Staged::Sequent(claim) => claims.push((key.name.clone(), *claim)),
         }
@@ -1255,6 +1256,7 @@ fn dispatch(
 }
 
 enum Staged {
+    Definitions,
     Rust(String),
     Sequent(Box<EvaluatedClaimClosure>),
 }
@@ -1287,7 +1289,7 @@ fn stage(
         return Err("expected a top-level 2026 module".into());
     }
     let mut policy = VerifierPolicy::development();
-    let boolean = if client.dependencies.is_empty() {
+    if client.dependencies.is_empty() {
         let mut minimum = false;
         let mut optional = false;
         for scope in [&client.workspace_policy, &client.policy] {
@@ -1304,22 +1306,25 @@ fn stage(
             .with_require_kernel_certificates(minimum)
             .with_optional_checks(Some(optional))
             .with_instance_search_limits(Some([4, 3, 0, 1]));
-        None
-    } else {
-        let dependency = client
-            .dependencies
-            .get("base")
-            .ok_or("missing base dependency")?;
-        let base = packages.get(dependency).ok_or("missing base package")?;
-        let boolean = ModuleId::new(base.package_id.clone(), ModulePath::new("boolean"));
-        Some((base, boolean))
-    };
+    }
+    // Snapshot the locked candidate inputs. Only actual import edges select
+    // external modules for verification, including imports without a call.
+    let mut dependencies = BTreeSet::new();
+    let mut pending = client.dependencies.values().collect::<Vec<_>>();
+    while let Some(dep) = pending.pop() {
+        if dependencies.insert(dep) {
+            pending.extend(packages[dep].dependencies.values());
+        }
+    }
     let mut sources = Vec::new();
-    let modules = client
-        .files
-        .iter()
-        .map(|file| (client, file.source_relative_path.as_str()))
-        .chain(boolean.as_ref().map(|(base, _)| (*base, "boolean.miz")));
+    let modules = std::iter::once(client)
+        .chain(dependencies.iter().map(|k| &packages[*k]))
+        .flat_map(|package| {
+            package
+                .files
+                .iter()
+                .map(move |f| (package, f.source_relative_path.as_str()))
+        });
     for (package, relative) in modules {
         let path = package.root.join("src").join(relative);
         let module = relative
@@ -1352,16 +1357,34 @@ fn stage(
         ),
         sources,
     )?;
+    use mizar_resolve::env::SymbolKind;
+    let hashes = loaded
+        .iter()
+        .map(|(source, input)| {
+            (
+                ModuleId::new(input.package_id.clone(), input.module_path.clone()),
+                source.source_hash,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let start = graphs.len();
-    for (source, input) in &loaded[..client.files.len()] {
-        let entry = ModuleId::new(client.package_id.clone(), input.module_path.clone());
-        let graph = if !multiple && boolean.is_none() {
-            selection.load_local(key, &entry, source.source_hash, snapshot.id, &ids)
+    let mut pending = hashes
+        .keys()
+        .filter(|m| m.package() == &client.package_id)
+        .collect::<BTreeSet<_>>();
+    if pending.len() != client.files.len() || pending.is_empty() {
+        return Err("incomplete source closure".into());
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(entry) = pending.pop_first() {
+        seen.insert(entry);
+        let graph = if !multiple && client.dependencies.is_empty() {
+            selection.load_local(key, entry, hashes[entry], snapshot.id, &ids)
         } else {
             ModuleResolver::load(
                 workspace,
-                &entry,
-                source.source_hash,
+                entry,
+                hashes[entry],
                 snapshot.id,
                 &ids,
                 &Default::default(),
@@ -1369,71 +1392,86 @@ fn stage(
         }
         .map_err(|error| {
             if multiple {
-                format!("{}: {error}", input.normalized_path.as_str())
+                format!(
+                    "src/{}.miz: {error}",
+                    entry.path().as_str().replace('.', "/")
+                )
             } else {
                 error
             }
         })?;
+        for view in graph.import_views() {
+            let (id, hash) = hashes
+                .get_key_value(view.module())
+                .ok_or("incomplete source closure")?;
+            if graph
+                .source(id)
+                .and_then(|(s, _)| s.source_context())
+                .is_none_or(|s| s.source_hash != *hash)
+            {
+                return Err("stale staging inputs".into());
+            }
+            if !seen.contains(id) {
+                pending.insert(id);
+            }
+        }
         graphs.push((graph, snapshot.id));
     }
     let owned = graphs[start..]
         .iter()
         .map(|(g, _)| (g.entry(), g))
         .collect::<BTreeMap<_, _>>();
-    // A single locked closure must account for every file. Resolver owns
-    // dependency order, including imports that have no executable call site.
-    let graph = owned
-        .values()
-        .find(|g| owned.keys().all(|id| g.source(id).is_some()))
-        .ok_or("expected one Mizar source closure")?;
-    let order = graph
-        .import_views()
-        .iter()
-        .filter_map(|view| owned.get(view.module()).copied())
-        .collect::<Vec<_>>();
-    if order.len() != client.files.len() {
-        return Err("incomplete source closure".into());
+    let has = |g: &ModuleResolver, kind| {
+        g.source(g.entry())
+            .is_some_and(|(_, symbols)| symbols.symbols().iter().any(|s| s.kind() == kind))
+    };
+    let root = owned.values().copied().find(|g| {
+        g.entry().package() == &client.package_id && owned.keys().all(|id| g.source(id).is_some())
+    });
+    // Separate library roots have no executable or theorem entry point.
+    // Keep disconnected programs and proof claims out of this route.
+    if root.is_none()
+        && owned.values().any(|g| {
+            [
+                SymbolKind::Algorithm,
+                SymbolKind::Theorem,
+                SymbolKind::Lemma,
+            ]
+            .iter()
+            .any(|&kind| has(g, kind))
+        })
+    {
+        return Err("expected one Mizar source closure".into());
+    }
+    let mut ordered = BTreeSet::new();
+    let mut order = Vec::new();
+    for g in owned.values() {
+        for view in g.import_views() {
+            if ordered.insert(view.module()) {
+                order.push(owned[view.module()]);
+            }
+        }
     }
     let current_inputs = || -> Result<(), Box<dyn std::error::Error>> {
         if &read_cargo_workspace(workspace, &toolchain)? != packages
             || default_runtime_hash(&client.root, Some(client)) != Some(inputs)
-            || order
-                .iter()
+            || owned
+                .values()
                 .any(|g| g.current_interface(snapshot.id).is_none())
         {
             return Err("stale staging inputs".into());
         }
         Ok(())
     };
-    let Some((_, boolean)) = boolean else {
-        if multiple {
-            for module in &order {
-                mizar_checker::source_sequent::check_module_references(module)
-                    .map_err(|error| format!("{}: {error}", module.entry().path().as_str()))?;
-            }
-            current_inputs()?;
-            let mut available = Vec::new();
-            let mut programs = Vec::new();
-            for module in &order {
-                if module.is_reexport_only() {
-                    continue;
-                }
-                let core =
-                    mizar_core::elaborator::lower_linked_set_algorithm(module, &available, true)
-                        .map_err(|e| format!("{}: {e}", module.entry().path().as_str()))?;
-                let (_, entry) = core.algorithms().iter().next().ok_or("missing Algorithm")?;
-                let (_, symbols) = module.source(module.entry()).ok_or("missing entry")?;
-                let original = symbols
-                    .symbols()
-                    .get(&entry.symbol)
-                    .ok_or("missing Algorithm")?;
-                available.push(entry.symbol.clone());
-                programs.push((core, original.primary_spelling()));
-            }
-            let rust = mizar_codegen::emit_set_transfers(&programs)?;
-            current_inputs()?;
-            return Ok(Staged::Rust(rust));
+    if !multiple
+        && owned.len() == 1
+        && has(order[0], SymbolKind::Theorem)
+        && !has(order[0], SymbolKind::Algorithm)
+    {
+        if !client.dependencies.is_empty() {
+            return Err("unsupported theorem dependencies".into());
         }
+        let graph = root.ok_or("expected one Mizar source closure")?;
         let (source, symbols) = graph.source(graph.entry()).ok_or("missing entry")?;
         let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
         let target = mizar_proof::claim::source_claim_identity(checked.symbols().1);
@@ -1448,13 +1486,6 @@ fn stage(
         }
         current_inputs()?;
         return Ok(Staged::Sequent(Box::new(claim)));
-    };
-    let (library, base_symbols) = graph
-        .source(&boolean)
-        .ok_or("missing base.boolean import")?;
-    let context = library.source_context().ok_or("missing Base source")?;
-    if context.source_hash != loaded[client.files.len()].0.source_hash {
-        return Err("Base source changed".into());
     }
     let project = |source: &SurfaceResolvedArena| {
         TypedArena::try_new(
@@ -1479,13 +1510,122 @@ fn stage(
     let (_, tg) = builtin_tg_interface().ok_or("missing core")?;
     let member = TgDeclarationIdentity::from_builtin("2026", tg, "core", "in")
         .ok_or("missing membership")?;
-    let foundation = check_source_boolean_foundation(
-        library,
-        &project(library)?,
-        base_symbols,
-        &boolean,
-        member,
-    )?;
+    let mut foundations = owned.keys().copied().filter(|id| {
+        id.path().as_str() == "boolean"
+            && packages
+                .iter()
+                .any(|(k, p)| k.name == "base" && &p.package_id == id.package())
+    });
+    let boolean = foundations.next();
+    if foundations.next().is_some() {
+        return Err("ambiguous Boolean foundation".into());
+    }
+    let foundation = |module: &ModuleResolver| -> Result<_, String> {
+        let (library, symbols) = module.source(module.entry()).ok_or("missing Base source")?;
+        check_source_boolean_foundation(
+            library,
+            &project(library)?,
+            symbols,
+            module.entry(),
+            member,
+        )
+    };
+    let boolean = if let Some(boolean) = boolean
+        && boolean.package() != &client.package_id
+        && owned.values().any(|g| has(g, SymbolKind::Algorithm))
+    {
+        if client
+            .dependencies
+            .get("base")
+            .is_none_or(|k| &packages[k].package_id != boolean.package())
+            || order
+                .iter()
+                .any(|g| g.entry().package() != &client.package_id && g.entry() != boolean)
+        {
+            return Err("incomplete source closure".into());
+        }
+        boolean
+    } else {
+        let mut available = Vec::new();
+        let mut programs = Vec::new();
+        current_inputs()?;
+        for module in &order {
+            let id = module.entry();
+            let package = packages
+                .values()
+                .find(|p| &p.package_id == id.package())
+                .ok_or("missing package")?;
+            if package.edition.as_str() != "2026"
+                || default_runtime_hash(&package.root, Some(package)).is_none()
+            {
+                return Err("invalid module inputs".into());
+            }
+            for scope in [&package.workspace_policy, &package.policy] {
+                for settings in std::iter::once(&scope.base).chain(scope.profiles.get("dev")) {
+                    if !settings.allow.is_empty()
+                        || settings.proof_evidence
+                        || settings.optional_checks == Some(true)
+                    {
+                        return Err("unsupported definition policy".into());
+                    }
+                }
+            }
+            if boolean == Some(id) {
+                foundation(module)?;
+                continue;
+            }
+            let describe = |e: String| format!("{}: {e}", id.path().as_str());
+            mizar_checker::source_sequent::check_module_references(module).map_err(describe)?;
+        }
+        current_inputs()?;
+        for module in &order {
+            let id = module.entry();
+            if module.is_reexport_only() || boolean == Some(id) {
+                continue;
+            }
+            let describe = |e: String| format!("{}: {e}", id.path().as_str());
+            if !module.imports().exports().is_empty() {
+                return Err(describe("algorithms.unsupported_source_types".into()).into());
+            }
+            let math = if has(module, SymbolKind::Algorithm) {
+                if id.package() != &client.package_id {
+                    return Err("unsupported external Algorithm".into());
+                }
+                let (math, blocks) = mizar_core::elaborator::lower_set_module(module, &available)
+                    .map_err(describe)?;
+                let (_, symbols) = module.source(id).ok_or("missing entry")?;
+                for core in blocks {
+                    let (_, entry) = core.algorithms().iter().next().ok_or("missing Algorithm")?;
+                    let original = symbols
+                        .symbols()
+                        .get(&entry.symbol)
+                        .ok_or("missing Algorithm")?;
+                    available.push(entry.symbol.clone());
+                    programs.push((core, original.primary_spelling()));
+                }
+                math
+            } else {
+                true
+            };
+            if math {
+                mizar_proof::status::check_staged_definitions(
+                    module,
+                    snapshot.id,
+                    &policy,
+                    &available,
+                )
+                .map_err(describe)?;
+            }
+        }
+        current_inputs()?;
+        return if programs.is_empty() {
+            Ok(Staged::Definitions)
+        } else {
+            Ok(Staged::Rust(mizar_codegen::emit_set_transfers(&programs)?))
+        };
+    };
+    let foundation = foundation(owned[boolean])?;
+    order.retain(|g| g.entry() != boolean);
     // Keep each Core, CFG and validation alive for later consumers. Only
     // checked children are available to VC, keyed by their original symbols.
     let mut slots = Vec::new();

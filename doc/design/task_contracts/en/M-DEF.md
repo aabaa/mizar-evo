@@ -5,7 +5,7 @@ Full tier, ready on M-ACT, M1a, X-REL and S-FRONT. Primary owner
 [Checker](../../mizar-checker/en/00.crate_plan.md#task-index), with
 [Resolver](../../mizar-resolve/en/00.crate_plan.md), [Kernel](../../mizar-kernel/en/00.crate_plan.md) and [Proof](../../mizar-proof/en/00.crate_plan.md).
 [M-DEF](../../todo.md#ready-order).
-Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
+EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../spec/en/06.attributes.md),
 [7.8](../../../spec/en/07.modes.md), [9.5/6/9](../../../spec/en/09.predicates.md),
 [10.3–6/12](../../../spec/en/10.functors.md), [11](../../../spec/en/11.symbol_management.md),
 [12.3 and clause ownership](../../../spec/en/12.modules_and_namespaces.md), [14.3–5](../../../spec/en/14.formulas.md), [15.2–4/8/10–11](../../../spec/en/15.statements.md), [16.3–6](../../../spec/en/16.theorems_and_proofs.md),
@@ -13,7 +13,7 @@ Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../
 
 ## Boundary
 
-Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally (2026). Preserve 2025 and both pins.
+[X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) (2026). Preserve 2025/pins.
 Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Require prior admissions,
 scoped ordered substitution, complete guards and distinct static radices.
 Local Kernel checks constructive TG extensionality, pairing, union, separation, bounded images, graph functionality and independent witnesses. No recipe/label/clause axioms.
@@ -23,7 +23,7 @@ Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
 
 ## Matrix and exit
 
-[foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) (eight families). Establish Frontend/Resolver input first. Assert refusal stage/reason.
+[foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) (eight families). Check Frontend/Resolver then refusal stage/reason.
 1. Replay full relations, projections and application across renaming and layout. Reject union projection, wrong citations or operands and lost domain.
    [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) checks nonmembership in `{}` and cited unconditional equivalents ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
    Both projections and range cuts need [complete instances](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules) from established rows.
@@ -52,4 +52,4 @@ Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
    Reject scope, skeleton and radix errors at intake. Kernel checks all instantiated guards and occurrences, child proofs, cited facts and wrong witnesses or operands.
 
 Require independent intent, specialist preflight/recheck, combined integrity/volume/sufficiency review and nine gates. Check planning/links, fmt, Clippy, policies, source/proof tests and serialized full solver regression with inventory comparison.
-next61 (1/2, two tests). Match complete guarded universal instances and explicitly cited prior closed theorems. Reject capture, missing guards/citations, changed operands and unproved producers.
+next61/64 (1/2, two source tests and one Kernel unit). Require complete guarded instances and cited checked prior closed theorems. Test swaps. Reject capture, changed operands, inconsistent repeats, missing guards/citations and unproved producers.

@@ -1081,6 +1081,11 @@ definition, route, acceptance, fact, or coverage credit is created.
 
 ## Static source algorithm lowering
 
+`lower_set_module` keeps each checked Algorithm in a separate Core in
+source order. Preserve ordered parameter binders, original Structure result
+guards and the actual while condition, assignment and exit. Report any
+mathematical prefix for separate admission before compilation.
+
 `lower_module_set_algorithm` rechecks the locked entry and retains the
 parameter, result and local set guards, ordered Apply and Atom operands,
 plain contracts and branch returns in Core. [Linked checking](../../mizar-checker/en/source_sequent.md)

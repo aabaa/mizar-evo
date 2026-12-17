@@ -4682,3 +4682,42 @@ fn set_comparison_expands_only_unconditional_constructors_in_declaration_order()
         );
     }
 }
+
+#[test]
+fn staged_functor_calls_keep_public_origins_without_implicit_implementations() {
+    let w = Workspace::new();
+    // A valid definition and a public forwarding path do not provide §11.1.6.
+    let definitions = "definition let a,b be set;
+        func Join: join_sets(a,b) -> set equals {a,b}; end;
+        definition let s be set;
+        func Keys: keys(s) -> set means for x being object holds x in it iff x in s; end;";
+    w.write("app/src/ops.miz", definitions);
+    w.write("app/src/facade.miz", "import .ops as O; export O;");
+    let client = "import .facade as F; definition let a,b be set;
+        algorithm run(a,b) -> set do return F.keys(F.join_sets(a,b)); end; end;";
+    let ids = w.check(client).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.iter().all(|id| id.module().path().as_str() == "ops"));
+    let module = w.load(client, &BTreeMap::new()).unwrap();
+    let ops = w
+        .load_entry(ids[0].module(), definitions, &BTreeMap::new())
+        .unwrap();
+    assert!(
+        check_imported_registration_views(&ops, snapshot(), &VerifierPolicy::release())
+            .unwrap()
+            .is_empty()
+    );
+    for offered in [&[][..], ids.as_slice()] {
+        assert_eq!(
+            mizar_core::elaborator::lower_set_module(&module, offered).unwrap_err(),
+            "algorithms.unsupported_source_types"
+        );
+    }
+    w.write("app/src/facade.miz", "import .ops as O;");
+    assert!(module.current_interface(snapshot()).is_none());
+    assert!(
+        w.check(client)
+            .unwrap_err()
+            .starts_with("name.unresolved: F.")
+    );
+}
