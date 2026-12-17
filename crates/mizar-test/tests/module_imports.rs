@@ -617,6 +617,114 @@ fn algorithm_assertion_replays_one_complete_imported_instance() {
     );
 }
 
+// EN §§14.5.3, 20.1.4, 20.4.2, 20.13.3. Select the final checkpoint only.
+#[test]
+fn algorithm_assertion_tracks_the_written_value() {
+    use mizar_proof::status::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "definition func Empty: zero -> set equals {}; end;
+         definition let x be set; func BoxDef: boxed(x) -> set equals {x}; end;
+         theorem Refl: for x being set holds boxed(x) = boxed(x) by BoxDef;
+         theorem Nonzero: for x being set holds boxed(x) <> zero
+         proof
+           let x be set;
+           Entry: (ex r being set st r = boxed(x) & x in r)
+           proof
+             take {x};
+             thus thesis by BoxDef;
+           end;
+           Void: (boxed(x) = zero implies ex r being set st r = zero & x in r)
+           proof
+             assume Same: boxed(x) = zero;
+             take boxed(x);
+             thus thesis by Entry, Same;
+           end;
+           thus thesis by Void, Empty;
+         end;
+         definition let x,v be set;
+           func Written: written(x,v) -> set means
+             for z being object holds z in it iff z = v & v = boxed(x);
+         end;
+         definition let k,x,y,v be set;
+           func Binding: binding(k,x,y,v) -> set means
+             for z being object holds z in it iff z = v &
+               ((k = zero & v = x) or (k <> zero & v = y));
+         end;",
+    );
+    let check = |body: &str| {
+        let client = format!(
+            "import .laws;
+            definition let k,x,y be set; algorithm select(k,x,y) -> set do
+            {body} return x; end; end;"
+        );
+        let graph = predicate_client(&w, &client);
+        check_module_references(&graph).unwrap();
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let site = source
+            .arena()
+            .iter()
+            .filter(|(_, n)| n.kind() == &K::AssertStatement)
+            .last()
+            .unwrap()
+            .0;
+        check_assertion_instance(&graph, snapshot(), &VerifierPolicy::release(), site)
+    };
+    let direct = "var v := y; assert boxed(x) <> zero by Nonzero;
+        v := boxed(x); assert v <> zero;";
+    check(direct).unwrap();
+    check(&direct.replace("boxed(x)", "boxed(v)")).unwrap();
+    let equality = "var v := y; assert boxed(x) = boxed(x) by Refl;
+        v := boxed(x); assert v = boxed(x);";
+    check(equality).unwrap();
+    let written = "var v := y; v := boxed(x); assert v in written(x,v) by Written;";
+    check(written).unwrap();
+    check(&direct.replace(
+        "assert v <>",
+        "assert v in written(x,v) by Written; assert v <>",
+    ))
+    .unwrap();
+    // The input k = zero and x <> y distinguishes the two serials.
+    let selection = "var v := y; if k = zero do v := x; end;
+        assert v in binding(k,x,y,v) by Binding;";
+    check(selection).unwrap();
+
+    for bad in [
+        // The right side after this write denotes boxed(boxed(old v)).
+        equality.replace("boxed(x)", "boxed(v)"),
+        direct.replace("v := boxed(x)", "v := zero"),
+        direct.replace("v := boxed(x)", "v := boxed(y)"),
+        direct.replace("<> zero", "= zero"),
+        direct.replace("assert v <>", "assert v = zero; assert v ="),
+        written.replace("v := boxed(x)", "v := zero"),
+        written.replace("written(x,v)", "written(y,v)"),
+        selection.replace("v := y", "v := x"),
+        selection.replace("v := x", "v := y"),
+        selection
+            .replace("v := y", "v := x")
+            .replace("do v := x", "do v := y"),
+    ] {
+        assert_eq!(check(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    for bad in [
+        direct.replace(" by Nonzero", ""),
+        direct.replace("var v", "const v"),
+        direct.replace("assert v", "assert x"),
+        direct.replace("assert v <>", "v := zero; assert v <>"),
+        direct.replace("assert v <>", "if k = x do v := zero; end; assert v <>"),
+        written.replace("by Written", "by BoxDef"),
+        selection.replace("if k", "v := x; if k"),
+    ] {
+        assert_eq!(
+            check(&bad).unwrap_err(),
+            "subset.source.unsupported_or_inconsistent",
+            "{bad}"
+        );
+    }
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. The competing theorem has no definition slot.
 #[test]
 fn definition_labels_compete_with_visible_theorems() {

@@ -1187,7 +1187,7 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 `check_assertion_instance` はロック済みグラフ、スナップショット、policy、入口の assert ノードを受け取る。
 収集前、受理前、policy と登録の再検査後に鮮度を確かめる。
-成功の範囲は現在の束縛の任意の値についての表明全体に限る。再利用可能な証拠、到達性、後続状態、契約、
+成功の範囲は[対象文列](../../mizar-checker/ja/source_sequent.md)に入る任意の値についての選択した表明全体に限る。再利用可能な証拠、到達性、契約、
 パッケージ検証や実行の結果は与えない。
 
 ## インポートした登録の証拠

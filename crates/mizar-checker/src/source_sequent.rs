@@ -488,7 +488,7 @@ fn check_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
     set_algorithm: Option<Id>,
     available: &[SymbolId],
-    set_assertion: Option<SourceRange>,
+    set_assertion: Option<(SourceRange, &[Id])>,
 ) -> Result<NameRefTable, String> {
     use crate::type_checker::TypeHeadInput::{BuiltinObject, BuiltinSet, Symbol};
     let unsupported = || "checker.unsupported-application".to_owned();
@@ -579,6 +579,9 @@ fn check_references(
         let mut results = BTreeMap::new();
         // An inferred receiver can hide a qualifier even in a bare return.
         let mut operands: Vec<_> = inferred.keys().map(|&id| (id, BuiltinObject)).collect();
+        if let Some((_, terms)) = set_assertion {
+            operands.extend(terms.iter().map(|&id| (id, BuiltinSet)));
+        }
         for (_, reference) in references.iter() {
             if reference.recovery() != RecoveryState::Normal {
                 return Err(unsupported());
@@ -795,11 +798,12 @@ fn check_references(
                 return Err("checker.arity".to_owned());
             }
             // The isolated assertion profile only abstracts plain set values.
-            if set_assertion.is_some_and(|span| {
+            if set_assertion.is_some_and(|(span, _)| {
                 let at = reference.site().range();
                 span.start <= at.start && at.end <= span.end
-            }) && (expected.iter().any(|ty| *ty != BuiltinSet)
-                || results.get(&site).is_some_and(|ty| *ty != BuiltinSet))
+            }) && !matches!(reference.resolution(), NameResolution::ResolvedBuiltin(_))
+                && (expected.iter().any(|ty| *ty != BuiltinSet)
+                    || results.get(&site).is_some_and(|ty| *ty != BuiltinSet))
             {
                 return Err(operand());
             }
@@ -3821,47 +3825,147 @@ pub fn check_staged_definitions<'a>(
     definitions(source, symbols, Some(resolver), None, algorithms)
 }
 
-/// One complete assertion at its original site. Keep the cited theorem's
-/// closure separate from the enclosing program. No program fact is assumed.
+/// Propose one complete checkpoint, with any required local proof obligations.
+/// No fact is available to a different site through this sequence.
 pub fn check_assertion_instance(
     resolver: &mizar_resolve::imports::ModuleResolver,
     site: Id,
 ) -> Result<DefinitionSequence<'_>, String> {
-    let (source, _) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let module = resolver.entry();
+    let (source, _) = resolver.source(module).ok_or_else(invalid)?;
     let r = Reader(source);
-    let [assert, formula, by, semi] = r.parts(site, &K::AssertStatement)?;
-    let [keyword, list] = r.parts(by, &K::JustificationClause)?;
-    r.tokens(&[(assert, "assert"), (keyword, "by"), (semi, ";")])?;
-    let citation = r.only(list, &K::ReferenceList)?;
     let span = r.range(site)?;
-    if !source.arena().iter().any(|(id, n)| {
-        n.kind() == &K::AlgorithmBody
-            && r.range(id)
-                .is_ok_and(|body| body.start <= span.start && span.end <= body.end)
-    }) {
+    if r.kind(site)? != &K::AssertStatement
+        || !source.arena().iter().any(|(id, n)| {
+            n.kind() == &K::AlgorithmBody
+                && r.range(id)
+                    .is_ok_and(|body| body.start <= span.start && span.end <= body.end)
+        })
+    {
         return Err(invalid());
     }
+    let atom = |expr| {
+        r.parts::<3>(
+            r.only(expr, &K::FormulaExpression)?,
+            &K::BuiltinPredicateApplication,
+        )
+    };
+    let [assert, formula, proof @ .., semi] = r.nodes(site)? else {
+        return Err(invalid());
+    };
+    r.tokens(&[(*assert, "assert"), (*semi, ";")])?;
+    let [left, op, right] = atom(*formula)?;
+    let member = r.text(op)? == "in";
+    let binding = |node, token| {
+        let name = r.identifier(token)?;
+        let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
+        Ok::<_, String>((id, name))
+    };
 
-    // Check all argument sites, including inferred locals, against their
-    // original domains. Match the resolved occurrences, never their text.
-    let references = check_references(resolver, None, &[], Some(span))?;
-    let target = |node| {
+    // Only pass over assertions, which neither write nor contribute facts.
+    // Stop at the nearest statement in this exact list, even inside a loop.
+    let mut start = site;
+    let mut operands = Vec::new();
+    let mut prior = None;
+    let mut branch = None;
+    let mut write = None;
+    let by = if member || proof.is_empty() {
+        let siblings = source
+            .arena()
+            .iter()
+            .filter(|(_, node)| node.kind() == &K::AlgorithmStatementList)
+            .find_map(|(_, node)| {
+                let list = node.children();
+                list.iter().position(|&id| id == site).map(|i| &list[..i])
+            })
+            .ok_or_else(invalid)?;
+        let mut preceding = siblings
+            .iter()
+            .rev()
+            .copied()
+            .skip_while(|&id| r.kind(id) == Ok(&K::AssertStatement));
+        start = preceding.next().ok_or_else(invalid)?;
+        let assignment = if member && r.kind(start)? == &K::IfStatement {
+            let [_, cond, _, body, _, _] = r.parts(start, &K::IfStatement)?;
+            let [a, eq, b] = atom(cond)?;
+            r.tokens(&[(eq, "=")])?;
+            operands.extend([a, b]);
+            branch = Some((a, b));
+            r.only(body, &K::AlgorithmStatementList)?
+        } else {
+            start
+        };
+        let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
+        r.tokens(&[(assign, ":="), (end, ";")])?;
+        let dest = binding(place, r.only(place, &K::Lvalue)?)?;
+        let subject = r.only(left, &K::TermExpression)?;
+        if binding(subject, r.only(subject, &K::TermReference)?)? != dest {
+            return Err(invalid());
+        }
+        let declaration = source
+            .arena()
+            .iter()
+            .find_map(|(id, node)| {
+                (node.kind() == &K::VariableDeclaration && node.children().contains(&dest.0))
+                    .then_some(id)
+            })
+            .ok_or_else(invalid)?;
+        let [kw, _, _] = r.parts(declaration, &K::VariableDeclaration)?;
+        let [_, init, default] = r.parts(dest.0, &K::VariableBinding)?;
+        r.tokens(&[(kw, "var"), (init, ":=")])?;
+        operands.extend([default, rhs, left, right]);
+        write = Some((dest, rhs, default));
+        if branch.is_some() {
+            if preceding.next() != Some(declaration) {
+                return Err(invalid());
+            }
+            for copy in [default, rhs] {
+                let var = r.only(copy, &K::TermExpression)?;
+                binding(var, r.only(var, &K::TermReference)?)?;
+            }
+        }
+        if member {
+            let [by] = proof else { return Err(invalid()) };
+            *by
+        } else {
+            start = preceding.next().ok_or_else(invalid)?;
+            let [keyword, expr, by, end] = r.parts(start, &K::AssertStatement)?;
+            r.tokens(&[(keyword, "assert"), (end, ";")])?;
+            let [a, rel, b] = atom(expr)?;
+            operands.extend([a, b]);
+            prior = Some((a, rel, b));
+            by
+        }
+    } else {
+        let [by] = proof else { return Err(invalid()) };
+        *by
+    };
+    let [keyword, list] = r.parts(by, &K::JustificationClause)?;
+    r.tokens(&[(keyword, "by")])?;
+    let citation = r.only(list, &K::ReferenceList)?;
+    let range = SourceRange {
+        start: r.range(start)?.start,
+        ..span
+    };
+    let references = check_references(resolver, None, &[], Some((range, &operands)))?;
+    let resolution = |node| {
         let mut uses = references
             .iter()
             .filter(|(_, entry)| entry.site().node() == node);
         match (uses.next(), uses.next()) {
-            (Some((_, entry)), None) => match entry.resolution() {
-                NameResolution::Resolved(t) => Ok(t.symbol()),
-                _ => Err(invalid()),
-            },
+            (Some((_, entry)), None) => Ok(entry.resolution()),
             _ => Err(invalid()),
         }
     };
-    let theorem = target(citation)?;
-    if theorem.module() == resolver.entry() || !explicit_theorem(resolver, theorem)? {
+    let target = |node| match resolution(node)? {
+        NameResolution::Resolved(t) => Ok(t.symbol()),
+        _ => Err(invalid()),
+    };
+    let law = target(citation)?;
+    if law.module() == module || !member && !explicit_theorem(resolver, law)? {
         return Err("checker.definition.citation".into());
     }
-    let (producer, env) = resolver.source(theorem.module()).ok_or_else(invalid)?;
+    let (producer, env) = resolver.source(law.module()).ok_or_else(invalid)?;
     let mut sequence = definitions(producer, env, Some(resolver), None, &[])?;
     let slot = |symbol: &SymbolId, kind| {
         sequence
@@ -3870,42 +3974,82 @@ pub fn check_assertion_instance(
             .position(|item| &item.symbol == symbol && item.kind == kind)
             .ok_or_else(invalid)
     };
-    let index = slot(theorem, S::Theorem)?;
+    let index = slot(law, if member { S::Functor } else { S::Theorem })?;
 
-    // At a single, binder-free checkpoint each visible name has one current
-    // value. A shared type node (let x,y be set) does not identify two values.
+    // Bind reads by lexical identity. RHS reads see the old value, even for
+    // x := f(x). Replace only the destination in subsequent expressions.
     let mut bindings = BTreeMap::new();
-    let mut term = |id| {
+    let mut term = |id, current: Option<&E>| {
         let head = r.only(id, &K::TermExpression)?;
-        let i = slot(target(head)?, S::Functor)?;
+        let mut variable = |var| {
+            let key = binding(var, r.only(var, &K::TermReference)?)?;
+            if let Some(value) = current
+                && write.is_some_and(|(dest, ..)| dest == key)
+            {
+                return Ok::<_, String>(value.clone());
+            }
+            let next = bindings.len();
+            Ok(E::Var(*bindings.entry(key).or_insert(next)))
+        };
         let mut args = Vec::new();
         match (r.kind(head)?, r.nodes(head)?) {
+            (K::TermReference, [name]) if write.is_some() && r.identifier(*name).is_ok() => {
+                return variable(head);
+            }
             (K::TermReference, [_]) => {}
             (K::ApplicationTerm, [_, open, terms @ .., close]) => {
                 r.tokens(&[(*open, "("), (*close, ")")])?;
                 for arg in r.separated(terms)? {
-                    let var = r.only(arg, &K::TermExpression)?;
-                    let name = r.identifier(r.only(var, &K::TermReference)?)?;
-                    let binding = resolver
-                        .binding(resolver.entry(), var, name)?
-                        .ok_or_else(invalid)?;
-                    let next = bindings.len();
-                    args.push(E::Var(*bindings.entry((binding, name)).or_insert(next)));
+                    args.push(variable(r.only(arg, &K::TermExpression)?)?);
                 }
             }
             _ => return Err(invalid()),
         }
-        Ok(E::App(i, args))
+        Ok(E::App(slot(target(head)?, S::Functor)?, args))
     };
-    let [a, op, b] = r.parts(
-        r.only(formula, &K::FormulaExpression)?,
-        &K::BuiltinPredicateApplication,
-    )?;
-    let equality = E::Eq(term(a)?.into(), term(b)?.into());
-    let goal = match r.text(op)? {
-        "=" => equality,
-        "<>" => E::Not(equality.into()),
-        _ => return Err(invalid()),
+    let compare = |a: E, op, b: E| {
+        let eq = E::Eq(a.into(), b.into());
+        match r.text(op)? {
+            "=" => Ok(eq),
+            "<>" => Ok(E::Not(eq.into())),
+            _ => Err(invalid()),
+        }
+    };
+    let goal = if let Some((_, rhs, default)) = write {
+        if let Some((a, rel, b)) = prior {
+            let before = compare(term(a, None)?, rel, term(b, None)?)?;
+            let value = term(rhs, None)?;
+            let after = compare(value.clone(), op, term(right, Some(&value))?)?;
+            E::And(before.into(), after.into())
+        } else {
+            let predicate = r.only(*formula, &K::FormulaExpression)?;
+            if !matches!(resolution(predicate)?, NameResolution::ResolvedBuiltin(b)
+                if b.builtin() == &BuiltinId::language_core("in")?)
+                || target(r.only(right, &K::TermExpression)?)? != law
+            {
+                return Err(invalid());
+            }
+            let initial = branch.map(|_| term(default, None)).transpose()?;
+            let value = term(rhs, initial.as_ref())?;
+            let set = term(right, Some(&value))?;
+            let taken = E::Member(value.into(), set.into());
+            if let (Some((a, b)), Some(initial)) = (branch, initial) {
+                let guard = E::Eq(
+                    term(a, Some(&initial))?.into(),
+                    term(b, Some(&initial))?.into(),
+                );
+                let set = term(right, Some(&initial))?;
+                let skipped = E::Member(initial.into(), set.into());
+                E::And(
+                    E::Implies(guard.clone().into(), taken.into()).into(),
+                    E::Implies(E::Not(guard.into()).into(), skipped.into()).into(),
+                )
+            } else {
+                taken
+            }
+        }
+    } else {
+        compare(term(left, None)?, op, term(right, None)?)?
     };
     sequence.assertion = Some((index, goal));
     Ok(sequence)

@@ -1215,9 +1215,10 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 
 `check_assertion_instance` takes a locked graph, snapshot, policy and the entry's
 assertion node. Check freshness before collection, before admission and after
-policy and registration replay. Success establishes the entire assertion at any
-valuation of its current bindings. It grants no reusable evidence, reachability,
-subsequent state, contract, package verification or execution result.
+policy and registration replay. Success establishes only the selected assertion
+for all inputs to the [local statement sequence](../../mizar-checker/en/source_sequent.md).
+It grants no reusable evidence, reachability, contract, package verification
+or execution result.
 
 ## Imported registration evidence
 

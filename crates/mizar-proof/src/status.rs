@@ -86,8 +86,8 @@ pub fn check_staged_definitions(
     })
 }
 
-/// Prove the selected assertion for every valuation of its current bindings.
-/// No other statement, control flow, execution or contract is certified.
+/// Prove one assertion under the checked local transitions, if any.
+/// No enclosing path, execution or contract is certified.
 pub fn check_assertion_instance(
     resolver: &mizar_resolve::imports::ModuleResolver,
     snapshot: mizar_session::BuildSnapshotId,
