@@ -12537,6 +12537,83 @@ fn algorithm_ordinary_occurrences_preserve_source_binding_targets() {
 }
 
 #[test]
+fn algorithm_local_set_identity_preserves_radix_guards_and_binding() {
+    use mizar_checker::binding_env::BindingKind;
+    use mizar_checker::type_checker::{TermKind, TermReference, TypeHeadRef, check_source_algorithm_types as check};
+    use mizar_checker::typed_ast::{TypeEntryActual, TypedArena, TypedNodeKind};
+    use mizar_core::{core_ir::{CoreAlgorithmStmtKind, CoreFormulaKind, CoreTermKind}, elaborator::lower_source_algorithms as lower};
+    use mizar_resolve::names::SourceVariableScopeResolver as Scope;
+    let config = step5c11_config();
+    let case = step5c14_return_case();
+    let inputs = |text: &str| super::super::source_registration_inputs(&config.workspace_root, &case,
+        super::super::formula_statement::step5c8_test_frontend(text)).unwrap();
+    for (radix, head) in [("object", TypeHeadRef::BuiltinObject), ("set", TypeHeadRef::BuiltinSet)] {
+        for contract in ["", " ensures result = a"] {
+            let (source, typed, symbols) = inputs(&format!("definition let a be {radix}; algorithm identity(a) -> {radix}{contract} do return a; end; end;"));
+            use mizar_resolve::names::SourceVariableTypeRadix as Radix;
+            let scope = Scope::resolve_algorithm_occurrences(&source, &symbols).unwrap();
+            assert_eq!(scope.bindings()[0].declared_type().unwrap().radix(),
+                if radix == "set" { Radix::Set } else { Radix::Object });
+            let checked = check(&source, &typed, &symbols).unwrap();
+            let inference = checked.inference();
+            assert!(inference.facts().is_empty() && inference.diagnostics().is_empty());
+            let (parameter, _) = checked.bindings().bindings().iter().find(|(_, e)| e.kind == BindingKind::DefinitionParameter).unwrap();
+            for (_, term) in inference.terms().iter() {
+                let TypeEntryActual::Known(actual) = inference.type_entries().get(term.type_entry).unwrap().actual else { panic!("unknown type") };
+                assert_eq!(inference.normalized_types().get(actual).unwrap().head, head);
+                let Some(TermReference::Binding(binding)) = term.reference else { panic!("missing binding") };
+                assert!(binding == parameter || checked.bindings().bindings().get(binding).unwrap().kind == BindingKind::Generated);
+            }
+            let core = lower(&checked).unwrap();
+            let (_, algorithm) = core.algorithms().iter().next().unwrap();
+            assert_eq!(algorithm.params.len(), 1);
+            let parameter = &algorithm.params[0];
+            let result = algorithm.result.as_ref().unwrap();
+            for binder in [parameter, result] {
+                let CoreFormulaKind::TypePred { subject, ty } = &core.formulas().get(binder.ty_guard.unwrap()).unwrap().kind else { panic!("missing guard") };
+                assert_eq!(ty.as_str(), radix);
+                assert_eq!(core.terms().get(*subject).unwrap().kind, CoreTermKind::Var(binder.var));
+            }
+            let CoreAlgorithmStmtKind::Return(Some(returned)) = core.algorithm_statements().get(algorithm.statements[0]).unwrap().kind else { panic!("missing return") };
+            assert_eq!(core.terms().get(returned).unwrap().kind, CoreTermKind::Var(parameter.var));
+            assert_eq!(algorithm.contracts.ensures.len(), usize::from(!contract.is_empty()));
+            if let Some(ensures) = algorithm.contracts.ensures.first() {
+                let CoreFormulaKind::Equals { left, right } = core.formulas().get(*ensures).unwrap().kind else { panic!("missing equality") };
+                assert_eq!(core.terms().get(left).unwrap().kind, CoreTermKind::Var(result.var));
+                assert_eq!(core.terms().get(right).unwrap().kind, CoreTermKind::Var(parameter.var));
+            }
+            let mut nodes = typed.iter().map(|(_, node)| node.clone()).collect::<Vec<_>>();
+            nodes[inference.terms().iter().next().unwrap().1.site.node().index()].kind = TypedNodeKind::new("ForgedReference");
+            assert!(check(&source, &TypedArena::try_new(typed.root(), nodes).unwrap(), &symbols).is_err());
+        }
+        let (source, typed, symbols) = inputs(&format!("definition let a be {radix}; algorithm identity(a) -> {radix} do return b; end; end;"));
+        assert!(Scope::resolve_algorithm_occurrences(&source, &symbols).is_err());
+        assert!(check(&source, &typed, &symbols).is_err());
+    }
+    for (input, output, contract, body) in [
+        ("set", "object", "", "return a;"), ("object", "set", "", "return a;"),
+        ("set", "set", " ensures result = b", "return a;"), ("set", "set", "", "var b := a; return b;"),
+        ("set", "set", " ensures result = a", "return the set;"),
+        ("set", "set", "", "if a = a do return a; else return a; end;"),
+    ] {
+        let (source, typed, symbols) = inputs(&format!("definition let a be {input}; algorithm identity(a) -> {output}{contract} do {body} end; end;"));
+        assert!(check(&source, &typed, &symbols).is_err());
+    }
+    let (source, typed, symbols) = inputs("definition let a be object; algorithm choose(a) -> object ensures result = a do return the set; end; end;");
+    let checked = check(&source, &typed, &symbols).unwrap();
+    let inference = checked.inference();
+    let choice = inference.terms().iter().find(|(_, term)| term.kind == TermKind::Choice).unwrap().1;
+    let entry = inference.type_entries().get(choice.type_entry).unwrap();
+    let TypeEntryActual::Known(actual) = entry.actual else { panic!("unknown choice type") };
+    assert_eq!(inference.normalized_types().get(actual).unwrap().head, TypeHeadRef::BuiltinSet);
+    assert_eq!(inference.normalized_types().get(entry.expected.unwrap()).unwrap().head, TypeHeadRef::BuiltinObject);
+    let core = lower(&checked).unwrap();
+    let result = core.algorithms().iter().next().unwrap().1.result.as_ref().unwrap();
+    let CoreFormulaKind::TypePred { ty, .. } = &core.formulas().get(result.ty_guard.unwrap()).unwrap().kind else { panic!("missing guard") };
+    assert_eq!(ty.as_str(), "object");
+}
+
+#[test]
 fn algorithm_formula_rhs_preserves_direct_payloads_terms_and_statement_boundaries() {
     use mizar_syntax::{SurfaceNodeKind as K, SyntaxKind as S, SurfaceFormulaPrefixOperator as P, SurfaceQuantifierKind as Q};
     let config = step5c11_config();

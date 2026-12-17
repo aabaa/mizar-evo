@@ -1249,7 +1249,7 @@ impl SourceAlgorithmCheck<'_> {
     }
 }
 
-/// Checks bounded object-result algorithms, including bare set return choices, without proof credit.
+/// Checks bounded object-result algorithms and unary set identities, without proof credit.
 pub fn check_source_algorithm_types<'a>(
     source: &SurfaceResolvedArena,
     typed: &'a crate::typed_ast::TypedArena,
@@ -1356,7 +1356,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     use mizar_resolve::names::{SourceVariableReferenceKind as R, SourceVariableScopeResolver};
     let invalid = || "algorithms.unsupported_source_types".to_owned();
     mizar_resolve::symbols::validate_source_symbol_env(source, symbols)?;
-    let type_head = if let Some((env, mode)) = boolean {
+    let mut type_head = if let Some((env, mode)) = boolean {
         if env.symbols().get(mode).is_none_or(|entry| {
             entry.kind() != SymbolKind::Mode || entry.primary_spelling() != "Boolean"
         }) {
@@ -1366,7 +1366,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     } else {
         TypeHeadInput::BuiltinObject
     };
-    let expected_head = boolean.map_or(TypeHeadRef::BuiltinObject, |(_, mode)| {
+    let mut expected_head = boolean.map_or(TypeHeadRef::BuiltinObject, |(_, mode)| {
         TypeHeadRef::Mode(mode.clone())
     });
     if !SourceVariableSemanticsChecker::source_pattern_binding_env(source, symbols)
@@ -1658,13 +1658,20 @@ fn check_source_algorithm_types_with_mode<'a>(
         return Err(invalid());
     };
     tokens(&[(*be, "be")])?;
+    let parameter_head = only(only(*parameter_type, &K::TypeExpression)?, &K::TypeHead)?;
+    let set_identity = boolean.is_none()
+        && matches!(node(parameter_head)?.kind(), K::Token(t) if t.text.as_ref() == "set");
+    if set_identity {
+        type_head = TypeHeadInput::BuiltinSet;
+        expected_head = TypeHeadRef::BuiltinSet;
+    }
     let check_type = |id| {
         let head = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
         if boolean.is_some() {
             let head = only(only(head, &K::QualifiedSymbol)?, &K::PathSegment)?;
             matches!(node(head)?.kind(), K::Token(t) if matches!(t.kind, SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol) && t.text.as_ref() == "Boolean").then_some(()).ok_or_else(invalid)
         } else {
-            tokens(&[(head, "object")])
+            tokens(&[(head, if set_identity { "set" } else { "object" })])
         }
     };
     let mut field_indices = BTreeMap::new();
@@ -1849,6 +1856,16 @@ fn check_source_algorithm_types_with_mode<'a>(
     let occurrences = SourceVariableScopeResolver::resolve_algorithm_occurrences(source, symbols)
         .map_err(|_| invalid())?;
     let body_statements = parts(*statements, &K::AlgorithmStatementList)?;
+    if set_identity {
+        let [returned] = body_statements else {
+            return Err(invalid());
+        };
+        let [keyword, expression, semi] = parts(*returned, &K::ReturnStatement)? else {
+            return Err(invalid());
+        };
+        tokens(&[(*keyword, "return"), (*semi, ";")])?;
+        only(only(*expression, &K::TermExpression)?, &K::TermReference)?;
+    }
     let contract_profile = ensures.is_some()
         || body_statements.iter().any(|statement| {
             node(*statement)
@@ -2801,6 +2818,8 @@ fn check_source_algorithm_types_with_mode<'a>(
                 range(ty)?,
                 if boolean.is_some() {
                     "Boolean"
+                } else if set_identity {
+                    "set"
                 } else {
                     "object"
                 },

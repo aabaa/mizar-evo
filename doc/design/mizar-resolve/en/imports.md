@@ -427,7 +427,10 @@ own published view in dependency order. The last view is the entry’s `imports(
 The entry's reference table uses active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A prefix segment contributes its head as one occurrence. Predicate, Functor,
-Mode and Attribute labels share the citation namespace with theorem labels.
+Mode and Attribute labels share the citation namespace with theorem and lemma labels.
+Keep the lemma role and optional status in the public signature, without a
+proof body or proof status. `references_in(Some(id))` limits occurrences to
+one entry Algorithm while retaining the module's prelude and lexical scopes.
 Prefer a completed current-module label for a bare citation. Count each
 visible imported origin once, even through several aliases or re-exports.
 Bare and qualified terms distinguish nullary Functors from named prefix

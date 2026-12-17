@@ -17113,6 +17113,191 @@ pub fn lower_source_unary_child_call(
     Ok((core, request))
 }
 
+/// Lower just the checked set entry. Following proofs never supply executable
+/// values or discharge the retained preconditions and postconditions.
+pub fn lower_module_set_algorithm(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+) -> Result<CoreIr, String> {
+    use CoreAlgorithmStmtKind as S;
+    use CoreFormulaKind as F;
+    use CoreTermKind as T;
+    let invalid = || "algorithms.core.unsupported_source".to_owned();
+    let (typed, origins) = mizar_checker::source_sequent::check_module_set_algorithm(resolver)?;
+    let root = typed.root().ok_or_else(invalid)?;
+    let symbol = origins[&root].clone();
+    let source = |id| match typed.node(id).ok_or_else(invalid)?.anchor {
+        SourceAnchor::Range(range) => Ok(CoreSourceRef::direct(range)),
+        _ => Err(invalid()),
+    };
+    let mut items = CoreItemTable::new();
+    let item = items.insert(CoreItem::new(
+        symbol.clone(),
+        CoreItemKind::Algorithm,
+        "public",
+        source(root)?,
+    ));
+    let mut terms = CoreTermTable::new();
+    let mut formulas = CoreFormulaTable::new();
+    let mut statements = CoreAlgorithmStmtTable::new();
+    let mut contracts = CoreContractSet::default();
+    let mut binders = BTreeMap::new();
+    let mut term_ids = BTreeMap::new();
+    let mut formula_ids = BTreeMap::new();
+    let mut statement_ids = BTreeMap::new();
+    let mut bodies = BTreeMap::new();
+    let mut map = CoreSourceMap::new();
+    map.item_sources.insert(item, source(root)?);
+    for (id, node) in typed.iter() {
+        let site = source(id)?;
+        let kind = node.kind.as_str();
+        let term = |id| term_ids.get(id).copied().ok_or_else(invalid);
+        let formula = |id| formula_ids.get(id).copied().ok_or_else(invalid);
+        let stmt = match (kind, node.children.as_slice()) {
+            ("parameter" | "result" | "local:var" | "local:const", children) => {
+                let var = CoreVarId::new(id.index());
+                let subject = terms.insert(CoreTerm::new(T::Var(var), site.clone()));
+                let guard = formulas.insert(CoreFormula::new(
+                    F::TypePred {
+                        subject,
+                        ty: "set".into(),
+                    },
+                    site.clone(),
+                ));
+                let binder = CoreBinder {
+                    var,
+                    role: kind.into(),
+                    ty_guard: Some(guard),
+                    source_name: None,
+                    source: site.clone(),
+                };
+                binders.insert(id, binder.clone());
+                let [value] = children else { continue };
+                S::Let {
+                    binder,
+                    value: Some(term(value)?),
+                    ghost: false,
+                }
+            }
+            ("read", [local]) => {
+                let binder = binders.get(local).ok_or_else(invalid)?;
+                term_ids.insert(id, terms.insert(CoreTerm::new(T::Var(binder.var), site)));
+                continue;
+            }
+            ("apply" | "predicate", args) => {
+                let args = args.iter().map(term).collect::<Result<_, _>>()?;
+                let target = origins[&id].clone();
+                if kind == "apply" {
+                    let apply = T::Apply {
+                        functor: target,
+                        args,
+                    };
+                    term_ids.insert(id, terms.insert(CoreTerm::new(apply, site)));
+                } else {
+                    let atom = F::Atom {
+                        predicate: target,
+                        args,
+                    };
+                    formula_ids.insert(id, formulas.insert(CoreFormula::new(atom, site)));
+                }
+                continue;
+            }
+            ("equal" | "member" | "and" | "iff", [a, b]) => {
+                let value = match kind {
+                    "equal" => F::Equals {
+                        left: term(a)?,
+                        right: term(b)?,
+                    },
+                    "member" => F::Membership {
+                        element: term(a)?,
+                        set: term(b)?,
+                    },
+                    "and" => F::And(vec![formula(a)?, formula(b)?]),
+                    _ => F::Iff {
+                        left: formula(a)?,
+                        right: formula(b)?,
+                    },
+                };
+                formula_ids.insert(id, formulas.insert(CoreFormula::new(value, site)));
+                continue;
+            }
+            ("requires" | "ensures", [clause]) => {
+                if kind == "requires" {
+                    contracts.requires.push(formula(clause)?);
+                } else {
+                    contracts.ensures.push(formula(clause)?);
+                }
+                continue;
+            }
+            ("assign", [dest, value]) => S::AssignLocal {
+                target: binders[dest].var,
+                value: term(value)?,
+            },
+            ("if", [test, body]) => S::If {
+                condition: formula(test)?,
+                then_body: bodies.remove(body).ok_or_else(invalid)?,
+                else_body: vec![],
+            },
+            ("return", [value]) => S::Return(Some(term(value)?)),
+            ("body", ids) => {
+                bodies.insert(id, ids.iter().map(|s| statement_ids[s]).collect());
+                continue;
+            }
+            ("algorithm", _) if id == root => break,
+            _ => return Err(invalid()),
+        };
+        let statement = statements.insert(CoreAlgorithmStmt {
+            owner: CoreAlgorithmId::new(0),
+            kind: stmt,
+            source: site.clone(),
+            diagnostics: vec![],
+        });
+        statement_ids.insert(id, statement);
+        map.algorithm_sources.insert(statement, site);
+    }
+    let [input, result, .., body] = typed.node(root).ok_or_else(invalid)?.children.as_slice()
+    else {
+        return Err(invalid());
+    };
+    let mut algorithms = CoreAlgorithmTable::new();
+    algorithms.insert(CoreAlgorithm {
+        declared_terminating: false,
+        item,
+        symbol,
+        params: vec![binders[input].clone()],
+        result: Some(binders[result].clone()),
+        contracts,
+        statements: bodies.remove(body).ok_or_else(invalid)?,
+        ghost_effects: vec![],
+        source: source(root)?,
+        diagnostics: vec![],
+    });
+    map.term_sources
+        .extend(terms.iter().map(|(id, t)| (id, t.source.clone())));
+    map.formula_sources
+        .extend(formulas.iter().map(|(id, f)| (id, f.source.clone())));
+    CoreIr::try_new(CoreIrParts {
+        source_id: resolver
+            .source(resolver.entry())
+            .ok_or_else(invalid)?
+            .0
+            .source_id(),
+        module_id: resolver.entry().clone(),
+        items,
+        terms,
+        formulas,
+        algorithms,
+        algorithm_statements: statements,
+        definitions: CoreDefinitionTable::new(),
+        proofs: CoreProofTable::new(),
+        proof_nodes: CoreProofNodeTable::new(),
+        generated: GeneratedOriginTable::new(),
+        obligation_seeds: ObligationSeedTable::new(),
+        source_map: map,
+        diagnostics: CoreDiagnosticTable::new(),
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// Lowers checker-authenticated bounded algorithms into existing Core statements.
 pub fn lower_source_algorithms(
     check: &mizar_checker::type_checker::SourceAlgorithmCheck<'_>,
@@ -17204,6 +17389,7 @@ pub fn lower_source_algorithms(
         };
         let predicate = match checked.normalized_types().get(ty).ok_or_else(invalid)?.head {
             TypeHeadRef::BuiltinObject => "object".to_owned(),
+            TypeHeadRef::BuiltinSet => "set".to_owned(),
             TypeHeadRef::Mode(ref symbol) => format!("mode:{symbol:?}"),
             _ => return Err(invalid()),
         };
@@ -17392,7 +17578,7 @@ pub fn lower_source_algorithms(
             ));
         }
     }
-    // The seal authenticates the written object result even without a return.
+    // The seal authenticates the written result even without a return.
     // Its implicit storage is separate from every source-declared binding.
     let result_node = only(*algorithm_node, "TypeExpression")?;
     let result_source = CoreSourceRef::direct(range(result_node)?);
@@ -17404,15 +17590,9 @@ pub fn lower_source_algorithms(
             .find_map(|(id, entry)| (entry.kind == BindingKind::Generated).then_some(id.index()))
             .unwrap_or(check.bindings().bindings().len()),
     );
-    let result_type = checked
-        .normalized_types()
-        .iter()
-        .find_map(|(_, ty)| match &ty.head {
-            TypeHeadRef::BuiltinObject => Some("object".to_owned()),
-            TypeHeadRef::Mode(symbol) => Some(format!("mode:{symbol:?}")),
-            _ => None,
-        })
-        .ok_or_else(invalid)?;
+    // These unary profiles share the parameter and result radix, even
+    // when a set-valued choice is widened on an object return.
+    let result_type = slots.first().ok_or_else(invalid)?.5.clone();
     // Parameters, result, stored components and frozen tuple operands all
     // require the same complete guard, including literal-initialized locals.
     let mut declare = |var, class, role: &str, site, source: &CoreSourceRef, ty: &str| {

@@ -1081,6 +1081,13 @@ definition, route, acceptance, fact, or coverage credit is created.
 
 ## Static source algorithm lowering
 
+`lower_module_set_algorithm` rechecks the locked entry and retains the
+parameter, result and local set guards, ordered Apply and Atom operands,
+plain contracts and branch returns in Core. The finite-set comparison emitter
+uses the resulting CFG and reports one Apply site per required symbol.
+Missing operations remain unresolved Rust names, including in unselected
+branches. This confers no representation, executable or proof admission.
+
 `lower_source_unary_child_call(&SourceUnaryChildCallCheck)` consumes the separate bounded Checker seal and returns existing CoreIr plus one `SourceUnaryChildCallRequest`. Two algorithm owners, their parameter/result binders, the callee return and the caller's selected Apply/Return retain checked identity, object guards and source provenance. An optional checked caller equality retains its exact operand ranges and provenance in existing Equals/Var rows and CoreContractSet.ensures, using the caller result and parameter slots. The request references these actual Core rows for later call substitution and normal-return work; it supplies no substitution, VC53 admission, proof/evidence adoption, promotion or execution. Existing static lowering and downstream direct-return consumers retain their profile boundaries.
 
 One top-level `ForRange` or `ForCollection` followed by return retains authenticated variable inputs, a loop-scoped immutable binder without a written type guard, equality invariants and assertion body. Bounds/domain/step are outer-scope inputs for future hidden eval-once values; omitted step remains absent metadata for default one. Collection classification, processed tracking, numeric/finite typing, hidden values and CFG/VC semantics remain deferred; semantic payload consumers refuse these shells.

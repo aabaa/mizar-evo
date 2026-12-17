@@ -48,6 +48,15 @@ identity. Citation checking authenticates the target declaration without
 inspecting proof bodies. This reference check returns the same occurrence table
 and supplies no proof, contract, body-validation or executable admission credit.
 
+`check_module_set_algorithm` checks a public unary set entry after the imports.
+Check every term against set storage, every call against its original header
+and every write against a prior mutable local. Allow initialized var/const,
+assignments, conditional returns and a final return. Preserve equality,
+membership, prefix predicates, conjunction and equivalence in plain contracts.
+The typed arena records binding edges and ordered operands with their original
+symbols. Later theorem items stay separate. Neither definitions nor clauses
+gain proof or executable status.
+
 ## Transparent header types
 
 For object/set applications, replay the [alias bindings](../../mizar-resolve/en/symbols.md#transparent-type-aliases)

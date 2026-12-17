@@ -5644,10 +5644,12 @@ impl SourceVariableScopeResolver {
                 let head = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
                 let token = only(only(head, &K::QualifiedSymbol)?, &K::PathSegment)?;
                 matches!(view(token)?.kind(), K::Token(t) if matches!(t.kind, SurfaceTokenKind::Identifier | SurfaceTokenKind::UserSymbol) && t.text.as_ref() == "Boolean")
-                    .then_some(())
+                    .then_some(SourceVariableTypeRadix::Object)
                     .ok_or_else(invalid)
+            } else if radix(id, "set").is_ok() {
+                Ok(SourceVariableTypeRadix::Set)
             } else {
-                radix(id, "object")
+                radix(id, "object").map(|()| SourceVariableTypeRadix::Object)
             }
         };
         let p = shape(
@@ -5659,7 +5661,7 @@ impl SourceVariableScopeResolver {
         let p = shape(parameter, &K::DefinitionParameter, &["let", "", ";"])?;
         let p = shape(p[1], &K::QualifiedVariableSegment, &["", "be", ""])?;
         let binder = p[0];
-        algorithm_radix(p[2])?;
+        let parameter_radix = algorithm_radix(p[2])?;
         let declaration = parts(algorithm, &K::AlgorithmDefinition)?;
         let (terminating, p) = if let [termination, rest @ ..] = declaration
             && view(*termination)?.kind() == &K::AlgorithmTerminationClause
@@ -5717,7 +5719,9 @@ impl SourceVariableScopeResolver {
             }
         }
         identifier(*name)?;
-        algorithm_radix(*result_type)?;
+        if algorithm_radix(*result_type)? != parameter_radix {
+            return Err(invalid());
+        }
         let header = shape(*parameters, &K::AlgorithmParameters, &["(", "", ")"])?[1];
         let statements = shape(*body, &K::AlgorithmBody, &["do", "", "end"])?[1];
         let mut ensures = Vec::new();
@@ -6165,7 +6169,7 @@ impl SourceVariableScopeResolver {
                 scope: scope.clone(),
                 ordinal: bindings.len(),
                 declared_type: (kind == B::DefinitionParameter).then_some(SourceVariableType {
-                    radix: SourceVariableTypeRadix::Object,
+                    radix: parameter_radix,
                     attributes: Vec::new(),
                 }),
                 arity: None,
