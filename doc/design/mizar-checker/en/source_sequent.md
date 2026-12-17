@@ -216,7 +216,20 @@ Include predicates and plain Structures. Reject ambiguous citations and
 Structure owners, including a competing nullary Mode at a type use.
 A qualified prefix call and a qualified definition citation each select through
 the written alias. Check each imported definition slot against visible label origins,
-including competing theorem labels without a slot.
+including competing theorem labels without a slot. An imported public theorem
+with explicit `by` or a supported proof block contributes a slot only by
+replaying the original module under its own imports. Keep proof steps private.
+Status markers, implicit justifications and lemma interfaces cannot supply
+imported theorem slots. Earlier local labels take priority over imported theorems.
+
+`check_assertion_instance` selects one Algorithm assertion in the locked entry.
+Check all entry references and bind its sole citation to a public theorem in
+another module. Replay that module and its dependencies in the same graph.
+Compare two set Functor terms by equality or inequality. Each term is nullary
+or applied to set variables. Use the resolved origin of each head and distinguish
+each current binding by scope and name, even under a shared type declaration.
+The resulting obligation is separate from every declaration and registration.
+
 Keep private dependencies in the Kernel sequence. A hidden Structure retains
 its slot and fields. Only visible names participate in collision checks.
 Imported producers with private existential registrations remain unsupported.

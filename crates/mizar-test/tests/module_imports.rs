@@ -371,6 +371,252 @@ theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
     );
 }
 
+// EN §§5.7–8, 9.9.3–5, 16.5. A selector keeps both its owner and its receiver.
+#[test]
+fn cited_structure_predicates_keep_their_guards_and_fields() {
+    let w = Workspace::new();
+    let check = |text: &str| {
+        let graph = predicate_client(&w, text);
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+    };
+    let source = "definition struct Entry where field value -> set; field other -> set; end; end;
+        definition let I be Entry; let x be set;
+          pred StoredDef: stored(I, x) means I.value = x; end;
+        theorem Read: for I being Entry holds for x being set st
+          (stored I, x) holds I.value = x by StoredDef;";
+    let plain = source
+        .replace("let I be Entry", "let I be set")
+        .replace("means I.value", "means I");
+    for text in [
+        source.to_owned(),
+        plain
+            .replace("I being Entry", "I being set")
+            .replace("holds I.value", "holds I"),
+        plain.replace("stored I,", "stored I.value,"),
+        source
+            .replace(
+                "I being Entry holds for x being set",
+                "x being set holds for I being Entry",
+            )
+            .replace(
+                "(stored I, x) holds I.value = x",
+                "I.value = x holds (stored I, x)",
+            ),
+    ] {
+        assert!(check(&text).unwrap().is_empty());
+    }
+    for text in [
+        source.replace("holds I.value", "holds I.other"),
+        source
+            .replace("I being Entry", "I,J being Entry")
+            .replace("holds I.value", "holds J.value"),
+        source.replace(" by StoredDef", ""),
+        source.replace(" st\n          (stored I, x)", ""),
+    ] {
+        assert_eq!(
+            check(&text).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{text}"
+        );
+    }
+}
+
+// EN §§11.2–4, 12.3–6, 16.5.1. Replay the original body once, even through a diamond.
+#[test]
+fn imported_theorems_require_the_public_checked_original() {
+    use mizar_checker::source_sequent::check_imported_definitions;
+    let w = Workspace::new();
+    let path = "app/src/laws.miz";
+    let law = "theorem Pick: for x being set holds ex y being set st y = x
+        proof let x be set; take x; thus thesis; end;";
+    let client = "import .laws, .face as F;
+        theorem Copy: for a being set holds ex b being set st b = a by F.Pick;";
+    w.write("app/src/face.miz", "import .laws; export laws;");
+    let check = |graph: &ModuleResolver| {
+        check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+    };
+    for prefix in ["", "public "] {
+        w.write(path, &format!("{prefix}{law}"));
+        for text in [client.to_owned(), client.replace("F.Pick", "Pick")] {
+            let cold = predicate_client(&w, &text);
+            let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+            for graph in [&cold, &warm] {
+                check_module_references(graph).unwrap();
+                let sequence = check_imported_definitions(graph).unwrap();
+                let [producer, goal] = sequence.items() else {
+                    panic!("one original")
+                };
+                assert_eq!(producer.symbol.module().path().as_str(), "laws");
+                assert!(sequence.proof(0).is_some());
+                assert_eq!(goal.citations, [0]);
+                assert!(check(graph).unwrap().is_empty());
+            }
+        }
+    }
+    w.write(path, law);
+    let graph = predicate_client(&w, client);
+    let saved = saved_summaries(&graph);
+    w.write(path, &law.replace("take x", "take {}"));
+    assert_eq!(check(&graph).unwrap_err(), "proof.registration.stale");
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    let trivial = client.replace("ex b being set st b = a", "a = a");
+    assert_eq!(
+        check(&predicate_client(&w, &trivial)).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for modifier in ["open", "draft", "private"] {
+        w.write(path, &format!("{modifier} {law}"));
+        assert_eq!(
+            check(&predicate_client(&w, client)).unwrap_err(),
+            "checker.definition.citation"
+        );
+    }
+    w.write(path, law);
+    w.write("app/src/other.miz", law);
+    let both = client.replace(".laws,", ".other,");
+    assert!(check(&predicate_client(&w, &both)).unwrap().is_empty());
+    reject_predicate(
+        &w,
+        &both.replace("F.Pick", "Pick"),
+        "name.ambiguous: Pick",
+        "checker.definition.ambiguous",
+    );
+    let local = format!(
+        "import .laws; {law} theorem Here: for a being set holds ex b being set st b = a by Pick;"
+    );
+    let sequence = predicate_client(&w, &local);
+    let seq = check_imported_definitions(&sequence).unwrap();
+    assert_eq!(seq.items()[2].citations, [1]);
+    assert!(check(&sequence).unwrap().is_empty());
+    w.write("app/src/face.miz", "import .laws;");
+    assert_eq!(
+        check(&predicate_client(&w, &both)).unwrap_err(),
+        "checker.definition.citation"
+    );
+}
+
+// EN §§5.8, 9.9, 16.3–5. A complete instance includes each argument and hypothesis.
+#[test]
+fn imported_structure_theorem_keeps_the_actual_tuple() {
+    let w = Workspace::new();
+    let producer = "definition struct Pair where field key -> set; field val -> set; end; end;
+        definition let A,B be Pair; let x be set;
+        pred AtDef: at_key(A,B,x) means A.key = B.val & B.val = x; end;
+        theorem Read: for A,B being Pair holds for x being set st
+          (at_key A,B,x) holds A.key = B.val & B.val = x by AtDef;";
+    w.write("app/src/laws.miz", producer);
+    let claim = "import .laws; theorem Copy: for b,a being Pair holds for y being set st
+         (at_key b,a,y) holds b.key = a.val & a.val = y by Read;";
+    let check = |text: &str| {
+        let graph = predicate_client(&w, text);
+        check_module_references(&graph).unwrap();
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+    };
+    assert!(check(claim).unwrap().is_empty());
+    for bad in [
+        claim.replace("b.key", "a.key"),
+        claim.replace("by Read", ""),
+        claim.replace(" st\n         (at_key b,a,y)", ""),
+        claim.replace("b,a,y", "a,b,y"),
+    ] {
+        assert_eq!(check(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+// EN §§16.5, 20.4.2, 20.13.3. No path premise or successful execution is required
+// for an instance true at every valuation. No enclosing program fact follows.
+#[test]
+fn algorithm_assertion_replays_one_complete_imported_instance() {
+    use mizar_proof::status::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let producer = "definition func Empty: zero -> set equals {}; end;
+        definition let a,b be set; func First: first(a,b) -> set equals a; end;
+        definition let a,b be set; func Last: last_of(a,b) -> set equals b; end;
+        theorem Same: for x being set holds first(x,x) = last_of(x,x) by First, Last;
+        theorem Guarded: for x being set st x = zero holds first(x,x) = zero by First;";
+    let path = "app/src/laws.miz";
+    w.write(path, producer);
+    let client = "import .laws as L;
+        definition let x,y be set; algorithm select(x,y) -> set do
+        var v := y;
+        if x = y do v := x; assert first(v,v) = last_of(v,v) by L.Same; end;
+        return v; end; end;";
+    let check = |graph: &ModuleResolver| {
+        let (entry, _) = graph.source(graph.entry()).unwrap();
+        let site = entry
+            .arena()
+            .iter()
+            .find(|(_, n)| n.kind() == &K::AssertStatement)
+            .unwrap()
+            .0;
+        check_assertion_instance(graph, snapshot(), &VerifierPolicy::release(), site)
+    };
+    let fresh = |text: &str| check(&predicate_client(&w, text));
+    fresh(client).unwrap();
+    let args = client.replace("v,v", "x,x");
+    fresh(&args).unwrap();
+    for bad in [
+        args.replace("x,x", "x,y"),
+        client.replace(" = last_of(v,v)", " <> last_of(v,v)"),
+        client.replace(" = last_of(v,v) by L.Same", " = zero by Guarded"),
+    ] {
+        assert_eq!(fresh(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    let shape = "subset.source.unsupported_or_inconsistent";
+    w.write("app/src/hidden.miz", "import .laws;");
+    for (bad, reason) in [
+        (client.replace(" by L.Same", ""), shape),
+        (client.replace("L.Same", "L.Same, Guarded"), shape),
+        (
+            client.replace(" = last_of(v,v)", " = last_of(v,v) & x = y"),
+            shape,
+        ),
+        (
+            client.replace("L.Same", "L.Missing"),
+            "name.unresolved: L.Missing",
+        ),
+        (
+            client.replace(".laws as L", ".laws, .hidden as L"),
+            "name.unresolved: L.Same",
+        ),
+        (
+            client.replace("first(v,v)", "first(v,absent)"),
+            "checker.operand-type",
+        ),
+        (
+            client
+                .replace("first(v,v)", "first(v,future)")
+                .replace("L.Same;", "L.Same; var future := y;"),
+            "checker.operand-type",
+        ),
+    ] {
+        assert_eq!(fresh(&bad).unwrap_err(), reason, "{bad}");
+    }
+    let graph = predicate_client(&w, client);
+    let warm = w.load(client, &saved_summaries(&graph)).unwrap();
+    check(&warm).unwrap();
+    w.write("app/src/client.miz", &args);
+    assert_eq!(check(&warm).unwrap_err(), "proof.registration.stale");
+    w.write("app/src/client.miz", client);
+    w.write(
+        path,
+        &producer.replace("let a,b be set", "let a,b be object"),
+    );
+    assert_eq!(fresh(client).unwrap_err(), "checker.operand-type");
+    w.write(path, &producer.replace("theorem Same", "open theorem Same"));
+    assert_eq!(check(&graph).unwrap_err(), "proof.registration.stale");
+    assert_eq!(fresh(client).unwrap_err(), "checker.definition.citation");
+    w.write(
+        path,
+        &producer.replace(" = last_of(x,x)", " <> last_of(x,x)"),
+    );
+    assert_eq!(
+        fresh(&client.replace(" = last_of(v,v)", " <> last_of(v,v)")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. The competing theorem has no definition slot.
 #[test]
 fn definition_labels_compete_with_visible_theorems() {

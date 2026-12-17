@@ -481,13 +481,14 @@ impl ModuleTypes<'_> {
 pub fn check_module_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<NameRefTable, String> {
-    check_references(resolver, None, &[])
+    check_references(resolver, None, &[], None)
 }
 
 fn check_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
     set_algorithm: Option<Id>,
     available: &[SymbolId],
+    set_assertion: Option<SourceRange>,
 ) -> Result<NameRefTable, String> {
     use crate::type_checker::TypeHeadInput::{BuiltinObject, BuiltinSet, Symbol};
     let unsupported = || "checker.unsupported-application".to_owned();
@@ -792,6 +793,15 @@ fn check_references(
             };
             if actuals.len() != expected.len() {
                 return Err("checker.arity".to_owned());
+            }
+            // The isolated assertion profile only abstracts plain set values.
+            if set_assertion.is_some_and(|span| {
+                let at = reference.site().range();
+                span.start <= at.start && at.end <= span.end
+            }) && (expected.iter().any(|ty| *ty != BuiltinSet)
+                || results.get(&site).is_some_and(|ty| *ty != BuiltinSet))
+            {
+                return Err(operand());
             }
             operands.extend(actuals.into_iter().zip(expected));
         }
@@ -1137,7 +1147,7 @@ fn check_set_block(
     } else if staged {
         check_module_references(resolver)?
     } else {
-        check_references(resolver, Some(algorithm), available)?
+        check_references(resolver, Some(algorithm), available, None)?
     };
     let targets = references
         .iter()
@@ -1826,6 +1836,7 @@ pub struct DefinitionItem {
 /// Opaque edition-bound candidate. No fact is active before Kernel checking.
 #[derive(Debug)]
 pub struct DefinitionSequence<'a> {
+    assertion: Option<(usize, DefinitionExpr)>,
     imported_registrations: BTreeMap<ModuleId, BTreeSet<SymbolId>>,
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
@@ -1870,6 +1881,11 @@ impl SetView {
 }
 
 impl DefinitionSequence<'_> {
+    /// Additional site obligation, never a declaration or an available fact.
+    pub fn assertion(&self) -> Option<(usize, &DefinitionExpr)> {
+        self.assertion.as_ref().map(|(i, goal)| (*i, goal))
+    }
+
     pub const fn source(&self) -> &SurfaceResolvedArena {
         self.source
     }
@@ -3108,13 +3124,22 @@ impl<'a> Definitions<'a> {
                 }
                 (name, None)
             };
-            let definition =
-                |kind| matches!(kind, S::Predicate | S::Functor | S::Mode | S::Attribute);
+            let citable = |i: usize| {
+                matches!(
+                    self.items[i].kind,
+                    S::Predicate | S::Functor | S::Mode | S::Attribute
+                ) || self.items[i].kind == S::Theorem && !self.cluster_subjects.contains_key(&i)
+            };
+            let local = qualifier.is_none()
+                && self.roots.iter().zip(&self.items).any(|(root, item)| {
+                    root.label == name && item.symbol.module() == self.r.0.module()
+                });
             let mut matches = self.roots.iter().enumerate().filter(|(i, root)| {
                 root.label == name
+                    && (!local || self.items[*i].symbol.module() == self.r.0.module())
                     && qualifier.is_none_or(|q| {
                         let item = &self.items[*i];
-                        definition(item.kind)
+                        citable(*i)
                             && self
                                 .aliases
                                 .get(&item.symbol)
@@ -3133,10 +3158,7 @@ impl<'a> Definitions<'a> {
             if self.cluster_subjects.contains_key(&index) {
                 continue;
             }
-            if item.kind == S::Theorem && item.symbol.module() != self.r.0.module() {
-                return Err("checker.definition.citation".into());
-            }
-            if definition(item.kind) && self.aliases.contains_key(&item.symbol) {
+            if citable(index) && self.aliases.contains_key(&item.symbol) {
                 let view = self.imports.ok_or_else(invalid)?;
                 let mut found = false;
                 for (binding, summary) in view.visible_surfaces().ok_or_else(invalid)? {
@@ -3374,7 +3396,18 @@ impl<'a> Definitions<'a> {
         };
         r.tokens(&[(*colon, ":")])?;
         let label = r.identifier(*label)?.to_owned();
-        if self.roots.iter().any(|root| root.label == label) {
+        if self
+            .roots
+            .iter()
+            .zip(&self.items)
+            .enumerate()
+            .any(|(index, (root, prior))| {
+                root.label == label
+                    && (prior.kind != S::Theorem
+                        || prior.symbol.module() == self.r.0.module()
+                        || self.cluster_subjects.contains_key(&index))
+            })
+        {
             return Err("checker.definition.duplicate_label".into());
         }
         let mut item = DefinitionItem {
@@ -3788,6 +3821,111 @@ pub fn check_staged_definitions<'a>(
     definitions(source, symbols, Some(resolver), None, algorithms)
 }
 
+/// One complete assertion at its original site. Keep the cited theorem's
+/// closure separate from the enclosing program. No program fact is assumed.
+pub fn check_assertion_instance(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    site: Id,
+) -> Result<DefinitionSequence<'_>, String> {
+    let (source, _) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let [assert, formula, by, semi] = r.parts(site, &K::AssertStatement)?;
+    let [keyword, list] = r.parts(by, &K::JustificationClause)?;
+    r.tokens(&[(assert, "assert"), (keyword, "by"), (semi, ";")])?;
+    let citation = r.only(list, &K::ReferenceList)?;
+    let span = r.range(site)?;
+    if !source.arena().iter().any(|(id, n)| {
+        n.kind() == &K::AlgorithmBody
+            && r.range(id)
+                .is_ok_and(|body| body.start <= span.start && span.end <= body.end)
+    }) {
+        return Err(invalid());
+    }
+
+    // Check all argument sites, including inferred locals, against their
+    // original domains. Match the resolved occurrences, never their text.
+    let references = check_references(resolver, None, &[], Some(span))?;
+    let target = |node| {
+        let mut uses = references
+            .iter()
+            .filter(|(_, entry)| entry.site().node() == node);
+        match (uses.next(), uses.next()) {
+            (Some((_, entry)), None) => match entry.resolution() {
+                NameResolution::Resolved(t) => Ok(t.symbol()),
+                _ => Err(invalid()),
+            },
+            _ => Err(invalid()),
+        }
+    };
+    let theorem = target(citation)?;
+    if theorem.module() == resolver.entry() || !explicit_theorem(resolver, theorem)? {
+        return Err("checker.definition.citation".into());
+    }
+    let (producer, env) = resolver.source(theorem.module()).ok_or_else(invalid)?;
+    let mut sequence = definitions(producer, env, Some(resolver), None, &[])?;
+    let slot = |symbol: &SymbolId, kind| {
+        sequence
+            .items
+            .iter()
+            .position(|item| &item.symbol == symbol && item.kind == kind)
+            .ok_or_else(invalid)
+    };
+    let index = slot(theorem, S::Theorem)?;
+
+    // At a single, binder-free checkpoint each visible name has one current
+    // value. A shared type node (let x,y be set) does not identify two values.
+    let mut bindings = BTreeMap::new();
+    let mut term = |id| {
+        let head = r.only(id, &K::TermExpression)?;
+        let i = slot(target(head)?, S::Functor)?;
+        let mut args = Vec::new();
+        match (r.kind(head)?, r.nodes(head)?) {
+            (K::TermReference, [_]) => {}
+            (K::ApplicationTerm, [_, open, terms @ .., close]) => {
+                r.tokens(&[(*open, "("), (*close, ")")])?;
+                for arg in r.separated(terms)? {
+                    let var = r.only(arg, &K::TermExpression)?;
+                    let name = r.identifier(r.only(var, &K::TermReference)?)?;
+                    let binding = resolver
+                        .binding(resolver.entry(), var, name)?
+                        .ok_or_else(invalid)?;
+                    let next = bindings.len();
+                    args.push(E::Var(*bindings.entry((binding, name)).or_insert(next)));
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        Ok(E::App(i, args))
+    };
+    let [a, op, b] = r.parts(
+        r.only(formula, &K::FormulaExpression)?,
+        &K::BuiltinPredicateApplication,
+    )?;
+    let equality = E::Eq(term(a)?.into(), term(b)?.into());
+    let goal = match r.text(op)? {
+        "=" => equality,
+        "<>" => E::Not(equality.into()),
+        _ => return Err(invalid()),
+    };
+    sequence.assertion = Some((index, goal));
+    Ok(sequence)
+}
+
+fn explicit_theorem(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    symbol: &SymbolId,
+) -> Result<bool, String> {
+    let (source, env) = resolver.source(symbol.module()).ok_or_else(invalid)?;
+    let entry = env.symbols().get(symbol).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let id = resolver.declaration(symbol)?;
+    Ok(entry.kind() == SymbolKind::Theorem
+        && entry.visibility() == mizar_resolve::env::Visibility::Public
+        && r.kind(id)? == &K::TheoremItem
+        && matches!(r.nodes(id)?, [kw, _, _, _, proof, _]
+            if r.text(*kw)? == "theorem" && matches!(r.kind(*proof)?, K::JustificationClause | K::ProofBlock)))
+}
+
 fn definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
@@ -3815,7 +3953,7 @@ fn definitions<'a>(
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
                 match row.declaration_kind.as_str() {
                     "attribute" | "mode" | "functor" | "predicate" => {}
-                    "registration" | "structure" if headers.is_none() => {}
+                    "registration" | "structure" | "theorem" if headers.is_none() => {}
                     _ if headers.is_some() => return Err("unsupported definition context".into()),
                     _ => continue,
                 }
@@ -3840,12 +3978,17 @@ fn definitions<'a>(
                             | (SymbolKind::Mode, "mode")
                             | (SymbolKind::Functor, "functor")
                             | (SymbolKind::Structure, "structure")
+                            | (SymbolKind::Theorem, "theorem")
                     )
                     || seen
                         .insert(symbol, (owner, row))
                         .is_some_and(|prior| prior != (owner, row))
                 {
                     return Err("checker.registration.origin".into());
+                }
+                // A header can compete for a name without contributing a proof.
+                if entry.kind() == SymbolKind::Theorem && !explicit_theorem(resolver, symbol)? {
+                    continue;
                 }
                 originals.insert(module);
                 if entry.kind() == SymbolKind::Registration {
@@ -3922,6 +4065,7 @@ fn definitions<'a>(
         return Err(invalid());
     }
     Ok(DefinitionSequence {
+        assertion: None,
         source,
         imported_registrations,
         items: d.items,
@@ -3957,6 +4101,16 @@ fn read_definitions(
             }
             header.clear();
         }
+        let id = if imports.is_some() && r.kind(id)? == &K::VisibleItem {
+            let [marker, child] = r.parts(id, &K::VisibleItem)?;
+            r.tokens(&[(r.only(marker, &K::VisibilityMarker)?, "public")])?;
+            if r.kind(child)? != &K::TheoremItem {
+                return Err(invalid());
+            }
+            child
+        } else {
+            id
+        };
         if r.kind(id)? == &K::TheoremItem {
             d.item(id, symbols, &[], &E::True)?;
             continue;

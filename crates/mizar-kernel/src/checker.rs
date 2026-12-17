@@ -5350,6 +5350,9 @@ pub fn check_definitions(
         }
         definitions::check(sequence, i).map_err(|e| format!("kernel.{e}"))?;
     }
+    if let Some((index, goal)) = sequence.assertion() {
+        definitions::assertion(sequence, index, goal).map_err(|e| format!("kernel.{e}"))?;
+    }
     Ok((1, basis))
 }
 
@@ -5698,6 +5701,23 @@ mod definitions {
             .ok_or(unproved)
     }
 
+    // The whole producer has passed. No statement, path test or other
+    // assertion supplies a premise. Check the exact unsimplified instance.
+    pub(super) fn assertion(
+        sequence: &DefinitionSequence<'_>,
+        index: usize,
+        goal: &E,
+    ) -> Result<(), &'static str> {
+        let items = sequence.items();
+        applications(sequence, items.len(), goal, &[])?;
+        let row = &items[index];
+        (row.kind == K::Theorem
+            && row.parameters.is_empty()
+            && unique_body(row).is_some_and(|law| universal_instance(law, goal)))
+        .then_some(())
+        .ok_or("theorem.unproved")
+    }
+
     // A cited formula is specialized only at a use whose full domain was
     // checked in this sequent. Never move instances across quantified scopes.
     fn theorem(items: &[DefinitionItem], citations: &[usize], mut facts: Vec<E>, goal: &E) -> bool {
@@ -5729,6 +5749,34 @@ mod definitions {
                 _ => break,
             }
         }
+        // A checked Structure parameter is still a logical guard. Specialize
+        // the cited equivalence at this sequent only, never below a binder.
+        let mut laws = Vec::new();
+        let mut pending: Vec<_> = facts.iter().chain([goal]).collect();
+        while let Some(e) = pending.pop() {
+            match e {
+                App(i, args) if citations.contains(i) => {
+                    let row = &items[*i];
+                    if row.kind == K::Predicate
+                        && row
+                            .parameters
+                            .iter()
+                            .any(|g| structure_subject(items, g).is_some())
+                        && let Some(body) = unique_body(row)
+                    {
+                        let mut law = Iff(e.clone().into(), instantiate(body, args, None).into());
+                        for guard in row.parameters.iter().rev().filter(|g| **g != True) {
+                            law = Implies(instantiate(guard, args, None).into(), law.into());
+                        }
+                        laws.push(law);
+                    }
+                }
+                Or(a, b) | And(a, b) | Implies(a, b) | Iff(a, b) => pending.extend([a.as_ref(), b]),
+                Not(p) => pending.push(p),
+                _ => {}
+            }
+        }
+        facts.extend(laws);
         let mut work = vec![goal];
         while let Some(e) = work.pop() {
             match e {

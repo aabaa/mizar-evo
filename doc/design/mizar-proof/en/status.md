@@ -1211,6 +1211,14 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 
 `check_source_definitions` checks the current edition-bound source and symbols through Checker and the [native TG rule](../../mizar-kernel/en/checker.md#local-definitions). After the same policy gate succeeds, it binds the proved registration rows to their original symbols in a temporary database. It returns the ordered local symbols only after [static view replay](../../mizar-checker/en/source_sequent.md#signed-registration-views) succeeds. It neither persists registrations nor accepts caller proof payloads.
 
+## Individual Algorithm assertions
+
+`check_assertion_instance` takes a locked graph, snapshot, policy and the entry's
+assertion node. Check freshness before collection, before admission and after
+policy and registration replay. Success establishes the entire assertion at any
+valuation of its current bindings. It grants no reusable evidence, reachability,
+subsequent state, contract, package verification or execution result.
+
 ## Imported registration evidence
 
 `check_staged_definitions` applies the same checks to the mathematical

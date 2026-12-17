@@ -1051,12 +1051,20 @@ Keep outer references, free terms and resolved symbols distinct. No witness
 escapes the comparison. Check conjuncts independently and allow a known
 disjunct. A disjunctive premise requires both cases in separate contexts.
 
-A cited earlier closed local theorem can discharge the same goal modulo
-binder renaming. Checker excludes imports and registration coherence rows.
+At a cited predicate occurrence with Structure parameters, use the admitted
+unconditional equivalence under every instantiated parameter guard.
+Collect instances from the current premises and goal outside unopened binders.
+Keep the receiver, indices and member position through simultaneous substitution.
+
+A cited earlier closed theorem can discharge the same goal modulo binder renaming.
+This includes imported proofs checked in this sequence. Exclude registration coherence rows.
 For universal premises and these theorems, infer all leading variables
 from corresponding term positions outside unopened binders. Apply one
 capture-free simultaneous substitution and require the whole formula,
 including every guard. No instance enters the global context.
+For an isolated Algorithm assertion, first check every producer row and
+the goal's applications without program premises. Require the complete goal
+to match a universal instance of the one selected theorem.
 
 At a leaf, specialize universal membership implications at known variable
 members, including derived inclusions. Bound added facts by the remaining

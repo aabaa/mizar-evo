@@ -81,13 +81,38 @@ pub fn check_staged_definitions(
     policy: &VerifierPolicy,
     algorithms: &[mizar_resolve::resolved_ast::SymbolId],
 ) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    check_locked_definitions(resolver, snapshot, policy, || {
+        mizar_checker::source_sequent::check_staged_definitions(resolver, algorithms)
+    })
+}
+
+/// Prove the selected assertion for every valuation of its current bindings.
+/// No other statement, control flow, execution or contract is certified.
+pub fn check_assertion_instance(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+    site: mizar_resolve::resolved_ast::ResolvedNodeId,
+) -> Result<(), String> {
+    check_locked_definitions(resolver, snapshot, policy, || {
+        mizar_checker::source_sequent::check_assertion_instance(resolver, site)
+    })
+    .map(|_| ())
+}
+
+fn check_locked_definitions<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+    collect: impl FnOnce() -> Result<mizar_checker::source_sequent::DefinitionSequence<'a>, String>,
+) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
     let current = || {
         resolver
             .current_interface(snapshot)
             .ok_or("proof.registration.stale")
     };
     current()?;
-    let sequence = mizar_checker::source_sequent::check_staged_definitions(resolver, algorithms)?;
+    let sequence = collect()?;
     let mut origins = std::collections::BTreeMap::new();
     for item in sequence.items() {
         let module = item.symbol.module();

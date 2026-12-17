@@ -1183,6 +1183,13 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 `check_source_definitions` は edition を照合した source と symbol を Checker と [TG 規則](../../mizar-kernel/ja/checker.md) で検査する。同一の policy 検査に成功すると、証明済みの登録を一時的なデータベースで元の symbol に結び付ける。[静的ビューの再生](../../mizar-checker/ja/source_sequent.md)後に限りローカル symbol を順に返す。登録は永続化せず、呼出側の証明データも受け付けない。
 
+## Algorithm 内の個別の表明
+
+`check_assertion_instance` はロック済みグラフ、スナップショット、policy、入口の assert ノードを受け取る。
+収集前、受理前、policy と登録の再検査後に鮮度を確かめる。
+成功の範囲は現在の束縛の任意の値についての表明全体に限る。再利用可能な証拠、到達性、後続状態、契約、
+パッケージ検証や実行の結果は与えない。
+
 ## インポートした登録の証拠
 
 `check_staged_definitions` はロックしたモジュールの数学部分に同じ検査を適用する。[ドライバ](../../mizar-driver/ja/cli.md#public-set-transfers)は別途特定した Algorithm を全件検査する。記号だけを前提や証明、実行許可には使わない。
