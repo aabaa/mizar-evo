@@ -33,7 +33,7 @@ Reject sibling failure before build and drift during build. Exercise exact/inval
 Clean only selected validated Cache blobs. Preserve siblings, sources and native outputs. Reject redirects/corruption before unlink.
 Under [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7751623880) and §21.7.5 extend existing groups and one presentation test.
 Distinguish BatSat/LRAT per member in both formats, mixed workspaces and suppression without current success.
-Measure S-SCALE workspace/package freshness at equal per-member work. No cache or acceptance changes.
+[S-SCALE next57](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091) pairs the [Codegen Nat control](../../mizar-core/en/tracer_computability.md#finite-operations-from-pilot_pair-to-pilot_reference_terms) with [locked single-source local intake](../../mizar-resolve/en/imports.md#locked-source-interfaces). Measure [both selections](../../performance_optimization_roadmap.md#cargo-workspace-freshness) at equal work per member. Preserve three rechecks and stale refusals. No caching or acceptance changes.
 
 ## Watch dispatch
 Three groups maximum. Exercise initial/repeated checks, source/policy/lock refusal and repair, exact selection, idle suppression and bounded exit.

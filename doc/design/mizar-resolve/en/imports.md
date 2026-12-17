@@ -419,6 +419,8 @@ only edition-bound primitive identity. An explicitly imported or forwarded core
 summary must exactly match the regenerated prelude. Inline predicate applications
 outside this profile fail at resolution with `name.unsupported-application`.
 
+For one CLI dispatch, Resolver’s `LockedWorkspace` exposes Build’s locked offline selection read-only. Driver can load single-source, dependency-free local members against that selection with the captured manifest and lock hashes and expected source. Imported entries still use fresh intake. The selection cannot replace any [freshness check](../../performance_optimization_roadmap.md#cargo-workspace-freshness). Extend the workspace process test to count queries and reject temporary sibling drift at each recheck without reporting sequents.
+
 The resolver composes public headers and labels with the published view. A supplied
 canonical summary must reproduce the source module, source hash and entire composed
 interface, including dependency hashes. The resolver retains the original declaration

@@ -366,6 +366,8 @@ Resolved import は source binding と、非循環 module forwarding closure 上
 
 ## Locked source interfaces
 
+Resolver の `LockedWorkspace` は CLI の実行ごとに Build がロック・オフライン条件で取得した選択内容を読み取り専用で公開する。Driver は依存がなくソースが一つのローカルメンバーに限り、取得時のマニフェストとロックのハッシュ、期待するソースを照合して読み込む。依存のある場合は従来通り再取得する。鮮度の再検査は省略しない。ワークスペース試験で照会回数を確認し、各再検査で兄弟パッケージが一時的に変わるとシークエントを出さずに拒否する。
+
 `ModuleResolver` は固定した Cargo metadata から
 各 import 元 package の自分自身の root と依存名を読み、使用箇所の解析前に到達可能な
 Session disk graph を構築する。`load_with_frontends` では読込み中に各モジュールの認証済み Frontend 出力とディスクの証人を参照できる。

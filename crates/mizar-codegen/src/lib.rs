@@ -29,14 +29,50 @@ pub mod nat_sequence {
         Ok(())
     }
 
-    /// Transfer the sequence and its new element, retaining the original prefix.
-    pub fn append(mut values: Vec<Integer>, value: Integer) -> Result<Vec<Integer>, &'static str> {
-        validate(&values)?;
-        if value.is_negative() {
-            return Err("negative Nat element");
+    /// An owned Nat prefix. No mutable element references escape validation.
+    #[derive(Clone)]
+    pub struct Validated(Vec<Integer>);
+
+    impl TryFrom<Vec<Integer>> for Validated {
+        type Error = &'static str;
+
+        fn try_from(values: Vec<Integer>) -> Result<Self, Self::Error> {
+            validate(&values)?;
+            Ok(Self(values))
         }
-        values.push(value);
-        Ok(values)
+    }
+
+    impl Validated {
+        pub fn append(&mut self, value: Integer) -> Result<(), &'static str> {
+            if value.is_negative() {
+                return Err("negative Nat element");
+            }
+            self.0.push(value);
+            Ok(())
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.0.is_empty()
+        }
+
+        pub fn len(&self) -> Integer {
+            Integer::from(self.0.len())
+        }
+
+        pub fn last_index(&self) -> Option<Integer> {
+            self.0.len().checked_sub(1).map(Integer::from)
+        }
+
+        pub fn get(&self, index: &Integer) -> Result<Option<&Integer>, &'static str> {
+            lookup(&self.0, index)
+        }
+    }
+
+    /// Transfer the sequence and its new element, retaining the original prefix.
+    pub fn append(values: Vec<Integer>, value: Integer) -> Result<Vec<Integer>, &'static str> {
+        let mut values = Validated::try_from(values)?;
+        values.append(value)?;
+        Ok(values.0)
     }
 
     pub fn len(values: &[Integer]) -> Result<Integer, &'static str> {
@@ -55,6 +91,13 @@ pub mod nat_sequence {
         index: &Integer,
     ) -> Result<Option<&'a Integer>, &'static str> {
         validate(values)?;
+        lookup(values, index)
+    }
+
+    fn lookup<'a>(
+        values: &'a [Integer],
+        index: &Integer,
+    ) -> Result<Option<&'a Integer>, &'static str> {
         if index.is_negative() {
             return Err("negative Nat index");
         }

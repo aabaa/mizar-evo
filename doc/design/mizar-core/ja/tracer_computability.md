@@ -7,4 +7,6 @@ canonical English: [capability-to-owner matrix](../en/tracer_computability.md)�
 
 A-MAP では依存名を入れ替えても 2025 年版 `evo_foundation` と 2026 年版 `base` の Cargo 識別子は異なる。 `subset` と `truth`（現 `boolean`）のソースはバイト単位で一致するが、4 つの宣言の所有元は異なる。`subset` における所属関係の参照先はそれぞれ `miz_core.in` と `core.in` である。Nat・列・Option の表現の検査には、Base 側で relations・numeric・finite のソースと表現の検証要件を 2026 年版に対応させる必要がある。
 
+§§3.0、20.9.5 に従い、Codegen の `nat_sequence::Validated` は全要素を検査したベクトルを所有する。追加時は新しい負値を変更前に拒否し、借用による取得では正確な添字を検査する。どちらも既存要素を再走査しない。生の入力は引き続き全件検査する。Foundation のグラフ対照に加え、不正な列、更新失敗、複製の独立性、巨大な添字を確認する。列長を倍増して反復追加・取得を測定し、時間の合否基準は設けない。
+
 有限列の Rust 表現例では、機械語長の参照実装と Codegen の `nat-sequence` 機能による `Vec<rug::Integer>` の操作を比較する。空列に 0 を追加し、長さ 1、最終添字 0、添字 0 の `Some(0)` と添字 1 の `None` を確認する。`pc_get` はどちらも 0 を返す。A-MAP・A-NUM を経た A-DATA の Algorithm 実行と X-STD の追加・取得の証明は未達。
