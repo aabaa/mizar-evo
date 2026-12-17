@@ -131,7 +131,10 @@ Rust コードをライブラリが取り込めるよう OUT_DIR に書く。ビ
 
 ### Public set transfers
 
-依存パッケージのない複数ファイルでは、各最上位モジュールの import 後に公開単項 set Algorithm 一つだけを認め、後続項目と契約節を拒否する。
+依存パッケージのない複数ファイルでは、再公開だけのモジュールも現行性と可視性を検査する。
+それ以外では set を返す公開単項 Algorithm 一つを要求し、後続項目と契約節を拒否する。
+直接の射影は構造体の全 set フィールドを宣言順に格納したタプルへの参照 `&Input` を受け、選択した Arc を複製する。
+転送する場合は元の構造体と Algorithm の記号を照合し、同じ型を借用する。
 依存順で全[本体](../../mizar-core/ja/elaborator.md#static-source-algorithm-lowering)と CFG を検査し、同じ固定 Cargo ビルドに渡す。
 各 const 初期化と末尾 return では、入力から始めて直前の値を一度だけ消費する。検査済み Algorithm を挟んでも帰納的に入力を保ち、要素を複製しない。
 

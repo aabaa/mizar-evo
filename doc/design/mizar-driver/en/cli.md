@@ -140,8 +140,12 @@ checks on the included module and script markers to distinguish phases.
 
 ### Public set transfers
 
-For a locked multi-file package without dependencies, require one complete public unary
-set Algorithm per top-level module after imports. Reject trailing items and all clauses.
+For a locked multi-file package without dependencies, require a complete
+public unary Algorithm returning set in each non-forwarding module.
+Pure re-exports retain their freshness and visibility checks. Reject trailing items and clauses.
+A direct projection takes `&Input`, a tuple of all the local Structure's set
+fields in declaration order. Clone the selected Arc. A forwarding call borrows
+that same type and requires the original Structure and Algorithm identities.
 Validate every [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
 and CFG in dependency order before the same frozen Cargo handoff. Each const initializer
 and final return consumes the preceding value exactly once, starting at the input.

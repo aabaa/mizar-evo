@@ -38,9 +38,9 @@ the initializing Functor of an inferred local. Its guard remains a definition
 obligation. Prefix and binary infix predicates require their declared pattern.
 Check ordered operands including repeats against the enclosing definition
 bindings in pattern or Algorithm parameter order. In the whole-module
-reference check, predicates, Functors and Algorithms returning primitive set
-can take plain public Structures. Match the resolved owner and check a
-bound receiver's direct set field at its declaration. Both set and Structure
+reference check, predicates, Functors and Algorithms returning set or a plain
+Structure can take plain public Structures. Resolve each nested field's type
+at its declaration, including through inferred local copies. Both set and Structure
 widen to object. A Structure cannot supply a set. Check every enumeration
 element as an object and the enumeration as a set. In an unconditional
 Functor `means`, check `it` at the declared primitive result type.
@@ -60,6 +60,9 @@ Algorithm symbols within executable bodies. Never accept them in clauses or infe
 availability from visibility. The standalone path has no such callees. Preserve
 result types for nested operands and initializers, including calls via aliases.
 Complete modules cannot have trailing items.
+A separate unary profile accepts a plain local Structure of set fields and
+one field return, or a single linked call forwarding the whole record.
+Require exact owner, declaration order and no clauses or other statements.
 Check every term against set storage, every call against its original header
 and every write against a prior mutable local. Allow initialized var/const,
 assignments, conditional returns and a final return. Preserve equality,

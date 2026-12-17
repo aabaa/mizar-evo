@@ -114,6 +114,10 @@ pub fn emit_set_transfers(
     use mizar_core::core_ir::CoreTermKind as T;
     let invalid = || "unsupported linked verification".to_owned();
     let mut available = std::collections::BTreeMap::new();
+    let mut projections = std::collections::BTreeMap::new();
+    if programs.is_empty() {
+        return Err(invalid());
+    }
     let mut rust = String::from(
         "#[derive(Debug,Eq,Ord,PartialEq,PartialOrd)]\npub struct Set(pub ::std::sync::Arc<::std::collections::BTreeSet<Set>>);\n",
     );
@@ -122,12 +126,95 @@ pub fn emit_set_transfers(
         if module == "Set" || !rust_identifier(module) || !rust_identifier(name) {
             return Err(invalid());
         }
-        let entry = set_entry(core).map_err(|_| invalid())?;
+        let entry = set_entry(core, true).map_err(|_| invalid())?;
         let [input] = entry.params.as_slice() else {
             return Err(invalid());
         };
         if entry.contracts != Default::default() || entry.statements.is_empty() {
             return Err(invalid());
+        }
+        if !set_binder(core, input) {
+            let Some(CoreFormulaKind::Atom { predicate, args }) = input
+                .ty_guard
+                .and_then(|id| core.formulas().get(id))
+                .map(|f| &f.kind)
+            else {
+                return Err(invalid());
+            };
+            let [subject] = args.as_slice() else {
+                return Err(invalid());
+            };
+            let is_input = |id| {
+                core.terms()
+                    .get(id)
+                    .is_some_and(|t| t.kind == T::Var(input.var))
+            };
+            let [stmt] = entry.statements.as_slice() else {
+                return Err(invalid());
+            };
+            let S::Return(Some(term)) = core
+                .algorithm_statements()
+                .get(*stmt)
+                .ok_or_else(invalid)?
+                .kind
+            else {
+                return Err(invalid());
+            };
+            if !is_input(*subject) || *name == "Input" {
+                return Err(invalid());
+            }
+            let (layout, body) = match &core.terms().get(term).ok_or_else(invalid)?.kind {
+                T::Select { selector, base }
+                    if is_input(*base) && predicate.module() == core.module_id() =>
+                {
+                    // One checked record. Tuple slots follow declaration order,
+                    // including every field the projection does not read.
+                    let fields = core
+                        .items()
+                        .iter()
+                        .filter(|(_, i)| i.kind == mizar_core::core_ir::CoreItemKind::Functor)
+                        .map(|(_, i)| &i.symbol)
+                        .collect::<Vec<_>>();
+                    let slot = fields
+                        .iter()
+                        .position(|s| *s == selector)
+                        .ok_or_else(invalid)?;
+                    (
+                        format!(
+                            "pub struct Input({});",
+                            vec!["pub super::Set"; fields.len()].join(", ")
+                        ),
+                        format!("super::Set(::std::sync::Arc::clone(&value.{slot}.0))"),
+                    )
+                }
+                T::Apply { functor, args } if matches!(args.as_slice(), [arg] if is_input(*arg)) => {
+                    let (expected, target, callee) =
+                        projections.get(functor).ok_or_else(invalid)?;
+                    if predicate != *expected {
+                        return Err(invalid());
+                    }
+                    (
+                        format!("pub use super::{target}::Input;"),
+                        format!("super::{target}::{callee}(value)"),
+                    )
+                }
+                _ => return Err(invalid()),
+            };
+            rust.push_str(&format!(
+                "pub mod r#{module} {{ {layout}
+    pub fn r#{name}(value: &Input) -> super::Set {{ {body} }}
+}}\n"
+            ));
+            if projections
+                .insert(
+                    &entry.symbol,
+                    (predicate, format!("r#{module}"), format!("r#{name}")),
+                )
+                .is_some()
+            {
+                return Err(invalid());
+            }
+            continue;
         }
         rust.push_str(&format!(
             "pub mod r#{module} {{
@@ -205,12 +292,13 @@ fn set_binder(
 
 fn set_entry(
     core: &mizar_core::core_ir::CoreIr,
+    transfer: bool,
 ) -> Result<&mizar_core::core_ir::CoreAlgorithm, String> {
     let invalid = || "algorithms.unsupported_source_types".to_owned();
     let mut algorithms = core.algorithms().iter();
     let (_, entry) = algorithms.next().ok_or_else(invalid)?;
     if entry.params.len() > 1
-        || entry.params.iter().any(|b| !set_binder(core, b))
+        || (!transfer && entry.params.iter().any(|b| !set_binder(core, b)))
         || !set_binder(core, entry.result.as_ref().ok_or_else(invalid)?)
         || algorithms.next().is_some()
         || !core.diagnostics().is_empty()
@@ -290,6 +378,66 @@ pub fn emit_set_constructors(
     Ok(rust)
 }
 
+/// Optional Rust operations for the finite Set comparison unit. The host
+/// supplies each slot correspondence explicitly. No source name selects one.
+pub const SET_GRAPH_OPERATIONS: &str = r#"
+fn graph_pair(key: Set, value: Set) -> Set {
+    Set([Set([key.clone()].into()), Set([key, value].into())].into())
+}
+
+fn graph_row(row: &Set) -> Option<(&Set, &Set)> {
+    // {{k}} encodes (k,k). Otherwise require exactly {{k},{k,v}}.
+    let single = row.0.iter().find(|s| s.0.len() == 1)?;
+    let key = single.0.first()?;
+    match row.0.len() {
+        1 => Some((key, key)),
+        2 => {
+            let both = row.0.iter().find(|s| s.0.len() == 2 && s.0.contains(key))?;
+            Some((key, both.0.iter().find(|v| *v != key)?))
+        }
+        _ => None,
+    }
+}
+
+fn graph_get(graph: Set, key: Set) -> Set {
+    let mut hits = graph.0.iter().filter_map(graph_row)
+        .filter(|(k, _)| **k == key).map(|(_, v)| v);
+    match (hits.next(), hits.next()) {
+        (Some(value), None) => value.clone(),
+        _ => Set(Default::default()),
+    }
+}
+
+fn graph_sequence(graph: &Set) -> Option<(Set, Vec<&Set>)> {
+    let mut rows = std::collections::BTreeMap::new();
+    for row in &graph.0 {
+        let (k, v) = graph_row(row)?;
+        if rows.insert(k, v).is_some() { return None; }
+    }
+    let mut n = Set(Default::default());
+    let mut values = Vec::new();
+    while !rows.is_empty() {
+        values.push(rows.remove(&n)?);
+        n.0.insert(n.clone());
+    }
+    Some((n, values))
+}
+
+fn graph_length(graph: Set) -> Set {
+    graph_sequence(&graph).map_or_else(|| Set(Default::default()), |(n, _)| n)
+}
+
+fn graph_concat(mut left: Set, right: Set) -> Set {
+    let (Some((mut n, _)), Some((_, values))) =
+        (graph_sequence(&left), graph_sequence(&right)) else { return Set(Default::default()) };
+    for v in values {
+        left.0.insert(graph_pair(n.clone(), v.clone()));
+        n.0.insert(n.clone());
+    }
+    left
+}
+"#;
+
 /// Emit a finite-set comparison unit, never an admitted export. Each required
 /// opN is intentionally undefined. Its representative Apply site binds N to
 /// an original symbol, including dependencies on paths the host never takes.
@@ -318,7 +466,7 @@ pub fn emit_linked_set_comparison(
     let mut operations = vec![];
     let mut helpers = std::collections::BTreeMap::new();
     for (index, core) in programs.iter().enumerate() {
-        let entry = set_entry(core)?;
+        let entry = set_entry(core, false)?;
         let name = if index + 1 == programs.len() {
             "evaluate".into()
         } else {

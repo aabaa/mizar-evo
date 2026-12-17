@@ -1051,6 +1051,13 @@ Keep outer references, free terms and resolved symbols distinct. No witness
 escapes the comparison. Check conjuncts independently and allow a known
 disjunct. A disjunctive premise requires both cases in separate contexts.
 
+A cited earlier closed local theorem can discharge the same goal modulo
+binder renaming. Checker excludes imports and registration coherence rows.
+For universal premises and these theorems, infer all leading variables
+from corresponding term positions outside unopened binders. Apply one
+capture-free simultaneous substitution and require the whole formula,
+including every guard. No instance enters the global context.
+
 At a leaf, specialize universal membership implications at known variable
 members, including derived inclusions. Bound added facts by the remaining
 proof budget and retire used rules before opening existential consequences.

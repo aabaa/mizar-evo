@@ -4056,6 +4056,85 @@ fn definition_quantified_premises() {
 }
 
 #[test]
+fn definition_cited_theorems_require_a_checked_complete_instance() {
+    let zero = "definition func Zero: void -> set equals {}; end;";
+    let law = "theorem Empty: for x being set holds not x in void by Zero;";
+    let proof = format!("{zero} {law}");
+    let use_law = "theorem Again: for u being set holds not u in void by Empty;";
+    for next in [use_law, "theorem At: not {void} in void by Empty;"] {
+        let text = format!("{proof} {next}");
+        let output = local_source_frontend("relations", &text);
+        let (arena, symbols) = resolve_local(&output).unwrap();
+        let check = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::release());
+        let ids = check().unwrap();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(check().unwrap(), ids);
+        // True proposition, but the supplied evidence no longer proves it.
+        assert_eq!(
+            admit(&text.replace(" by Empty", "")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+        assert_eq!(
+            admit(&text.replace(" by Zero", "")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+    // False for u = {}, since {} is an element of the singleton {{}}.
+    let wrong = use_law.replace("in void", "in {void}");
+    assert_eq!(
+        admit(&format!("{proof} {wrong}")).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    assert_eq!(
+        admit(&format!("{zero} {use_law} {law}")).unwrap_err(),
+        "checker.definition.citation"
+    );
+    // A registration coherence row is not a citable source theorem.
+    let registration = "definition let x be set;
+        attr Warm: x is warm means x = x;
+        attr Bright: x is bright means x = x; end;
+        registration cluster Rule: warm -> bright for set; coherence by Bright; end;";
+    assert_eq!(admit(registration).unwrap().len(), 3);
+    assert_eq!(
+        admit(&format!(
+            "{registration} theorem Cite: for x being set holds x = x by Rule;"
+        ))
+        .unwrap()
+        .len(),
+        4
+    );
+    assert_eq!(
+        admit(&format!(
+            "{registration} theorem Again: for x being warm set holds x is bright by Rule;"
+        ))
+        .unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+}
+
+#[test]
+fn definition_whole_instances_match_ordered_terms_and_guards() {
+    let goal = "theorem Instance: for A,B,x,y being set st
+        (for a,b being set st a in A & b in B holds a = b or b in a)
+        holds {x} in A & y in B implies {x} = y or y in {x};";
+    assert_eq!(admit(goal).unwrap().len(), 1);
+    let equality = "theorem Inst: for x,y being set st (for p being set holds p = y) holds x = y;";
+    assert_eq!(admit(equality).unwrap().len(), 1);
+    for bad in [
+        goal.replace("{x} in A & ", ""),
+        goal.replace("{x} in A", "{y} in A"),
+        goal.replace("{x} = y", "{x} = x"),
+        goal.replace("y in {x};", "y in x;"),
+        goal.replace("a in A", "a in A & b in A"),
+        "theorem Escape: for A being set st (for x being set holds ex y being set st x = y)
+            holds ex y being set st for x being set holds x = y;"
+            .into(),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
 fn definition_universal_membership_instances() {
     let step = "theorem Step: for i, m, h being set st
         (for p being object holds p in m iff p in i or p = i)

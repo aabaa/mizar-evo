@@ -469,6 +469,15 @@ signature comparisons for shadowing. The token-only `signature` query
 rejects such domains. A bound Structure receiver hides a module qualifier.
 Bind `it` only within its own unconditional Functor `means` formula.
 
+Include the original owner of a plain Structure Algorithm result in the signature.
+In a proof block, a labelled proposition becomes visible after its statement ends.
+Bare citations in the block and its children use that scope. Reject competing labels.
+Local evidence never enters the module symbol table. Bindings from `let`, `consider` and
+`given` apply to their conditions and subsequent uses within the block.
+`references_and_selectors` reports fields on inferred locals hiding qualifiers
+so Checker can require the original field even on a bare return.
+`is_reexport_only` requires just imports and exports, including an export.
+
 Registration headers include preceding parameters and carry no proof status. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.
 
 Attached checker roots and nested data calls use the same locked original Algorithm references as body calls. Recipe arguments resolve in header scope with the generated result available; body locals remain unavailable. Following ordinary local theorem applications and earlier theorem citations keep their existing identities.

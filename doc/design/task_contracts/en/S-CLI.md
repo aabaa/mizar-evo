@@ -9,51 +9,52 @@ Apply [S-CLI](../../todo.md#ready-order), [§§23.0–5](../../../spec/en/23.pac
 and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md).
 Follow the [command and test boundary](../../mizar-driver/en/cli.md#cargo-staging-prototype) and [isolated runtime](../../mizar-driver/en/driver.md#local-boolean-runtime).
 Use [locked identity](../../mizar-build/en/planner.md#cargo-package-identity), Session capture and the [import view](../../mizar-resolve/en/imports.md#published-import-view).
-Stage the validated executable before [proof](../../mizar-proof/en/policy.md#claim-closure).
+Stage validated executable before [proof](../../mizar-proof/en/policy.md#claim-closure).
 No second resolver, policy, trusted execution, retained evidence, rewrite, public diagnostic, intent, schema or trace change.
 Keep [§23](../../spec_coverage_audit.md#coverage-matrix) partial. S-CLI retains general modules/tools, A-PACK distribution, S-CACHE reuse.
 
 ## Matrix and exit
 [Driver process tests](../../../../crates/mizar-driver/tests/cli.rs), six groups maximum. Start with [computation](../../../../tests/fixtures/a-bool/computation.miz) and real [Base](../../../../tests/fixtures/x-base2026/foundation/src/boolean.miz).
-Locked offline check evaluates every call without build.rs. Build consumes OUT_DIR, preserves inputs, refuses recursion, repeats warm and rebuilds changed exports.
+Evaluate every call locked/offline without build.rs. Build consumes OUT_DIR, preserves inputs, refuses recursion, repeats warm and rebuilds changed exports.
 Reject bad flags, unsupported selection, legacy/missing/stale locks, Cargo failure and mid-build drift even after success.
 Reject [wrong return](../../../../tests/fixtures/a-bool/wrong-literal.miz) at validation and wrong goal at Proof before compilation.
-Preserve runtime and boolean_validation controls including cancellation, corruption, isolation and policy.
+Preserve runtime/boolean_validation controls including cancellation/corruption/isolation/policy.
 Require independent intent, soundness, specialist diff and combined reviews, nine gates, planning, links, fmt, Driver/workspace Clippy, both policies, Driver, Boolean and genuine-solver full regression.
 
 ## Local theorem dispatch
-[M1a](M1a.md) §§16.2/5, 21.7. Require the complete locked module, one snapshot, matching development decision and current source, policy and Cargo inputs through completion.
-Keep M1a trust/limits. No imports, compilation or publication. Five groups maximum plus [M1a tests](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs).
-First check [subset](../../../../tests/fixtures/x-base2026/foundation/src/subset.miz) and [local theorem](../../todo.md#first-source-pairs-to-freeze) offline without build.rs. Repeat renamed.
+[M1a](M1a.md) §§16.2/5, 21.7. Require one complete locked module and snapshot, matching development decision and source/policy/Cargo freshness throughout.
+Keep M1a trust/limits. No imports, compilation or publication. Five groups plus [M1a tests](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs).
+Check [subset](../../../../tests/fixtures/x-base2026/foundation/src/subset.miz) and [local theorem](../../todo.md#first-source-pairs-to-freeze) offline without build.rs. Repeat renamed.
 Remove one inclusion for Vampire non-proof. Reject missing citation before search, extra statements, stronger minima despite overrides and unsupported allowances.
 
 ## Workspace dispatch
-Four groups maximum plus [Cache Store](../../mizar-cache/en/cache_store.md) tests. First verify locked offline virtual math/Boolean members before compilation, preserving per-member limits.
-Reject sibling failure before build and drift during build. Exercise exact/invalid selection, deterministic context, obsolete authority and read-only formatting without proof.
+Four groups plus [Cache Store](../../mizar-cache/en/cache_store.md) tests. Verify locked offline virtual math/Boolean members before compilation within member limits.
+Reject sibling failure before build and drift during build. Test exact/invalid selection, determinism, obsolete authority and proof-free read-only formatting.
 Clean only selected validated Cache blobs. Preserve siblings, sources and native outputs. Reject redirects/corruption before unlink.
 Under [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7751623880) and §21.7.5 extend existing groups and one presentation test.
 Distinguish BatSat/LRAT per member in both formats, mixed workspaces and suppression without current success.
 [S-SCALE next57](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091) pairs the [Codegen Nat control](../../mizar-core/en/tracer_computability.md#finite-operations-from-pilot_pair-to-pilot_reference_terms) with [locked single-source local intake](../../mizar-resolve/en/imports.md#locked-source-interfaces). Measure [both selections](../../performance_optimization_roadmap.md#cargo-workspace-freshness) at equal work per member. Keep three rechecks, refusals and cache/acceptance boundaries.
 
 ## Watch dispatch
-Three groups maximum. Exercise initial/repeated checks, source/policy/lock refusal and repair, exact selection, idle suppression and bounded exit.
+Three groups. Test initial/repeated checks, source/policy/lock refusal/repair, exact selection, idle suppression and bounded exit.
 Change an import mid-check. Report only current results without compilation.
 
 ## Analysis and refinement registration
-[18F-012](../../phase4/successor-index.tsv), [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement), two groups maximum. Register seven tools once.
+[18F-012](../../phase4/successor-index.tsv), [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement), two groups. Register seven tools once.
 Check discovery, options/defaults, unavailable services (human/JSON), untouched inputs and no build. Reject duplicates, conflicts, missing/invalid values, foreign flags and --rdeps.
 S-DEPS owns graph/API results, S-REFINE rewrites/rechecks. No semantic credit.
 
 ## Same-package Algorithm imports
 Full for [A-CALL](A-CALL.md) integration (§§12.1–6, 20.1.1, 20.4.1, 20.7.2, 20.9.2, 20.13.1, 23.0–5).
-Keep single-file limits. Capture all owned sources together. Require one covering locked import closure, original identities, visibility and freshness through host compilation.
-Check in dependency order. Stage all supported public Boolean bodies and verify every computation theorem before one build. No assumptions, new proof rule or nested E5.
+Keep single-file limits. Capture all sources together. Require one complete locked closure, original identities, visibility and freshness through compilation.
+In dependency order stage all supported public Boolean bodies and verify every computation theorem before one build. No assumptions, new proof rule or nested E5.
 For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787433638) check nested paths and bounded references without Base. Reject before build without linked verification and admitted representations.
-Add up to two groups. First check [caller](../../../../tests/fixtures/a-bool/caller.miz) with [helper](../../../../tests/fixtures/a-bool/negation.miz) offline. Run both exports at both values.
-Exercise transitive calls, same-spelling targets by origin, repeatability and drift. Refuse private/missing callees, wrong arity, cycles, disconnected sources, failed child contracts, assumptions and failed computations before host build.
-Pair two-file set identity with unresolved and arity mutations. Retain all gates and import controls. Compare full and prefix Formal check/build separately from comparison execution.
+Two groups. Check [caller](../../../../tests/fixtures/a-bool/caller.miz) with [helper](../../../../tests/fixtures/a-bool/negation.miz) offline. Run both exports at both values.
+Test transitive calls, homonym origins, repeatability/drift. Refuse private/missing callees, wrong arity, cycles, disconnected sources, failed child contracts, assumptions and failed computations before host build.
+Pair two-file set identity with unresolved and arity mutations. Keep gates/import controls. Separate Formal full/prefix check/build from comparisons.
 
 ## Public set transfers (next59)
 Full after #150/#151 for [transfers](../../mizar-driver/en/cli.md#public-set-transfers) and [linked calls](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering). [R5](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091), [reductions](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7791225896), §§3.0/5,11–12,20.0–2/4/9/13,23.0–5.
-Three CLI/[import](../../../../crates/mizar-test/tests/module_imports.rs) groups maximum. First run two-file transfers. Preserve refusals, closure, freshness and all gates above.
-Compare [Formal #94](https://github.com/aabaa/mizar-evo-formal/pull/94) full/prefix and nullary caller separately. Check explicit unconditional `equals` expansion from separately checked `DefinitionSequence`, original slots, raw zeroes, tags, refusal at two and mutation. No proof or implicit implementations.
+Three CLI/[import](../../../../crates/mizar-test/tests/module_imports.rs) groups maximum. Start with two-file transfers. Preserve gates/refusals/closure/freshness.
+Compare [Formal #94](https://github.com/aabaa/mizar-evo-formal/pull/94) full/prefix and nullary caller separately. Test explicit unconditional `equals` expansion from separately checked `DefinitionSequence`, original slots, raw zeroes, tags, rejection at two and mutation. No proof or implicit implementations.
+next61 §§5.0/7,12,20.1 (two CLI groups). Test native public forwarding and set-field projections. Reject wrong fields/types, skipped obligations and private targets. Explicit comparison slots only. Unique graph lookup even off-sequence (missing/conflicting → empty), exact ordinal-domain length and ordered concatenation (gaps/invalid sequences → empty).

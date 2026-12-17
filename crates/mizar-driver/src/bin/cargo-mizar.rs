@@ -1415,6 +1415,9 @@ fn stage(
             let mut available = Vec::new();
             let mut programs = Vec::new();
             for module in &order {
+                if module.is_reexport_only() {
+                    continue;
+                }
                 let core =
                     mizar_core::elaborator::lower_linked_set_algorithm(module, &available, true)
                         .map_err(|e| format!("{}: {e}", module.entry().path().as_str()))?;
