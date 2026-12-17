@@ -1513,6 +1513,260 @@ end;";
 }
 
 #[test]
+fn structure_domain_and_field_references_keep_the_original_owner() {
+    let w = Workspace::new();
+    let leaf = "definition struct Leaf where field payload -> set; end; end;";
+    let read = "definition let x be Leaf; func Read: read_field(x) -> set equals x.payload; end;";
+    let test = "definition let r be Leaf; pred Test: test(r) means r = r; end;";
+    let client = "import old.records as R; import .bridge as B;
+        definition let x be set; pred Same: same(x) means x = x; end;
+        definition let x be object; pred Seen: seen(x) means x = x; end;
+        definition let r be Leaf; pred Use: apply(r) means
+          (test r) & (same r.payload) & (same read_field(r)) & (seen r); end;";
+    w.write("v1/src/records.miz", leaf);
+    w.write(
+        "app/src/bridge.miz",
+        &format!("import old.records; export records; {read} {test}"),
+    );
+    let ids = w.check(client).unwrap();
+    assert_eq!(ids.len(), 5);
+    assert_eq!(ids[0].module().path().as_str(), "bridge");
+    assert_eq!(ids[3].module(), ids[0].module());
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let saved = saved_summaries(&cold);
+    let warm = w.load(client, &saved).unwrap();
+    assert_eq!(
+        check_module_references(&warm).unwrap(),
+        check_module_references(&cold).unwrap()
+    );
+    w.write("v1/src/records.miz", &leaf.replace("-> set", "-> object"));
+    assert!(warm.current_interface(snapshot()).is_none());
+    assert_eq!(w.load(client, &saved).unwrap_err(), "summary.stale-source");
+    assert_eq!(w.check(client).unwrap_err(), "checker.operand-type");
+    w.write("v1/src/records.miz", leaf);
+
+    for (bad, reason) in [
+        (
+            client.replace("r.payload", "r.missing"),
+            "checker.operand-type",
+        ),
+        (client.replace("r.payload", "r"), "checker.operand-type"),
+        (
+            client.replace("test r", "test r.payload"),
+            "checker.operand-type",
+        ),
+        (client.replace("test r", "test r,r"), "checker.arity"),
+        (
+            client.replace("read_field(r)", "read_field(r.payload)"),
+            "checker.operand-type",
+        ),
+        (
+            client.replace("r be Leaf", "r be set"),
+            "checker.operand-type",
+        ),
+    ] {
+        assert_eq!(w.check(&bad).unwrap_err(), reason, "{bad}");
+    }
+
+    let use_leaf = "definition let r be Leaf; pred Use: apply(r) means (test r); end;";
+    let local = format!("{leaf} {test} {use_leaf}");
+    assert_eq!(w.check(&local).unwrap()[0].module(), &w.entry);
+    let forward = w.check(&format!("{test} {leaf} {use_leaf}")).unwrap_err();
+    assert!(
+        forward.starts_with("frontend.")
+            && forward.contains("unexpected token in definition parameter")
+    );
+    let imports = "import .bridge as B;";
+    let same = format!("{imports} {test} {use_leaf}");
+    assert_eq!(w.check(&same).unwrap()[0].module(), &w.entry);
+    let other = format!("{imports} {local}");
+    assert_eq!(w.check(&other).unwrap_err(), "name.ambiguous: test");
+    assert_eq!(
+        w.check(&other.replace("(test r)", "(B.test r)"))
+            .unwrap_err(),
+        "checker.operand-type"
+    );
+    w.write("v2/src/records.miz", leaf);
+    assert_eq!(
+        w.check(&format!("import modern.records; {client}"))
+            .unwrap_err(),
+        "name.unsupported-signature"
+    );
+    assert_eq!(
+        w.check("import old.records as R; import modern.records as S; theorem T: for r being Leaf holds r = r;")
+            .unwrap_err(), "name.unsupported-signature"
+    );
+    w.write(
+        "v2/src/records.miz",
+        &leaf.replace("struct", "private struct"),
+    );
+    assert_eq!(
+        w.check("import modern.records; theorem T: for r being Leaf holds r = r;")
+            .unwrap_err(),
+        "checker.alias.unresolved"
+    );
+}
+
+#[test]
+fn imported_membership_keeps_the_callers_variable_free() {
+    use mizar_checker::source_sequent::{DefinitionExpr::*, check_imported_definitions};
+    let w = Workspace::new();
+    // The redundant conjunct and parentheses align arena-local binder IDs.
+    let producer = "definition let B be set;
+        func WrapDef: wrap(B) -> set means for z being object holds z in it iff (((z = B & B = B))); end;";
+    let client = "import .producer as P;
+        theorem Bad: for A,B,h being set st (for x being object holds x in A iff x in wrap(B))
+        holds h in A by WrapDef;";
+    w.write("app/src/producer.miz", producer);
+    let bad = predicate_client(&w, client);
+    let seq = check_imported_definitions(&bad).unwrap();
+    let All(z, _) = &seq.items()[0].cases[0].1 else {
+        panic!()
+    };
+    let All(_, a) = &seq.items()[1].cases[0].1 else {
+        panic!()
+    };
+    let All(b, _) = &**a else { panic!() };
+    assert_eq!(z, b);
+    let check = |g: &ModuleResolver| {
+        check_imported_registration_views(g, snapshot(), &VerifierPolicy::release())
+    };
+    assert_eq!(check(&bad).unwrap_err(), "kernel.theorem.unproved");
+    let good = predicate_client(
+        &w,
+        &client.replace("holds h in A", "holds h in A iff h = B"),
+    );
+    check(&good).unwrap();
+}
+
+#[test]
+fn structure_receiver_hides_a_module_qualifier() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/constants.miz",
+        "definition func Missing: missing -> set equals {}; end;",
+    );
+    let client = "import .constants as R;
+        definition struct Leaf where field payload -> set; end; end;
+        definition let x be set; pred Same: same(x) means x = x; end;
+        definition let R be Leaf; pred Use: apply(R) means (same R.payload); end;";
+    assert_eq!(w.check(client).unwrap().len(), 1);
+    w.write(
+        "app/src/records.miz",
+        "definition struct Leaf where field payload -> set; end; end;",
+    );
+    w.write(
+        "app/src/constants.miz",
+        "definition func Missing: missing -> set equals {}; end;
+         definition func Payload: payload -> set equals {}; end;",
+    );
+    let client = &client.replace(
+        "definition struct Leaf where field payload -> set; end; end;",
+        "import .records;",
+    );
+    assert_eq!(w.check(client).unwrap().len(), 1);
+    // Both spellings can parse as qualified references, but R binds a receiver.
+    assert_eq!(
+        w.check(&client.replace("R.payload", "R.missing"))
+            .unwrap_err(),
+        "name.hidden-qualifier: R"
+    );
+    assert_eq!(
+        w.check(&client.replace("R be Leaf", "R be set"))
+            .unwrap_err(),
+        "name.hidden-qualifier: R"
+    );
+}
+
+#[test]
+fn structure_set_result_calls_and_enumerations_only_check_references() {
+    let w = Workspace::new();
+    let record = "definition struct Leaf where field payload -> set; end; end;";
+    let helper = "definition let r be Leaf;
+        algorithm project(r) -> set do return r.payload; end; end;";
+    let body = "definition let r be Leaf;
+        algorithm relay(r) -> set ensures result in {{}, {r, r.payload}} do return project(r); end; end;";
+    w.write("app/src/provider.miz", &format!("{record} {helper}"));
+    for head in [format!("{record} {helper}"), "import .provider;".to_owned()] {
+        let client = format!("{head} {body}");
+        w.write("app/src/client.miz", &client);
+        let checked = w.load(&client, &BTreeMap::new()).unwrap();
+        assert_eq!(check_module_references(&checked).unwrap().iter().count(), 2);
+        assert_eq!(
+            mizar_checker::source_sequent::check_module_set_algorithm(&checked).unwrap_err(),
+            "algorithms.unsupported_source_types"
+        );
+        for (from, to, why) in [
+            ("{r, r.payload}", "{r, unknown}", "checker.operand-type"),
+            (
+                "{r, r.payload}",
+                "{r, project(r)}",
+                "checker.unsupported-application",
+            ),
+            (
+                "do return",
+                "do assert r.payload in {project(r)}; return",
+                "checker.unsupported-application",
+            ),
+            (
+                "do return",
+                "do while r = r do invariant project(r) in {r.payload}; break; end; return",
+                "checker.unsupported-application",
+            ),
+            (
+                "return project(r);",
+                "return r.payload proof thus project(r) in {r.payload}; end;",
+                "checker.unsupported-application",
+            ),
+            ("project(r)", "project(r,r)", "checker.arity"),
+            ("project(r)", "project({r})", "checker.operand-type"),
+            ("project(r)", "project(r.payload)", "checker.operand-type"),
+        ] {
+            let bad = format!("{head} {}", body.replace(from, to));
+            assert_eq!(w.check(&bad).unwrap_err(), why, "{bad}");
+        }
+    }
+    let object = format!("{record} {}", helper.replace("-> set", "-> object"));
+    w.write("app/src/objects.miz", &object);
+    assert_eq!(
+        w.check(&format!("{object} {body}")).unwrap_err(),
+        "name.unsupported-signature"
+    );
+    assert_eq!(
+        w.check(&format!("import .objects; {body}")).unwrap_err(),
+        "checker.unsupported-application"
+    );
+    let different = format!("import .provider; {record} {body}");
+    assert_eq!(w.check(&different).unwrap_err(), "checker.operand-type");
+}
+
+#[test]
+fn means_result_operand_is_bound_only_in_its_own_formula() {
+    let w = Workspace::new();
+    let test = "definition let x be set; pred Seen: seen(x) means x = x; end;";
+    let choose = "definition let x be set;
+        func Choose: choose(x) -> set means (seen it) & it = x; end;";
+    let source = format!("{test} {choose}");
+    assert_eq!(w.check(&source).unwrap().len(), 1);
+    assert_eq!(
+        w.check(&source.replace("x be set; pred", "x be object; pred"))
+            .unwrap()
+            .len(),
+        1
+    );
+    for bad in [
+        source.replace("-> set", "-> object"),
+        source.replace("(seen it) & it = x", "it = x if (seen it) otherwise it = x"),
+        format!("{source} definition let x be set; pred Wrong: wrong(x) means (seen it); end;"),
+        format!(
+            "{source} definition let x be set; func Wrong: wrong(x) -> set equals choose(it); end;"
+        ),
+    ] {
+        assert_eq!(w.check(&bad).unwrap_err(), "checker.operand-type", "{bad}");
+    }
+}
+
+#[test]
 fn structure_import_keeps_fields_on_the_public_owner() {
     let w = Workspace::new();
     let client = "import old.records;";

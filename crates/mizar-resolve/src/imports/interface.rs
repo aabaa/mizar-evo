@@ -922,7 +922,27 @@ impl ModuleResolver {
                     continue;
                 }
             }
-            if qualified && self.binding(self.entry(), id, &path[0])?.is_some() {
+            if qualified && let Some(binding) = self.binding(self.entry(), id, &path[0])? {
+                // A field on a bound receiver cannot denote a module member.
+                if nullary
+                    && path.len() == 2
+                    && let Some(owner) = self.plain_structure(self.entry(), binding)?
+                {
+                    let (original, _) = self.source(owner.module()).ok_or_else(invalid)?;
+                    let decl = original
+                        .arena()
+                        .node(self.declaration(owner)?)
+                        .ok_or_else(invalid)?;
+                    if decl.children().iter().any(|&field| {
+                        original
+                            .arena()
+                            .node(field)
+                            .is_some_and(|f| f.kind() == &K::StructureField)
+                            && tokens(original, field).is_ok_and(|t| t.get(1) == Some(spelling))
+                    }) {
+                        continue;
+                    }
+                }
                 return Err(format!("name.hidden-qualifier: {}", path[0]));
             }
             let citation = matches!(node.kind(), K::Reference | K::QualifiedReference);
@@ -965,7 +985,7 @@ impl ModuleResolver {
                     {
                         selected.insert(local.symbol(), local);
                         if !citation {
-                            local_signatures.push(self.signature(local.symbol())?);
+                            local_signatures.push(self.signature_key(local.symbol())?);
                         }
                     }
                 }
@@ -1007,7 +1027,7 @@ impl ModuleResolver {
                             && !self.matches(entry, spelling, false)?)
                         || (!local_signatures.is_empty()
                             && (nullary
-                                || local_signatures.contains(&self.signature(entry.symbol())?)))
+                                || local_signatures.contains(&self.signature_key(entry.symbol())?)))
                     {
                         continue;
                     }
@@ -1205,6 +1225,25 @@ impl ModuleResolver {
         let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
         let mut cursor = site;
         while let Some(parent) = input.parents.get(&cursor).copied() {
+            if name == "it"
+                && node(site)?.kind() == &K::ItTerm
+                && node(cursor)?.kind() == &K::FormulaDefiniens
+            {
+                // A case guard is outside the result binding. Support only a
+                // single unconditional formula in this Functor's own means.
+                let owner = node(parent)?;
+                if owner.kind() == &K::FunctorDefinition
+                    && let [.., ty, style, body, _] = owner.children()
+                    && *body == cursor
+                    && node(*ty)?.kind() == &K::TypeExpression
+                    && matches!(node(*style)?.kind(), K::Token(t) if t.text.as_ref() == "means")
+                    && let [formula] = node(cursor)?.children()
+                    && node(*formula)?.kind() == &K::FormulaExpression
+                {
+                    return Ok(Some(*ty));
+                }
+                return Ok(None);
+            }
             if name == "result"
                 && node(cursor)?.kind() == &K::AlgorithmEnsuresClause
                 && node(parent)?.kind() == &K::AlgorithmDefinition
@@ -1327,9 +1366,96 @@ impl ModuleResolver {
             }))
     }
 
+    /// Resolve a bare Structure domain at the original type site. Use only
+    /// public, unparameterized declarations checked by the interface loader.
+    pub fn plain_structure(&self, module: &ModuleId, ty: Id) -> Result<Option<&SymbolId>, String> {
+        let invalid = || "name.unsupported-signature".to_owned();
+        let (source, env) = self.source(module).ok_or_else(invalid)?;
+        let node = source.arena().node(ty).ok_or_else(invalid)?;
+        if node.kind() != &K::TypeExpression {
+            return Ok(None);
+        }
+        // A lexical Structure head may be wrapped in a QualifiedSymbol.
+        // Dots, type arguments and attributes would add more tokens.
+        let domain = tokens(source, ty)?;
+        let [name] = domain.as_slice() else {
+            return Ok(None);
+        };
+        if matches!(name.as_str(), "object" | "set") {
+            return Ok(None);
+        }
+        let at = source_range(node.origin())?;
+        let mut owners = BTreeSet::new();
+        let mut conflict = false;
+        for entry in env.symbols().iter() {
+            if entry.primary_spelling() == name && source_range(entry.origin())?.end <= at.start {
+                match entry.kind() {
+                    SymbolKind::Structure if entry.visibility() == Visibility::Public => {
+                        owners.insert(entry.symbol());
+                    }
+                    SymbolKind::Mode | SymbolKind::Structure => conflict = true,
+                    _ => {}
+                }
+            }
+        }
+        if owners.is_empty() && !conflict {
+            let view = self
+                .import_views()
+                .iter()
+                .find(|v| v.module() == module)
+                .ok_or_else(invalid)?;
+            for (_, summary) in view.visible_surfaces().ok_or_else(invalid)? {
+                for row in &summary.exported_symbols {
+                    if row.fully_qualified_name.rsplit("::").next() != Some(name) {
+                        continue;
+                    }
+                    match row.declaration_kind.as_str() {
+                        "structure" => {
+                            let (_, symbols) = self
+                                .source(&summary_module(&summary.module))
+                                .ok_or_else(invalid)?;
+                            let owner = symbols
+                                .symbols()
+                                .iter()
+                                .find(|e| e.symbol().local().as_str() == row.origin_id)
+                                .ok_or_else(invalid)?;
+                            owners.insert(owner.symbol());
+                        }
+                        "mode" | "type-alias" => conflict = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if owners.is_empty() {
+            return Ok(None);
+        }
+        if conflict
+            || owners.len() != 1
+            || self.alias_binding_type(module, ty, name)?.is_some()
+            || crate::symbols::source_type_aliases(source)?
+                .get(name)
+                .is_some_and(|a| a.iter().any(|a| a.visible_at(at)))
+        {
+            return Err(invalid());
+        }
+        Ok(owners.into_iter().next())
+    }
+
     /// Original declaration tokens with the declared domains of the formal parameters.
     /// A Functor's result does not distinguish competing argument signatures.
     pub fn signature(&self, symbol: &SymbolId) -> Result<Vec<String>, String> {
+        let (tokens, owners) = self.signature_key(symbol)?;
+        if !owners.is_empty() {
+            return Err("name.unsupported-signature".into());
+        }
+        Ok(tokens)
+    }
+
+    // Keep the ordered owners alongside the tokens for shadowing. Identical
+    // spellings from different packages are different formal domains.
+    fn signature_key(&self, symbol: &SymbolId) -> Result<(Vec<String>, Vec<SymbolId>), String> {
+        let mut owners = Vec::new();
         let owner = self.declaration(symbol)?;
         let module = symbol.module();
         let source = &self.sources[module].arena;
@@ -1346,7 +1472,9 @@ impl ModuleResolver {
                     for token in tokens(source, child)? {
                         if let Some(ty) = self.binding_type(module, owner, &token)? {
                             let domain = tokens(source, ty)?;
-                            if domain.len() != 1
+                            if let Some(owner) = self.plain_structure(module, ty)? {
+                                owners.push(owner.clone());
+                            } else if domain.len() != 1
                                 || !matches!(domain[0].as_str(), "object" | "set" | "Boolean")
                             {
                                 return Err("name.unsupported-signature".into());
@@ -1358,13 +1486,20 @@ impl ModuleResolver {
                     }
                 }
                 K::TypeExpression if node.kind() != &K::FunctorDefinition => {
-                    signature.extend(tokens(source, child)?)
+                    let result = tokens(source, child)?;
+                    if !owners.is_empty()
+                        && node.kind() == &K::AlgorithmDefinition
+                        && result != ["set"]
+                    {
+                        return Err("name.unsupported-signature".into());
+                    }
+                    signature.extend(result)
                 }
                 K::TemplateLoci => return Err("name.unsupported-signature".into()),
                 _ => {}
             }
         }
-        Ok(signature)
+        Ok((signature, owners))
     }
 }
 
