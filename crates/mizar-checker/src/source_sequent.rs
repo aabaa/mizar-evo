@@ -489,6 +489,7 @@ fn check_references(
     set_algorithm: Option<Id>,
     available: &[SymbolId],
 ) -> Result<NameRefTable, String> {
+    use crate::type_checker::TypeHeadInput::{BuiltinObject, BuiltinSet, Symbol};
     let unsupported = || "checker.unsupported-application".to_owned();
     let operand = || "checker.operand-type".to_owned();
     let check = || {
@@ -512,7 +513,19 @@ fn check_references(
             }
         }
         let types = ModuleTypes { resolver, aliases };
-        let primitive = |r: &Reader<'_>, ty| types.expand(r, ty);
+        let primitive = |r: &Reader<'_>, ty| match types.expand(r, ty)? {
+            t if t == BuiltinId::language_core("set")? => Ok(BuiltinSet),
+            t if t == BuiltinId::language_core("object")? => Ok(BuiltinObject),
+            _ => Err(unsupported()),
+        };
+        let domain = |r: &Reader<'_>, ty| {
+            if set_algorithm.is_none()
+                && let Some(owner) = resolver.plain_structure(r.0.module(), ty)?
+            {
+                return Ok(Symbol(owner.clone()));
+            }
+            primitive(r, ty)
+        };
         // Formation is required even if the body never reads the binder.
         for (_, segment) in source.arena().iter() {
             if set_algorithm.is_none()
@@ -520,9 +533,10 @@ fn check_references(
                 && let Some(&ty) = segment.children().last()
                 && let Ok(head) = r.only(ty, &K::TypeExpression)
                 && let Some(&name) = r.children(head, &K::TypeHead)?.first()
-                && r.identifier(name).is_ok()
+                && (r.identifier(name).is_ok()
+                    || resolver.plain_structure(source.module(), ty)?.is_some())
             {
-                primitive(&r, ty)?;
+                domain(&r, ty)?;
             }
         }
         let comma_list = |r: &Reader<'_>, children: &[Id]| {
@@ -543,6 +557,22 @@ fn check_references(
             .arena()
             .iter()
             .filter(|(_, node)| node.kind() == &K::AlgorithmBody)
+            .map(|(id, _)| r.range(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let clauses = source
+            .arena()
+            .iter()
+            .filter(|(_, node)| {
+                matches!(
+                    node.kind(),
+                    K::AssertStatement
+                        | K::LoopInvariantClause
+                        | K::LoopDecreasingClause
+                        | K::ProofBlock
+                        | K::JustificationClause
+                        | K::TypeExpression
+                )
+            })
             .map(|(id, _)| r.range(id))
             .collect::<Result<Vec<_>, _>>()?;
         let mut results = BTreeMap::new();
@@ -588,10 +618,7 @@ fn check_references(
                             K::PredicateSegment | K::BuiltinPredicateApplication
                         ) =>
                 {
-                    vec![
-                        BuiltinId::language_core("object")?,
-                        BuiltinId::language_core("set")?,
-                    ]
+                    vec![BuiltinObject, BuiltinSet]
                 }
                 NameResolution::Resolved(target) => {
                     let (original, symbols) = resolver
@@ -617,6 +644,7 @@ fn check_references(
                         }
                         continue;
                     }
+                    let mut structure_domains = true;
                     let formals = match (symbol.kind(), r.kind(site)?) {
                         (
                             SymbolKind::Functor,
@@ -641,7 +669,7 @@ fn check_references(
                                 return Err(unsupported());
                             }
                             let ty = primitive(p, *result)?;
-                            if set_algorithm.is_some() && ty != BuiltinId::language_core("set")? {
+                            if set_algorithm.is_some() && ty != BuiltinSet {
                                 return Err(operand());
                             }
                             results.insert(site, ty);
@@ -666,7 +694,9 @@ fn check_references(
                                 [left, _, right] if !prefix => vec![*left, *right],
                                 [head, args @ ..]
                                     if prefix
-                                        && p.identifier(*head)? == reference.site().spelling() =>
+                                        && matches!(p.kind(*head)?, K::Token(t)
+                                            if (t.kind == SurfaceTokenKind::Identifier || set_algorithm.is_none() && t.kind == SurfaceTokenKind::UserSymbol)
+                                                && t.text.as_ref() == reference.site().spelling()) =>
                                 {
                                     p.predicate_list(args)?
                                 }
@@ -677,9 +707,11 @@ fn check_references(
                             // A resolved declaration is not a linked callee. Calls
                             // supply values in executable bodies only, never clauses.
                             let call = r.range(site)?;
-                            if !bodies
-                                .iter()
-                                .any(|span| call.start >= span.start && call.end <= span.end)
+                            let contains_call = |span: &SourceRange| {
+                                call.start >= span.start && call.end <= span.end
+                            };
+                            if !bodies.iter().any(contains_call)
+                                || clauses.iter().any(contains_call)
                                 || set_algorithm.is_some()
                                     && (!available.contains(target.symbol())
                                         || target.symbol().module() == resolver.entry())
@@ -715,9 +747,14 @@ fn check_references(
                             p.identifier(*name)?;
                             p.tokens(&[(*arrow, "->"), (*semi, ";")])?;
                             let ty = primitive(p, *result)?;
-                            if set_algorithm.is_some() && ty != BuiltinId::language_core("set")? {
+                            if set_algorithm.is_some() && ty != BuiltinSet {
                                 return Err(operand());
                             }
+                            structure_domains = p
+                                .only(*result, &K::TypeExpression)
+                                .and_then(|head| p.only(head, &K::TypeHead))
+                                .and_then(|token| p.text(token))
+                                == Ok("set");
                             results.insert(site, ty);
                             if p.kind(*body)? != &K::AlgorithmBody {
                                 return Err(unsupported());
@@ -742,7 +779,11 @@ fn check_references(
                         let ty = resolver
                             .binding_type(original.module(), declaration, name)?
                             .ok_or_else(unsupported)?;
-                        types.push(primitive(p, ty)?);
+                        types.push(if structure_domains {
+                            domain(p, ty)?
+                        } else {
+                            primitive(p, ty)?
+                        });
                     }
                     types
                 }
@@ -755,23 +796,91 @@ fn check_references(
         }
         // References are in source order. An outer use precedes the headers
         // of its nested operands, so compare only after checking every head.
-        for (actual, expected) in operands {
+        operands.reverse();
+        while let Some((actual, expected)) = operands.pop() {
             // Follow inferred local copies only towards earlier initializers.
             let mut term = r.only(actual, &K::TermExpression)?;
             let actual = loop {
                 if let Some(ty) = results.get(&term) {
                     break ty.clone();
                 }
+                if r.kind(term)? == &K::ItTerm && set_algorithm.is_none() {
+                    r.tokens(&[(r.only(term, &K::ItTerm)?, "it")])?;
+                    let ty = resolver
+                        .binding_type(source.module(), term, "it")?
+                        .ok_or_else(operand)?;
+                    let token = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+                    if !matches!(r.text(token)?, "object" | "set") {
+                        return Err(unsupported());
+                    }
+                    break primitive(&r, ty)?;
+                }
+                if r.kind(term)? == &K::SetEnumeration && set_algorithm.is_none() {
+                    let [open, elements @ .., close] = r.nodes(term)? else {
+                        return Err(unsupported());
+                    };
+                    r.tokens(&[(*open, "{"), (*close, "}")])?;
+                    // Enqueue a shared initializer's element checks only once.
+                    results.insert(term, BuiltinSet);
+                    operands.extend(
+                        comma_list(&r, elements)?
+                            .into_iter()
+                            .rev()
+                            .map(|id| (id, BuiltinObject)),
+                    );
+                    break BuiltinSet;
+                }
+                let field = match (r.kind(term)?, r.nodes(term)?) {
+                    (K::SelectorAccess, [base, dot, name]) => {
+                        r.tokens(&[(*dot, ".")])?;
+                        Some((
+                            r.identifier(r.only(*base, &K::TermReference)?)?,
+                            r.identifier(*name)?,
+                        ))
+                    }
+                    (K::TermReference, [path]) if r.kind(*path)? == &K::QualifiedSymbol => {
+                        let (name, receiver) = r.symbol_name(*path)?;
+                        receiver.map(|base| (base, name))
+                    }
+                    _ => None,
+                };
+                if let Some((receiver, field)) = field
+                    && set_algorithm.is_none()
+                {
+                    let ty = resolver
+                        .binding_type(source.module(), term, receiver)?
+                        .ok_or_else(operand)?;
+                    let owner = resolver
+                        .plain_structure(source.module(), ty)?
+                        .ok_or_else(operand)?;
+                    let p = Reader(resolver.source(owner.module()).ok_or_else(unsupported)?.0);
+                    let mut found = false;
+                    for &id in p.nodes(resolver.declaration(owner)?)? {
+                        if p.kind(id)? == &K::StructureField {
+                            let [_, key, _, ty, _] = p.parts(id, &K::StructureField)?;
+                            if p.identifier(key)? == field {
+                                if found || primitive(&p, ty)? != BuiltinSet {
+                                    return Err(operand());
+                                }
+                                found = true;
+                            }
+                        }
+                    }
+                    if !found {
+                        return Err(operand());
+                    }
+                    break BuiltinSet;
+                }
                 let name = r.identifier(r.only(term, &K::TermReference)?)?;
                 let binding = resolver
                     .binding(source.module(), term, name)?
                     .ok_or_else(operand)?;
                 if r.kind(binding)? != &K::VariableBinding {
-                    break primitive(&r, binding)?;
+                    break domain(&r, binding)?;
                 }
                 if set_algorithm.is_some() {
                     // The body pass checks every initializer before exposing it.
-                    break BuiltinId::language_core("set")?;
+                    break BuiltinSet;
                 }
                 let [_, assign, init] = r.parts(binding, &K::VariableBinding)?;
                 r.tokens(&[(assign, ":=")])?;
@@ -780,10 +889,7 @@ fn check_references(
                 }
                 term = r.only(init, &K::TermExpression)?;
             };
-            if actual != expected
-                && !(actual == BuiltinId::language_core("set")?
-                    && expected == BuiltinId::language_core("object")?)
-            {
+            if actual != expected && expected != BuiltinObject {
                 return Err(operand());
             }
         }

@@ -6256,7 +6256,15 @@ mod definitions {
                     } else if empty_description(b) {
                         return falsehood();
                     } else if let Some((v, p)) = description(b) {
-                        return recur(&replace_var(&instantiate(p, args, None), v, x));
+                        // A client argument can share the producer's binder ID.
+                        // Never substitute into an already inserted actual.
+                        let sub = args
+                            .iter()
+                            .enumerate()
+                            .map(|(i, a)| (Var(i), a.clone()))
+                            .chain([(Var(v), (**x).clone())])
+                            .collect::<Vec<_>>();
+                        return recur(&substitute(p, &sub));
                     }
                 }
                 e.clone()
@@ -6408,6 +6416,27 @@ mod definitions {
         {
             return true;
         }
+        // Try terms already in scope before splitting an equivalence or
+        // implication. A candidate must reproduce the entire guarded formula.
+        let mut pending = vec![&goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Member(t, _) => {
+                    if assumptions.iter().any(|fact| {
+                        matches!(fact, All(v, body)
+                            if alpha_equivalent(&norm(&replace_var(body, *v, t)), &goal))
+                    }) {
+                        return true;
+                    }
+                }
+                Not(p) => pending.push(p),
+                And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
+                    pending.extend([b.as_ref(), a.as_ref()]);
+                }
+                // Do not take a term from under an unopened binder.
+                _ => {}
+            }
+        }
         let prove = |g: &E, fs: &[E]| prove_from(items, citations, fs, g, fuel - 1);
         // Keep quantified premises intact for both conjuncts.
         if let And(a, b) = &goal {
@@ -6430,6 +6459,50 @@ mod definitions {
             assumptions.push(replace_var(&p, v, &Var(fresh)));
             return prove(&goal, &assumptions);
         }
+        // Specialize at the actual operands, checking the entire implication.
+        let guarded_equality = |a: &E, b: &E| {
+            let equality = norm(&Eq(a.clone().into(), b.clone().into()));
+            let proves_equality = |fact: &E| {
+                let All(v, p) = fact else { return false };
+                matches!(**p, All(..))
+                    && [(a, b), (b, a)].into_iter().any(|(x, y)| {
+                        let All(w, q) = replace_var(p, *v, x) else {
+                            return false;
+                        };
+                        let Implies(guard, result) = replace_var(&q, w, y) else {
+                            return false;
+                        };
+                        let mut parts = Vec::new();
+                        conjuncts(&guard, &mut parts);
+                        norm(&result) == equality && parts.iter().all(|g| assumptions.contains(g))
+                    })
+            };
+            assumptions.iter().any(|fact| {
+                if proves_equality(fact) {
+                    return true;
+                }
+                // For a nonvariable key, test one guarded conclusion in place.
+                // Feeding generated terms back into the join can grow them
+                // exponentially even with a bounded number of facts.
+                let All(v, body) = fact else { return false };
+                let Implies(guard, result) = body.as_ref() else {
+                    return false;
+                };
+                if !matches!(guard.as_ref(), Member(key, _) if **key == Var(*v)) {
+                    return false;
+                }
+                let mut parts = Vec::new();
+                conjuncts(result, &mut parts);
+                parts.into_iter().any(|part| {
+                    matches!(part, All(_, p) if matches!(**p, All(..)))
+                        && assumptions.iter().any(|established| {
+                            matches!(established, Member(t, _) if !matches!(**t, Var(_))
+                            && replace_var(guard, *v, t) == *established
+                            && proves_equality(&replace_var(part, *v, t)))
+                        })
+                })
+            })
+        };
         // Transport only an established row in this branch. Never rewrite
         // under a binder or infer equality from matching functor names.
         let transport = |fact: &E, target: &E| {
@@ -6443,7 +6516,20 @@ mod definitions {
                             || (l.as_ref() == b && r.as_ref() == a))
                     })
             };
-            equal(s, t) && equal(x, y)
+            if !equal(s, t) {
+                return false;
+            }
+            if equal(x, y) {
+                return true;
+            }
+            // Congruence at one coordinate, with a proved equality there.
+            let (App(f, xs), App(g, ys)) = (x.as_ref(), y.as_ref()) else {
+                return false;
+            };
+            let mut differences = xs.iter().zip(ys).filter(|(a, b)| a != b);
+            f == g
+                && xs.len() == ys.len()
+                && matches!(differences.next(), Some((a, b)) if differences.next().is_none() && guarded_equality(a, b))
         };
         let proved = match &goal {
             // Keep listed rows intact in premises for existential witnesses.
@@ -6478,15 +6564,24 @@ mod definitions {
                     && prove(&Implies(b.clone(), a.clone()), &assumptions);
             }
             Eq(a, b) => {
-                if same_value(items, citations, a, b) {
+                if same_value(items, citations, a, b) || guarded_equality(a, b) {
                     return true;
                 }
                 // Extensionality only compares two already existing sets.
                 let x = Var(fresh);
                 let left = Member(Box::new(x.clone()), a.clone());
                 let right = Member(Box::new(x), b.clone());
-                (norm(&left) != left || norm(&right) != right)
-                    && prove(&Iff(left.into(), right.into()), &assumptions)
+                // An explicit membership law needs no definition expansion.
+                let law = |p: &E, q: &E| {
+                    known(&All(
+                        fresh,
+                        Box::new(Iff(p.clone().into(), q.clone().into())),
+                    ))
+                };
+                law(&left, &right)
+                    || law(&right, &left)
+                    || (norm(&left) != left || norm(&right) != right)
+                        && prove(&Iff(left.into(), right.into()), &assumptions)
             }
             _ => false,
         };
@@ -6548,25 +6643,7 @@ mod definitions {
             }
             return prove(&goal, &assumptions);
         }
-        // Specialize at the actual operands, checking the entire implication.
-        assumptions.iter().any(|fact| {
-            let All(v, p) = fact else { return false };
-            match &goal {
-                Not(q) if let Member(t, _) = q.as_ref() => replace_var(p, *v, t) == goal,
-                Eq(a, b) if matches!(**p, All(..)) => [(a, b), (b, a)].into_iter().any(|(x, y)| {
-                    let All(w, q) = replace_var(p, *v, x) else {
-                        return false;
-                    };
-                    let Implies(guard, result) = replace_var(&q, w, y) else {
-                        return false;
-                    };
-                    let mut parts = Vec::new();
-                    conjuncts(&guard, &mut parts);
-                    norm(&result) == goal && parts.iter().all(|g| assumptions.contains(g))
-                }),
-                _ => false,
-            }
-        })
+        false
     }
 
     fn witness(items: &[DefinitionItem], row: &DefinitionItem) -> Result<(), &'static str> {

@@ -4056,6 +4056,159 @@ fn definition_quantified_premises() {
 }
 
 #[test]
+fn definition_universal_membership_instances() {
+    let step = "theorem Step: for i, m, h being set st
+        (for p being object holds p in m iff p in i or p = i)
+        holds h in m iff h in i or h = i;";
+    let nested = "theorem Nested: for A, h being set st
+        (for x being object holds (x in A iff (ex y being set st x in y & y in A)))
+        holds h in A iff (ex z being set st h in z & z in A);";
+    for source in [
+        step.to_owned(),
+        step.replace("h in m", "{h} in m")
+            .replace("h in i", "{h} in i")
+            .replace("h = i", "{h} = i"),
+        nested.to_owned(),
+    ] {
+        let output = local_source_frontend("relations", &source);
+        let (arena, symbols) = resolve_local(&output).unwrap();
+        let check = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::release());
+        let ids = check().unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(check().unwrap(), ids);
+    }
+    for bad in [
+        step.replace(" or h = i", ""),
+        step.replace("h = i", "m = i"),
+        step.replace("object holds", "object st p <> h holds"),
+        step.replace("p in i", "p in h"),
+        nested.replace("h in z", "z in z"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_guarded_equality_at_an_established_key() {
+    let graph = "definition func Zero: zero -> set equals {}; end;
+        definition let R,i,x be set;
+          pred Value: value(R,i,x) means {i,x} in R; end;
+        definition let R,t be set;
+          pred Graph: graph(R,t) means for i being set st i in t holds
+            (ex x being set st (value R,i,x)) &
+            (for x,y being set st (value R,i,x) & (value R,i,y) holds x = y); end;
+        theorem Simple: for R,t,a,b,k being set st (graph R,t) & zero in t &
+          (value R,zero,a) & (value R,zero,b) holds b = a by Graph;";
+    for key in ["zero", "k", "{k}"] {
+        let (defs, claim) = graph.split_once("theorem").unwrap();
+        let good = format!("{defs}theorem{}", claim.replace("zero", key));
+        assert_eq!(admit(&good).unwrap().len(), 4);
+    }
+    for bad in [
+        graph.replace("zero in t &", ""),
+        graph.replace("zero in t", "zero in R"),
+        graph.replace(" & (value R,zero,b)", ""),
+        graph
+            .replace("zero in t", "zero in t & k in t")
+            .replace("R,zero,b", "R,k,b"),
+        graph.replace("R,zero,b", "t,zero,b"),
+        graph.replace(" by Graph", ""),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    // A valid consequence outside this search bound. Do not generate keys
+    // recursively from compound membership subjects.
+    let chain = "theorem Grow: for A,B,C,k being set st {k} in A &
+        (for x being set st x in A holds {x,x} in B) &
+        (for y being set st y in B holds {y,y} in C)
+        holds {{{k},{k}},{{k},{k}}} in C;";
+    assert_eq!(admit(chain).unwrap_err(), "kernel.theorem.unproved");
+}
+
+#[test]
+fn definition_extensionality_requires_all_members() {
+    let law = "theorem Equal: for A, B being set st
+        (for x being object holds (x in A iff x in B)) holds A = B;";
+    for source in [
+        law.to_owned(),
+        law.replace("A = B", "B = A"),
+        law.replace("x in A iff x in B", "x in B iff x in A"),
+    ] {
+        let output = local_source_frontend("relations", &source);
+        let (arena, symbols) = resolve_local(&output).unwrap();
+        let check = || check_source_definitions(&arena, symbols.env(), &VerifierPolicy::release());
+        let ids = check().unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(check().unwrap(), ids);
+    }
+    for bad in [
+        law.replace("iff", "implies"),
+        law.replace("object holds", "object st x in A holds"),
+        law.replace("x in B", "B in B"),
+        law.replace("x in", "A in"),
+        law.replace("for x being object holds", "ex x being object st"),
+        law.replace("A, B", "A, B, C").replace("x in B", "x in C"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_table_equality_from_coverage_totality_and_agreement() {
+    let pair = "definition let i,x be set;
+        func Pair: pair(i,x) -> set equals {{i},{i,x}}; end;";
+    // The larger graph profile also requires functionality. Agreement of
+    // every pair of rows already suffices here with coverage and totality.
+    let graph = "definition let R,n be set;
+        pred Graph: graph(R,n) means
+          (for p being object st p in R holds ex i,x being set st i in n & p = pair(i,x)) &
+          (for i being set st i in n holds ex x being set st pair(i,x) in R); end;";
+    let table = "definition let R,T,n be set;
+          pred Agree: agree(R,T,n) means for i being set st i in n holds
+            for x,y being set st pair(i,x) in R & pair(i,y) in T holds x = y; end;
+        theorem SameTable: for R,T,n being set st (graph R,n) & (graph T,n) &
+          (agree R,T,n) holds ex Q being set st Q = T & R = Q
+        proof
+          let R,T,n be set;
+          assume Input: (graph R,n) & (graph T,n) & (agree R,T,n);
+          Members: (for p being object holds (p in R iff p in T))
+          proof
+            let p be object;
+            thus thesis by Input, Graph, Agree;
+          end;
+          take T;
+          thus thesis by Members;
+        end;";
+    let source = format!("{pair} {graph} {table}");
+    assert_eq!(admit(&source).unwrap().len(), 4);
+    for bad in [
+        source.replace("i in n & p =", "p ="),
+        source.replace("pair(i,x) in R);", "pair(i,x) in n);"),
+        source.replace("pair(i,y) in T", "pair(i,y) in R"),
+        source.replace("holds x = y", "holds i = y"),
+        source.replace("by Members", "by Input"),
+        source.replace("Input, Graph", "Input"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+    let other = "definition let i,x be set;
+        func Other: other(i,x) -> set equals {i,x}; end;";
+    let transfer = "theorem Transfer: for i,x,y,R,T being set st
+        (for a,b being set st pair(i,a) in R & pair(i,b) in T holds a = b) &
+        pair(i,x) in R & pair(i,y) in T holds pair(i,x) in T;";
+    let source = format!("{pair} {other} {transfer}");
+    assert_eq!(admit(&source).unwrap().len(), 3);
+    for bad in [
+        source.replace("holds pair(i,x)", "holds other(i,x)"),
+        source.replace("holds pair(i,x)", "holds pair(R,x)"),
+        source.replace("pair(i,x) in R & ", ""),
+        source.replace("pair(i,b) in T", "pair(i,b) in R"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
 fn definition_graph_domain_and_uniqueness() {
     let domain = "theorem Domain: for m,n,i being set st
         (for x being set st x in n holds for z being object st z in x holds z in n) &

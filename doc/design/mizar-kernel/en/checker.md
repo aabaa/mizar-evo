@@ -1054,9 +1054,17 @@ disjunct. A disjunctive premise requires both cases in separate contexts.
 At a leaf, specialize universal membership implications at known variable
 members, including derived inclusions. Bound added facts by the remaining
 proof budget and retire used rules before opening existential consequences.
-Specialize universal nonmembership at the queried term. For equality, try
+Before decomposing a goal, try membership subjects outside unopened
+binders. Substitute into a universal premise without capture and compare
+the complete normalized instance, including guards, up to binder renaming.
+TG extensionality accepts an explicit equivalence of the two memberships
+in either order for one fresh arbitrary object. For equality, try
 both operand orders under two universal binders. Require every guard
-conjunct and the exact normalized conclusion.
+conjunct and the exact normalized conclusion. For a nonvariable key,
+match one outer membership guard against an established fact and try
+its guarded equality conjuncts without adding new facts. This equality can also
+justify a single differing argument when transporting membership between
+applications of the same function. All other arguments must match in order.
 
 A membership description needs a bound before separation. Equality supplies a singleton, conjunction can restrict a bound and disjunction uses binary union. Kuratowski product images use two functional replacements followed by union. A graph projection lies in the double union of the graph. Extensionality gives uniqueness. Application uses the matching domain and functional edge on-domain, and an independent fixed value off-domain.
 

@@ -37,7 +37,13 @@ occurrence from its original header before checking nested operands, including
 the initializing Functor of an inferred local. Its guard remains a definition
 obligation. Prefix and binary infix predicates require their declared pattern.
 Check ordered operands including repeats against the enclosing definition
-bindings in pattern or Algorithm parameter order. Only set widens to object.
+bindings in pattern or Algorithm parameter order. In the whole-module
+reference check, predicates, Functors and Algorithms returning primitive set
+can take plain public Structures. Match the resolved owner and check a
+bound receiver's direct set field at its declaration. Both set and Structure
+widen to object. A Structure cannot supply a set. Check every enumeration
+element as an object and the enumeration as a set. In an unconditional
+Functor `means`, check `it` at the declared primitive result type.
 Reject duplicate formals, templates, complex types and unbound operands.
 An Algorithm call supplies no mathematical operand. Boolean execution requires
 an Algorithm declaration even when a Functor has matching types.

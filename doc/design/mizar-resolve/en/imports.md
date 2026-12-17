@@ -462,6 +462,12 @@ Mode, attribute, functor and structure heads use their exported lexical spelling
 A public structure without parameters, defaults or properties contributes one
 signature with every stored field in declaration order. Selectors remain with
 their owner. Loading the signature grants no construction or selection rights.
+`ModuleResolver::plain_structure` looks up a bare type at its declaration site.
+Use earlier local declarations, then that module's visible public surfaces.
+Deduplicate by original symbol. Include ordered Structure identities in
+signature comparisons for shadowing. The token-only `signature` query
+rejects such domains. A bound Structure receiver hides a module qualifier.
+Bind `it` only within its own unconditional Functor `means` formula.
 
 Registration headers include preceding parameters and carry no proof status. A terminating label has its own exported label row pointing to the Algorithm origin. Citation resolution selects the label and executable lookup selects the ordinary name. The current interface check covers the loaded sources, including forwarding modules.
 
