@@ -41,9 +41,10 @@ workspace root. Select all Mizar members in Build key order (also `--workspace`)
 or one by exact `--package NAME`. Accept `--locked` and `--offline` once each.
 Always use both. Only Cargo supplies package and lock authority. Require edition 2026 and
 apply existing dev minima. A single source must be a top-level module.
-For multiple sources require one import closure covering all owned files.
-Capture them together, use locked dependency order and retain all graphs
-for freshness checks. Reject disconnected sources and cycles.
+Capture candidate files together. Select external modules by actual imports
+and check each consumed source hash against the snapshot. Retain every
+graph for freshness checks. Reject cycles. Require one closure for programs
+and theorem clients. Independent definition roots are checked separately.
 Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
@@ -120,7 +121,7 @@ decision with the exact ordered RUP method. Cargo has no such import route.
 Omit members without a sequent decision, including Boolean clients, and
 omit the field when empty.
 
-With a direct Base dependency, require local Boolean computation theorems
+For Algorithms importing the direct Base Boolean foundation, require local computation theorems
 for a single file. For multiple files, validate one public unary Boolean
 Algorithm per top-level module against the same Base mode. Bind calls
 to checked bodies by original symbol. Reject assumptions. Emit each
@@ -140,27 +141,34 @@ checks on the included module and script markers to distinguish phases.
 
 ### Public set transfers
 
-For a locked multi-file package without dependencies, require a complete
-public unary Algorithm returning set in each non-forwarding module.
-Pure re-exports retain their freshness and visibility checks. Reject trailing items and clauses.
-A direct projection takes `&Input`, a tuple of all the local Structure's set
-fields in declaration order. Clone the selected Arc. A forwarding call borrows
-that same type and requires the original Structure and Algorithm identities.
-Validate every [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
-and CFG in dependency order before the same frozen Cargo handoff. Each const initializer
-and final return consumes the preceding value exactly once, starting at the input.
-Only previously checked Algorithms can intervene. This induction preserves the input
-through every nested call without copying the payload or invoking user code.
+Check all references and replay each mathematical module through
+[definition admission](../../mizar-proof/en/status.md#imported-registration-evidence),
+including unused imports. Keep the original Boolean foundation checks.
+Definition-only success emits no native export or sequent decision.
+For mixed modules check the mathematical prefix and every separate public
+Algorithm block in order. Pure re-exports retain freshness and visibility checks.
+Require default development settings without assumptions for this route.
 
-The default §23.0 read export borrows `&Set` and returns an owned `Set`.
-Clone only the immutable Arc handle once on entry, then move it internally.
+Validate each [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
+and CFG before the frozen Cargo handoff. Unary set functions borrow `&Set`,
+clone the Arc once, then move the result of each const and earlier unary call.
+A plain record uses a tuple of set fields in declaration order. Clone the handle
+for a projection or every handle for identity. Forwarders use the original type.
+Multiple set parameters may return one operand or call an earlier checked
+multi-argument transfer on parameter values. Track the returned parameter
+through the operand order. Only accept postconditions equating result to that
+parameter. A copy loop starts with one parameter and copies another while
+unequal. The false guard gives equality immediately or after that assignment.
+Reject other loops, requires, unproved clauses and implicit implementations.
+
 The compiler owns this restricted Rust boundary for builtin set. Interpret each finite
 `Set(Arc<BTreeSet<Set>>)` as the set of its members' interpretations. Structural order
 agrees with extensional equality by induction from the empty set. No arbitrary set
 encoding, widening, operation mapping, proof claim, assumption or artifact reuse.
 Test direct, nested and local calls, repeatability and stale inputs. Refuse hidden,
 missing, malformed, wrong-type or unbound callees, incomplete closures, unsupported
-statements and non-linear uses before build. Comparison emission never supplies a fallback.
+statements and reuse in unary const chains before build. Multiple arguments can
+borrow the same parameter. Comparison emission never supplies a fallback.
 
 ## Command Surface
 

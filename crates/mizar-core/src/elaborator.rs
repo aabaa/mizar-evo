@@ -17128,12 +17128,34 @@ pub fn lower_linked_set_algorithm(
     available: &[SymbolId],
     complete: bool,
 ) -> Result<CoreIr, String> {
+    let (typed, origins) =
+        mizar_checker::source_sequent::check_linked_set_algorithm(resolver, available, complete)?;
+    lower_set_block(resolver, typed, origins)
+}
+
+/// Lower all bodies in source order. A true flag requires separate proof
+/// replay of the module's mathematical prefix before emitting any code.
+pub fn lower_set_module(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    available: &[SymbolId],
+) -> Result<(bool, Vec<CoreIr>), String> {
+    let (math, blocks) = mizar_checker::source_sequent::check_set_module(resolver, available)?;
+    let programs = blocks
+        .into_iter()
+        .map(|(typed, origins)| lower_set_block(resolver, typed, origins))
+        .collect::<Result<_, _>>()?;
+    Ok((math, programs))
+}
+
+fn lower_set_block(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    typed: mizar_checker::typed_ast::TypedArena,
+    origins: BTreeMap<TypedNodeId, SymbolId>,
+) -> Result<CoreIr, String> {
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
     use CoreTermKind as T;
     let invalid = || "algorithms.core.unsupported_source".to_owned();
-    let (typed, origins) =
-        mizar_checker::source_sequent::check_linked_set_algorithm(resolver, available, complete)?;
     let root = typed.root().ok_or_else(invalid)?;
     let symbol = origins[&root].clone();
     let source = |id| match typed.node(id).ok_or_else(invalid)?.anchor {
@@ -17286,6 +17308,12 @@ pub fn lower_linked_set_algorithm(
                 target: binders[dest].var,
                 value: term(value)?,
             },
+            ("while", [test, body]) => S::While {
+                condition: formula(test)?,
+                invariants: vec![],
+                decreasing: vec![],
+                body: bodies.remove(body).ok_or_else(invalid)?,
+            },
             ("if", [test, body]) => S::If {
                 condition: formula(test)?,
                 then_body: bodies.remove(body).ok_or_else(invalid)?,
@@ -17309,12 +17337,16 @@ pub fn lower_linked_set_algorithm(
         map.algorithm_sources.insert(statement, site);
     }
     let children = &typed.node(root).ok_or_else(invalid)?.children;
-    let (params, result) = match children.as_slice() {
-        [input, result, ..] if binders[input].role.as_str() == "parameter" => {
-            (vec![binders[input].clone()], result)
+    let mut args = children.iter();
+    let mut params = Vec::new();
+    let result = loop {
+        let id = args.next().ok_or_else(invalid)?;
+        let binder = binders.get(id).ok_or_else(invalid)?;
+        match binder.role.as_str() {
+            "parameter" => params.push(binder.clone()),
+            "result" => break id,
+            _ => return Err(invalid()),
         }
-        [result, ..] => (vec![], result),
-        _ => return Err(invalid()),
     };
     let body = children.last().ok_or_else(invalid)?;
     let mut algorithms = CoreAlgorithmTable::new();

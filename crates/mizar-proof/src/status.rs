@@ -70,13 +70,24 @@ pub fn check_imported_registration_views(
     snapshot: mizar_session::BuildSnapshotId,
     policy: &VerifierPolicy,
 ) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
+    check_staged_definitions(resolver, snapshot, policy, &[])
+}
+
+/// Replay mathematical obligations only. The caller must separately validate
+/// every listed Algorithm and must not use this result as executable evidence.
+pub fn check_staged_definitions(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    snapshot: mizar_session::BuildSnapshotId,
+    policy: &VerifierPolicy,
+    algorithms: &[mizar_resolve::resolved_ast::SymbolId],
+) -> Result<Vec<mizar_resolve::resolved_ast::SymbolId>, String> {
     let current = || {
         resolver
             .current_interface(snapshot)
             .ok_or("proof.registration.stale")
     };
     current()?;
-    let sequence = mizar_checker::source_sequent::check_imported_definitions(resolver)?;
+    let sequence = mizar_checker::source_sequent::check_staged_definitions(resolver, algorithms)?;
     let mut origins = std::collections::BTreeMap::new();
     for item in sequence.items() {
         let module = item.symbol.module();

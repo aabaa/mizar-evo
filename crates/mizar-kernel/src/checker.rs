@@ -6263,6 +6263,23 @@ mod definitions {
         vars.is_empty() && alpha_equivalent(&substitute(law, &bindings), goal)
     }
 
+    #[test]
+    fn universal_instances_are_simultaneous_and_capture_free() {
+        let member = |a, b| Member(Box::new(Var(a)), Box::new(Var(b)));
+        let both = |a, b| And(Box::new(a), Box::new(b));
+        let all = |x, body| All(x, Box::new(body));
+        // Use the very same IDs on both sides. Fresh source binders would
+        // otherwise hide a sequential substitution of 0 -> 1, 1 -> 0.
+        let law = all(0, all(1, both(member(0, 1), member(1, 0))));
+        assert!(universal_instance(&law, &both(member(1, 0), member(0, 1))));
+        assert!(!universal_instance(&law, &both(member(1, 0), member(0, 0))));
+
+        let nested = |free, bound| Exists(bound, Box::new(member(free, bound)));
+        let law = all(0, both(member(0, 3), nested(0, 1)));
+        assert!(universal_instance(&law, &both(member(1, 3), nested(1, 2))));
+        assert!(!universal_instance(&law, &both(member(1, 3), nested(2, 2))));
+    }
+
     // Expand only the cited, already checked laws. In particular an uncited
     // attribute, Mode or membership law remains an uninterpreted atom.
     fn normalize(items: &[DefinitionItem], citations: &[usize], e: &E, fuel: usize) -> E {

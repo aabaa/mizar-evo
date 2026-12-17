@@ -105,9 +105,8 @@ pub mod nat_sequence {
     }
 }
 
-/// Emit a whole, dependency-ordered closure of contract-free set transfers.
-/// Each statement must consume exactly the previous value. The induction
-/// starts at the parameter and extends only through already checked bodies.
+/// Emit a dependency-ordered closure of checked transfers. Track the
+/// parameter supplying each set result through calls and copy loops.
 pub fn emit_set_transfers(
     programs: &[(mizar_core::core_ir::CoreIr, &str)],
 ) -> Result<String, String> {
@@ -115,11 +114,15 @@ pub fn emit_set_transfers(
     let invalid = || "unsupported linked verification".to_owned();
     let mut available = std::collections::BTreeMap::new();
     let mut projections = std::collections::BTreeMap::new();
+    let mut functions = std::collections::BTreeMap::new();
+    let mut modules = std::collections::BTreeMap::<_, String>::new();
+    let mut layouts = std::collections::BTreeMap::new();
+    let mut exports = std::collections::BTreeSet::new();
     if programs.is_empty() {
         return Err(invalid());
     }
-    let mut rust = String::from(
-        "#[derive(Debug,Eq,Ord,PartialEq,PartialOrd)]\npub struct Set(pub ::std::sync::Arc<::std::collections::BTreeSet<Set>>);\n",
+    let mut output = String::from(
+        "#[derive(Clone,Debug,Eq,Ord,PartialEq,PartialOrd)]\npub struct Set(pub ::std::sync::Arc<::std::collections::BTreeSet<Set>>);\n",
     );
     for (core, name) in programs {
         let module = core.module_id().path().as_str();
@@ -127,13 +130,22 @@ pub fn emit_set_transfers(
             return Err(invalid());
         }
         let entry = set_entry(core, true).map_err(|_| invalid())?;
-        let [input] = entry.params.as_slice() else {
-            return Err(invalid());
-        };
-        if entry.contracts != Default::default() || entry.statements.is_empty() {
+        let input = entry.params.first().ok_or_else(invalid)?;
+        let result = entry.result.as_ref().ok_or_else(invalid)?;
+        let rust = modules.entry(module).or_default();
+        if !exports.insert((module, name.to_string()))
+            || entry.statements.is_empty()
+            || !entry.contracts.requires.is_empty()
+            || !entry.contracts.invariants.is_empty()
+            || !entry.contracts.assertions.is_empty()
+            || !entry.contracts.decreasing.is_empty()
+        {
             return Err(invalid());
         }
         if !set_binder(core, input) {
+            if entry.params.len() != 1 || !entry.contracts.ensures.is_empty() {
+                return Err(invalid());
+            }
             let Some(CoreFormulaKind::Atom { predicate, args }) = input
                 .ty_guard
                 .and_then(|id| core.formulas().get(id))
@@ -163,52 +175,83 @@ pub fn emit_set_transfers(
             if !is_input(*subject) || *name == "Input" {
                 return Err(invalid());
             }
-            let (layout, body) = match &core.terms().get(term).ok_or_else(invalid)?.kind {
-                T::Select { selector, base }
-                    if is_input(*base) && predicate.module() == core.module_id() =>
-                {
-                    // One checked record. Tuple slots follow declaration order,
-                    // including every field the projection does not read.
-                    let fields = core
-                        .items()
-                        .iter()
-                        .filter(|(_, i)| i.kind == mizar_core::core_ir::CoreItemKind::Functor)
-                        .map(|(_, i)| &i.symbol)
-                        .collect::<Vec<_>>();
-                    let slot = fields
-                        .iter()
-                        .position(|s| *s == selector)
-                        .ok_or_else(invalid)?;
-                    (
-                        format!(
-                            "pub struct Input({});",
-                            vec!["pub super::Set"; fields.len()].join(", ")
-                        ),
-                        format!("super::Set(::std::sync::Arc::clone(&value.{slot}.0))"),
-                    )
+            let record_result = !set_binder(core, result);
+            if record_result
+                && !matches!(result.ty_guard.and_then(|i|core.formulas().get(i)).map(|f|&f.kind),
+                Some(CoreFormulaKind::Atom { predicate: owner, args }) if owner==predicate &&
+                    matches!(args.as_slice(),[id] if core.terms().get(*id).is_some_and(|t| t.kind==T::Var(result.var))))
+            {
+                return Err(invalid());
+            }
+            let term = &core.terms().get(term).ok_or_else(invalid)?.kind;
+            let (layout, body) = if predicate.module() == core.module_id() {
+                let fields = core
+                    .items()
+                    .iter()
+                    .filter(|(_, i)| i.kind == mizar_core::core_ir::CoreItemKind::Functor)
+                    .map(|(_, i)| &i.symbol)
+                    .collect::<Vec<_>>();
+                if fields.is_empty() {
+                    return Err(invalid());
                 }
-                T::Apply { functor, args } if matches!(args.as_slice(), [arg] if is_input(*arg)) => {
-                    let (expected, target, callee) =
-                        projections.get(functor).ok_or_else(invalid)?;
-                    if predicate != *expected {
-                        return Err(invalid());
+                let body = match term {
+                    T::Select { selector, base } if is_input(*base) && !record_result => {
+                        let slot = fields
+                            .iter()
+                            .position(|s| *s == selector)
+                            .ok_or_else(invalid)?;
+                        format!("super::Set(::std::sync::Arc::clone(&value.{slot}.0))")
                     }
-                    (
-                        format!("pub use super::{target}::Input;"),
-                        format!("super::{target}::{callee}(value)"),
-                    )
+                    T::Var(v) if *v == input.var && record_result => "Input::clone(value)".into(),
+                    _ => return Err(invalid()),
+                };
+                (
+                    format!(
+                        "#[derive(Clone)] pub struct Input({});",
+                        vec!["pub super::Set"; fields.len()].join(", ")
+                    ),
+                    body,
+                )
+            } else {
+                let T::Apply { functor, args } = term else {
+                    return Err(invalid());
+                };
+                let (expected, returns, target, callee) =
+                    projections.get(functor).ok_or_else(invalid)?;
+                if predicate != *expected
+                    || record_result != *returns
+                    || !matches!(args.as_slice(),[arg] if is_input(*arg))
+                {
+                    return Err(invalid());
                 }
-                _ => return Err(invalid()),
+                (
+                    format!("pub use super::{target}::Input;"),
+                    format!("super::{target}::{callee}(value)"),
+                )
             };
+            if let Some(previous) = layouts.insert(module, (predicate, layout.clone())) {
+                if previous != (predicate, layout) {
+                    return Err(invalid());
+                }
+            } else {
+                if !exports.insert((module, "Input".into())) {
+                    return Err(invalid());
+                }
+                rust.push_str(&layout);
+            }
+            let ty = if record_result { "Input" } else { "super::Set" };
             rust.push_str(&format!(
-                "pub mod r#{module} {{ {layout}
-    pub fn r#{name}(value: &Input) -> super::Set {{ {body} }}
-}}\n"
+                "pub fn r#{name}(value: &Input) -> {ty} {{ {body} }}\n"
             ));
             if projections
                 .insert(
                     &entry.symbol,
-                    (predicate, format!("r#{module}"), format!("r#{name}")),
+                    (
+                        predicate,
+                        record_result,
+                        format!("r#{module}"),
+                        format!("r#{name}"),
+                    ),
                 )
                 .is_some()
             {
@@ -216,8 +259,154 @@ pub fn emit_set_transfers(
             }
             continue;
         }
+        if !set_binder(core, result) || !entry.params.iter().all(|p| set_binder(core, p)) {
+            return Err(invalid());
+        }
+        let term = |id| core.terms().get(id).map(|t| &t.kind).ok_or_else(invalid);
+        let var = |id| match term(id)? {
+            T::Var(v) => Ok(*v),
+            _ => Err(invalid()),
+        };
+        let parameter = |id| {
+            let value = var(id)?;
+            entry
+                .params
+                .iter()
+                .position(|p| p.var == value)
+                .ok_or_else(invalid)
+        };
+        let formula = |id| core.formulas().get(id).map(|f| &f.kind).ok_or_else(invalid);
+        let ensures = |index: usize| {
+            for &clause in &entry.contracts.ensures {
+                let CoreFormulaKind::Equals { left, right } = formula(clause)? else {
+                    return Err(invalid());
+                };
+                if var(*left)? != result.var || parameter(*right)? != index {
+                    return Err(invalid());
+                }
+            }
+            Ok(())
+        };
+        if entry.params.len() > 1 {
+            let statement = |id| {
+                core.algorithm_statements()
+                    .get(id)
+                    .map(|s| &s.kind)
+                    .ok_or_else(invalid)
+            };
+            let (last, before) = entry.statements.split_last().ok_or_else(invalid)?;
+            let S::Return(Some(value)) = statement(*last)? else {
+                return Err(invalid());
+            };
+            let (index, body) = match before {
+                [] => match term(*value)? {
+                    T::Var(_) => {
+                        let n = parameter(*value)?;
+                        (n, format!("super::Set::clone(_x{n})"))
+                    }
+                    T::Apply { functor, args } => {
+                        let &(arity, returned, ref target) =
+                            functions.get(functor).ok_or_else(invalid)?;
+                        if args.len() != arity {
+                            return Err(invalid());
+                        }
+                        let actuals = args
+                            .iter()
+                            .copied()
+                            .map(parameter)
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let operands = actuals.iter().map(|n| format!("_x{n}")).collect::<Vec<_>>();
+                        (
+                            actuals[returned],
+                            format!("super::{target}({})", operands.join(", ")),
+                        )
+                    }
+                    _ => return Err(invalid()),
+                },
+                [init, repeat] => {
+                    let S::Let {
+                        binder,
+                        value: Some(first),
+                        ghost: false,
+                    } = statement(*init)?
+                    else {
+                        return Err(invalid());
+                    };
+                    let S::While {
+                        condition,
+                        invariants,
+                        decreasing,
+                        body,
+                    } = statement(*repeat)?
+                    else {
+                        return Err(invalid());
+                    };
+                    let [step] = body.as_slice() else {
+                        return Err(invalid());
+                    };
+                    let S::AssignLocal {
+                        target,
+                        value: next,
+                    } = statement(*step)?
+                    else {
+                        return Err(invalid());
+                    };
+                    let CoreFormulaKind::Not(test) = formula(*condition)? else {
+                        return Err(invalid());
+                    };
+                    let CoreFormulaKind::Equals { left, right } = formula(*test)? else {
+                        return Err(invalid());
+                    };
+                    let start = parameter(*first)?;
+                    let end = parameter(*right)?;
+                    // A false guard already establishes the returned equality.
+                    // A true guard copies that immutable operand, restoring the
+                    // set guard and making the next comparison false.
+                    if !invariants.is_empty()
+                        || !decreasing.is_empty()
+                        || binder.role.as_str() != "local:var"
+                        || !set_binder(core, binder)
+                        || *target != binder.var
+                        || var(*left)? != binder.var
+                        || var(*value)? != binder.var
+                        || parameter(*next)? != end
+                    {
+                        return Err(invalid());
+                    }
+                    (
+                        end,
+                        format!(
+                            "let mut v = super::Set::clone(_x{start}); while &v != _x{end} {{ v = super::Set::clone(_x{end}); }} v"
+                        ),
+                    )
+                }
+                _ => return Err(invalid()),
+            };
+            ensures(index)?;
+            let args = (0..entry.params.len())
+                .map(|n| format!("_x{n}: &super::Set"))
+                .collect::<Vec<_>>();
+            rust.push_str(&format!(
+                "pub fn r#{name}({}) -> super::Set {{ {body} }}\n",
+                args.join(", ")
+            ));
+            if functions
+                .insert(
+                    &entry.symbol,
+                    (entry.params.len(), index, format!("r#{module}::r#{name}")),
+                )
+                .is_some()
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
+        ensures(0)?;
+        if !exports.insert((module, format!("__transfer_{name}"))) {
+            return Err(invalid());
+        }
         rust.push_str(&format!(
-            "pub mod r#{module} {{
+            "
     pub fn r#{name}(value: &super::Set) -> super::Set {{
         __transfer_{name}(super::Set(::std::sync::Arc::clone(&value.0)))
     }}
@@ -264,7 +453,7 @@ pub fn emit_set_transfers(
                 current = var;
             }
         }
-        rust.push_str("        value\n    }\n}\n");
+        rust.push_str("        value\n    }\n");
         if available
             .insert(&entry.symbol, format!("r#{module}::__transfer_{name}"))
             .is_some()
@@ -272,7 +461,10 @@ pub fn emit_set_transfers(
             return Err(invalid());
         }
     }
-    Ok(rust)
+    for (module, items) in modules {
+        output.push_str(&format!("pub mod r#{module} {{\n{items}}}\n"));
+    }
+    Ok(output)
 }
 
 fn rust_identifier(ident: &str) -> bool {
@@ -297,9 +489,10 @@ fn set_entry(
     let invalid = || "algorithms.unsupported_source_types".to_owned();
     let mut algorithms = core.algorithms().iter();
     let (_, entry) = algorithms.next().ok_or_else(invalid)?;
-    if entry.params.len() > 1
-        || (!transfer && entry.params.iter().any(|b| !set_binder(core, b)))
-        || !set_binder(core, entry.result.as_ref().ok_or_else(invalid)?)
+    if !transfer
+        && (entry.params.len() > 1
+            || entry.params.iter().any(|b| !set_binder(core, b))
+            || !set_binder(core, entry.result.as_ref().ok_or_else(invalid)?))
         || algorithms.next().is_some()
         || !core.diagnostics().is_empty()
         || !entry.contracts.recipes.is_empty()

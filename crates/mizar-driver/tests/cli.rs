@@ -2757,30 +2757,8 @@ edition = "2026"
 
 #[test]
 fn cargo_builds_forwarded_structure_projections() {
-    use std::process::Command;
-    let fixture = SourcePathFixture::new();
+    let fixture = linked_library();
     let root = fixture.root();
-    fs::create_dir(root.join("scratch")).unwrap();
-    fixture.write(
-        "Cargo.toml",
-        r#"[package]
-name = "linked"
-version = "0.1.0"
-edition = "2024"
-[package.metadata.mizar]
-edition = "2026"
-"#,
-    );
-    fixture.write(
-        "src/lib.rs",
-        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
-    );
-    fixture.write("build.rs", r#"fn main() {
-        println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
-        let code = std::env::var("MIZAR_GENERATED_RS").unwrap();
-        std::fs::write(std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("generated.rs"), code).unwrap();
-        std::fs::write("built", "").unwrap();
-    }"#);
     let record = "definition struct Leaf where field tag -> set; field payload -> set; end; end;
         definition let x be Leaf; algorithm project(x) -> set do return x.payload; end; end;";
     let facade = "import .records as R; export R;";
@@ -2809,22 +2787,7 @@ fn main() {
     assert_eq!(value, one());
 }"#,
     );
-    assert!(
-        Command::new("rustc")
-            .current_dir(root)
-            .args([
-                "--edition=2024",
-                "--extern",
-                "linked=target/x86_64-unknown-linux-gnu/debug/liblinked.rlib",
-                "probe.rs",
-                "-o",
-                "probe"
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(Command::new(root.join("probe")).status().unwrap().success());
+    run_linked_probe(root);
     fs::remove_file(root.join("built")).unwrap();
     let invalid = "algorithms.unsupported_source_types";
     for (source, bridge, caller, error) in [
@@ -2891,4 +2854,313 @@ fn main() {
     fixture.write("src/client.miz", &client.replace("a be Leaf", "a be set"));
     fixture.cargo(&build, 0, "");
     assert!(root.join("built").exists());
+}
+
+fn linked_library() -> SourcePathFixture {
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        r#"[package]
+name = "linked"
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+"#,
+    );
+    fixture.write(
+        "src/lib.rs",
+        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+    );
+    fixture.write("build.rs", r#"fn main() {
+        println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
+        let code = std::env::var("MIZAR_GENERATED_RS").unwrap();
+        std::fs::write(std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("generated.rs"), code).unwrap();
+        std::fs::write("built", "").unwrap();
+    }"#);
+    fixture
+}
+
+#[test]
+fn cargo_checks_unused_mathematics_without_granting_execution() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let zero = "definition func Zero: void -> set equals {}; end;";
+    let client = "import .producer; definition let a be set; algorithm keep(a) -> set do return a; end; end;";
+    f.write("src/producer.miz", zero);
+    f.write("src/client.miz", client);
+    f.cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
+    f.write("src/client.miz", &client.replace("return a", "return void"));
+    f.cargo(&build, 1, "client: algorithms.unsupported_source_types");
+    f.write("src/client.miz", client);
+    f.write(
+        "src/producer.miz",
+        &format!("{zero} theorem Bad: for x being set holds x in void by Zero;"),
+    );
+    f.cargo(&build, 1, "producer: kernel.theorem.unproved");
+    assert!(!f.root().join("built").exists());
+    f.write(
+        "src/producer.miz",
+        &format!("{zero} theorem Empty: for x being set holds not x in void by Zero;"),
+    );
+    f.cargo(&build, 0, "");
+    assert!(f.root().join("built").exists());
+}
+
+#[test]
+fn cargo_checks_copy_loops_and_grouped_parameters_across_public_calls() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let producer = "definition func Zero: void -> set equals {}; end;
+        theorem Empty: for x being set holds not x in void by Zero;
+        definition let a, b be set; algorithm second(a,b) -> set ensures result = b
+            do var r := a; while r <> b do r := b; end; return r; end; end;
+        definition let p, q be set; algorithm first(p,q) -> set ensures result = p
+            do return second(q,p); end; end;";
+    let caller = "import .facade as F;
+        definition let u be set; let v be set; algorithm reverse(u,v) -> set
+            ensures result = v do return F.first(v,u); end; end;
+        definition let x, y be set; algorithm repeat_arg(x,y) -> set
+            ensures result = x do return F.first(x,x); end; end;";
+    f.write("src/producer.miz", producer);
+    f.write("src/facade.miz", "import .producer as P; export P;");
+    f.write("src/client.miz", caller);
+    f.cargo(&["mizar", "verify", "--locked", "--offline"], 0, "");
+    let invalid = "unsupported linked verification";
+    for (body, call, error) in [
+        (
+            producer.replace("not x", "x"),
+            caller.into(),
+            "producer: kernel.theorem.unproved",
+        ),
+        (
+            producer.replace("result = b", "result = a"),
+            caller.into(),
+            invalid,
+        ),
+        (
+            producer.replace(
+                "var r := a; while r <> b do r := b; end; return r;",
+                "var a := a; while a <> b do a := b; end; return a;",
+            ),
+            caller.into(),
+            "algorithms.unsupported_source_types",
+        ),
+        (producer.replace("r := b", "r := a"), caller.into(), invalid),
+        (producer.replace("r <> b", "r <> a"), caller.into(), invalid),
+        (
+            producer.replace("do r :=", "do invariant r = b; r :="),
+            caller.into(),
+            "algorithms.unsupported_source_types",
+        ),
+        (
+            producer.replace("ensures result = b", "requires a = b ensures result = b"),
+            caller.into(),
+            invalid,
+        ),
+        (
+            producer.replace("second(q,p)", "second(p,q)"),
+            caller.into(),
+            invalid,
+        ),
+        (
+            producer.into(),
+            caller.replace("F.first(v,u)", "F.first(u,v)"),
+            invalid,
+        ),
+        (
+            producer.into(),
+            caller.replace("F.first(v,u)", "F.first(v)"),
+            "checker.arity",
+        ),
+        (
+            producer.into(),
+            caller.replace("reverse(u,v)", "reverse(v,u)"),
+            "algorithms.unsupported_source_types",
+        ),
+    ] {
+        f.write("src/producer.miz", &body);
+        f.write("src/client.miz", &call);
+        f.cargo(&build, 1, error);
+        assert!(!f.root().join("built").exists());
+    }
+    f.write("src/producer.miz", producer);
+    f.write("src/client.miz", caller);
+    f.cargo(&build, 0, "");
+    f.write(
+        "probe.rs",
+        r#"use linked::{Set, producer, client};
+fn main() {
+    let zero = Set(Default::default());
+    let one = Set(std::sync::Arc::new([zero.clone()].into()));
+    for (a,b) in [(&zero,&one),(&one,&zero),(&one,&one)] {
+        assert_eq!(&producer::second(a,b), b);
+        assert_eq!(&producer::first(a,b), a);
+        assert_eq!(&client::reverse(a,b), b);
+        assert_eq!(&client::repeat_arg(a,b), a);
+    }
+}"#,
+    );
+    run_linked_probe(f.root());
+}
+
+fn run_linked_probe(root: &Path) {
+    use std::process::Command;
+    assert!(
+        Command::new("rustc")
+            .current_dir(root)
+            .args([
+                "--edition=2024",
+                "--extern",
+                "linked=target/x86_64-unknown-linux-gnu/debug/liblinked.rlib",
+                "probe.rs",
+                "-o",
+                "probe"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(root.join("probe")).status().unwrap().success());
+}
+
+#[test]
+fn cargo_preserves_structure_results_through_public_imports() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let producer = "definition struct Leaf where field tag -> set; field payload -> set; end; end;
+        definition let x be Leaf; algorithm my_id(x) -> Leaf do return x; end; end;";
+    let client = "import .facade as F; definition let a be Leaf;
+        algorithm relay(a) -> Leaf do return F.my_id(a); end; end;";
+    f.write("src/records.miz", producer);
+    f.write("src/facade.miz", "import .records as R; export R;");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    for body in [
+        client.replace("-> Leaf", "-> set"),
+        client.replace("F.my_id(a)", "a.payload"),
+        client
+            .replace(
+                "definition let",
+                "definition struct Other where field tag -> set; end; end; definition let",
+            )
+            .replace("-> Leaf", "-> Other"),
+    ] {
+        f.write("src/client.miz", &body);
+        f.cargo(&build, 1, "algorithms.unsupported_source_types");
+        assert!(!f.root().join("built").exists());
+    }
+    f.write("src/client.miz", client);
+    f.cargo(&build, 0, "");
+    f.write(
+        "probe.rs",
+        r#"use linked::{Set, client, records};
+fn main() {
+    let zero = Set(Default::default());
+    let one = Set(std::sync::Arc::new([zero.clone()].into()));
+    let leaf = records::Input(zero.clone(),one.clone());
+    let result: records::Input = client::relay(&leaf);
+    drop(leaf);
+    assert_eq!(result.0,zero);
+    assert!(std::sync::Arc::ptr_eq(&result.1.0,&one.0));
+}"#,
+    );
+    run_linked_probe(f.root());
+}
+
+#[test]
+fn cargo_validates_independent_library_roots_and_actual_dependency_imports() {
+    let library = SourcePathFixture::new();
+    let manifest = "[package]\nname='algebra'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n";
+    library.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['foundation']\nresolver='3'\n",
+    );
+    library.write("foundation/Cargo.toml", manifest);
+    library.write("foundation/src/lib.rs", "");
+    library.write(
+        "foundation/build.rs",
+        "compile_error!(\"unexpected native build\");",
+    );
+    let first = "definition func Zero: void -> set equals {}; end;";
+    let other = "definition let a be set; func Unit: unit_set(a) -> set equals {a}; end;";
+    library.write("foundation/src/empty.miz", first);
+    library.write("foundation/src/other.miz", other);
+    let build = ["mizar", "build", "--locked", "--offline"];
+    library.cargo(&["generate-lockfile", "--offline"], 0, "");
+    library.cargo(&build, 0, "");
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{}[dependencies]\nalgebra = {{ path = {:?} }}\n",
+            manifest.replace("algebra", "client"),
+            library.root().join("foundation")
+        ),
+    );
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"unexpected native build\");");
+    f.write(
+        "src/client.miz",
+        "import algebra.empty; theorem Empty: for x being set holds not x in void by Zero;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    f.cargo(&build, 0, "");
+    let bad = "definition func Wrong: no_value -> set means it <> it; end;";
+    library.write("foundation/src/other.miz", bad);
+    library.cargo(&build, 1, "other: kernel.definition.existence");
+    // The client only imports the first module. Its proof cannot depend on a
+    // previously checked interface once the original changes.
+    f.cargo(&build, 0, "");
+    library.write("foundation/src/empty.miz", &format!("{first} {bad}"));
+    f.cargo(&build, 1, "empty: kernel.definition.existence");
+    library.write(
+        "foundation/src/empty.miz",
+        &first.replace("equals {}", "equals {{}}"),
+    );
+    f.cargo(&build, 1, "client: kernel.theorem.unproved");
+}
+
+#[test]
+fn cargo_checks_every_body_and_policy_before_standalone_transfer() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    let set = "definition let x be set; algorithm keep(x) -> set ensures result = x do return x; end; end;";
+    let next = "definition let y be set; algorithm again(y) -> set do return keep(y); end; end;";
+    f.write("src/only.miz", &format!("{next} {set}"));
+    f.cargo(&build, 1, "name.unresolved: keep");
+    f.write(
+        "src/only.miz",
+        &format!(
+            "{set} {}",
+            next.replace("do return", "ensures result <> y do return")
+        ),
+    );
+    f.cargo(&build, 1, "unsupported linked verification");
+    f.write("src/only.miz", &format!("{set} {next}"));
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write("Cargo.toml", &format!("{manifest}proof_evidence = true\n"));
+    f.cargo(&build, 1, "unsupported definition policy");
+    assert!(!f.root().join("built").exists());
+    f.write("Cargo.toml", &manifest);
+    let mixed = format!(
+        "definition func Zero: void -> set equals {{}}; end;
+         theorem Empty: for x being set holds not x in void by Zero; {set} {next}"
+    );
+    f.write("src/only.miz", &mixed.replace("not x", "x"));
+    f.cargo(&build, 1, "only: kernel.theorem.unproved");
+    assert!(!f.root().join("built").exists());
+    f.write("src/only.miz", &mixed);
+    f.cargo(&build, 0, "");
+    assert!(f.root().join("built").exists());
+
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    f.write("src/only.miz", &format!("{set} {next}"));
+    f.cargo(&build, 0, "");
+    assert!(f.root().join("built").exists());
 }

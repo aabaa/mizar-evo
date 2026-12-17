@@ -54,6 +54,12 @@ identity. Citation checking authenticates the target declaration without
 inspecting proof bodies. This reference check returns the same occurrence table
 and supplies no proof, contract, body-validation or executable admission credit.
 
+`check_set_module` checks every Algorithm block after a mathematical prefix.
+Bind grouped parameters by declaration token and type, even when their type
+node is shared. Require an earlier original Algorithm for each executable call.
+`check_staged_definitions` excludes only separate Algorithm blocks identified
+by the driver. All other declarations still require complete proof replay.
+
 `check_module_set_algorithm` checks a public nullary or unary set entry after imports.
 `check_linked_set_algorithm` additionally accepts calls to supplied original imported
 Algorithm symbols within executable bodies. Never accept them in clauses or infer

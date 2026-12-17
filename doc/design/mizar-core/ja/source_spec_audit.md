@@ -145,6 +145,7 @@ public function:
 Source: `crates/mizar-core/src/elaborator.rs`。owning spec: `elaborator.md`。
 
 `normalize_source_membership_proof` は checker が封印した所属証明義務を受け取り、`lower_source_functorial_registration` / `lower_source_existential_registration` は限定された登録ゴールを下げる。境界は [elaborator.md](./elaborator.md) を参照。 `lower_module_set_algorithm` と `lower_linked_set_algorithm` はロックされた set 型 Algorithm を再検査してから下げる。`lower_source_algorithms` は同じ所有者境界で checker が封印した静的 algorithm profile を消費する。 `lower_source_unary_child_call` はその文書の要求のみの境界で限定 `SourceUnaryChildCallRequest` を生成する。
+`lower_set_module` は検査した各 Algorithm をソース順に変換し、先頭の数学部分を呼出し側で検証する必要があるかを返す。
 `source_registration_formula_payloads` は [registration formula 内容の所有者](./elaborator.md#source-registration-formula-payloads) を参照。
 `source_theorem_formula_payloads` は [theorem formula 内容の所有者](./elaborator.md#source-theorem-formula-payloads) を参照。
 `source_algorithm_formula_payloads` は [algorithm formula 内容の所有者](./elaborator.md#source-algorithm-formula-payloads) を参照。

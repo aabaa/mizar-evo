@@ -1213,6 +1213,11 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 
 ## Imported registration evidence
 
+`check_staged_definitions` applies the same checks to the mathematical
+component of a locked module. The [driver](../../mizar-driver/en/cli.md#public-set-transfers)
+must also validate every separately identified Algorithm. Its symbol provides
+no premise, evidence or permission to execute.
+
 `check_imported_registration_views` checks same-value set views from source.
 It returns only the entry’s visible original registration identities for this
 check, even when the entry contains just the import prelude.

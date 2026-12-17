@@ -935,7 +935,6 @@ pub fn check_linked_set_algorithm(
     ),
     String,
 > {
-    use crate::typed_ast::{TypedArenaBuilder, TypedNode, TypedNodeId, TypingState};
     let unsupported = || "algorithms.unsupported_source_types".to_owned();
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
     let r = Reader(source);
@@ -965,7 +964,77 @@ pub fn check_linked_set_algorithm(
     if complete && !following.is_empty() {
         return Err(unsupported());
     }
-    let parts = r.children(*block, &K::DefinitionBlockItem)?;
+    check_set_block(
+        resolver,
+        available,
+        *block,
+        record,
+        !following.is_empty(),
+        false,
+    )
+}
+
+type SetBlock = (
+    crate::typed_ast::TypedArena,
+    BTreeMap<crate::typed_ast::TypedNodeId, SymbolId>,
+);
+
+/// Split a complete module at its first public Algorithm block. The caller
+/// must separately replay the mathematical prefix when present. No selected
+/// comparison can stand in for checking the entire suffix.
+pub fn check_set_module(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    available: &[SymbolId],
+) -> Result<(bool, Vec<SetBlock>), String> {
+    let unsupported = || "algorithms.unsupported_source_types".to_owned();
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+    let r = Reader(source);
+    let items = r.nodes(source_items(source, symbols)?)?;
+    let mut prior = available.to_vec();
+    let mut checked = Vec::new();
+    let mut record = None;
+    let mut math = false;
+    for &block in items {
+        if checked.is_empty()
+            && !matches!(r.nodes(block)?, [_, .., decl, _, _] if r.kind(block)? == &K::DefinitionBlockItem && r.kind(*decl)? == &K::AlgorithmDefinition)
+        {
+            if r.kind(block)? != &K::ImportItem {
+                math = true;
+                if let [_, decl, _, _] = r.nodes(block)?
+                    && r.kind(block)? == &K::DefinitionBlockItem
+                    && r.kind(*decl)? == &K::StructureDefinition
+                {
+                    record = Some(*decl);
+                }
+            }
+            continue;
+        }
+        if r.kind(block)? != &K::DefinitionBlockItem {
+            return Err(unsupported());
+        }
+        let (typed, origins) = check_set_block(resolver, &prior, block, record, false, true)?;
+        prior.push(origins[&typed.root().ok_or_else(unsupported)?].clone());
+        checked.push((typed, origins));
+    }
+    if checked.is_empty() {
+        return Err(unsupported());
+    }
+    Ok((math, checked))
+}
+
+fn check_set_block(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    available: &[SymbolId],
+    block: Id,
+    record: Option<Id>,
+    following: bool,
+    staged: bool,
+) -> Result<SetBlock, String> {
+    use crate::typed_ast::{TypedArenaBuilder, TypedNode, TypedNodeId, TypingState};
+    let unsupported = || "algorithms.unsupported_source_types".to_owned();
+    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+    let r = Reader(source);
+    let parts = r.children(block, &K::DefinitionBlockItem)?;
     let [_, parameters @ .., algorithm, _, _] = parts.as_slice() else {
         return Err(unsupported());
     };
@@ -978,18 +1047,39 @@ pub fn check_linked_set_algorithm(
     };
     r.tokens(&[(*kw, "algorithm"), (*arrow, "->"), (*semi, ";")])?;
     let args = r.children(*params, &K::AlgorithmParameters)?;
-    let ty = match (parameters, args.as_slice()) {
-        ([], [_, _]) => None,
-        ([parameter], [_, arg, _]) => {
-            let [_, segment, _] = r.parts(*parameter, &K::DefinitionParameter)?;
-            let [binder, _, ty] = r.parts(segment, &K::QualifiedVariableSegment)?;
-            if r.identifier(binder)? != r.identifier(*arg)? || r.identifier(binder)? == "result" {
+    let mut inputs = Vec::new();
+    let mut names = BTreeSet::new();
+    for &parameter in parameters {
+        let [kw, segment, semi] = r.parts(parameter, &K::DefinitionParameter)?;
+        r.tokens(&[(kw, "let"), (semi, ";")])?;
+        let [binders @ .., be, ty] = r.nodes(segment)? else {
+            return Err(unsupported());
+        };
+        if r.kind(segment)? != &K::QualifiedVariableSegment || binders.len().is_multiple_of(2) {
+            return Err(unsupported());
+        }
+        r.tokens(&[(*be, "be")])?;
+        for (i, &binder) in binders.iter().enumerate() {
+            if i % 2 == 1 {
+                r.tokens(&[(binder, ",")])?;
+                continue;
+            }
+            let name = r.identifier(binder)?;
+            if name == "result" || !names.insert(name) {
                 return Err(unsupported());
             }
-            Some(ty)
+            inputs.push((binder, *ty));
         }
-        _ => return Err(unsupported()),
-    };
+    }
+    if (!staged && inputs.len() > 1) || args.len() != 2 + (inputs.len() * 2).saturating_sub(1) {
+        return Err(unsupported());
+    }
+    for (i, &(binder, _)) in inputs.iter().enumerate() {
+        if r.identifier(binder)? != r.identifier(args[2 * i + 1])? {
+            return Err(unsupported());
+        }
+    }
+    let ty = inputs.first().map(|&(_, ty)| ty);
     let [_, list, _] = r.parts(*body, &K::AlgorithmBody)?;
     let entry = declaration_at(symbols, r.range(algorithm)?)?;
     let is_set = |id| {
@@ -1001,7 +1091,7 @@ pub fn check_linked_set_algorithm(
     if entry.kind() != SymbolKind::Algorithm
         || entry.primary_spelling() != r.identifier(*name)?
         || entry.visibility() != mizar_resolve::env::Visibility::Public
-        || !is_set(*result)
+        || inputs.iter().skip(1).any(|&(_, ty)| !is_set(ty))
     {
         return Err(unsupported());
     }
@@ -1013,33 +1103,42 @@ pub fn check_linked_set_algorithm(
                 .ok_or_else(unsupported)
         })
         .transpose()?;
-    if record.is_some() && owner.is_none() {
+    let returns_record = !is_set(*result);
+    if returns_record
+        && (!staged
+            || owner.is_none()
+            || resolver.plain_structure(source.module(), *result)? != owner)
+        || owner.is_some() && inputs.len() != 1
+        || !staged && record.is_some() && owner.is_none()
+    {
         return Err(unsupported());
     }
     let references = if owner.is_some() {
-        // Only a single projection or transfer of the exact aggregate.
         let [stmt] = r.nodes(list)? else {
             return Err(unsupported());
         };
-        if !clauses.is_empty() || !following.is_empty() || r.kind(*stmt)? != &K::ReturnStatement {
+        if !clauses.is_empty() || following || r.kind(*stmt)? != &K::ReturnStatement {
             return Err(unsupported());
         }
-        check_module_references(resolver)?
-    } else {
-        check_references(resolver, Some(algorithm), available)?
-    };
-    if owner.is_some() {
-        let [_, expr, _] = r.parts(r.nodes(list)?[0], &K::ReturnStatement)?;
+        let [_, expr, _] = r.parts(*stmt, &K::ReturnStatement)?;
         let term = r.only(expr, &K::TermExpression)?;
         match (record, r.kind(term)?, r.nodes(term)?) {
-            (Some(_), K::SelectorAccess, [_, _, _]) => {}
-            (None, K::ApplicationTerm | K::SelectorAccess, [.., open, arg, close]) => {
+            (Some(_), K::SelectorAccess, [_, _, _]) if !returns_record => {}
+            (Some(_), K::TermReference, [_]) if returns_record => {}
+            (None, K::ApplicationTerm | K::SelectorAccess, [.., open, arg, close])
+                if r.kind(*arg)? == &K::TermExpression =>
+            {
                 r.tokens(&[(*open, "("), (*close, ")")])?;
                 r.only(r.only(*arg, &K::TermExpression)?, &K::TermReference)?;
             }
             _ => return Err(unsupported()),
         }
-    }
+        check_module_references(resolver)?
+    } else if staged {
+        check_module_references(resolver)?
+    } else {
+        check_references(resolver, Some(algorithm), available)?
+    };
     let targets = references
         .iter()
         .map(|(_, e)| (e.site().node(), e.resolution()))
@@ -1059,9 +1158,9 @@ pub fn check_linked_set_algorithm(
     let mut children = Vec::new();
     let mut origins = BTreeMap::new();
     let mut selectors = BTreeMap::new();
-    if let Some(ty) = ty {
+    for &(binder, _) in &inputs {
         let mut fields = Vec::new();
-        if let Some(decl) = record {
+        if let Some(decl) = record.filter(|_| owner.is_some()) {
             let owner = owner.ok_or_else(unsupported)?;
             if owner.module() != source.module() || resolver.declaration(owner)? != decl {
                 return Err(unsupported());
@@ -1085,17 +1184,19 @@ pub fn check_linked_set_algorithm(
                 fields.push(slot);
             }
         }
-        let input = push(ty, "parameter", fields)?;
+        let input = push(binder, "parameter", fields)?;
         if let Some(symbol) = owner {
             origins.insert(input, symbol.clone());
         }
-        nodes.insert(ty, input);
+        nodes.insert(binder, input);
         children.push(input);
     }
     let output = push(*result, "result", vec![])?;
     nodes.insert(*result, output);
     let mut mutable = BTreeSet::new();
-    let mut names = BTreeSet::new();
+    if returns_record {
+        origins.insert(output, owner.ok_or_else(unsupported)?.clone());
+    }
     let mut post = false;
     let span = r.range(algorithm)?;
     // Frontend nodes are in child-before-parent order. Keep each occurrence,
@@ -1115,9 +1216,17 @@ pub fn check_linked_set_algorithm(
             get(expr)
         };
         let binding = |token| {
-            resolver
-                .binding(source.module(), id, r.identifier(token)?)?
-                .ok_or_else(unsupported)
+            let name = r.identifier(token)?;
+            let site = resolver
+                .binding(source.module(), id, name)?
+                .ok_or_else(unsupported)?;
+            // Grouped parameters share the type node returned by binding().
+            Ok::<_, String>(
+                inputs
+                    .iter()
+                    .find(|&&(binder, ty)| ty == site && r.identifier(binder) == Ok(name))
+                    .map_or(site, |&(binder, _)| binder),
+            )
         };
         let mut origin = None;
         let (kind, children) = match (node.kind(), node.children()) {
@@ -1129,7 +1238,7 @@ pub fn check_linked_set_algorithm(
                 let [base, dot, key] = r.parts(*term, &K::SelectorAccess)?;
                 r.tokens(&[(dot, ".")])?;
                 let input = binding(r.only(base, &K::TermReference)?)?;
-                if Some(input) != ty || targets.contains_key(term) {
+                if input != inputs[0].0 || targets.contains_key(term) {
                     return Err(unsupported());
                 }
                 origin =
@@ -1149,12 +1258,28 @@ pub fn check_linked_set_algorithm(
                             || !available.contains(callee)
                             || callee.module() == source.module()
                             || p.kind(decl)? != &K::AlgorithmDefinition
-                            || p.text(p.only(p.only(*result, &K::TypeExpression)?, &K::TypeHead)?)?
-                                != "set"
+                            || if returns_record {
+                                resolver.plain_structure(callee.module(), *result)? != Some(owner)
+                            } else {
+                                p.only(*result, &K::TypeExpression)
+                                    .and_then(|head| p.only(head, &K::TypeHead))
+                                    .and_then(|token| p.text(token))
+                                    != Ok("set")
+                            }
                             || owner.module() == source.module()
                         {
                             return Err(unsupported());
                         }
+                    }
+                    if staged
+                        && (!available.contains(target.symbol())
+                            || !resolver
+                                .source(target.symbol().module())
+                                .and_then(|(_, env)| env.symbols().get(target.symbol()))
+                                .is_some_and(|s| s.kind() == SymbolKind::Algorithm))
+                    {
+                        // Mathematical declarations alone provide no implementation.
+                        return Err(unsupported());
                     }
                     origin = Some(target.symbol().clone());
                     let args = r
@@ -1253,6 +1378,20 @@ pub fn check_linked_set_algorithm(
             (K::IfStatement, [_, condition, _, branch, _, _]) => {
                 ("if", vec![get(condition)?, get(branch)?])
             }
+            (K::WhileStatement, [_, condition, _, branch, _, _]) if staged => {
+                let [stmt] = r.nodes(*branch)? else {
+                    return Err(unsupported());
+                };
+                if r.kind(*stmt)? != &K::AssignmentStatement {
+                    return Err(unsupported());
+                }
+                ("while", vec![get(condition)?, get(branch)?])
+            }
+            (K::AlgorithmStatementList, [stmt])
+                if staged && id != list && r.kind(*stmt)? == &K::AssignmentStatement =>
+            {
+                ("body", vec![get(stmt)?])
+            }
             (K::AlgorithmStatementList, statements) => {
                 let (last, before) = statements.split_last().ok_or_else(unsupported)?;
                 if r.kind(*last)? != &K::ReturnStatement
@@ -1260,7 +1399,10 @@ pub fn check_linked_set_algorithm(
                     || before.iter().any(|&i| {
                         !matches!(
                             r.kind(i),
-                            Ok(K::VariableDeclaration | K::AssignmentStatement | K::IfStatement)
+                            Ok(K::VariableDeclaration
+                                | K::AssignmentStatement
+                                | K::IfStatement
+                                | K::WhileStatement)
                         )
                     })
                 {
@@ -3612,7 +3754,7 @@ pub fn check_definition_interfaces(
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
     let mut headers = Vec::new();
-    let items = definitions(source, symbols, Some(resolver), Some(&mut headers))?.items;
+    let items = definitions(source, symbols, Some(resolver), Some(&mut headers), &[])?.items;
     if headers.len() != items.len() {
         return Err(invalid());
     }
@@ -3625,7 +3767,7 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None, None)
+    definitions(source, symbols, None, None, &[])
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -3633,8 +3775,17 @@ pub fn check_source_definitions<'a>(
 pub fn check_imported_definitions(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<DefinitionSequence<'_>, String> {
+    check_staged_definitions(resolver, &[])
+}
+
+/// Read only the mathematical component. Staged symbols identify separate
+/// Algorithm blocks for which the driver must also check execution.
+pub fn check_staged_definitions<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    algorithms: &[SymbolId],
+) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
-    definitions(source, symbols, Some(resolver), None)
+    definitions(source, symbols, Some(resolver), None, algorithms)
 }
 
 fn definitions<'a>(
@@ -3642,6 +3793,7 @@ fn definitions<'a>(
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
     mut headers: Option<&mut Vec<Vec<String>>>,
+    algorithms: &[SymbolId],
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
     if headers.is_some() {
@@ -3729,7 +3881,8 @@ fn definitions<'a>(
                 }
             }
             let start = d.items.len();
-            let local = read_definitions(&mut d, env, imported_registrations.get(module))?;
+            let local =
+                read_definitions(&mut d, env, imported_registrations.get(module), algorithms)?;
             if let Some(headers) = &mut headers {
                 headers.extend(local);
                 // Labels distinguish interfaces but do not supply imported citations.
@@ -3759,7 +3912,7 @@ fn definitions<'a>(
             }
         }
     } else {
-        read_definitions(&mut d, symbols, None)?;
+        read_definitions(&mut d, symbols, None, &[])?;
     }
     if resolver.is_some()
         && d.items
@@ -3783,6 +3936,7 @@ fn read_definitions(
     d: &mut Definitions<'_>,
     symbols: &SymbolEnv,
     imports: Option<&BTreeSet<SymbolId>>,
+    algorithms: &[SymbolId],
 ) -> Result<Vec<Vec<String>>, String> {
     let mut headers = Vec::new();
     let source = d.r.0;
@@ -3816,6 +3970,17 @@ fn read_definitions(
         let [_, content @ .., _, _] = r.nodes(id)? else {
             return Err(invalid());
         };
+        if let [parameters @ .., decl] = content
+            && r.kind(id)? == &K::DefinitionBlockItem
+            && r.kind(*decl)? == &K::AlgorithmDefinition
+            && parameters
+                .iter()
+                .all(|&p| r.kind(p) == Ok(&K::DefinitionParameter))
+            && !algorithms.is_empty()
+            && algorithms.contains(declaration_at(symbols, r.range(*decl)?)?.symbol())
+        {
+            continue;
+        }
         let last = match content.last() {
             Some(&item) if r.kind(item)? == &K::VisibleItem => {
                 Some(r.parts::<2>(item, &K::VisibleItem)?[1])
