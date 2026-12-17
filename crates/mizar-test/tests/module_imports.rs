@@ -4020,3 +4020,157 @@ fn linked_definitions_preserve_structure_results() {
         assert_eq!(check(&graph).unwrap_err(), "checker.definition.ambiguous");
     }
 }
+
+// Formal #94 reduced to two equals constructors and a contract-bearing helper.
+// Only the comparison client supplies the explicit constructor correspondence.
+#[test]
+fn linked_set_comparison_checks_nullary_entry_and_callee_guards() {
+    use mizar_checker::source_sequent::check_source_definitions;
+    use mizar_codegen::{emit_linked_set_comparison, emit_set_constructors};
+    use mizar_core::{core_ir::CoreTermKind, elaborator::lower_linked_set_algorithm as lower};
+    let w = Workspace::new();
+    let ops = "definition func ZDef: zero_set -> set equals {}; end;
+        definition let x be set; func UnitDef: unit_set(x) -> set equals {x}; end;";
+    let helper = "import .ops; definition let x be set; algorithm carry(x) -> set
+        requires x in unit_set(zero_set) ensures result = x do return x; end; end;";
+    let client = "import .ops, .helper as H; definition algorithm cases_run() -> set
+        ensures result = unit_set(zero_set) do
+        const t := H.carry(zero_set);
+        if not t in unit_set(zero_set) or t <> zero_set do return zero_set; end;
+        if t = zero_set or H.carry(unit_set(t)) = t do return unit_set(t); end;
+        return t; end; end;";
+    w.write("app/src/ops.miz", ops);
+    w.write("app/src/helper.miz", helper);
+    w.write("app/src/client.miz", client);
+    let load = |name, source| {
+        w.load_entry(
+            &ModuleId::new(w.entry.package().clone(), ModulePath::new(name)),
+            source,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let constructors = load("ops", ops);
+    let (source, symbols) = constructors.source(constructors.entry()).unwrap();
+    let definitions = check_source_definitions(source, symbols).unwrap();
+    let expanded = emit_set_constructors(&definitions).unwrap();
+    let child = lower(&load("helper", helper), &[], false).unwrap();
+    let available = [child.algorithms().iter().next().unwrap().1.symbol.clone()];
+    let check = |text: &str, allowed: &[SymbolId]| {
+        w.write("app/src/client.miz", text);
+        lower(&w.load(text, &BTreeMap::new())?, allowed, false)
+    };
+    assert_eq!(
+        check(client, &[]).unwrap_err(),
+        "checker.unsupported-application"
+    );
+    let clause = client.replace("result = unit_set(zero_set)", "result = H.carry(zero_set)");
+    assert_eq!(
+        check(&clause, &available).unwrap_err(),
+        "checker.unsupported-application"
+    );
+    let compile = |text: &str, main: &str| {
+        let caller = check(text, &available).unwrap();
+        assert!(
+            caller
+                .algorithms()
+                .iter()
+                .next()
+                .unwrap()
+                .1
+                .params
+                .is_empty()
+        );
+        let programs = [child.clone(), caller];
+        let (rust, slots) = emit_linked_set_comparison(&programs).unwrap();
+        assert_eq!(slots.len(), 2);
+        for (n, (i, id)) in slots.into_iter().enumerate() {
+            let CoreTermKind::Apply { functor, .. } = &programs[i].terms().get(id).unwrap().kind
+            else {
+                panic!()
+            };
+            assert_eq!(*functor, definitions.items()[n].symbol);
+        }
+        assert_eq!(rust.matches("helper0(").count(), 3);
+        w.write(
+            "cases.rs",
+            &format!("{rust}{expanded}use {{ctor0 as op0,ctor1 as op1}}; fn main(){{{main}}}"),
+        );
+        let build = Command::new("rustc")
+            .current_dir(&w.root)
+            .args(["--edition=2024", "cases.rs"])
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(
+            Command::new(w.root.join("cases"))
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    compile(
+        client,
+        "assert_eq!(evaluate(),Ok(Set([Set(Default::default())].into())));",
+    );
+    compile(
+        &client.replace("if t = zero_set", "if t <> zero_set"),
+        r#"assert_eq!(evaluate(),Err("precondition"));"#,
+    );
+}
+
+#[test]
+fn set_comparison_expands_only_unconditional_constructors_in_declaration_order() {
+    use mizar_checker::source_sequent::check_source_definitions;
+    let w = Workspace::new();
+    let expand = |defs: &str| {
+        w.write("app/src/client.miz", defs);
+        let graph = w.load(defs, &BTreeMap::new()).unwrap();
+        let (src, env) = graph.source(graph.entry()).unwrap();
+        mizar_codegen::emit_set_constructors(&check_source_definitions(src, env).unwrap())
+    };
+    let defs = "definition func ZDef: zero_set -> set equals {}; end;
+        definition let x,y be set; func PairDef: pair_set(x,y) -> set equals {{x},{x,y}}; end;
+        definition func BoxDef: box_set -> set equals pair_set({zero_set},zero_set); end;";
+    let rust = expand(defs).unwrap();
+    assert_eq!(expand(defs).unwrap(), rust);
+    let host = r#"
+        #[derive(Clone,Debug,Eq,PartialEq,Ord,PartialOrd)]
+        struct Set(std::collections::BTreeSet<Set>);
+        fn main(){
+            let zero = Set(Default::default());
+            let one = Set([zero.clone()].into());
+            let two = Set([zero.clone(),one.clone()].into());
+            assert_eq!(ctor2(), Set([Set([one].into()),two].into()));
+            assert_eq!(ctor1(zero.clone(),zero.clone()), Set([Set([zero].into())].into()));
+        }"#;
+    w.write("ctors.rs", &format!("{rust}{host}"));
+    assert!(
+        Command::new("rustc")
+            .current_dir(&w.root)
+            .args(["--edition=2024", "ctors.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(w.root.join("ctors"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    for other in [
+        defs.replace("equals {}", "means it = {}"),
+        defs.replace("func PairDef", "assume x = y; func PairDef"),
+        defs.replace("equals {{x},{x,y}}", "equals x if x = y otherwise y"),
+    ] {
+        assert_eq!(
+            expand(&other).unwrap_err(),
+            "algorithms.unsupported_source_types"
+        );
+    }
+}

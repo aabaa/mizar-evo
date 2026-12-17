@@ -2,11 +2,11 @@
 
 Canonical language: English. [Japanese pointer](../ja/S-CLI.md).
 Full tier. Owner [mizar-driver](../../mizar-driver/en/00.crate_plan.md#task-index).
-Ready on [S-PKG](S-PKG.md), [S-POL](S-POL.md), [S-IMPORT](S-IMPORT.md), [A1a](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) and [A1b](A1b.md). Consumers are Cargo users and the later A-PACK integration.
+Ready on [S-PKG](S-PKG.md), [S-POL](S-POL.md), [S-IMPORT](S-IMPORT.md), [A1a](../../todo.md#a1a-boolean-execution-contract-and-crate-plan) and [A1b](A1b.md). For Cargo and A-PACK.
 
 Apply [S-CLI](../../todo.md#ready-order), [§§23.0–5](../../../spec/en/23.package_management_and_build_system.md#234-build-lifecycle-and-reproducibility),
 [§20.9.2](../../../spec/en/20.algorithm_and_verification.md#2092-by-computation-proof-step), [chapter 22](../../../spec/en/22.error_handling_and_diagnostics.md)
-and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md). Close Cargo bootstrap and build script handoff gaps.
+and [Q3-3, Q5-7](../../spec_phase4_19a_decisions.md).
 Follow the [command and test boundary](../../mizar-driver/en/cli.md#cargo-staging-prototype) and [isolated runtime](../../mizar-driver/en/driver.md#local-boolean-runtime).
 Use [locked identity](../../mizar-build/en/planner.md#cargo-package-identity), Session capture and the [import view](../../mizar-resolve/en/imports.md#published-import-view).
 Stage the validated executable before [proof](../../mizar-proof/en/policy.md#claim-closure).
@@ -33,7 +33,7 @@ Reject sibling failure before build and drift during build. Exercise exact/inval
 Clean only selected validated Cache blobs. Preserve siblings, sources and native outputs. Reject redirects/corruption before unlink.
 Under [#30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7751623880) and §21.7.5 extend existing groups and one presentation test.
 Distinguish BatSat/LRAT per member in both formats, mixed workspaces and suppression without current success.
-[S-SCALE next57](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091) pairs the [Codegen Nat control](../../mizar-core/en/tracer_computability.md#finite-operations-from-pilot_pair-to-pilot_reference_terms) with [locked single-source local intake](../../mizar-resolve/en/imports.md#locked-source-interfaces). Measure [both selections](../../performance_optimization_roadmap.md#cargo-workspace-freshness) at equal work per member. Preserve three rechecks and stale refusals. No caching or acceptance changes.
+[S-SCALE next57](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091) pairs the [Codegen Nat control](../../mizar-core/en/tracer_computability.md#finite-operations-from-pilot_pair-to-pilot_reference_terms) with [locked single-source local intake](../../mizar-resolve/en/imports.md#locked-source-interfaces). Measure [both selections](../../performance_optimization_roadmap.md#cargo-workspace-freshness) at equal work per member. Keep three rechecks, refusals and cache/acceptance boundaries.
 
 ## Watch dispatch
 Three groups maximum. Exercise initial/repeated checks, source/policy/lock refusal and repair, exact selection, idle suppression and bounded exit.
@@ -45,10 +45,15 @@ Check discovery, options/defaults, unavailable services (human/JSON), untouched 
 S-DEPS owns graph/API results, S-REFINE rewrites/rechecks. No semantic credit.
 
 ## Same-package Algorithm imports
-Full after workspace dispatch for a new [A-CALL](A-CALL.md) consumer and closure refusals (§§12.1–6, 20.1.1, 20.4.1, 20.7.2, 20.9.2, 20.13.1, 23.0–5).
+Full for [A-CALL](A-CALL.md) integration (§§12.1–6, 20.1.1, 20.4.1, 20.7.2, 20.9.2, 20.13.1, 23.0–5).
 Keep single-file limits. Capture all owned sources together. Require one covering locked import closure, original identities, visibility and freshness through host compilation.
 Check in dependency order. Stage all supported public Boolean bodies and verify every computation theorem before one build. No assumptions, new proof rule or nested E5.
 For [Formal #60](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787433638) check nested paths and bounded references without Base. Reject before build without linked verification and admitted representations.
 Add up to two groups. First check [caller](../../../../tests/fixtures/a-bool/caller.miz) with [helper](../../../../tests/fixtures/a-bool/negation.miz) offline. Run both exports at both values.
 Exercise transitive calls, same-spelling targets by origin, repeatability and drift. Refuse private/missing callees, wrong arity, cycles, disconnected sources, failed child contracts, assumptions and failed computations before host build.
 Pair two-file set identity with unresolved and arity mutations. Retain all gates and import controls. Compare full and prefix Formal check/build separately from comparison execution.
+
+## Public set transfers (next59)
+Full after #150/#151 for [transfers](../../mizar-driver/en/cli.md#public-set-transfers) and [linked calls](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering). [R5](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7787684091), [reductions](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7791225896), §§3.0/5,11–12,20.0–2/4/9/13,23.0–5.
+Three CLI/[import](../../../../crates/mizar-test/tests/module_imports.rs) groups maximum. First run two-file transfers. Preserve refusals, closure, freshness and all gates above.
+Compare [Formal #94](https://github.com/aabaa/mizar-evo-formal/pull/94) full/prefix and nullary caller separately. Check explicit unconditional `equals` expansion from separately checked `DefinitionSequence`, original slots, raw zeroes, tags, refusal at two and mutation. No proof or implicit implementations.

@@ -481,12 +481,13 @@ impl ModuleTypes<'_> {
 pub fn check_module_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<NameRefTable, String> {
-    check_references(resolver, None)
+    check_references(resolver, None, &[])
 }
 
 fn check_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
     set_algorithm: Option<Id>,
+    available: &[SymbolId],
 ) -> Result<NameRefTable, String> {
     let unsupported = || "checker.unsupported-application".to_owned();
     let operand = || "checker.operand-type".to_owned();
@@ -538,6 +539,12 @@ fn check_references(
             }
             Ok(values)
         };
+        let bodies = source
+            .arena()
+            .iter()
+            .filter(|(_, node)| node.kind() == &K::AlgorithmBody)
+            .map(|(id, _)| r.range(id))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut results = BTreeMap::new();
         let mut operands = Vec::new();
         for (_, reference) in references.iter() {
@@ -666,9 +673,19 @@ fn check_references(
                                 _ => return Err(unsupported()),
                             }
                         }
-                        (SymbolKind::Algorithm, K::ApplicationTerm | K::SelectorAccess)
-                            if set_algorithm.is_none() =>
-                        {
+                        (SymbolKind::Algorithm, K::ApplicationTerm | K::SelectorAccess) => {
+                            // A resolved declaration is not a linked callee. Calls
+                            // supply values in executable bodies only, never clauses.
+                            let call = r.range(site)?;
+                            if !bodies
+                                .iter()
+                                .any(|span| call.start >= span.start && call.end <= span.end)
+                                || set_algorithm.is_some()
+                                    && (!available.contains(target.symbol())
+                                        || target.symbol().module() == resolver.entry())
+                            {
+                                return Err(unsupported());
+                            }
                             let children = p.children(declaration, &K::AlgorithmDefinition)?;
                             let header = if let [termination, rest @ ..] = children.as_slice()
                                 && p.kind(*termination)? == &K::AlgorithmTerminationClause
@@ -697,7 +714,11 @@ fn check_references(
                             };
                             p.identifier(*name)?;
                             p.tokens(&[(*arrow, "->"), (*semi, ";")])?;
-                            primitive(p, *result)?;
+                            let ty = primitive(p, *result)?;
+                            if set_algorithm.is_some() && ty != BuiltinId::language_core("set")? {
+                                return Err(operand());
+                            }
+                            results.insert(site, ty);
                             if p.kind(*body)? != &K::AlgorithmBody {
                                 return Err(unsupported());
                             }
@@ -735,28 +756,29 @@ fn check_references(
         // References are in source order. An outer use precedes the headers
         // of its nested operands, so compare only after checking every head.
         for (actual, expected) in operands {
-            let term = r.only(actual, &K::TermExpression)?;
-            let actual = if let Some(ty) = results.get(&term) {
-                ty.clone()
-            } else {
+            // Follow inferred local copies only towards earlier initializers.
+            let mut term = r.only(actual, &K::TermExpression)?;
+            let actual = loop {
+                if let Some(ty) = results.get(&term) {
+                    break ty.clone();
+                }
                 let name = r.identifier(r.only(term, &K::TermReference)?)?;
                 let binding = resolver
                     .binding(source.module(), term, name)?
                     .ok_or_else(operand)?;
-                if set_algorithm.is_some() && r.kind(binding)? == &K::VariableBinding {
-                    // The set body pass checks every initializer (including
-                    // copies of earlier locals) before exposing its binding.
-                    BuiltinId::language_core("set")?
-                } else if r.kind(binding)? == &K::VariableBinding {
-                    let [_, assign, init] = r.parts(binding, &K::VariableBinding)?;
-                    r.tokens(&[(assign, ":=")])?;
-                    results
-                        .get(&r.only(init, &K::TermExpression)?)
-                        .ok_or_else(unsupported)?
-                        .clone()
-                } else {
-                    primitive(&r, binding)?
+                if r.kind(binding)? != &K::VariableBinding {
+                    break primitive(&r, binding)?;
                 }
+                if set_algorithm.is_some() {
+                    // The body pass checks every initializer before exposing it.
+                    break BuiltinId::language_core("set")?;
+                }
+                let [_, assign, init] = r.parts(binding, &K::VariableBinding)?;
+                r.tokens(&[(assign, ":=")])?;
+                if r.range(init)?.end > r.range(term)?.start {
+                    return Err(operand());
+                }
+                term = r.only(init, &K::TermExpression)?;
             };
             if actual != expected
                 && !(actual == BuiltinId::language_core("set")?
@@ -790,6 +812,22 @@ pub fn check_module_set_algorithm(
     ),
     String,
 > {
+    check_linked_set_algorithm(resolver, &[], false)
+}
+
+/// Check executable calls by original symbol. Complete-module consumers
+/// cannot skip trailing proof items as a selected comparison can.
+pub fn check_linked_set_algorithm(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    available: &[SymbolId],
+    complete: bool,
+) -> Result<
+    (
+        crate::typed_ast::TypedArena,
+        BTreeMap<crate::typed_ast::TypedNodeId, SymbolId>,
+    ),
+    String,
+> {
     use crate::typed_ast::{TypedArenaBuilder, TypedNode, TypedNodeId, TypingState};
     let unsupported = || "algorithms.unsupported_source_types".to_owned();
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
@@ -808,22 +846,40 @@ pub fn check_module_set_algorithm(
     {
         return Err(unsupported());
     }
-    let [_, parameter, algorithm, _, _] = r.parts(*block, &K::DefinitionBlockItem)?;
-    let [_, segment, _] = r.parts(parameter, &K::DefinitionParameter)?;
-    let [binder, _, ty] = r.parts(segment, &K::QualifiedVariableSegment)?;
+    if complete && !following.is_empty() {
+        return Err(unsupported());
+    }
+    let parts = r.children(*block, &K::DefinitionBlockItem)?;
+    let [_, parameters @ .., algorithm, _, _] = parts.as_slice() else {
+        return Err(unsupported());
+    };
+    let algorithm = *algorithm;
+    if r.kind(algorithm)? != &K::AlgorithmDefinition {
+        return Err(unsupported());
+    }
     let [kw, name, params, arrow, result, clauses @ .., body, semi] = r.nodes(algorithm)? else {
         return Err(unsupported());
     };
     r.tokens(&[(*kw, "algorithm"), (*arrow, "->"), (*semi, ";")])?;
-    let [_, arg, _] = r.parts(*params, &K::AlgorithmParameters)?;
+    let args = r.children(*params, &K::AlgorithmParameters)?;
+    let ty = match (parameters, args.as_slice()) {
+        ([], [_, _]) => None,
+        ([parameter], [_, arg, _]) => {
+            let [_, segment, _] = r.parts(*parameter, &K::DefinitionParameter)?;
+            let [binder, _, ty] = r.parts(segment, &K::QualifiedVariableSegment)?;
+            if r.identifier(binder)? != r.identifier(*arg)? || r.identifier(binder)? == "result" {
+                return Err(unsupported());
+            }
+            Some(ty)
+        }
+        _ => return Err(unsupported()),
+    };
     let [_, list, _] = r.parts(*body, &K::AlgorithmBody)?;
     let entry = declaration_at(symbols, r.range(algorithm)?)?;
     if entry.kind() != SymbolKind::Algorithm
         || entry.primary_spelling() != r.identifier(*name)?
         || entry.visibility() != mizar_resolve::env::Visibility::Public
-        || r.identifier(binder)? != r.identifier(arg)?
-        || r.identifier(binder)? == "result"
-        || [ty, *result].into_iter().any(|id| {
+        || ty.into_iter().chain([*result]).any(|id| {
             r.only(id, &K::TypeExpression)
                 .and_then(|head| r.only(head, &K::TypeHead))
                 .and_then(|t| r.text(t))
@@ -832,7 +888,7 @@ pub fn check_module_set_algorithm(
     {
         return Err(unsupported());
     }
-    let references = check_references(resolver, Some(algorithm))?;
+    let references = check_references(resolver, Some(algorithm), available)?;
     let targets = references
         .iter()
         .map(|(_, e)| (e.site().node(), e.resolution()))
@@ -849,9 +905,13 @@ pub fn check_module_set_algorithm(
             .map_err(|_| unsupported())
     };
     let mut nodes = BTreeMap::<Id, TypedNodeId>::new();
-    let input = push(ty, "parameter", vec![])?;
+    let mut children = Vec::new();
+    if let Some(ty) = ty {
+        let input = push(ty, "parameter", vec![])?;
+        nodes.insert(ty, input);
+        children.push(input);
+    }
     let output = push(*result, "result", vec![])?;
-    nodes.insert(ty, input);
     nodes.insert(*result, output);
     let mut mutable = BTreeSet::new();
     let mut names = BTreeSet::new();
@@ -901,6 +961,7 @@ pub fn check_module_set_algorithm(
             (K::BuiltinPredicateApplication, [left, op, right]) => {
                 let op = match r.text(*op)? {
                     "=" => "equal",
+                    "<>" => "unequal",
                     "in" if matches!(
                         targets.get(&id),
                         Some(NameResolution::ResolvedBuiltin(_))
@@ -925,9 +986,13 @@ pub fn check_module_set_algorithm(
                         .collect::<Result<_, _>>()?,
                 )
             }
+            (K::PrefixFormula(_), [op, child]) if r.text(*op)? == "not" => {
+                ("not", vec![get(child)?])
+            }
             (K::BinaryFormula(op), [left, _, right]) if !op.repeated => {
                 let op = match op.connective {
                     SurfaceFormulaConnective::And => "and",
+                    SurfaceFormulaConnective::Or => "or",
                     SurfaceFormulaConnective::Iff => "iff",
                     _ => return Err(unsupported()),
                 };
@@ -1001,7 +1066,7 @@ pub fn check_module_set_algorithm(
         }
         nodes.insert(id, site);
     }
-    let mut children = vec![input, output];
+    children.push(output);
     for id in clauses.iter().chain([&list]) {
         children.push(*nodes.get(id).ok_or_else(unsupported)?);
     }

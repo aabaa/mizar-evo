@@ -17118,11 +17118,22 @@ pub fn lower_source_unary_child_call(
 pub fn lower_module_set_algorithm(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<CoreIr, String> {
+    lower_linked_set_algorithm(resolver, &[], false)
+}
+
+/// Keep imported calls as ordered Apply sites with their original symbols.
+/// Only complete modules may be used for ordinary compilation.
+pub fn lower_linked_set_algorithm(
+    resolver: &mizar_resolve::imports::ModuleResolver,
+    available: &[SymbolId],
+    complete: bool,
+) -> Result<CoreIr, String> {
     use CoreAlgorithmStmtKind as S;
     use CoreFormulaKind as F;
     use CoreTermKind as T;
     let invalid = || "algorithms.core.unsupported_source".to_owned();
-    let (typed, origins) = mizar_checker::source_sequent::check_module_set_algorithm(resolver)?;
+    let (typed, origins) =
+        mizar_checker::source_sequent::check_linked_set_algorithm(resolver, available, complete)?;
     let root = typed.root().ok_or_else(invalid)?;
     let symbol = origins[&root].clone();
     let source = |id| match typed.node(id).ok_or_else(invalid)?.anchor {
@@ -17201,17 +17212,30 @@ pub fn lower_module_set_algorithm(
                 }
                 continue;
             }
-            ("equal" | "member" | "and" | "iff", [a, b]) => {
+            ("not", [child]) => {
+                let value = F::Not(formula(child)?);
+                formula_ids.insert(id, formulas.insert(CoreFormula::new(value, site)));
+                continue;
+            }
+            ("equal" | "unequal" | "member" | "and" | "or" | "iff", [a, b]) => {
                 let value = match kind {
                     "equal" => F::Equals {
                         left: term(a)?,
                         right: term(b)?,
                     },
+                    "unequal" => {
+                        let equality = F::Equals {
+                            left: term(a)?,
+                            right: term(b)?,
+                        };
+                        F::Not(formulas.insert(CoreFormula::new(equality, site.clone())))
+                    }
                     "member" => F::Membership {
                         element: term(a)?,
                         set: term(b)?,
                     },
                     "and" => F::And(vec![formula(a)?, formula(b)?]),
+                    "or" => F::Or(vec![formula(a)?, formula(b)?]),
                     _ => F::Iff {
                         left: formula(a)?,
                         right: formula(b)?,
@@ -17254,16 +17278,21 @@ pub fn lower_module_set_algorithm(
         statement_ids.insert(id, statement);
         map.algorithm_sources.insert(statement, site);
     }
-    let [input, result, .., body] = typed.node(root).ok_or_else(invalid)?.children.as_slice()
-    else {
-        return Err(invalid());
+    let children = &typed.node(root).ok_or_else(invalid)?.children;
+    let (params, result) = match children.as_slice() {
+        [input, result, ..] if binders[input].role.as_str() == "parameter" => {
+            (vec![binders[input].clone()], result)
+        }
+        [result, ..] => (vec![], result),
+        _ => return Err(invalid()),
     };
+    let body = children.last().ok_or_else(invalid)?;
     let mut algorithms = CoreAlgorithmTable::new();
     algorithms.insert(CoreAlgorithm {
         declared_terminating: false,
         item,
         symbol,
-        params: vec![binders[input].clone()],
+        params,
         result: Some(binders[result].clone()),
         contracts,
         statements: bodies.remove(body).ok_or_else(invalid)?,

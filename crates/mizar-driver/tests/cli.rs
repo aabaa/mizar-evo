@@ -2601,3 +2601,156 @@ exec "$REAL_CARGO" "$@"
         assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
     }
 }
+
+#[test]
+fn cargo_builds_public_set_transfers() {
+    use std::process::Command;
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        r#"[package]
+name = "linked"
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+"#,
+    );
+    fixture.write(
+        "src/lib.rs",
+        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+    );
+    fixture.write("build.rs", r#"fn main() {
+        println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
+        println!("cargo::rerun-if-changed=action");
+        let rust = std::env::var("MIZAR_GENERATED_RS").unwrap();
+        std::fs::write(std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("generated.rs"), &rust).unwrap();
+        std::fs::write("ran", rust).unwrap();
+        if std::fs::read_to_string("action").unwrap() == "edit" {
+            std::fs::write("src/helper.miz", ":: changed").unwrap();
+        }
+    }"#);
+    fixture.write("action", "");
+    let helper = "definition let x be set; algorithm carry(x) -> set do return x; end; end;";
+    let client = "import .helper; definition let a be set; algorithm relay(a) -> set
+        do const t := carry(a); const u := t; return carry(carry(u)); end; end;";
+    let ran = root.join("ran");
+    let build = ["mizar", "build", "--locked", "--offline"];
+    fixture.write("src/helper.miz", helper);
+    fixture.write("src/client.miz", client);
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    fixture.cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
+    assert!(!ran.exists());
+    fixture.cargo(&build, 0, "");
+    let rust = fs::read_to_string(&ran).unwrap();
+    assert_eq!(
+        rust.matches("super::r#helper::__transfer_carry(value)")
+            .count(),
+        3
+    );
+    assert_eq!(rust.matches("::sync::Arc::clone(").count(), 2);
+    assert!(!rust.contains(".clone("));
+    fixture.write(
+        "probe.rs",
+        r#"use linked::{Set, client, helper};
+        use std::sync::Arc;
+        fn set<const N: usize>(xs: [Set; N]) -> Set { Set(Arc::new(xs.into())) }
+        fn tree() -> Set { set([set([]),set([set([])])]) }
+        fn main() {
+            for transfer in [helper::carry as fn(&Set) -> Set, client::relay] {
+                let input = tree();
+                let result = transfer(&input);
+                assert_eq!(input, tree());
+                assert!(Arc::ptr_eq(&input.0, &result.0));
+                drop(input);
+                assert_eq!(result, tree());
+                assert_eq!(transfer(&set([])),set([]));
+            }
+        }"#,
+    );
+    assert!(
+        Command::new("rustc")
+            .current_dir(root)
+            .args([
+                "--edition=2024",
+                "--extern",
+                "linked=target/x86_64-unknown-linux-gnu/debug/liblinked.rlib",
+                "probe.rs",
+                "-o",
+                "probe"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(root.join("probe")).status().unwrap().success());
+    fs::remove_file(&ran).unwrap();
+    fixture.cargo(&build, 0, "");
+    assert!(!ran.exists());
+    let invalid = "unsupported linked verification";
+    for (child, caller, reason) in [
+        (
+            helper.replace("algorithm", "private algorithm"),
+            client.into(),
+            "name.private: carry",
+        ),
+        (
+            helper.into(),
+            client.replace("carry(a)", "lost(a)"),
+            "name.unresolved: lost",
+        ),
+        (
+            helper.into(),
+            client.replace("carry(a)", "carry(a,a)"),
+            "checker.arity",
+        ),
+        (
+            helper.replace("-> set", "-> object"),
+            client.into(),
+            "client: checker.operand-type",
+        ),
+        (
+            helper.replace("return x", "return lost"),
+            client.into(),
+            "name.unresolved: lost",
+        ),
+        (
+            helper.replace("do return", "ensures result <> x do return"),
+            client.into(),
+            invalid,
+        ),
+        (
+            format!("{helper} open lemma More: for x being set holds x = x;"),
+            client.into(),
+            "algorithms.unsupported_source_types",
+        ),
+        (helper.into(), client.replace("const t", "var t"), invalid),
+        (
+            helper.into(),
+            client.replace("carry(u)", "carry(a)"),
+            invalid,
+        ),
+        (
+            helper.replace("return x;", "if x in x do return x; end; return x;"),
+            client.into(),
+            invalid,
+        ),
+        (
+            "definition let x be set; func CarryDef: carry(x) -> set equals x; end;".into(),
+            client.into(),
+            "algorithms.unsupported_source_types",
+        ),
+    ] {
+        fixture.write("src/helper.miz", &child);
+        fixture.write("src/client.miz", &caller);
+        fixture.cargo(&build, 1, reason);
+        assert!(!ran.exists());
+    }
+    fixture.write("src/helper.miz", helper);
+    fixture.write("src/client.miz", client);
+    fixture.write("action", "edit");
+    fixture.cargo(&build, 1, "stale staging inputs");
+    assert_eq!(fs::read_to_string(ran).unwrap(), rust);
+}

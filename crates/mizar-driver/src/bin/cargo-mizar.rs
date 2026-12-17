@@ -1411,7 +1411,25 @@ fn stage(
                 mizar_checker::source_sequent::check_module_references(module)
                     .map_err(|error| format!("{}: {error}", module.entry().path().as_str()))?;
             }
-            return Err("unsupported linked verification".into());
+            current_inputs()?;
+            let mut available = Vec::new();
+            let mut programs = Vec::new();
+            for module in &order {
+                let core =
+                    mizar_core::elaborator::lower_linked_set_algorithm(module, &available, true)
+                        .map_err(|e| format!("{}: {e}", module.entry().path().as_str()))?;
+                let (_, entry) = core.algorithms().iter().next().ok_or("missing Algorithm")?;
+                let (_, symbols) = module.source(module.entry()).ok_or("missing entry")?;
+                let original = symbols
+                    .symbols()
+                    .get(&entry.symbol)
+                    .ok_or("missing Algorithm")?;
+                available.push(entry.symbol.clone());
+                programs.push((core, original.primary_spelling()));
+            }
+            let rust = mizar_codegen::emit_set_transfers(&programs)?;
+            current_inputs()?;
+            return Ok(Staged::Rust(rust));
         }
         let (source, symbols) = graph.source(graph.entry()).ok_or("missing entry")?;
         let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
