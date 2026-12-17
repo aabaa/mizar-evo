@@ -10,6 +10,9 @@ use crate::resolved_ast::{
     SurfaceResolvedArena, SymbolId,
 };
 use mizar_artifact::module_summary::SourceRangeSummary;
+use mizar_build::planner::{
+    CargoPackage, CargoPackageKey, default_runtime_hash, read_cargo_workspace,
+};
 use mizar_syntax::SurfaceNodeKind as K;
 
 #[derive(Debug)]
@@ -19,6 +22,76 @@ struct ModuleSource {
     symbols: SymbolEnv,
     declarations: BTreeMap<SymbolId, Id>,
     parents: BTreeMap<Id, Id>,
+}
+
+/// One locked CLI selection. Only Build can supply the package identities.
+pub struct LockedWorkspace {
+    packages: BTreeMap<CargoPackageKey, CargoPackage>,
+    members: BTreeMap<CargoPackageKey, Hash>,
+}
+
+impl LockedWorkspace {
+    pub fn read(
+        workspace: &mizar_session::WorkspaceRoot,
+        name: Option<&str>,
+    ) -> Result<Self, String> {
+        let packages = read_cargo_workspace(
+            workspace,
+            &env!("CARGO_PKG_VERSION")
+                .parse()
+                .map_err(|_| "intake.version")?,
+        )?;
+        let mut members = BTreeMap::new();
+        for (key, package) in &packages {
+            if package.workspace_member && name.is_none_or(|n| n == key.name) {
+                let hash =
+                    default_runtime_hash(&package.root, None).ok_or("missing member inputs")?;
+                members.insert(key.clone(), hash);
+            }
+        }
+        Ok(Self { packages, members })
+    }
+
+    pub fn packages(&self) -> &BTreeMap<CargoPackageKey, CargoPackage> {
+        &self.packages
+    }
+
+    pub fn members(&self) -> impl Iterator<Item = (&CargoPackageKey, &CargoPackage, Hash)> {
+        self.members.iter().map(|(k, h)| (k, &self.packages[k], *h))
+    }
+
+    /// Reuse intake only for a single-source local member. The caller must
+    /// still recheck Cargo before and after proof and after staging.
+    pub fn load_local(
+        &self,
+        key: &CargoPackageKey,
+        entry: &ModuleId,
+        expected_source: Hash,
+        snapshot: mizar_session::BuildSnapshotId,
+        ids: &dyn mizar_session::SessionIdAllocator,
+    ) -> Result<ModuleResolver, String> {
+        let manifest = self.members.get(key).ok_or("intake.package")?;
+        let package = &self.packages[key];
+        if &package.package_id != entry.package()
+            || !package.dependencies.is_empty()
+            || package.files.len() != 1
+        {
+            return Err("intake.package".into());
+        }
+        let graph = ModuleResolver::load_packages(
+            &self.packages,
+            entry,
+            expected_source,
+            snapshot,
+            ids,
+            &BTreeMap::new(),
+            |_, _, _| Ok(()),
+        )?;
+        if graph.sources[entry].manifest != Some(*manifest) {
+            return Err("stale staging inputs".into());
+        }
+        Ok(graph)
+    }
 }
 
 /// Source-bound resolution of a locked entry and its reachable interfaces.
@@ -165,6 +238,36 @@ impl ModuleResolver {
         snapshot: mizar_session::BuildSnapshotId,
         ids: &dyn mizar_session::SessionIdAllocator,
         supplied: &BTreeMap<ModuleId, CanonicalJson>,
+        observe: impl FnMut(
+            &ModuleId,
+            &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
+            &mizar_frontend::orchestration::CommentMetadata,
+        ) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let packages = read_cargo_workspace(
+            workspace,
+            &env!("CARGO_PKG_VERSION")
+                .parse()
+                .map_err(|_| "intake.version")?,
+        )?;
+        Self::load_packages(
+            &packages,
+            entry,
+            expected_source,
+            snapshot,
+            ids,
+            supplied,
+            observe,
+        )
+    }
+
+    fn load_packages(
+        packages: &BTreeMap<CargoPackageKey, CargoPackage>,
+        entry: &ModuleId,
+        expected_source: Hash,
+        snapshot: mizar_session::BuildSnapshotId,
+        ids: &dyn mizar_session::SessionIdAllocator,
+        supplied: &BTreeMap<ModuleId, CanonicalJson>,
         mut observe: impl FnMut(
             &ModuleId,
             &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
@@ -186,12 +289,6 @@ impl ModuleResolver {
             DiskSourceLoader, SourceInput, SourceLoader, SourceOriginInput, normalize_source_path,
         };
 
-        let packages = mizar_build::planner::read_cargo_workspace(
-            workspace,
-            &env!("CARGO_PKG_VERSION")
-                .parse()
-                .map_err(|_| "intake.version")?,
-        )?;
         let mut index = ModuleIndex {
             packages: Vec::new(),
             namespace_bindings: Vec::new(),
@@ -199,7 +296,7 @@ impl ModuleResolver {
             dependency_summaries: Vec::new(),
         };
         let mut contexts = BTreeMap::new();
-        for (key, package) in &packages {
+        for (key, package) in packages {
             let mut roots = BTreeMap::from([(key.name.clone(), package.package_id.clone())]);
             for (alias, dependency) in &package.dependencies {
                 roots.insert(alias.clone(), packages[dependency].package_id.clone());

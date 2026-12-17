@@ -7,7 +7,7 @@
 //! full recovered-directive handling remains later work.
 
 mod interface;
-pub use interface::ModuleResolver;
+pub use interface::{LockedWorkspace, ModuleResolver};
 
 use crate::module_index::{
     IndexedModuleId, ModuleIndexInput, ModuleIndexProviderError, NamespaceIndexEntry, NamespaceRoot,

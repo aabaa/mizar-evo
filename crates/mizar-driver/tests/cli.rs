@@ -2157,6 +2157,128 @@ fn main() {
     );
     assert!(!ran.exists());
     let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let selection = mizar_resolve::imports::LockedWorkspace::read(
+        &WorkspaceRoot::new(root.to_str().unwrap()),
+        None,
+    )
+    .unwrap();
+    let load = |name: &str, module: &str, text: &str| {
+        let (key, member, _) = selection
+            .members()
+            .find(|(k, _, _)| k.name == name)
+            .unwrap();
+        selection.load_local(
+            key,
+            &mizar_resolve::resolved_ast::ModuleId::new(
+                member.package_id.clone(),
+                ModulePath::new(module),
+            ),
+            mizar_session::hash_text(text),
+            snapshot_id(1),
+            &InMemorySessionIdAllocator::new(),
+        )
+    };
+    load("math", "local", &source).unwrap();
+    assert_eq!(
+        load("math", "local", "").unwrap_err(),
+        "intake.source-mismatch"
+    );
+    assert_eq!(
+        load(
+            "client",
+            "program",
+            include_str!("../../../tests/fixtures/a-bool/computation.miz")
+        )
+        .unwrap_err(),
+        "intake.package"
+    );
+    for file in ["math/Cargo.toml", "Cargo.lock"] {
+        let saved = fs::read_to_string(root.join(file)).unwrap();
+        fixture.write(file, &format!("{saved}\n# drift\n"));
+        assert_eq!(
+            load("math", "local", &source).unwrap_err(),
+            "stale staging inputs"
+        );
+        fixture.write(file, &saved);
+    }
+
+    // Return real metadata from a transient edit to an unselected sibling.
+    // Disk reads alone cannot detect it once the wrapper has restored the file.
+    fixture.write(
+        "query-cargo",
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5" = "metadata --format-version 1 --locked --offline"
+echo query >> queries
+if [ "$(wc -l < queries)" != "$DRIFT" ]; then exec "$REAL_CARGO" "$@"; fi
+cp client/Cargo.toml saved
+sed 's/2026/2025/' saved > client/Cargo.toml
+"$REAL_CARGO" "$@" > changed.json
+mv saved client/Cargo.toml
+cat changed.json
+"#,
+    );
+    let query = root.join("query-cargo");
+    fs::set_permissions(&query, fs::Permissions::from_mode(0o700)).unwrap();
+    let sibling = fs::read(root.join("client/Cargo.toml")).unwrap();
+    for present in [false, true] {
+        for drift in [0, 2, 3, 4] {
+            fixture.write("queries", "");
+            let dir = root.join(format!("target-{present}-{drift}"));
+            if present {
+                fs::create_dir(&dir).unwrap();
+            }
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+                .args([
+                    "mizar",
+                    "verify",
+                    "--locked",
+                    "--offline",
+                    "--package",
+                    "math",
+                    "--message-format",
+                    "json",
+                ])
+                .env("CARGO", &query)
+                .env("REAL_CARGO", env!("CARGO"))
+                .env("CARGO_TARGET_DIR", dir)
+                .env("DRIFT", drift.to_string())
+                .current_dir(root)
+                .output()
+                .unwrap();
+            let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(fs::read(root.join("client/Cargo.toml")).unwrap(), sibling);
+            assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+            // Even an early refusal gets a final staging check.
+            let calls = fs::read_to_string(root.join("queries")).unwrap();
+            assert_eq!(calls.lines().count(), if drift == 2 { 3 } else { 4 });
+            if drift == 0 {
+                assert!(output.status.success());
+                assert_eq!(result, status);
+            } else {
+                let changed: serde_json::Value =
+                    serde_json::from_slice(&fs::read(root.join("changed.json")).unwrap()).unwrap();
+                assert!(
+                    changed["packages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|p| p["name"] == "client"
+                            && p["metadata"]["mizar"]["edition"] == "2025")
+                );
+                fs::remove_file(root.join("changed.json")).unwrap();
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(result["success"], false);
+                assert!(
+                    result["error"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("stale staging inputs")
+                );
+                assert!(result.get("sequents").is_none());
+            }
+        }
+    }
     let build = ["mizar", "build", "--workspace"];
     let math = root.join("math/src/local.miz");
     fixture.write("mizar.pkg", "not a Cargo manifest");

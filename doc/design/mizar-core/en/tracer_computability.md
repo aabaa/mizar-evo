@@ -99,6 +99,8 @@ Only the 2025 pin supplies relations, numeric and finite sources and the represe
 
 The [first shared example][pilot75] runs in Rust as [`finite_sequence_append_preserves_present_zero`](../../../../crates/mizar-test/tests/foundation_pin.rs) using both a machine-sized reference and [Codegen’s opt-in `nat-sequence` operations](../../../../crates/mizar-codegen/src/lib.rs) on `Vec<rug::Integer>`. Appending zero to the empty graph adds (0, 0), giving domain {0}, length one and last index zero. Preserve `Some(0)` at index zero and `None` at one before projecting both to zero with `pc_get`.
 
+Under §§3.0 and 20.9.5, Codegen’s `nat_sequence::Validated` takes ownership of a vector after checking every element. Only append may extend it and must reject negatives without mutation. Borrowed lookup checks the exact index. Neither operation rescans the prefix. Raw operations retain full validation. Extend the Foundation graph oracle and add at most one test for invalid storage, failed updates, independent clones and oversized indices. Measure repeated append and lookup at doubling sizes without a timing gate.
+
 After A-MAP resolves the representations and A-NUM supplies exact Nat indices, A-DATA must run the same case through a checked Algorithm under §§20.0 and 20.9.3. X-STD must prove that append preserves the prefix and extends the domain by one, then that lookup returns the unique value exactly in that domain. The Rust example grants no proof credit. The host only transports values. Independent generation of R and coverage of P ⇒ R remain with Formal.
 
 [pilot75]: https://github.com/aabaa/mizar-evo-formal/blob/092104895a2c1f3a39d2de19fd76d17d39685a69/tests/parsing/subsettrans/finite-data.md

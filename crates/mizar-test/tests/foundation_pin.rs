@@ -3171,7 +3171,34 @@ fn finite_nat_sequence_refuses_invalid_inputs_before_lookup() {
     assert!(nat_sequence::last_index(&invalid).is_err());
     assert!(nat_sequence::get(&invalid, &zero).is_err());
     assert!(nat_sequence::get(&invalid, &2.into()).is_err());
+    assert_eq!(
+        nat_sequence::get(&invalid, &(-1).into()),
+        Err("negative Nat element")
+    );
     assert!(nat_sequence::append(invalid, zero).is_err());
+}
+
+#[test]
+fn validated_nat_sequence_rejects_invalid_storage_and_keeps_failed_updates_atomic() {
+    use nat_sequence::Validated;
+
+    assert!(Validated::try_from(vec![0.into(), 1.into(), (-1).into()]).is_err());
+    let large: Integer = (Integer::from(1) << 130_u32) + 1;
+    let original = Validated::try_from(vec![large.clone(), 0.into()]).unwrap();
+    let saved = original.get(&0.into()).unwrap().unwrap();
+    let mut copy = original.clone();
+    assert_eq!(copy.get(&(-1).into()), Err("negative Nat index"));
+    assert_eq!(copy.get(&large).unwrap(), None);
+    assert_eq!(copy.append((-1).into()), Err("negative Nat element"));
+    assert_eq!(copy.len(), 2);
+    assert_eq!(copy.get(&2.into()).unwrap(), None);
+    copy.append(large.clone()).unwrap();
+    assert_eq!(copy.get(&0.into()).unwrap(), Some(saved));
+    assert_eq!(copy.get(&1.into()).unwrap(), Some(&Integer::from(0)));
+    assert_eq!(copy.get(&2.into()).unwrap(), Some(&large));
+    assert_eq!(original.len(), 2);
+    assert_eq!(original.get(&2.into()).unwrap(), None);
+    assert_eq!(saved, &large);
 }
 
 #[test]
@@ -3343,9 +3370,21 @@ fn finite_sequence_append_preserves_present_zero() {
             graph
         );
         let mut exact = Vec::new();
+        let mut checked = nat_sequence::Validated::try_from(Vec::new()).unwrap();
+        assert!(checked.is_empty());
+        assert_eq!(checked.len(), 0);
+        assert_eq!(checked.last_index(), None);
+        assert_eq!(checked.get(&0.into()).unwrap(), None);
         for &element in values {
+            checked.append(Integer::from(element)).unwrap();
             exact = nat_sequence::append(exact, Integer::from(element)).unwrap();
         }
+        assert!(!checked.is_empty());
+        assert_eq!(checked.len(), graph.len());
+        assert_eq!(
+            checked.last_index(),
+            graph.last().map(|&(i, _)| Integer::from(i))
+        );
         assert_eq!(nat_sequence::len(&exact).unwrap(), graph.len());
         assert_eq!(
             nat_sequence::last_index(&exact).unwrap(),
@@ -3354,6 +3393,10 @@ fn finite_sequence_append_preserves_present_zero() {
         for i in (0..=graph.len()).chain([usize::MAX]) {
             let (n, last, value) = observe(values, i);
             assert_eq!((n, last), (graph.len(), graph.last().unwrap().0));
+            assert_eq!(
+                checked.get(&Integer::from(i)).unwrap(),
+                value.map(Integer::from).as_ref()
+            );
             assert_eq!(
                 nat_sequence::get(&exact, &Integer::from(i)).unwrap(),
                 value.map(Integer::from).as_ref()

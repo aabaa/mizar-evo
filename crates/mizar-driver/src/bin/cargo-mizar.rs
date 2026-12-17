@@ -11,7 +11,7 @@ use mizar_checker::{
 use mizar_driver::{cli::CliExitCode, runtime::BooleanRuntime};
 use mizar_proof::{claim::EvaluatedClaimClosure, policy::VerifierPolicy};
 use mizar_resolve::{
-    imports::ModuleResolver,
+    imports::{LockedWorkspace, ModuleResolver},
     resolved_ast::{ModuleId, SurfaceResolvedArena, TgDeclarationIdentity, builtin_tg_interface},
 };
 use mizar_session::{
@@ -1049,11 +1049,9 @@ fn dispatch(
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
     let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let packages = read_cargo_workspace(&workspace, &toolchain)?;
-    let members = packages
-        .iter()
-        .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
-        .collect::<Vec<_>>();
+    let selection = LockedWorkspace::read(&workspace, package)?;
+    let packages = selection.packages();
+    let members = selection.members().collect::<Vec<_>>();
     if members.is_empty() || package.is_some() && members.len() != 1 {
         return Err("expected a matching Mizar workspace member".into());
     }
@@ -1061,10 +1059,7 @@ fn dispatch(
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut formatting = None;
     let mut sources = Vec::new();
-    let mut manifests = Vec::new();
-    for (key, member) in &members {
-        let hash = default_runtime_hash(&member.root, None).ok_or("missing member inputs")?;
-        manifests.push((*member, hash));
+    for (key, member, _) in &members {
         if command == "clean" {
             continue;
         }
@@ -1086,11 +1081,11 @@ fn dispatch(
         }
     }
     let current = || -> Result<(), Box<dyn std::error::Error>> {
-        if read_cargo_workspace(&workspace, &toolchain).as_ref() != Ok(&packages)
+        if read_cargo_workspace(&workspace, &toolchain).as_ref() != Ok(packages)
             || default_runtime_hash(&root, None) != Some(inputs)
-            || manifests
+            || members
                 .iter()
-                .any(|(p, h)| default_runtime_hash(&p.root, None) != Some(*h))
+                .any(|(_, p, h)| default_runtime_hash(&p.root, None) != Some(*h))
             || sources
                 .iter()
                 .any(|(path, text)| fs::read(path).ok().as_deref() != Some(text.as_bytes()))
@@ -1206,10 +1201,10 @@ fn dispatch(
     let mut graphs = Vec::new();
     let mut exports = Vec::new();
     let mut claims = Vec::new();
-    for (key, member) in members {
+    for (key, member, _) in &members {
         if command == "build" && member.dependency_policy.is_some() {
             let analysis = Analysis::load(&root, &member.root, None)?;
-            if analysis.packages != packages {
+            if &analysis.packages != packages {
                 return Err("stale policy inputs".into());
             }
             let report = analysis.dependencies(true)?;
@@ -1226,7 +1221,7 @@ fn dispatch(
                 );
             }
         }
-        let result = stage(&workspace, &packages, member, &mut graphs);
+        let result = stage(&workspace, &selection, key, &mut graphs);
         fresh(&graphs)?;
         match result.map_err(|error| match member.files.as_slice() {
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
@@ -1266,10 +1261,12 @@ enum Staged {
 
 fn stage(
     workspace: &WorkspaceRoot,
-    packages: &BTreeMap<CargoPackageKey, CargoPackage>,
-    client: &CargoPackage,
+    selection: &LockedWorkspace,
+    key: &CargoPackageKey,
     graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
 ) -> Result<Staged, Box<dyn std::error::Error>> {
+    let packages = selection.packages();
+    let client = &packages[key];
     let version = env!("CARGO_PKG_VERSION");
     let toolchain = version.parse()?;
     // The runtime owner locates the nearest manifest/lock pair. It must bind
@@ -1358,14 +1355,18 @@ fn stage(
     let start = graphs.len();
     for (source, input) in &loaded[..client.files.len()] {
         let entry = ModuleId::new(client.package_id.clone(), input.module_path.clone());
-        let graph = ModuleResolver::load(
-            workspace,
-            &entry,
-            source.source_hash,
-            snapshot.id,
-            &ids,
-            &Default::default(),
-        )
+        let graph = if !multiple && boolean.is_none() {
+            selection.load_local(key, &entry, source.source_hash, snapshot.id, &ids)
+        } else {
+            ModuleResolver::load(
+                workspace,
+                &entry,
+                source.source_hash,
+                snapshot.id,
+                &ids,
+                &Default::default(),
+            )
+        }
         .map_err(|error| {
             if multiple {
                 format!("{}: {error}", input.normalized_path.as_str())
