@@ -1291,15 +1291,18 @@ fn locked_set_algorithm_refuses_bad_bindings_and_unimplemented_branches() {
     w.write("app/src/identity.miz", record);
     let call = "import .identity; definition let a be Leaf;
         algorithm use_identity(a) -> Leaf do return my_id(a); end; end;";
-    assert_eq!(
-        w.check(call).unwrap_err(),
-        "checker.unsupported-application"
-    );
+    // EN §§5.0 and 20.1.2. The reference preserves the original
+    // result owner. This does not provide an executable callee.
+    let imported = w.check(call).unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].module().path().as_str(), "identity");
     assert_eq!(check(call).unwrap_err(), invalid);
+    let local = w.check(&call.replace("import .identity;", record)).unwrap();
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].module(), &w.entry);
     assert_eq!(
-        w.check(&call.replace("import .identity;", record))
-            .unwrap_err(),
-        "name.unsupported-signature"
+        w.check(&call.replace("a be Leaf", "a be set")).unwrap_err(),
+        "checker.operand-type"
     );
 }
 
@@ -1510,6 +1513,170 @@ end;";
         &callee.replace("terminating", "private terminating"),
     );
     assert_eq!(w.check(client).unwrap_err(), "name.private: chooseval");
+}
+
+#[test]
+fn proof_labels_are_visible_only_after_their_step_in_their_own_block() {
+    let w = Workspace::new();
+    let keep = "theorem Keep: for x,y being set st x in y holds ex u,v being set st u in v
+        proof let x,y be set; assume Length: x in y; take x,y; thus thesis by Length; end;";
+    for label in ["Length", "Rows", "A1", "x"] {
+        let text = keep.replace("Length", label);
+        w.write("app/src/client.miz", &text);
+        let graph = w.load(&text, &BTreeMap::new()).unwrap();
+        let refs = check_module_references(&graph).unwrap();
+        assert_eq!(refs.iter().count(), 3);
+        assert!(
+            refs.iter()
+                .all(|(_, r)| matches!(r.resolution(), NameResolution::ResolvedBuiltin(_)))
+        );
+        let (arena, symbols) = graph.source(&w.entry).unwrap();
+        assert_eq!(
+            check_source_definitions(arena, symbols, &VerifierPolicy::release())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    let conditions = include_str!(
+        "../../../tests/miz/pass/formulas/pass_formula_statement_nested_quantifier_st_holds_001.miz"
+    );
+    w.write("app/src/client.miz", conditions);
+    let graph = w.load(conditions, &BTreeMap::new()).unwrap();
+    assert_eq!(check_module_references(&graph).unwrap().iter().count(), 4);
+    let nested = "theorem Test: for x being set st x = x holds x = x
+        proof let x be set; assume A: x = x;
+        B: x = x proof C: x = x by A; thus thesis by C; end;
+        D: x = x proof C: x = x by B; thus thesis by C; end;
+        thus thesis by D; end;";
+    assert!(w.check(nested).unwrap().is_empty());
+    let consider = "theorem Pick: for x being set holds x = x proof let x be set;
+        Init: x = x; consider y being set such that Row: y = x by Init; thus thesis by Row; end;";
+    assert!(w.check(consider).unwrap().is_empty());
+    for (bad, reason) in [
+        (
+            keep.replace("by Length", "by Lost"),
+            "name.unresolved: Lost",
+        ),
+        (nested.replace("by A", "by B"), "name.unresolved: B"),
+        (nested.replace("by A", "by D"), "name.unresolved: D"),
+        (nested.replace("by D", "by C"), "name.unresolved: C"),
+        (nested.replace("C: x = x by B;", ""), "name.unresolved: C"),
+        (nested.replace("by D", "by M.D"), "name.unresolved: M.D"),
+        (
+            nested.replace("C: x = x by A", "A: x = x by A"),
+            "name.ambiguous: A",
+        ),
+        (nested.replace("D: x = x", "B: x = x"), "name.ambiguous: B"),
+        (
+            format!("{nested} theorem Leak: for x being set holds x = x by A;"),
+            "name.unresolved: A",
+        ),
+        (
+            consider.replace("by Init", "by Row"),
+            "name.unresolved: Row",
+        ),
+    ] {
+        assert_eq!(w.check(&bad).unwrap_err(), reason, "{bad}");
+    }
+    w.write(
+        "app/src/liblabel.miz",
+        "theorem A: for x being set holds x = x;",
+    );
+    assert_eq!(
+        w.check(&format!("import .liblabel; {nested}")).unwrap_err(),
+        "name.ambiguous: A"
+    );
+}
+
+#[test]
+fn structure_results_and_nested_fields_retain_original_domains() {
+    let w = Workspace::new();
+    let record = "definition struct Leaf where field payload -> set; end; end;";
+    w.write("v1/src/records.miz", record);
+    let provider = "import old.records; export records;
+        definition struct Box where field leaf -> Leaf; end; end;
+        definition let a be Leaf; algorithm pick(a) -> Leaf do return a; end; end;";
+    w.write("app/src/provider.miz", provider);
+    let client = "import .provider as P;
+        definition let x be set; pred Same: same(x) means x = x; end;
+        definition let b be Box; algorithm outer(b) -> set ensures (same b.leaf.payload)
+        do const a := P.pick(b.leaf); if (same a.payload) do return a.payload; end; return b.leaf.payload; end; end;";
+    let ids = w.check(client).unwrap();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[1].module().path().as_str(), "provider");
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    assert_eq!(
+        check_module_references(&cold).unwrap(),
+        check_module_references(&warm).unwrap()
+    );
+    for (from, to) in [
+        ("a.payload", "a.lost"),
+        ("same b.leaf.payload", "same b.leaf"),
+        ("same b.leaf.payload", "same b.leaf.payload.lost"),
+        ("P.pick(b.leaf)", "P.pick(b)"),
+        ("P.pick(b.leaf)", "P.pick(b.leaf.payload)"),
+    ] {
+        let bad = client.replace(from, to);
+        assert_eq!(w.check(&bad).unwrap_err(), "checker.operand-type", "{bad}");
+    }
+    let hidden = client
+        .replace("const a", "const P")
+        .replace("a.payload", "P.payload");
+    assert_eq!(w.check(&hidden).unwrap(), ids);
+    for bad in [
+        hidden.replace("same P.payload", "same P.lost"),
+        hidden.replace("return P.payload", "return P.lost"),
+    ] {
+        assert_eq!(w.check(&bad).unwrap_err(), "checker.operand-type");
+    }
+    let post = client
+        .replace(
+            "outer(b) -> set ensures (same b.leaf.payload)",
+            "outer(b) -> Leaf ensures (same result.payload)",
+        )
+        .replace("return a.payload", "return a")
+        .replace("return b.leaf.payload", "return b.leaf");
+    assert_eq!(w.check(&post).unwrap(), ids);
+    assert_eq!(
+        w.check(&post.replace("result.payload", "result.lost"))
+            .unwrap_err(),
+        "checker.operand-type"
+    );
+    let collision = client.replace("definition let x", &format!("{record} definition let x"));
+    assert_eq!(w.check(&collision).unwrap()[1], ids[1]);
+    assert_eq!(
+        w.check(
+            &collision
+                .replace("b be Box", "b be Leaf")
+                .replace("b.leaf", "b")
+        )
+        .unwrap_err(),
+        "checker.operand-type"
+    );
+    // Identical node numbers in two source arenas must not join their fields.
+    w.write(
+        "app/src/helper.miz",
+        "definition func Zero: void -> set equals {}; end;",
+    );
+    let local = format!(
+        "import .helper; {record} definition let x be Leaf; algorithm project(x) -> set do return x.payload; end; end;"
+    );
+    w.write("app/src/original.miz", &local);
+    let foreign = local
+        .replace(".helper", ".original")
+        .replace("struct Leaf", "struct Other");
+    for (text, ok) in [(&local, true), (&foreign, false)] {
+        w.write("app/src/client.miz", text);
+        let graph = w.load(text, &BTreeMap::new()).unwrap();
+        let core = mizar_core::elaborator::lower_linked_set_algorithm(&graph, &[], true);
+        if ok {
+            core.unwrap();
+        } else {
+            assert_eq!(core.unwrap_err(), "algorithms.unsupported_source_types");
+        }
+    }
 }
 
 #[test]
@@ -4374,6 +4541,93 @@ fn linked_set_comparison_checks_nullary_entry_and_callee_guards() {
     compile(
         &client.replace("if t = zero_set", "if t <> zero_set"),
         r#"assert_eq!(evaluate(),Err("precondition"));"#,
+    );
+}
+
+#[test]
+fn comparison_graph_operations_require_explicit_slots_and_exact_rows() {
+    use mizar_codegen::{SET_GRAPH_OPERATIONS, emit_set_comparison};
+    let w = Workspace::new();
+    // Ordinary names, with no mapping from spelling or argument count.
+    w.write(
+        "app/src/ops.miz",
+        "definition let a,b be set;
+        func Join: join(a,b) -> set equals a; end;
+        definition let a,b be set; func Read: read(a,b) -> set equals b; end;
+        definition let a be set; func Size: size(a) -> set equals a; end;",
+    );
+    let text = "import .ops; definition let a be set; algorithm twice(a) -> set do
+        const b := join(a,a); const k := size(a); return read(b,k); end; end;";
+    w.write("app/src/client.miz", text);
+    let graph = w.load(text, &BTreeMap::new()).unwrap();
+    let core = mizar_core::elaborator::lower_module_set_algorithm(&graph).unwrap();
+    let (rust, slots) = emit_set_comparison(&core).unwrap();
+    assert_eq!(slots.len(), 3);
+    let mut host = format!("{rust}{SET_GRAPH_OPERATIONS}");
+    for (i, id) in slots.iter().enumerate() {
+        let mizar_core::core_ir::CoreTermKind::Apply { functor, .. } =
+            &core.terms().get(*id).unwrap().kind
+        else {
+            panic!()
+        };
+        assert_eq!(functor.module().path().as_str(), "ops");
+        let (source, env) = graph.source(functor.module()).unwrap();
+        let declarations =
+            mizar_checker::source_sequent::check_source_definitions(source, env).unwrap();
+        let index = declarations
+            .items()
+            .iter()
+            .position(|d| &d.symbol == functor)
+            .unwrap();
+        let operation = ["graph_concat", "graph_get", "graph_length"][index];
+        host.push_str(&format!("use {operation} as op{i};\n"));
+    }
+    host.push_str(
+        r#"
+fn main() {
+    fn set<const N:usize>(xs:[Set;N])->Set { Set(xs.into()) }
+    let z = || set([]);
+    let one = || set([z()]);
+    let two = || set([one(),z()]);
+    let row = |k:Set, v:Set| set([set([k.clone()]),set([k,v])]);
+    let a = || set([row(z(),two()),row(one(),one())]);
+    let b = || set([row(z(),z())]);
+    let gap = || set([row(two(),one())]);
+    let conflict = || set([row(z(),one()),row(z(),two())]);
+    let junk = || set([set([one(),two(),z()]),row(z(),one())]);
+    assert_eq!(evaluate(a()),Ok(two()));
+    assert_eq!(graph_concat(z(),a()),a());
+    assert_eq!(graph_concat(a(),z()),a());
+    assert_eq!(graph_length(a()),two());
+    assert_eq!(graph_get(a(),one()),one());
+    assert_eq!(graph_get(a(),two()),z());
+    assert_eq!(graph_get(gap(),two()),one());
+    assert_eq!(graph_get(conflict(),z()),z());
+    assert_eq!(graph_get(junk(),z()),one());
+    assert_eq!(graph_get(set([row(two(),one()),row(z(),z())]),two()),one());
+    for bad in [gap(),conflict(),junk(),set([set([one(),set([two(),one()])])])] {
+        assert_eq!(graph_length(bad.clone()),z());
+        assert_eq!(graph_concat(a(),bad.clone()),z());
+        assert_eq!(graph_concat(bad,b()),z());
+    }
+    assert_eq!(graph_concat(b(),a()),set([row(z(),z()),row(one(),two()),row(two(),one())]));
+}
+"#,
+    );
+    w.write("graph.rs", &host);
+    assert!(
+        Command::new("rustc")
+            .current_dir(&w.root)
+            .args(["--edition=2024", "graph.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(w.root.join("graph"))
+            .status()
+            .unwrap()
+            .success()
     );
 }
 

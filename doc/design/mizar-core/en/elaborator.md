@@ -1089,6 +1089,13 @@ Algorithm calls in executable bodies only, inequality, negation and disjunction.
 Standalone checking rejects unavailable callees. Calls never enter contracts.
 [Ordinary transfers](../../mizar-driver/en/cli.md#public-set-transfers) require complete modules.
 
+For a plain record parameter, retain its Structure symbol in the guard,
+each set field in declaration order and the exact selector in `Select`.
+`SET_GRAPH_OPERATIONS` supplies optional comparison code for Kuratowski
+rows. Lookup requires one value at the key, even off sequence. Length
+and concatenation require an exact finite ordinal domain and one row per
+key. Invalid operations return the empty set. No slot is assigned implicitly.
+
 Finite-set comparisons select individual bodies. Link earlier Algorithms by symbol,
 propagate precondition failures, short-circuit disjunction and report one program
 and Apply site per remaining operation, including those on unselected branches.

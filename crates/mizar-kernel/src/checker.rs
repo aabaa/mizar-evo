@@ -5705,6 +5705,21 @@ mod definitions {
         let reduced = substitute(goal, &[]);
         let mut goal = &reduced;
         loop {
+            // The prefix has passed check_definitions in source order. Only
+            // an explicitly cited, unconditional theorem can close this goal.
+            if facts.iter().any(|law| universal_instance(law, goal))
+                || citations.iter().any(|&i| {
+                    items.get(i).is_some_and(|row| {
+                        row.kind == K::Theorem
+                            && row.parameters.is_empty()
+                            && unique_body(row).is_some_and(|law| {
+                                alpha_equivalent(law, goal) || universal_instance(law, goal)
+                            })
+                    })
+                })
+            {
+                return true;
+            }
             match goal {
                 All(_, body) => goal = body,
                 Implies(p, body) => {
@@ -6214,6 +6229,40 @@ mod definitions {
         }
     }
 
+    // Infer a simultaneous substitution from corresponding term positions
+    // outside nested binders. Inference alone never discharges a guard.
+    fn universal_instance(mut law: &E, goal: &E) -> bool {
+        let mut vars = BTreeSet::new();
+        while let All(v, body) = law {
+            vars.insert(*v);
+            law = body;
+        }
+        if vars.is_empty() {
+            return false;
+        }
+        let mut todo = vec![(law, goal)];
+        let mut bindings = Vec::new();
+        while let Some((pattern, actual)) = todo.pop() {
+            match (pattern, actual) {
+                (Var(v), t) if vars.remove(v) => bindings.push((Var(*v), t.clone())),
+                (Eq(a, b), Eq(c, d))
+                | (Member(a, b), Member(c, d))
+                | (And(a, b), And(c, d))
+                | (Or(a, b), Or(c, d))
+                | (Iff(a, b), Iff(c, d))
+                | (Implies(a, b), Implies(c, d)) => {
+                    todo.extend([(a.as_ref(), c.as_ref()), (b.as_ref(), d.as_ref())]);
+                }
+                (Not(a), Not(b)) => todo.push((a, b)),
+                (App(i, xs), App(j, ys)) if i == j && xs.len() == ys.len() => {
+                    todo.extend(xs.iter().zip(ys));
+                }
+                _ => {}
+            }
+        }
+        vars.is_empty() && alpha_equivalent(&substitute(law, &bindings), goal)
+    }
+
     // Expand only the cited, already checked laws. In particular an uncited
     // attribute, Mode or membership law remains an uninterpreted atom.
     fn normalize(items: &[DefinitionItem], citations: &[usize], e: &E, fuel: usize) -> E {
@@ -6412,6 +6461,7 @@ mod definitions {
         let known = |q: &E| assumptions.iter().any(|p| alpha_equivalent(p, q));
         if boolean_consequence(&assumptions, &goal)
             || (matches!(goal, Exists(..) | All(..)) && known(&goal))
+            || assumptions.iter().any(|p| universal_instance(p, &goal))
             || matches!(&goal, Or(a, b) if known(a) || known(b))
         {
             return true;

@@ -13,19 +13,17 @@ Authority is EN [3.4–5/7](../../../spec/en/03.type_system.md), [6.8](../../../
 
 ## Boundary
 
-Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally under edition 2026. Preserve the 2025 package and both pins.
+Read [X-REL](X-REL.md) [relations](../../../../tests/fixtures/x-rel/foundation/src/relations.miz) locally (2026). Preserve 2025 and both pins.
 Reuse [edition-bound intake](../../mizar-checker/en/source_sequent.md) and M-VIEW's [Kernel](../../mizar-kernel/en/checker.md) and [policy](../../mizar-proof/en/policy.md) boundary. Require prior admissions,
 scoped ordered substitution, complete guards and distinct static radices.
-Kernel checks constructive TG instances of
-extensionality, pairing, union, separation, bounded images, graph functionality
-and independent witnesses. Recipes, labels and proof clauses supply no axioms. Local only.
+Local Kernel checks constructive TG extensionality, pairing, union, separation, bounded images, graph functionality and independent witnesses. No recipe/label/clause axioms.
 No imported competition, general registration closure, alias search, recursion,
 formal export, execution, new trust, trace promotion or parked follow-up.
 Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
 
 ## Matrix and exit
 
-Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) at eight families. Establish real Frontend/Resolver input first. Assert refusal stage and reason.
+[foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs) (eight families). Establish Frontend/Resolver input first. Assert refusal stage/reason.
 1. Replay full relations, projections and application across renaming and layout. Reject union projection, wrong citations or operands and lost domain.
    [Formal #79](https://github.com/aabaa/mizar-evo-formal/pull/79) checks nonmembership in `{}` and cited unconditional equivalents ([§13.4.1](../../../spec/en/13.term_expression.md#1341-set-enumeration)).
    Both projections and range cuts need [complete instances](../../../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules) from established rows.
@@ -40,8 +38,7 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
    [Formal #86](https://github.com/aabaa/mizar-evo-formal/pull/86) needs [membership transport](../../../spec/en/14.formulas.md#1452-equality-and-inequality) by scoped equality or common values (one cited unconditional equation per side, cited pair extensionality). Two tests cover Transfer, equalpairs, reversal, replay and Restrict's range step. Reject changed coordinates, relations, scope and missing citations.
    [#95](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7792805191) checks capture-free membership instances, TG extensionality, guarded row congruence and [nonvariable keys](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7795968978) without forward generation. Reject mixed substitutions, missing guards/rows/disjuncts, unequal keys and one-way, restricted or unrelated membership.
    [S-IMPORT](S-IMPORT.md) owns structure and property loading and public lemma reuse. Different functors may repeat properties. Reject duplicate suffixes per owner.
-4. Check all overlapping guards for equivalent means or equal terms and
-   prove the otherwise branch under the negation of their union. Refuse
+4. Check overlapping guards for equivalent means/equal terms and prove otherwise outside their union. Refuse
    conflicting overlaps, uncovered application guards and bad branch results.
 5. Prove graph application on and off domain using the exact functional guard.
    Refuse missing functionality, wrong coordinates and unconditional results.
@@ -55,3 +52,4 @@ Cap [foundation_pin](../../../../crates/mizar-test/tests/foundation_pin/m_seq.rs
    Reject scope, skeleton and radix errors at intake. Kernel checks all instantiated guards and occurrences, child proofs, cited facts and wrong witnesses or operands.
 
 Require independent intent, specialist preflight/recheck, combined integrity/volume/sufficiency review and nine gates. Check planning/links, fmt, Clippy, policies, source/proof tests and serialized full solver regression with inventory comparison.
+next61 (1/2, two tests). Match complete guarded universal instances and explicitly cited prior closed theorems. Reject capture, missing guards/citations, changed operands and unproved producers.

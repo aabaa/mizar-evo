@@ -17151,7 +17151,7 @@ pub fn lower_linked_set_algorithm(
     let mut formulas = CoreFormulaTable::new();
     let mut statements = CoreAlgorithmStmtTable::new();
     let mut contracts = CoreContractSet::default();
-    let mut binders = BTreeMap::new();
+    let mut binders = BTreeMap::<_, CoreBinder>::new();
     let mut term_ids = BTreeMap::new();
     let mut formula_ids = BTreeMap::new();
     let mut statement_ids = BTreeMap::new();
@@ -17164,16 +17164,43 @@ pub fn lower_linked_set_algorithm(
         let term = |id| term_ids.get(id).copied().ok_or_else(invalid);
         let formula = |id| formula_ids.get(id).copied().ok_or_else(invalid);
         let stmt = match (kind, node.children.as_slice()) {
+            ("field", []) => {
+                let field = items.insert(CoreItem::new(
+                    origins[&id].clone(),
+                    CoreItemKind::Functor,
+                    "public",
+                    site.clone(),
+                ));
+                map.item_sources.insert(field, site);
+                continue;
+            }
+            ("select", [input]) => {
+                let base = terms.insert(CoreTerm::new(
+                    T::Var(binders.get(input).ok_or_else(invalid)?.var),
+                    site.clone(),
+                ));
+                let value = T::Select {
+                    selector: origins[&id].clone(),
+                    base,
+                };
+                term_ids.insert(id, terms.insert(CoreTerm::new(value, site)));
+                continue;
+            }
             ("parameter" | "result" | "local:var" | "local:const", children) => {
                 let var = CoreVarId::new(id.index());
                 let subject = terms.insert(CoreTerm::new(T::Var(var), site.clone()));
-                let guard = formulas.insert(CoreFormula::new(
+                let guard = if let Some(owner) = origins.get(&id) {
+                    F::Atom {
+                        predicate: owner.clone(),
+                        args: vec![subject],
+                    }
+                } else {
                     F::TypePred {
                         subject,
                         ty: "set".into(),
-                    },
-                    site.clone(),
-                ));
+                    }
+                };
+                let guard = formulas.insert(CoreFormula::new(guard, site.clone()));
                 let binder = CoreBinder {
                     var,
                     role: kind.into(),
@@ -17182,6 +17209,9 @@ pub fn lower_linked_set_algorithm(
                     source: site.clone(),
                 };
                 binders.insert(id, binder.clone());
+                if kind == "parameter" {
+                    continue;
+                }
                 let [value] = children else { continue };
                 S::Let {
                     binder,

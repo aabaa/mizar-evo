@@ -2754,3 +2754,141 @@ edition = "2026"
     fixture.cargo(&build, 1, "stale staging inputs");
     assert_eq!(fs::read_to_string(ran).unwrap(), rust);
 }
+
+#[test]
+fn cargo_builds_forwarded_structure_projections() {
+    use std::process::Command;
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        r#"[package]
+name = "linked"
+version = "0.1.0"
+edition = "2024"
+[package.metadata.mizar]
+edition = "2026"
+"#,
+    );
+    fixture.write(
+        "src/lib.rs",
+        r#"include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+    );
+    fixture.write("build.rs", r#"fn main() {
+        println!("cargo::rerun-if-env-changed=MIZAR_GENERATED_RS");
+        let code = std::env::var("MIZAR_GENERATED_RS").unwrap();
+        std::fs::write(std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("generated.rs"), code).unwrap();
+        std::fs::write("built", "").unwrap();
+    }"#);
+    let record = "definition struct Leaf where field tag -> set; field payload -> set; end; end;
+        definition let x be Leaf; algorithm project(x) -> set do return x.payload; end; end;";
+    let facade = "import .records as R; export R;";
+    let client = "import .facade as F; definition let a be Leaf;
+        algorithm relay(a) -> set do return F.project(a); end; end;";
+    fixture.write("src/records.miz", record);
+    fixture.write("src/facade.miz", facade);
+    fixture.write("src/client.miz", client);
+    let build = ["mizar", "build", "--locked", "--offline"];
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    fixture.cargo(&["mizar", "check", "--locked", "--offline"], 0, "");
+    assert!(!root.join("built").exists());
+    fixture.cargo(&build, 0, "");
+    fixture.write(
+        "probe.rs",
+        r#"use linked::{Set, client, records};
+fn main() {
+    let zero = || Set(Default::default());
+    let one = || Set(std::sync::Arc::new([zero()].into()));
+    let record = records::Input(zero(), one());
+    let value = client::relay(&record);
+    assert_eq!(value, records::project(&record));
+    assert_eq!(record.0, zero());
+    assert!(std::sync::Arc::ptr_eq(&record.1.0, &value.0));
+    drop(record);
+    assert_eq!(value, one());
+}"#,
+    );
+    assert!(
+        Command::new("rustc")
+            .current_dir(root)
+            .args([
+                "--edition=2024",
+                "--extern",
+                "linked=target/x86_64-unknown-linux-gnu/debug/liblinked.rlib",
+                "probe.rs",
+                "-o",
+                "probe"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(root.join("probe")).status().unwrap().success());
+    fs::remove_file(root.join("built")).unwrap();
+    let invalid = "algorithms.unsupported_source_types";
+    for (source, bridge, caller, error) in [
+        (
+            record.replace("x.payload", "x.lost"),
+            facade.into(),
+            client.into(),
+            invalid,
+        ),
+        (
+            record.replace("tag -> set", "tag -> object"),
+            facade.into(),
+            client.into(),
+            invalid,
+        ),
+        (
+            record.replace("do return", "ensures result <> x.payload do return"),
+            facade.into(),
+            client.into(),
+            invalid,
+        ),
+        (
+            record.into(),
+            format!("{facade} theorem Bad: for x being set holds x <> x;"),
+            client.into(),
+            invalid,
+        ),
+        (
+            record.into(),
+            facade.into(),
+            client.replace("a be Leaf", "a be set"),
+            "checker.operand-type",
+        ),
+        (
+            record.into(),
+            facade.into(),
+            client.replace("do return", "ensures result = a.tag do return"),
+            invalid,
+        ),
+        (
+            record.into(),
+            facade.into(),
+            client.replace("F.project(a)", "a"),
+            invalid,
+        ),
+        (
+            record.into(),
+            facade.replace("export R;", ""),
+            client.into(),
+            "name.unresolved: F.project",
+        ),
+    ] {
+        fixture.write("src/records.miz", &source);
+        fixture.write("src/facade.miz", &bridge);
+        fixture.write("src/client.miz", &caller);
+        fixture.cargo(&build, 1, error);
+        assert!(!root.join("built").exists());
+    }
+    fixture.write(
+        "src/records.miz",
+        "definition let x be set; algorithm project(x) -> set do return x; end; end;",
+    );
+    fixture.write("src/facade.miz", facade);
+    fixture.write("src/client.miz", &client.replace("a be Leaf", "a be set"));
+    fixture.cargo(&build, 0, "");
+    assert!(root.join("built").exists());
+}

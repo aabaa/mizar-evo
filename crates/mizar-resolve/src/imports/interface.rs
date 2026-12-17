@@ -131,6 +131,24 @@ impl ModuleResolver {
         &self.summary
     }
 
+    /// A pure forwarding module contributes no declarations to execute or
+    /// prove. Its full import view and original inputs still require checking.
+    pub fn is_reexport_only(&self) -> bool {
+        let arena = self.sources[self.entry()].arena.arena();
+        let mut lists = arena.iter().filter(|(_, n)| n.kind() == &K::ItemList);
+        let Some((_, list)) = lists.next() else {
+            return false;
+        };
+        let kinds = || {
+            list.children()
+                .iter()
+                .map(|&id| arena.node(id).map(|n| n.kind()))
+        };
+        lists.next().is_none()
+            && kinds().any(|k| k == Some(&K::ExportItem))
+            && kinds().all(|k| matches!(k, Some(K::ImportItem | K::ExportItem)))
+    }
+
     /// Withhold public inventory counts when the source contains unrepresented items.
     /// The consumer must still check the semantics of each declaration.
     pub fn public_inventory(&self) -> Option<&[ExportedSymbolSummary]> {
@@ -812,6 +830,21 @@ impl ModuleResolver {
 
     /// Select an entry Algorithm without resolving independent theorem proofs.
     pub fn references_in(&self, algorithm: Option<Id>) -> Result<NameRefTable, String> {
+        let (table, inferred) = self.references_and_selectors(algorithm)?;
+        // Without an operand checker no inferred receiver can justify a field.
+        if let Some(name) = inferred.values().next() {
+            return Err(format!("name.hidden-qualifier: {name}"));
+        }
+        Ok(table)
+    }
+
+    /// Also return field expressions whose inferred receiver hides a module
+    /// qualifier. Only the Checker can recover their original owner.
+    pub fn references_and_selectors(
+        &self,
+        algorithm: Option<Id>,
+    ) -> Result<(NameRefTable, BTreeMap<Id, String>), String> {
+        let mut inferred = BTreeMap::new();
         let invalid = || "name.unresolved: unsupported source occurrence".to_owned();
         let (source, env) = self.source(self.entry()).ok_or_else(invalid)?;
         let imports = self.imports();
@@ -823,6 +856,7 @@ impl ModuleResolver {
         let namespace = NamespacePath::new(source.module().path().as_str());
         let mut table = NameRefTable::new();
         let mut occurrences = Vec::new();
+        let mut proof_labels = BTreeMap::new();
         let parents = &self.sources[self.entry()].parents;
         let kind = |id| source.arena().node(id).map(|n| n.kind());
         let context = |id| {
@@ -879,6 +913,39 @@ impl ModuleResolver {
                     parts.extend(tokens(source, *name)?);
                     parts
                 }
+                // A label belongs to the containing statement, including
+                // its entire justification. It is never a module symbol.
+                (K::Proposition, [label, colon, _])
+                    if matches!(kind(*label), Some(K::Token(t)) if t.kind == SurfaceTokenKind::Identifier)
+                        && matches!(kind(*colon), Some(K::Token(t)) if t.text.as_ref() == ":") =>
+                {
+                    let mut step = parents[&id];
+                    if kind(step) == Some(&K::ConditionList) {
+                        step = parents[&step];
+                    }
+                    let block = parents[&step];
+                    if !matches!(
+                        kind(step),
+                        Some(
+                            K::AssumptionStatement
+                                | K::CompactStatement
+                                | K::ConclusionStatement
+                                | K::ConsiderStatement
+                                | K::GivenStatement
+                                | K::LetStatement
+                        )
+                    ) || kind(block) != Some(&K::ProofBlock)
+                    {
+                        continue;
+                    }
+                    let name = tokens(source, *label)?;
+                    let end =
+                        source_range(source.arena().node(step).ok_or_else(invalid)?.origin())?.end;
+                    if proof_labels.insert((block, name[0].clone()), end).is_some() {
+                        return Err(format!("name.ambiguous: {}", name[0]));
+                    }
+                    name
+                }
                 (K::Reference | K::QualifiedReference, _) => tokens(source, id)?,
                 (K::InlinePredicateApplication, _) => {
                     return Err("name.unsupported-application".into());
@@ -924,6 +991,14 @@ impl ModuleResolver {
             }
             if qualified && let Some(binding) = self.binding(self.entry(), id, &path[0])? {
                 // A field on a bound receiver cannot denote a module member.
+                if algorithm.is_none()
+                    && nullary
+                    && path.len() == 2
+                    && kind(binding) == Some(&K::VariableBinding)
+                {
+                    inferred.insert(parents[&id], path[0].clone());
+                    continue;
+                }
                 if nullary
                     && path.len() == 2
                     && let Some(owner) = self.plain_structure(self.entry(), binding)?
@@ -945,7 +1020,10 @@ impl ModuleResolver {
                 }
                 return Err(format!("name.hidden-qualifier: {}", path[0]));
             }
-            let citation = matches!(node.kind(), K::Reference | K::QualifiedReference);
+            let citation = matches!(
+                node.kind(),
+                K::Reference | K::QualifiedReference | K::Proposition
+            );
             let kind_matches = |entry: &SymbolEntry| match node.kind() {
                 _ if nullary => {
                     entry.kind() == SymbolKind::Functor && entry.primary_spelling() == spelling
@@ -955,7 +1033,7 @@ impl ModuleResolver {
                         || (entry.kind() == SymbolKind::Functor
                             && entry.primary_spelling() != spelling)
                 }
-                K::Reference | K::QualifiedReference => matches!(
+                K::Reference | K::QualifiedReference | K::Proposition => matches!(
                     entry.kind(),
                     SymbolKind::Predicate
                         | SymbolKind::Functor
@@ -1034,6 +1112,22 @@ impl ModuleResolver {
                     selected.insert(entry.symbol(), entry);
                 }
             }
+            if !qualified && citation {
+                let declaration = node.kind() == &K::Proposition;
+                let local = std::iter::successors(parents.get(&id), |p| parents.get(p))
+                    .filter(|&&p| kind(p) == Some(&K::ProofBlock))
+                    .any(|&p| {
+                        proof_labels
+                            .get(&(p, spelling.clone()))
+                            .is_some_and(|&end| end <= at.start)
+                    });
+                if declaration || local {
+                    if !selected.is_empty() || (declaration && local) {
+                        return Err(format!("name.ambiguous: {spelling}"));
+                    }
+                    continue;
+                }
+            }
             // Keep ordinary operands and contract identifiers with their
             // existing checkers. A bare return has no enclosing application.
             if nullary
@@ -1102,7 +1196,7 @@ impl ModuleResolver {
                 _ => return Err(format!("name.unresolved: {}", path.join("."))),
             }
         }
-        Ok(table)
+        Ok((table, inferred))
     }
 
     /// Only a citation to an exported terminating label can bind a contract.
@@ -1265,7 +1359,17 @@ impl ModuleResolver {
                 let previous = node(sibling)?;
                 let segments = match previous.kind() {
                     K::QuantifierVariableSegment => std::slice::from_ref(&sibling),
+                    K::QualifiedVariableSegment
+                        if matches!(
+                            node(parent)?.kind(),
+                            K::ConsiderStatement | K::GivenStatement | K::LetStatement
+                        ) && node(cursor)?.kind() == &K::ConditionList =>
+                    {
+                        std::slice::from_ref(&sibling)
+                    }
                     K::DefinitionParameter
+                    | K::ConsiderStatement
+                    | K::GivenStatement
                     | K::LetStatement
                     | K::ReserveItem
                     | K::VariableDeclaration => previous.children(),
@@ -1487,11 +1591,12 @@ impl ModuleResolver {
                 }
                 K::TypeExpression if node.kind() != &K::FunctorDefinition => {
                     let result = tokens(source, child)?;
-                    if !owners.is_empty()
-                        && node.kind() == &K::AlgorithmDefinition
-                        && result != ["set"]
-                    {
-                        return Err("name.unsupported-signature".into());
+                    if node.kind() == &K::AlgorithmDefinition {
+                        if let Some(owner) = self.plain_structure(module, child)? {
+                            owners.push(owner.clone());
+                        } else if !owners.is_empty() && result != ["set"] {
+                            return Err("name.unsupported-signature".into());
+                        }
                     }
                     signature.extend(result)
                 }
