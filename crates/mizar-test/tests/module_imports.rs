@@ -3343,6 +3343,21 @@ fn check_alias(w: &Workspace, producer: &str, client: &str) -> Result<usize, Str
 }
 
 #[test]
+fn transparent_alias_respects_reserves_in_source_order() {
+    let w = Workspace::new();
+    let check =
+        |items: &str| check_alias(&w, "type Bag = set;", &format!("import old.types; {items}"));
+    let reserve = "reserve Bag for set;";
+    let other = "theorem Other: for Bag being set holds Bag in Bag; reserve x for object;";
+    let site = "theorem Use: for x being Bag holds x in x;";
+    assert_eq!(check(&format!("{other} {site} {reserve}")), Ok(2));
+    assert_eq!(
+        check(&format!("{reserve} {other} {site}")).unwrap_err(),
+        "checker.alias.role"
+    );
+}
+
+#[test]
 fn transparent_alias_checks_roles_and_erased_actuals() {
     let w = Workspace::new();
     let client = |ty: &str| ALIAS_CLIENT.replace("lib.Tagged[set,x]", ty);

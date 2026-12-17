@@ -6,8 +6,8 @@ use crate::names::{
     BuiltinNameProjection, NameReferenceCandidate, NameSymbolProjection, SymbolNameResolver,
 };
 use crate::resolved_ast::{
-    BuiltinId, NameRefTable, NameResolution, ReferenceSite, ResolvedNodeId as Id, SemanticOrigin,
-    SurfaceResolvedArena, SymbolId,
+    BuiltinId, NameRefTable, NameResolution, ReferenceSite, ResolvedNode, ResolvedNodeId as Id,
+    SemanticOrigin, SurfaceResolvedArena, SymbolId,
 };
 use mizar_artifact::module_summary::SourceRangeSummary;
 use mizar_build::planner::{
@@ -21,7 +21,60 @@ struct ModuleSource {
     manifest: Option<Hash>,
     symbols: SymbolEnv,
     declarations: BTreeMap<SymbolId, Id>,
-    parents: BTreeMap<Id, Id>,
+    parents: ScopeEdges,
+}
+
+// One incoming edge per resolved node except the root. Never index a
+// caller-supplied site without checking that it belongs to the arena.
+struct ScopeEdges(Vec<Option<ScopeEdge>>);
+
+#[derive(Clone, Copy)]
+struct ScopeEdge {
+    child: Id,
+    parent: Id,
+    previous_binding: Option<Id>,
+}
+
+impl ScopeEdges {
+    fn edge(&self, child: Id) -> Option<&ScopeEdge> {
+        self.0.get(child.index())?.as_ref()
+    }
+
+    fn get(&self, child: &Id) -> Option<&Id> {
+        self.edge(*child).map(|edge| &edge.parent)
+    }
+}
+
+impl std::ops::Index<&Id> for ScopeEdges {
+    type Output = Id;
+
+    fn index(&self, child: &Id) -> &Id {
+        self.get(child).expect("validated structural parent")
+    }
+}
+
+// Keep the structural parent map's existing debug representation.
+impl std::fmt::Debug for ScopeEdges {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(self.0.iter().flatten().map(|e| (e.child, e.parent)))
+            .finish()
+    }
+}
+
+fn binding_segments<'a>(id: &'a Id, node: &'a ResolvedNode) -> &'a [Id] {
+    match node.kind() {
+        K::QuantifierVariableSegment | K::VariableBinding | K::ReserveSegment => {
+            std::slice::from_ref(id)
+        }
+        K::DefinitionParameter
+        | K::ConsiderStatement
+        | K::GivenStatement
+        | K::LetStatement
+        | K::ReserveItem
+        | K::VariableDeclaration => node.children(),
+        _ => &[],
+    }
 }
 
 /// One locked CLI selection. Only Build can supply the package identities.
@@ -702,18 +755,39 @@ impl ModuleResolver {
                 }
                 summary = read;
             }
-            let (_, parents) = crate::names::validate_variable_surface_with_mode(ast, true)
+            let (_, structural) = crate::names::validate_variable_surface_with_mode(ast, true)
                 .map_err(|_| "name.invalid-scope")?;
-            let parents = parents
-                .into_iter()
-                .map(|(child, parent)| {
-                    Some((
-                        arena.resolved_node_for(child)?,
-                        arena.resolved_node_for(parent)?,
-                    ))
-                })
-                .collect::<Option<_>>()
-                .ok_or("name.invalid-scope")?;
+            let mut edges = vec![None; arena.arena().len()];
+            for (child, parent) in structural {
+                let child = arena.resolved_node_for(child).ok_or("name.invalid-scope")?;
+                let parent = arena
+                    .resolved_node_for(parent)
+                    .ok_or("name.invalid-scope")?;
+                edges[child.index()] = Some(ScopeEdge {
+                    child,
+                    parent,
+                    previous_binding: None,
+                });
+            }
+            for (parent, owner) in arena.arena().iter() {
+                let mut previous = None;
+                for &id in owner.children() {
+                    let edge = edges[id.index()].as_mut().ok_or("name.invalid-scope")?;
+                    // The root also lists tokens owned by their structural parents.
+                    if edge.parent != parent {
+                        continue;
+                    }
+                    edge.previous_binding = previous;
+                    let node = arena.arena().node(id).ok_or("name.invalid-scope")?;
+                    // A qualified segment depends on the lookup site. Keep
+                    // it as a candidate and apply the condition there.
+                    if node.kind() == &K::QualifiedVariableSegment
+                        || !binding_segments(&id, node).is_empty()
+                    {
+                        previous = Some(id);
+                    }
+                }
+            }
             sources.insert(
                 module.clone(),
                 ModuleSource {
@@ -724,7 +798,7 @@ impl ModuleResolver {
                     ),
                     symbols: collected.into_env(),
                     declarations,
-                    parents,
+                    parents: ScopeEdges(edges),
                 },
             );
             views.push(view);
@@ -1318,7 +1392,8 @@ impl ModuleResolver {
         let input = self.sources.get(module).ok_or_else(invalid)?;
         let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
         let mut cursor = site;
-        while let Some(parent) = input.parents.get(&cursor).copied() {
+        while let Some(edge) = input.parents.edge(cursor) {
+            let parent = edge.parent;
             if name == "it"
                 && node(site)?.kind() == &K::ItTerm
                 && node(cursor)?.kind() == &K::FormulaDefiniens
@@ -1351,14 +1426,17 @@ impl ModuleResolver {
                     .ok_or_else(invalid);
             }
             let mut found = None;
-            for &sibling in node(parent)?
-                .children()
-                .iter()
-                .take_while(|id| **id != cursor)
-            {
+            // Visit every candidate at this level. A second match is an
+            // error even when a nearer sibling has already bound the name.
+            let mut prior = edge.previous_binding;
+            while let Some(sibling) = prior {
+                prior = input
+                    .parents
+                    .edge(sibling)
+                    .ok_or_else(invalid)?
+                    .previous_binding;
                 let previous = node(sibling)?;
                 let segments = match previous.kind() {
-                    K::QuantifierVariableSegment => std::slice::from_ref(&sibling),
                     K::QualifiedVariableSegment
                         if matches!(
                             node(parent)?.kind(),
@@ -1367,14 +1445,7 @@ impl ModuleResolver {
                     {
                         std::slice::from_ref(&sibling)
                     }
-                    K::DefinitionParameter
-                    | K::ConsiderStatement
-                    | K::GivenStatement
-                    | K::LetStatement
-                    | K::ReserveItem
-                    | K::VariableDeclaration => previous.children(),
-                    K::VariableBinding | K::ReserveSegment => std::slice::from_ref(&sibling),
-                    _ => continue,
+                    _ => binding_segments(&sibling, previous),
                 };
                 for &id in segments {
                     let segment = node(id)?;
