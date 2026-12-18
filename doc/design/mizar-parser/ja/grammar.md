@@ -1349,6 +1349,9 @@ formula を所有する。
 を作らない。仕様の `correctness_condition` tail は `justification` を使うため、
 通常の `by` reference、`by computation(...)`、full proof block を受け入れる。
 
+`let` で始まる閉じた `uniqueness proof` では、`let` と `assume` を証明内の文とする。
+ブロックの事前走査で `end` の欠落を検出した場合は定義内容の境界を保つ。
+
 Task 23 recovery は既存 diagnostic を再利用する。attribute label、subject、pattern の
 欠落は `MalformedTermExpression` と `MissingTerm` を使う。`means` または formula
 definiens の欠落は `MalformedFormulaExpression` と `MissingFormula` を使う。malformed

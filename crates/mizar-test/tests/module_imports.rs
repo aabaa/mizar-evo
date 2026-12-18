@@ -421,6 +421,59 @@ fn cited_structure_predicates_keep_their_guards_and_fields() {
     }
 }
 
+// EN §§12.3–6, 16.6.1. The notation activates after the entire correctness suffix.
+#[test]
+fn imported_means_rechecks_the_original_before_activation() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/relation.miz",
+        "definition let a,r be set; pred Value: value(a,r) means r = a; end;",
+    );
+    let law = "import .relation;
+        theorem SomeValue: for a being set holds ex r being set st value(a,r)
+        proof let a be set; take a; thus thesis by Value; end;";
+    let client = "import .relation, .laws as L;
+        definition let x be set;
+          func Select: choose(x) -> set means value(x,it);
+          existence by L.SomeValue;
+          uniqueness proof let u,v be set;
+            assume Both: value(x,u) & value(x,v);
+            thus thesis by Both, Value;
+          end;
+          func Later: later(x) -> set equals choose(x);
+        end;
+        theorem Use: for x being set holds value(x,choose(x)) by Select;";
+    let check = |producer: &str, text: &str| {
+        w.write("app/src/laws.miz", producer);
+        let graph = predicate_client(&w, text);
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+    };
+    check(law, client).unwrap();
+    assert_eq!(
+        check(&law.replace("take a", "take {}"), client).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for status in ["private", "open"] {
+        let hidden = law.replace("theorem", &format!("{status} theorem"));
+        assert_eq!(
+            check(&hidden, client).unwrap_err(),
+            "checker.definition.citation",
+            "{status}"
+        );
+    }
+    assert_eq!(
+        check(
+            law,
+            &client.replace(
+                "existence by L.SomeValue",
+                "existence proof take {}; thus thesis by Value; end"
+            )
+        )
+        .unwrap_err(),
+        "kernel.definition.existence"
+    );
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. Replay the original body once, even through a diamond.
 #[test]
 fn imported_theorems_require_the_public_checked_original() {

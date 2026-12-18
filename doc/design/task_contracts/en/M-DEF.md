@@ -31,24 +31,21 @@ Update the [audit](../../spec_coverage_audit.md) for bounded coverage only.
 2. Check strict primitive refinement and unique named prior predicates under the old signature. Reject wrong targets, competition, weak domains, false equivalence, unproved guards and self-support.
    [Formal #85](https://github.com/aabaa/mizar-evo-formal/pull/85) tests cited equivalence and existential reuse under renaming (two tests covering Same, sharing and nesting). Reject complements, changed bindings, quantifiers, guards, symbols and missing citations.
    [Formal #90](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7775440994) and #86 (§14.4, three tests) cover Widen, Specialize and explicit graph restriction replay with guards, conjunction, disjunction, inclusion, totality and uniqueness. Reject changed carriers, escaped witnesses, wrong keys, missing branches, guards, rows, functionality or laws.
-3. Reject a fresh self-reference at definition admission, forward dependencies,
-   and unsupported or inconsistent descriptions. Distinguish existence from
-   uniqueness and both from equals result typing. Check set properties. Fix [local suffix conflicts](../../mizar-resolve/en/symbols.md) exposed by X-REL.
+3. Reject cycles, forward dependencies and inconsistent/unsupported descriptions. Separate existence, uniqueness and equals typing. Check properties and X-REL [suffixes](../../mizar-resolve/en/symbols.md).
+   [D3](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7827560770) (§16.6.1, missing proof connection, five tests): replay `means` citations/blocks against both guarded obligations before introduction. Preserve constructions. [Imports](../../../../crates/mizar-test/tests/module_imports.rs) require exact activation and visible originals. Reject missing evidence, wrong owners/binders/guards, self-support, false witnesses and nonuniqueness. Compare Formal #106–108 and unchanged PcAddDef.
    [Formal #80](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7761440595) covers [listed membership](../../../spec/en/13.term_expression.md#1341-set-enumeration), pair equations, PairForms, SameCode and local [X-DATA](X-DATA.md) correspondence. Preserve row witnesses and refusals for open items, missing `take`, changed laws, unguarded calls and unjustified nonmembership.
    [Formal #86](https://github.com/aabaa/mizar-evo-formal/pull/86) needs [membership transport](../../../spec/en/14.formulas.md#1452-equality-and-inequality) by scoped equality or common values (one cited unconditional equation per side, cited pair extensionality). Two tests cover Transfer, equalpairs, reversal, replay and Restrict's range step. Reject changed coordinates, relations, scope and missing citations.
    [#95](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7792805191) checks capture-free membership instances, TG extensionality, guarded row congruence and [nonvariable keys](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7795968978) without forward generation. Reject mixed substitutions, missing guards/rows/disjuncts, unequal keys and one-way, restricted or unrelated membership.
    [S-IMPORT](S-IMPORT.md) owns structure and property loading and public lemma reuse. Different functors may repeat properties. Reject duplicate suffixes per owner.
-4. Check overlapping guards for equivalent means/equal terms and prove otherwise outside their union. Refuse
-   conflicting overlaps, uncovered application guards and bad branch results.
+4. Require equivalent means/equal terms on overlaps, residual otherwise, application guards and correct branch results.
 5. Prove graph application on and off domain using the exact functional guard.
    Refuse missing functionality, wrong coordinates and unconditional results.
 6. Require independent prior registrations for attributed Modes (empty/constant graphs). Reject weaker, stale, swapped or missing
    evidence and empty-guard witnesses. Guarded quantification needs no witness.
-7. Exercise separate formation, actual typing, inhabitation, set bound, exact
-   carrier and executable requirements. No implicit evidence upgrades.
-8. Preserve S-LOCAL source/environment and policy refusals. Reject recovery, unsupported context, changed dependencies and unsupported proof authority.
-   Formal #81 Covered needs [scoped steps](../../mizar-core/en/source_sequent.md) for explicit `take`, including in nested claims. Verify FromRow with row introduction.
-   In four tests cover renaming, replay, [ordered witnesses](../../../../tests/miz/pass/formulas/pass_formula_statement_existential_multi_witness_001.miz), unrelated terms and existential reuse. Defer named witnesses and general blocks.
+7. Separate formation, typing, inhabitation, set bound, carrier and execution evidence.
+8. Preserve S-LOCAL source/environment and policy refusals. Reject recovery, changed dependencies and unsupported contexts/authority.
+   Formal #81 Covered uses [scoped steps](../../mizar-core/en/source_sequent.md) for nested/direct `take` and FromRow introduction.
+   Four tests cover renaming, replay, [ordered witnesses](../../../../tests/miz/pass/formulas/pass_formula_statement_existential_multi_witness_001.miz), unrelated terms and existential reuse. Defer named witnesses and general blocks.
    Reject scope, skeleton and radix errors at intake. Kernel checks all instantiated guards and occurrences, child proofs, cited facts and wrong witnesses or operands.
 
 Require independent intent, specialist preflight/recheck, combined integrity/volume/sufficiency review and nine gates. Check planning/links, fmt, Clippy, policies, source/proof tests and serialized full solver regression with inventory comparison.
