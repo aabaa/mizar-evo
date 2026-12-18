@@ -240,9 +240,16 @@ Status markers, implicit justifications and lemma interfaces cannot supply
 imported theorem slots. Earlier local labels take priority over imported theorems.
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
-Resolve the complete formula and citation against the locked source. Replay
-the mathematical origins of the selected terms, law and preceding claims in one signature.
-Quantified set goals can use the mathematical part of a mixed module.
+Resolve the complete formula and every citation against the locked source. Replay
+the mathematical origins of selected terms, laws and preceding claims in one signature.
+Quantified set goals can cite multiple imported public predicate definitions and
+explicitly justified public theorems, including those in mixed modules.
+`DefinitionSequence::assertion_citations` preserves each simple or qualified site
+in order with its original symbol entry and replay slot. Aliases and re-exports
+share the slot. `assertion` projects the first slot and the goal for inspection.
+Use the least directly cited original module ID as the sequence source.
+For other direct origins, authenticate public registrations through the
+caller's locked imports. Each producer can use only its own visible rules.
 Replay each staged dependency Algorithm at its declaration under the owner's
 imports and bindings. Check types and writes through the final return.
 Follow calls to earlier checked declarations, including imported bodies
@@ -277,7 +284,8 @@ Neither rule takes intervening assertions as premises.
 
 Keep private dependencies in the Kernel sequence. A hidden Structure retains
 its slot and fields. Only visible names participate in collision checks.
-Imported producers with private existential registrations remain unsupported.
+Private existential registrations remain local to the sequence source.
+They are unsupported in other replayed modules.
 `DefinitionSequence::imports_registration` records visibility by importer
 and original symbol. It grants no admission.
 After [admission](../../mizar-proof/en/status.md#imported-registration-evidence),
