@@ -381,7 +381,8 @@ Resolver は公開 header と label を published view と合成する。与え�
 元の module、source hash、依存 hash を含む合成済み interface 全体に一致する必要がある。
 Checker 用に元の宣言・束縛 node を保持する。`ModuleResolver::import_views` は各モジュール固有の
 公開済みビューを依存順に返す。末尾は entry の `imports()` と同じビューである。
-Entry の参照表では有効な局所宣言、可視 alias、
+`references_and_selectors` はロック済みグラフ内で元のモジュールを選択する。
+参照表ではそのモジュールの字句上の親、有効な局所宣言、可視 alias、
 呼出しと述語記法の signature ごとの shadowing を使う。
 前置述語の適用は先頭の述語名を一つの参照として扱う。述語、関手、モード、属性の
 定義ラベルは定理・補題ラベルと引用の名前空間を共有する。

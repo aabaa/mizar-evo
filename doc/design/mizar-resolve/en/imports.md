@@ -426,7 +426,8 @@ canonical summary must reproduce the source module, source hash and entire compo
 interface, including dependency hashes. The resolver retains the original declaration
 and binding nodes for Checker. `ModuleResolver::import_views` exposes each module’s
 own published view in dependency order. The last view is the entry’s `imports()`.
-The entry's reference table uses active local declarations,
+`references_and_selectors` selects the original module within this locked graph.
+Its reference table uses that module's lexical parents, active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A prefix segment contributes its head as one occurrence. Predicate, Functor,
 Mode and Attribute labels share the citation namespace with theorem and lemma labels.

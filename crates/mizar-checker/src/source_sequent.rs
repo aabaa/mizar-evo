@@ -5,6 +5,7 @@ use crate::{
 };
 use mizar_resolve::{
     env::{DefinitionKind, SymbolEntry, SymbolEnv, SymbolKind},
+    imports::PublishedImportView,
     resolved_ast::{
         BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
         SurfaceResolvedArena, SymbolId,
@@ -345,6 +346,7 @@ impl Reader<'_> {
 // Resolve the written head at the use site. The normalized RHS and its
 // formal domains refer exclusively to tokens in the declaring module.
 struct ModuleTypes<'a> {
+    view: &'a PublishedImportView,
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     aliases: BTreeMap<ModuleId, BTreeMap<String, Vec<TypeAlias>>>,
 }
@@ -409,13 +411,8 @@ impl ModuleTypes<'_> {
                 candidates.insert(module, alias);
             }
         }
-        if candidates.is_empty() && module == self.resolver.entry() {
-            for (binding, identity, row, _) in self
-                .resolver
-                .imports()
-                .visible_symbols()
-                .ok_or_else(invalid)?
-            {
+        if candidates.is_empty() && module == self.view.module() {
+            for (binding, identity, row, _) in self.view.visible_symbols().ok_or_else(invalid)? {
                 if qualifier.is_some_and(|q| binding.alias() != q)
                     || row.declaration_kind != "type-alias"
                     || row.fully_qualified_name.rsplit("::").next() != Some(name)
@@ -481,11 +478,12 @@ impl ModuleTypes<'_> {
 pub fn check_module_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<NameRefTable, String> {
-    check_references(resolver, None, &[], None)
+    check_references(resolver, resolver.imports(), None, &[], None)
 }
 
 fn check_references(
     resolver: &mizar_resolve::imports::ModuleResolver,
+    view: &PublishedImportView,
     set_algorithm: Option<Id>,
     available: &[SymbolId],
     set_assertion: Option<(SourceRange, &[Id])>,
@@ -494,18 +492,19 @@ fn check_references(
     let unsupported = || "checker.unsupported-application".to_owned();
     let operand = || "checker.operand-type".to_owned();
     let check = || {
-        let (source, _) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+        let (source, _) = resolver.source(view.module()).ok_or_else(unsupported)?;
         let r = Reader(source);
-        let (references, inferred) = resolver.references_and_selectors(set_algorithm)?;
+        let (references, inferred) =
+            resolver.references_and_selectors(view.module(), set_algorithm)?;
         let mut aliases = BTreeMap::new();
-        for module in std::iter::once(resolver.entry().clone()).chain(
-            resolver.imports().summaries().iter().map(|s| {
+        for module in
+            std::iter::once(view.module().clone()).chain(view.summaries().iter().map(|s| {
                 ModuleId::new(
                     mizar_session::PackageId::new(&s.module.package_id),
                     mizar_session::ModulePath::new(&s.module.module_path),
                 )
-            }),
-        ) {
+            }))
+        {
             if let Some((original, _)) = resolver.source(&module) {
                 aliases.insert(
                     module,
@@ -513,7 +512,11 @@ fn check_references(
                 );
             }
         }
-        let types = ModuleTypes { resolver, aliases };
+        let types = ModuleTypes {
+            resolver,
+            view,
+            aliases,
+        };
         let primitive = |r: &Reader<'_>, ty| match types.expand(r, ty)? {
             t if t == BuiltinId::language_core("set")? => Ok(BuiltinSet),
             t if t == BuiltinId::language_core("object")? => Ok(BuiltinObject),
@@ -719,7 +722,7 @@ fn check_references(
                                 || clauses.iter().any(contains_call)
                                 || set_algorithm.is_some()
                                     && (!available.contains(target.symbol())
-                                        || target.symbol().module() == resolver.entry())
+                                        || target.symbol().module() == view.module())
                             {
                                 return Err(unsupported());
                             }
@@ -984,7 +987,7 @@ pub fn check_linked_set_algorithm(
         *block,
         record,
         !following.is_empty(),
-        false,
+        None,
     )
 }
 
@@ -1026,7 +1029,14 @@ pub fn check_set_module(
         if r.kind(block)? != &K::DefinitionBlockItem {
             return Err(unsupported());
         }
-        let (typed, origins) = check_set_block(resolver, &prior, block, record, false, true)?;
+        let (typed, origins) = check_set_block(
+            resolver,
+            &prior,
+            block,
+            record,
+            false,
+            Some((resolver.entry(), &check_module_references(resolver)?)),
+        )?;
         prior.push(origins[&typed.root().ok_or_else(unsupported)?].clone());
         checked.push((typed, origins));
     }
@@ -1042,11 +1052,13 @@ fn check_set_block(
     block: Id,
     record: Option<Id>,
     following: bool,
-    staged: bool,
+    staged_input: Option<(&ModuleId, &NameRefTable)>,
 ) -> Result<SetBlock, String> {
     use crate::typed_ast::{TypedArenaBuilder, TypedNode, TypedNodeId, TypingState};
     let unsupported = || "algorithms.unsupported_source_types".to_owned();
-    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(unsupported)?;
+    let staged = staged_input.is_some();
+    let module = staged_input.map_or(resolver.entry(), |(owner, _)| owner);
+    let (source, symbols) = resolver.source(module).ok_or_else(unsupported)?;
     let r = Reader(source);
     let parts = r.children(block, &K::DefinitionBlockItem)?;
     let [_, parameters @ .., algorithm, _, _] = parts.as_slice() else {
@@ -1134,7 +1146,7 @@ fn check_set_block(
     {
         return Err(unsupported());
     }
-    let references = if owner.is_some() {
+    if owner.is_some() {
         let [stmt] = r.nodes(list)? else {
             return Err(unsupported());
         };
@@ -1154,11 +1166,19 @@ fn check_set_block(
             }
             _ => return Err(unsupported()),
         }
-        check_module_references(resolver)?
-    } else if staged {
-        check_module_references(resolver)?
+    }
+    let references = if let Some((_, references)) = staged_input {
+        references
+    } else if owner.is_some() {
+        &check_module_references(resolver)?
     } else {
-        check_references(resolver, Some(algorithm), available, None)?
+        &check_references(
+            resolver,
+            resolver.imports(),
+            Some(algorithm),
+            available,
+            None,
+        )?
     };
     let targets = references
         .iter()
@@ -3903,7 +3923,11 @@ pub fn check_public_statement(
         }
         aliases.insert(module, source_type_aliases(original)?);
     }
-    let types = ModuleTypes { resolver, aliases };
+    let types = ModuleTypes {
+        resolver,
+        view: resolver.imports(),
+        aliases,
+    };
     let formula = statement.ok_or_else(invalid)?;
     let mut checker = Definitions::new(source);
     // The logical guards are identical. Retain each static domain, even
@@ -4172,7 +4196,13 @@ pub fn check_assertion_instance(
             }
         }
     }
-    let references = check_references(resolver, None, &[], Some((range, &operands)))?;
+    let references = check_references(
+        resolver,
+        resolver.imports(),
+        None,
+        &[],
+        Some((range, &operands)),
+    )?;
     let resolution = |node| {
         let mut uses = references
             .iter()
@@ -4203,16 +4233,17 @@ pub fn check_assertion_instance(
     if law.module() == module || role == S::Theorem && !explicit_theorem(resolver, law)? {
         return Err("checker.definition.citation".into());
     }
+    // Include the selected expressions and the same lexical prefix that can
+    // contribute transitions and single-citation claims below.
     let mut dependencies = BTreeSet::new();
-    if contextual {
-        for (_, entry) in references.iter() {
-            let at = entry.site().range();
-            if span.start <= at.start
-                && at.end <= span.end
-                && let NameResolution::Resolved(t) = entry.resolution()
-            {
-                dependencies.insert(t.symbol().module().clone());
-            }
+    for (_, entry) in references.iter() {
+        let at = entry.site().range();
+        if range.start <= at.start
+            && at.end <= range.end
+            && let NameResolution::Resolved(t) = entry.resolution()
+            && t.symbol().module() != module
+        {
+            dependencies.insert(t.symbol().module().clone());
         }
     }
     // Mathematical dependencies may also publish Algorithms. Their bodies
@@ -4487,6 +4518,22 @@ fn definitions<'a>(
             if !originals.remove(view.module()) {
                 continue;
             }
+            // A call can be the only edge to a module with no mathematical
+            // exports. Follow the original binding, never every visible callee.
+            let references = if algorithms.iter().any(|a| a.module() == view.module()) {
+                let references = check_references(resolver, view, None, &[], None)?;
+                for (_, entry) in references.iter() {
+                    if let NameResolution::Resolved(target) = entry.resolution()
+                        && target.symbol().module() != view.module()
+                        && algorithms.contains(target.symbol())
+                    {
+                        originals.insert(target.symbol().module().clone());
+                    }
+                }
+                Some(references)
+            } else {
+                None
+            };
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
@@ -4541,7 +4588,7 @@ fn definitions<'a>(
                     .insert(binding.alias().to_owned());
             }
             imported_registrations.insert(view.module().clone(), registrations);
-            environments.insert(view.module(), aliases);
+            environments.insert(view.module(), (aliases, references));
         }
         if !originals.is_empty() {
             return Err("checker.registration.origin".into());
@@ -4549,9 +4596,10 @@ fn definitions<'a>(
 
         // Keep stable indices in one Kernel prefix. Mask unrelated roots
         // (including citation labels) while reading each module.
+        let mut prior = Vec::new();
         for view in resolver.import_views() {
             let module = view.module();
-            let Some(aliases) = environments.remove(module) else {
+            let Some((aliases, references)) = environments.remove(module) else {
                 continue;
             };
             let (original, env) = resolver.source(module).ok_or_else(invalid)?;
@@ -4565,8 +4613,14 @@ fn definitions<'a>(
                 }
             }
             let start = d.items.len();
-            let local =
-                read_definitions(&mut d, env, imported_registrations.get(module), algorithms)?;
+            let local = read_definitions(
+                &mut d,
+                env,
+                imported_registrations.get(module),
+                algorithms,
+                references.as_ref().map(|refs| (resolver, refs)),
+                &mut prior,
+            )?;
             if let Some(headers) = &mut headers {
                 headers.extend(local);
                 // Labels distinguish interfaces but do not supply imported citations.
@@ -4596,7 +4650,7 @@ fn definitions<'a>(
             }
         }
     } else {
-        read_definitions(&mut d, symbols, None, &[])?;
+        read_definitions(&mut d, symbols, None, &[], None, &mut Vec::new())?;
     }
     if resolver.is_some()
         && d.items
@@ -4617,11 +4671,70 @@ fn definitions<'a>(
     })
 }
 
+// The declaring symbol includes the original package and module. A statement
+// ordinal is the complete path for the supported (top-level only) fragment.
+type AssertionSite<'a> = (usize, Id, Id, &'a [Id]);
+
+fn check_assertion_rows(
+    symbol: &SymbolId,
+    expected: &[AssertionSite<'_>],
+    emitted: &[(AssertionSite<'_>, Vec<usize>)],
+    rows: &[DefinitionItem],
+    arity: usize,
+    facts: &[E],
+) -> Result<(), String> {
+    let unsupported = "algorithms.unsupported_source_types";
+    if expected.len() != rows.len() || emitted.len() != rows.len() {
+        return Err(unsupported.into());
+    }
+    // Check the actual closed goal against the original state at each site.
+    // The initial facts are requirements. Each subsequent fact is one claim.
+    let requirements = facts.len().checked_sub(rows.len()).ok_or(unsupported)?;
+    for (i, row) in rows.iter().enumerate() {
+        let (origin, citations) = &emitted[i];
+        if expected[i] != *origin
+            || &row.symbol != symbol
+            || row.kind != S::Assertion
+            || &row.citations != citations
+        {
+            return Err(unsupported.into());
+        }
+        let [(E::True, closed)] = row.cases.as_slice() else {
+            return Err(unsupported.into());
+        };
+        let mut goal = closed;
+        for binder in 0..arity {
+            let E::All(index, inner) = goal else {
+                return Err(unsupported.into());
+            };
+            if *index != binder {
+                return Err(unsupported.into());
+            }
+            goal = inner;
+        }
+        for fact in &facts[..requirements + i] {
+            let E::Implies(premise, inner) = goal else {
+                return Err(unsupported.into());
+            };
+            if premise.as_ref() != fact {
+                return Err(unsupported.into());
+            }
+            goal = inner;
+        }
+        if goal != &facts[requirements + i] {
+            return Err(unsupported.into());
+        }
+    }
+    Ok(())
+}
+
 fn read_definitions(
     d: &mut Definitions<'_>,
     symbols: &SymbolEnv,
     imports: Option<&BTreeSet<SymbolId>>,
     algorithms: &[SymbolId],
+    staged: Option<(&mizar_resolve::imports::ModuleResolver, &NameRefTable)>,
+    prior: &mut Vec<SymbolId>,
 ) -> Result<Vec<Vec<String>>, String> {
     let mut headers = Vec::new();
     let source = d.r.0;
@@ -4629,6 +4742,8 @@ fn read_definitions(
     let r = Reader(source);
     let start = d.items.len();
     let mut prelude = d.imports.is_some();
+    let mut record = None;
+    let first_algorithm = prior.len();
     for id in r.children(list, &K::ItemList)? {
         if prelude && matches!(r.kind(id)?, K::ImportItem | K::ExportItem) {
             continue;
@@ -4674,18 +4789,47 @@ fn read_definitions(
             && !algorithms.is_empty()
             && algorithms.contains(declaration_at(symbols, r.range(*decl)?)?.symbol())
         {
+            let symbol = declaration_at(symbols, r.range(*decl)?)?.symbol();
+            let (resolver, references) = staged.ok_or_else(invalid)?;
+            check_set_block(
+                resolver,
+                prior,
+                id,
+                record,
+                false,
+                Some((source.module(), references)),
+            )?;
+            prior.push(symbol.clone());
             let [_, _, _, _, _, clauses @ .., body, _] = r.nodes(*decl)? else {
                 return Err(invalid());
             };
             let [_, list, _] = r.parts(*body, &K::AlgorithmBody)?;
             let statements = r.nodes(list)?;
-            let Some(last) = statements
-                .iter()
-                .rposition(|&id| r.kind(id) == Ok(&K::AssertStatement))
-            else {
+            // Walk the entire tree independently of the straight-line replay.
+            // Only a direct child of this body list has a supported path.
+            let mut pending = vec![list];
+            let mut expected = Vec::new();
+            while let Some(parent) = pending.pop() {
+                let children = r.nodes(parent)?;
+                for (position, &child) in children.iter().enumerate() {
+                    if r.kind(child)? == &K::AssertStatement {
+                        if parent != list {
+                            return Err("algorithms.unsupported_source_types".into());
+                        }
+                        let [kw, expr, proof @ .., end] = r.nodes(child)? else {
+                            return Err(invalid());
+                        };
+                        r.tokens(&[(*kw, "assert"), (*end, ";")])?;
+                        expected.push((position, child, *expr, proof));
+                    }
+                }
+                pending.extend(children);
+            }
+            let Some(&(last, ..)) = expected.last() else {
                 continue;
             };
-            let symbol = declaration_at(symbols, r.range(*decl)?)?.symbol();
+            let start = d.items.len();
+            let mut emitted = Vec::new();
             for &parameter in parameters {
                 let [_, segment, _] = r.parts(parameter, &K::DefinitionParameter)?;
                 d.bind(segment, true, &mut |_| Ok(None))?;
@@ -4706,7 +4850,7 @@ fn read_definitions(
             }
             // A copy names its current input value. Rebinding it must not
             // change the meaning of earlier assumptions or assertions.
-            for &statement in &statements[..=last] {
+            for (position, &statement) in statements[..=last].iter().enumerate() {
                 match (r.kind(statement)?, r.nodes(statement)?) {
                     (K::VariableDeclaration, [_, local, _]) => {
                         let [name, _, value] = r.parts(*local, &K::VariableBinding)?;
@@ -4741,6 +4885,7 @@ fn read_definitions(
                         for i in (0..arity).rev() {
                             goal = E::All(i, goal.into());
                         }
+                        emitted.push(((position, statement, *expr, by), citations.clone()));
                         d.roots.push(Root::default());
                         d.items.push(DefinitionItem {
                             symbol: symbol.clone(),
@@ -4759,6 +4904,14 @@ fn read_definitions(
                     _ => return Err("algorithms.unsupported_source_types".into()),
                 }
             }
+            check_assertion_rows(
+                symbol,
+                &expected,
+                &emitted,
+                &d.items[start..],
+                arity,
+                &facts,
+            )?;
             continue;
         }
         let last = match content.last() {
@@ -4772,6 +4925,7 @@ fn read_definitions(
             && r.kind(part)? == &K::StructureDefinition
         {
             use crate::source_structure_semantics::SourceStructureSemanticsChecker;
+            record = Some(part);
             let parameters = &content[..content.len() - 1];
             for &parameter in parameters {
                 let [kw, segment, semi] = r.parts(parameter, &K::DefinitionParameter)?;
@@ -4942,8 +5096,105 @@ fn read_definitions(
         }
     }
     // An import-only client can request the visible registration identities.
-    if d.items.len() == start && (!prelude || imports.is_none_or(BTreeSet::is_empty)) {
+    // An imported call-only module can finish with no mathematical rows.
+    if d.items.len() == start
+        && (!prelude || imports.is_none_or(BTreeSet::is_empty))
+        && (prior.len() == first_algorithm
+            || staged.is_none_or(|(g, _)| g.entry() == source.module()))
+    {
         return Err("checker.definition.empty".into());
     }
     Ok(headers)
+}
+
+#[test]
+fn assertion_rows_require_exact_sites_and_obligations() {
+    use mizar_resolve::resolved_ast::{
+        FullyQualifiedName, LocalSymbolId, ResolvedArenaBuilder, ResolvedNode, SemanticOrigin,
+    };
+    use mizar_session::{
+        BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, PackageId, SessionIdAllocator,
+    };
+
+    let module = ModuleId::new(PackageId::new("pkg"), ModulePath::new("data"));
+    let owner = |name| {
+        SymbolId::new(
+            module.clone(),
+            LocalSymbolId::new(name),
+            FullyQualifiedName::new(name),
+        )
+    };
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "17".repeat(32)
+    ))
+    .unwrap();
+    let source_id = InMemorySessionIdAllocator::new()
+        .next_source_id(snapshot)
+        .unwrap();
+    let mut arena = ResolvedArenaBuilder::new();
+    let mut node = |kind, offset| {
+        let anchor = SourceAnchor::Point { source_id, offset };
+        let origin = SemanticOrigin::new(source_id, module.clone(), anchor, vec![]);
+        arena.push(ResolvedNode::new(kind, vec![], origin)).unwrap()
+    };
+    let by = [node(K::JustificationClause, 4)];
+    let first: AssertionSite = (
+        0,
+        node(K::AssertStatement, 0),
+        node(K::FormulaExpression, 1),
+        &by,
+    );
+    let second: AssertionSite = (
+        1,
+        node(K::AssertStatement, 8),
+        node(K::FormulaExpression, 9),
+        &[],
+    );
+    let expected = [first, second];
+    let emitted = [(first, vec![0]), (second, vec![])];
+    let claim = E::Eq(E::Var(0).into(), E::Var(0).into());
+    let facts = [claim.clone(), claim.clone()];
+    let check = |sites: &[_], rows: &[_]| {
+        check_assertion_rows(&owner("one"), &expected, sites, rows, 1, &facts)
+    };
+    let row = |goal: E, citations| DefinitionItem {
+        symbol: owner("one"),
+        kind: S::Assertion,
+        parameters: vec![],
+        assumption: E::True,
+        result_guard: E::True,
+        cases: vec![(E::True, E::All(0, goal.into()))],
+        equals: false,
+        original: None,
+        citations,
+        properties: vec![],
+    };
+    let initial = || row(claim.clone(), vec![0]);
+    let later = || {
+        row(
+            E::Implies(claim.clone().into(), claim.clone().into()),
+            vec![],
+        )
+    };
+    check(&emitted, &[initial(), later()]).unwrap();
+    assert!(check(&emitted[..1], &[initial()]).is_err());
+    assert!(check(&emitted, &[initial(), initial()]).is_err());
+    assert!(check(&emitted, &[later(), initial()]).is_err());
+    let mut swapped = emitted.clone();
+    swapped.reverse();
+    assert!(check(&swapped, &[later(), initial()]).is_err());
+    for wrong in [
+        first,
+        (0, second.1, first.2, &by),
+        (1, second.1, first.2, &[]),
+        (1, second.1, second.2, &by),
+    ] {
+        assert!(check(&[(first, vec![0]), (wrong, vec![])], &[initial(), later()]).is_err());
+    }
+    let mut foreign = later();
+    foreign.symbol = owner("two");
+    assert!(check(&emitted, &[initial(), foreign]).is_err());
+    assert!(check(&emitted, &[row(E::True, vec![0]), later()]).is_err());
+    assert!(check(&emitted, &[row(claim.clone(), vec![1]), later()]).is_err());
 }
