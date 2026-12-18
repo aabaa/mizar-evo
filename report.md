@@ -1,5 +1,73 @@
 # Phase 5b remaining estimate and historical Phase 4 plan
 
+## D12-D · Declaration lookup during linked assertion checking (2026-12-18)
+
+**Defer both indexes.** On these graphs the largest median paired saving inside the range lookup was 0.61% of baseline Proof time. For local IDs it was 1.85% on an input deliberately exposing that search. The original D8 graph made **zero** such queries. Whole-call results varied in both directions. Reassess only if representative workloads after A, B and C show a material residual cost. Neither the differential tests nor the measurement harness is part of the product.
+
+### What remains in one selected assertion
+
+[D8](crates/mizar-driver/benches/definition_scaling.rs) puts the D − 1 functors and the theorem in `laws`. The caller selects one of A assertions. [Checker](crates/mizar-checker/src/source_sequent.rs) reconstructs the declaration sequence starting at the original law and its dependencies. With no imports in `laws`, the caller's visible rows never enter that replay. To exercise the local-ID join we moved the same functors into `data`, imported it from `laws` and the caller, and retained the same assertion and D linked items. Compare each candidate only to its own scan control.
+
+Milliseconds at D = 1,000, unchanged inputs, scan controls. Each column is a median. Caller references and rebuild are disjoint parts of Checker. Rebuild includes `source_items` (full symbol validation and recovery checks), range and ID searches. Split Checker and Kernel calls are separate from the whole release Proof call.
+
+| Graph | A | Load | First Proof | References | Rebuild | source_items | Range | Local ID | Checker | Kernel | Repeat Proof |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| D8 | 1 | 1,109.137 | 400.587 | 7.846 | 389.170 | 382.725 | 2.061 | 0 | 396.820 | 0.240 | 399.884 |
+| D8 | 100 | 1,124.756 | 1,176.648 | 750.915 | 397.551 | 391.200 | 2.071 | 0 | 1,149.896 | 0.256 | 1,148.874 |
+| Split | 1 | 1,088.135 | 402.909 | 5.021 | 386.486 | 370.102 | 1.989 | 6.657 | 391.897 | 0.226 | 395.164 |
+| Split | 100 | 1,067.643 | 915.086 | 475.942 | 385.427 | 369.142 | 1.921 | 7.011 | 865.840 | 0.243 | 873.068 |
+
+At A = 1, source validation dominates. At A = 100 the caller dominates. For D8 and split respectively, the local edit, stale check and reload together took 1,094.426 and 1,075.904 ms at A = 1. A dependency edit took 1,085.336 and 1,069.424 ms. Each edit discarded all positions.
+
+### Two separate lookup experiments
+
+The external harness built a hash table on first demand in each original symbol environment. It walked (symbol ID, storage offset) order, retaining the first offset for an exact (source, start, end) or every offset for an exact local ID. It varied only how it found the original entries for `Definitions::item` or the visible-row join in `definitions`. Every successful whole call repeated all three freshness checks, dependency replay, independent Kernel checking and release policy. The single-thread probe resets its offset tables before graph replacement. It does not establish a concurrent publication or lifetime design.
+
+Unchanged A = 1. Visits are entries examined in one linked collection. Times are ms, median (min–max) across three processes. Build is inside first Proof. Repeat lookup excludes construction. Requested and retained bytes come from a separate allocation-counting build.
+
+| Lookup | D | Scan visits | Scan | Build | Repeat lookup | Requested / retained bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Range, D8 | 100 | 5,050 | 0.019 (0.019–0.025) | 0.017 | 0.009 (0.009–0.009) | 8,592 / 4,420 |
+| | 250 | 31,375 | 0.108 (0.104–0.115) | 0.033 | 0.023 (0.023–0.026) | 33,968 / 17,092 |
+| | 500 | 125,250 | 0.401 (0.386–0.432) | 0.101 | 0.067 (0.058–0.078) | 67,776 / 33,988 |
+| | 1,000 | 500,500 | 2.061 (1.993–2.529) | 0.273 | 0.149 (0.148–0.165) | 135,376 / 67,780 |
+| Local ID, split | 100 | 9,801 | 0.053 (0.053–0.054) | 0.018 | 0.014 (0.013–0.014) | 39,548 / 33,392 |
+| | 250 | 62,001 | 0.268 (0.264–0.272) | 0.054 | 0.042 (0.036–0.069) | 118,453 / 93,449 |
+| | 500 | 249,001 | 1.167 (1.156–1.286) | 0.105 | 0.156 (0.123–0.206) | 237,395 / 187,287 |
+| | 1,000 | 998,001 | 6.657 (6.479–7.139) | 0.224 | 0.406 (0.349–0.414) | 475,263 / 374,963 |
+
+At D = 100 the 0.017 ms range build alone exceeded the 0.010 ms repeat saving. At D = 1,000, range construction visited 1,000 symbols with 11 allocation requests. Local-ID construction visited 999, copying 242,447 key bytes with 2,009 requests. Neither copied symbol payloads. Requested bytes include reallocations at full new size. Retained bytes measure the net change in live requested bytes during construction. Maximum whole-process RSS over completed timing profiles was 116,688 / 116,772 KiB (D8 scan / range) and 119,312 / 119,388 KiB (split scan / local ID).
+
+Across 45 completed profiles per experiment, all paired median lookup times improved. Whole repeat Proof improved in 25/45 (range) and 29/45 (local ID). For each profile divide the median paired difference (scan minus candidate) by median scan Proof. Across profiles this gave +0.16% (−5.50% to +5.48%) and +0.89% (−3.50% to +5.96%) respectively. The opening figures use the same denominator with just the paired lookup difference. At D = 1,000 and A = 100, unchanged, local-ID lookup saved 6.566 ms while paired Proof was 14.834 ms slower (differences −32.454 to +24.552 ms). For A = 1 at that D, first Proof medians were 400.587 / 423.367 ms (D8) and 402.909 / 388.809 ms (split), scan then candidate. Scheduling, cache state, instrumentation and unrelated work within a call limit attribution.
+
+### D12-B overlap
+
+Both joins touch the original local ID. [B](https://github.com/aabaa/mizar-evo/pull/178) builds visible name/label candidates for `references_and_selectors`. D needs ordered matches including private and duplicate entries in the original environment, before visibility, kind, alias and conflict checks. In a separate count-only comparison adding B's `interface.rs` alone (blob `3943e971f902441760942c11441036b22481a19d`), D8 at D = 1,000 and A = 1 went from 2,996,003 public-row tests to reading 1,000 labels and 1,000 symbol rows to build B's index. Range visits remained 500,500 and local visits zero. On split, B left 499,501 range and 998,001 local visits intact. Conversely each D candidate left the caller's public-row counts intact. No B saving enters D, and the two graphs' savings cannot be added.
+
+### Boundary and controls
+
+The [Owner authorized a differential test and measurement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7830883815) under [D12-D](doc/design/performance_optimization_roadmap.md#d12-d-sharing-declaration-preparation-in-one-locked-graph). No production lookup, cache, pin, trust rule or acceptance criterion changed.
+
+At 14:15 JST on 18 December, main was `6adff41977e0313acd9534448d2142009d4f861d`, tree `cd8c93d529107874ef4f234bff0922521af05bcb`. It includes D1, D8 and the C and D designs. The D8 Driver boundary repair and D2 were absent. No implementation branch below had a remote head or merged PR. All three were excluded throughout the primary comparison. At completion main still matched the pin. The implementation PRs below were open.
+
+| Later PR and head | Local branch and starting HEAD | Work excluded |
+|---|---|---|
+| [A #175](https://github.com/aabaa/mizar-evo/pull/175) `eb8d961e` | `work/d12a-defctx-20261218`, `cf811790`, staged | normalizing definition contexts inside symbol collection |
+| [B #178](https://github.com/aabaa/mizar-evo/pull/178) `29675a18` | `work/d12b-import-index-20261218`, `cf811790`, staged | indexing public rows during caller resolution |
+| [C #177](https://github.com/aabaa/mizar-evo/pull/177) `02f0b454` | `work/d12c-trial-20261218`, `6adff419`, clean | sharing caller references and selectors across sites |
+
+- The [offset control](crates/mizar-resolve/src/env/tests.rs) puts the first matching symbol at storage offset 1 and preserves equal-ID offsets 1 and 2 in order. Foreign sources, wrong endpoints and missing IDs cannot match. The [linked control](crates/mizar-test/tests/module_imports.rs) alternates guarded and unguarded goals through a facade, with two equal dependency assertions. It checks cold and supplied summaries, policy mismatch after success, stale inputs and a changed private body with the same client interface. A false second obligation still fails before either goal.
+- The isolated harness checked queried positions against scans, then passed the matches through collection. It compared sequences structurally, including items, registrations, proofs, views and goals. It also compared hidden positions, environments, signature keys, canonical AST and summary bytes including source, interface and dependency hashes. Twelve assertion tests gave identical records for 197 collection results and 123 Proof results. Six injected faults agreed on the first error in both Checker and Proof. Missing ranges and IDs gave `subset.source.unsupported_or_inconsistent`. Duplicate, private, wrong-kind and conflicting origins gave `checker.registration.origin`. These APIs return text only. No extra owner or span is inferred.
+- We reused the [D1](https://github.com/aabaa/mizar-evo/pull/166) baseline for Formal `91f2a662c0acda67df98604ed5f97f21b7889d83`. D1 and starting main have identical production sources. The comparison kept the same probe lock and fixtures. The instrumented comparison preserved each input, selected offset, status and both output streams. Groups 106–108 accepted 16/38, 19/66 and 20/72. All 121 refusals were unchanged. The 11 historical shifts precede this comparison.
+
+### Reproduction and limits
+
+The Draft PR linked from [#30](https://github.com/aabaa/mizar-evo/issues/30) supplies the external probe. Start from a disposable archive of the pinned main. Run the [D8 fixture](crates/mizar-driver/benches/definition_scaling.rs) with unchanged, local and dependency inputs at identical paths. Use dev-linux1, Ryzen 9 5900X, affinity 0–23, Linux 6.8.0-155, Rust/Cargo 1.99.1, locked offline release and four build jobs. Hold the performance and full-test locks. Check tmux, run status and processes before and after, sampling competing processes during execution. Sampling can miss brief activity.
+
+The runs on 18 December between 15:37 and 16:09 JST recorded no competing job across 7,901 in-process samples. The primary arms used the same instrumented binary per graph with just one lookup switched. The standalone producer check remained a scan. Cross D = 100, 250, 500, 1,000 with A = 1, 10, 100, 1,000. After timing the first Proof, rotate first, middle and last positions across three fresh-process repetitions (one site at A = 1), alternating arm order. Pair matching repetition and position. These are sampled selections, not all-sites totals. Positive, false-goal and false-dependency controls passed separately.
+
+Of 552 timing processes, 540 completed with 1,332 sampled sites (666 matched pairs), each with split Checker/Kernel and whole Proof calls. All 12 D = A = 1,000 profiles hit the 30 s limit on the first attempt. Keep their partial output separate (two sampled positions on split unchanged, one elsewhere). The two lookup counts were already resolved, so we stopped at D = 1,000. There is no product speedup claim.
+
 ## D11 · Preparing one Algorithm assertion (2026-12-18)
 
 **The selected position explains little of the cost on this input.** At 100 producer declarations (D), increasing the number of caller assertions (A) from 1 to 1,000 raised median Checker time per selected assertion from 2.804 to 103.760 ms. Checking caller references rose from 0.117 to 98.749 ms. Rebuilding the shared declaration sequence took 2.674 and 2.959 ms respectively. With 1,000 declarations, rebuilding dominated at A = 1 and 10, while checking references dominated at A = 100.
