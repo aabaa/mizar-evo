@@ -16,6 +16,35 @@ import subprocess
 import time
 
 
+def validate_output(path, declarations, assertions, mode, censored):
+    """A timeout may leave any prefix of the bench output, including a partial last line."""
+    completed = 0
+    with path.open('rb') as lines:
+        for number, line in enumerate(lines, 1):
+            try:
+                row = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                if censored and not line.endswith(b'\n'):
+                    return completed, number
+                raise
+            if number == 1:
+                expected = dict(phase='load', mode='cold', declarations=declarations, assertions=assertions)
+            elif number == 2:
+                expected = dict(phase='definitions', mode=mode, items=declarations)
+            elif completed < assertions:
+                expected = dict(phase='assertion', mode=mode, index=completed, imported_items=declarations)
+            else:
+                raise ValueError(f'{path}:{number}: too many assertions')
+            if not isinstance(row, dict) or any(type(row.get(k)) is not type(v) or row[k] != v
+                                                for k, v in expected.items()):
+                raise ValueError(f'{path}:{number}: expected {expected}, got {row}')
+            if number > 2:
+                completed += 1
+    if not censored and completed != assertions:
+        raise ValueError(f'{path}: expected {assertions} assertions, got {completed}')
+    return completed, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -83,28 +112,22 @@ def main():
                                   mode=mode, repetition=rep, command=command,
                                   utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), load_before=os.getloadavg())
                     started = time.monotonic()
-                    with (out / f'{label}.jsonl').open('w') as stdout, (out / f'{label}.stderr').open('w') as stderr:
+                    output = out / f'{label}.jsonl'
+                    with output.open('w') as stdout, (out / f'{label}.stderr').open('w') as stderr:
                         result = subprocess.run(command, cwd=root, env=env, stdout=stdout, stderr=stderr)
                     record.update(exit_code=result.returncode, wall_seconds=time.monotonic() - started,
                                   load_after=os.getloadavg(), censored=result.returncode == 124)
-                    rows = [json.loads(line) for line in (out / f'{label}.jsonl').read_text().splitlines()]
-                    completed = [r for r in rows if r['phase'] == 'assertion']
-                    record['completed_assertions'] = len(completed)
-                    records.append(record)
-                    save('commands.json', records)
-                    print(json.dumps(record), flush=True)
-                    if result.returncode not in [0, 124]:
-                        raise RuntimeError(f'{label} failed; preserve evidence and investigate')
+                    try:
+                        if result.returncode not in [0, 124]:
+                            raise RuntimeError(f'{label} failed; preserve evidence and investigate')
+                        record['completed_assertions'], record['truncated_final_line'] = validate_output(
+                            output, declarations, assertions, mode, record['censored'])
+                    finally:
+                        records.append(record)
+                        save('commands.json', records)
+                        print(json.dumps(record), flush=True)
                     if record['censored']:
                         censored.add(key)
-                    if result.returncode == 0:
-                        loads = [r for r in rows if r['phase'] == 'load']
-                        definitions = [r for r in rows if r['phase'] == 'definitions']
-                        assert len(loads) == len(definitions) == 1
-                        assert loads[0]['declarations'] == declarations and loads[0]['assertions'] == assertions
-                        assert definitions[0]['mode'] == mode and definitions[0]['items'] == declarations
-                        assert len(completed) == assertions and [r['index'] for r in completed] == list(range(assertions))
-                        assert all(r['imported_items'] == declarations and r['mode'] == mode for r in completed)
     save('source-after.json', identity())
     assert before == identity(), 'source changed during collection'
     assert binary_hash == hashlib.sha256(binary.read_bytes()).hexdigest(), 'binary changed during collection'

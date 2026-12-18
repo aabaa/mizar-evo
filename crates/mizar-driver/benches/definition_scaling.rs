@@ -14,7 +14,13 @@ use mizar_syntax::SurfaceNodeKind;
 use serde_json::json;
 
 fn main() {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.last().is_some_and(|arg| arg == "--bench") {
+        args.pop();
+    }
+    if args.is_empty() {
+        return;
+    }
     assert_eq!(args.len(), 4, "NEW_FIXTURE DECLARATIONS ASSERTS MODE");
     let mode = args[3].as_str();
     assert!(["controls", "unchanged", "local", "dependency"].contains(&mode));
