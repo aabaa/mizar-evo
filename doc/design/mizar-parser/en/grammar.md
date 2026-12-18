@@ -1448,9 +1448,12 @@ valid and do not create a recovery node. Ordinary `by` references,
 `by computation(...)`, and full proof blocks are accepted because the
 specification's `correctness_condition` tail uses `justification`.
 
-In a balanced `uniqueness proof` beginning with `let`, the proof owns
-its `let` and `assume` statements. Preserve definition boundaries when
-the block prepass reports a missing `end`.
+A bare leading `let` keeps unannotated `let` and `assume` statements in a
+`uniqueness proof`. At the first introduction outside that path, skip attachment
+annotations and look ahead once without consuming tokens. Require a same-depth `end;` before
+a declaration, correctness clause, item, unrelated case branch or EOF.
+Skip complete nested blocks. Standalone diagnostics remain separate boundaries.
+Keep definition synchronization on uncertainty or a prepass missing `end`.
 
 Task 23 recovery reuses existing diagnostics. Missing attribute labels,
 subjects, and patterns use `MalformedTermExpression` plus `MissingTerm`.

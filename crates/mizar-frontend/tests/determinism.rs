@@ -925,6 +925,198 @@ mod comment_metadata {
         }
     }
 
+    const UNIQUENESS: &str = "definition let z be set; func IdDef: ident(z) -> set means it = z; \
+        existence proof take z; thus thesis; end; uniqueness proof ";
+    const LATER: &str = "func Later: later(z) -> set equals ident(z); ";
+    const AFTER: &str = "theorem After: for z being set holds ident(z) = z by IdDef;";
+
+    fn owner(ast: &SurfaceAst, kind: SyntaxKind, start: usize) -> Option<SyntaxKind> {
+        ast.node_views()
+            .find(|parent| {
+                parent
+                    .child_views()
+                    .any(|n| n.syntax_kind() == kind && n.range().start == start)
+            })
+            .map(|n| n.syntax_kind())
+    }
+
+    // EN §§15.12, 16.8. A truncated proof also loses its source witness.
+    #[test]
+    fn uniqueness_introductions_preserve_proof_children_and_source_metadata() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let law = "Law: z = z proof thus thesis; end; ";
+        let keep = format!("{law}Keep: z = z proof thus thesis by Law; end; ");
+        for (prefix, preceding) in [("", 0), ("Seen: z = z; ", 1), (law, 1), (keep.as_str(), 2)] {
+            for annotation in ["", "@[mark] @tag "] {
+                for (intro, kind) in [
+                    ("let x, y be set;", LetStatement),
+                    ("assume H: z = z;", AssumptionStatement),
+                ] {
+                    let text = format!(
+                        "{UNIQUENESS}{prefix}{annotation}{intro} thus thesis; end; {LATER}end; {AFTER}"
+                    );
+                    let (output, _) = capture(&fixture, &text);
+                    assert!(
+                        output.diagnostics.is_empty(),
+                        "{text} {:?}",
+                        output.diagnostics
+                    );
+                    let ast = output.ast.unwrap();
+                    let proof = ast
+                        .node_views()
+                        .find(|n| {
+                            n.syntax_kind() == ProofBlock
+                                && n.range().start == UNIQUENESS.len() - "proof ".len()
+                        })
+                        .unwrap();
+                    let statements: Vec<_> = proof
+                        .child_views()
+                        .filter(|n| n.as_token().is_none())
+                        .collect();
+                    assert_eq!(statements.len(), preceding + 2);
+                    assert!(
+                        statements[..preceding]
+                            .iter()
+                            .all(|n| n.syntax_kind() == CompactStatement)
+                    );
+                    let mut step = statements[preceding];
+                    if !annotation.is_empty() {
+                        assert_eq!(step.syntax_kind(), AnnotatedStatement);
+                        step = step.child_views().last().unwrap();
+                    }
+                    assert_eq!(step.syntax_kind(), kind);
+                    assert_eq!(&text[step.range().start..step.range().end], intro);
+                    assert_eq!(statements[preceding + 1].syntax_kind(), ConclusionStatement);
+                    let later = owner(&ast, FunctorDefinition, text.find(LATER).unwrap());
+                    let after = owner(&ast, TheoremItem, text.find(AFTER).unwrap());
+                    assert_eq!((later, after), (Some(DefinitionBlockItem), Some(ItemList)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uniqueness_lookahead_skips_nested_proofs_and_local_case_lists() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let text = format!(
+            "{UNIQUENESS}assume H: z = z; Law: z = z proof now thus thesis; end; end; \
+            per cases; case z = z; thus thesis; end; case z = z; thus thesis; end; \
+            @[mark] let w be set; assume Eq: w = w; thus thesis; end; {LATER}end; {AFTER}"
+        );
+        let (output, _) = capture(&fixture, &text);
+        assert!(output.diagnostics.is_empty());
+        let ast = output.ast.unwrap();
+        for (kind, step) in [
+            (AssumptionStatement, "assume H"),
+            (CompactStatement, "Law:"),
+            (CaseReasoningStatement, "per cases"),
+            (AnnotatedStatement, "@[mark]"),
+            (AssumptionStatement, "assume Eq"),
+        ] {
+            assert_eq!(
+                owner(&ast, kind, text.find(step).unwrap()),
+                Some(ProofBlock)
+            );
+        }
+    }
+
+    #[test]
+    fn uniqueness_recovery_keeps_the_original_definition_boundaries() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+        use mizar_syntax::{SurfaceNodeKind, SyntaxRecoveryKind};
+        let fixture = PackageFixture::new();
+        let check = |text: &str, stop: &str, later: bool, after: SyntaxKind| {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            let offset = text.find(stop).unwrap();
+            let first = output
+                .diagnostics
+                .iter()
+                .find(|d| d.class == DiagnosticClass::Syntax)
+                .unwrap();
+            assert_eq!(
+                first.code,
+                DiagnosticCode::Syntax("missing_end".into()),
+                "{text}"
+            );
+            assert!(
+                matches!(first.location, DiagnosticLocation::SourceRange(r) if r.start == offset),
+                "{text}"
+            );
+            let ast = output.ast.unwrap();
+            assert!(
+                ast.node_views().any(|n| n.syntax_kind() == ProofBlock
+                    && n.range().start
+                        == text.find("uniqueness proof").unwrap() + "uniqueness ".len()
+                    && n.child_views().any(|child| matches!(
+                        child.kind(),
+                        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingEnd)
+                    ) && child.range().start == offset)),
+                "{text}"
+            );
+            let functor = owner(&ast, FunctorDefinition, text.find(LATER).unwrap());
+            let theorem = owner(&ast, TheoremItem, text.find(AFTER).unwrap());
+            assert_eq!(functor, later.then_some(DefinitionBlockItem), "{text}");
+            assert_eq!(theorem, Some(after), "{text}");
+            ast
+        };
+
+        let intro = "let x, y be set; assume Both: x = z & y = z; thus thesis by Both; ";
+        let broken =
+            format!("{UNIQUENESS}Seen: z = z proof thus thesis; {intro}end; {LATER}end; {AFTER}");
+        let ast = check(&broken, LATER, true, ItemList);
+        let inner = owner(&ast, LetStatement, broken.find(intro).unwrap());
+        assert_eq!(inner, Some(ProofBlock));
+
+        // Parent recovery snapshots, including the nonlocal effects tracked by P5.
+        for (proof_end, definition_end, tail, later, after) in [
+            ("", "end; ", "", true, ItemList),
+            ("end; ", "", "", false, ItemList),
+            ("", "", "", true, DefinitionBlockItem),
+            ("end; ", "end; ", " definition", false, ItemList),
+        ] {
+            let text =
+                format!("{UNIQUENESS}{intro}{proof_end}{LATER}{definition_end}{AFTER}{tail}");
+            let ast = check(&text, intro, later, after);
+            let parameter = owner(&ast, DefinitionParameter, text.find(intro).unwrap());
+            assert_eq!(parameter, Some(DefinitionBlockItem));
+        }
+
+        // The spare end after Later balances the count, even with a complete nested proof.
+        for (step, kind) in [
+            ("let w be set;", DefinitionParameter),
+            ("assume Eq: z = z;", AssumptionStatement),
+        ] {
+            for nested in ["", "Law: z = z proof thus thesis; end; "] {
+                let text =
+                    format!("{UNIQUENESS}thus thesis; {step} {nested}{LATER}end; end; {AFTER}");
+                let ast = check(&text, step, true, ItemList);
+                let parent = owner(&ast, kind, text.find(step).unwrap());
+                assert_eq!(parent, Some(DefinitionBlockItem));
+            }
+        }
+        for boundary in [
+            "coherence;",
+            "theorem T: z = z;",
+            "case z = z; end;",
+            "suppose z = z; end;",
+            "per cases; case z = z; end; suppose z = z; end;",
+            "@eval(z)",
+            "@show_type(z)",
+        ] {
+            let text = format!(
+                "{UNIQUENESS}thus thesis; let w be set; {boundary} end; {LATER}end; {AFTER}"
+            );
+            check(&text, "let w", false, ItemList);
+        }
+        let text =
+            format!("{UNIQUENESS}let x be set; @[mark] assume H: z = z; {LATER}end; end; {AFTER}");
+        check(&text, "@[mark]", true, ItemList);
+    }
+
     #[test]
     fn real_ast_preserves_ordered_wrappers_annotations_nested_candidates_and_recovery() {
         let fixture = PackageFixture::new();
