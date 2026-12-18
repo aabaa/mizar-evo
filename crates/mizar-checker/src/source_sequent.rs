@@ -4081,6 +4081,15 @@ pub fn check_staged_definitions<'a>(
     algorithms: &[SymbolId],
 ) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    // Only staging the entry requires its executable Algorithm suffix.
+    if !algorithms.is_empty()
+        && source
+            .arena()
+            .iter()
+            .any(|(_, node)| node.kind() == &K::AssertStatement)
+    {
+        check_set_module(resolver, algorithms)?;
+    }
     definitions(
         source,
         symbols,
@@ -4101,15 +4110,28 @@ pub fn check_assertion_instance(
     let (source, _) = resolver.source(module).ok_or_else(invalid)?;
     let r = Reader(source);
     let span = r.range(site)?;
-    if r.kind(site)? != &K::AssertStatement
-        || !source.arena().iter().any(|(id, n)| {
-            n.kind() == &K::AlgorithmBody
-                && r.range(id)
-                    .is_ok_and(|body| body.start <= span.start && span.end <= body.end)
-        })
-    {
+    if r.kind(site)? != &K::AssertStatement {
         return Err(invalid());
     }
+    let mut body = None;
+    let mut writes_end = span.start;
+    for (id, node) in source.arena().iter() {
+        if matches!(
+            node.kind(),
+            K::AlgorithmBody | K::WhileStatement | K::ForRangeStatement | K::ForCollectionStatement
+        ) {
+            let at = r.range(id)?;
+            if at.start <= span.start && span.end <= at.end {
+                if node.kind() == &K::AlgorithmBody {
+                    body = Some(at);
+                } else {
+                    // A later write in an enclosing loop can reach the next visit.
+                    writes_end = writes_end.max(at.end);
+                }
+            }
+        }
+    }
+    let body = body.ok_or_else(invalid)?;
     let atom = |expr| {
         r.parts::<3>(
             r.only(expr, &K::FormulaExpression)?,
@@ -4128,12 +4150,56 @@ pub fn check_assertion_instance(
     let quantified = matches!(r.kind(root)?, K::QuantifiedFormula(_));
     let named = r.kind(root)? == &K::PredicateApplication;
     let member = !quantified && !named && r.text(atom(*formula)?[1])? == "in";
-    let binding = |node, token| {
-        let name = r.identifier(token)?;
-        let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
-        Ok::<_, String>((id, name))
-    };
+    let binding =
+        |node, token| {
+            let name = r.identifier(token)?;
+            let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
+            for (_, scope) in source.arena().iter().filter(|(_, n)| {
+                matches!(n.kind(), K::ForRangeStatement | K::ForCollectionStatement)
+            }) {
+                let list = scope
+                    .children()
+                    .iter()
+                    .find(|&&n| r.kind(n) == Ok(&K::AlgorithmStatementList))
+                    .ok_or_else(invalid)?;
+                let at = r.range(*list)?;
+                let use_at = r.range(node)?;
+                let shadows = scope
+                    .children()
+                    .get(1)
+                    .is_some_and(|&n| r.identifier(n) == Ok(name))
+                    || scope.children().windows(2).any(|pair| {
+                        r.text(pair[0]) == Ok("processed") && r.identifier(pair[1]) == Ok(name)
+                    });
+                if shadows
+                    && at.start <= use_at.start
+                    && use_at.end <= at.end
+                    && r.range(id)?.start < at.start
+                {
+                    // These loop binders are not represented by resolver.binding.
+                    // Never substitute a same-named outer declaration for them.
+                    return Err(invalid());
+                }
+            }
+            Ok::<_, String>((id, name))
+        };
 
+    let checked_write = |stmt| {
+        let [place, assign, rhs, end] = r.parts(stmt, &K::AssignmentStatement)?;
+        r.tokens(&[(assign, ":="), (end, ";")])?;
+        let token = r.only(place, &K::Lvalue)?;
+        let key = binding(place, token)?;
+        let declaration = source.arena().iter().find_map(|(id, node)| {
+            let [kw, decl, _] = node.children() else {
+                return None;
+            };
+            (node.kind() == &K::VariableDeclaration
+                && *decl == key.0
+                && r.tokens(&[(*kw, "var")]).is_ok())
+            .then_some(id)
+        });
+        Ok::<_, String>((key, token, declaration.ok_or_else(invalid)?, rhs))
+    };
     let siblings = source
         .arena()
         .iter()
@@ -4210,24 +4276,13 @@ pub fn check_assertion_instance(
         } else {
             start
         };
-        let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
-        r.tokens(&[(assign, ":="), (end, ";")])?;
-        let dest = binding(place, r.only(place, &K::Lvalue)?)?;
+        let (dest, _, declaration, rhs) = checked_write(assignment)?;
         let subject = r.only(left, &K::TermExpression)?;
         if binding(subject, r.only(subject, &K::TermReference)?)? != dest {
             return Err(invalid());
         }
-        let declaration = source
-            .arena()
-            .iter()
-            .find_map(|(id, node)| {
-                (node.kind() == &K::VariableDeclaration && node.children().contains(&dest.0))
-                    .then_some(id)
-            })
-            .ok_or_else(invalid)?;
-        let [kw, _, _] = r.parts(declaration, &K::VariableDeclaration)?;
         let [_, init, default] = r.parts(dest.0, &K::VariableBinding)?;
-        r.tokens(&[(kw, "var"), (init, ":=")])?;
+        r.tokens(&[(init, ":=")])?;
         operands.extend([default, rhs, left, right]);
         write = Some((dest, rhs, default));
         if branch.is_some() {
@@ -4273,6 +4328,18 @@ pub fn check_assertion_instance(
                 K::BuiltinPredicateApplication | K::VariableBinding | K::AssignmentStatement
             ) {
                 let at = r.range(id)?;
+                if quantified
+                    && node.kind() == &K::AssignmentStatement
+                    && body.start <= at.start
+                    && at.end <= writes_end
+                {
+                    // Quantified goals abstract current values without assuming
+                    // transitions. Validate each possible write in the owner.
+                    let (dest, _, _, rhs) = checked_write(id)?;
+                    let [_, init, value] = r.parts(dest.0, &K::VariableBinding)?;
+                    r.tokens(&[(init, ":=")])?;
+                    operands.extend([value, rhs]);
+                }
                 if at.start >= range.start && at.end <= range.end {
                     operands.extend(
                         node.children()
@@ -4282,6 +4349,18 @@ pub fn check_assertion_instance(
                     );
                 }
             }
+        }
+    }
+    for (id, node) in source.arena().iter() {
+        let at = r.range(id)?;
+        if node.kind() == &K::TermReference
+            && body.start <= at.start
+            && at.end <= writes_end.max(span.end)
+            && let [token] = node.children()
+            && let Ok(name) = r.identifier(*token)
+            && resolver.binding(module, id, name)?.is_some()
+        {
+            binding(id, *token)?;
         }
     }
     let references = check_references(
@@ -4446,17 +4525,7 @@ pub fn check_assertion_instance(
                 } else {
                     (stmt, None)
                 };
-                let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
-                r.tokens(&[(assign, ":="), (end, ";")])?;
-                let token = r.only(place, &K::Lvalue)?;
-                let key = binding(place, token)?;
-                let mutable = source.arena().iter().any(|(_, n)| {
-                    n.kind() == &K::VariableDeclaration
-                        && matches!(n.children(), [kw, decl, _] if *decl == key.0 && r.text(*kw) == Ok("var"))
-                });
-                if !mutable {
-                    return Err(invalid());
-                }
+                let (key, token, _, rhs) = checked_write(assignment)?;
                 let value = read(rhs)?;
                 let old = *values.entry(key).or_insert(token.index());
                 values.insert(key, assignment.index());
@@ -4588,15 +4657,6 @@ fn definitions<'a>(
     }
     let mut imported_registrations = BTreeMap::new();
     if let Some(resolver) = resolver {
-        let assertions = !algorithms.is_empty()
-            && source
-                .arena()
-                .iter()
-                .any(|(_, node)| node.kind() == &K::AssertStatement);
-        if assertions {
-            // Replay the source bindings before constructing any logical context.
-            check_set_module(resolver, algorithms)?;
-        }
         // Follow visible originals backwards. Ordinary imports of a producer
         // contribute to its own environment, never to its client's aliases.
         originals.insert(source.module().clone());
