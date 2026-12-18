@@ -1227,6 +1227,39 @@ fn prefix_predicate_uses_the_selected_package_and_ordered_header() {
 }
 
 #[test]
+fn imported_rows_keep_their_origin_role_and_first_rejection() {
+    let w = Workspace::new();
+    w.write(
+        "v1/src/laws.miz",
+        "definition let x be set;
+            func Left: left_of(x) -> set equals x;
+            func Right: right_of(x) -> set equals x;
+            algorithm helper(x) -> set do return x; end;
+        end;
+        private theorem Secret: thesis;",
+    );
+    w.write("app/src/face.miz", "import old.laws; export laws;");
+    let client = "import .face as F, old.laws as D;
+        theorem Test: for x being set holds F.left_of(x) = right_of(x) by D.Right, F.Left;";
+    let ids = w.check(client).unwrap();
+    assert_eq!(ids.len(), 4);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[3]);
+    assert_eq!(ids[1], ids[2]);
+    for (citations, first) in [
+        ("F.Secret, D.Missing", "name.private: Secret"),
+        ("D.Missing, F.Secret", "name.unresolved: D.Missing"),
+        ("F.helper, D.Right", "name.unresolved: F.helper"),
+    ] {
+        let text = client.replace("D.Right, F.Left", citations);
+        let graph = predicate_client(&w, &text);
+        assert_eq!(graph.references().unwrap_err(), first);
+        let warm = w.load(&text, &saved_summaries(&graph)).unwrap();
+        assert_eq!(warm.references().unwrap_err(), first);
+    }
+}
+
+#[test]
 fn versioned_keys_qualification_and_ambiguity_are_independent_of_order() {
     let w = Workspace::new();
     let one = w.check(CLIENT).unwrap();
