@@ -216,3 +216,124 @@ Defer any change to cross-item recovery to a separate Parser decision. Require c
 Later and After on balanced controls, and preserve rejection on damaged input. Keep all other correctness paths, proof rules and admission checks unchanged. Recheck the
 [imported leading introductions](../../crates/mizar-test/tests/module_imports.rs#L423-L453) and both Formal paths.
 The proposal predicts syntax progress only. Collection, Step reuse and Kernel results require separate evidence.
+
+## P5 — Local recovery across definitions
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845933365) · Design for review only
+
+### Fixed edit and observations
+
+On [1938115c](https://github.com/aabaa/mizar-evo/tree/1938115cb22105308ef2a9b3a550a637b54f5287),
+make A from the [reduction above](#recovery-and-following-declarations). Put each fragment
+on its own line, without indentation, using UTF-8 and LF including the last line.
+Expand L to `let x, y be set;`. A has eleven lines. Append only `definition` and LF to make B.
+
+Use the same disk path `src/probe.miz`, edition 2026, no imports, empty summaries and
+`MizarParserSeam`. Compare the merged diagnostics, comment metadata witness and
+`snapshot_text()` from [the loaded frontend](../../crates/mizar-frontend/src/orchestration.rs#L731).
+The two runs of each input agreed. All offsets below count bytes from zero, with exclusive ends.
+
+| Input | First merged diagnostic | First definition and following theorem |
+|---|---|---|
+| A | None | The uniqueness `ProofBlock` spans [120, 195) with `LetStatement`, `AssumptionStatement` and `ConclusionStatement`. Later is its definition's second `FunctorDefinition`. After is a sibling of the definition. Witness present. |
+| B | `Lexing(ScopeSkeleton(MissingEnd))` at 307, the start of line 12 | The proof shrinks to [120, 125). Line 5 becomes a `DefinitionParameter`. Line 8 closes the definition. Later loses its functor node. After stays outside. Witness absent. |
+| B plus a line containing `end` | Syntax `missing_semicolon` at 321 | The first definition matches A again. |
+| B plus a line containing `end;` | None | The first definition matches A and the new definition is separate. |
+
+In B the [lexer](../../crates/mizar-lexer/src/scope_skeleton.rs#L377-L385) reports the unmatched opener.
+The [parser prepass](../../crates/mizar-parser/src/recovery.rs#L68-L124) independently inserts
+`missing_end` at 317, the last token's end, anchored to that opener. The
+[proof test](../../crates/mizar-parser/src/module.rs#L2646-L2667) sees **any** such diagnostic
+before parsing the body. The [frontend orders by class then location](../../crates/mizar-frontend/src/orchestration.rs#L1210-L1239),
+so its first **syntax** diagnostic is instead `missing_end` on `let` [126, 129), anchored
+to `proof` [120, 125). The insertion at 126 falls outside the proof.
+The snapshot also shows two recovery nodes at 317, one under the new definition and one at the root.
+
+### Proposed division of responsibility
+
+**P2 stays local.** Keep its leading-`let` path and MissingEnd veto. P2 checks only newly
+eligible introductions, once at the first ambiguity, without consuming tokens.
+B exercises the existing path. Changing that veto, prepass emission or the outer loop belongs to P5.
+
+**Prepass.** Keep the [shallow stack](mizar-parser/en/recovery.md) and the
+[unrecoverable stray close](../../crates/mizar-parser/src/lib.rs#L885). Record tentative matches
+and unmatched openers by token position within this parse. These describe token balance only.
+A later unmatched opener cannot veto an earlier closed proof. Conversely an extra close past
+`func` cannot certify that proof. Keep lexical scope diagnostics and phase ordering independent.
+
+**Proof.** For a uniqueness introduction that the global veto would reject, consult the same
+local boundary evidence as P2, including for leading `let`. Require a complete `end;` at this
+proof's depth before any competing head. Recognize statements under
+[§15.12](../spec/en/15.statements.md#1512-complete-syntax-ebnf) and the justification under
+[§16.8](../spec/en/16.theorems_and_proofs.md#168-complete-syntax-ebnf).
+Inspect whole statement heads through complete ordinary annotations. A standalone diagnostic
+annotation is a separate statement. Skip only demonstrably complete nested blocks including
+their terminators. Stop on a definition-only head such as Later's `func`, a new correctness
+clause, item, peer case boundary or EOF. If a nested close, annotation or head is uncertain,
+keep the original synchronization point. Never search through a boundary for a balancing close.
+In particular, deleting the inner end of Seen can leave the outer proof without a close even
+when the inner proof can consume line 8.
+
+**Enclosing definition.** Return the boundary unconsumed, including its annotation prefix.
+The [definition loop](../../crates/mizar-parser/src/module.rs#L3073-L3104) should resume on
+legal definition content, including Later. Before placeholder recovery, unwind on a definite
+module-only head such as a fresh `definition`. If both closes are missing, report both
+openers there and let the module parse the new item once. Each step must advance or return
+to a shallower owner. With the proof and definition closed, After must remain top-level.
+
+A theorem alone cannot force that unwind.
+[§12.7](../spec/en/12.modules_and_namespaces.md#127-complete-syntax-ebnf) and the
+[definition fixture](../../tests/miz/pass/parser/pass_parser_definition_attributes_001.miz)
+allow it inside. Moving line 10 after After parsed cleanly with After inside. Deleting
+lines 8 and 10 also put After inside, with errors. Preserve rejection and defer any
+heuristic to lift such ambiguous theorems to the Owner. A fresh definition is unambiguous
+and currently becomes a placeholder in the two-missing-ends control above.
+
+**Diagnostics.** For each affected opener, prefer the grammar's synchronization point to
+a tentative EOF report. Fall back to the last token's end for an unresolved opener.
+Emit one parser `missing_end` and one structural recovery node per missing close, keyed by
+opener, even when two insertions coincide. Retain distinct semicolon errors. Follow
+[§22.2.2](../spec/en/22.error_handling_and_diagnostics.md#2222-structural-errors-missing-end-unmatched-delimiters)
+for the primary boundary token or EOF point and secondary opener. Extend the damaged node
+and its ancestors just to include the zero-width insertion before the next token, preserving
+[containment](../../crates/mizar-frontend/src/orchestration.rs#L818-L843) without owning
+that token. A witness can attest to source structure on erroneous input. It grants no acceptance.
+
+### Editing and cost
+
+For recoverable suffix edits with unchanged prefix tokens and parser inputs, compare the
+closed items' structural children, ranges and diagnostics through After. B should differ
+from A only in the suffix under that comparison. Root extent, source identity, cache keys
+and whole-file witness presence can change. Recompute on each edit. While typing inside
+an open proof, keep uncertain introductions at the current boundary until the close is
+complete. Recheck deletion, completion and undo, including bare `end` and malformed annotations.
+An unmatched extra `end` that aborts parsing remains outside this guarantee.
+
+These are **cost targets**, without timing measurements. For n tokens and maximum depth d,
+the forward stack walk takes n steps and O(d) active space. Its
+[opener predicates](../../crates/mizar-parser/src/sync.rs#L119-L226) can themselves scan to
+a boundary. Repeated malformed heads can cost O(n²). Scanning all accumulated diagnostics
+for each proof or missing close can likewise multiply work. For a linear recovery pass,
+summarize next markers and boundaries in directional passes and index opener state directly.
+Budget O(n) temporary storage including matches. Inspect at most the remaining proof up to
+the first stop once, regardless of introduction count. Jump over verified child intervals
+and cache failed scans too, so nested proofs do not each traverse a shared tail.
+Charge each token to one innermost scan and each child to one parent. Use an explicit stack.
+This targets O(n) recovery work, excluding general parsing and diagnostic sorting.
+
+### Candidate implementation order, subject to review
+
+1. Pin the edit sequence and [damaged controls](#recovery-and-following-declarations) in
+   parser and frontend comparisons. Include nested Seen, compensated ends, ordinary and
+   standalone annotations and the [imported control](../../crates/mizar-test/tests/module_imports.rs#L423-L453).
+   Compare syntax, ownership and rejection separately. Count token visits as proof length,
+   introductions and depth double independently, including incomplete tails.
+2. Index prepass facts privately with unchanged observable output. Check equivalence on
+   algorithm openers, quantified formulas, EOF and stray closes before changing consumers.
+3. After P2, replace the global veto for locally closed uniqueness proofs. Require A's prefix
+   in B and retain synchronization on uncertain inputs. Review parser cache versioning with
+   each observable change.
+4. Reconcile diagnostics and recovery ranges, then separately guard the definition loop at
+   module-only heads. Review diagnostic order, duplicate removal and ambiguous ownership
+   with the Owner before changing recovery policy. Leave other correctness paths, proof
+   checking and admission unchanged.
