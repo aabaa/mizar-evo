@@ -160,7 +160,7 @@ Start from `def-let` for Law and `def-close` for Keep, retaining Step in the lat
   Linked loading surfaces `frontend` syntax directly. Neither reaches collection.
 - **Collection.** Local syntax is clean with a witness and linked loading succeeds. Both return
   `subset.source.unsupported_or_inconsistent` before a sequence is reported. The [collector](../../crates/mizar-checker/src/source_sequent.rs#L3459-L3482)
-  requires exact antecedent equality. Reflexivity is a negative control. The expanded guards' precise rejection site remains open.
+  requires exact antecedent equality. [P4](#p4--where-checker-stops-during-collection) separates the two collection stops.
 - **Proof.** Both paths report `kernel.definition.uniqueness`. No target declaration was admitted.
 - **Separate Step control.** The theorem variants collect 24 locally and 211 linked. With the same Step claim,
   finishing the guarded conjunction by Keep or Step and Keep passes (`check-step`, `check-matrix`).
@@ -216,3 +216,82 @@ Defer any change to cross-item recovery to a separate Parser decision. Require c
 Later and After on balanced controls, and preserve rejection on damaged input. Keep all other correctness paths, proof rules and admission checks unchanged. Recheck the
 [imported leading introductions](../../crates/mizar-test/tests/module_imports.rs#L423-L453) and both Formal paths.
 The proposal predicts syntax progress only. Collection, Step reuse and Kernel results require separate evidence.
+
+## P4 — Where Checker stops during collection
+
+[Owner R4 supplement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845933365) · [Processor 1938115c](https://github.com/aabaa/mizar-evo/tree/1938115cb22105308ef2a9b3a550a637b54f5287) · tree `1cc87177`
+
+**After Law, the first existential ID breaks the comparison. The original Keep blocks it earlier.**
+Both paths return `subset.source.unsupported_or_inconsistent`. Neither produces a sequence for Kernel replay.
+
+### Reachability
+
+Repeat the [R4 reconstruction](#reconstructing-the-first-stop) at the processor revision above with dev debug info level 2.
+Run `direct sample indexed` and `imported source.parsing indexed` inside the respective scratch packages.
+For each of Left, Right and Get move only L to the front of the original `def-let` or `def-close` proof.
+After Law in the former or Keep in the latter, insert `assume H:` with the entire conjunction
+between the final `for x, y being set st` and `holds x = y` of the corresponding
+expanded theorem, followed by a semicolon. Leave Step, conclusions and citations in place where present.
+The following observations agree on both routes.
+
+| Input | First stop |
+|---|---|
+| Original `def-let`, Law before L | Local `missing source witness`, linked `frontend` / `missing_end` at L |
+| L, Law, no H | Collects 25 local or 212 linked, then `kernel.definition.uniqueness` |
+| L, Law, H | L consumes both universals. Law completes in collection. H lowers to a formula and the goal is an implication. Comparison at 3473 rejects H at 3474. |
+| L, Law, Keep, H | While reading Keep at 3467, `for x, y` tries to bind the live candidate x. The [name check](../../crates/mizar-checker/src/source_sequent.rs#L3060-L3069) returns at 3063 before allocating that binder or reading H. |
+| Rename only Keep's quantified x,y and their uses to s,t | Keep completes in collection. H reaches 3473 and fails at 3474 before Step. |
+
+In the two unrenamed H inputs, replacing H by the earlier `i = i` control gives `And` versus `Eq` after Law
+and the same collision inside Keep. This control cannot establish reflexivity of the comparison.
+
+### First mismatch and variable correspondence
+
+In GDB select [proof](../../crates/mizar-checker/src/source_sequent.rs#L3425-L3482) directly under
+`correctness(order = 1)`. Inspect label at 3467 and both `**p` and `claim` at 3473.
+Follow the [derived equality](../../crates/mizar-checker/src/source_sequent.rs#L1831-L1856) calls and distinguish
+3474 (return) from 3476 (record assumption). For each of the six Law variants below and the renamed Keep
+control, all three definitions on both routes gave the same call sequence on the two operands.
+**And → Or → And → Exists** ends at the ID of the first existential in P(x), before its body or P(y).
+Calling the same compiled equality function separately in GDB on the antecedent with itself and H with
+itself returned true for both in all 42 cases. The cross-comparison returned false each time.
+
+[Candidate construction](../../crates/mizar-checker/src/source_sequent.rs#L1908-L1954) copies the body twice,
+replacing `it` with [successive slots](../../crates/mizar-checker/src/source_sequent.rs#L3517-L3531) but retaining
+inner binder IDs. A source quantifier instead gets arena length plus identifier index. Each H copy thus
+has its own IDs. The first binder in source order gave these values for both same-name and renamed H.
+
+| Target | Local antecedent → H(x), H(y) | Linked antecedent → H(x), H(y) | Outer slots on both sides |
+|---|---|---|---|
+| Left and Right | 11260 → 11352, 11413 | 11177 → 11269, 11330 | z, x, y = 0, 1, 2 |
+| Get | 12813 → 12940, 13034 | 12683 → 12810, 12904 | R, k, x, y = 0, 1, 2, 3 |
+
+For example, local Left's five binder occurrences in each antecedent guard are 11260, 11262, 11277, 11295, 11297.
+In H they pair in order with 11352, 11354, 11369, 11387, 11389 for x and 11413, 11415, 11430, 11448, 11450 for y.
+A single global ID map would conflate the two scopes.
+
+**Separate trace analysis.** Compare the complete captured trees by indexing each bound use from its nearest
+enclosing binder, retaining binder kind, free slots, symbols, argument order and connective structure.
+The last column gives the first remaining difference. Checker stopped earlier in every row.
+Change only H after Law. For the last four rows edit P(y) alone, keeping P(x) and the outer conjunction.
+
+| Control | Change | First difference after pairing binders by scope |
+|---|---|---|
+| Same names | Copy both guards verbatim | None. All five binders per guard and their uses correspond. |
+| α-renaming | Rename a,b to u,t or Get's v,w to u,t throughout H | None, including Get's universal v and each separate existential v. |
+| Free input | In the first existential replace z by x or Get's k by R | Pair equality left operand 0 → 1 or second value argument 1 → 0, both still free within the guard. |
+| Capture | At that same use replace z by a or k by v | Free 0 → bound a under b, or free 1 → innermost v. |
+| Antecedent-only binder | In the first a,b pair test drop b and use a for b. In Get's conflict test drop w and use v for w. | After matching a or v, `Exists` faces `Eq` or Get's `And`. No partner for b or w. |
+| Claim-only binder | Append unused u to that original two-name binder group | After both paired binders, `Eq` or Get's `And` faces `Exists`. No partner for u. |
+
+An attempted capturing **rename** of the first a to z or v to k in P(y), including its uses, stops while
+forming H at 3063. The input is already in scope. No complete claim or variable pairing exists there.
+
+As a positive source control, the [IdDef example](#recovery-and-following-declarations) and a variant with
+P(r) = (r = z ∧ r = r) and matching `Both` reach 3476 with identical trees and slots z,x,y = 0,1,2.
+Both collect and check three items on each route.
+
+The ID difference alone accounts for the same-name and α-renamed comparison failures. It also masks
+real differences in the negative controls. These observations establish no subsequent proof result for H,
+no general logical equivalence and no fix. Changing the [exact assumption check](mizar-checker/en/source_sequent.md#local-definitions)
+would require separate review.
