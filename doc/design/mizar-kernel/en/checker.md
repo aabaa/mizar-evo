@@ -1057,7 +1057,10 @@ Collect instances from the current premises and goal outside unopened binders.
 Keep the receiver, indices and member position through simultaneous substitution.
 
 A cited earlier closed theorem can discharge the same goal modulo binder renaming.
-This includes imported proofs checked in this sequence. Exclude registration coherence rows.
+This includes imported proofs checked in this sequence.
+Check each staged `Assertion` in order by the same guarded theorem procedure.
+It may cite a rechecked public original. Failure reports `kernel.assertion.unproved`.
+Neither assertions nor registration coherence rows serve as theorem citations.
 For universal premises and these theorems, infer all leading variables
 from corresponding term positions outside unopened binders. Apply one
 capture-free simultaneous substitution and require the whole formula,

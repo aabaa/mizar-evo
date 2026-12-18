@@ -280,6 +280,21 @@ loop-invariant phases だけの concrete generator implementation を所有す�
 family は、upstream payload と generated formula schema が明示的に公開されるまで visible
 no-candidate/deferred record に保つ。
 
+### Staged set copies
+
+`generate_set_copy_conditions` は CFG 検査後の単一の Core 本体を扱う。
+利用側は組込み set のガードと契約の範囲を検査し、各義務の種類、元の式 ID、局所的な値 ID の組を受け取り、等式を確認する。
+検査がすべて成功した場合のみ結果の引数位置を利用できる。証明、再利用可能な成果物、E4・E5 の認定は生成しない。
+
+各引数に異なる値 ID を割り当てる。複製先は次の代入まで同じ値を表す。
+入口で各不変条件の等式を連言ごとに検査する。任意のループ先頭で書込先だけを新しい値とし、不変条件の等式で同じ値をまとめる。
+恒等写像から開始して代入順に W(代入先) をその時点の W(代入元) に更新する。ガードが真という情報を使わずにこの置換で保存を検査する。
+
+不等ガードの各変数 v は k 回の反復後に先頭の W^k(v) の値を持つ。正の k で両辺の値が等しくなることを要求し、
+等しくならずに束縛 ID の組が再出現した場合は拒否する。早く抜けた場合に残りの反復は不要。
+0 回の場合も含め、先頭に偽ガードの等式だけを追加して後続へ進み、実際の戻り値の全等式を検査する。
+ループ内呼出し、入れ子制御、他の論理式や一般の停止性は対象外。
+
 ## Controlled Definition Unfolding
 
 generator は `CoreIr` と proof hint からの explicit policy を通じてのみ definition unfold または

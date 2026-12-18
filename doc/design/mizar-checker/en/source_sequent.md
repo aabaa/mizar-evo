@@ -57,8 +57,18 @@ and supplies no proof, contract, body-validation or executable admission credit.
 `check_set_module` checks every Algorithm block after a mathematical prefix.
 Bind grouped parameters by declaration token and type, even when their type
 node is shared. Require an earlier original Algorithm for each executable call.
-`check_staged_definitions` excludes only separate Algorithm blocks identified
-by the driver. All other declarations still require complete proof replay.
+Keep each plain invariant between the while condition and body in source order.
+Allow a nonempty list of assignments. Refuse loop decreases and justifications.
+
+`check_staged_definitions` replays declarations and emits a non-citable
+`Assertion` goal per top-level set checkpoint in each staged body. Close
+the goal over its inputs, requirements and earlier assertions in order.
+A straight-line copy refers to its current input slot. Later writes leave
+existing facts unchanged. Reject other steps before a checkpoint, including loops.
+An assertion may use mathematical Functors and explicit `by` citations.
+For assertion replay include public theorem slots from visible originals.
+Check their proofs in their own environments, including hidden dependencies.
+Neither a label nor an Algorithm symbol contributes a premise.
 
 `check_module_set_algorithm` checks a public nullary or unary set entry after imports.
 `check_linked_set_algorithm` additionally accepts calls to supplied original imported
@@ -226,7 +236,10 @@ imported theorem slots. Earlier local labels take priority over imported theorem
 Resolve the complete formula and citation against the locked source. Replay
 the mathematical origins of the selected terms and law in one signature.
 Quantified set goals can use the mathematical part of a mixed module.
-An Algorithm body contributes no mathematical fact.
+If the cited module contains an assertion, `check_set_module` checks the
+entire caller. Unsupported caller syntax, including the selected quantifier,
+can stop collection before proof. Replay checks assertions in mathematical
+dependencies before the goal. Algorithm bodies supply no mathematical premises.
 
 For a named predicate, collect single-citation claims and transitions in the
 same statement list, back to the nearest plain const or unsupported control.

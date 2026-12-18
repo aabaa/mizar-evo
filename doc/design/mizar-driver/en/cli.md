@@ -148,6 +148,9 @@ Definition-only success emits no native export or sequent decision.
 For mixed modules check the mathematical prefix and every separate public
 Algorithm block in order. Pure re-exports retain freshness and visibility checks.
 Require default development settings without assumptions for this route.
+Even without a mathematical prefix, replay all [set assertions](../../mizar-checker/en/source_sequent.md)
+before projecting the executable statements. Raw asserted bodies remain
+ineligible for direct Rust emission.
 
 Validate each [body](../../mizar-core/en/elaborator.md#static-source-algorithm-lowering)
 and CFG before the frozen Cargo handoff. Unary set functions borrow `&Set`,
@@ -157,8 +160,11 @@ for a projection or every handle for identity. Forwarders use the original type.
 Multiple set parameters may return one operand or call an earlier checked
 multi-argument transfer on parameter values. Track the returned parameter
 through the operand order. Only accept postconditions equating result to that
-parameter. A copy loop starts with one parameter and copies another while
-unequal. The false guard gives equality immediately or after that assignment.
+parameter. For variable copies and sequential while loops, require each
+[generated equality](../../mizar-vc/en/generator.md#staged-set-copies) before using the
+returned argument index. Compare structural values, copy shared references
+in source order and clone the returned handle. Unary loop calls use the
+same owned transfer interface. Verification annotations produce no Rust code.
 Reject other loops, requires, unproved clauses and implicit implementations.
 
 The compiler owns this restricted Rust boundary for builtin set. Interpret each finite
