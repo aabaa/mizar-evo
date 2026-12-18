@@ -1940,7 +1940,8 @@ impl DefinitionSequence<'_> {
         &self.items
     }
 
-    /// Explicit theorem block at this source-order slot, separate from registration data.
+    /// Explicit theorem block at a declaration slot. The slot immediately
+    /// after the prefix holds the selected checkpoint's local steps, if any.
     pub fn proof(&self, index: usize) -> Option<&[DefinitionStep]> {
         self.proofs.get(&index).map(Vec::as_slice)
     }
@@ -2409,6 +2410,101 @@ impl Reader<'_> {
             }
         }
         Ok(args)
+    }
+
+    fn checkpoint(
+        &self,
+        id: Id,
+        slot: &impl Fn(Id, S) -> Result<usize, String>,
+        variable: &mut impl FnMut(Id, Id, Option<Id>) -> Result<E, String>,
+    ) -> Result<E, String> {
+        let mut read = |child| self.checkpoint(child, slot, variable);
+        match (self.kind(id)?, self.nodes(id)?) {
+            (K::FormulaExpression | K::TermExpression, [child])
+            | (K::ParenthesizedFormula | K::ParenthesizedTerm, [_, child, _]) => read(*child),
+            (K::BinaryFormula(op), [a, _, b]) if !op.repeated => {
+                let make = match op.connective {
+                    SurfaceFormulaConnective::And => E::And,
+                    SurfaceFormulaConnective::Or => E::Or,
+                    SurfaceFormulaConnective::Implies => E::Implies,
+                    SurfaceFormulaConnective::Iff => E::Iff,
+                };
+                Ok(make(read(*a)?.into(), read(*b)?.into()))
+            }
+            (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
+                let all = *q == SurfaceQuantifierKind::Universal;
+                let mut body = match tail {
+                    [op, body] if self.text(*op)? == if all { "holds" } else { "st" } => {
+                        read(*body)?
+                    }
+                    [st, guard, holds, body] if all => {
+                        self.tokens(&[(*st, "st"), (*holds, "holds")])?;
+                        E::Implies(read(*guard)?.into(), read(*body)?.into())
+                    }
+                    _ => return Err(invalid()),
+                };
+                let parts = self.children(*segment, &K::QuantifierVariableSegment)?;
+                let [names @ .., be, ty] = parts.as_slice() else {
+                    return Err(invalid());
+                };
+                let set = self.only(self.only(*ty, &K::TypeExpression)?, &K::TypeHead)?;
+                self.tokens(&[(*be, "being"), (set, "set")])?;
+                for name in self.separated(names)?.into_iter().rev() {
+                    let E::Var(v) = variable(*ty, name, None)? else {
+                        return Err(invalid());
+                    };
+                    body = if all {
+                        E::All(v, body.into())
+                    } else {
+                        E::Exists(v, body.into())
+                    };
+                }
+                Ok(body)
+            }
+            (K::PredicateApplication, [segment]) => {
+                let [head, args @ ..] = self.nodes(*segment)? else {
+                    return Err(invalid());
+                };
+                if self.kind(*head)? != &K::PredicateHead {
+                    return Err(invalid());
+                }
+                Ok(E::App(
+                    slot(*segment, S::Predicate)?,
+                    self.predicate_list(args)?
+                        .into_iter()
+                        .map(read)
+                        .collect::<Result<_, _>>()?,
+                ))
+            }
+            (K::BuiltinPredicateApplication, [a, op, b]) => {
+                let (a, b) = (read(*a)?.into(), read(*b)?.into());
+                match self.text(*op)? {
+                    "=" => Ok(E::Eq(a, b)),
+                    "<>" => Ok(E::Not(E::Eq(a, b).into())),
+                    "in" => Ok(E::Member(a, b)),
+                    _ => Err(invalid()),
+                }
+            }
+            (K::TermReference, [name]) if self.identifier(*name).is_ok() => {
+                variable(id, *name, None)
+            }
+            (K::SelectorAccess, [base, dot, field]) => {
+                self.tokens(&[(*dot, ".")])?;
+                variable(*base, self.only(*base, &K::TermReference)?, Some(*field))
+            }
+            (K::TermReference, [_]) => Ok(E::App(slot(id, S::Functor)?, vec![])),
+            (K::ApplicationTerm, [_, open, args @ .., close]) => {
+                self.tokens(&[(*open, "("), (*close, ")")])?;
+                Ok(E::App(
+                    slot(id, S::Functor)?,
+                    self.separated(args)?
+                        .into_iter()
+                        .map(read)
+                        .collect::<Result<_, _>>()?,
+                ))
+            }
+            _ => Err(invalid()),
+        }
     }
 
     fn prefix(&self, id: Id) -> Result<Vec<Id>, String> {
@@ -3834,7 +3930,15 @@ pub fn check_definition_interfaces(
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
     let mut headers = Vec::new();
-    let items = definitions(source, symbols, Some(resolver), Some(&mut headers), &[])?.items;
+    let items = definitions(
+        source,
+        symbols,
+        Some(resolver),
+        Some(&mut headers),
+        &[],
+        BTreeSet::new(),
+    )?
+    .items;
     if headers.len() != items.len() {
         return Err(invalid());
     }
@@ -3847,7 +3951,7 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None, None, &[])
+    definitions(source, symbols, None, None, &[], BTreeSet::new())
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -3865,11 +3969,18 @@ pub fn check_staged_definitions<'a>(
     algorithms: &[SymbolId],
 ) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
-    definitions(source, symbols, Some(resolver), None, algorithms)
+    definitions(
+        source,
+        symbols,
+        Some(resolver),
+        None,
+        algorithms,
+        BTreeSet::new(),
+    )
 }
 
 /// Propose one complete checkpoint, with any required local proof obligations.
-/// No fact is available to a different site through this sequence.
+/// Local facts are replayed at their original versions and never exported.
 pub fn check_assertion_instance(
     resolver: &mizar_resolve::imports::ModuleResolver,
     site: Id,
@@ -3897,31 +4008,80 @@ pub fn check_assertion_instance(
         return Err(invalid());
     };
     r.tokens(&[(*assert, "assert"), (*semi, ";")])?;
-    let [left, op, right] = atom(*formula)?;
-    let member = r.text(op)? == "in";
+    let mut root = r.only(*formula, &K::FormulaExpression)?;
+    while r.kind(root)? == &K::ParenthesizedFormula {
+        let [_, inner, _] = r.parts(root, &K::ParenthesizedFormula)?;
+        root = r.only(inner, &K::FormulaExpression)?;
+    }
+    let quantified = matches!(r.kind(root)?, K::QuantifiedFormula(_));
+    let named = r.kind(root)? == &K::PredicateApplication;
+    let member = !quantified && !named && r.text(atom(*formula)?[1])? == "in";
     let binding = |node, token| {
         let name = r.identifier(token)?;
         let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
         Ok::<_, String>((id, name))
     };
 
-    // Only pass over assertions, which neither write nor contribute facts.
-    // Stop at the nearest statement in this exact list, even inside a loop.
-    let mut start = site;
+    let siblings = source
+        .arena()
+        .iter()
+        .filter(|(_, node)| node.kind() == &K::AlgorithmStatementList)
+        .find_map(|(_, node)| {
+            let list = node.children();
+            list.iter().position(|&id| id == site).map(|i| &list[..i])
+        })
+        .ok_or_else(invalid)?;
+    let capture = if proof.is_empty() && !member && !named && !quantified {
+        let [left, op, right] = atom(*formula)?;
+        let subject = r.only(left, &K::TermExpression)?;
+        let (dest, _) = binding(subject, r.only(subject, &K::TermReference)?)?;
+        let immutable = siblings.iter().any(|&stmt| {
+            matches!(r.nodes(stmt), Ok([kw, decl, _]) if *decl == dest && r.text(*kw) == Ok("const"))
+        });
+        if immutable && r.text(op)? == "=" {
+            Some(r.only(right, &K::TermExpression)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let contextual = named || quantified || capture.is_some();
+    let mut local = &siblings[..0];
+    if contextual && !quantified {
+        // Walk only the normal suffix of this list. Never cross a loop or
+        // import a fact from inside a branch.
+        for (i, &stmt) in siblings.iter().enumerate().rev() {
+            match (r.kind(stmt)?, r.nodes(stmt)?) {
+                (K::AssertStatement | K::AssignmentStatement, _) => {}
+                (K::VariableDeclaration, [kw, _, _]) if r.text(*kw)? == "var" => {}
+                (K::VariableDeclaration, [kw, _, _]) if r.text(*kw)? == "const" => {
+                    local = &siblings[i..];
+                    break;
+                }
+                (K::IfStatement, [_, _, _, body, _, _]) => {
+                    if !matches!(r.nodes(*body)?, [write] if r.kind(*write)? == &K::AssignmentStatement)
+                    {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+            local = &siblings[i..];
+        }
+    }
+
+    // The original transfer and membership rules inspect one write.
+    // Intervening assertions cannot support either isolated rule.
+    let mut start = local.first().copied().unwrap_or(site);
     let mut operands = Vec::new();
     let mut prior = None;
     let mut branch = None;
     let mut write = None;
-    let by = if member || proof.is_empty() {
-        let siblings = source
-            .arena()
-            .iter()
-            .filter(|(_, node)| node.kind() == &K::AlgorithmStatementList)
-            .find_map(|(_, node)| {
-                let list = node.children();
-                list.iter().position(|&id| id == site).map(|i| &list[..i])
-            })
-            .ok_or_else(invalid)?;
+    let by = if capture.is_some() {
+        None
+    } else if member || proof.is_empty() {
+        let [left, _, right] = atom(*formula)?;
         let mut preceding = siblings
             .iter()
             .rev()
@@ -3969,7 +4129,7 @@ pub fn check_assertion_instance(
         }
         if member {
             let [by] = proof else { return Err(invalid()) };
-            *by
+            Some(*by)
         } else {
             start = preceding.next().ok_or_else(invalid)?;
             let [keyword, expr, by, end] = r.parts(start, &K::AssertStatement)?;
@@ -3977,19 +4137,41 @@ pub fn check_assertion_instance(
             let [a, rel, b] = atom(expr)?;
             operands.extend([a, b]);
             prior = Some((a, rel, b));
-            by
+            Some(by)
         }
     } else {
         let [by] = proof else { return Err(invalid()) };
-        *by
+        Some(*by)
     };
-    let [keyword, list] = r.parts(by, &K::JustificationClause)?;
-    r.tokens(&[(keyword, "by")])?;
-    let citation = r.only(list, &K::ReferenceList)?;
+    let citation = if let Some(by) = by {
+        let [keyword, list] = r.parts(by, &K::JustificationClause)?;
+        r.tokens(&[(keyword, "by")])?;
+        r.only(list, &K::ReferenceList)?
+    } else {
+        capture.ok_or_else(invalid)?
+    };
     let range = SourceRange {
         start: r.range(start)?.start,
         ..span
     };
+    if contextual {
+        for (id, node) in source.arena().iter() {
+            if matches!(
+                node.kind(),
+                K::BuiltinPredicateApplication | K::VariableBinding | K::AssignmentStatement
+            ) {
+                let at = r.range(id)?;
+                if at.start >= range.start && at.end <= range.end {
+                    operands.extend(
+                        node.children()
+                            .iter()
+                            .copied()
+                            .filter(|&n| r.kind(n) == Ok(&K::TermExpression)),
+                    );
+                }
+            }
+        }
+    }
     let references = check_references(resolver, None, &[], Some((range, &operands)))?;
     let resolution = |node| {
         let mut uses = references
@@ -4005,11 +4187,49 @@ pub fn check_assertion_instance(
         _ => Err(invalid()),
     };
     let law = target(citation)?;
-    if law.module() == module || !member && !explicit_theorem(resolver, law)? {
+    let (producer, env) = resolver.source(law.module()).ok_or_else(invalid)?;
+    let role = if member || capture.is_some() {
+        S::Functor
+    } else if quantified
+        && env
+            .symbols()
+            .get(law)
+            .is_some_and(|s| s.kind() == SymbolKind::Predicate)
+    {
+        S::Predicate
+    } else {
+        S::Theorem
+    };
+    if law.module() == module || role == S::Theorem && !explicit_theorem(resolver, law)? {
         return Err("checker.definition.citation".into());
     }
-    let (producer, env) = resolver.source(law.module()).ok_or_else(invalid)?;
-    let mut sequence = definitions(producer, env, Some(resolver), None, &[])?;
+    let mut dependencies = BTreeSet::new();
+    if contextual {
+        for (_, entry) in references.iter() {
+            let at = entry.site().range();
+            if span.start <= at.start
+                && at.end <= span.end
+                && let NameResolution::Resolved(t) = entry.resolution()
+            {
+                dependencies.insert(t.symbol().module().clone());
+            }
+        }
+    }
+    // Mathematical dependencies may also publish Algorithms. Their bodies
+    // provide neither terms nor facts to the selected obligation.
+    let mut staged = vec![];
+    if quantified {
+        for view in resolver.import_views() {
+            let (_, env) = resolver.source(view.module()).ok_or_else(invalid)?;
+            staged.extend(
+                env.symbols()
+                    .iter()
+                    .filter(|s| s.kind() == SymbolKind::Algorithm)
+                    .map(|s| s.symbol().clone()),
+            );
+        }
+    }
+    let mut sequence = definitions(producer, env, Some(resolver), None, &staged, dependencies)?;
     let slot = |symbol: &SymbolId, kind| {
         sequence
             .items
@@ -4017,7 +4237,127 @@ pub fn check_assertion_instance(
             .position(|item| &item.symbol == symbol && item.kind == kind)
             .ok_or_else(invalid)
     };
-    let index = slot(law, if member { S::Functor } else { S::Theorem })?;
+    let index = slot(law, role)?;
+
+    if contextual {
+        let application = |id, kind| slot(target(id)?, kind);
+        // First reads use their own token. Declarations and writes use
+        // disjoint statement nodes, even when the RHS reads the old value.
+        let mut values = BTreeMap::new();
+        let mut guards = vec![];
+        let mut domains = BTreeSet::new();
+        let mut steps = vec![];
+        for &stmt in local.iter().chain([&site]) {
+            let mut read = |expr| {
+                r.checkpoint(expr, &application, &mut |node, token, field| {
+                    let key = if r.kind(node)? == &K::TypeExpression {
+                        (node, r.identifier(token)?)
+                    } else {
+                        binding(node, token)?
+                    };
+                    let value = E::Var(*values.entry(key).or_insert(token.index()));
+                    if let Some(symbol) = resolver.plain_structure(module, key.0)? {
+                        let owner = slot(symbol, S::Structure)?;
+                        domains.insert(E::App(owner, vec![value.clone()]));
+                        if let Some(field) = field {
+                            let name = r.identifier(field)?;
+                            let layout = sequence.structure(symbol).ok_or_else(invalid)?;
+                            let members = layout.structures().last().ok_or_else(invalid)?.members();
+                            let pos = members
+                                .iter()
+                                .position(|m| m.spelling() == name)
+                                .ok_or_else(invalid)?;
+                            return Ok(E::Select(owner, vec![], pos, value.into()));
+                        }
+                    } else if field.is_some() {
+                        return Err(invalid());
+                    }
+                    Ok(value)
+                })
+            };
+            if r.kind(stmt)? == &K::AssertStatement {
+                if stmt == site {
+                    let mut goal = read(*formula)?;
+                    for premise in guards.into_iter().rev() {
+                        goal = E::Implies(Box::new(premise), goal.into());
+                    }
+                    for domain in domains {
+                        goal = E::Implies(domain.into(), goal.into());
+                        steps.insert(0, DefinitionStep::Assume);
+                    }
+                    sequence.assertion = Some((index, goal));
+                    sequence.proofs.insert(sequence.items.len(), steps);
+                    return Ok(sequence);
+                }
+                // Only a resolved single citation in the replayed prefix
+                // can contribute an earlier claim. Skip unsupported proofs.
+                if let [_, claim, by, _] = r.nodes(stmt)?
+                    && let Ok([_, list]) = r.parts(*by, &K::JustificationClause)
+                    && let Ok(label) = r.only(list, &K::ReferenceList)
+                    && let Ok(symbol) = target(label)
+                    && let Some(i) = sequence.items.iter().position(|row| &row.symbol == symbol)
+                    && let Ok(p) = read(*claim)
+                {
+                    steps.push(DefinitionStep::Claim(
+                        p,
+                        vec![DefinitionStep::Thus {
+                            citations: vec![i],
+                            facts: vec![],
+                        }],
+                    ));
+                }
+                continue;
+            }
+            let fact = if r.kind(stmt)? == &K::VariableDeclaration {
+                let [_, decl, _] = r.parts(stmt, &K::VariableDeclaration)?;
+                let [name, init, rhs] = r.parts(decl, &K::VariableBinding)?;
+                r.tokens(&[(init, ":=")])?;
+                // An unavailable initializer leaves this new binding arbitrary.
+                let Ok(value) = read(rhs) else { continue };
+                values.insert((decl, r.identifier(name)?), decl.index());
+                E::Eq(E::Var(decl.index()).into(), value.into())
+            } else {
+                let (assignment, condition) = if r.kind(stmt)? == &K::IfStatement {
+                    let [_, cond, _, body, _, _] = r.parts(stmt, &K::IfStatement)?;
+                    let guard = read(cond)?;
+                    if !matches!(guard, E::Eq(..)) {
+                        return Err(invalid());
+                    }
+                    (r.only(body, &K::AlgorithmStatementList)?, Some(guard))
+                } else {
+                    (stmt, None)
+                };
+                let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
+                r.tokens(&[(assign, ":="), (end, ";")])?;
+                let token = r.only(place, &K::Lvalue)?;
+                let key = binding(place, token)?;
+                let mutable = source.arena().iter().any(|(_, n)| {
+                    n.kind() == &K::VariableDeclaration
+                        && matches!(n.children(), [kw, decl, _] if *decl == key.0 && r.text(*kw) == Ok("var"))
+                });
+                if !mutable {
+                    return Err(invalid());
+                }
+                let value = read(rhs)?;
+                let old = *values.entry(key).or_insert(token.index());
+                values.insert(key, assignment.index());
+                let new = E::Var(assignment.index());
+                let written = E::Eq(new.clone().into(), value.into());
+                if let Some(guard) = condition {
+                    let kept = E::Eq(new.into(), E::Var(old).into());
+                    E::Or(
+                        E::And(guard.clone().into(), written.into()).into(),
+                        E::And(E::Not(guard.into()).into(), kept.into()).into(),
+                    )
+                } else {
+                    written
+                }
+            };
+            guards.push(fact);
+            steps.push(DefinitionStep::Assume);
+        }
+        return Err(invalid());
+    }
 
     // Bind reads by lexical identity. RHS reads see the old value, even for
     // x := f(x). Replace only the destination in subsequent expressions.
@@ -4059,6 +4399,7 @@ pub fn check_assertion_instance(
         }
     };
     let goal = if let Some((_, rhs, default)) = write {
+        let [_, op, right] = atom(*formula)?;
         if let Some((a, rel, b)) = prior {
             let before = compare(term(a, None)?, rel, term(b, None)?)?;
             let value = term(rhs, None)?;
@@ -4092,6 +4433,7 @@ pub fn check_assertion_instance(
             }
         }
     } else {
+        let [left, op, right] = atom(*formula)?;
         compare(term(left, None)?, op, term(right, None)?)?
     };
     sequence.assertion = Some((index, goal));
@@ -4119,6 +4461,7 @@ fn definitions<'a>(
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
     mut headers: Option<&mut Vec<Vec<String>>>,
     algorithms: &[SymbolId],
+    mut originals: BTreeSet<ModuleId>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
     if headers.is_some() {
@@ -4137,7 +4480,7 @@ fn definitions<'a>(
         }
         // Follow visible originals backwards. Ordinary imports of a producer
         // contribute to its own environment, never to its client's aliases.
-        let mut originals = BTreeSet::from([source.module().clone()]);
+        originals.insert(source.module().clone());
         let mut environments = BTreeMap::new();
         let mut seen = BTreeMap::new();
         for view in resolver.import_views().iter().rev() {

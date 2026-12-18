@@ -5710,6 +5710,38 @@ mod definitions {
     ) -> Result<(), &'static str> {
         let items = sequence.items();
         applications(sequence, items.len(), goal, &[])?;
+        if let Some(steps) = sequence.proof(items.len()) {
+            let mut goal = goal;
+            let mut facts = Vec::new();
+            for step in steps {
+                match step {
+                    Step::Assume => {
+                        let Implies(state, rest) = goal else {
+                            return Err("theorem.unproved");
+                        };
+                        facts.push((**state).clone());
+                        goal = rest;
+                    }
+                    Step::Claim(p, proof) => {
+                        let [Step::Thus { citations, .. }] = proof.as_slice() else {
+                            return Err("theorem.unproved");
+                        };
+                        let [i] = citations.as_slice() else {
+                            return Err("theorem.unproved");
+                        };
+                        if applications(sequence, items.len(), p, &facts).is_ok()
+                            && checkpoint(items, *i, &facts, p)
+                        {
+                            facts.push(p.clone());
+                        }
+                    }
+                    _ => return Err("theorem.unproved"),
+                }
+            }
+            return checkpoint(items, index, &facts, goal)
+                .then_some(())
+                .ok_or("theorem.unproved");
+        }
         let row = &items[index];
         let proved = match row.kind {
             K::Theorem if row.parameters.is_empty() => {
@@ -5725,6 +5757,65 @@ mod definitions {
             _ => false,
         };
         proved.then_some(()).ok_or("theorem.unproved")
+    }
+
+    fn checkpoint(items: &[DefinitionItem], index: usize, facts: &[E], goal: &E) -> bool {
+        let row = &items[index];
+        if row.kind == K::Predicate && matches!(goal, All(..) | Exists(..)) {
+            return theorem(items, &[index], facts.to_vec(), goal);
+        }
+        if row.kind == K::Functor && matches!(goal, Eq(..)) {
+            return facts.contains(goal);
+        }
+        if row.kind == K::Functor
+            && matches!(goal, Member(_, set) if matches!(set.as_ref(), App(i, _) if *i == index))
+        {
+            return prove_from(items, &[index], facts, goal, 64);
+        }
+        if row.kind != K::Theorem || !row.parameters.is_empty() {
+            return false;
+        }
+        let Some(mut law) = unique_body(row) else {
+            return false;
+        };
+        if universal_instance(law, goal) || alpha_equivalent(law, goal) {
+            return true;
+        }
+        // A witness such as a selected serial may occur only in a guard.
+        // Infer it from an established conjunct, then recheck the complete
+        // simultaneous instance. A matching conclusion alone is insufficient.
+        let mut vars = BTreeSet::new();
+        while let All(v, body) = law {
+            vars.insert(*v);
+            law = body;
+        }
+        let Implies(guard, result) = law else {
+            return false;
+        };
+        let mut bindings = Vec::new();
+        infer(result, goal, &mut vars, &mut bindings);
+        let mut parts = Vec::new();
+        conjuncts(guard, &mut parts);
+        for &part in &parts {
+            for fact in facts {
+                let mut rest = vars.clone();
+                let mut candidate = bindings.clone();
+                infer(part, fact, &mut rest, &mut candidate);
+                if rest.len() < vars.len() && substitute(part, &candidate) == *fact {
+                    vars = rest;
+                    bindings = candidate;
+                    break;
+                }
+            }
+        }
+        vars.is_empty()
+            && alpha_equivalent(&substitute(result, &bindings), goal)
+            && parts.iter().all(|p| {
+                let required = substitute(p, &bindings);
+                facts
+                    .iter()
+                    .any(|f| boolean_consequence(std::slice::from_ref(f), &required))
+            })
     }
 
     // A cited formula is specialized only at a use whose full domain was
@@ -6302,8 +6393,13 @@ mod definitions {
         if vars.is_empty() {
             return false;
         }
-        let mut todo = vec![(law, goal)];
         let mut bindings = Vec::new();
+        infer(law, goal, &mut vars, &mut bindings);
+        vars.is_empty() && alpha_equivalent(&substitute(law, &bindings), goal)
+    }
+
+    fn infer(law: &E, goal: &E, vars: &mut BTreeSet<usize>, bindings: &mut Vec<(E, E)>) {
+        let mut todo = vec![(law, goal)];
         while let Some((pattern, actual)) = todo.pop() {
             match (pattern, actual) {
                 (Var(v), t) if vars.remove(v) => bindings.push((Var(*v), t.clone())),
@@ -6322,7 +6418,6 @@ mod definitions {
                 _ => {}
             }
         }
-        vars.is_empty() && alpha_equivalent(&substitute(law, &bindings), goal)
     }
 
     #[test]
