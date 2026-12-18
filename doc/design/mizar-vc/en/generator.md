@@ -302,6 +302,29 @@ loop-invariant phases. The remaining listed families stay visible
 no-candidate/deferred records until upstream payloads and generated formula
 schemas expose them explicitly.
 
+### Staged set copies
+
+`generate_set_copy_conditions` consumes a single staged Core body after CFG
+checks. Its consumer checks builtin set guards, the supported contract profile
+and every generated equality. Each goal carries its kind, actual formula ID and
+two local symbolic value IDs. A returned parameter index is usable only when
+all checks succeed. No proof, reusable VC artifact or E4/E5 claim is produced.
+
+Start with distinct parameter values. Copies preserve identity until rebound.
+Check every invariant equality at entry, including conjunctions. At an arbitrary
+head give all written bindings fresh values, keep the frame, then identify the
+values equated by the invariants. Compute the source map W from identity by
+updating W(target) to the current W(source) for each write in order. Check
+preservation on this substitution even without the true guard.
+
+For a disequality guard, after k complete bodies each operand v reads its
+original head value at W^k(v). Require equal head values at some positive k.
+A repeated pair of binding IDs without equality fails this sufficient progress
+test. An earlier exit needs no further iterations. Continue from the head with
+the false guard equality alone added, including zero trips. Check all result
+equalities at the actual return. Calls inside these loops, nested control,
+other formula shapes and general termination remain outside this profile.
+
 ## Controlled Definition Unfolding
 
 The generator may unfold or simplify definitions only through explicit policy

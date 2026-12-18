@@ -17311,9 +17311,9 @@ fn lower_set_block(
                 target: binders[dest].var,
                 value: term(value)?,
             },
-            ("while", [test, body]) => S::While {
+            ("while", [test, invariants @ .., body]) => S::While {
                 condition: formula(test)?,
-                invariants: vec![],
+                invariants: invariants.iter().map(formula).collect::<Result<_, _>>()?,
                 decreasing: vec![],
                 body: bodies.remove(body).ok_or_else(invalid)?,
             },

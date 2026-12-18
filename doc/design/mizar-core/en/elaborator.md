@@ -1083,7 +1083,7 @@ definition, route, acceptance, fact, or coverage credit is created.
 
 `lower_set_module` keeps each checked Algorithm in a separate Core in
 source order. Preserve ordered parameter binders, original Structure result
-guards and the actual while condition, assignment and exit. Report any
+guards and the actual while condition, ordered invariants, assignments and exit. Report any
 mathematical prefix for separate admission before compilation.
 Keep each `Assert` statement with its formula and source position in both
 selected and complete bodies. Lowering grants no proof credit.
