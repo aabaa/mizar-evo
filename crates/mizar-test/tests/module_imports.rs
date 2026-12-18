@@ -1139,6 +1139,48 @@ fn quantified_assertion_combines_public_citations() {
     }
 }
 
+// EN §§14.7.5, 16.5, 20.4.2. Extra citations must not enable projection.
+#[test]
+fn quantified_assertion_projects_a_whole_universal_conjunct() {
+    let w = Workspace::new();
+    let definitions = "definition let z,r be set; pred Value: value(z,r) means r = z; end;
+        definition let r be set; pred Zero: iszero(r) means r = {}; end;
+        theorem ExtraLaw: for w being set holds w = w by Value;";
+    let law = "for x,y being set st (ex a being set st iszero(a) & value(a,x)) &
+        (ex b being set st iszero(b) & value(b,y)) holds x = y";
+    let left = "(ex c being set st iszero(c) & value(c,s))";
+    let right = "(ex d being set st iszero(d) & value(d,r))";
+    let client = |guard: &str, refs: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert for s,r being set st {guard} holds s = r by {refs}; return t; end; end;"
+        )
+    };
+    let both = format!("{left} & {right}");
+    let unproved = Err("kernel.theorem.unproved");
+    let producer = |body: &str| {
+        w.write(
+            "app/src/laws.miz",
+            &format!("{definitions} theorem Joint: {body} by Value, Zero;"),
+        );
+    };
+    producer(&format!("(for v being set holds value(v,v)) & ({law})"));
+    for refs in [
+        "Joint",
+        "Joint, Joint",
+        "Joint, ExtraLaw",
+        "ExtraLaw, Joint",
+    ] {
+        check_last_assertion(&w, &client(&both, refs), Ok(()));
+    }
+    check_last_assertion(&w, &client(&both, "ExtraLaw"), unproved);
+    for guard in [left, right] {
+        check_last_assertion(&w, &client(guard, "Joint"), unproved);
+    }
+    producer(&format!("(for v being set holds value(v,v)) or ({law})"));
+    check_last_assertion(&w, &client(&both, "Joint"), unproved);
+}
+
 #[test]
 fn quantified_assertion_preserves_public_citation_sites() {
     use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};

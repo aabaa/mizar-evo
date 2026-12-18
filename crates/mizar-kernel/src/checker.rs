@@ -5774,9 +5774,27 @@ mod definitions {
                     .then_some(())
                     .ok_or("theorem.unproved");
             }
-            return checkpoint(items, index, &facts, goal)
-                .then_some(())
-                .ok_or("theorem.unproved");
+            if checkpoint(items, index, &facts, goal) {
+                return Ok(());
+            }
+            // Project only a complete universal conjunct of the cited original.
+            // Keep every guard under its binder, without unfolding definitions.
+            let row = &items[index];
+            if matches!(goal, All(..))
+                && let [(_, origin, slot)] = uses
+                && *slot == index
+                && origin.symbol() == &row.symbol
+                && row.kind == K::Theorem
+                && row.parameters.is_empty()
+                && let Some(law @ And(..)) = unique_body(row)
+            {
+                let mut parts = Vec::new();
+                conjuncts(law, &mut parts);
+                if parts.iter().any(|part| alpha_equivalent(part, goal)) {
+                    return Ok(());
+                }
+            }
+            return Err("theorem.unproved");
         }
         let row = &items[index];
         let proved = match row.kind {
