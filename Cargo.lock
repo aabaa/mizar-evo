@@ -626,6 +626,7 @@ dependencies = [
  "mizar-proof",
  "mizar-resolve",
  "mizar-session",
+ "mizar-syntax",
  "mizar-vc",
  "salsa",
  "serde_json",
