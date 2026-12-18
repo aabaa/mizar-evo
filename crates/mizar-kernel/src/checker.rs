@@ -6496,22 +6496,28 @@ mod definitions {
     // Open matching binders together, keeping outer variables distinct even
     // inside guards. The shared variable never leaves this comparison.
     fn alpha_equivalent(left: &E, right: &E) -> bool {
+        alpha_from(left, right, usize::MAX)
+    }
+
+    // Each sibling inherits the same starting point. After zero, restart at
+    // MAX and check both bodies again, just as for any other candidate.
+    fn alpha_from(left: &E, right: &E, mut fresh: usize) -> bool {
         match (left, right) {
             (Exists(v, p), Exists(w, q)) | (All(v, p), All(w, q)) => {
-                let mut fresh = usize::MAX;
                 while occurs(p, &Var(fresh)) || occurs(q, &Var(fresh)) {
-                    fresh -= 1;
+                    fresh = fresh.wrapping_sub(1);
                 }
-                alpha_equivalent(
+                alpha_from(
                     &replace_var(p, *v, &Var(fresh)),
                     &replace_var(q, *w, &Var(fresh)),
+                    fresh.wrapping_sub(1),
                 )
             }
-            (Not(p), Not(q)) => alpha_equivalent(p, q),
+            (Not(p), Not(q)) => alpha_from(p, q, fresh),
             (And(a, b), And(c, d))
             | (Or(a, b), Or(c, d))
             | (Implies(a, b), Implies(c, d))
-            | (Iff(a, b), Iff(c, d)) => alpha_equivalent(a, c) && alpha_equivalent(b, d),
+            | (Iff(a, b), Iff(c, d)) => alpha_from(a, c, fresh) && alpha_from(b, d, fresh),
             _ => left == right,
         }
     }
@@ -6550,6 +6556,99 @@ mod definitions {
                     todo.extend(xs.iter().zip(ys));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_search_matches_restarting_at_each_binder() {
+        // Frozen comparison from 53d49bb5, independent of the search cursor.
+        fn restart(left: &E, right: &E) -> bool {
+            match (left, right) {
+                (Exists(v, p), Exists(w, q)) | (All(v, p), All(w, q)) => {
+                    let mut fresh = usize::MAX;
+                    while occurs(p, &Var(fresh)) || occurs(q, &Var(fresh)) {
+                        fresh -= 1;
+                    }
+                    restart(
+                        &replace_var(p, *v, &Var(fresh)),
+                        &replace_var(q, *w, &Var(fresh)),
+                    )
+                }
+                (Not(p), Not(q)) => restart(p, q),
+                (And(a, b), And(c, d))
+                | (Or(a, b), Or(c, d))
+                | (Implies(a, b), Implies(c, d))
+                | (Iff(a, b), Iff(c, d)) => restart(a, c) && restart(b, d),
+                _ => left == right,
+            }
+        }
+
+        let all = |v, p| All(v, Box::new(p));
+        let ex = |v, p| Exists(v, Box::new(p));
+        let member = |x, y| Member(Var(x).into(), Var(y).into());
+        let max = usize::MAX;
+        let check = |left: E, right: E, expected| {
+            for (p, q) in [(&left, &right), (&right, &left)] {
+                assert_eq!(restart(p, q), expected, "{p:?} vs {q:?}");
+                assert_eq!(alpha_equivalent(p, q), expected, "{p:?} vs {q:?}");
+                // Exercise zero both as an occupied ID and as a fresh one.
+                assert_eq!(alpha_from(p, q, 0), expected, "{p:?} vs {q:?}");
+            }
+        };
+        for x in [0, 1, max - 2, max - 1, max] {
+            let nested = |u, v, a, b| all(u, ex(v, member(a, b)));
+            let law = nested(3, 4, 3, 4);
+            check(law.clone(), nested(x, 5, x, 5), true);
+            check(law.clone(), nested(x, 5, 5, x), false);
+            check(law.clone(), nested(6, 5, x, 5), false);
+            check(law.clone(), all(x, all(5, member(x, 5))), false);
+            check(nested(x, x, x, x), nested(3, 4, 4, 4), true);
+            check(nested(x, x, x, x), law, false);
+            // A vacuous binder may itself be named by the fresh candidate.
+            check(nested(3, x, 3, 2), nested(4, 5, 4, 2), true);
+            // The outer binder is unused. Its successor may be free on one side.
+            check(nested(3, 4, 4, 2), nested(6, 5, x, 2), false);
+            let siblings = |a, b| {
+                all(
+                    a,
+                    And(ex(b, member(a, b)).into(), ex(a, member(a, x)).into()),
+                )
+            };
+            check(siblings(3, 4), siblings(5, 6), true);
+            let project = |owner, index| {
+                all(
+                    3,
+                    Member(
+                        Select(
+                            owner,
+                            vec![Var(index)],
+                            0,
+                            Constructor(7, vec![Var(3)], vec![Var(x)]).into(),
+                        )
+                        .into(),
+                        Var(3).into(),
+                    ),
+                )
+            };
+            check(project(7, 3), all(4, member(x, 4)), true);
+            check(project(7, x), all(4, member(x, 4)), false);
+            check(project(8, 3), all(4, member(x, 4)), false);
+            let aggregate = |index| {
+                let base = Constructor(7, vec![Var(3)], vec![Var(x)]);
+                all(3, App(7, vec![Var(index), base]))
+            };
+            check(aggregate(3), all(4, True), true);
+            check(aggregate(x), all(4, True), false);
+            // Free occurrences in either index, field or receiver must stay free.
+            for term in [
+                |v| Constructor(7, vec![Var(v)], vec![]),
+                |v| Constructor(7, vec![], vec![Var(v)]),
+                |v| Select(7, vec![Var(v)], 0, Var(0).into()),
+                |v| Select(7, vec![], 0, Var(v).into()),
+            ] {
+                let formula = |v| all(3, Member(term(v).into(), Var(3).into()));
+                check(formula(3), formula(x), false);
             }
         }
     }
