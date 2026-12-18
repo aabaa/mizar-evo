@@ -1448,6 +1448,10 @@ valid and do not create a recovery node. Ordinary `by` references,
 `by computation(...)`, and full proof blocks are accepted because the
 specification's `correctness_condition` tail uses `justification`.
 
+In a balanced `uniqueness proof` beginning with `let`, the proof owns
+its `let` and `assume` statements. Preserve definition boundaries when
+the block prepass reports a missing `end`.
+
 Task 23 recovery reuses existing diagnostics. Missing attribute labels,
 subjects, and patterns use `MalformedTermExpression` plus `MissingTerm`.
 Missing `means` or formula definiens uses `MalformedFormulaExpression` plus

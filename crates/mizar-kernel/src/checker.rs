@@ -5654,6 +5654,7 @@ mod definitions {
         mut goal: E,
         steps: &[Step],
         mut local: Vec<E>,
+        domain: usize,
     ) -> Result<(), &'static str> {
         let unproved = "theorem.unproved";
         let Some((Step::Thus { citations, facts }, steps)) = steps.split_last() else {
@@ -5684,18 +5685,18 @@ mod definitions {
                 }
                 Step::Claim(p, child) => {
                     applications(sequence, index, p, &local)?;
-                    block(sequence, index, p.clone(), child, local.clone())?;
+                    block(sequence, index, p.clone(), child, local.clone(), domain)?;
                     local.push(p.clone());
                 }
                 _ => return Err(unproved),
             }
         }
-        // Formation can use the context. Only cited local facts justify this leaf.
-        let premises = facts
-            .iter()
-            .map(|i| local.get(*i).cloned())
-            .collect::<Option<Vec<_>>>()
-            .ok_or(unproved)?;
+        // Declaration guards are ambient. Local proof labels start after them.
+        let (guards, labels) = local.split_at(domain);
+        let mut premises = guards.to_vec();
+        for i in facts {
+            premises.push(labels.get(*i).ok_or(unproved)?.clone());
+        }
         theorem(&sequence.items()[..index], citations, premises, &goal)
             .then_some(())
             .ok_or(unproved)
@@ -5814,6 +5815,29 @@ mod definitions {
             return false;
         };
         if universal_instance(law, goal) || alpha_equivalent(law, goal) {
+            return true;
+        }
+        // For a shorter universal prefix, prove the whole guarded matrix at
+        // arbitrary values. Only these fresh variables can be generalized.
+        let (mut remaining, mut matrix) = (law, goal);
+        let mut opening = Vec::new();
+        let mut fresh = usize::MAX;
+        while let (All(_, rest), All(v, body)) = (remaining, matrix) {
+            while occurs(law, &Var(fresh))
+                || occurs(goal, &Var(fresh))
+                || facts.iter().any(|p| occurs(p, &Var(fresh)))
+            {
+                fresh -= 1;
+            }
+            opening.push((Var(*v), Var(fresh)));
+            fresh -= 1;
+            remaining = rest;
+            matrix = body;
+        }
+        if !opening.is_empty()
+            && matches!(remaining, All(..))
+            && universal_instance(law, &substitute(matrix, &opening))
+        {
             return true;
         }
         // A witness such as a selected serial may occur only in a guard.
@@ -5982,6 +6006,8 @@ mod definitions {
         {
             return Err("definition.property");
         }
+        let explicit = row.correctness.iter().any(Option::is_some);
+        let mut automatic = true;
         for (i, (guard, body)) in row.cases.iter().enumerate() {
             check(guard, &facts)?;
             let mut context = facts.clone();
@@ -6055,12 +6081,17 @@ mod definitions {
                                 &predicates(items, &guard, items.len() + 1),
                             )
                         {
+                            if !explicit {
+                                return Err("definition.result_guard");
+                            }
+                            automatic = false;
+                        }
+                    } else if row.result_guard != True {
+                        if !explicit || !row.properties.is_empty() {
                             return Err("definition.result_guard");
                         }
+                        automatic = false;
                     } else {
-                        if row.result_guard != True {
-                            return Err("definition.result_guard");
-                        }
                         if let Or(a, b) = body
                             && let Eq(x, t) = a.as_ref()
                             && let Eq(y, u) = b.as_ref()
@@ -6070,13 +6101,19 @@ mod definitions {
                             && !occurs(u, &It)
                         {
                             if !boolean_consequence(&context, &Eq(t.clone(), u.clone())) {
-                                return Err("definition.uniqueness");
+                                if !explicit {
+                                    return Err("definition.uniqueness");
+                                }
+                                automatic = false;
                             }
                             if !row.properties.is_empty() {
                                 return Err("definition.property");
                             }
-                        } else {
-                            construction(items, row, body)?;
+                        } else if let Err(reason) = construction(items, row, body) {
+                            if !explicit || !row.properties.is_empty() {
+                                return Err(reason);
+                            }
+                            automatic = false;
                         }
                     }
                 }
@@ -6087,12 +6124,68 @@ mod definitions {
                 }
                 K::Theorem => {
                     if let Some(steps) = sequence.proof(index) {
-                        block(sequence, index, body.clone(), steps, vec![])?;
+                        block(sequence, index, body.clone(), steps, vec![], 0)?;
                     } else if !theorem(items, &row.citations, vec![], body) {
                         return Err("theorem.unproved");
                     }
                 }
                 _ => return Err("definition.kind"),
+            }
+        }
+        if explicit {
+            // Rebuild both obligations from this declaration, never a supplied goal.
+            // Candidate slots lie between the formals and source quantifiers.
+            let x = row.parameters.len();
+            let y = x + 1;
+            let mut relation = row
+                .cases
+                .iter()
+                .map(|(guard, body)| {
+                    if *guard == True {
+                        body.clone()
+                    } else {
+                        Implies(guard.clone().into(), body.clone().into())
+                    }
+                })
+                .reduce(|a, b| And(a.into(), b.into()))
+                .ok_or("definition.existence")?;
+            if row.result_guard != True {
+                relation = And(row.result_guard.clone().into(), relation.into());
+            }
+            let one = instantiate(&relation, &[], Some(&Var(x)));
+            let other = instantiate(&relation, &[], Some(&Var(y)));
+            let exists = Exists(x, one.clone().into());
+            let pair = And(one.into(), other.into());
+            let equal = Eq(Var(x).into(), Var(y).into());
+            let unique = All(x, All(y, Implies(pair.into(), equal.into()).into()).into());
+            for (steps, (mut goal, reason)) in row.correctness.iter().zip([
+                (exists, "definition.existence"),
+                (unique, "definition.uniqueness"),
+            ]) {
+                let Some(steps) = steps else {
+                    if !automatic {
+                        return Err(reason);
+                    }
+                    continue;
+                };
+                // A direct justification can cite the entire closed theorem.
+                // A block already has the declaration's inputs in scope.
+                let mut domain = facts.clone();
+                if matches!(steps.as_slice(), [Step::Thus { .. }]) {
+                    if row.assumption != True {
+                        goal = Implies(row.assumption.clone().into(), goal.into());
+                    }
+                    for (v, guard) in row.parameters.iter().enumerate().rev() {
+                        if *guard != True {
+                            goal = Implies(guard.clone().into(), goal.into());
+                        }
+                        goal = All(v, goal.into());
+                    }
+                    domain.clear();
+                }
+                let count = domain.len();
+                block(sequence, index, goal, steps, domain, count)
+                    .map_err(|e| if e == "theorem.unproved" { reason } else { e })?;
             }
         }
         Ok(())

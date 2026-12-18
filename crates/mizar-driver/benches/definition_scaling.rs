@@ -10,7 +10,6 @@ use mizar_resolve::{imports::ModuleResolver, resolved_ast::ModuleId};
 use mizar_session::{
     BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, SourceAnchor, WorkspaceRoot, hash_text,
 };
-use mizar_syntax::SurfaceNodeKind;
 use serde_json::json;
 
 fn main() {
@@ -88,19 +87,38 @@ fn main() {
         "declarations":declarations, "assertions":assertions})
     );
 
+    // Each generated assertion occupies one line. Derive its byte range from
+    // this client, since the false goal's <> also shifts every later site.
+    let sites = |g: &ModuleResolver, text: &str| {
+        let mut ranges = BTreeMap::new();
+        for (start, _) in text.match_indices("assert ") {
+            let end = start + text[start..].find('\n').unwrap();
+            ranges.insert((start, end), None);
+        }
+        assert_eq!(ranges.len(), assertions);
+        let (source, _) = g.source(g.entry()).unwrap();
+        for (id, node) in source.arena().iter() {
+            if let SourceAnchor::Range(r) = node.origin().anchor()
+                && let Some(site) = ranges.get_mut(&(r.start, r.end))
+            {
+                assert!(site.replace(id).is_none(), "ambiguous assertion range");
+            }
+        }
+        ranges
+            .into_values()
+            .map(|site| site.expect("missing assertion range"))
+            .collect::<Vec<_>>()
+    };
+
     // Establish one real positive before growing the matrix. A false selected
     // assertion and a false imported theorem must both fail at the Kernel.
-    let site = |g: &ModuleResolver| {
-        g.source(g.entry())
-            .unwrap()
-            .0
-            .arena()
-            .iter()
-            .find(|(_, n)| n.kind() == &SurfaceNodeKind::AssertStatement)
-            .unwrap()
-            .0
-    };
-    mizar_proof::status::check_assertion_instance(&graph, snapshot, &policy, site(&graph)).unwrap();
+    mizar_proof::status::check_assertion_instance(
+        &graph,
+        snapshot,
+        &policy,
+        sites(&graph, &client)[0],
+    )
+    .unwrap();
     if mode == "controls" {
         let bad = client.replacen(
             "assert first(x,x) = last_of(x,x)",
@@ -114,7 +132,7 @@ fn main() {
                 &negative,
                 snapshot,
                 &policy,
-                site(&negative)
+                sites(&negative, &bad)[0]
             )
             .unwrap_err(),
             "kernel.theorem.unproved"
@@ -134,7 +152,7 @@ fn main() {
                 &negative,
                 snapshot,
                 &policy,
-                site(&negative)
+                sites(&negative, &client)[0]
             )
             .unwrap_err(),
             "kernel.theorem.unproved"
@@ -186,21 +204,7 @@ fn main() {
             json!({"phase":"definitions", "scope":"producer-local", "mode":mode, "edit_stale_check_reload_ns":edit_stale_check_reload_ns,
             "checker_ns":definition_ns, "kernel_ns":definition_kernel_ns, "items":definitions.items().len()})
         );
-        let (source, _) = graph.source(graph.entry()).unwrap();
-        let mut sites = source
-            .arena()
-            .iter()
-            .filter(|(_, n)| n.kind() == &SurfaceNodeKind::AssertStatement)
-            .map(|(id, n)| {
-                let SourceAnchor::Range(range) = n.origin().anchor() else {
-                    panic!("source range")
-                };
-                (range.start, id)
-            })
-            .collect::<Vec<_>>();
-        sites.sort_by_key(|(start, _)| *start);
-        assert_eq!(sites.len(), assertions);
-        for (index, (_, site)) in sites.into_iter().enumerate() {
+        for (index, site) in sites(&graph, &client).into_iter().enumerate() {
             let started = Instant::now();
             let sequence = check_assertion_instance(&graph, site).unwrap();
             let checker_ns = started.elapsed().as_nanos();

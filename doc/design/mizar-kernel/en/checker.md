@@ -1040,6 +1040,14 @@ the other application equals the cited constructor at its own arguments.
 
 `check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
 
+For an implicit Functor, rebuild the result guard and every guarded branch
+at each fresh candidate. Prove existence and pairwise equality independently
+under all input guards and the explicit assumption. A direct citation can
+match the closed obligation. In a block the domain is available separately
+from numbered local facts. Replay every supplied proof even for constructive
+descriptions. Only a successful construction can cover an omitted proof.
+Overlap, property, formation and inhabitation checks remain independent.
+
 Replay explicit blocks before simplifying the goal. Check each witness term
 under the local context even for a vacuous binder, then substitute it into
 the entire existential body including its guard. Check every child before
@@ -1070,14 +1078,17 @@ before replaying the local steps. Consume a state hypothesis only from the
 next implication in the generated obligation. Add an earlier claim only
 after its own formation and proof succeed. Infer parameters absent from a
 theorem conclusion from proved conjuncts, then check the entire simultaneous
-instance and every guard. Preserve quantifier scope under renaming. A cited
-predicate definition uses ordinary theorem checking. For multiple citations
-check every original and its role against its slot before passing all cited
-slots to ordinary theorem checking at the quantified goal. A valid citation
-may be unused. If needed, supply cited theorems as local premises once in
-declaration order, preserving their entire closed propositions and guards.
-A captured equality
-must occur in the local facts.
+instance and every guard. For one theorem and a shorter nonempty universal goal prefix,
+open its binders at distinct variables fresh for the theorem, goal and
+local facts. Check the whole opened goal as a simultaneous instance.
+Only the fresh variables are generalized. Free local terms stay fixed.
+For multiple citations check every original and role against its slot before
+passing all cited slots to ordinary theorem checking. A valid citation may
+be unused. As the goal's universal prefix opens, match the entire remaining
+formula, including its guards, against a simultaneous theorem instance.
+For joint use, supply the closed theorems once in declaration order if needed.
+A single predicate uses ordinary theorem checking.
+A captured equality must occur in the local facts.
 For an isolated transfer require the same universal instance before and
 after substitution. For direct membership expand only the cited description
 and prove both implications of a conditional write without premises.
