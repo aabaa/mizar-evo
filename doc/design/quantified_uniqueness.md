@@ -160,7 +160,7 @@ Start from `def-let` for Law and `def-close` for Keep, retaining Step in the lat
   Linked loading surfaces `frontend` syntax directly. Neither reaches collection.
 - **Collection.** Local syntax is clean with a witness and linked loading succeeds. Both return
   `subset.source.unsupported_or_inconsistent` before a sequence is reported. The [collector](../../crates/mizar-checker/src/source_sequent.rs#L3459-L3482)
-  requires exact antecedent equality. Reflexivity is a negative control. The expanded guards' precise rejection site remains open.
+  requires exact antecedent equality. [P4](#p4--where-checker-stops-during-collection) separates the two collection stops.
 - **Proof.** Both paths report `kernel.definition.uniqueness`. No target declaration was admitted.
 - **Separate Step control.** The theorem variants collect 24 locally and 211 linked. With the same Step claim,
   finishing the guarded conjunction by Keep or Step and Keep passes (`check-step`, `check-matrix`).
@@ -216,6 +216,206 @@ Defer any change to cross-item recovery to a separate Parser decision. Require c
 Later and After on balanced controls, and preserve rejection on damaged input. Keep all other correctness paths, proof rules and admission checks unchanged. Recheck the
 [imported leading introductions](../../crates/mizar-test/tests/module_imports.rs#L423-L453) and both Formal paths.
 The proposal predicts syntax progress only. Collection, Step reuse and Kernel results require separate evidence.
+
+## P4 — Where Checker stops during collection
+
+[Owner R4 supplement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845933365) · [Processor 1938115c](https://github.com/aabaa/mizar-evo/tree/1938115cb22105308ef2a9b3a550a637b54f5287) · tree `1cc87177`
+
+**After Law, the first existential ID breaks the comparison. The original Keep blocks it earlier.**
+Both paths return `subset.source.unsupported_or_inconsistent`. Neither produces a sequence for Kernel replay.
+
+### Reachability
+
+Repeat the [R4 reconstruction](#reconstructing-the-first-stop) at the processor revision above with dev debug info level 2.
+Run `direct sample indexed` and `imported source.parsing indexed` inside the respective scratch packages.
+For each of Left, Right and Get move only L to the front of the original `def-let` or `def-close` proof.
+After Law in the former or Keep in the latter, insert `assume H:` with the entire conjunction
+between the final `for x, y being set st` and `holds x = y` of the corresponding
+expanded theorem, followed by a semicolon. Leave Step, conclusions and citations in place where present.
+The following observations agree on both routes.
+
+| Input | First stop |
+|---|---|
+| Original `def-let`, Law before L | Local `missing source witness`, linked `frontend` / `missing_end` at L |
+| L, Law, no H | Collects 25 local or 212 linked, then `kernel.definition.uniqueness` |
+| L, Law, H | L consumes both universals. Law completes in collection. H lowers to a formula and the goal is an implication. Comparison at 3473 rejects H at 3474. |
+| L, Law, Keep, H | While reading Keep at 3467, `for x, y` tries to bind the live candidate x. The [name check](../../crates/mizar-checker/src/source_sequent.rs#L3060-L3069) returns at 3063 before allocating that binder or reading H. |
+| Rename only Keep's quantified x,y and their uses to s,t | Keep completes in collection. H reaches 3473 and fails at 3474 before Step. |
+
+In the two unrenamed H inputs, replacing H by the earlier `i = i` control gives `And` versus `Eq` after Law
+and the same collision inside Keep. This control cannot establish reflexivity of the comparison.
+
+### First mismatch and variable correspondence
+
+In GDB select [proof](../../crates/mizar-checker/src/source_sequent.rs#L3425-L3482) directly under
+`correctness(order = 1)`. Inspect label at 3467 and both `**p` and `claim` at 3473.
+Follow the [derived equality](../../crates/mizar-checker/src/source_sequent.rs#L1831-L1856) calls and distinguish
+3474 (return) from 3476 (record assumption). For each of the six Law variants below and the renamed Keep
+control, all three definitions on both routes gave the same call sequence on the two operands.
+**And → Or → And → Exists** ends at the ID of the first existential in P(x), before its body or P(y).
+Calling the same compiled equality function separately in GDB on the antecedent with itself and H with
+itself returned true for both in all 42 cases. The cross-comparison returned false each time.
+
+[Candidate construction](../../crates/mizar-checker/src/source_sequent.rs#L1908-L1954) copies the body twice,
+replacing `it` with [successive slots](../../crates/mizar-checker/src/source_sequent.rs#L3517-L3531) but retaining
+inner binder IDs. A source quantifier instead gets arena length plus identifier index. Each H copy thus
+has its own IDs. The first binder in source order gave these values for both same-name and renamed H.
+
+| Target | Local antecedent → H(x), H(y) | Linked antecedent → H(x), H(y) | Outer slots on both sides |
+|---|---|---|---|
+| Left and Right | 11260 → 11352, 11413 | 11177 → 11269, 11330 | z, x, y = 0, 1, 2 |
+| Get | 12813 → 12940, 13034 | 12683 → 12810, 12904 | R, k, x, y = 0, 1, 2, 3 |
+
+For example, local Left's five binder occurrences in each antecedent guard are 11260, 11262, 11277, 11295, 11297.
+In H they pair in order with 11352, 11354, 11369, 11387, 11389 for x and 11413, 11415, 11430, 11448, 11450 for y.
+A single global ID map would conflate the two scopes.
+
+**Separate trace analysis.** Compare the complete captured trees by indexing each bound use from its nearest
+enclosing binder, retaining binder kind, free slots, symbols, argument order and connective structure.
+The last column gives the first remaining difference. Checker stopped earlier in every row.
+Change only H after Law. For the last four rows edit P(y) alone, keeping P(x) and the outer conjunction.
+
+| Control | Change | First difference after pairing binders by scope |
+|---|---|---|
+| Same names | Copy both guards verbatim | None. All five binders per guard and their uses correspond. |
+| α-renaming | Rename a,b to u,t or Get's v,w to u,t throughout H | None, including Get's universal v and each separate existential v. |
+| Free input | In the first existential replace z by x or Get's k by R | Pair equality left operand 0 → 1 or second value argument 1 → 0, both still free within the guard. |
+| Capture | At that same use replace z by a or k by v | Free 0 → bound a under b, or free 1 → innermost v. |
+| Antecedent-only binder | In the first a,b pair test drop b and use a for b. In Get's conflict test drop w and use v for w. | After matching a or v, `Exists` faces `Eq` or Get's `And`. No partner for b or w. |
+| Claim-only binder | Append unused u to that original two-name binder group | After both paired binders, `Eq` or Get's `And` faces `Exists`. No partner for u. |
+
+An attempted capturing **rename** of the first a to z or v to k in P(y), including its uses, stops while
+forming H at 3063. The input is already in scope. No complete claim or variable pairing exists there.
+
+As a positive source control, the [IdDef example](#recovery-and-following-declarations) and a variant with
+P(r) = (r = z ∧ r = r) and matching `Both` reach 3476 with identical trees and slots z,x,y = 0,1,2.
+Both collect and check three items on each route.
+
+The ID difference alone accounts for the same-name and α-renamed comparison failures. It also masks
+real differences in the negative controls. These observations establish no subsequent proof result for H,
+no general logical equivalence and no fix. Changing the [exact assumption check](mizar-checker/en/source_sequent.md#local-definitions)
+would require separate review.
+
+## P5 — Local recovery across definitions
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845933365) · Design for review only
+
+### Fixed edit and observations
+
+On [1938115c](https://github.com/aabaa/mizar-evo/tree/1938115cb22105308ef2a9b3a550a637b54f5287),
+make A from the [reduction above](#recovery-and-following-declarations). Put each fragment
+on its own line, without indentation, using UTF-8 and LF including the last line.
+Expand L to `let x, y be set;`. A has eleven lines. Append only `definition` and LF to make B.
+
+Use the same disk path `src/probe.miz`, edition 2026, no imports, empty summaries and
+`MizarParserSeam`. Compare the merged diagnostics, comment metadata witness and
+`snapshot_text()` from [the loaded frontend](../../crates/mizar-frontend/src/orchestration.rs#L731).
+The two runs of each input agreed. All offsets below count bytes from zero, with exclusive ends.
+
+| Input | First merged diagnostic | First definition and following theorem |
+|---|---|---|
+| A | None | The uniqueness `ProofBlock` spans [120, 195) with `LetStatement`, `AssumptionStatement` and `ConclusionStatement`. Later is its definition's second `FunctorDefinition`. After is a sibling of the definition. Witness present. |
+| B | `Lexing(ScopeSkeleton(MissingEnd))` at 307, the start of line 12 | The proof shrinks to [120, 125). Line 5 becomes a `DefinitionParameter`. Line 8 closes the definition. Later loses its functor node. After stays outside. Witness absent. |
+| B plus a line containing `end` | Syntax `missing_semicolon` at 321 | The first definition matches A again. |
+| B plus a line containing `end;` | None | The first definition matches A and the new definition is separate. |
+
+In B the [lexer](../../crates/mizar-lexer/src/scope_skeleton.rs#L377-L385) reports the unmatched opener.
+The [parser prepass](../../crates/mizar-parser/src/recovery.rs#L68-L124) independently inserts
+`missing_end` at 317, the last token's end, anchored to that opener. The
+[proof test](../../crates/mizar-parser/src/module.rs#L2646-L2667) sees **any** such diagnostic
+before parsing the body. The [frontend orders by class then location](../../crates/mizar-frontend/src/orchestration.rs#L1210-L1239),
+so its first **syntax** diagnostic is instead `missing_end` on `let` [126, 129), anchored
+to `proof` [120, 125). The insertion at 126 falls outside the proof.
+The snapshot also shows two recovery nodes at 317, one under the new definition and one at the root.
+
+### Proposed division of responsibility
+
+**P2 stays local.** Keep its leading-`let` path and MissingEnd veto. P2 checks only newly
+eligible introductions, once at the first ambiguity, without consuming tokens.
+B exercises the existing path. Changing that veto, prepass emission or the outer loop belongs to P5.
+
+**Prepass.** Keep the [shallow stack](mizar-parser/en/recovery.md) and the
+[unrecoverable stray close](../../crates/mizar-parser/src/lib.rs#L885). Record tentative matches
+and unmatched openers by token position within this parse. These describe token balance only.
+A later unmatched opener cannot veto an earlier closed proof. Conversely an extra close past
+`func` cannot certify that proof. Keep lexical scope diagnostics and phase ordering independent.
+
+**Proof.** For a uniqueness introduction that the global veto would reject, consult the same
+local boundary evidence as P2, including for leading `let`. Require a complete `end;` at this
+proof's depth before any competing head. Recognize statements under
+[§15.12](../spec/en/15.statements.md#1512-complete-syntax-ebnf) and the justification under
+[§16.8](../spec/en/16.theorems_and_proofs.md#168-complete-syntax-ebnf).
+Inspect whole statement heads through complete ordinary annotations. A standalone diagnostic
+annotation is a separate statement. Skip only demonstrably complete nested blocks including
+their terminators. Stop on a definition-only head such as Later's `func`, a new correctness
+clause, item, peer case boundary or EOF. If a nested close, annotation or head is uncertain,
+keep the original synchronization point. Never search through a boundary for a balancing close.
+In particular, deleting the inner end of Seen can leave the outer proof without a close even
+when the inner proof can consume line 8.
+
+**Enclosing definition.** Return the boundary unconsumed, including its annotation prefix.
+The [definition loop](../../crates/mizar-parser/src/module.rs#L3073-L3104) should resume on
+legal definition content, including Later. Before placeholder recovery, unwind on a definite
+module-only head such as a fresh `definition`. If both closes are missing, report both
+openers there and let the module parse the new item once. Each step must advance or return
+to a shallower owner. With the proof and definition closed, After must remain top-level.
+
+A theorem alone cannot force that unwind.
+[§12.7](../spec/en/12.modules_and_namespaces.md#127-complete-syntax-ebnf) and the
+[definition fixture](../../tests/miz/pass/parser/pass_parser_definition_attributes_001.miz)
+allow it inside. Moving line 10 after After parsed cleanly with After inside. Deleting
+lines 8 and 10 also put After inside, with errors. Preserve rejection and defer any
+heuristic to lift such ambiguous theorems to the Owner. A fresh definition is unambiguous
+and currently becomes a placeholder in the two-missing-ends control above.
+
+**Diagnostics.** For each affected opener, prefer the grammar's synchronization point to
+a tentative EOF report. Fall back to the last token's end for an unresolved opener.
+Emit one parser `missing_end` and one structural recovery node per missing close, keyed by
+opener, even when two insertions coincide. Retain distinct semicolon errors. Follow
+[§22.2.2](../spec/en/22.error_handling_and_diagnostics.md#2222-structural-errors-missing-end-unmatched-delimiters)
+for the primary boundary token or EOF point and secondary opener. Extend the damaged node
+and its ancestors just to include the zero-width insertion before the next token, preserving
+[containment](../../crates/mizar-frontend/src/orchestration.rs#L818-L843) without owning
+that token. A witness can attest to source structure on erroneous input. It grants no acceptance.
+
+### Editing and cost
+
+For recoverable suffix edits with unchanged prefix tokens and parser inputs, compare the
+closed items' structural children, ranges and diagnostics through After. B should differ
+from A only in the suffix under that comparison. Root extent, source identity, cache keys
+and whole-file witness presence can change. Recompute on each edit. While typing inside
+an open proof, keep uncertain introductions at the current boundary until the close is
+complete. Recheck deletion, completion and undo, including bare `end` and malformed annotations.
+An unmatched extra `end` that aborts parsing remains outside this guarantee.
+
+These are **cost targets**, without timing measurements. For n tokens and maximum depth d,
+the forward stack walk takes n steps and O(d) active space. Its
+[opener predicates](../../crates/mizar-parser/src/sync.rs#L119-L226) can themselves scan to
+a boundary. Repeated malformed heads can cost O(n²). Scanning all accumulated diagnostics
+for each proof or missing close can likewise multiply work. For a linear recovery pass,
+summarize next markers and boundaries in directional passes and index opener state directly.
+Budget O(n) temporary storage including matches. Inspect at most the remaining proof up to
+the first stop once, regardless of introduction count. Jump over verified child intervals
+and cache failed scans too, so nested proofs do not each traverse a shared tail.
+Charge each token to one innermost scan and each child to one parent. Use an explicit stack.
+This targets O(n) recovery work, excluding general parsing and diagnostic sorting.
+
+### Candidate implementation order, subject to review
+
+1. Pin the edit sequence and [damaged controls](#recovery-and-following-declarations) in
+   parser and frontend comparisons. Include nested Seen, compensated ends, ordinary and
+   standalone annotations and the [imported control](../../crates/mizar-test/tests/module_imports.rs#L423-L453).
+   Compare syntax, ownership and rejection separately. Count token visits as proof length,
+   introductions and depth double independently, including incomplete tails.
+2. Index prepass facts privately with unchanged observable output. Check equivalence on
+   algorithm openers, quantified formulas, EOF and stray closes before changing consumers.
+3. After P2, replace the global veto for locally closed uniqueness proofs. Require A's prefix
+   in B and retain synchronization on uncertain inputs. Review parser cache versioning with
+   each observable change.
+4. Reconcile diagnostics and recovery ranges, then separately guard the definition loop at
+   module-only heads. Review diagnostic order, duplicate removal and ambiguous ownership
+   with the Owner before changing recovery policy. Leave other correctness paths, proof
+   checking and admission unchanged.
 
 ## P6 — Reusing the specialized Step
 

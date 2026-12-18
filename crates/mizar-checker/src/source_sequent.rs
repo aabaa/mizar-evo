@@ -7,8 +7,8 @@ use mizar_resolve::{
     env::{DefinitionKind, SymbolEntry, SymbolEnv, SymbolKind},
     imports::PublishedImportView,
     resolved_ast::{
-        BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
-        SurfaceResolvedArena, SymbolId,
+        BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ReferenceSite,
+        ResolvedNodeId as Id, SurfaceResolvedArena, SymbolId,
     },
     symbols::{TypeAlias, source_type_aliases},
 };
@@ -1954,10 +1954,12 @@ impl DefinitionItem {
     }
 }
 
+type AssertionCitation<'a> = (ReferenceSite, &'a SymbolEntry, usize);
+
 /// Opaque edition-bound candidate. No fact is active before Kernel checking.
 #[derive(Debug)]
 pub struct DefinitionSequence<'a> {
-    assertion: Option<(usize, DefinitionExpr)>,
+    assertion: Option<(Vec<AssertionCitation<'a>>, DefinitionExpr)>,
     imported_registrations: BTreeMap<ModuleId, BTreeSet<SymbolId>>,
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
@@ -2002,9 +2004,17 @@ impl SetView {
 }
 
 impl DefinitionSequence<'_> {
-    /// Additional site obligation, never a declaration or an available fact.
+    /// First slot and additional site obligation for inspection. Proof requires
+    /// the complete, nonempty list from `assertion_citations`.
     pub fn assertion(&self) -> Option<(usize, &DefinitionExpr)> {
-        self.assertion.as_ref().map(|(i, goal)| (*i, goal))
+        self.assertion
+            .as_ref()
+            .map(|(uses, goal)| (uses[0].2, goal))
+    }
+
+    /// Source occurrences in order, their original declarations and replay slots.
+    pub fn assertion_citations(&self) -> &[AssertionCitation<'_>] {
+        self.assertion.as_ref().map_or(&[], |(uses, _)| uses)
     }
 
     pub const fn source(&self) -> &SurfaceResolvedArena {
@@ -4310,12 +4320,16 @@ pub fn check_assertion_instance(
         let [by] = proof else { return Err(invalid()) };
         Some(*by)
     };
-    let citation = if let Some(by) = by {
+    let citations = if let Some(by) = by {
         let [keyword, list] = r.parts(by, &K::JustificationClause)?;
         r.tokens(&[(keyword, "by")])?;
-        r.only(list, &K::ReferenceList)?
+        if quantified {
+            r.separated(&r.children(list, &K::ReferenceList)?)?
+        } else {
+            vec![r.only(list, &K::ReferenceList)?]
+        }
     } else {
-        capture.ok_or_else(invalid)?
+        vec![capture.ok_or_else(invalid)?]
     };
     let range = SourceRange {
         start: r.range(start)?.start,
@@ -4370,36 +4384,62 @@ pub fn check_assertion_instance(
         &[],
         Some((range, &operands)),
     )?;
-    let resolution = |node| {
+    let reference = |node| {
         let mut uses = references
             .iter()
             .filter(|(_, entry)| entry.site().node() == node);
         match (uses.next(), uses.next()) {
-            (Some((_, entry)), None) => Ok(entry.resolution()),
+            (Some((_, entry)), None) => Ok(entry),
             _ => Err(invalid()),
         }
     };
-    let target = |node| match resolution(node)? {
+    let target = |node| match reference(node)?.resolution() {
         NameResolution::Resolved(t) => Ok(t.symbol()),
         _ => Err(invalid()),
     };
-    let law = target(citation)?;
-    let (producer, env) = resolver.source(law.module()).ok_or_else(invalid)?;
-    let role = if member || capture.is_some() {
-        S::Functor
-    } else if quantified
-        && env
-            .symbols()
-            .get(law)
-            .is_some_and(|s| s.kind() == SymbolKind::Predicate)
-    {
-        S::Predicate
-    } else {
-        S::Theorem
-    };
-    if law.module() == module || role == S::Theorem && !explicit_theorem(resolver, law)? {
-        return Err("checker.definition.citation".into());
+    let mut uses = Vec::new();
+    for citation in citations {
+        let reference = reference(citation)?;
+        let NameResolution::Resolved(target) = reference.resolution() else {
+            return Err(invalid());
+        };
+        let law = target.symbol();
+        let (_, env) = resolver.source(law.module()).ok_or_else(invalid)?;
+        let entry = env.symbols().get(law).ok_or_else(invalid)?;
+        if law.module() == module || entry.visibility() != mizar_resolve::env::Visibility::Public {
+            return Err("checker.definition.citation".into());
+        }
+        let role = if member || capture.is_some() {
+            S::Functor
+        } else if quantified && entry.kind() == SymbolKind::Predicate {
+            S::Predicate
+        } else if explicit_theorem(resolver, law)? {
+            S::Theorem
+        } else {
+            return Err("checker.definition.citation".into());
+        };
+        // Resolver lookup uses just the last segment. Keep the qualifier too.
+        let site = if r.kind(citation)? == &K::QualifiedReference {
+            let [path, dot, label] = r.parts(citation, &K::QualifiedReference)?;
+            r.tokens(&[(dot, ".")])?;
+            let alias = r.identifier(r.only(r.only(path, &K::NamespacePath)?, &K::PathSegment)?)?;
+            ReferenceSite::new(
+                citation,
+                r.range(citation)?,
+                format!("{alias}.{}", r.identifier(label)?),
+            )
+        } else {
+            reference.site().clone()
+        };
+        uses.push((site, entry, role));
     }
+    // Keep the sequence source stable across citation orders and aliases.
+    let origin = uses
+        .iter()
+        .map(|(_, entry, _)| entry.symbol().module())
+        .min()
+        .ok_or_else(invalid)?;
+    let (producer, env) = resolver.source(origin).ok_or_else(invalid)?;
     // Include the selected expressions and the same lexical prefix that can
     // contribute transitions and single-citation claims below.
     let mut dependencies = BTreeSet::new();
@@ -4435,7 +4475,10 @@ pub fn check_assertion_instance(
             .position(|item| &item.symbol == symbol && item.kind == kind)
             .ok_or_else(invalid)
     };
-    let index = slot(law, role)?;
+    let citations = uses
+        .into_iter()
+        .map(|(site, entry, role)| Ok((site, entry, slot(entry.symbol(), role)?)))
+        .collect::<Result<Vec<_>, String>>()?;
 
     if contextual {
         let application = |id, kind| slot(target(id)?, kind);
@@ -4483,7 +4526,7 @@ pub fn check_assertion_instance(
                         goal = E::Implies(domain.into(), goal.into());
                         steps.insert(0, DefinitionStep::Assume);
                     }
-                    sequence.assertion = Some((index, goal));
+                    sequence.assertion = Some((citations, goal));
                     sequence.proofs.insert(sequence.items.len(), steps);
                     return Ok(sequence);
                 }
@@ -4595,9 +4638,9 @@ pub fn check_assertion_instance(
             E::And(before.into(), after.into())
         } else {
             let predicate = r.only(*formula, &K::FormulaExpression)?;
-            if !matches!(resolution(predicate)?, NameResolution::ResolvedBuiltin(b)
+            if !matches!(reference(predicate)?.resolution(), NameResolution::ResolvedBuiltin(b)
                 if b.builtin() == &BuiltinId::language_core("in")?)
-                || target(r.only(right, &K::TermExpression)?)? != law
+                || target(r.only(right, &K::TermExpression)?)? != citations[0].1.symbol()
             {
                 return Err(invalid());
             }
@@ -4624,7 +4667,7 @@ pub fn check_assertion_instance(
         let [left, op, right] = atom(*formula)?;
         compare(term(left, None)?, op, term(right, None)?)?
     };
-    sequence.assertion = Some((index, goal));
+    sequence.assertion = Some((citations, goal));
     Ok(sequence)
 }
 
@@ -4663,12 +4706,17 @@ fn definitions<'a>(
         let mut environments = BTreeMap::new();
         let mut seen = BTreeMap::new();
         for view in resolver.import_views().iter().rev() {
-            if !originals.remove(view.module()) {
+            // Authenticate directly imported registrations even when the
+            // caller itself is outside the individual checkpoint's replay.
+            let caller = view.module() == resolver.entry()
+                && view.module() != source.module()
+                && originals.len() > 1;
+            if !originals.remove(view.module()) && !caller {
                 continue;
             }
             // A call can be the only edge to a module with no mathematical
             // exports. Follow the original binding, never every visible callee.
-            let references = if algorithms.iter().any(|a| a.module() == view.module()) {
+            let references = if !caller && algorithms.iter().any(|a| a.module() == view.module()) {
                 let references = check_references(resolver, view, None, &[], None)?;
                 for (_, entry) in references.iter() {
                     if let NameResolution::Resolved(target) = entry.resolution()
@@ -4685,6 +4733,9 @@ fn definitions<'a>(
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
+                if caller && row.declaration_kind != "registration" {
+                    continue;
+                }
                 match row.declaration_kind.as_str() {
                     "attribute" | "mode" | "functor" | "predicate" => {}
                     "registration" | "structure" if headers.is_none() => {}
@@ -4697,6 +4748,9 @@ fn definitions<'a>(
                     mizar_session::PackageId::new(&owner.package_id),
                     mizar_session::ModulePath::new(&owner.module_path),
                 );
+                if caller && !originals.contains(&module) {
+                    continue;
+                }
                 let (_, env) = resolver.source(&module).ok_or_else(invalid)?;
                 let mut entries = env
                     .symbols()
@@ -4722,6 +4776,9 @@ fn definitions<'a>(
                 {
                     return Err("checker.registration.origin".into());
                 }
+                if caller {
+                    continue;
+                }
                 // A header can compete for a name without contributing a proof.
                 if entry.kind() == SymbolKind::Theorem && !explicit_theorem(resolver, symbol)? {
                     continue;
@@ -4735,8 +4792,10 @@ fn definitions<'a>(
                     .or_default()
                     .insert(binding.alias().to_owned());
             }
-            imported_registrations.insert(view.module().clone(), registrations);
-            environments.insert(view.module(), (aliases, references));
+            if !caller {
+                imported_registrations.insert(view.module().clone(), registrations);
+                environments.insert(view.module(), (aliases, references));
+            }
         }
         if !originals.is_empty() {
             return Err("checker.registration.origin".into());
