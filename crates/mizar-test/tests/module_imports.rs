@@ -984,6 +984,166 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     for target in [client, &unguarded] {
         check_last_assertion(&w, target, Err("kernel.assertion.unproved"));
     }
+    use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
+    use mizar_syntax::SurfaceNodeKind as K;
+    let collect = |graph: &ModuleResolver| {
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let site = source
+            .arena()
+            .iter()
+            .find(|(_, node)| node.kind() == &K::AssertStatement)
+            .unwrap()
+            .0;
+        let rows = check_assertion_instance(graph, site).map(|sequence| {
+            sequence
+                .items()
+                .iter()
+                .filter(|row| row.kind == DefinitionRole::Assertion)
+                .count()
+        });
+        let proof = mizar_proof::status::check_assertion_instance(
+            graph,
+            snapshot(),
+            &VerifierPolicy::release(),
+            site,
+        );
+        (rows, proof)
+    };
+    let check =
+        |source: &str, target: &str, rows: Result<usize, &str>, result: Result<(), &str>| {
+            w.write("app/src/data.miz", source);
+            assert_eq!(
+                collect(&predicate_client(&w, target)),
+                (rows.map_err(str::to_owned), result.map_err(str::to_owned)),
+                "{source}\n{target}"
+            );
+        };
+    let body = |steps: &str| data.replace("assert x = x;", steps);
+    let unsupported = "algorithms.unsupported_source_types";
+    let reject = |source: &str, reason| check(source, client, Err(reason), Err(reason));
+    let direct = client.replace("by Guarded", "by Match");
+    check(&body(""), &direct, Ok(0), Ok(()));
+    // D2 owns the remaining caller-wide restriction for a direct citation.
+    check(data, &direct, Err(unsupported), Err(unsupported));
+    for (steps, count, result) in [
+        ("", 0, Ok(())),
+        ("assert x = x; assert x = x;", 2, Ok(())),
+        ("var t := x; t := x; assert t = x;", 1, Ok(())),
+        (
+            "assert x = x; assert x <> x;",
+            2,
+            Err("kernel.assertion.unproved"),
+        ),
+    ] {
+        check(&body(steps), client, Ok(count), result);
+        check(
+            &body(steps),
+            &unguarded,
+            Ok(count),
+            result.and(Err("kernel.theorem.unproved")),
+        );
+    }
+    let nested = "if x = x do assert x <> x; end;";
+    for steps in [
+        nested,
+        "if x = x do assert x = x; end;",
+        "assert x = x; if x = x do assert x <> x; end;",
+        "if x = x do assert x <> x; end; assert x = x;",
+        "while x <> x do assert x = x; end;",
+        "const t := x; t := x; assert t = x;",
+        "assert x = x; const t := x; t := x;",
+        "assert x = x; x := x;",
+        "assert x = x; return x;",
+    ] {
+        reject(&body(steps), unsupported);
+    }
+    check(
+        &body(nested),
+        &unguarded,
+        Err(unsupported),
+        Err(unsupported),
+    );
+    reject(&data.replace("identity(x)", "identity(x,y)"), unsupported);
+    let second = "definition let x be set; algorithm nextone(x) -> set do return x; end; end;";
+    reject(
+        &format!(
+            "{data} {}",
+            second.replace("return", &format!("{nested} return"))
+        ),
+        unsupported,
+    );
+    let call = data.replace("return x", "return nextone(x)");
+    reject(&format!("{call} {second}"), "name.unresolved: nextone");
+    check(
+        &format!("{second} {call} theorem Tail: for x being set holds x = x;"),
+        client,
+        Ok(1),
+        Ok(()),
+    );
+    w.write("app/src/helper.miz", second);
+    let imported = format!("import .helper; {call}");
+    check(&imported, client, Ok(1), Ok(()));
+    w.write(
+        "app/src/helper.miz",
+        &second.replace("return", "assert x <> x; return"),
+    );
+    check(&imported, client, Ok(2), Err("kernel.assertion.unproved"));
+
+    w.write(
+        "app/src/support.miz",
+        "definition let x be set; func IdDef: copy(x) -> set equals x; end;
+        theorem Echo: for x being set holds copy(x) = x by IdDef;",
+    );
+    let echo = format!(
+        "import .support as S; {}",
+        body("assert copy(x) = x by S.Echo;")
+    );
+    check(&echo, client, Ok(1), Ok(()));
+    let stale = predicate_client(&w, client);
+    check(
+        &echo.replace("copy(x) =", "copy(x) <>"),
+        client,
+        Ok(1),
+        Err("kernel.assertion.unproved"),
+    );
+    assert_eq!(collect(&stale).1.unwrap_err(), "proof.registration.stale");
+    reject(&echo.replace("S.Echo", "S.Lost"), "name.unresolved: S.Lost");
+    let caller = client.replace(".laws;", ".laws, .support as Caller;");
+    check(
+        &echo.replace("S.Echo", "Caller.Echo"),
+        &caller,
+        Err("name.unresolved: Caller.Echo"),
+        Err("name.unresolved: Caller.Echo"),
+    );
+}
+
+// EN §§12.6.1, 16.5. A dependency can occur outside the selected citation.
+#[test]
+fn assertion_checks_origins_of_expressions_and_prior_claims() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "definition let x be set; pred Same: same(x) means x = x; end;
+        theorem Always: for x being set holds (same x) by Same;",
+    );
+    let support = "definition let x be set; func IdDef: copy(x) -> set equals x; end;
+        theorem Echo: for x being set holds copy(x) = x by IdDef;";
+    for steps in [
+        "assert for u being set holds (same copy(u)) by Same;",
+        "assert copy(x) = x by Echo; assert (same x) by Always;",
+    ] {
+        let client = format!(
+            "import .laws, .support;
+            definition let x be set; algorithm checkit(x) -> set do {steps} return x; end; end;"
+        );
+        w.write("app/src/support.miz", support);
+        check_last_assertion(&w, &client, Ok(()));
+        w.write(
+            "app/src/support.miz",
+            &support.replace("copy(x) =", "copy(x) <>"),
+        );
+        check_last_assertion(&w, &client, Err("kernel.theorem.unproved"));
+    }
 }
 
 // EN §§11.2–4, 12.3–6, 16.5.1. The competing theorem has no definition slot.
