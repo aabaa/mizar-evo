@@ -996,6 +996,85 @@ mod comment_metadata {
         }
     }
 
+    // EN §§15.12, 16.8, 21.6.1. Neither diagnostic takes a semicolon or a host.
+    #[test]
+    fn uniqueness_diagnostics_are_separate_proof_statements() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for diagnostic in ["@eval(z)", "@show_type(z)"] {
+            for (before, after, next) in [
+                ("let w be set; ", "thus thesis;", ConclusionStatement),
+                ("thus thesis; let w be set; ", "", Token),
+                ("", "assume H: z = z;", AssumptionStatement),
+                ("Seen: z = z; ", "@[mark] let w be set;", AnnotatedStatement),
+                (
+                    "@[mark] assume H: z = z; ",
+                    "@eval(f(z))",
+                    StandaloneDiagnosticAnnotation,
+                ),
+            ] {
+                let text =
+                    format!("{UNIQUENESS}{before}{diagnostic} {after} end; {LATER}end; {AFTER}");
+                let (output, _) = capture(&fixture, &text);
+                assert!(output.diagnostics.is_empty(), "{text}");
+                let ast = output.ast.unwrap();
+                let mut proof = ast
+                    .node_views()
+                    .find(|n| {
+                        n.syntax_kind() == ProofBlock
+                            && n.range().start == UNIQUENESS.len() - "proof ".len()
+                    })
+                    .unwrap()
+                    .child_views();
+                let node = proof
+                    .find(|n| n.range().start == UNIQUENESS.len() + before.len())
+                    .unwrap();
+                assert_eq!(node.syntax_kind(), StandaloneDiagnosticAnnotation);
+                assert_eq!(&text[node.range().start..node.range().end], diagnostic);
+                let following = proof.next().unwrap();
+                assert_eq!(following.syntax_kind(), next);
+                assert_eq!(
+                    &text[following.range().start..following.range().end],
+                    if after.is_empty() { "end" } else { after }
+                );
+                assert_eq!(
+                    owner(&ast, FunctorDefinition, text.find(LATER).unwrap()),
+                    Some(DefinitionBlockItem)
+                );
+                assert_eq!(
+                    owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+                    Some(ItemList)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn uniqueness_rejects_broken_diagnostics_and_surplus_ends() {
+        use mizar_frontend::orchestration::DiagnosticCode;
+        let fixture = PackageFixture::new();
+        for marker in ["@eval", "@show_type"] {
+            for (tail, code) in [
+                ("()", "malformed_term_expression"),
+                ("(z", "malformed_annotation"),
+                ("(z) end;", "unrecoverable_input"),
+            ] {
+                let text = format!(
+                    "{UNIQUENESS}thus thesis; let w be set; {marker}{tail} end; {LATER}end; {AFTER}"
+                );
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                assert!(
+                    output
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.code == DiagnosticCode::Syntax(code.into())),
+                    "{text}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn uniqueness_lookahead_skips_nested_proofs_and_local_case_lists() {
         use SyntaxKind::*;
@@ -1104,13 +1183,19 @@ mod comment_metadata {
             "case z = z; end;",
             "suppose z = z; end;",
             "per cases; case z = z; end; suppose z = z; end;",
-            "@eval(z)",
-            "@show_type(z)",
         ] {
             let text = format!(
                 "{UNIQUENESS}thus thesis; let w be set; {boundary} end; {LATER}end; {AFTER}"
             );
             check(&text, "let w", false, ItemList);
+        }
+        for diagnostic in ["@eval(z)", "@show_type(z)"] {
+            for spare in ["", "end; "] {
+                let text = format!(
+                    "{UNIQUENESS}thus thesis; let w be set; {diagnostic} {LATER}end; {spare}{AFTER}"
+                );
+                check(&text, "let w", true, ItemList);
+            }
         }
         let text =
             format!("{UNIQUENESS}let x be set; @[mark] assume H: z = z; {LATER}end; end; {AFTER}");

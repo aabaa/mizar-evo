@@ -1449,10 +1449,11 @@ valid and do not create a recovery node. Ordinary `by` references,
 specification's `correctness_condition` tail uses `justification`.
 
 A bare leading `let` keeps unannotated `let` and `assume` statements in a
-`uniqueness proof`. At the first introduction outside that path, skip attachment
-annotations and look ahead once without consuming tokens. Require a same-depth `end;` before
-a declaration, correctness clause, item, unrelated case branch or EOF.
-Skip complete nested blocks. Standalone diagnostics remain separate boundaries.
+`uniqueness proof`. At the first other introduction or standalone diagnostic,
+look ahead once without consuming tokens. Skip attachment annotations and complete
+nested blocks. Require a same-depth `end;` before a declaration, correctness clause,
+item, unrelated case branch or EOF. Check for nonempty, matched parentheses on
+`@eval` and `@show_type`. Read each diagnostic as a separate proof statement.
 Keep definition synchronization on uncertainty or a prepass missing `end`.
 
 Task 23 recovery reuses existing diagnostics. Missing attribute labels,

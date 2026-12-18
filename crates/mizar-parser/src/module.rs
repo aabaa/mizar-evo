@@ -2664,13 +2664,14 @@ impl Parser {
             }
             if stop_at_definition_content_start && self.is_definition_content_start_at(cursor) {
                 let head = self.skip_annotations(cursor);
+                let introduction = self.is_reserved_word_at(head, "let")
+                    || self.is_reserved_word_at(head, "assume");
                 if !uniqueness
-                    || !(self.is_reserved_word_at(head, "let")
-                        || self.is_reserved_word_at(head, "assume"))
+                    || !(introduction || self.is_standalone_diagnostic_annotation_start_at(cursor))
                 {
                     break;
                 }
-                if !(local_end || leading_let && head == cursor) {
+                if !(local_end || leading_let && introduction && head == cursor) {
                     if !self.has_local_uniqueness_end(head) {
                         break;
                     }
@@ -2710,11 +2711,10 @@ impl Parser {
         cursor
     }
 
-    fn has_local_uniqueness_end(&self, start: usize) -> bool {
+    fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
         let mut depth = 0;
         let mut case_head = None;
-        let tokens = &self.request.tokens;
-        for cursor in start..tokens.len() {
+        for cursor in start..self.request.tokens.len() {
             if self.is_end_keyword_at(cursor) {
                 if !self.is_semicolon_at(cursor + 1) {
                     return false;
@@ -2726,6 +2726,18 @@ impl Parser {
                 continue;
             }
 
+            // Check the diagnostic's nonempty delimiters here. The statement
+            // parser owns the term and leaves the following statement untouched.
+            if depth == 0
+                && self.is_standalone_diagnostic_annotation_start_at(cursor)
+                && self
+                    .predicate_parentheses_end_at(cursor + 1)
+                    .is_none_or(|(close, _)| close == cursor + 2)
+            {
+                return false;
+            }
+
+            let tokens = &self.request.tokens;
             if depth == 0 {
                 // Only branches belonging to a local per cases are nested.
                 if self.is_case_branch_keyword_at(cursor) {
@@ -2743,9 +2755,6 @@ impl Parser {
                     case_head = Some(cursor);
                 } else if cursor > start && self.is_semicolon_at(cursor - 1) {
                     case_head = None;
-                }
-                if self.is_standalone_diagnostic_annotation_start_at(cursor) {
-                    return false;
                 }
             }
 
