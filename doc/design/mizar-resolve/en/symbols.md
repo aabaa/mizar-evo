@@ -627,9 +627,9 @@ not implement a production lexical-summary provider.
 
 ### Source lexical contribution producer
 
-For a functor with consecutive property clauses, require activation at the end
-of the last clause in that definition block. The suffixes retain local identities
-without introducing lexical declarations.
+Require exact functor activation at the end of its consecutive suffix in the
+same block. Include correctness clauses for `means` and property clauses for
+either style. Properties retain local identities. Neither clause adds notation.
 
 `SymbolCollectionResult::source_notation_view(frontend)` returns a getter-only `SourceNotationView` bound to exact retained source identity/hash. It validates the complete notation/operator inventory, genuine frontend correspondence, unrecovered owners and exact declaration/activation mappings, including original-input offsets. Each piece retains its resolver owner, visibility and relations; private declarations and earlier operator events remain local. No AST or mutable environment is retained. Standalone events require an already-active authenticated local functor/arity; inactive or imported-only targets withhold the whole local notation view.
 

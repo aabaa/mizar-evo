@@ -3582,8 +3582,8 @@ impl SymbolCollectionResult {
         };
         let locals = frontend.tokens.local_declarations();
         let pairs = self.pair_local_lexical_declarations(locals, map)?;
-        // The lexer activates a functor after its consecutive property
-        // clauses. These shells have local identities but no notation.
+        // The lexer activates a functor after its consecutive correctness
+        // and property clauses. Only properties have separate local identities.
         let mut activation_ends = BTreeMap::new();
         let mut properties = BTreeSet::new();
         for block in ast
@@ -3598,9 +3598,17 @@ impl SymbolCollectionResult {
                     item
                 };
                 match item.kind() {
-                    SurfaceNodeKind::FunctorDefinition => functor = Some(item.range().end),
+                    SurfaceNodeKind::FunctorDefinition => {
+                        let means = item
+                            .child_views()
+                            .any(|n| n.kind() == &SurfaceNodeKind::FormulaDefiniens);
+                        functor = Some((item.range().end, means));
+                    }
+                    SurfaceNodeKind::CorrectnessCondition if matches!(functor, Some((_, true))) => {
+                        activation_ends.insert(functor?.0, item.range().end);
+                    }
                     SurfaceNodeKind::PropertyClause => {
-                        activation_ends.insert(functor?, item.range().end);
+                        activation_ends.insert(functor?.0, item.range().end);
                         properties.insert(item.range().start);
                     }
                     _ => functor = None,

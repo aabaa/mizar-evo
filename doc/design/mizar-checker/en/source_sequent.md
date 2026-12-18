@@ -188,6 +188,13 @@ static distinctions. A nested claim becomes visible after its block.
 Keep local references separate from earlier item citations and close every
 block with one `thus thesis` and optional `by`. Reject unsupported steps.
 
+For a `means` Functor, `DefinitionItem::correctness` keeps separate existence
+and uniqueness steps on the immediate owner. Resolve `by` and proof blocks
+in its original context with the pending name and label removed. Each block
+starts with fresh local labels. Candidate set slots follow the formals and
+precede source quantifiers. Match the uniqueness assumption against the two
+candidate conditions in order, including their dependent result guards.
+
 ### Signed registration views
 
 Conditional and functorial registrations keep their resolved subject and lower
@@ -249,6 +256,8 @@ indirect citations. Whole-entry staging retains the executable check.
 A quantified checkpoint checks references across the module and abstracts
 current values by lexical binding. Check writes in its body up to the site
 and through enclosing loops for mutable targets and set operands.
+Refuse reads and writes that would substitute an outer declaration for an
+unrepresented loop index, element or `processed` binder.
 No caller transitions or dependency assertions become premises.
 Individual success grants no execution authority.
 
