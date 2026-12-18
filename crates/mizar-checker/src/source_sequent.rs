@@ -1878,6 +1878,60 @@ pub struct DefinitionItem {
     pub original: Option<DefinitionExpr>,
     pub citations: Vec<usize>,
     pub properties: Vec<String>,
+    /// Explicit existence and uniqueness steps, in that order, on this owner only.
+    pub correctness: [Option<Vec<DefinitionStep>>; 2],
+}
+
+impl DefinitionItem {
+    // Match the source proof skeleton. Kernel independently reconstructs
+    // the obligations from the original declaration before replay.
+    fn candidate(&self, slot: usize) -> Result<DefinitionExpr, String> {
+        use DefinitionExpr::*;
+        fn bind(e: &mut DefinitionExpr, slot: usize) {
+            let visit = |e: &mut DefinitionExpr| bind(e, slot);
+            match e {
+                It => *e = Var(slot),
+                Var(_) | True | EmptySet => {}
+                Enumeration(xs) => {
+                    *xs = std::mem::take(xs)
+                        .into_iter()
+                        .map(|mut x| {
+                            visit(&mut x);
+                            x
+                        })
+                        .collect();
+                }
+                App(_, xs) => xs.iter_mut().for_each(visit),
+                Constructor(_, xs, ys) => xs.iter_mut().chain(ys).for_each(visit),
+                Select(_, xs, _, base) => {
+                    xs.iter_mut().for_each(visit);
+                    visit(base);
+                }
+                Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Not(a) | All(_, a) | Exists(_, a) => visit(a),
+            }
+        }
+        let mut p = self
+            .cases
+            .iter()
+            .map(|(guard, body)| {
+                if *guard == True {
+                    body.clone()
+                } else {
+                    Implies(guard.clone().into(), body.clone().into())
+                }
+            })
+            .reduce(|a, b| And(a.into(), b.into()))
+            .ok_or_else(invalid)?;
+        if self.result_guard != True {
+            p = And(self.result_guard.clone().into(), p.into());
+        }
+        bind(&mut p, slot);
+        Ok(p)
+    }
 }
 
 /// Opaque edition-bound candidate. No fact is active before Kernel checking.
@@ -3434,6 +3488,39 @@ impl<'a> Definitions<'a> {
         Ok(steps)
     }
 
+    fn correctness(&mut self, id: Id, order: usize) -> Result<(), String> {
+        // Reopen the declaration context, including the prefix used by qua views.
+        let mut item = self.items.pop().ok_or_else(invalid)?;
+        let root = self.roots.pop().ok_or_else(invalid)?;
+        self.pending = Some((S::Functor, root.head.clone()));
+        let header = self.header.take();
+        let steps = if self.r.kind(id)? == &K::ProofBlock {
+            // Formals occupy 0..n. Source quantifiers start above the arena.
+            let x = item.parameters.len();
+            self.quantified.insert(x, (Radix::Set, true));
+            let goal = if order == 0 {
+                E::Exists(x, item.candidate(x)?.into())
+            } else {
+                let y = x + 1;
+                self.quantified.insert(y, (Radix::Set, true));
+                let pair = E::And(item.candidate(x)?.into(), item.candidate(y)?.into());
+                let equality = E::Eq(E::Var(x).into(), E::Var(y).into());
+                let implication = E::Implies(pair.into(), equality.into());
+                E::All(x, E::All(y, implication.into()).into())
+            };
+            self.proof(id, &goal, &mut vec![], &mut false)?
+        } else {
+            let (citations, facts) = self.citations(id, &[])?;
+            vec![DefinitionStep::Thus { citations, facts }]
+        };
+        self.header = header;
+        self.pending = None;
+        item.correctness[order] = Some(steps);
+        self.items.push(item);
+        self.roots.push(root);
+        Ok(())
+    }
+
     fn refinement(&self, head: &str, qualified: bool, coherence: Id) -> Result<E, String> {
         let parts = self.r.children(coherence, &K::CoherenceCondition)?;
         let target = match parts.as_slice() {
@@ -3564,6 +3651,7 @@ impl<'a> Definitions<'a> {
             original: None,
             citations: vec![],
             properties: vec![],
+            correctness: [None, None],
         };
         let mut infix = false;
         let mut head = String::new();
@@ -4753,6 +4841,7 @@ fn read_definitions(
                             original: None,
                             citations,
                             properties: vec![],
+                            correctness: [None, None],
                         });
                         facts.push(assertion);
                     }
@@ -4864,6 +4953,7 @@ fn read_definitions(
                 original: None,
                 citations: vec![],
                 properties: vec![],
+                correctness: [None, None],
             });
             continue;
         }
@@ -4895,11 +4985,14 @@ fn read_definitions(
                         .last_mut()
                         .filter(|_| owner)
                         .ok_or("checker.definition.suffix")?;
-                    let [kw, semi] = r.parts(part, r.kind(part)?)?;
-                    r.tokens(&[(semi, ";")])?;
-                    let name = r.text(kw)?.to_owned();
+                    let [kw, proof @ .., semi] = r.nodes(part)? else {
+                        return Err(invalid());
+                    };
+                    r.tokens(&[(*semi, ";")])?;
+                    let name = r.text(*kw)?.to_owned();
                     if r.kind(part)? == &K::PropertyClause {
-                        if item.kind != S::Functor
+                        if !proof.is_empty()
+                            || item.kind != S::Functor
                             || !matches!(name.as_str(), "commutativity" | "idempotence")
                             || item.properties.contains(&name)
                             || d.roots
@@ -4918,6 +5011,11 @@ fn read_definitions(
                         };
                         if !item.properties.is_empty() || correctness.is_some_and(|n| n >= order) {
                             return Err("checker.definition.suffix".into());
+                        }
+                        match proof {
+                            [] => {}
+                            [id] if order < 2 => d.correctness(*id, order)?,
+                            _ => return Err("checker.definition.suffix".into()),
                         }
                         correctness = Some(order);
                     }

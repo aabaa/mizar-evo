@@ -1040,6 +1040,14 @@ the other application equals the cited constructor at its own arguments.
 
 `check_definitions` checks each [sealed item](../../mizar-checker/en/source_sequent.md#local-definitions) against its admitted prefix under the processor TG basis. Check nested domains, result guards and independent inhabitation separately. Conditional descriptions require pairwise agreement under simultaneous guards. Specialized guarded equations and predicate equivalences are available only after admission. Propositional entailment uses the finite ordinal checker with opaque atoms and equality reflexivity and symmetry.
 
+For an implicit Functor, rebuild the result guard and every guarded branch
+at each fresh candidate. Prove existence and pairwise equality independently
+under all input guards and the explicit assumption. A direct citation can
+match the closed obligation. In a block the domain is available separately
+from numbered local facts. Replay every supplied proof even for constructive
+descriptions. Only a successful construction can cover an omitted proof.
+Overlap, property, formation and inhabitation checks remain independent.
+
 Replay explicit blocks before simplifying the goal. Check each witness term
 under the local context even for a vacuous binder, then substitute it into
 the entire existential body including its guard. Check every child before
