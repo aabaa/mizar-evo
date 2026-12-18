@@ -542,16 +542,18 @@ fn algorithm_assertion_replays_one_complete_imported_instance() {
         var v := y;
         if x = y do v := x; assert first(v,v) = last_of(v,v) by L.Same; end;
         return v; end; end;";
-    let check = |graph: &ModuleResolver| {
+    let site = |graph: &ModuleResolver| {
         let (entry, _) = graph.source(graph.entry()).unwrap();
-        let site = entry
+        entry
             .arena()
             .iter()
             .find(|(_, n)| n.kind() == &K::AssertStatement)
             .unwrap()
-            .0;
-        check_assertion_instance(graph, snapshot(), &VerifierPolicy::release(), site)
+            .0
     };
+    let release = VerifierPolicy::release();
+    let check =
+        |graph: &ModuleResolver| check_assertion_instance(graph, snapshot(), &release, site(graph));
     let fresh = |text: &str| check(&predicate_client(&w, text));
     fresh(client).unwrap();
     let args = client.replace("v,v", "x,x");
@@ -595,6 +597,28 @@ fn algorithm_assertion_replays_one_complete_imported_instance() {
     }
     let graph = predicate_client(&w, client);
     let warm = w.load(client, &saved_summaries(&graph)).unwrap();
+    check(&warm).unwrap();
+    let site = site(&warm);
+    let denied = release.clone().with_checker_schema_version(2);
+    assert_eq!(
+        check_assertion_instance(&warm, snapshot(), &denied, site).unwrap_err(),
+        "proof.definition.policy"
+    );
+    let other = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "05".repeat(32)
+    ))
+    .unwrap();
+    assert_eq!(
+        check_assertion_instance(&warm, other, &release, site).unwrap_err(),
+        "proof.registration.stale"
+    );
+    for file in ["app/Cargo.toml", "app/Cargo.lock", path] {
+        let original = fs::read_to_string(w.root.join(file)).unwrap();
+        w.write(file, &format!("{original}\n"));
+        assert_eq!(check(&warm).unwrap_err(), "proof.registration.stale");
+        w.write(file, &original);
+    }
     check(&warm).unwrap();
     w.write("app/src/client.miz", &args);
     assert_eq!(check(&warm).unwrap_err(), "proof.registration.stale");
@@ -2526,6 +2550,80 @@ fn imported_membership_keeps_the_callers_variable_free() {
         &client.replace("holds h in A", "holds h in A iff h = B"),
     );
     check(&good).unwrap();
+}
+
+#[test]
+fn entry_references_and_inferred_selectors_stay_together() {
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/provider.miz",
+        "definition struct Leaf where field payload -> set; end; end;
+         definition let a be Leaf; algorithm pick(a) -> Leaf do return a; end; end;",
+    );
+    let client = "import .provider as P;
+        definition let x be Leaf; algorithm plain(x) -> Leaf do return P.pick(x); end;
+        algorithm read(x) -> set do const P := P.pick(x); return P.payload; end; end;";
+    let fresh = predicate_client(&w, client);
+    let query = |g: &ModuleResolver| g.references_and_selectors(g.entry(), None).unwrap();
+    let (source, _) = fresh.source(fresh.entry()).unwrap();
+    let plain = source
+        .arena()
+        .iter()
+        .find(|(_, n)| n.kind() == &K::AlgorithmDefinition)
+        .unwrap()
+        .0;
+    let restricted = fresh.references_in(Some(plain)).unwrap();
+    assert_eq!(restricted.len(), 1);
+    let expected = query(&fresh);
+    assert_eq!(expected.0.len(), 2);
+    assert_eq!(expected.1.values().collect::<Vec<_>>(), ["P"]);
+    assert_eq!(fresh.references().unwrap_err(), "name.hidden-qualifier: P");
+    assert_eq!(check_module_references(&fresh).unwrap(), expected.0);
+
+    let graph = w.load(client, &BTreeMap::new()).unwrap();
+    let debug = format!("{graph:?}");
+    let provider = &graph.import_views()[0];
+    let dependency =
+        |g: &ModuleResolver| g.references_and_selectors(provider.module(), None).unwrap();
+    assert_ne!(provider.module(), graph.entry());
+    assert_ne!(dependency(&graph), expected);
+    assert_eq!(graph.references_in(Some(plain)).unwrap(), restricted);
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                barrier.wait();
+                assert_eq!(query(&graph), expected);
+            });
+        }
+    });
+    let (mut table, mut selectors) = query(&graph);
+    let duplicate = table.iter().next().unwrap().1.clone();
+    table.insert(duplicate);
+    selectors.clear();
+    assert_eq!(query(&graph), expected);
+    assert_eq!(graph.references().unwrap_err(), "name.hidden-qualifier: P");
+    assert_eq!(check_module_references(&graph).unwrap(), expected.0);
+    assert_eq!(graph.references_in(Some(plain)).unwrap(), restricted);
+    assert_eq!(dependency(&graph), dependency(&fresh));
+    assert_eq!(format!("{graph:?}"), debug);
+    assert_eq!(saved_summaries(&graph), saved_summaries(&fresh));
+    assert_eq!(
+        module_summary_json(graph.summary()).unwrap(),
+        module_summary_json(fresh.summary()).unwrap()
+    );
+
+    let bad = predicate_client(
+        &w,
+        &client.replace("const P := P.pick", "const P := P.lost"),
+    );
+    let debug = format!("{bad:?}");
+    for _ in 0..2 {
+        assert_eq!(bad.references().unwrap_err(), "name.unresolved: P.lost");
+        assert_eq!(bad.references_in(Some(plain)).unwrap(), restricted);
+    }
+    assert_eq!(format!("{bad:?}"), debug);
 }
 
 #[test]
