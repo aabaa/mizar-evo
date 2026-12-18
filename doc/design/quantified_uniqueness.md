@@ -216,3 +216,99 @@ Defer any change to cross-item recovery to a separate Parser decision. Require c
 Later and After on balanced controls, and preserve rejection on damaged input. Keep all other correctness paths, proof rules and admission checks unchanged. Recheck the
 [imported leading introductions](../../crates/mizar-test/tests/module_imports.rs#L423-L453) and both Formal paths.
 The proposal predicts syntax progress only. Collection, Step reuse and Kernel results require separate evidence.
+
+## P6 — Reusing the specialized Step
+
+[Owner R4 supplement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845933365) · [Formal #60](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7841872140) · [Four theorem controls](https://github.com/aabaa/mizar-evo-formal/blob/e456ba61f4618202ab3af40eadf430949078175d/tests/parsing/subsettrans/quantified-uniqueness.md#first-stops)
+
+**Step reaches the Kernel intact.** Keep can supply an instance of a universal law. Step already
+is that instance, but the terminal proof has no corresponding whole-implication check up to binder
+renaming. In `close` the Kernel opens the implication even before it normalizes the goal.
+
+### Observed on 1938115c
+
+Repeat the [scratch procedure](#reconstructing-the-first-stop) with the processor at
+[1938115c](https://github.com/aabaa/mizar-evo/commit/1938115cb22105308ef2a9b3a550a637b54f5287)
+(tree `1cc87177`), four build jobs and dev debug level 2. The #121 launcher still generates its inputs
+on D3. Rebuilding the two probes against this processor and running [#123's recipe](https://github.com/aabaa/mizar-evo-formal/pull/123)
+reproduced the published digest across all 136 cases. The four rows below cover Left, Right and Get,
+local and linked, with 24 and 211 collected respectively. All twelve refusals first report
+`kernel.theorem.unproved` at the final theorem. The child proof of Step succeeds in all 24.
+
+Write T for z = z (k = k for Get), M for (P(x) ∧ P(y)) → x = y and U for ∀x,y M.
+Keep proves T ∧ U from At and both definition citations. After [introducing x,y](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules),
+Step proves T ∧ M by Keep. Here, At, Keep and Step are in scope. At the last
+[block call](../../crates/mizar-kernel/src/checker.rs#L5686-L5702) there are no ambient guards or item citations.
+Only the listed labels supply premises. Subscripts s and g distinguish Step's and the goal's binder IDs.
+
+| Last step | Cited premises | Remaining goal | First normalized premises ⊢ goal | First decisive branch |
+|---|---|---|---|---|
+| check-step | Keep | T ∧ Mᵍ | U ⊢ Mᵍ | Instantiate U at x,y. Pass |
+| check-matrix | Step, Keep | T ∧ Mᵍ | Mˢ, U ⊢ Mᵍ | Skip Mˢ as a universal source, instantiate U. Pass |
+| specialize-again | Step | T ∧ Mᵍ | Mˢ ⊢ Mᵍ | No U remains to instantiate. Open Mᵍ in `prove_from`. Refused |
+| close | Step | Mᵍ | Mˢ, Pᵍ(x), Pᵍ(y) ⊢ x = y | `theorem` opens Mᵍ before `prove_from`. Refused |
+
+1. [Replay](../../crates/mizar-kernel/src/checker.rs#L5847-L5874) sees a conjunction as each cited fact.
+   None has a leading universal. The first three goals stay wrapped. In `close` the exposed implication
+   immediately contributes its antecedent and leaves equality. This is the first difference from `specialize-again`.
+2. [Normalization](../../crates/mizar-kernel/src/checker.rs#L6588-L6647) makes T true and removes it.
+   P retains both branches shown [above](#reproduction-boundary), with equality operands ordered
+   (in Get the inner equality reads r = v). In the first three rows the
+   [first successful test](../../crates/mizar-kernel/src/checker.rs#L6728-L6735), when available, is
+   [universal_instance](../../crates/mizar-kernel/src/checker.rs#L6480-L6492). It infers both candidates
+   from the equality and compares the entire substituted law modulo α-renaming. This also proves Step.
+   Dropping Keep removes exactly that route. Mˢ has no leading `All`, and the direct `known` check
+   for a whole goal here only covers `All` and `Exists`.
+3. [Boolean consequence](../../crates/mizar-kernel/src/checker.rs#L5458-L5497) first tries structural
+   containment. Comparing the normalized traces by binder depth with all free IDs and symbols fixed
+   gave Mˢ ≡α Mᵍ but Mˢ ≠ Mᵍ in every row citing Step (reassemble the implication in `close`).
+   For example, Left local `specialize-again` has first existential IDs 11974 and 11627.
+   The propositional fallback keys quantified subformulas structurally. Its first atom counts in table
+   order were 10, 16, 15, 15 for either coordinate and 12, 20, 19, 19 for Get. All exceed
+   [six](../../crates/mizar-kernel/src/checker.rs#L4993-L5002), including the successes.
+4. [Opening Mᵍ](../../crates/mizar-kernel/src/checker.rs#L6875-L6878) in `specialize-again` now gives
+   the same sequent shape as `close`. Both disjunctive guards are present at the first equality attempt.
+   [Guarded equality](../../crates/mizar-kernel/src/checker.rs#L6780-L6798) lacks a two-binder law.
+   It never gets to the structural guard comparison described for the earlier expanded proofs.
+   Subsequent case splitting fails to close the proof.
+
+To inspect with GDB, filter `block` at line 5700 by index 23 or 210. Compare the last two calls
+(Step child and terminal) at 5855, normalized assumptions and goal at 6729, atom count at 4998,
+instance comparison and success at 6491 and 6734, and decomposition at 6876, 6884 and 6908.
+
+### One-theorem reduction
+
+Use either indexed probe with an import-free entry. Substitute B(r) with
+`(((ex a being set st a in z) & x in z) implies r in w)` in these fragments, in order.
+
+| Part | Source |
+|---|---|
+| Goal | `theorem Replay: for z, w being set st z in w holds ex t being set st for x being set holds t = t & B(t)` |
+| Input | `proof let z, w be set; assume H: z in w;` |
+| Keep | `Keep: (z = z & (for x being set holds B(z))) proof thus thesis by H; end;` |
+| Specialize | `take z; let x be set; Step: (z = z & B(z)) proof thus thesis by Keep; end;` |
+| Finish | `thus thesis by Step; end;` |
+
+Both probes collected one. Keep or Step, Keep at the finish passes. Step alone fails with
+`kernel.theorem.unproved`, also after deleting only `t = t &` from the goal. Both failures have four
+atoms at the first normalized check. Assign true to x ∈ z and the goal's existential, false to
+z ∈ w and Step's existential. This satisfies the abstract premise while falsifying the goal.
+The atom limit alone cannot explain the failure. Replacing every `(ex a being set st a in z)`
+by `w in z` makes both Step-only forms pass. Omitting the final citation in the wrapped form
+fails for both guards. Retain [the take](../../crates/mizar-checker/src/source_sequent.rs#L3852-L3862)
+to reach Kernel replay.
+
+**Phase boundary.** The definition probe `def-close` still stops at syntax as recorded
+[above](#reconstructing-the-first-stop). P4 concerns syntax-clean definition variants that stop
+[in collection](../../crates/mizar-checker/src/source_sequent.rs#L3459-L3482) before reporting a sequence.
+Neither supplies a terminal Kernel trace. P6 establishes no cause for those stops or admission of a definition.
+
+### Candidate for separate review
+
+Try matching a complete normalized implication against the same admitted premises modulo
+[α-renaming](../../crates/mizar-kernel/src/checker.rs#L6457-L6476). For a wrapped goal, review extending
+the existing `known` test to implications. For a bare implication, review the same comparison before
+`theorem` opens it. The first change alone would miss `close`. Predict recovery only for intact
+matches. Require unchanged citation scope, both guards, free inputs, binder scope and normalization
+bounds. Test uncited, captured, changed-input and missing-guard cases without alternative proofs.
+Neither change, its cost nor downstream effects have been tested.
