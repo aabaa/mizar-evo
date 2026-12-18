@@ -108,3 +108,111 @@ Replay each mutation independently on both routes, check the passing prefix and 
 | Capture a free input, change z or (R,k), exchange coordinates, merge independent witnesses, or leave a matching fact uncited | Require an intact-match miss and rejection in isolated invalid sequents with no alternative proof. Include a matching law hidden under a disjunction. |
 
 No implementation, pin change, original-source credit or downstream validation follows from these comparisons.
+
+## 2026-12-19 R4 — Introductions inside a uniqueness proof
+
+[Processor request](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845006071) · [Formal handoff](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7844990878) · Independent of [#183](https://github.com/aabaa/mizar-evo/pull/183)
+
+**The first token of the proof decides who owns every later introduction.**
+On [e4807708](https://github.com/aabaa/mizar-evo/blob/e480770877f791405b6df26a68162af5955bf6b7/crates/mizar-parser/src/module.rs#L2639-L2674),
+`candidates` is set once on entry to definition reasoning. It requires `uniqueness` two tokens back,
+an immediate `let` and no `MissingEnd` anywhere in the diagnostics so far.
+Both [keywords also start definition content](../../crates/mizar-parser/src/module.rs#L16279-L16299).
+Without the exception the loop breaks before statement parsing. Returning from a nested proof never resets that choice.
+
+[§16.8](../spec/en/16.theorems_and_proofs.md#168-complete-syntax-ebnf) gives uniqueness an ordinary justification.
+Its proof repeats annotated statements. [§15.12](../spec/en/15.statements.md#1512-complete-syntax-ebnf)
+allows generalization and assumption at each position. The [parser description](mizar-parser/en/grammar.md#task-23-definition-blocks-and-attribute-definitions)
+covers only the leading-`let` case. Whether an introduction fits the remaining goal belongs to
+[§16.3.3](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules) and [§16.6.1](../spec/en/16.theorems_and_proofs.md#1661-existence-and-uniqueness).
+
+### Reconstructing the first stop
+
+Use the [Formal launcher inputs](https://github.com/aabaa/mizar-evo-formal/blob/5cf772304bf5f58153b8389f906139a5cc044fca/tests/parsing/subsettrans/quantified-uniqueness.md#reproduction-and-scope)
+and [#123 recipe](https://github.com/aabaa/mizar-evo-formal/pull/123). I reused the checksum-verified
+`33c2a71e` scratch inputs and generated probe sources with the frozen `ee847da5` bodies.
+In a fresh copy, point the probe's sibling processor directory at e4807708, build `direct` and `imported`
+offline with the locked probe manifest and a fresh target, then run the recipe there.
+All 136 input, output, error and status records together matched #123's published digest.
+For local syntax, also inspect diagnostics, witness presence and the AST snapshot immediately after
+[the frontend call](https://github.com/aabaa/mizar-evo-formal/blob/33c2a71ebaf357dbef4752ec4000f3029302f7f6/tests/parsing/subsettrans/comparison/direct.rs#L57-L66).
+
+Each row held for PcLeft, PcRight and PcGet on both paths. Keep the trailing conclusion and citations.
+L is `let x, y be set;`. Use `Seen: i = i;` for a simple claim and `assume H: i = i;` for A,
+with i = z for the projections and k for Get. Law and Keep each end in a nested proof.
+Start from `def-let` for Law and `def-close` for Keep, retaining Step in the latter.
+
+| Uniqueness body in source order | Local first stop | Linked first stop |
+|---|---|---|
+| Move L before Law | Proof, 25 collected | Proof, 212 collected |
+| Replace L with A and put A first | Syntax at A | Syntax at A |
+| Insert Seen before the initial L or A in those two variants | Syntax at L or A | Syntax at L or A |
+| Law then L (original `def-let`), or replace L with A | Syntax at L or A | Syntax at L or A |
+| Law, Keep, L (original `def-close`), or insert A just before L | Syntax at L or A | Syntax at L or A |
+| Move L first, insert A after Law or after Law and Keep | Collection | Collection |
+| Same, replacing reflexivity in A with both guards verbatim from the expanded theorem | Collection | Collection |
+| Law, Keep, conclude by Keep without L or Step (`def-project`) | Proof, 25 collected | Proof, 212 collected |
+
+- **Syntax.** The first diagnostic is `missing_end` on the keyword, anchored to the outer proof.
+  In the local tree the inserted recovery point lies beyond the truncated proof's range.
+  This violates [metadata containment](../../crates/mizar-frontend/src/orchestration.rs#L818-L843).
+  [Lowering](../../crates/mizar-resolve/src/resolved_ast.rs#L685-L703) reports `missing source witness`.
+  Linked loading surfaces `frontend` syntax directly. Neither reaches collection.
+- **Collection.** Local syntax is clean with a witness and linked loading succeeds. Both return
+  `subset.source.unsupported_or_inconsistent` before a sequence is reported. The [collector](../../crates/mizar-checker/src/source_sequent.rs#L3459-L3482)
+  requires exact antecedent equality. Reflexivity is a negative control. The expanded guards' precise rejection site remains open.
+- **Proof.** Both paths report `kernel.definition.uniqueness`. No target declaration was admitted.
+- **Separate Step control.** The theorem variants collect 24 locally and 211 linked. With the same Step claim,
+  finishing the guarded conjunction by Keep or Step and Keep passes (`check-step`, `check-matrix`).
+  Step alone fails with `kernel.theorem.unproved` (`specialize-again`). Closing the original goal by Step
+  also fails (`close`). Neither result diagnoses the uncollected `def-close`.
+
+### Recovery and following declarations
+
+Join these fragments in order for a local reduction.
+
+| Part | Source fragments |
+|---|---|
+| Definition | `definition let z be set;` · `func IdDef: ident(z) -> set means it = z;` · `existence proof take z; thus thesis; end;` |
+| Proof | `uniqueness proof` · L · `assume Both: x = z & y = z;` · `thus thesis by Both;` · `end;` |
+| Suffix | `func Later: later(z) -> set equals ident(z);` · `end;` · `theorem After: for z being set holds ident(z) = z by IdDef;` |
+
+The baseline checks all three declarations, as does inserting `Seen: z = z proof thus thesis; end;`
+between L and Both. A bare `Seen: z = z;` there parses but stops in collection. Put either Seen **before** L
+and the parser inserts a missing end at L, reads it as a definition parameter and closes the definition
+at the proof's real end. Later loses its functor node. After remains a top-level theorem.
+
+The [block prepass](../../crates/mizar-parser/src/recovery.rs#L68-L124) counts openers across the input.
+For the uncompensated omissions below the merged diagnostics start with lexical `ScopeSkeleton(MissingEnd)`.
+The table follows the parser's recovery nodes and AST ownership. Every damaged input stopped before collection.
+
+| Change to the baseline | First proof recovery | Later and After |
+|---|---|---|
+| Delete the uniqueness end | At L, reclassified as a definition parameter | Later stays inside, After outside |
+| Instead leave only `thus thesis;` in that unterminated proof | At `func`, or at an intervening `let w be set;` or `assume Eq: z = z;` | Intervening content belongs to the definition. Both declarations retain their owners |
+| Omit the inner end of nested Seen placed before L | Inner proof takes L, Both and the real proof end. Outer recovery at `func` | Both retain their owners |
+| Delete only the definition end, or append an unrelated unclosed `definition` to the intact file | At L even though its proof is closed | Later loses its functor node, After stays outside |
+| Delete both ends | At L | Later and After both fall inside the definition |
+| After `thus thesis;` with neither end, replace the suffix by a fresh complete definition then a theorem | At `definition` | The new block becomes a placeholder and the theorem stays inside the first definition |
+
+Also add an extra `end;` immediately before After in the two intervening-content cases.
+The count now balances, yet the first syntax error is still at the intervening keyword.
+Both introductions remain outside the proof and both declarations retain their owners.
+
+The [outer loop](../../crates/mizar-parser/src/module.rs#L3073-L3104) continues to an end or EOF.
+Stopping the proof alone cannot guarantee the next item's ownership. Repeated local snapshots and diagnostics agreed.
+
+### Minimal parser proposal for review
+
+Replace the first-token restriction with a local check for the newly eligible cases.
+Keep the uniqueness context, the existing leading-L path, the missing-end veto and the per-statement
+test for just `let` and `assume`. At the first ambiguous introduction in a proof that starts with another statement,
+check once for a closing `end;` at this proof's depth before a hard boundary. Skip complete nested
+blocks. Stop at a definition-only head such as `func`, another correctness clause, an item, a case
+boundary or EOF. On uncertainty keep the current synchronization point. Never let the scan consume input.
+A global count alone would wrongly take the intervening content in the compensated cases above.
+
+Defer any change to cross-item recovery to a separate Parser decision. Require clean proof children and intact
+Later and After on balanced controls, and preserve rejection on damaged input. Keep all other correctness paths, proof rules and admission checks unchanged. Recheck the
+[imported leading introductions](../../crates/mizar-test/tests/module_imports.rs#L423-L453) and both Formal paths.
+The proposal predicts syntax progress only. Collection, Step reuse and Kernel results require separate evidence.
