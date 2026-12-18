@@ -244,10 +244,13 @@ Independently traverse every body and compare its direct assertion sites in
 order with the emitted goals. Require the same original declaration, statement
 position, formula, justification, input binders and preceding facts.
 Reject nested assertions and missing, duplicate or reordered obligations.
-If the cited module contains an assertion, `check_set_module` checks the
-entire caller. Unsupported caller syntax, including the selected quantifier,
-can stop collection before proof. Replay checks assertions in mathematical
-dependencies before the goal. Algorithm bodies supply no mathematical premises.
+Check dependency assertions before the selected goal for both direct and
+indirect citations. Whole-entry staging retains the executable check.
+A quantified checkpoint checks references across the module and abstracts
+current values by lexical binding. Check writes in its body up to the site
+and through enclosing loops for mutable targets and set operands.
+No caller transitions or dependency assertions become premises.
+Individual success grants no execution authority.
 
 For a named predicate, collect single-citation claims and transitions in the
 same statement list, back to the nearest plain const or unsupported control.

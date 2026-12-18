@@ -903,8 +903,8 @@ fn algorithm_assertion_checks_quantifier_scope() {
     check("for u,v being set holds (same u,v) by Guarded", unproved);
 }
 
-// EN §§14.4, 20.4.2, 20.13.3. Cite the theorem through a separate module so
-// its mixed dependency reaches the Kernel before the selected goal.
+// EN §§14.4, 20.4.2, 20.13.3. Reach the same dependency through a
+// predicate or a theorem in a separate module before checking the goal.
 #[test]
 fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let w = Workspace::new();
@@ -920,17 +920,6 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let client = "import .data, .laws;
         definition let a be set; algorithm decide(a) -> set do
         assert for u,v being set st u = v holds (same u,v) by Guarded; return a; end; end;";
-    let unguarded = client.replace(" st u = v", "");
-    check_last_assertion(&w, client, Ok(()));
-    check_last_assertion(&w, &unguarded, Err("kernel.theorem.unproved"));
-
-    w.write(
-        "app/src/data.miz",
-        &data.replace("assert x = x", "assert x <> x"),
-    );
-    for target in [client, &unguarded] {
-        check_last_assertion(&w, target, Err("kernel.assertion.unproved"));
-    }
     use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
     use mizar_syntax::SurfaceNodeKind as K;
     let collect = |graph: &ModuleResolver| {
@@ -942,6 +931,7 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
             .unwrap()
             .0;
         let rows = check_assertion_instance(graph, site).map(|sequence| {
+            assert!(sequence.assertion().is_some());
             sequence
                 .items()
                 .iter()
@@ -959,21 +949,22 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let check =
         |source: &str, target: &str, rows: Result<usize, &str>, result: Result<(), &str>| {
             w.write("app/src/data.miz", source);
-            assert_eq!(
-                collect(&predicate_client(&w, target)),
-                (rows.map_err(str::to_owned), result.map_err(str::to_owned)),
-                "{source}\n{target}"
-            );
+            for target in [target, &target.replace("by Guarded", "by Match")] {
+                assert_eq!(
+                    collect(&predicate_client(&w, target)),
+                    (rows.map_err(str::to_owned), result.map_err(str::to_owned)),
+                    "{source}\n{target}"
+                );
+            }
         };
     let body = |steps: &str| data.replace("assert x = x;", steps);
     let unsupported = "algorithms.unsupported_source_types";
     let reject = |source: &str, reason| check(source, client, Err(reason), Err(reason));
-    let direct = client.replace("by Guarded", "by Match");
-    check(&body(""), &direct, Ok(0), Ok(()));
-    // D2 owns the remaining caller-wide restriction for a direct citation.
-    check(data, &direct, Err(unsupported), Err(unsupported));
+    let unguarded = client.replace(" st u = v", "");
     for (steps, count, result) in [
         ("", 0, Ok(())),
+        ("assert x = x;", 1, Ok(())),
+        ("assert x <> x;", 1, Err("kernel.assertion.unproved")),
         ("assert x = x; assert x = x;", 2, Ok(())),
         ("var t := x; t := x; assert t = x;", 1, Ok(())),
         (
@@ -989,6 +980,57 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
             Ok(count),
             result.and(Err("kernel.theorem.unproved")),
         );
+    }
+    let extra = client.replace(
+        "definition let a",
+        "definition let z be object; algorithm unrelated(z) -> object do return z; end; end;
+        definition let a",
+    );
+    check(data, &extra, Ok(1), Ok(()));
+    check(
+        data,
+        &extra.replace("st u = v", "st u = a"),
+        Ok(1),
+        Err("kernel.theorem.unproved"),
+    );
+    let current = client
+        .replace("algorithm decide(a)", "let b be set; algorithm decide(a,b)")
+        .replace("assert", "var t := a; t := b; assert");
+    check(data, &current, Ok(1), Ok(()));
+    check(
+        data,
+        &current
+            .replace("st u = v", "st u = t")
+            .replace("same u,v", "same u,a"),
+        Ok(1),
+        Err("kernel.theorem.unproved"),
+    );
+    let invalid = "subset.source.unsupported_or_inconsistent";
+    for (bad, reason) in [
+        (current.replace("var t", "const t"), invalid),
+        (client.replace("assert", "a := a; assert"), invalid),
+        (
+            client
+                .replace("assert", "while a <> a do assert")
+                .replace("return", "a := a; end; return"),
+            invalid,
+        ),
+        (
+            extra.replace("return z", "return missing(z)"),
+            "name.unresolved: missing",
+        ),
+        (
+            current.replace("b be set", "b be object"),
+            "checker.operand-type",
+        ),
+        (
+            client
+                .replace("a be set", "a be object")
+                .replace("u = v", "u = a"),
+            "checker.operand-type",
+        ),
+    ] {
+        check(data, &bad, Err(reason), Err(reason));
     }
     let nested = "if x = x do assert x <> x; end;";
     for steps in [
@@ -1046,14 +1088,14 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
         body("assert copy(x) = x by S.Echo;")
     );
     check(&echo, client, Ok(1), Ok(()));
-    let stale = predicate_client(&w, client);
-    check(
-        &echo.replace("copy(x) =", "copy(x) <>"),
-        client,
-        Ok(1),
-        Err("kernel.assertion.unproved"),
-    );
-    assert_eq!(collect(&stale).1.unwrap_err(), "proof.registration.stale");
+    let false_echo = echo.replace("copy(x) =", "copy(x) <>");
+    for target in [client, &client.replace("by Guarded", "by Match")] {
+        w.write("app/src/data.miz", &echo);
+        let stale = predicate_client(&w, target);
+        w.write("app/src/data.miz", &false_echo);
+        assert_eq!(collect(&stale).1.unwrap_err(), "proof.registration.stale");
+    }
+    check(&false_echo, client, Ok(1), Err("kernel.assertion.unproved"));
     reject(&echo.replace("S.Echo", "S.Lost"), "name.unresolved: S.Lost");
     let caller = client.replace(".laws;", ".laws, .support as Caller;");
     check(
