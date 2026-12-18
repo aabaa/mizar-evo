@@ -904,7 +904,7 @@ impl ModuleResolver {
 
     /// Select an entry Algorithm without resolving independent theorem proofs.
     pub fn references_in(&self, algorithm: Option<Id>) -> Result<NameRefTable, String> {
-        let (table, inferred) = self.references_and_selectors(algorithm)?;
+        let (table, inferred) = self.references_and_selectors(self.entry(), algorithm)?;
         // Without an operand checker no inferred receiver can justify a field.
         if let Some(name) = inferred.values().next() {
             return Err(format!("name.hidden-qualifier: {name}"));
@@ -912,16 +912,22 @@ impl ModuleResolver {
         Ok(table)
     }
 
+    /// Resolve in the original module on this locked graph.
     /// Also return field expressions whose inferred receiver hides a module
     /// qualifier. Only the Checker can recover their original owner.
     pub fn references_and_selectors(
         &self,
+        module: &ModuleId,
         algorithm: Option<Id>,
     ) -> Result<(NameRefTable, BTreeMap<Id, String>), String> {
         let mut inferred = BTreeMap::new();
         let invalid = || "name.unresolved: unsupported source occurrence".to_owned();
-        let (source, env) = self.source(self.entry()).ok_or_else(invalid)?;
-        let imports = self.imports();
+        let (source, env) = self.source(module).ok_or_else(invalid)?;
+        let imports = self
+            .import_views()
+            .iter()
+            .find(|v| v.module() == module)
+            .ok_or_else(invalid)?;
         let surfaces = imports
             .visible_surfaces()
             .ok_or_else(invalid)?
@@ -931,7 +937,7 @@ impl ModuleResolver {
         let mut table = NameRefTable::new();
         let mut occurrences = Vec::new();
         let mut proof_labels = BTreeMap::new();
-        let parents = &self.sources[self.entry()].parents;
+        let parents = &self.sources[module].parents;
         let kind = |id| source.arena().node(id).map(|n| n.kind());
         let context = |id| {
             parents
@@ -1059,11 +1065,11 @@ impl ModuleResolver {
                 let result = spelling == "result"
                     && std::iter::successors(parents.get(&id), |p| parents.get(p))
                         .any(|&p| kind(p) == Some(&K::AlgorithmEnsuresClause));
-                if result || self.binding(self.entry(), id, spelling)?.is_some() {
+                if result || self.binding(module, id, spelling)?.is_some() {
                     continue;
                 }
             }
-            if qualified && let Some(binding) = self.binding(self.entry(), id, &path[0])? {
+            if qualified && let Some(binding) = self.binding(module, id, &path[0])? {
                 // A field on a bound receiver cannot denote a module member.
                 if algorithm.is_none()
                     && nullary
@@ -1075,7 +1081,7 @@ impl ModuleResolver {
                 }
                 if nullary
                     && path.len() == 2
-                    && let Some(owner) = self.plain_structure(self.entry(), binding)?
+                    && let Some(owner) = self.plain_structure(module, binding)?
                 {
                     let (original, _) = self.source(owner.module()).ok_or_else(invalid)?;
                     let decl = original
@@ -1127,7 +1133,7 @@ impl ModuleResolver {
             let mut local_signatures = Vec::new();
             if !qualified {
                 if matches!(node.kind(), K::ApplicationTerm)
-                    && self.binding(self.entry(), id, spelling)?.is_some()
+                    && self.binding(module, id, spelling)?.is_some()
                 {
                     return Err(format!("name.hidden-callee: {spelling}"));
                 }
@@ -1221,7 +1227,7 @@ impl ModuleResolver {
             let mut projections = Vec::new();
             for (symbol, entry) in selected {
                 let range = source_range(entry.origin())?;
-                projections.push(if symbol.module() == self.entry() {
+                projections.push(if symbol.module() == module {
                     NameSymbolProjection::current_module(
                         symbol.clone(),
                         namespace.clone(),
