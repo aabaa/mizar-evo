@@ -234,8 +234,16 @@ imported theorem slots. Earlier local labels take priority over imported theorem
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
 Resolve the complete formula and citation against the locked source. Replay
-the mathematical origins of the selected terms and law in one signature.
+the mathematical origins of the selected terms, law and preceding claims in one signature.
 Quantified set goals can use the mathematical part of a mixed module.
+Replay each staged dependency Algorithm at its declaration under the owner's
+imports and bindings. Check types and writes through the final return.
+Follow calls to earlier checked declarations, including imported bodies
+without mathematical exports. A following theorem remains a separate item.
+Independently traverse every body and compare its direct assertion sites in
+order with the emitted goals. Require the same original declaration, statement
+position, formula, justification, input binders and preceding facts.
+Reject nested assertions and missing, duplicate or reordered obligations.
 If the cited module contains an assertion, `check_set_module` checks the
 entire caller. Unsupported caller syntax, including the selected quantifier,
 can stop collection before proof. Replay checks assertions in mathematical

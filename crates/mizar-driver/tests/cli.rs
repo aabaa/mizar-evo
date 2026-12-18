@@ -3198,6 +3198,56 @@ fn cargo_checks_set_assertions_before_emitting_transfers() {
 }
 
 #[test]
+fn cargo_rejects_complete_assertion_dependencies_before_native_build() {
+    let f = linked_library();
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let producer = "definition let x,y be set; pred Match: same(x,y) means x = y; end;
+        definition let x be set; algorithm identity(x) -> set do assert x = x; return x; end; end;";
+    f.write(
+        "src/laws.miz",
+        "import .data; theorem Guarded: for x,y being set st x = y holds (same x,y) by Match;",
+    );
+    let caller = "import .data, .laws;
+        definition let a be set; algorithm decide(a) -> set do return a; end; end;";
+    for (steps, reason) in [
+        (
+            "assert x = x; assert x <> x;",
+            "data: kernel.assertion.unproved",
+        ),
+        (
+            "assert x = x; if x = x do assert x <> x; end;",
+            "data: algorithms.unsupported_source_types",
+        ),
+        (
+            "const t := x; t := x; assert t = x;",
+            "data: algorithms.unsupported_source_types",
+        ),
+        (
+            "assert x = x;",
+            "client: algorithms.unsupported_source_types",
+        ),
+    ] {
+        f.write("src/data.miz", &producer.replace("assert x = x;", steps));
+        for law in ["Match", "Guarded"] {
+            let claim =
+                format!("assert for u,v being set st u = v holds (same u,v) by {law}; return");
+            f.write("src/client.miz", &caller.replace("return", &claim));
+            for command in ["check", "verify", "build"] {
+                f.cargo(&["mizar", command, "--locked", "--offline"], 1, reason);
+                assert!(!f.root().join("built").exists());
+            }
+        }
+    }
+    f.write(
+        "src/data.miz",
+        &producer.replace("return", "assert x = x; return"),
+    );
+    f.write("src/client.miz", caller);
+    f.cargo(&["mizar", "build", "--locked", "--offline"], 0, "");
+    assert!(f.root().join("built").exists());
+}
+
+#[test]
 fn cargo_replays_forwarded_assertion_proofs_and_checks_the_actual_return() {
     let f = linked_library();
     f.cargo(&["generate-lockfile", "--offline"], 0, "");
