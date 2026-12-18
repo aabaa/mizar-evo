@@ -903,6 +903,294 @@ fn algorithm_assertion_checks_quantifier_scope() {
     check("for u,v being set holds (same u,v) by Guarded", unproved);
 }
 
+// EN §§12.1, 14.4, 16.5, 20.4.2. Formal #110 and #112, comparison/citations.sh.
+#[test]
+fn quantified_assertion_combines_public_citations() {
+    let w = Workspace::new();
+    let same = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;";
+    let full = "for x, y being set st x = y holds (same x, y)";
+    let laws = format!("{same} theorem AllSame: {full} by SameDef;");
+    w.write("app/src/laws.miz", &laws);
+    let client = |goal: &str, refs: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert {goal} by {refs}; return t; end; end;"
+        )
+    };
+    check_last_assertion(&w, &client(full, "AllSame"), Ok(()));
+    let live = "for x being set st x = t holds (same x, t)";
+    let unproved = Err("kernel.theorem.unproved");
+    for refs in ["SameDef, AllSame", "AllSame, SameDef"] {
+        check_last_assertion(&w, &client(full, refs), Ok(()));
+        check_last_assertion(&w, &client(live, refs), Ok(()));
+        check_last_assertion(
+            &w,
+            &client("for x being set holds (same x, t)", refs),
+            unproved,
+        );
+    }
+    check_last_assertion(
+        &w,
+        &client("for x, y being set holds (same x, y)", "AllSame, AllSame"),
+        unproved,
+    );
+    w.write("app/src/laws.miz", &laws.replace("st x = y", "st x <> y"));
+    for refs in ["SameDef, AllSame", "AllSame, SameDef"] {
+        check_last_assertion(&w, &client(full, refs), unproved);
+    }
+
+    w.write(
+        "app/src/laws.miz",
+        &format!(
+            "{same}
+        definition let x, y be set; pred TwinDef: twin(x, y) means x = y; end;"
+        ),
+    );
+    let bridge = "for x, y being set st (same x, y) holds (twin x, y)";
+    for refs in ["SameDef", "TwinDef"] {
+        check_last_assertion(&w, &client(bridge, refs), unproved);
+    }
+    for refs in ["SameDef, TwinDef", "TwinDef, SameDef"] {
+        check_last_assertion(&w, &client(bridge, refs), Ok(()));
+    }
+}
+
+#[test]
+fn quantified_assertion_preserves_public_citation_sites() {
+    use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
+    use mizar_resolve::env::Visibility;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/lefts.miz",
+        "definition let x be set; pred LeftDef: leftp(x) means x = x; end;
+        theorem Left: for x being set holds (leftp x) by LeftDef;",
+    );
+    w.write(
+        "app/src/rights.miz",
+        "definition let x be set; pred RightDef: rightp(x) means x = x; end;
+        theorem Right: for x being set holds (rightp x) by RightDef;",
+    );
+    w.write("app/src/facade.miz", "import .lefts; export lefts;");
+    let client = |refs: &str| {
+        format!(
+            "import .lefts as L, .rights as R, .facade as F;
+        definition let t be set; algorithm point(t) -> set do
+        assert for w being set holds (leftp w) & (rightp w) by {refs}; return t; end; end;"
+        )
+    };
+    for refs in ["L.LeftDef", "R.RightDef", "L.Left", "R.Right"] {
+        check_last_assertion(&w, &client(refs), Err("kernel.theorem.unproved"));
+    }
+    for (refs, order) in [
+        ("L.LeftDef, R.RightDef", &[0, 2][..]),
+        ("R.RightDef, L.LeftDef", &[2, 0]),
+        ("L.Left, R.Right", &[1, 3]),
+        ("R.Right, L.Left", &[3, 1]),
+        ("L.LeftDef, R.Right", &[0, 3]),
+        ("R.Right, L.LeftDef", &[3, 0]),
+        ("F.LeftDef, RightDef, L.LeftDef, F.LeftDef", &[0, 2, 0, 0]),
+    ] {
+        let text = client(refs);
+        let cold = predicate_client(&w, &text);
+        let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+        for graph in [&cold, &warm] {
+            let (source, _) = graph.source(graph.entry()).unwrap();
+            let site = source
+                .arena()
+                .iter()
+                .find(|(_, n)| n.kind() == &K::AssertStatement)
+                .unwrap()
+                .0;
+            let sequence = check_assertion_instance(graph, site).unwrap();
+            assert_eq!(sequence.items().len(), 4);
+            assert_eq!(sequence.assertion().unwrap().0, order[0]);
+            let uses = sequence.assertion_citations();
+            assert_eq!(uses.len(), order.len());
+            let mut end = 0;
+            for (((at, origin, slot), expected), spelling) in
+                uses.iter().zip(order).zip(refs.split(", "))
+            {
+                assert_eq!(slot, expected);
+                let row = &sequence.items()[*slot];
+                let kind = if spelling.ends_with("Def") {
+                    DefinitionRole::Predicate
+                } else {
+                    DefinitionRole::Theorem
+                };
+                assert_eq!(row.kind, kind);
+                assert_eq!(origin.visibility(), Visibility::Public);
+                assert_eq!(origin.symbol(), &row.symbol);
+                assert_eq!(row.symbol.module().package(), graph.entry().package());
+                assert_eq!(
+                    row.symbol.module().path().as_str(),
+                    ["lefts", "rights"][*slot / 2]
+                );
+                assert_eq!(at.spelling(), spelling);
+                let range = at.range();
+                assert_eq!(range.source_id, source.source_id());
+                assert!(range.start > end);
+                assert_eq!(&text[range.start..range.end], spelling);
+                end = range.end;
+            }
+            mizar_proof::status::check_assertion_instance(
+                graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                site,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn quantified_assertion_checks_even_unused_public_citations() {
+    use mizar_checker::source_sequent::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let laws = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;";
+    let peer = laws
+        .replace("SameDef", "OtherDef")
+        .replace("same(", "twin(")
+        .replace("(same ", "(twin ");
+    w.write("app/src/laws.miz", laws);
+    let client = "import .laws as L, .peer as O;
+        definition let t be set; algorithm point(t) -> set do
+        assert for x, y being set st x = y holds (same x, y) by REFS; return t; end; end;";
+    let check = |producer: &str, caller: &str, extra: &str, expected: Result<(), &str>| {
+        w.write("app/src/peer.miz", producer);
+        for refs in [format!("L.AllSame, {extra}"), format!("{extra}, L.AllSame")] {
+            let text = caller.replace("REFS", &refs);
+            let graph = predicate_client(&w, &text);
+            let (source, _) = graph.source(graph.entry()).unwrap();
+            let site = source
+                .arena()
+                .iter()
+                .find(|(_, n)| n.kind() == &K::AssertStatement)
+                .unwrap()
+                .0;
+            let result = check_assertion_instance(&graph, site).map(|_| ());
+            let collection = expected.or_else(|reason| {
+                if reason.starts_with("kernel.") {
+                    Ok(())
+                } else {
+                    Err(reason)
+                }
+            });
+            assert_eq!(result, collection.map_err(str::to_owned), "{text}");
+            assert_eq!(
+                mizar_proof::status::check_assertion_instance(
+                    &graph,
+                    snapshot(),
+                    &VerifierPolicy::release(),
+                    site
+                ),
+                expected.map_err(str::to_owned),
+                "{text}"
+            );
+        }
+    };
+    check(&peer, client, "O.AllSame", Ok(()));
+    for refs in ["O.AllSame, O.OtherDef", "O.OtherDef, O.AllSame"] {
+        check_last_assertion(
+            &w,
+            &client.replace("REFS", refs),
+            Err("kernel.theorem.unproved"),
+        );
+    }
+    let citation = Err("checker.definition.citation");
+    check(&peer, client, "AllSame", Err("name.ambiguous: AllSame"));
+    check(&peer, client, "O.Lost", Err("name.unresolved: O.Lost"));
+    check(
+        &peer.replace("theorem", "private theorem"),
+        client,
+        "O.AllSame",
+        Err("name.private: AllSame"),
+    );
+    check(
+        &peer.replace(" by OtherDef", ""),
+        client,
+        "O.AllSame",
+        citation,
+    );
+    check(
+        "definition let x be set; func IdDef: copy(x) -> set equals x; end;",
+        client,
+        "O.IdDef",
+        citation,
+    );
+    check(
+        &peer,
+        &client.replace(
+            "definition let t",
+            "definition let u be set; pred LocalDef: here(u) means u = u; end; definition let t",
+        ),
+        "LocalDef",
+        citation,
+    );
+    check(
+        &peer.replace("st x = y", "st x <> y"),
+        client,
+        "O.AllSame",
+        Err("kernel.theorem.unproved"),
+    );
+    check(
+        &format!(
+            "definition let t be set; func Unchecked: uncheck(t) -> set means it = it; end; {peer}"
+        ),
+        client,
+        "O.AllSame",
+        Err("kernel.definition.uniqueness"),
+    );
+
+    let data = "definition let x be set; algorithm identity(x) -> set do assert x = x; return x; end; end;";
+    let unsupported = Err("algorithms.unsupported_source_types");
+    check(&format!("{peer} {data}"), client, "O.AllSame", unsupported);
+    let split = format!("import .data; {peer}");
+    let data = format!("definition let x be set; pred Extra: extra(x) means x = x; end; {data}");
+    for (body, expected) in [
+        ("assert x = x;", Ok(())),
+        ("assert x <> x;", Err("kernel.assertion.unproved")),
+        ("if x = x do assert x <> x; end;", unsupported),
+        ("assert x = x; const y := x; y := x;", unsupported),
+    ] {
+        w.write("app/src/data.miz", &data.replace("assert x = x;", body));
+        check(&split, client, "O.AllSame", expected);
+    }
+}
+
+#[test]
+fn quantified_assertion_keeps_versions_branches_and_structures_distinct() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;
+        definition struct Input where field value -> set; end; end;
+        definition struct Output where field value -> set; end; end;",
+    );
+    let client = "import .laws;
+        definition let I be Input; let J be Output; let t,u be set;
+        algorithm point(I,J,t,u) -> set do var v := t;
+        assert for x being set st x = v holds (same x, v) by SameDef, AllSame;
+        return t; end; end;";
+    check_last_assertion(&w, client, Ok(()));
+    let fields = client
+        .replace("x = v", "x = I.value")
+        .replace("x, v", "x, I.value");
+    check_last_assertion(&w, &fields, Ok(()));
+    let stale = client.replace("st x = v", "st x = t");
+    for bad in [
+        stale.replace("assert", "v := u; assert"),
+        stale.replace("v := t;", "v := u; if u = t do v := t; end;"),
+        fields.replace("x, I.value", "x, J.value"),
+    ] {
+        check_last_assertion(&w, &bad, Err("kernel.theorem.unproved"));
+    }
+}
+
 // EN §§14.4, 20.4.2, 20.13.3. Cite the theorem through a separate module so
 // its mixed dependency reaches the Kernel before the selected goal.
 #[test]

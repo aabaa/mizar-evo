@@ -1071,7 +1071,12 @@ next implication in the generated obligation. Add an earlier claim only
 after its own formation and proof succeed. Infer parameters absent from a
 theorem conclusion from proved conjuncts, then check the entire simultaneous
 instance and every guard. Preserve quantifier scope under renaming. A cited
-predicate definition uses ordinary theorem checking. A captured equality
+predicate definition uses ordinary theorem checking. For multiple citations
+check every original and its role against its slot before passing all cited
+slots to ordinary theorem checking at the quantified goal. A valid citation
+may be unused. If needed, supply cited theorems as local premises once in
+declaration order, preserving their entire closed propositions and guards.
+A captured equality
 must occur in the local facts.
 For an isolated transfer require the same universal instance before and
 after substitution. For direct membership expand only the cited description
