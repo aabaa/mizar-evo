@@ -2643,11 +2643,26 @@ impl Parser {
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
         stop_at_definition_content_start: bool,
     ) -> usize {
+        // In a balanced uniqueness proof these are proof introductions.
+        // Keep the outer definition's synchronization points on missing ends.
+        let candidates = stop_at_definition_content_start
+            && cursor
+                .checked_sub(2)
+                .is_some_and(|kw| self.is_reserved_word_at(kw, "uniqueness"))
+            && self.is_reserved_word_at(cursor, "let")
+            && !self
+                .diagnostics
+                .iter()
+                .any(|d| d.code == SyntaxDiagnosticCode::MissingEnd);
         while cursor < self.request.tokens.len() {
             if self.is_end_keyword_at(cursor)
                 || self.is_item_start_at(cursor)
                 || self.is_case_branch_keyword_at(cursor)
-                || (stop_at_definition_content_start && self.is_definition_content_start_at(cursor))
+                || (stop_at_definition_content_start
+                    && self.is_definition_content_start_at(cursor)
+                    && !(candidates
+                        && (self.is_reserved_word_at(cursor, "let")
+                            || self.is_reserved_word_at(cursor, "assume"))))
             {
                 break;
             }
