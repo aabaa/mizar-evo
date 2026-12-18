@@ -5739,6 +5739,41 @@ mod definitions {
                     _ => return Err("theorem.unproved"),
                 }
             }
+            let uses = sequence.assertion_citations();
+            if uses.len() > 1 {
+                if !matches!(goal, All(..) | Exists(..)) {
+                    return Err("theorem.unproved");
+                }
+                // Eligibility precedes search, including for unused citations.
+                let mut citations = Vec::new();
+                let mut laws = BTreeMap::new();
+                for (_, origin, i) in uses {
+                    let row = items.get(*i).ok_or("theorem.unproved")?;
+                    if origin.symbol() != &row.symbol {
+                        return Err("theorem.unproved");
+                    }
+                    match row.kind {
+                        K::Predicate => {}
+                        K::Theorem if row.parameters.is_empty() => {
+                            laws.insert(*i, unique_body(row).ok_or("theorem.unproved")?);
+                        }
+                        _ => return Err("theorem.unproved"),
+                    }
+                    citations.push(*i);
+                }
+                // Keep the ordinary proof budget available even with redundant
+                // laws. For joint use supply the closed, checked propositions
+                // once in declaration order, including all their guards.
+                if !laws.is_empty() {
+                    if theorem(items, &citations, facts.clone(), goal) {
+                        return Ok(());
+                    }
+                    facts.extend(laws.into_values().cloned());
+                }
+                return theorem(items, &citations, facts, goal)
+                    .then_some(())
+                    .ok_or("theorem.unproved");
+            }
             return checkpoint(items, index, &facts, goal)
                 .then_some(())
                 .ok_or("theorem.unproved");
