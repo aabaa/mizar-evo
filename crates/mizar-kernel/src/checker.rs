@@ -5781,6 +5781,29 @@ mod definitions {
         if universal_instance(law, goal) || alpha_equivalent(law, goal) {
             return true;
         }
+        // For a shorter universal prefix, prove the whole guarded matrix at
+        // arbitrary values. Only these fresh variables can be generalized.
+        let (mut remaining, mut matrix) = (law, goal);
+        let mut opening = Vec::new();
+        let mut fresh = usize::MAX;
+        while let (All(_, rest), All(v, body)) = (remaining, matrix) {
+            while occurs(law, &Var(fresh))
+                || occurs(goal, &Var(fresh))
+                || facts.iter().any(|p| occurs(p, &Var(fresh)))
+            {
+                fresh -= 1;
+            }
+            opening.push((Var(*v), Var(fresh)));
+            fresh -= 1;
+            remaining = rest;
+            matrix = body;
+        }
+        if !opening.is_empty()
+            && matches!(remaining, All(..))
+            && universal_instance(law, &substitute(matrix, &opening))
+        {
+            return true;
+        }
         // A witness such as a selected serial may occur only in a guard.
         // Infer it from an established conjunct, then recheck the complete
         // simultaneous instance. A matching conclusion alone is insufficient.
