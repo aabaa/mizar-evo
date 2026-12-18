@@ -37,7 +37,6 @@ serde_json = "1"
 
 [dev-dependencies]
 mizar-doc = { path = "../mizar-doc" }
-mizar-syntax = { path = "../mizar-syntax" }
 
 [[bench]]
 name = "source_pipeline"
