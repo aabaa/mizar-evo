@@ -1587,6 +1587,8 @@ fn stage(
             if !module.imports().exports().is_empty() {
                 return Err(describe("algorithms.unsupported_source_types".into()).into());
             }
+            use mizar_core::core_ir::{CoreAlgorithmStmtKind as Stmt, CoreIr, CoreIrParts};
+            let start = programs.len();
             let math = if has(module, SymbolKind::Algorithm) {
                 if id.package() != &client.package_id {
                     return Err("unsupported external Algorithm".into());
@@ -1607,7 +1609,13 @@ fn stage(
             } else {
                 true
             };
-            if math {
+            let asserted = |core: &CoreIr| {
+                core.algorithm_statements()
+                    .iter()
+                    .any(|(_, stmt)| matches!(stmt.kind, Stmt::Assert { .. }))
+            };
+            let local = &mut programs[start..];
+            if math || local.iter().any(|(core, _)| asserted(core)) {
                 mizar_proof::status::check_staged_definitions(
                     module,
                     snapshot.id,
@@ -1615,6 +1623,38 @@ fn stage(
                     &available,
                 )
                 .map_err(describe)?;
+                // Project only after checking the entire current module. Raw
+                // Core with assertions stays inadmissible to transfer Codegen.
+                for (core, _) in local {
+                    if !asserted(core) {
+                        continue;
+                    }
+                    let mut algorithms = core.algorithms().clone();
+                    for (_, entry) in algorithms.iter_mut() {
+                        entry.statements.retain(|&id| {
+                            !matches!(
+                                core.algorithm_statements().get(id).map(|s| &s.kind),
+                                Some(Stmt::Assert { .. })
+                            )
+                        });
+                    }
+                    *core = CoreIr::try_new(CoreIrParts {
+                        source_id: core.source_id(),
+                        module_id: core.module_id().clone(),
+                        items: core.items().clone(),
+                        terms: core.terms().clone(),
+                        formulas: core.formulas().clone(),
+                        definitions: core.definitions().clone(),
+                        proofs: core.proofs().clone(),
+                        proof_nodes: core.proof_nodes().clone(),
+                        algorithms,
+                        algorithm_statements: core.algorithm_statements().clone(),
+                        generated: core.generated().clone(),
+                        obligation_seeds: core.obligation_seeds().clone(),
+                        source_map: core.source_map().clone(),
+                        diagnostics: core.diagnostics().clone(),
+                    })?;
+                }
             }
         }
         current_inputs()?;

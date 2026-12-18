@@ -17304,6 +17304,9 @@ fn lower_set_block(
                 }
                 continue;
             }
+            ("assert", [expr]) => S::Assert {
+                formula: formula(expr)?,
+            },
             ("assign", [dest, value]) => S::AssignLocal {
                 target: binders[dest].var,
                 value: term(value)?,

@@ -135,6 +135,8 @@ Rust コードをライブラリが取り込めるよう OUT_DIR に書く。ビ
 Boolean の基礎は従来どおり照合する。定義のみではコードもシーケント判定も出さない。
 混在する場合は先頭の数学部分と、それに続く公開 Algorithm の各ブロックを順に検査する。
 再公開だけの場合も現行性と可視性を照合する。仮定を許さず、既定の開発用設定を要求する。
+先頭に数学部分がなくても全 [assert](../../mizar-checker/ja/source_sequent.md) の検証後に実行文を取り出す。
+assert を含む本体から直接 Rust は生成できない。
 
 全[本体](../../mizar-core/ja/elaborator.md#static-source-algorithm-lowering)と CFG を検査してからビルドする。
 単項では `&Set` から Arc を一度複製し、const と先行呼出しの値を順に移動する。

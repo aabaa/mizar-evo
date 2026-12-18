@@ -5954,6 +5954,11 @@ mod definitions {
                         }
                     }
                 }
+                K::Assertion => {
+                    if !theorem(items, &row.citations, vec![], body) {
+                        return Err("assertion.unproved");
+                    }
+                }
                 K::Theorem => {
                     if let Some(steps) = sequence.proof(index) {
                         block(sequence, index, body.clone(), steps, vec![])?;
