@@ -1078,9 +1078,12 @@ before replaying the local steps. Consume a state hypothesis only from the
 next implication in the generated obligation. Add an earlier claim only
 after its own formation and proof succeed. Infer parameters absent from a
 theorem conclusion from proved conjuncts, then check the entire simultaneous
-instance and every guard. Preserve quantifier scope under renaming. A cited
-predicate definition uses ordinary theorem checking. A captured equality
-must occur in the local facts.
+instance and every guard. For a shorter nonempty universal goal prefix,
+open its binders at distinct variables fresh for the theorem, goal and
+local facts. Check the whole opened goal as a simultaneous instance.
+Only the fresh variables are generalized. Free local terms stay fixed.
+A cited predicate definition uses ordinary theorem checking. A captured
+equality must occur in the local facts.
 For an isolated transfer require the same universal instance before and
 after substitution. For direct membership expand only the cited description
 and prove both implications of a conditional write without premises.

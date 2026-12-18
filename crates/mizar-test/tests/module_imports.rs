@@ -956,6 +956,74 @@ fn algorithm_assertion_checks_quantifier_scope() {
     check("for u,v being set holds (same u,v) by Guarded", unproved);
 }
 
+// EN §§14.4, 14.7.5, 16.5, 20.4.2. Formal #110, citations.sh.
+#[test]
+fn algorithm_assertion_partially_specializes_a_universal_theorem() {
+    use mizar_syntax::SurfaceNodeKind as K;
+
+    let w = Workspace::new();
+    let laws = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;
+        theorem Chain: for x,y,z being set st x = y & y = z
+            holds (same x,y) & (same y,z) by SameDef;
+        theorem Nested: for x,y being set st (ex z being set st z = y) & x = y
+            holds (same x,y) by SameDef;";
+    w.write("app/src/laws.miz", laws);
+    let client = |claim: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert {claim}; return t; end; end;"
+        )
+    };
+    let live = "for x being set st x = t holds (same x,t) by AllSame";
+    let chain = "for u,v being set st u = t & t = v holds (same u,t) & (same t,v) by Chain";
+    let nested = "for u being set st (ex w being set st w = t) & u = t holds (same u,t) by Nested";
+    for claim in [
+        live,
+        "for v being set st t = v holds (same t,v) by AllSame",
+        chain,
+        nested,
+    ] {
+        check_last_assertion(&w, &client(claim), Ok(()));
+    }
+    let unproved = Err("kernel.theorem.unproved");
+    for claim in [
+        live.replace(" st x = t", ""),
+        live.replace("x = t", "x <> t"),
+        live.replace("for x being set st x = t holds", "ex x being set st"),
+        chain.replace(" & t = v", ""),
+        chain.replace("same t,v", "same t,u"),
+        nested.replace("w = t", "w = w"),
+    ] {
+        check_last_assertion(&w, &client(&claim), unproved);
+    }
+    let other = client(live)
+        .replace("let t", "let t,s")
+        .replace("point(t)", "point(t,s)");
+    check_last_assertion(&w, &other.replace("same x,t", "same x,s"), unproved);
+
+    let bad_type = client(live).replace("let t be set", "let t be object");
+    let graph = predicate_client(&w, &bad_type);
+    let (source, _) = graph.source(graph.entry()).unwrap();
+    let (site, _) = source
+        .arena()
+        .iter()
+        .find(|(_, n)| n.kind() == &K::AssertStatement)
+        .unwrap();
+    assert_eq!(
+        mizar_checker::source_sequent::check_assertion_instance(&graph, site).unwrap_err(),
+        "checker.operand-type"
+    );
+
+    // Replaying the same instance after the refusals must still succeed.
+    check_last_assertion(&w, &client(live), Ok(()));
+    w.write(
+        "app/src/laws.miz",
+        &laws.replacen("st x = y", "st x <> y", 1),
+    );
+    check_last_assertion(&w, &client(live), unproved);
+}
+
 // EN §§14.4, 20.4.2, 20.13.3. Cite the theorem through a separate module so
 // its mixed dependency reaches the Kernel before the selected goal.
 #[test]

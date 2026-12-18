@@ -365,6 +365,312 @@ meaning-preserving import deletion. Reuse PERF-C04/D01 for scoped views and
 invalidation, PERF-B03/B06 for indexing/sharing, and PERF-E04 for larger
 scaling experiments. No universal numeric ceiling, new package family or
 performance release gate is implied. Graph counts are not measured memory.
+
+### D12-C · Sharing caller reference preparation
+
+**Design only, [Issue #30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7829922936).**
+Share one successful whole-entry resolution within a single locked graph.
+Keep every assertion check independent. This proposal changes no acceptance
+condition, inference rule, axiom, TCB or processor pin.
+
+On the old D8 workload (processor `555ad256`, generator `a10c72ff`),
+[D11](../../report.md#d11--preparing-one-algorithm-assertion-2026-12-18)
+counted 299,600,300 export rows tested per selection at D = 1,000 declarations
+and A = 100 assertions. Import lookup took 750.078 ms within 753.428 ms of
+reference checking. D12-B targets the cost of one lookup. C targets the
+number of resolutions. At the same D, [D9](../../tests/stress/README.md#d9-input-graph-profile)
+counted 1,017,865,348 range comparisons on load, twice the 508,932,674 per
+collection in [D10](../../tests/stress/README.md#d10--building-a-producer-definition-sequence).
+Do not add those counts or share independent collections (D12-A).
+Declaration preparation belongs to D12-D. Neither these measurements nor
+their ratios predict a gain on the design base `cf811790`.
+
+#### What survives a selection
+
+Use one private, initially empty slot in the [locked resolver](mizar-resolve/en/imports.md#locked-source-interfaces).
+Only [`references_and_selectors`](../../crates/mizar-resolve/src/imports/interface.rs)
+with the exact entry ModuleId and `algorithm = None` may read or fill it.
+The resolver instance binds the snapshot, source arenas, lexical parents,
+symbol environments, import views and transitive originals. An equal path,
+spelling, node number, snapshot ID or interface hash cannot authorize reuse
+across graphs. A reload starts empty even on identical input. Drop the slot
+with the graph. No disk, global state or externally supplied entry.
+
+On a miss run the unchanged traversal, including unrelated caller occurrences.
+Publish the complete ordered `NameRefTable` **together with** the inferred
+selector map only on success. Preserve occurrence IDs, ranges, recovery,
+provenance and multiplicity. Use single assignment (`OnceLock`), allow racing
+misses to finish independently and keep only the first complete pair.
+Return resolution errors as before, leaving the slot empty on failure.
+Keep the owned API by cloning the pair on hits and retaining a copy on first
+success. A client can mutate its copy without affecting later calls.
+This costs one retained pair and linear copying per request. Measure that
+trade-off before considering a borrowed API. Keep slot state out of diagnostics.
+
+The same query from `references_in(None)` also reads this slot. Its hidden-qualifier
+refusal still runs on the returned map. An inferred receiver may instead
+require Checker field resolution. Never substitute the result of one consumer
+for the other. Bypass the slot for every restricted Algorithm query and every
+other module, including dependency owners and forwarders.
+
+#### D2 owns selection and refusal order
+
+Follow the [D2 decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7829536814)
+and [individual replay](mizar-checker/en/source_sequent.md#imported-registration-views).
+The D2 candidate (tree `a688209e`) moves the executable caller check from
+`definitions` to `check_staged_definitions`. C needs no D2 API. Reconcile with the actual D2 diff
+before implementation and compare C on a fixed D2 state. Preserve pre-D2
+refusals if measuring an earlier base. Attribute any direct versus split
+citation change to its own diff. Keep D12-B fixed on both sides as well.
+
+1. Leave [site selection](../../crates/mizar-checker/src/source_sequent.rs)
+   before resolution. Recompute body, lexical prefix, selected range and extra
+   operands, including D2's quantified writes through enclosing loop ends.
+   Never turn an unrelated Algorithm's execution limits into a new site check.
+2. At the original resolver call in `check_references`, only the raw pair
+   can be shared. Rebuild aliases, binder formation, body and clause ranges.
+   Recheck every head in order, including arity and the range-specific set
+   restriction at that head. Then check inferred receivers, site operands and
+   ordinary arguments in the existing order with fresh mutable tables.
+   Hoisting a later bad head ahead of an earlier selected type error changes
+   the first refusal. Keep error mapping and unique citation lookup in place.
+3. Recompute lexical identities, legal writes, old and current values, path,
+   [quantifier guards](../spec/en/14.formulas.md#144-quantified-formulas),
+   earlier obligations, justification and selected dependency roots per site.
+   Equal text across a write can denote different values. Rebuild the sequence,
+   including hidden callees, in original views. Keep [D1](https://github.com/aabaa/mizar-evo/pull/166)
+   body checks through the tail and ordered one-to-one assertion matching.
+   Do not retry with an empty Algorithm list or use dependency assertions as premises.
+4. [Proof](../../crates/mizar-proof/src/status.rs) still checks the complete
+   graph before collection, before admission and after successful admission,
+   with unchanged early returns. Every admission runs [Kernel](../../crates/mizar-kernel/src/checker.rs)
+   on each declaration and dependency obligation before the selected goal,
+   then applies policy and registration checks. Share no freshness result,
+   proof, release decision or [execution authority](../spec/en/20.algorithm_and_verification.md#2042-inline-assertions).
+
+#### Proposed implementation and checks
+
+After separate authorization, first extend [module_imports.rs](../../crates/mizar-test/tests/module_imports.rs)
+with differential controls (roughly 80–130 test lines). Then add the slot
+and guards in `crates/mizar-resolve/src/imports/interface.rs` (20–40 production
+lines), updating the paired `doc/design/mizar-resolve/{en,ja}/imports.md`.
+Serialize integration with B in that file. No Checker, Proof, Kernel, CLI,
+wire format or benchmark API edit is needed. Evaluate C alone before combining.
+
+- Compare cold, repeated, reversed and interleaved selections, including
+  restricted and dependency queries, against fresh graphs. Mutate a returned
+  copy and verify isolation. Compare ordered references and selector maps,
+  original keys, dependency rows, steps and goals with matched ID allocation.
+  Compare [canonical summary bytes](../../crates/mizar-artifact/src/module_summary.rs)
+  for entry and imports, source and interface hashes, export fingerprints and
+  dependency hashes byte for byte on identical inputs. The slot has no encoding.
+  Exercise aliases, re-exports, shadowing, private and ambiguous names,
+  inferred selectors and an unresolved name outside the selected Algorithm.
+- Require identical first diagnostic, phase, location where present and verdict.
+  With D2, test direct `Match` and split `Guarded` with an unrelated object
+  Algorithm. A true dependency and guarded goal pass. Missing the guard gives
+  `kernel.theorem.unproved`. A false second dependency assertion must win with
+  `kernel.assertion.unproved` even then. Reject nested assertions, bad tails,
+  immutable writes, old-value goals and wrong operand types. Pair competing
+  head and operand errors in both orders. Change caller, dependency (even at
+  equal interface hash), manifest, lock or snapshot after warming and require
+  `proof.registration.stale`. On a current graph deny the checker schema and
+  require `proof.definition.policy` for a previously successful goal.
+- Compare all 176 fixed Formal transcripts against the matched base, including
+  first failures and whether each goal was reached. Keep the D1 reference
+  (55 accepted, 121 refused) separate from added controls. Retain [CLI](../../crates/mizar-driver/tests/cli.rs)
+  whole-entry checks, zero native builds on rejection and a positive build.
+  Require full regression and independent soundness and diff review.
+
+Use exclusive dev-linux1 runs under the shared measurement lock with process
+checks before, during and after each run. Compare starting main (`cf811790`)
+and the candidate. Record SHAs and trees. If main advances, also pair the
+implementation base with only C added to isolate C from D2, A and B.
+Use identical [D8 inputs](../../crates/mizar-driver/benches/definition_scaling.rs),
+release toolchain, lockfile, four build jobs, affinity, site order and limits.
+Vary D over 100, 250, 500, 1,000 and A over 1, 10, 100, 1,000. Use unchanged,
+local and dependency edits. D = 10,000 only to resolve a remaining question,
+one paired A = 1 attempt with a predeclared time and memory cap.
+
+D8 primes the graph with a positive Proof call. Time that first call separately
+and count fills after reload. Compare first, middle and last plus complete
+passes where feasible. Separate load, resolution, copies, Checker, Kernel and
+whole Proof calls. Report medians and ranges over three fresh processes,
+peak RSS, allocations, traversals and replay counts from separate probes.
+Expect one successful traversal per graph for serial eligible queries and
+unchanged replay counts. Keep timeouts as censored prefixes, never successes.
+Retain valid evidence on recording defects. Investigate regressions at A = 1
+and after B before recommending adoption.
+
+
+### D12-D sharing declaration preparation in one locked graph
+
+[Design only](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7829922936)
+at main `cf811790360eeb7f6feeec0a4f8b28548e934fad`. **Share the positions of
+original declarations. Build a fresh sequence for every selected assertion.**
+A second site can add an origin through a term or earlier claim even if it
+cites the same theorem. This can shift every subsequent slot. Even identical
+dependency sets can have different local writes, guards and proof steps.
+
+#### What the measurements support
+
+The D8 shared block used processor `555ad256` and generator `a10c72ff`, before
+[D1](https://github.com/aabaa/mizar-evo/pull/166). These observations motivate
+experiments only. D counts producer declarations and A counts caller assertions.
+Performance on the starting revision and savings remain unmeasured.
+
+- At D = 1,000, [D9](../../tests/stress/README.md#d9-input-graph-profile)
+  counted 1,017,865,348 range tests across two load collections, twice the
+  [D10](../../tests/stress/README.md#d10--building-a-producer-definition-sequence)
+  count of 508,932,674 per collection. Count each pass once. D12-A owns normalization within
+  each independent collection. Keep both load passes and every environment replay.
+- At the same D, D10 measured 381.712 ms of replay and 6.784 ms assembling items. Finding
+  origins took 500,500 visits and 1.968 ms inside assembly. This is the
+  motivation for a narrow first experiment. The local producer benchmark
+  itself has no locked resolver argument and stays a control.
+- In [D11](../../report.md#d11--preparing-one-algorithm-assertion-2026-12-18)
+  at D = 1,000 and A = 100, one selection spent 382.343 ms rebuilding
+  declarations and 750.078 ms searching imports. The rebuild requested
+  102,394,456 bytes. Neither this allocation total nor the 299,600,300
+  public rows tested measures avoidable declaration work. D12-B owns public
+  view lookup and D12-C with D2 owns caller reference preparation.
+
+#### Invariant and lifetime
+
+For a fixed query key, the frozen original arena and **complete** symbol
+environment alone must determine the same ordered answer for every consumer.
+Vary caller, alias, selected law, closure, prior slots, staged Algorithms,
+site, policy and evaluation order independently. Any dependence disqualifies
+it. Share input positions only. A check result never qualifies.
+
+Keep one private, write-once index per original `ModuleSource` inside a single
+successfully loaded [resolver](mizar-resolve/en/imports.md#locked-source-interfaces).
+Build on first demand from its own [symbol index](mizar-resolve/en/env.md)
+in `SymbolIndex::iter` order. Publish only complete immutable tables, including
+under concurrent reads. Traverse the existing (symbol ID, storage offset)
+order and retain the offsets. Iteration ranks can differ from storage offsets.
+Resolve offsets internally and lend
+entries only through that resolver. Expose no table constructor or detachable
+handle. Use the old scan for unindexed calls. Each table costs one pass,
+at most one offset per symbol plus keys and bucket storage. Use exact equality
+on lookup even for colliding hashes. Keep the tables out of debug output,
+environment equality, ordering and serialization.
+
+| Query inside [declaration replay](../../crates/mizar-checker/src/source_sequent.rs) | Shared input | Decision retained at the original call site |
+|---|---|---|
+| `declaration_at` in `Definitions::item` | First offset for each exact range anchor (source ID, start, end), ignoring other anchors | Preserve first match for ties and `subset.source.unsupported_or_inconsistent` for absence. Check kind, binder context, collisions and suffixes there. |
+| `definitions` matching a visible row to its original | Ordered offsets by exact `symbol().local().as_str()` within the original module, including private entries and duplicates | Keep row order. Absence gives `subset.source.unsupported_or_inconsistent`. Multiple matches, wrong visibility or kind and conflicting origins still give `checker.registration.origin`. Keep explicit-theorem checks and alias handling. |
+
+Select the original by full package and module identity in this graph.
+A facade, spelling, snapshot number, equal interface hash or reused node ID
+cannot substitute for that binding. Never iterate buckets to emit declarations.
+Reloading even identical bytes creates empty tables. Edits require the existing
+stale check and reload. Drop all storage with the graph. No process registry,
+disk cache, negative results, cross-collection normalization or new artifact keys.
+
+#### Work repeated for every site
+
+1. Keep [Checker](mizar-checker/en/source_sequent.md#imported-registration-views)
+   selection, references, operands, citation eligibility and lexical prefix.
+   Recompute staged symbols and the closure of citations, terms, earlier facts,
+   visible originals and call-only dependencies in the original order.
+2. Repeat `source_items`, [full symbol replay](mizar-resolve/en/symbols.md)
+   and recovery checks. Rebuild the masked roots, hidden dependencies,
+   registration visibility, structures and slots under each original view.
+   Check each required body's types, calls and writes through its return.
+   Preserve the caller gate.
+   Compare the independent assertion walk with emitted non-citable obligations
+   one for one by owner, declaration, path, position, formula, justification,
+   bindings and prior facts. Equal formulas at two positions still yield two rows.
+3. Build a fresh `DefinitionSequence` with all items and their proofs.
+   Derive local versions, guards, facts, the selected goal and any proof
+   steps at `items.len()` separately for this site.
+   [Proof](mizar-proof/en/status.md#individual-algorithm-assertions) keeps
+   `current_interface(snapshot)` before collection, before admission and
+   after policy and registration replay, with the same early exits.
+   [Kernel](mizar-kernel/en/checker.md#local-definitions) rechecks the entire
+   ordered prefix including dependency obligations before the selected goal.
+   Reapply the actual policy (including release), TG basis checks and registration
+   activation on each call. Share no evidence, verdict or execution permission.
+   No change to axioms, pins, TCB, inference, acceptance or release criteria.
+
+#### Possible slices after separate approval
+
+Estimates are changed lines, excluding measurements. Review the cross-crate
+contract first. Serialize shared-file integration with D12-A/B, D12-C and D2.
+
+1. Establish differential controls in `crates/mizar-test/tests/module_imports.rs`
+   and `crates/mizar-resolve/src/env/tests.rs` (roughly 90–140 test lines). Instrument the
+   remaining scans outside the product before deciding to add either table.
+2. Try the range index alone (60–100 production lines). Keep offset access
+   private to `crates/mizar-resolve/src/env.rs`, lifetime and borrowed lookup
+   in `crates/mizar-resolve/src/imports/interface.rs`. Thread the locked resolver from
+   `check_assertion_instance` through `definitions` and `read_definitions`
+   to item lookup in `crates/mizar-checker/src/source_sequent.rs`. Leave
+   standalone, header and other entry points on their current path.
+3. Only if measured separately, add the local-ID lookup in the same files
+   (35–65 production and 40–70 test lines). Check for overlap with D12-B
+   first. Update the paired Resolve and Checker owner sections with each
+   implemented boundary. No Proof, Kernel, Driver or format change planned.
+
+#### Equivalence and performance experiments
+
+Under [§1.4](../spec/en/01.introduction.md#14-performance-and-scalability),
+[§12.6.1](../spec/en/12.modules_and_namespaces.md#1261-opaque-imports) and
+[§20.4.2](../spec/en/20.algorithm_and_verification.md#2042-inline-assertions),
+require identical results before interpreting timing.
+
+- Compare indexed answers with scans for every query, including ties, missing
+  and foreign ranges, repeated IDs, aliases, forwarding, hidden and conflicting
+  origins. Compare signature keys, full environments, canonical AST and
+  [module summary bytes](../../crates/mizar-artifact/src/module_summary.rs)
+  (`write_module_summary`), source, interface and dependency hashes per input.
+  Compare ordered items, masks, obligations, proof steps and goals structurally.
+  No new sequence encoding. Check cold and supplied summaries, reordered and
+  repeated selections, distinct graphs with equal public surfaces and stale
+  snapshot, source, forwarding or manifest inputs (`proof.registration.stale`).
+- Match success, first failing phase, diagnostic text, owner, span and order
+  wherever emitted. In [imports](../../crates/mizar-test/tests/module_imports.rs)
+  alternate valid and invalid sites on one graph, change writes and guards,
+  and exercise direct and split citations. Keep two true dependency assertions,
+  reject a false second before a bad goal (`kernel.assertion.unproved`),
+  reject the unguarded goal alone (`kernel.theorem.unproved`), and reject
+  nested assertions and const writes during collection
+  (`algorithms.unsupported_source_types`). Mutate obligation identity,
+  multiplicity and order. After success require a mismatched checker schema
+  to fail at `proof.definition.policy`. Keep [CLI](../../crates/mizar-driver/tests/cli.rs)
+  refusals before native build.
+- Freeze the [Formal inputs and controls](https://github.com/aabaa/mizar-evo/pull/166)
+  from #106–108. Compare all 176 individually against the starting revision
+  (55 accepted, 121 refused). The 11 earlier diagnostic shifts belong to
+  D1. Require zero new shifts. Include focused owner tests, both lint policies,
+  fmt, Clippy, full local solver regression and independent integrity and
+  soundness review on the implementation tree.
+- Reserve dev-linux1 exclusively with the D9–D11 locks and process checks
+  before, during and after. Exclude concurrent builds, tests and timings.
+  Compare the main revision above and the candidate with identical inputs,
+  paths, toolchain, locked release builds, four build jobs, affinity and limits.
+  Isolate any intervening changes with a second matched parent comparison.
+  Save revisions, trees, binary and fixture hashes, commands and raw records.
+- Run the [D8 bench](../../crates/mizar-driver/benches/definition_scaling.rs)
+  with [collector](../../tests/perf_definitions.py) sizes explicitly set to
+  100, 250, 500 and 1,000 declarations crossed with 1, 10, 100 and 1,000
+  assertions. Run `controls` separately for the positive, false goal and false
+  dependency. Pair unchanged, local and dependency modes on the two binaries
+  in alternating order over three fresh-process repetitions.
+  Retain bounded partial results separately on the first 30 s timeout per
+  profile. Only investigate unresolved scaling at D = 10,000 with A = 1,
+  stage markers, 120 s and 2 GiB address space per side. Never infer completion.
+- D8 primes Proof before its loop. Use separate matched probes for first
+  construction and repeat lookup at first, middle and last sites. Measure
+  load, reload, caller references, declaration replay, table build and lookup,
+  Kernel and whole Proof directly. Split and whole calls are separate runs
+  of the logic. Report medians and ranges, visits, allocation requests, copies,
+  retained index size and peak RSS separately. Verify unchanged check counts
+  and ordering. Drop a slice if costs outweigh repeat savings or results drift.
+  Preserve valid evidence on record defects or incidental interruptions.
+  Repair the cause separately without repeating the full set.
+
 ## MVM memory and call-cost evaluation
 
 Once genuine R4/R5 runtime slices exist, extend the existing PERF-A06/BENCH-06
