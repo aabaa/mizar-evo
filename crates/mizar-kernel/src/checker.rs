@@ -5883,24 +5883,65 @@ mod definitions {
         // All applications have been checked, including unselected fields.
         let reduced = substitute(goal, &[]);
         let mut goal = &reduced;
+        // Only explicitly cited, unconditional theorems from the checked prefix.
+        let cited = citations.iter().filter_map(|&i| {
+            let row = items.get(i)?;
+            if row.kind == K::Theorem && row.parameters.is_empty() {
+                unique_body(row)
+            } else {
+                None
+            }
+        });
+        let mut pending = cited.clone();
+        let mut seen = 0;
+        let mut universals = Vec::new();
+        // Alpha renaming preserves the number of leading universal binders.
+        let depth = |mut p: &E| {
+            let mut n = 0usize;
+            while let All(_, body) = p {
+                n += 1;
+                p = body;
+            }
+            n
+        };
         loop {
-            // The prefix has passed check_definitions in source order. Only
-            // an explicitly cited, unconditional theorem can close this goal.
             if facts.iter().any(|law| universal_instance(law, goal))
-                || citations.iter().any(|&i| {
-                    items.get(i).is_some_and(|row| {
-                        row.kind == K::Theorem
-                            && row.parameters.is_empty()
-                            && unique_body(row).is_some_and(|law| {
-                                alpha_equivalent(law, goal) || universal_instance(law, goal)
-                            })
-                    })
-                })
+                || cited
+                    .clone()
+                    .any(|law| alpha_equivalent(law, goal) || universal_instance(law, goal))
             {
                 return true;
             }
             match goal {
-                All(_, body) => goal = body,
+                All(_, body) => {
+                    // Keep both guards under their binders. Premises only grow
+                    // along this prefix, so normalize each once for this check.
+                    let mut remember = |fact: &E| {
+                        let fact = normalize(items, citations, fact, 64);
+                        let mut parts = Vec::new();
+                        conjuncts(&fact, &mut parts);
+                        for part in parts {
+                            if matches!(part, All(..)) {
+                                universals.push((depth(part), part.clone()));
+                            }
+                        }
+                    };
+                    pending.by_ref().for_each(&mut remember);
+                    facts[seen..].iter().for_each(remember);
+                    seen = facts.len();
+                    if !universals.is_empty()
+                        && let whole @ All(..) = normalize(items, citations, goal, 64)
+                    {
+                        let n = depth(&whole);
+                        if universals
+                            .iter()
+                            .any(|(d, law)| *d == n && alpha_equivalent(law, &whole))
+                        {
+                            return true;
+                        }
+                    }
+                    goal = body;
+                }
                 Implies(p, body) => {
                     facts.push(*p.clone());
                     goal = body;
