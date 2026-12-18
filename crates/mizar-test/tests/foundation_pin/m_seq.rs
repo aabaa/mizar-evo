@@ -3875,6 +3875,277 @@ fn definition_functors_check_cycles_existence_uniqueness_and_result_types() {
     .unwrap();
 }
 
+// §§10.3.2, 16.6.1. The predicate alone gives no constructive description.
+const EXISTENCE: &str = "kernel.definition.existence";
+const UNIQUENESS: &str = "kernel.definition.uniqueness";
+const WITNESSES: &str = "
+    definition let a,b,r be set; pred Value: value(a,b,r) means r = a; end;
+    theorem SomeValue: for a,b being set holds ex r being set st value(a,b,r)
+    proof let a,b be set; take a; thus thesis by Value; end;
+    theorem OnlyValue: for a,b,x,y being set st value(a,b,x) & value(a,b,y)
+        holds x = y by Value;";
+
+#[test]
+fn definition_means_prior_proofs() {
+    assert_eq!(admit(WITNESSES).unwrap().len(), 3);
+    let source = format!(
+        "{WITNESSES}
+        definition let p,q be set;
+          func Pick: pick(p,q) -> set means value(p,q,it);
+          existence by SomeValue;
+          uniqueness by OnlyValue;
+        end;
+        theorem Use: for a,b being set holds value(a,b,pick(a,b)) by Pick;"
+    );
+    let fixture = local_source_frontend("relations", &source);
+    let (native, symbols) = resolve_local(&fixture).unwrap();
+    let replay =
+        || check_source_definitions(&native, symbols.env(), &VerifierPolicy::development());
+    let accepted = replay().unwrap();
+    assert_eq!(accepted.len(), 5);
+    assert_eq!(replay().unwrap(), accepted);
+    assert_eq!(
+        admit(&source.replace("pick", "choose_value"))
+            .unwrap()
+            .len(),
+        5
+    );
+    for (from, to, reason) in [
+        ("take a", "take b", "kernel.theorem.unproved"),
+        ("value(p,q,it)", "value(q,p,it)", EXISTENCE),
+        ("value(p,q,it)", "value(p,p,it)", EXISTENCE),
+        ("by SomeValue", "", EXISTENCE),
+        ("by SomeValue", "by OnlyValue", EXISTENCE),
+        ("uniqueness by OnlyValue;", "", UNIQUENESS),
+        ("by OnlyValue", "by SomeValue", UNIQUENESS),
+        ("by SomeValue", "by Pick", "checker.definition.citation"),
+        ("by OnlyValue", "by Use", "checker.definition.citation"),
+        (
+            "by OnlyValue",
+            "by Hidden.OnlyValue",
+            "checker.definition.citation",
+        ),
+        (
+            "uniqueness by OnlyValue",
+            "existence by SomeValue",
+            "checker.definition.suffix",
+        ),
+        (
+            "existence by SomeValue;",
+            "uniqueness; existence by SomeValue;",
+            "checker.definition.suffix",
+        ),
+    ] {
+        assert_eq!(
+            admit(&source.replace(from, to)).unwrap_err(),
+            reason,
+            "{from} -> {to}"
+        );
+    }
+    let next = "func Next: next_value(p,q) -> set means value(q,p,it);";
+    for suffix in ["", "existence by SomeValue; uniqueness by OnlyValue;"] {
+        let other = source.replace("by OnlyValue;", &format!("by OnlyValue; {next} {suffix}"));
+        assert_eq!(admit(&other).unwrap_err(), EXISTENCE);
+    }
+}
+
+#[test]
+fn definition_means_scoped_blocks() {
+    let source = format!(
+        "{WITNESSES}
+        definition let a,b be set;
+          func Select: choose(a,b) -> set means value(a,b,it);
+          existence proof take a; thus thesis by Value; end;
+          uniqueness proof let u,v be set;
+            assume Both: value(a,b,u) & value(a,b,v);
+            thus thesis by Both, Value;
+          end;
+        end;"
+    );
+    admit(&source).unwrap();
+    let invalid = "subset.source.unsupported_or_inconsistent";
+    for (term, reason) in [
+        ("b", EXISTENCE),
+        ("choose(a,b)", "checker.definition.circular"),
+        ("later(a,b)", "checker.definition.unknown"),
+        ("u", "checker.definition.unknown"),
+        ("a,b", invalid),
+    ] {
+        let bad = source.replace(
+            "existence proof take a",
+            &format!("existence proof take {term}"),
+        );
+        assert_eq!(admit(&bad).unwrap_err(), reason, "{term}");
+    }
+    for (from, to, reason) in [
+        ("by Both, Value", "by Value", UNIQUENESS),
+        ("value(a,b,v)", "value(a,b,u)", invalid),
+        (
+            "u,v be set",
+            "u,v be object",
+            "checker.definition.operand_type",
+        ),
+    ] {
+        assert_eq!(
+            admit(&source.replace(from, to)).unwrap_err(),
+            reason,
+            "{to}"
+        );
+    }
+    let cycle = "definition let a,b be set;
+        func First: first(a,b) -> set means it = a;
+        existence proof take second(a,b); thus thesis; end;
+        func Second: second(a,b) -> set equals first(a,b);
+        end;";
+    assert_eq!(admit(cycle).unwrap_err(), "checker.definition.unknown");
+    let direct = "definition let a,b be set; func Id: identity(a,b) -> set means it = a;
+        existence proof take a; thus thesis; end; uniqueness; end;";
+    admit(direct).unwrap();
+    assert_eq!(
+        admit(&direct.replace("take a", "take b")).unwrap_err(),
+        EXISTENCE
+    );
+    assert_eq!(
+        admit(
+            &direct
+                .replace("it = a", "it = a or it = b")
+                .replace("uniqueness;", "uniqueness proof thus thesis; end;")
+        )
+        .unwrap_err(),
+        UNIQUENESS
+    );
+    let object = "definition let a be object;
+        func Bad: bad(a) -> set means it = a;
+        existence proof take a; thus thesis; end; end;";
+    assert_eq!(
+        admit(object).unwrap_err(),
+        "checker.definition.operand_type"
+    );
+    let capture = "definition let a be set;
+        func All: all_values(a) -> set means for x being set holds it = x;
+        existence proof take a; thus thesis; end; end;";
+    assert_eq!(admit(capture).unwrap_err(), EXISTENCE);
+}
+
+#[test]
+fn definition_means_complete_guards() {
+    let base = "definition let p,x be set; attr Same: x is p-same_as means x = p; end;
+        registration let p be set; cluster HasSame: p-same_as set; existence by Same; end;";
+    // Here the result type alone determines the unique value.
+    let source = format!(
+        "{base} definition let a be set;
+        func Single: single(a) -> a-same_as set means it = it;
+        existence proof take a; thus thesis by Same; end;
+        uniqueness by Same; end;"
+    );
+    admit(&source).unwrap();
+    for (from, to, reason) in [
+        ("take a", "take {}", EXISTENCE),
+        ("thus thesis by Same", "thus thesis", EXISTENCE),
+        ("uniqueness by Same", "uniqueness by HasSame", UNIQUENESS),
+        ("-> a-same_as set", "-> set", UNIQUENESS),
+    ] {
+        assert_eq!(
+            admit(&source.replace(from, to)).unwrap_err(),
+            reason,
+            "{to}"
+        );
+    }
+    let dependent = format!(
+        "{base}
+        definition let p be set; mode SingleMode: Single of p is p-same_as set; end;
+        definition let a,b be set;
+          func Dep: dep(a,b) -> Single of a means it = a & it = it;
+          existence proof take a; thus thesis by SingleMode, Same; end;
+          uniqueness proof thus thesis; end;
+        end;"
+    );
+    admit(&dependent).unwrap();
+    assert_eq!(
+        admit(&dependent.replace("Single of a", "Single of b")).unwrap_err(),
+        EXISTENCE
+    );
+
+    let cited = "
+        theorem ExistsHere: for p,q being set st p in q
+          holds ex x being set st x = p & p in q
+        proof let p,q be set; assume In: p in q; take p; thus thesis by In; end;
+        theorem UniqueHere: for p,q being set st p in q
+          holds for x,y being set st (x = p & p in q) & (y = p & p in q)
+          holds x = y;
+        definition let a,b be set; assume a in b;
+          func Here: here(a,b) -> set means it = a & a in b;
+          existence by ExistsHere; uniqueness by UniqueHere;
+        end;";
+    admit(cited).unwrap();
+    for (from, to) in [("assume a in b;", ""), ("assume a in b;", "assume b in a;")] {
+        assert_eq!(admit(&cited.replace(from, to)).unwrap_err(), EXISTENCE);
+    }
+
+    let guarded = format!(
+        "{base}
+        definition let a be set; let b be a-same_as set; let c be set;
+          assume c = b;
+          func Guarded: guarded(a,b,c) -> set equals a;
+        end;
+        definition let a be set; let b be a-same_as set; let c be set;
+          assume c = b;
+          func Wrap: wrap(a,b,c) -> set means it = guarded(a,b,c) & it = it;
+          existence proof take guarded(a,b,c); thus thesis; end;
+          uniqueness proof let u,v be set; thus thesis; end;
+        end;"
+    );
+    admit(&guarded).unwrap();
+    for (from, to) in [
+        ("assume c = b;\n          func Wrap", "func Wrap"),
+        (
+            "b be a-same_as set; let c be set;\n          assume c = b;\n          func Wrap",
+            "b,c be set; assume c = b; func Wrap",
+        ),
+        ("take guarded(a,b,c)", "take guarded(b,a,c)"),
+    ] {
+        assert_eq!(
+            admit(&guarded.replace(from, to)).unwrap_err(),
+            "kernel.definition.application_guard",
+            "{to}"
+        );
+    }
+}
+
+#[test]
+fn definition_means_conditional_proofs() {
+    let source = "definition let a,b be set;
+        func Split: split(a,b) -> set means a = it if a = b otherwise a = it;
+        existence proof take a; thus thesis; end;
+        uniqueness proof let u,v be set;
+          assume Cases: ((a = b implies a = u) & (a <> b implies a = u)) &
+                        ((a = b implies a = v) & (a <> b implies a = v));
+          Both: a = u & a = v proof thus thesis by Cases; end;
+          thus thesis by Both;
+        end;
+        end;";
+    admit(source).unwrap();
+    // Keep the second proof independent of the spelling of the changed first goal.
+    let (prefix, _) = source.split_once("uniqueness").unwrap();
+    let source = format!("{prefix} uniqueness proof thus thesis; end; end;");
+    for (from, to, reason) in [
+        ("otherwise a = it", "otherwise b = it", EXISTENCE),
+        ("a = it if", "it <> it if", EXISTENCE),
+        ("otherwise a = it", "otherwise it = it", UNIQUENESS),
+        (
+            "otherwise",
+            ", it <> it if a = b otherwise",
+            "kernel.definition.overlap",
+        ),
+    ] {
+        assert_eq!(
+            admit(&source.replace(from, to)).unwrap_err(),
+            reason,
+            "{to}"
+        );
+    }
+}
+
 #[test]
 fn definition_conditional_branches_check_overlap_and_residual_guards() {
     let partial = "definition let A,B be set; assume A <> B & not A in B; func Partial: guarded(A,B) -> set equals A; end;";

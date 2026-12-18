@@ -7,8 +7,8 @@ use mizar_resolve::{
     env::{DefinitionKind, SymbolEntry, SymbolEnv, SymbolKind},
     imports::PublishedImportView,
     resolved_ast::{
-        BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ResolvedNodeId as Id,
-        SurfaceResolvedArena, SymbolId,
+        BuiltinId, ModuleId, NameRefTable, NameResolution, RecoveryState, ReferenceSite,
+        ResolvedNodeId as Id, SurfaceResolvedArena, SymbolId,
     },
     symbols::{TypeAlias, source_type_aliases},
 };
@@ -1898,12 +1898,68 @@ pub struct DefinitionItem {
     pub original: Option<DefinitionExpr>,
     pub citations: Vec<usize>,
     pub properties: Vec<String>,
+    /// Explicit existence and uniqueness steps, in that order, on this owner only.
+    pub correctness: [Option<Vec<DefinitionStep>>; 2],
 }
+
+impl DefinitionItem {
+    // Match the source proof skeleton. Kernel independently reconstructs
+    // the obligations from the original declaration before replay.
+    fn candidate(&self, slot: usize) -> Result<DefinitionExpr, String> {
+        use DefinitionExpr::*;
+        fn bind(e: &mut DefinitionExpr, slot: usize) {
+            let visit = |e: &mut DefinitionExpr| bind(e, slot);
+            match e {
+                It => *e = Var(slot),
+                Var(_) | True | EmptySet => {}
+                Enumeration(xs) => {
+                    *xs = std::mem::take(xs)
+                        .into_iter()
+                        .map(|mut x| {
+                            visit(&mut x);
+                            x
+                        })
+                        .collect();
+                }
+                App(_, xs) => xs.iter_mut().for_each(visit),
+                Constructor(_, xs, ys) => xs.iter_mut().chain(ys).for_each(visit),
+                Select(_, xs, _, base) => {
+                    xs.iter_mut().for_each(visit);
+                    visit(base);
+                }
+                Eq(a, b) | Member(a, b) | And(a, b) | Or(a, b) | Implies(a, b) | Iff(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Not(a) | All(_, a) | Exists(_, a) => visit(a),
+            }
+        }
+        let mut p = self
+            .cases
+            .iter()
+            .map(|(guard, body)| {
+                if *guard == True {
+                    body.clone()
+                } else {
+                    Implies(guard.clone().into(), body.clone().into())
+                }
+            })
+            .reduce(|a, b| And(a.into(), b.into()))
+            .ok_or_else(invalid)?;
+        if self.result_guard != True {
+            p = And(self.result_guard.clone().into(), p.into());
+        }
+        bind(&mut p, slot);
+        Ok(p)
+    }
+}
+
+type AssertionCitation<'a> = (ReferenceSite, &'a SymbolEntry, usize);
 
 /// Opaque edition-bound candidate. No fact is active before Kernel checking.
 #[derive(Debug)]
 pub struct DefinitionSequence<'a> {
-    assertion: Option<(usize, DefinitionExpr)>,
+    assertion: Option<(Vec<AssertionCitation<'a>>, DefinitionExpr)>,
     imported_registrations: BTreeMap<ModuleId, BTreeSet<SymbolId>>,
     source: &'a SurfaceResolvedArena,
     items: Vec<DefinitionItem>,
@@ -1948,9 +2004,17 @@ impl SetView {
 }
 
 impl DefinitionSequence<'_> {
-    /// Additional site obligation, never a declaration or an available fact.
+    /// First slot and additional site obligation for inspection. Proof requires
+    /// the complete, nonempty list from `assertion_citations`.
     pub fn assertion(&self) -> Option<(usize, &DefinitionExpr)> {
-        self.assertion.as_ref().map(|(i, goal)| (*i, goal))
+        self.assertion
+            .as_ref()
+            .map(|(uses, goal)| (uses[0].2, goal))
+    }
+
+    /// Source occurrences in order, their original declarations and replay slots.
+    pub fn assertion_citations(&self) -> &[AssertionCitation<'_>] {
+        self.assertion.as_ref().map_or(&[], |(uses, _)| uses)
     }
 
     pub const fn source(&self) -> &SurfaceResolvedArena {
@@ -3454,6 +3518,39 @@ impl<'a> Definitions<'a> {
         Ok(steps)
     }
 
+    fn correctness(&mut self, id: Id, order: usize) -> Result<(), String> {
+        // Reopen the declaration context, including the prefix used by qua views.
+        let mut item = self.items.pop().ok_or_else(invalid)?;
+        let root = self.roots.pop().ok_or_else(invalid)?;
+        self.pending = Some((S::Functor, root.head.clone()));
+        let header = self.header.take();
+        let steps = if self.r.kind(id)? == &K::ProofBlock {
+            // Formals occupy 0..n. Source quantifiers start above the arena.
+            let x = item.parameters.len();
+            self.quantified.insert(x, (Radix::Set, true));
+            let goal = if order == 0 {
+                E::Exists(x, item.candidate(x)?.into())
+            } else {
+                let y = x + 1;
+                self.quantified.insert(y, (Radix::Set, true));
+                let pair = E::And(item.candidate(x)?.into(), item.candidate(y)?.into());
+                let equality = E::Eq(E::Var(x).into(), E::Var(y).into());
+                let implication = E::Implies(pair.into(), equality.into());
+                E::All(x, E::All(y, implication.into()).into())
+            };
+            self.proof(id, &goal, &mut vec![], &mut false)?
+        } else {
+            let (citations, facts) = self.citations(id, &[])?;
+            vec![DefinitionStep::Thus { citations, facts }]
+        };
+        self.header = header;
+        self.pending = None;
+        item.correctness[order] = Some(steps);
+        self.items.push(item);
+        self.roots.push(root);
+        Ok(())
+    }
+
     fn refinement(&self, head: &str, qualified: bool, coherence: Id) -> Result<E, String> {
         let parts = self.r.children(coherence, &K::CoherenceCondition)?;
         let target = match parts.as_slice() {
@@ -3584,6 +3681,7 @@ impl<'a> Definitions<'a> {
             original: None,
             citations: vec![],
             properties: vec![],
+            correctness: [None, None],
         };
         let mut infix = false;
         let mut head = String::new();
@@ -3993,6 +4091,15 @@ pub fn check_staged_definitions<'a>(
     algorithms: &[SymbolId],
 ) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    // Only staging the entry requires its executable Algorithm suffix.
+    if !algorithms.is_empty()
+        && source
+            .arena()
+            .iter()
+            .any(|(_, node)| node.kind() == &K::AssertStatement)
+    {
+        check_set_module(resolver, algorithms)?;
+    }
     definitions(
         source,
         symbols,
@@ -4013,15 +4120,28 @@ pub fn check_assertion_instance(
     let (source, _) = resolver.source(module).ok_or_else(invalid)?;
     let r = Reader(source);
     let span = r.range(site)?;
-    if r.kind(site)? != &K::AssertStatement
-        || !source.arena().iter().any(|(id, n)| {
-            n.kind() == &K::AlgorithmBody
-                && r.range(id)
-                    .is_ok_and(|body| body.start <= span.start && span.end <= body.end)
-        })
-    {
+    if r.kind(site)? != &K::AssertStatement {
         return Err(invalid());
     }
+    let mut body = None;
+    let mut writes_end = span.start;
+    for (id, node) in source.arena().iter() {
+        if matches!(
+            node.kind(),
+            K::AlgorithmBody | K::WhileStatement | K::ForRangeStatement | K::ForCollectionStatement
+        ) {
+            let at = r.range(id)?;
+            if at.start <= span.start && span.end <= at.end {
+                if node.kind() == &K::AlgorithmBody {
+                    body = Some(at);
+                } else {
+                    // A later write in an enclosing loop can reach the next visit.
+                    writes_end = writes_end.max(at.end);
+                }
+            }
+        }
+    }
+    let body = body.ok_or_else(invalid)?;
     let atom = |expr| {
         r.parts::<3>(
             r.only(expr, &K::FormulaExpression)?,
@@ -4040,12 +4160,56 @@ pub fn check_assertion_instance(
     let quantified = matches!(r.kind(root)?, K::QuantifiedFormula(_));
     let named = r.kind(root)? == &K::PredicateApplication;
     let member = !quantified && !named && r.text(atom(*formula)?[1])? == "in";
-    let binding = |node, token| {
-        let name = r.identifier(token)?;
-        let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
-        Ok::<_, String>((id, name))
-    };
+    let binding =
+        |node, token| {
+            let name = r.identifier(token)?;
+            let id = resolver.binding(module, node, name)?.ok_or_else(invalid)?;
+            for (_, scope) in source.arena().iter().filter(|(_, n)| {
+                matches!(n.kind(), K::ForRangeStatement | K::ForCollectionStatement)
+            }) {
+                let list = scope
+                    .children()
+                    .iter()
+                    .find(|&&n| r.kind(n) == Ok(&K::AlgorithmStatementList))
+                    .ok_or_else(invalid)?;
+                let at = r.range(*list)?;
+                let use_at = r.range(node)?;
+                let shadows = scope
+                    .children()
+                    .get(1)
+                    .is_some_and(|&n| r.identifier(n) == Ok(name))
+                    || scope.children().windows(2).any(|pair| {
+                        r.text(pair[0]) == Ok("processed") && r.identifier(pair[1]) == Ok(name)
+                    });
+                if shadows
+                    && at.start <= use_at.start
+                    && use_at.end <= at.end
+                    && r.range(id)?.start < at.start
+                {
+                    // These loop binders are not represented by resolver.binding.
+                    // Never substitute a same-named outer declaration for them.
+                    return Err(invalid());
+                }
+            }
+            Ok::<_, String>((id, name))
+        };
 
+    let checked_write = |stmt| {
+        let [place, assign, rhs, end] = r.parts(stmt, &K::AssignmentStatement)?;
+        r.tokens(&[(assign, ":="), (end, ";")])?;
+        let token = r.only(place, &K::Lvalue)?;
+        let key = binding(place, token)?;
+        let declaration = source.arena().iter().find_map(|(id, node)| {
+            let [kw, decl, _] = node.children() else {
+                return None;
+            };
+            (node.kind() == &K::VariableDeclaration
+                && *decl == key.0
+                && r.tokens(&[(*kw, "var")]).is_ok())
+            .then_some(id)
+        });
+        Ok::<_, String>((key, token, declaration.ok_or_else(invalid)?, rhs))
+    };
     let siblings = source
         .arena()
         .iter()
@@ -4122,24 +4286,13 @@ pub fn check_assertion_instance(
         } else {
             start
         };
-        let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
-        r.tokens(&[(assign, ":="), (end, ";")])?;
-        let dest = binding(place, r.only(place, &K::Lvalue)?)?;
+        let (dest, _, declaration, rhs) = checked_write(assignment)?;
         let subject = r.only(left, &K::TermExpression)?;
         if binding(subject, r.only(subject, &K::TermReference)?)? != dest {
             return Err(invalid());
         }
-        let declaration = source
-            .arena()
-            .iter()
-            .find_map(|(id, node)| {
-                (node.kind() == &K::VariableDeclaration && node.children().contains(&dest.0))
-                    .then_some(id)
-            })
-            .ok_or_else(invalid)?;
-        let [kw, _, _] = r.parts(declaration, &K::VariableDeclaration)?;
         let [_, init, default] = r.parts(dest.0, &K::VariableBinding)?;
-        r.tokens(&[(kw, "var"), (init, ":=")])?;
+        r.tokens(&[(init, ":=")])?;
         operands.extend([default, rhs, left, right]);
         write = Some((dest, rhs, default));
         if branch.is_some() {
@@ -4167,12 +4320,16 @@ pub fn check_assertion_instance(
         let [by] = proof else { return Err(invalid()) };
         Some(*by)
     };
-    let citation = if let Some(by) = by {
+    let citations = if let Some(by) = by {
         let [keyword, list] = r.parts(by, &K::JustificationClause)?;
         r.tokens(&[(keyword, "by")])?;
-        r.only(list, &K::ReferenceList)?
+        if quantified {
+            r.separated(&r.children(list, &K::ReferenceList)?)?
+        } else {
+            vec![r.only(list, &K::ReferenceList)?]
+        }
     } else {
-        capture.ok_or_else(invalid)?
+        vec![capture.ok_or_else(invalid)?]
     };
     let range = SourceRange {
         start: r.range(start)?.start,
@@ -4185,6 +4342,18 @@ pub fn check_assertion_instance(
                 K::BuiltinPredicateApplication | K::VariableBinding | K::AssignmentStatement
             ) {
                 let at = r.range(id)?;
+                if quantified
+                    && node.kind() == &K::AssignmentStatement
+                    && body.start <= at.start
+                    && at.end <= writes_end
+                {
+                    // Quantified goals abstract current values without assuming
+                    // transitions. Validate each possible write in the owner.
+                    let (dest, _, _, rhs) = checked_write(id)?;
+                    let [_, init, value] = r.parts(dest.0, &K::VariableBinding)?;
+                    r.tokens(&[(init, ":=")])?;
+                    operands.extend([value, rhs]);
+                }
                 if at.start >= range.start && at.end <= range.end {
                     operands.extend(
                         node.children()
@@ -4196,6 +4365,18 @@ pub fn check_assertion_instance(
             }
         }
     }
+    for (id, node) in source.arena().iter() {
+        let at = r.range(id)?;
+        if node.kind() == &K::TermReference
+            && body.start <= at.start
+            && at.end <= writes_end.max(span.end)
+            && let [token] = node.children()
+            && let Ok(name) = r.identifier(*token)
+            && resolver.binding(module, id, name)?.is_some()
+        {
+            binding(id, *token)?;
+        }
+    }
     let references = check_references(
         resolver,
         resolver.imports(),
@@ -4203,36 +4384,62 @@ pub fn check_assertion_instance(
         &[],
         Some((range, &operands)),
     )?;
-    let resolution = |node| {
+    let reference = |node| {
         let mut uses = references
             .iter()
             .filter(|(_, entry)| entry.site().node() == node);
         match (uses.next(), uses.next()) {
-            (Some((_, entry)), None) => Ok(entry.resolution()),
+            (Some((_, entry)), None) => Ok(entry),
             _ => Err(invalid()),
         }
     };
-    let target = |node| match resolution(node)? {
+    let target = |node| match reference(node)?.resolution() {
         NameResolution::Resolved(t) => Ok(t.symbol()),
         _ => Err(invalid()),
     };
-    let law = target(citation)?;
-    let (producer, env) = resolver.source(law.module()).ok_or_else(invalid)?;
-    let role = if member || capture.is_some() {
-        S::Functor
-    } else if quantified
-        && env
-            .symbols()
-            .get(law)
-            .is_some_and(|s| s.kind() == SymbolKind::Predicate)
-    {
-        S::Predicate
-    } else {
-        S::Theorem
-    };
-    if law.module() == module || role == S::Theorem && !explicit_theorem(resolver, law)? {
-        return Err("checker.definition.citation".into());
+    let mut uses = Vec::new();
+    for citation in citations {
+        let reference = reference(citation)?;
+        let NameResolution::Resolved(target) = reference.resolution() else {
+            return Err(invalid());
+        };
+        let law = target.symbol();
+        let (_, env) = resolver.source(law.module()).ok_or_else(invalid)?;
+        let entry = env.symbols().get(law).ok_or_else(invalid)?;
+        if law.module() == module || entry.visibility() != mizar_resolve::env::Visibility::Public {
+            return Err("checker.definition.citation".into());
+        }
+        let role = if member || capture.is_some() {
+            S::Functor
+        } else if quantified && entry.kind() == SymbolKind::Predicate {
+            S::Predicate
+        } else if explicit_theorem(resolver, law)? {
+            S::Theorem
+        } else {
+            return Err("checker.definition.citation".into());
+        };
+        // Resolver lookup uses just the last segment. Keep the qualifier too.
+        let site = if r.kind(citation)? == &K::QualifiedReference {
+            let [path, dot, label] = r.parts(citation, &K::QualifiedReference)?;
+            r.tokens(&[(dot, ".")])?;
+            let alias = r.identifier(r.only(r.only(path, &K::NamespacePath)?, &K::PathSegment)?)?;
+            ReferenceSite::new(
+                citation,
+                r.range(citation)?,
+                format!("{alias}.{}", r.identifier(label)?),
+            )
+        } else {
+            reference.site().clone()
+        };
+        uses.push((site, entry, role));
     }
+    // Keep the sequence source stable across citation orders and aliases.
+    let origin = uses
+        .iter()
+        .map(|(_, entry, _)| entry.symbol().module())
+        .min()
+        .ok_or_else(invalid)?;
+    let (producer, env) = resolver.source(origin).ok_or_else(invalid)?;
     // Include the selected expressions and the same lexical prefix that can
     // contribute transitions and single-citation claims below.
     let mut dependencies = BTreeSet::new();
@@ -4268,7 +4475,10 @@ pub fn check_assertion_instance(
             .position(|item| &item.symbol == symbol && item.kind == kind)
             .ok_or_else(invalid)
     };
-    let index = slot(law, role)?;
+    let citations = uses
+        .into_iter()
+        .map(|(site, entry, role)| Ok((site, entry, slot(entry.symbol(), role)?)))
+        .collect::<Result<Vec<_>, String>>()?;
 
     if contextual {
         let application = |id, kind| slot(target(id)?, kind);
@@ -4316,7 +4526,7 @@ pub fn check_assertion_instance(
                         goal = E::Implies(domain.into(), goal.into());
                         steps.insert(0, DefinitionStep::Assume);
                     }
-                    sequence.assertion = Some((index, goal));
+                    sequence.assertion = Some((citations, goal));
                     sequence.proofs.insert(sequence.items.len(), steps);
                     return Ok(sequence);
                 }
@@ -4358,17 +4568,7 @@ pub fn check_assertion_instance(
                 } else {
                     (stmt, None)
                 };
-                let [place, assign, rhs, end] = r.parts(assignment, &K::AssignmentStatement)?;
-                r.tokens(&[(assign, ":="), (end, ";")])?;
-                let token = r.only(place, &K::Lvalue)?;
-                let key = binding(place, token)?;
-                let mutable = source.arena().iter().any(|(_, n)| {
-                    n.kind() == &K::VariableDeclaration
-                        && matches!(n.children(), [kw, decl, _] if *decl == key.0 && r.text(*kw) == Ok("var"))
-                });
-                if !mutable {
-                    return Err(invalid());
-                }
+                let (key, token, _, rhs) = checked_write(assignment)?;
                 let value = read(rhs)?;
                 let old = *values.entry(key).or_insert(token.index());
                 values.insert(key, assignment.index());
@@ -4438,9 +4638,9 @@ pub fn check_assertion_instance(
             E::And(before.into(), after.into())
         } else {
             let predicate = r.only(*formula, &K::FormulaExpression)?;
-            if !matches!(resolution(predicate)?, NameResolution::ResolvedBuiltin(b)
+            if !matches!(reference(predicate)?.resolution(), NameResolution::ResolvedBuiltin(b)
                 if b.builtin() == &BuiltinId::language_core("in")?)
-                || target(r.only(right, &K::TermExpression)?)? != law
+                || target(r.only(right, &K::TermExpression)?)? != citations[0].1.symbol()
             {
                 return Err(invalid());
             }
@@ -4467,7 +4667,7 @@ pub fn check_assertion_instance(
         let [left, op, right] = atom(*formula)?;
         compare(term(left, None)?, op, term(right, None)?)?
     };
-    sequence.assertion = Some((index, goal));
+    sequence.assertion = Some((citations, goal));
     Ok(sequence)
 }
 
@@ -4500,27 +4700,23 @@ fn definitions<'a>(
     }
     let mut imported_registrations = BTreeMap::new();
     if let Some(resolver) = resolver {
-        let assertions = !algorithms.is_empty()
-            && source
-                .arena()
-                .iter()
-                .any(|(_, node)| node.kind() == &K::AssertStatement);
-        if assertions {
-            // Replay the source bindings before constructing any logical context.
-            check_set_module(resolver, algorithms)?;
-        }
         // Follow visible originals backwards. Ordinary imports of a producer
         // contribute to its own environment, never to its client's aliases.
         originals.insert(source.module().clone());
         let mut environments = BTreeMap::new();
         let mut seen = BTreeMap::new();
         for view in resolver.import_views().iter().rev() {
-            if !originals.remove(view.module()) {
+            // Authenticate directly imported registrations even when the
+            // caller itself is outside the individual checkpoint's replay.
+            let caller = view.module() == resolver.entry()
+                && view.module() != source.module()
+                && originals.len() > 1;
+            if !originals.remove(view.module()) && !caller {
                 continue;
             }
             // A call can be the only edge to a module with no mathematical
             // exports. Follow the original binding, never every visible callee.
-            let references = if algorithms.iter().any(|a| a.module() == view.module()) {
+            let references = if !caller && algorithms.iter().any(|a| a.module() == view.module()) {
                 let references = check_references(resolver, view, None, &[], None)?;
                 for (_, entry) in references.iter() {
                     if let NameResolution::Resolved(target) = entry.resolution()
@@ -4537,6 +4733,9 @@ fn definitions<'a>(
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
+                if caller && row.declaration_kind != "registration" {
+                    continue;
+                }
                 match row.declaration_kind.as_str() {
                     "attribute" | "mode" | "functor" | "predicate" => {}
                     "registration" | "structure" if headers.is_none() => {}
@@ -4549,6 +4748,9 @@ fn definitions<'a>(
                     mizar_session::PackageId::new(&owner.package_id),
                     mizar_session::ModulePath::new(&owner.module_path),
                 );
+                if caller && !originals.contains(&module) {
+                    continue;
+                }
                 let (_, env) = resolver.source(&module).ok_or_else(invalid)?;
                 let mut entries = env
                     .symbols()
@@ -4574,6 +4776,9 @@ fn definitions<'a>(
                 {
                     return Err("checker.registration.origin".into());
                 }
+                if caller {
+                    continue;
+                }
                 // A header can compete for a name without contributing a proof.
                 if entry.kind() == SymbolKind::Theorem && !explicit_theorem(resolver, symbol)? {
                     continue;
@@ -4587,8 +4792,10 @@ fn definitions<'a>(
                     .or_default()
                     .insert(binding.alias().to_owned());
             }
-            imported_registrations.insert(view.module().clone(), registrations);
-            environments.insert(view.module(), (aliases, references));
+            if !caller {
+                imported_registrations.insert(view.module().clone(), registrations);
+                environments.insert(view.module(), (aliases, references));
+            }
         }
         if !originals.is_empty() {
             return Err("checker.registration.origin".into());
@@ -4898,6 +5105,7 @@ fn read_definitions(
                             original: None,
                             citations,
                             properties: vec![],
+                            correctness: [None, None],
                         });
                         facts.push(assertion);
                     }
@@ -5018,6 +5226,7 @@ fn read_definitions(
                 original: None,
                 citations: vec![],
                 properties: vec![],
+                correctness: [None, None],
             });
             continue;
         }
@@ -5049,11 +5258,14 @@ fn read_definitions(
                         .last_mut()
                         .filter(|_| owner)
                         .ok_or("checker.definition.suffix")?;
-                    let [kw, semi] = r.parts(part, r.kind(part)?)?;
-                    r.tokens(&[(semi, ";")])?;
-                    let name = r.text(kw)?.to_owned();
+                    let [kw, proof @ .., semi] = r.nodes(part)? else {
+                        return Err(invalid());
+                    };
+                    r.tokens(&[(*semi, ";")])?;
+                    let name = r.text(*kw)?.to_owned();
                     if r.kind(part)? == &K::PropertyClause {
-                        if item.kind != S::Functor
+                        if !proof.is_empty()
+                            || item.kind != S::Functor
                             || !matches!(name.as_str(), "commutativity" | "idempotence")
                             || item.properties.contains(&name)
                             || d.roots
@@ -5072,6 +5284,11 @@ fn read_definitions(
                         };
                         if !item.properties.is_empty() || correctness.is_some_and(|n| n >= order) {
                             return Err("checker.definition.suffix".into());
+                        }
+                        match proof {
+                            [] => {}
+                            [id] if order < 2 => d.correctness(*id, order)?,
+                            _ => return Err("checker.definition.suffix".into()),
                         }
                         correctness = Some(order);
                     }
@@ -5169,6 +5386,7 @@ fn assertion_rows_require_exact_sites_and_obligations() {
         original: None,
         citations,
         properties: vec![],
+        correctness: [None, None],
     };
     let initial = || row(claim.clone(), vec![0]);
     let later = || {

@@ -681,12 +681,29 @@ fn batch_cancellation_timeout_and_required_limits_bound_children() {
     let problem = AtpProblem::try_new(batch_fixture(0)).unwrap();
     let requests = [(&problem, problem.target_binding())];
     let dir = ScriptDir::new();
-    let slow = dir.executable(
-        "slow",
-        &format!(
-            "if [ \"$1\" = --version ]; then printf 'This is cvc5 version 1.1.2\\n'; else printf '%s\\n' \"$$\" >> '{0}'/children; if [ -f '{0}'/force-fallback ]; then case \" $* \" in *' --incremental '*) printf 'malformed\\n'; exit 0;; esac; fi; exec /bin/sleep 30; fi",
-            dir.0.display()
-        ),
+    let slow = dir.0.join("slow");
+    // Record the direct child before doing any work. Forking touch here can
+    // consume the probe budget and leave a grandchild behind on timeout.
+    write_mock_script(
+        &slow,
+        r#"#!/bin/sh
+cd "${0%/*}" || exit 1
+printf '%s %s\n' "$$" "$*" >> executed
+if [ "$1" = --version ]; then
+    if [ -f stall-probe ] && [ ! -f stalled ]; then
+        : > stalled
+        exec /bin/sleep 30
+    fi
+    printf 'This is cvc5 version 1.1.2\n'
+    exit 0
+fi
+if [ -f force-fallback ] && [ "$2" = --incremental ]; then
+    printf 'malformed\n'
+    exit 0
+fi
+exec /bin/sleep 30
+"#,
+        0o700,
     );
     let cancelled = BackendCancellationToken::new();
     cancelled.cancel();
@@ -702,18 +719,39 @@ fn batch_cancellation_timeout_and_required_limits_bound_children() {
     );
     assert!(!dir.0.join("executed").exists());
 
-    for expected_children in [1, 2] {
-        if expected_children == 2 {
+    let probe = "--version";
+    let batch = "--lang=smt2 --incremental";
+    let isolated = "--lang=smt2";
+    let executed = dir.0.join("executed");
+    let assert_reaped = |expected: &[&str]| {
+        let log = std::fs::read_to_string(&executed).unwrap();
+        let mut calls = Vec::new();
+        for line in log.lines() {
+            let (pid, args) = line.split_once(' ').unwrap();
+            calls.push(args);
+            let alive = std::process::Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(!alive.success(), "child {pid} ({args}) was not reaped");
+        }
+        assert_eq!(calls, expected);
+        std::fs::remove_file(&executed).unwrap();
+    };
+    for target in [batch, isolated] {
+        if target == isolated {
             std::fs::write(dir.0.join("force-fallback"), "").unwrap();
         }
         let cancellation = BackendCancellationToken::new();
         let signal = cancellation.clone();
-        let children = dir.0.join("children");
+        let log = executed.clone();
         let canceller = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while std::fs::read_to_string(&children).map_or(0, |text| text.lines().count())
-                < expected_children
-            {
+            while !std::fs::read_to_string(&log).is_ok_and(|text| {
+                text.lines()
+                    .any(|line| line.split_once(' ').is_some_and(|(_, args)| args == target))
+            }) {
                 assert!(std::time::Instant::now() < deadline, "child never started");
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -729,39 +767,38 @@ fn batch_cancellation_timeout_and_required_limits_bound_children() {
             .is_err()
         );
         canceller.join().unwrap();
-        let children = std::fs::read_to_string(dir.0.join("children")).unwrap();
-        assert_eq!(
-            children.lines().count(),
-            expected_children,
-            "cancel launched more children"
-        );
-        for child in children.lines() {
-            let alive = std::process::Command::new("/bin/kill")
-                .args(["-0", child])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .unwrap();
-            assert!(!alive.success(), "cancelled child was not reaped");
+        if target == batch {
+            assert_reaped(&[probe, batch]);
+        } else {
+            assert_reaped(&[probe, batch, probe, isolated]);
         }
-        std::fs::remove_file(dir.0.join("children")).unwrap();
     }
     std::fs::remove_file(dir.0.join("force-fallback")).unwrap();
-    assert_eq!(
-        produce_cvc5_models(
-            &slow,
-            &requests,
-            BackendResourceLimits::new().with_wall_timeout(Duration::from_millis(30)),
-            BackendCancellationToken::new(),
-        )
-        .unwrap(),
-        vec![SmtModelOutcome::Timeout]
-    );
-    let children = std::fs::read_to_string(dir.0.join("children")).unwrap();
-    assert_eq!(
-        children.lines().count(),
-        2,
-        "batch timeout must retry isolated once"
-    );
+
+    // Allow startup under tracing. Stall either the batch solve or its
+    // probe, then require exactly one fresh, bounded isolated solve.
+    for stall_probe in [false, true] {
+        if stall_probe {
+            std::fs::write(dir.0.join("stall-probe"), "").unwrap();
+        }
+        let start = std::time::Instant::now();
+        assert_eq!(
+            produce_cvc5_models(
+                &slow,
+                &requests,
+                BackendResourceLimits::new().with_wall_timeout(Duration::from_millis(500)),
+                BackendCancellationToken::new(),
+            )
+            .unwrap(),
+            vec![SmtModelOutcome::Timeout]
+        );
+        assert!(start.elapsed() < Duration::from_secs(30));
+        if stall_probe {
+            assert_reaped(&[probe, probe, isolated]);
+        } else {
+            assert_reaped(&[probe, batch, probe, isolated]);
+        }
+    }
     if let Some(real) = pinned_path("batch_fresh_after_failure") {
         assert_sat_shape(
             &run_batch(&real, std::slice::from_ref(&problem))[0],

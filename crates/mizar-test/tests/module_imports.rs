@@ -421,6 +421,59 @@ fn cited_structure_predicates_keep_their_guards_and_fields() {
     }
 }
 
+// EN §§12.3–6, 16.6.1. The notation activates after the entire correctness suffix.
+#[test]
+fn imported_means_rechecks_the_original_before_activation() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/relation.miz",
+        "definition let a,r be set; pred Value: value(a,r) means r = a; end;",
+    );
+    let law = "import .relation;
+        theorem SomeValue: for a being set holds ex r being set st value(a,r)
+        proof let a be set; take a; thus thesis by Value; end;";
+    let client = "import .relation, .laws as L;
+        definition let x be set;
+          func Select: choose(x) -> set means value(x,it);
+          existence by L.SomeValue;
+          uniqueness proof let u,v be set;
+            assume Both: value(x,u) & value(x,v);
+            thus thesis by Both, Value;
+          end;
+          func Later: later(x) -> set equals choose(x);
+        end;
+        theorem Use: for x being set holds value(x,choose(x)) by Select;";
+    let check = |producer: &str, text: &str| {
+        w.write("app/src/laws.miz", producer);
+        let graph = predicate_client(&w, text);
+        check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+    };
+    check(law, client).unwrap();
+    assert_eq!(
+        check(&law.replace("take a", "take {}"), client).unwrap_err(),
+        "kernel.theorem.unproved"
+    );
+    for status in ["private", "open"] {
+        let hidden = law.replace("theorem", &format!("{status} theorem"));
+        assert_eq!(
+            check(&hidden, client).unwrap_err(),
+            "checker.definition.citation",
+            "{status}"
+        );
+    }
+    assert_eq!(
+        check(
+            law,
+            &client.replace(
+                "existence by L.SomeValue",
+                "existence proof take {}; thus thesis by Value; end"
+            )
+        )
+        .unwrap_err(),
+        "kernel.definition.existence"
+    );
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. Replay the original body once, even through a diamond.
 #[test]
 fn imported_theorems_require_the_public_checked_original() {
@@ -903,8 +956,474 @@ fn algorithm_assertion_checks_quantifier_scope() {
     check("for u,v being set holds (same u,v) by Guarded", unproved);
 }
 
-// EN §§14.4, 20.4.2, 20.13.3. Cite the theorem through a separate module so
-// its mixed dependency reaches the Kernel before the selected goal.
+// EN §§12.1, 14.4, 16.5, 20.4.2. Formal #110 and #112, comparison/citations.sh.
+#[test]
+fn quantified_assertion_combines_public_citations() {
+    let w = Workspace::new();
+    let same = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;";
+    let full = "for x, y being set st x = y holds (same x, y)";
+    let laws = format!("{same} theorem AllSame: {full} by SameDef;");
+    w.write("app/src/laws.miz", &laws);
+    let client = |goal: &str, refs: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert {goal} by {refs}; return t; end; end;"
+        )
+    };
+    check_last_assertion(&w, &client(full, "AllSame"), Ok(()));
+    let live = "for x being set st x = t holds (same x, t)";
+    let unproved = Err("kernel.theorem.unproved");
+    for refs in ["SameDef, AllSame", "AllSame, SameDef"] {
+        check_last_assertion(&w, &client(full, refs), Ok(()));
+        check_last_assertion(&w, &client(live, refs), Ok(()));
+        check_last_assertion(
+            &w,
+            &client("for x being set holds (same x, t)", refs),
+            unproved,
+        );
+    }
+    check_last_assertion(
+        &w,
+        &client("for x, y being set holds (same x, y)", "AllSame, AllSame"),
+        unproved,
+    );
+    w.write("app/src/laws.miz", &laws.replace("st x = y", "st x <> y"));
+    for refs in ["SameDef, AllSame", "AllSame, SameDef"] {
+        check_last_assertion(&w, &client(full, refs), unproved);
+    }
+
+    w.write(
+        "app/src/laws.miz",
+        &format!(
+            "{same}
+        definition let x, y be set; pred TwinDef: twin(x, y) means x = y; end;"
+        ),
+    );
+    let bridge = "for x, y being set st (same x, y) holds (twin x, y)";
+    for refs in ["SameDef", "TwinDef"] {
+        check_last_assertion(&w, &client(bridge, refs), unproved);
+    }
+    for refs in ["SameDef, TwinDef", "TwinDef, SameDef"] {
+        check_last_assertion(&w, &client(bridge, refs), Ok(()));
+    }
+}
+
+#[test]
+fn quantified_assertion_preserves_public_citation_sites() {
+    use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
+    use mizar_resolve::env::Visibility;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/lefts.miz",
+        "definition let x be set; pred LeftDef: leftp(x) means x = x; end;
+        theorem Left: for x being set holds (leftp x) by LeftDef;",
+    );
+    w.write(
+        "app/src/rights.miz",
+        "definition let x be set; pred RightDef: rightp(x) means x = x; end;
+        theorem Right: for x being set holds (rightp x) by RightDef;",
+    );
+    w.write("app/src/facade.miz", "import .lefts; export lefts;");
+    let client = |refs: &str| {
+        format!(
+            "import .lefts as L, .rights as R, .facade as F;
+        definition let t be set; algorithm point(t) -> set do
+        assert for w being set holds (leftp w) & (rightp w) by {refs}; return t; end; end;"
+        )
+    };
+    for refs in ["L.LeftDef", "R.RightDef", "L.Left", "R.Right"] {
+        check_last_assertion(&w, &client(refs), Err("kernel.theorem.unproved"));
+    }
+    for (refs, order) in [
+        ("L.LeftDef, R.RightDef", &[0, 2][..]),
+        ("R.RightDef, L.LeftDef", &[2, 0]),
+        ("L.Left, R.Right", &[1, 3]),
+        ("R.Right, L.Left", &[3, 1]),
+        ("L.LeftDef, R.Right", &[0, 3]),
+        ("R.Right, L.LeftDef", &[3, 0]),
+        ("F.LeftDef, RightDef, L.LeftDef, F.LeftDef", &[0, 2, 0, 0]),
+    ] {
+        let text = client(refs);
+        let cold = predicate_client(&w, &text);
+        let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+        for graph in [&cold, &warm] {
+            let (source, _) = graph.source(graph.entry()).unwrap();
+            let site = source
+                .arena()
+                .iter()
+                .find(|(_, n)| n.kind() == &K::AssertStatement)
+                .unwrap()
+                .0;
+            let sequence = check_assertion_instance(graph, site).unwrap();
+            assert_eq!(sequence.items().len(), 4);
+            assert_eq!(sequence.assertion().unwrap().0, order[0]);
+            let uses = sequence.assertion_citations();
+            assert_eq!(uses.len(), order.len());
+            let mut end = 0;
+            for (((at, origin, slot), expected), spelling) in
+                uses.iter().zip(order).zip(refs.split(", "))
+            {
+                assert_eq!(slot, expected);
+                let row = &sequence.items()[*slot];
+                let kind = if spelling.ends_with("Def") {
+                    DefinitionRole::Predicate
+                } else {
+                    DefinitionRole::Theorem
+                };
+                assert_eq!(row.kind, kind);
+                assert_eq!(origin.visibility(), Visibility::Public);
+                assert_eq!(origin.symbol(), &row.symbol);
+                assert_eq!(row.symbol.module().package(), graph.entry().package());
+                assert_eq!(
+                    row.symbol.module().path().as_str(),
+                    ["lefts", "rights"][*slot / 2]
+                );
+                assert_eq!(at.spelling(), spelling);
+                let range = at.range();
+                assert_eq!(range.source_id, source.source_id());
+                assert!(range.start > end);
+                assert_eq!(&text[range.start..range.end], spelling);
+                end = range.end;
+            }
+            mizar_proof::status::check_assertion_instance(
+                graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                site,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn quantified_assertion_checks_even_unused_public_citations() {
+    use mizar_checker::source_sequent::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let laws = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;";
+    let peer = laws
+        .replace("SameDef", "OtherDef")
+        .replace("same(", "twin(")
+        .replace("(same ", "(twin ");
+    w.write("app/src/laws.miz", laws);
+    let client = "import .laws as L, .peer as O;
+        definition let t be set; algorithm point(t) -> set do
+        assert for x, y being set st x = y holds (same x, y) by REFS; return t; end; end;";
+    let check = |producer: &str, caller: &str, extra: &str, expected: Result<(), &str>| {
+        w.write("app/src/peer.miz", producer);
+        for refs in [format!("L.AllSame, {extra}"), format!("{extra}, L.AllSame")] {
+            let text = caller.replace("REFS", &refs);
+            let graph = predicate_client(&w, &text);
+            let (source, _) = graph.source(graph.entry()).unwrap();
+            let site = source
+                .arena()
+                .iter()
+                .find(|(_, n)| n.kind() == &K::AssertStatement)
+                .unwrap()
+                .0;
+            if expected.is_ok() {
+                assert_eq!(
+                    mizar_core::elaborator::lower_set_module(&graph, &[]).unwrap_err(),
+                    "algorithms.unsupported_source_types"
+                );
+            }
+            let result = check_assertion_instance(&graph, site).map(|sequence| {
+                assert_eq!(sequence.source().module().path().as_str(), "laws");
+                let uses = sequence.assertion_citations();
+                assert_eq!(uses.len(), 2);
+                for ((at, origin, _), spelling) in uses.iter().zip(refs.split(", ")) {
+                    assert_eq!(at.spelling(), spelling);
+                    let owner = if spelling == "L.AllSame" {
+                        "laws"
+                    } else {
+                        "peer"
+                    };
+                    assert_eq!(origin.symbol().module().path().as_str(), owner);
+                }
+            });
+            let collection = expected.or_else(|reason| {
+                if reason.starts_with("kernel.")
+                    || reason == "checker.registration.unsupported_view"
+                {
+                    Ok(())
+                } else {
+                    Err(reason)
+                }
+            });
+            assert_eq!(result, collection.map_err(str::to_owned), "{text}");
+            assert_eq!(
+                mizar_proof::status::check_assertion_instance(
+                    &graph,
+                    snapshot(),
+                    &VerifierPolicy::release(),
+                    site
+                ),
+                expected.map_err(str::to_owned),
+                "{text}"
+            );
+        }
+    };
+    check(&peer, client, "O.AllSame", Ok(()));
+    for refs in ["O.AllSame, O.OtherDef", "O.OtherDef, O.AllSame"] {
+        check_last_assertion(
+            &w,
+            &client.replace("REFS", refs),
+            Err("kernel.theorem.unproved"),
+        );
+    }
+    let citation = Err("checker.definition.citation");
+    check(&peer, client, "AllSame", Err("name.ambiguous: AllSame"));
+    check(&peer, client, "O.Lost", Err("name.unresolved: O.Lost"));
+    check(
+        &peer.replace("theorem", "private theorem"),
+        client,
+        "O.AllSame",
+        Err("name.private: AllSame"),
+    );
+    check(
+        &peer.replace(" by OtherDef", ""),
+        client,
+        "O.AllSame",
+        citation,
+    );
+    check(
+        "definition let x be set; func IdDef: copy(x) -> set equals x; end;",
+        client,
+        "O.IdDef",
+        citation,
+    );
+    check(
+        &peer,
+        &client.replace(
+            "definition let t",
+            "definition let u be set; pred LocalDef: here(u) means u = u; end; definition let t",
+        ),
+        "LocalDef",
+        citation,
+    );
+    check(
+        &peer.replace("st x = y", "st x <> y"),
+        client,
+        "O.AllSame",
+        Err("kernel.theorem.unproved"),
+    );
+    for (condition, error) in [
+        ("it <> it", "kernel.definition.existence"),
+        ("it = it", "kernel.definition.uniqueness"),
+    ] {
+        check(
+            &format!(
+                "definition let t be set; func Unchecked: uncheck(t) -> set means {condition}; end; {peer}"
+            ),
+            client,
+            "O.AllSame",
+            Err(error),
+        );
+    }
+
+    let partial = client.replace(
+        "x, y being set st x = y holds (same x, y)",
+        "x being set st x = t holds (same x, t)",
+    );
+    check(
+        &peer.replace(" by OtherDef", ""),
+        &partial,
+        "O.AllSame",
+        citation,
+    );
+
+    let data = "definition let x be set; algorithm identity(x) -> set do assert x = x; return x; end; end;";
+    let unsupported = Err("algorithms.unsupported_source_types");
+    // D2 keeps executable staging separate from an individual checkpoint.
+    // Only the dependency moves behind an import. Both citation orders must
+    // check it before attempting the guarded or unguarded goal.
+    let split = format!("import .data; {peer}");
+    let unguarded = client.replace(" st x = y", "");
+    for (body, caller, expected) in [
+        ("assert x = x;", client, Ok(())),
+        ("assert x <> x;", client, Err("kernel.assertion.unproved")),
+        ("if x = x do assert x <> x; end;", client, unsupported),
+        ("assert x = x; const y := x; y := x;", client, unsupported),
+        ("assert x = x;", &unguarded, Err("kernel.theorem.unproved")),
+        (
+            "assert x <> x;",
+            &unguarded,
+            Err("kernel.assertion.unproved"),
+        ),
+    ] {
+        let algorithm = data.replace("assert x = x;", body);
+        check(
+            &format!("{peer} {algorithm}"),
+            caller,
+            "O.AllSame",
+            expected,
+        );
+        w.write(
+            "app/src/data.miz",
+            &format!("definition let x be set; pred Extra: extra(x) means x = x; end; {algorithm}"),
+        );
+        check(&split, caller, "O.AllSame", expected);
+    }
+
+    // EN §17.8.4. The forwarded peer owns a visible registration. Its rule
+    // must not become available to the independently imported laws module.
+    let (attrs, rule) = REGISTRATION_RULES.split_once("registration").unwrap();
+    w.write("app/src/attrs.miz", attrs);
+    w.write("app/src/facade.miz", "import .peer as P; export P;");
+    let registered = format!("import .attrs; {peer} registration{rule} {data}");
+    let forwarded = client.replace(".peer as O", ".facade as O");
+    // Preserve single-citation replay of a source with a private witness.
+    w.write("app/src/peer.miz", &peer);
+    let local =
+        format!("{attrs} definition private cluster Exists: warm set; existence by Warm; end;");
+    w.write("app/src/laws.miz", &format!("{laws} {local}"));
+    check_last_assertion(&w, &client.replace("REFS", "L.AllSame"), Ok(()));
+    w.write("app/src/laws.miz", &format!("{laws} {REGISTRATION_RULES}"));
+    check(&format!("{peer} {data}"), &forwarded, "O.AllSame", Ok(()));
+    w.write("app/src/laws.miz", laws);
+    check(&registered, &forwarded, "O.AllSame", Ok(()));
+    let view = "theorem Use: for x being warm set holds x qua lit set = x;";
+    w.write("app/src/laws.miz", &format!("import .attrs; {laws} {view}"));
+    check(
+        &registered,
+        &forwarded,
+        "O.AllSame",
+        Err("checker.registration.unsupported_view"),
+    );
+    w.write(
+        "app/src/laws.miz",
+        &format!("import .attrs, .peer; {laws} {view}"),
+    );
+    check(&registered, &forwarded, "O.AllSame", Ok(()));
+}
+
+#[test]
+fn quantified_assertion_keeps_versions_branches_and_structures_distinct() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;
+        definition struct Input where field value -> set; end; end;
+        definition struct Output where field value -> set; end; end;",
+    );
+    let client = "import .laws;
+        definition let I be Input; let J be Output; let t,u be set;
+        algorithm point(I,J,t,u) -> set do var v := t;
+        assert for x being set st x = v holds (same x, v) by SameDef, AllSame;
+        return t; end; end;";
+    check_last_assertion(&w, client, Ok(()));
+    let fields = client
+        .replace("x = v", "x = I.value")
+        .replace("x, v", "x, I.value");
+    check_last_assertion(&w, &fields, Ok(()));
+    let stale = client.replace("st x = v", "st x = t");
+    for bad in [
+        stale.replace("assert", "v := u; assert"),
+        stale.replace("v := t;", "v := u; if u = t do v := t; end;"),
+        fields.replace("x, I.value", "x, J.value"),
+    ] {
+        check_last_assertion(&w, &bad, Err("kernel.theorem.unproved"));
+    }
+}
+
+// EN §§14.4, 14.7.5, 16.5, 20.4.2. Formal #110, citations.sh.
+#[test]
+fn algorithm_assertion_partially_specializes_a_universal_theorem() {
+    use mizar_syntax::SurfaceNodeKind as K;
+
+    let w = Workspace::new();
+    let laws = "definition let x, y be set; pred SameDef: same(x, y) means x = y; end;
+        theorem AllSame: for x, y being set st x = y holds (same x, y) by SameDef;
+        theorem Chain: for x,y,z being set st x = y & y = z
+            holds (same x,y) & (same y,z) by SameDef;
+        theorem Nested: for x,y being set st (ex z being set st z = y) & x = y
+            holds (same x,y) by SameDef;";
+    w.write("app/src/laws.miz", laws);
+    let client = |claim: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert {claim}; return t; end; end;"
+        )
+    };
+    let live = "for x being set st x = t holds (same x,t) by AllSame";
+    let chain = "for u,v being set st u = t & t = v holds (same u,t) & (same t,v) by Chain";
+    let nested = "for u being set st (ex w being set st w = t) & u = t holds (same u,t) by Nested";
+    for claim in [
+        live,
+        "for v being set st t = v holds (same t,v) by AllSame",
+        chain,
+        nested,
+    ] {
+        check_last_assertion(&w, &client(claim), Ok(()));
+    }
+    let unproved = Err("kernel.theorem.unproved");
+    for claim in [
+        live.replace(" st x = t", ""),
+        live.replace("x = t", "x <> t"),
+        live.replace("for x being set st x = t holds", "ex x being set st"),
+        chain.replace(" & t = v", ""),
+        chain.replace("same t,v", "same t,u"),
+        nested.replace("w = t", "w = w"),
+    ] {
+        check_last_assertion(&w, &client(&claim), unproved);
+    }
+    let other = client(live)
+        .replace("let t", "let t,s")
+        .replace("point(t)", "point(t,s)");
+    check_last_assertion(&w, &other.replace("same x,t", "same x,s"), unproved);
+
+    let bad_type = client(live).replace("let t be set", "let t be object");
+    let graph = predicate_client(&w, &bad_type);
+    let (source, _) = graph.source(graph.entry()).unwrap();
+    let (site, _) = source
+        .arena()
+        .iter()
+        .find(|(_, n)| n.kind() == &K::AssertStatement)
+        .unwrap();
+    assert_eq!(
+        mizar_checker::source_sequent::check_assertion_instance(&graph, site).unwrap_err(),
+        "checker.operand-type"
+    );
+
+    // ExtraLaw does not define same. Each successful pair needs the
+    // partially specialized theorem, including inside the nested guard.
+    w.write(
+        "app/src/laws.miz",
+        &format!(
+            "{laws} definition let z be set; pred ExtraDef: extra(z) means z = z; end;
+            theorem ExtraLaw: for z being set holds (extra z) by ExtraDef;"
+        ),
+    );
+    for (claim, bad) in [
+        (live, live.replace(" st x = t", "")),
+        (chain, chain.replace(" & t = v", "")),
+        (nested, nested.replace("w = t", "w = w")),
+    ] {
+        let (goal, law) = claim.split_once(" by ").unwrap();
+        check_last_assertion(&w, &client(claim), Ok(()));
+        check_last_assertion(&w, &client(&format!("{goal} by ExtraLaw")), unproved);
+        for refs in [format!("{law}, ExtraLaw"), format!("ExtraLaw, {law}")] {
+            check_last_assertion(&w, &client(&claim.replace(law, &refs)), Ok(()));
+            check_last_assertion(&w, &client(&bad.replace(law, &refs)), unproved);
+        }
+    }
+    w.write("app/src/laws.miz", laws);
+
+    // Replaying the same instance after the refusals must still succeed.
+    check_last_assertion(&w, &client(live), Ok(()));
+    w.write(
+        "app/src/laws.miz",
+        &laws.replacen("st x = y", "st x <> y", 1),
+    );
+    check_last_assertion(&w, &client(live), unproved);
+}
+
+// EN §§14.4, 20.4.2, 20.13.3. Reach the same dependency through a
+// predicate or a theorem in a separate module before checking the goal.
 #[test]
 fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let w = Workspace::new();
@@ -920,17 +1439,6 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let client = "import .data, .laws;
         definition let a be set; algorithm decide(a) -> set do
         assert for u,v being set st u = v holds (same u,v) by Guarded; return a; end; end;";
-    let unguarded = client.replace(" st u = v", "");
-    check_last_assertion(&w, client, Ok(()));
-    check_last_assertion(&w, &unguarded, Err("kernel.theorem.unproved"));
-
-    w.write(
-        "app/src/data.miz",
-        &data.replace("assert x = x", "assert x <> x"),
-    );
-    for target in [client, &unguarded] {
-        check_last_assertion(&w, target, Err("kernel.assertion.unproved"));
-    }
     use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
     use mizar_syntax::SurfaceNodeKind as K;
     let collect = |graph: &ModuleResolver| {
@@ -942,6 +1450,7 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
             .unwrap()
             .0;
         let rows = check_assertion_instance(graph, site).map(|sequence| {
+            assert!(sequence.assertion().is_some());
             sequence
                 .items()
                 .iter()
@@ -959,21 +1468,22 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
     let check =
         |source: &str, target: &str, rows: Result<usize, &str>, result: Result<(), &str>| {
             w.write("app/src/data.miz", source);
-            assert_eq!(
-                collect(&predicate_client(&w, target)),
-                (rows.map_err(str::to_owned), result.map_err(str::to_owned)),
-                "{source}\n{target}"
-            );
+            for target in [target, &target.replace("by Guarded", "by Match")] {
+                assert_eq!(
+                    collect(&predicate_client(&w, target)),
+                    (rows.map_err(str::to_owned), result.map_err(str::to_owned)),
+                    "{source}\n{target}"
+                );
+            }
         };
     let body = |steps: &str| data.replace("assert x = x;", steps);
     let unsupported = "algorithms.unsupported_source_types";
     let reject = |source: &str, reason| check(source, client, Err(reason), Err(reason));
-    let direct = client.replace("by Guarded", "by Match");
-    check(&body(""), &direct, Ok(0), Ok(()));
-    // D2 owns the remaining caller-wide restriction for a direct citation.
-    check(data, &direct, Err(unsupported), Err(unsupported));
+    let unguarded = client.replace(" st u = v", "");
     for (steps, count, result) in [
         ("", 0, Ok(())),
+        ("assert x = x;", 1, Ok(())),
+        ("assert x <> x;", 1, Err("kernel.assertion.unproved")),
         ("assert x = x; assert x = x;", 2, Ok(())),
         ("var t := x; t := x; assert t = x;", 1, Ok(())),
         (
@@ -989,6 +1499,100 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
             Ok(count),
             result.and(Err("kernel.theorem.unproved")),
         );
+    }
+    let extra = client.replace(
+        "definition let a",
+        "definition let z be object; algorithm unrelated(z) -> object do return z; end; end;
+        definition let a",
+    );
+    check(data, &extra, Ok(1), Ok(()));
+    check(
+        data,
+        &extra.replace("st u = v", "st u = a"),
+        Ok(1),
+        Err("kernel.theorem.unproved"),
+    );
+    let current = client
+        .replace("algorithm decide(a)", "let b be set; algorithm decide(a,b)")
+        .replace("assert", "var t := a; t := b; assert");
+    check(data, &current, Ok(1), Ok(()));
+    check(
+        data,
+        &current
+            .replace("st u = v", "st u = t")
+            .replace("same u,v", "same u,a"),
+        Ok(1),
+        Err("kernel.theorem.unproved"),
+    );
+    let invalid = "subset.source.unsupported_or_inconsistent";
+    for loop_header in [
+        "for t in {a} do",
+        "for t = 1 to 2 do",
+        "for i in {a} processed t do",
+        "for t in {a} do while a <> a do",
+        "for i in {a} do while a <> a do",
+    ] {
+        let tail = if loop_header.contains("while") {
+            "end; end; return"
+        } else {
+            "end; return"
+        };
+        let loop_client = client
+            .replace("assert", &format!("var t := a; {loop_header} assert"))
+            .replace("return", tail);
+        for (target, result) in [
+            (loop_client.replace("assert", "t := a; assert"), Ok(())),
+            (loop_client.replacen("end;", "t := a; end;", 1), Ok(())),
+            (
+                loop_client.replace("u = v", "u = t"),
+                Err("kernel.theorem.unproved"),
+            ),
+            (loop_client.replace("assert", "var s := t; assert"), Ok(())),
+        ] {
+            if loop_header == "for i in {a} do while a <> a do" {
+                check(data, &target, Ok(1), result);
+                check(
+                    data,
+                    &target.replace(" st u = v", ""),
+                    Ok(1),
+                    Err("kernel.theorem.unproved"),
+                );
+            } else {
+                check(data, &target, Err(invalid), Err(invalid));
+                check(
+                    data,
+                    &target.replace(" st u = v", ""),
+                    Err(invalid),
+                    Err(invalid),
+                );
+            }
+        }
+    }
+    for (bad, reason) in [
+        (current.replace("var t", "const t"), invalid),
+        (client.replace("assert", "a := a; assert"), invalid),
+        (
+            client
+                .replace("assert", "while a <> a do assert")
+                .replace("return", "a := a; end; return"),
+            invalid,
+        ),
+        (
+            extra.replace("return z", "return missing(z)"),
+            "name.unresolved: missing",
+        ),
+        (
+            current.replace("b be set", "b be object"),
+            "checker.operand-type",
+        ),
+        (
+            client
+                .replace("a be set", "a be object")
+                .replace("u = v", "u = a"),
+            "checker.operand-type",
+        ),
+    ] {
+        check(data, &bad, Err(reason), Err(reason));
     }
     let nested = "if x = x do assert x <> x; end;";
     for steps in [
@@ -1046,14 +1650,14 @@ fn quantified_assertion_checks_mixed_dependencies_before_the_goal() {
         body("assert copy(x) = x by S.Echo;")
     );
     check(&echo, client, Ok(1), Ok(()));
-    let stale = predicate_client(&w, client);
-    check(
-        &echo.replace("copy(x) =", "copy(x) <>"),
-        client,
-        Ok(1),
-        Err("kernel.assertion.unproved"),
-    );
-    assert_eq!(collect(&stale).1.unwrap_err(), "proof.registration.stale");
+    let false_echo = echo.replace("copy(x) =", "copy(x) <>");
+    for target in [client, &client.replace("by Guarded", "by Match")] {
+        w.write("app/src/data.miz", &echo);
+        let stale = predicate_client(&w, target);
+        w.write("app/src/data.miz", &false_echo);
+        assert_eq!(collect(&stale).1.unwrap_err(), "proof.registration.stale");
+    }
+    check(&false_echo, client, Ok(1), Err("kernel.assertion.unproved"));
     reject(&echo.replace("S.Echo", "S.Lost"), "name.unresolved: S.Lost");
     let caller = client.replace(".laws;", ".laws, .support as Caller;");
     check(
