@@ -1,5 +1,82 @@
 # Phase 5b remaining estimate and historical Phase 4 plan
 
+## D11 · Preparing one Algorithm assertion (2026-12-18)
+
+**The selected position explains little of the cost on this input.** At 100 producer declarations (D), increasing the number of caller assertions (A) from 1 to 1,000 raised median Checker time per selected assertion from 2.804 to 103.760 ms. Checking caller references rose from 0.117 to 98.749 ms. Rebuilding the shared declaration sequence took 2.674 and 2.959 ms respectively. With 1,000 declarations, rebuilding dominated at A = 1 and 10, while checking references dominated at A = 100.
+
+### What one call does
+
+[Site selection][d11-site] tests containment and searches the statement list. At A = 1,000, selecting statement 1, 500 or 1,000 took exactly that many list comparisons. Even the first selection still visited 45,049 arena nodes looking for the body and 45,048 looking for the list. Only the list comparison count varied with position among the work counters below.
+
+1. [The Checker][d11-call] passes the selected span to [check_references][d11-check], but passes no Algorithm restriction to the resolver. The span constrains operand checks. It does not prune occurrence collection. Each selection made one call to check_references, including one [references_and_selectors][d11-resolve] call and three further full caller arena passes for binders, bodies and clauses. Each pass visited 45,054 nodes at A = 1,000. The resolver processed 7,001 occurrences, including bound reads. The Checker inspected 3,000 reference heads and 4,000 operands.
+2. [Import lookup][d11-import] loops over imported entries for each of the two applications and the citation in **every** assertion. For each eligible public entry, an inner search tests exported rows for matching origin and name. At D = 100 and A = 1,000, 3,000 lookups visited 300,000 entries, of which 298,000 passed the kind filter. The inner searches tested 10,000,000 label rows and 19,603,000 symbol rows. Most candidates cannot match, so their searches exhaust the table. The import timer includes filtering, matching, row comparisons and insertion.
+3. [Three uniqueness checks][d11-call] for the citation and both heads each traversed all 3A references to exclude a second match. [Sequence construction][d11-defs] called `definitions` and `read_definitions` once each, even for the last position. It rebuilt D items. [Origin lookup][d11-origin] visited 5,050 / 500,500 entries and [duplicate label checks][d11-item] visited 4,950 / 499,500 prior roots at D = 100 / 1,000. Three subsequent slot searches visited D + 3 items in total.
+
+### Per-site wall time in milliseconds
+
+Each timed column reports its own median. The three position values each use three runs. Pooled values use nine calls, or three for A = 1. **Imports is inside Resolver, which is inside References.** Rebuild is a disjoint interval. Other covers site preparation, citation selection, goal assembly and cleanup. Medians need not add up. Bare reports the median across sampled sites in a separate build with only the outer Checker timer.
+
+| D | A | First / middle / last | Pooled Checker (range) | References | Resolver | Imports | Rebuild | Other | Bare |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 1 | 2.804 | 2.804 (2.653–2.921) | 0.117 | 0.097 | 0.081 | 2.674 | 0.005 | 2.723 |
+| 100 | 10 | 3.512 / 3.424 / 3.501 | 3.501 (3.410–3.649) | 0.962 | 0.830 | 0.774 | 2.525 | 0.011 | 3.426 |
+| 100 | 100 | 13.073 / 11.976 / 12.152 | 12.152 (11.846–14.568) | 9.510 | 8.174 | 7.648 | 2.551 | 0.068 | 12.159 |
+| 100 | 1,000 | 104.480 / 105.162 / 101.460 | 103.760 (98.251–113.200) | 98.749 | 83.027 | 76.727 | 2.959 | 1.111 | 103.642 |
+| 1,000 | 1 | 387.919 | 387.919 (381.430–396.601) | 7.715 | 7.601 | 7.576 | 379.329 | 0.030 | 407.680 |
+| 1,000 | 10 | 464.425 / 462.445 / 460.827 | 461.279 (458.616–473.066) | 75.802 | 75.520 | 75.355 | 385.328 | 0.054 | 459.876 |
+| 1,000 | 100 | 1139.312 / 1147.804 / 1132.487 | 1135.821 (1111.822–1157.974) | 753.428 | 751.615 | 750.078 | 382.343 | 0.273 | 1110.930 |
+
+### Work and allocation per selected assertion
+
+These are direct counters from a separate build. Each allocation cell gives **allocations / reallocations / requested bytes** on the calling thread. Successful System allocations include zeroed requests. Reallocations contribute their full new size. The totals measure traffic, including temporary objects, without subtracting frees. They cannot establish live memory, peak RSS or bytes physically moved.
+
+| D | A | Export rows tested | References | Rebuild | Whole Checker |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 1 | 29,603 | 376 / 86 / 38,542 | 35,248 / 2,621 / 5,923,556 | 35,652 / 2,707 / 5,963,866 |
+| 100 | 10 | 296,030 | 3,547 / 829 / 383,974 | 35,248 / 2,621 / 5,923,556 | 38,823 / 3,450 / 6,309,298 |
+| 100 | 100 | 2,960,300 | 35,257 / 8,132 / 3,959,574 | 35,248 / 2,621 / 5,923,556 | 70,533 / 10,753 / 9,884,898 |
+| 100 | 1,000 | 29,603,000 | 352,358 / 81,044 / 38,415,102 | 35,248 / 2,621 / 5,923,556 | 387,634 / 83,665 / 44,340,426 |
+| 1,000 | 1 | 2,996,003 | 376 / 86 / 38,542 | 345,087 / 28,161 / 102,394,456 | 345,491 / 28,247 / 102,434,766 |
+| 1,000 | 10 | 29,960,030 | 3,547 / 829 / 383,974 | 345,087 / 28,161 / 102,394,456 | 348,662 / 28,990 / 102,780,198 |
+| 1,000 | 100 | 299,600,300 | 35,257 / 8,132 / 3,959,574 | 345,087 / 28,161 / 102,394,456 | 380,372 / 36,293 / 106,355,798 |
+
+At fixed A, increasing D tenfold left reference allocation counts and bytes unchanged in the overlapping cases, despite roughly 100 times as many export row tests. At D = 1,000 and A = 100 the import loop took 750.078 ms while rebuilding accounted for 102,394,456 of 106,355,798 requested bytes. Time and allocation point to different work.
+
+Copy counters cover specific sites. At D = 100 and A = 1,000, [token extraction][d11-token] materialized 17,001 strings (46,001 UTF-8 bytes). [Projection and insertion][d11-clone] cloned 3,000 imported symbol IDs, 3,000 candidate origins and 3,000 reference entries. [Item construction][d11-item] cloned 100 symbol IDs and copied 897 child IDs and 101 parameter expressions, unchanged across A. Deep clone volume and total copy time were not measured.
+
+**Derived for this fixture.** The row counts fit 29,603A and 2,996,003A per selection at the two D values. Checking all 1,000 positions at D = 100 by the same route would test 29,603,000,000 export rows if the observed counts hold throughout. Only three positions were sampled. No all-sites time or general complexity bound follows.
+
+### Reproduction and limits
+
+Use the [approved baseline][d11-scope] `555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4` with the [D8 bench][d11-input] at `a10c72ff`. The D11 pull request linked from [issue #30](https://github.com/aabaa/mizar-evo/issues/30) supplies the isolated probe and commands. Match [D8 unchanged][d11-d8] inputs byte for byte. The producer defines First, Last, Same and D − 3 identity functors. The caller repeats `assert first(x,x) = last_of(x,x) by L.Same;` A times. No edits, other assertion shapes, external solvers or Formal/MML workloads were sampled.
+
+Run serially on dev-linux1 (Ryzen 9 5900X, Linux 6.8.0-155, affinity 0–23, Rust/Cargo 1.99.1, locked release, four build jobs). Start a fresh process per build, D, A and repetition. After graph load, one positive Proof call and producer checks, keep the graph and select positions 1, ⌈A/2⌉ and A in source order, collapsing duplicates. Rotate left by 0, 1 and 2 for the timed runs. Use one unrotated run each for bare and counters. Require D imported items and successful Kernel replay after each Checker call. All three builds also accepted the positive control and rejected a false goal and a false dependency with `kernel.theorem.unproved`.
+
+Use monotonic marks around the direct Checker call, check_references, references_and_selectors, the visible surfaces loop (summed) and definitions. The outermost marks around the Checker timer differed from it by at most 0.771 µs. No load, Kernel or separate Proof time enters the breakdown. D8's partial runs and separate split and whole calls cannot supply internal times. Process checks and shared locks guarded the runs. One D = 1,000, A = 100 counter run overlapped an unrelated Cargo build. It was excluded and replaced alone with identical counts. Sampling can miss brief activity. Clocks, OS caches, scheduling and probe overhead were uncontrolled.
+
+### Candidates and soundness constraints
+
+- First investigate indexing exported rows by origin and name within the original import view. Preserve aliases, re-exports, private names, signature shadowing, ambiguity and error order. A single match by spelling cannot establish identity.
+- Evaluate preparing caller references once per locked graph and module. Keep whole-caller refusals, span-specific operand checks, lexical versions, path, justification and earlier obligations per site. Identical text does not establish the same fact. Invalidate on source or dependency changes.
+- Assess sharing immutable declaration preparation separately. Retain the [D1 dependency checks](https://github.com/aabaa/mizar-evo/pull/166), original views, hidden dependencies, ordered obligations and independent Kernel replay before the goal. Preserve [all freshness checks][d11-proof] and policy checks. D1 landed after the measured baseline. Its performance is unmeasured here. Declaration reuse design awaits the combined D1 and D9–D11 findings.
+
+These are proposals for review under [§1.4](doc/spec/en/01.introduction.md#14-performance-and-scalability) and [§20.4.2](doc/spec/en/20.algorithm_and_verification.md#2042-inline-assertions). No optimization, cache, acceptance rule, inference rule, trust boundary or processor pin changed.
+
+[d11-scope]: https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7828875754
+[d11-d8]: https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7828115323
+[d11-input]: https://github.com/aabaa/mizar-evo/blob/a10c72ffae2dd1e460c5b7819d080b2566529b54/crates/mizar-driver/benches/definition_scaling.rs#L41-L76
+[d11-site]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L3984-L4033
+[d11-call]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L4175-L4240
+[d11-check]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L487-L815
+[d11-resolve]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-resolve/src/imports/interface.rs#L917-L1050
+[d11-import]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-resolve/src/imports/interface.rs#L1145-L1188
+[d11-defs]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L4458-L4631
+[d11-origin]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L2352-L2357
+[d11-item]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-checker/src/source_sequent.rs#L3512-L3560
+[d11-token]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-resolve/src/imports/interface.rs#L1689-L1699
+[d11-clone]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-resolve/src/imports/interface.rs#L1235-L1266
+[d11-proof]: https://github.com/aabaa/mizar-evo/blob/555ad25653fbd1ee039b1020b8c5c0fbda5bb5c4/crates/mizar-proof/src/status.rs#L91-L127
+
 ## Remaining work at 2026-12-16
 
 At [PR #111](https://github.com/aabaa/mizar-evo/pull/111) all four initial paths had landed within their bounded scopes. **The base estimate is 12.6 service days to processor features and 146.7 to a possible release decision.** The estimate for independent validation of the first theorem rose from 5.9 to 8.6 service days. The strict export is available, but running the independent checker on it still requires capabilities beyond the Boolean examples.
