@@ -1075,3 +1075,129 @@ at 3063. Thus the shared first failure can hide a different assumption.
 Across 21 cases per route, 13 stop at 3474 (seven agree by scope, six differ),
 three reject a live name, four check and one reaches a Kernel refusal.
 Any extension beyond [the uniqueness design](#where-to-compare) needs a separate decision.
+
+## P2 — Matching the complete implication cited by a terminal step
+
+[Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7849495593) · [Investigation #188](https://github.com/aabaa/mizar-evo/pull/188) · [Owner supplement](https://github.com/aabaa/mizar-evo/pull/192#pullrequestreview-6420214721)
+
+A cited Step already proves the implication. Reuse that proposition while both sides are intact.
+The two opportunities differ in **when the goal has an implication at its root**.
+The [P6 observations](#observed-on-1938115c) are measurements on 1938115c.
+The source locations below refer to 3a3fa602. The predictions here have not been tested.
+
+### Follow one terminal sequent
+
+Reproduce the [one-theorem reduction](#one-theorem-reduction) unchanged on both indexed routes.
+Keep the witness and the proofs of Keep and Step fixed. Cross the two goals (retain or remove
+only `t = t &`) with final citations Keep alone, Step with Keep, Step alone, and no citation.
+In this reduction T is z = z and M is B(z) at the introduced x. H justifies Keep but is absent
+from the Step-only finish. Use the four-atom failures to distinguish identity from a search limit.
+
+For the full inputs use T, U, M and the four finishes in the P6 table. In a debugger key each
+record by route, target, finish, item index, block depth and call order. Separate the child
+that establishes Step from its parent's final call. Save trees with variable IDs, not just text.
+
+1. At [block exit](../../crates/mizar-kernel/src/checker.rs#L5686-L5702) record the residual
+   goal after replay, the guard prefix, live label slots, selected slots and item citations.
+   At [theorem entry](../../crates/mizar-kernel/src/checker.rs#L5882-L5910) compare that pair
+   of premises and goal with each loop iteration after the initial empty substitution.
+2. Record the first opening and the exact addition to the premises. In `close`,
+   T ∧ Mˢ ⊢ Mᵍ becomes T ∧ Mˢ, Pᵍ(x) ∧ Pᵍ(y) ⊢ x = y. The intact target is gone.
+   In `specialize-again`, T ∧ Mˢ ⊢ T ∧ Mᵍ reaches normalization unopened.
+3. At [prove_from](../../crates/mizar-kernel/src/checker.rs#L6724-L6770) capture inputs,
+   normalized facts before and after splitting, normalized goal, and both sides after any
+   local equality substitution. The wrapped case gives Mˢ ⊢ Mᵍ. Structural identity misses
+   at a quantified guard, `known` excludes implications and Step has no universal prefix.
+   With Keep present U supplies the instance. Record the first successful branch or the
+   [later opening](../../crates/mizar-kernel/src/checker.rs#L6910-L6913) and final diagnostic.
+   Compare trees by binder depth as well as exact ID, reporting the first differing path.
+   Mark unvisited stages explicitly. A reconstruction of Mᵍ after opening is no proof input.
+
+Require a collected sequence first. [P4](#p4--where-checker-stops-during-collection) stops at
+[Keep rebinding](../../crates/mizar-checker/src/source_sequent.rs#L3070-L3074) or, with that
+collision absent, [H comparison](../../crates/mizar-checker/src/source_sequent.rs#L3477-L3487).
+Neither reaches this check. Keep the original `def-close` syntax failure separate too.
+No rebinding, Checker assumption change or definition admission follows.
+
+### Two checks at the theorem block boundary
+
+At the final step of a [theorem proof](../../crates/mizar-kernel/src/checker.rs#L6124-L6131), require
+successful replay of all earlier steps, no item citations and no declaration guards. Validate **all**
+[references](../spec/en/16.theorems_and_proofs.md#165-proof-justification-by) before matching
+or searching. An invalid reference or failed child blocks the proof even if Step would match.
+Preserve every witness and application check. [Visibility](../spec/en/16.theorems_and_proofs.md#1642-scope-and-visibility)
+alone supplies no premise.
+
+**Initial experiment only.** Restrict the trial to exactly one local citation to isolate each check.
+[Collection](../../crates/mizar-checker/src/source_sequent.rs#L3332-L3351) appends a slot for each
+occurrence. Under a count limit, repeating Step or adding an unrelated valid citation could
+disable the new path. This risk is unmeasured.
+
+**Product proposal.** At each check, compare the [remaining thesis](../spec/en/16.theorems_and_proofs.md#1632-the-thesis-keyword)
+G independently against each explicitly cited local fact F. A single F must supply the complete
+implication, either bare or as a top-level conjunct. A miss on one fact cannot veto another.
+Place both attempts at the last handoff from `block` to `theorem`. This keeps the change out of
+assertions, correctness blocks, recursive search and other callers of the shared procedures.
+
+* **Before opening.** If G is an implication, compare it intact with each implication obtained
+  from F by descending only through [top-level conjunctions](../../crates/mizar-kernel/src/checker.rs#L6213-L6219).
+  This exposes Mˢ in Step even before T simplifies. Never add G's antecedent to find a match.
+* **After normalization.** On a miss or a conjunction goal, for G rooted at implication or
+  conjunction and F with an implication among its top-level conjuncts, use temporary views
+  N(F) and N(G). Apply the [existing normalization](../../crates/mizar-kernel/src/checker.rs#L6570-L6576)
+  once per whole operand with the same admitted prefix, empty citation set and depth 64.
+  Require N(G) itself to be an implication. Compare it with each intact implication among
+  the top-level conjuncts of N(F). Thus T disappears on both sides of the wrapped case.
+  A surviving goal conjunction cannot be discharged by matching one component.
+  As in the [whole-disjunction proposal](#small-reproduction-and-proposal-for-review),
+  compare the entire normalized goal modulo α before decomposition. Keep the implication
+  checks at this handoff without changing `prove_from` or its treatment of disjunctions.
+
+At either point use conjunction elimination only as needed, then identity up to
+[bound renaming](../../crates/mizar-kernel/src/checker.rs#L6490-L6511) on the **entire** pair.
+Pair like quantifiers in scope at a shared fresh variable. Keep free inputs, outer references,
+symbols, argument order, both guards and the conclusion fixed in the compared views.
+Never mine a disjunct, unopened binder or nested conditional, combine guards across facts,
+or invoke general logical equivalence. A hit closes only G. If neither check finds a match,
+discard temporary views and pass the original premises, citations and goal to unchanged search
+with its original fuel.
+No new axiom, rule, evidence source, trust boundary or acceptance policy is proposed.
+
+### Implementation units and adoption tests
+
+1. Separately review and freeze the baseline and source controls. Confirm both probes reach
+   the terminal call with a proved Step before attributing any failure to matching.
+2. Isolate the pre-opening comparison. Expect the bare α-match to close and the wrapped
+   failure to remain. Check the actual raw trees before crediting that prediction.
+3. Add the normalized comparison separately. Require both Step-only finishes to pass for
+   Left, Right and Get locally and linked, and in the reduction. Attribute each recovery to
+   its first hit. Preserve the Keep-only and joint successes. In the single-citation trial,
+   Step with Keep still uses the existing route.
+
+For product adoption, test both goals with Step as a bare implication and inside a conjunction,
+locally and linked. Extra is an admissible but unrelated local fact. Use refusal controls with
+no alternative proof.
+
+| Final citations or proof condition | Required outcome |
+|---|---|
+| Step alone, Step twice, Step then Extra, Extra then Step | Accept from Step in all four cases |
+| Extra alone or no citation, with Step visible | Reject at the terminal goal |
+| Step with an inadmissible reference in either order | Reject during citation checks before search |
+| Step cited but its child proof fails | Reject at the child before using Step |
+
+For both shapes test exact identity and consistent inner renaming, then mutate **only the goal**
+with Step unchanged. Change a free input, capture a free use under an inner binder, remove
+either required guard in turn, or change the conclusion. Also hide the candidate under a
+disjunction and leave a nontrivial extra goal conjunct. Require no match. For terminal refusal
+require `kernel.theorem.unproved` at the finish with Keep visible but uncited and no alternative
+proof. Separately preserve out-of-scope label rejection, P4 stops and the propositional guard successes.
+
+Compare baseline, each unit and combined results with fixed processor revisions and trees,
+Formal inputs and hashes, probe commands, toolchain, profile, hardware and four build jobs.
+Replay all 136 records and explain every delta by phase and target. Use separate untimed traces
+and repeated interleaved runs after warm-up. Report sample counts, median and tail latency,
+peak memory and counts of visited conjuncts, normalizations, α-comparisons and fallback calls.
+Separate no candidate, early hit, normalized hit and late miss. Vary guard depth and conjunction
+width independently, including the normalization boundary. Charge repeated work on misses.
+Require deterministic results, unchanged search limits, no unexplained regression, full solver
+regression and independent soundness review before adoption. Cost and downstream effects remain open.
