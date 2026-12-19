@@ -245,8 +245,94 @@ Use only the current normalized assumptions and existing capture-free α compari
 symbols, quantifier kinds, both guards and default, with unchanged fallback on a miss.
 Require Q and the three full Uses including renamings to check. Retain the passing split and staged proofs,
 and reject uncited, wrong-default, swapped and captured variants in isolated controls. Test binder capture separately and recheck cost on large
-disjunctions. This proposal was not implemented. Leave traversal under binders, atom keys, implication
+disjunctions. The original investigation stopped at this proposal. Leave search under binders, atom keys, implication
 specialization and assertion replay unchanged pending separate evidence and Owner review.
+
+### P1 — Whole disjunctions in isolation
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857227996) · [Parallel Formal lemma port](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7857233711)
+
+**The isolated change recovered Q and all three complete Uses on both routes, including renamings.**
+The [seven guarded consequences](#first-stops-by-branch) remain undecided for direct citation.
+They were excluded from this comparison. The [intermediate proofs](#proof-side-construction-and-controls)
+remain available independently.
+
+#### Proposed check
+
+In a disposable copy of the [fixed #183 processor](#reproduce-the-comparison), add only Or to the
+Exists / All condition for `known(&goal)` in [prove_from](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-kernel/src/checker.rs#L6730-L6778).
+This applies at each call with fuel remaining. Keep normalization, conjunct extraction, local equality
+elimination and Boolean entailment first. Compare the entire remaining Or with **one assumption at a time**.
+A hit reuses that premise. A miss continues with universal instances, individual arms and the existing search
+in their original order. No new fact, citation, substitution candidate or recursive proof goal is generated.
+
+For these formulas [the existing comparison](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-kernel/src/checker.rs#L6498-L6517)
+follows ordered connective pairs, replacing corresponding binders of the same kind with a shared variable
+absent from both bodies. Free inputs, symbols, argument order, both guards and the default must still agree
+in the normalized expressions. This traverses binders for comparison only. There is no search under binders,
+reordering of disjuncts, change to atom keys or general logical equivalence test.
+
+#### Paired source results
+
+Rebuild the two [probes and inputs](#reproduce-the-comparison) before and after that single change.
+Use the expanded passing prefix, the same five linked dependencies and a fresh unit per run.
+Q collects 1 item locally and 191 linked, a prefix 25 and 212, a direct Use 26 and 213,
+and Read followed by Use 27 and 214. Each row gives counts **per route**.
+T is `kernel.theorem.unproved` after collection. A check requires the complete probe to succeed.
+
+| Cases | Count | #183 | With whole Or |
+|---|---:|---|---|
+| Q and each full Use, original and renamed | 8 | T | Check |
+| E ∨ w ∈ z and Q ∨ w ∈ z | 2 | Check | Check |
+| Three prefixes alone, P ∨ Z, Z ∨ D and Z ∨ A for each Functor | 12 | Check | Check |
+| Read with witness, original and renamed Use | 6 | Check | Check |
+| Q with changed free input or capture, and the wrong E split above | 3 | T | T |
+| Full Use without citation, with existence alone, wrong default, swap, inverted D or capture | 18 | T | T |
+| Z ∨ D and Z ∨ A without citation or with Z negated | 12 | T | T |
+| Staged Use without Read, with wrong default or swap | 9 | T | T |
+| Unknown or self citation in Use | 6 | `checker.definition.citation` | Same |
+| Preliminary Read without the witness step | 3 | `subset.source.unsupported_or_inconsistent` | Same |
+
+Only the first row changed. The last two rows stopped before collection completed and give no evidence
+about α matching. The preliminary Read inputs omitted the required `take`. The staged rows use the
+witness construction above.
+
+Change only the conclusion for the direct renamings (x to y in Q, fresh names for a,b or v,w in Use).
+For Q replace y ∈ z by y ∈ w or y ∈ y. For capture in A replace the free z in f by the bound b
+(Left) or a (Right), or k by the bound v (Get), leaving Z intact. Invert only D in the active arm.
+Use the [same default and argument swaps](#proof-side-construction-and-controls) as for the staged negatives.
+
+Separately compare the expressions (∃a,b. a ∈ b ∧ b ∈ u) ∨ z ∈ w and its fresh renaming in both directions,
+with u at the maximum variable ID. They match. Reversing the first membership, replacing u by either binder
+or decrementing its ID fails. With a single existential, changing ∃a. a ∈ u to ∃u. u ∈ u also fails,
+as do changing the quantifier kind and exchanging arms. A fresh binder preserving u matches.
+
+#### Incremental cost
+
+Median microseconds for **one additional assumption scan**. Each cell gives a hit on the last premise
+and a miss on every premise, in that order. A miss changes only the last free argument of the last leaf.
+The original path pays for no such scan. These timings exclude construction, normalization, Boolean
+entailment and any fallback saved by a hit.
+
+| Vary one dimension | Sizes in order | Hit / miss (µs) |
+|---|---|---|
+| Balanced Or, leaves | 2, 16, 128, 512 | 0.30 / 0.30, 2.55 / 2.54, 20.86 / 20.86, 84.30 / 83.70 |
+| Right-associated Or, leaves | 16, 128, 512 | 2.41 / 2.40, 19.11 / 19.15, 76.85 / 76.16 |
+| Premises, 16 balanced leaves each | 1, 8, 64 | 2.55 / 2.55, 20.48 / 20.54, 164.56 / 164.59 |
+| Existentials per leaf, two leaves with 64 atoms each | 1, 4, 16, 32, 64 | 39.64 / 28.59, 118 / 119, 779 / 789, 1980 / 1968, 6104 / 6232 |
+
+Use one premise unless varying their count. Each ordinary leaf is ∃x. x ∈ u with distinct free inputs
+and fresh binder IDs on each side. For depth d, bind d variables outside a left-associated conjunction
+of 64 memberships per leaf. Cycle through those variables on the left and use distinct free inputs on the right.
+Check that normalization leaves every tree unchanged. In a separate release library test on Rust 1.99.1
+(Ryzen 9 5900X, one test thread), time the existing `any` scan with black-box inputs and result.
+Double the batch from one scan until it takes at least 3 ms, then take 11 batches and divide by batch size.
+
+Cost grew roughly in proportion to width and premise count here. At depth 64 even one premise took about 6 ms
+(6.01–9.67 ms across the fixed-body samples). Each paired binder can rescan both bodies for freshness
+and rebuild them for substitution. At equal width the right spine also needs deeper recursion.
+These local measurements establish neither a stack bound nor an end-to-end speedup. Assess deep inputs
+and repeated misses before any adoption decision. No product change, rule, axiom, trust or pin change follows.
 
 ## 2026-12-19 R4 — Introductions inside a uniqueness proof
 
@@ -756,6 +842,239 @@ Separate exact hits, early misses, late P(y) misses and full α matches. Vary bi
 guard size independently. Count node visits, stack probes and peak live pairs. A reverse scan can cost
 depth per use. Account separately for metadata lookups and newly reached proof work. Hold adoption
 on any unexpected phase or outcome change, lost control, budget breach or unexplained regression.
+
+## Proof-local type aliases at item boundaries
+
+The [Owner review of #190](https://github.com/aabaa/mizar-evo/pull/190#pullrequestreview-6420215088)
+separates this Parser question from the diagnostic fix. An ordinary theorem suffices to expose both
+failures. In a uniqueness proof the same alias can also stop lookahead **before** the alias.
+
+### Minimal reproduction
+
+Use main `9c95b8be96a0e6d35bf2ed92df5f5c9a8e142046`. In the
+[Frontend fixture](../../crates/mizar-frontend/tests/determinism.rs#L497-L517), write each input
+alone to `src/recovery.miz` with `PackageFixture` and call `run_frontend` with `ProviderSchedule::InOrder`
+(edition 2026, no imports). Compare ordered diagnostics, then inspect direct `child_views()` and
+their source slices. Repeated reads agreed on diagnostics and `snapshot_text()` on each revision.
+These are syntax probes. Names such as T and z need no semantic binding for this observation.
+
+In `theorem P: z = z proof type A = T; end;`, replace just the proof body as follows.
+
+| Body | Main observation |
+|---|---|
+| `type A = T;` | `missing_end` and `missing_semicolon` at `type`. The proof spans only `proof` with empty recovery. `ItemList` owns the alias. The real `end` and `;` each draw `unexpected_top_level_token`. |
+| `@[mark] type A = T;` | First `malformed_annotation` at `type` (“expected statement after annotation”). Only `@[mark]` forms an `AnnotatedStatement` in the proof. The same split follows. |
+| `let w be set; type A = T; thus thesis;` | Stops at `type` after the let. Even the conclusion moves outside the proof. |
+| `type A = set;` or `type A = ;` | Same split. The latter also diagnoses the absent RHS. |
+| `type = T;` | No item split. `malformed_formula_expression` at `type` and `;`, with the real end in the proof. |
+| `thus thesis;`, `@[mark] let w be set;` or `@eval(z) thus thesis;` | Clean proof through `end`. The diagnostic and conclusion are siblings. |
+
+Both `type A = T;` alone and `definition type A = T; end;` are clean. Their
+`TypeAliasDeclaration` parents are respectively `ItemList` and `DefinitionBlockItem`.
+The split depends on position and the identifier after `type`, even without a valid RHS.
+
+### Interaction with uniqueness lookahead
+
+Use the [R4 reduction](#recovery-and-following-declarations) with the entire body between
+`uniqueness proof` and its `end;` replaced by the indicated fragments, joined with spaces.
+A denotes `type A = T;`, D denotes either `@eval(z)` or `@show_type(z)`, L `let w be set;`,
+and C `thus thesis;`. Compare the same Frontend inputs with the
+[reviewed #190 revision](https://github.com/aabaa/mizar-evo/blob/c5572233db5a0c5b158b2a3cb49c4a58a630b935/crates/mizar-parser/src/module.rs#L2646-L2774).
+
+| Body | Main | #190 at `c5572233` |
+|---|---|---|
+| C or L C | Clean | Clean |
+| A or L A C | `missing_end` and `malformed_term_expression` at `type`. No alias node | Same |
+| D or L D C | `missing_end` at D | Clean, D is a separate proof child |
+| D A or L D A C | `missing_end` at D. Both D and A become definition children | Same, now because lookahead reaches A |
+| A `@eval(z)` | Stops at A. The diagnostic belongs to the definition | Same |
+| `assume H: z = z;` with and without a following A | Stops at `assume` in both | Stops at `assume` only with A |
+
+In the failing rows of this table the definition consumes the proof's end, Later loses its
+`FunctorDefinition` and After remains an `ItemList` theorem. On the clean rows Later stays
+in the definition. Moving A just after the proof end in the C control gives a clean definition alias.
+Removing the proof end in the A row instead adds lexical `ScopeSkeleton(MissingEnd)`.
+Compensating with an extra `end;` before After removes that count mismatch, yet both damaged
+inputs still report syntax `missing_end` at A and preserve Later and After in their proper parents.
+
+### Where the parser loses the alias
+
+1. `is_item_start_at` delegates to [`item_head_position`](../../crates/mizar-parser/src/module.rs#L18097-L18109), which singles out bare
+   `type` plus identifier. The [reasoning loop](../../crates/mizar-parser/src/module.rs#L2639-L2675)
+   breaks before statement dispatch, even with definition checks off. Its leading-let exception
+   cannot override the item test. In a correctness condition, [tail recovery](../../crates/mizar-parser/src/module.rs#L9064-L9092)
+   can consume the alias through its semicolon because the [definition synchronization set](../../crates/mizar-parser/src/module.rs#L16019-L16024)
+   omits this head.
+2. After a prefix the item test consults only [ordinary item keywords](../../crates/mizar-parser/src/sync.rs#L7-L26).
+   This lets `@[mark]` reach the [statement reader](../../crates/mizar-parser/src/module.rs#L338-L401).
+   It consumes the prefix but `parse_statement_core_at` has no alias alternative. The next iteration sees bare
+   `type`. Changing only the loop would leave even the bare form without a reader.
+3. On #190 the extra `has_local_uniqueness_end` scan rejects an item keyword at **any** nesting
+   depth, including `type A` after a diagnostic or inside a nested proof. Thus a valid earlier
+   statement can lose its local end witness. Main has no such scan.
+
+### Proposed Parser change and regression conditions
+
+[§15.10](../spec/en/15.statements.md#1510-scoping-and-context-rules),
+[§15.12](../spec/en/15.statements.md#1512-complete-syntax-ebnf) and
+[§16.8](../spec/en/16.theorems_and_proofs.md#168-complete-syntax-ebnf) put the alias among
+standalone statements. The [local production](../spec/en/20.algorithm_and_verification.md#2013-variable-declarations-var-const)
+has no visibility or formal list. Limit this repair to the
+[existing identifier form](mizar-parser/en/grammar.md#transparent-type-aliases).
+
+- In reasoning bodies only, classify a candidate **before** the item break, looking through
+  attachment annotations. Require `type`, identifier, `=`, a complete type and its own `;`.
+  Use the same bounds in lookahead and dispatch. A bounded trial of the existing
+  [`parse_type_alias_at`](../../crates/mizar-parser/src/module.rs#L4213-L4259) must consume the whole
+  candidate without diagnostics or recovery. Bound the trial at the first unnested semicolon,
+  stopping at a hard boundary even on malformed input. Discard trial events and diagnostics. Guard the
+  head first because even its local mode allows `public` and template loci.
+- Require a matching `end;` at this body's depth before treating the alias as local. Reuse #190's depth and
+  branch checks, including for an alias reached without an earlier introduction. Let a scan
+  begun earlier step over exactly the complete declaration at a statement start, including
+  after D without an intervening semicolon. Track nested reasoning separately. An inner end
+  cannot close its parent. Reuse the result within that body to avoid scanning the suffix per alias.
+  Keep the existing missing-end veto and leading-let behavior for introductions.
+  In definition proofs retain the veto for aliases too. Use this check for A independently of
+  whether introductions are eligible. Keep #190's permissions for other statements unchanged.
+  Leave other
+  item starts, definition-only heads such as `func`, foreign branches and EOF as barriers.
+  On uncertainty keep recovery at the boundary. Leave [P5](#p5--local-recovery-across-definitions)
+  and global item detection unchanged.
+- Pass the confirmed head only to the reasoning call of the statement reader. At its core
+  emit one `TypeAliasDeclaration` through the semicolon, wrapped in `AnnotatedStatement`
+  only for a real prefix. A failed prefix must leave a following item untouched. Keep the
+  [diagnostic reader](../../crates/mizar-parser/src/module/annotations.rs#L587-L641)
+  first. Each complete D remains a separate child without a semicolon under [§21.6.1](../spec/en/21.source_code_annotation_and_atp.md#2161-eval).
+  Keep `then` restricted to linkable statements. Module, definition and Algorithm paths stay separate.
+
+Require clean, repeatable trees with exact child order and spans for the valid rows above, consecutive
+aliases, a following `let x be A;`, aliases in `existence`, nested proofs, `now`, `hereby` and case
+bodies. Exercise both diagnostics on each side of A, before and after annotated introductions.
+Retain #190's alias-free controls and assert Later and After ownership independently of diagnostic counts.
+
+Reject missing name, `=`, RHS or semicolon, `then`, visibility and left-hand formals in proof position.
+Keep [definition formals](../../tests/fixtures/m-alias/types.miz) valid. Retain errors for empty or
+unclosed diagnostics, omitted or extra ends, the compensated edit above and a missing proof end
+before a module alias followed by another theorem. Check that recovery never claims that outer alias
+as a proof child or skips the theorem. Distinguish unrecoverable surplus ends from recovered trees.
+
+This proposal changes no proof rules or coverage. [Resolve's collector](../../crates/mizar-resolve/src/symbols.rs#L402-L425)
+visits direct module and definition children. Before adoption check that no proof alias is published,
+used as evidence or silently ignored to admit a proof. Binding, expansion and proof acceptance require
+separate review. A clean parse establishes none of them.
+
+## P1 — Where theorem assumptions stop
+
+[Owner request](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857822752) ·
+[Formal #126 observation and Same](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/docs/original-connection-design.md#reproduction-and-first-stops)
+
+**Expanded PcGetStored and Same fail the same exact comparison as Get uniqueness.**
+The first unequal field in each is the ID of an existential binder. All three
+claims have already lowered, and the current goal is an implication.
+[PR #193](https://github.com/aabaa/mizar-evo/pull/193) describes a fallback only for
+the original uniqueness implication. Neither theorem would qualify. This investigation
+measures the unchanged collector and makes no prediction about a subsequent proof.
+
+### Reproduce the three comparisons
+
+Use [#183 at 53d49bb5](https://github.com/aabaa/mizar-evo/tree/53d49bb51143d03f3f692177904b2c00d81f3b2e)
+(tree `9fcdbb89`) with [Formal bbcdbb28](https://github.com/aabaa/mizar-evo-formal/tree/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1)
+(tree `1d9ff177`). Use the [R3 probe build and commands](#reproduce-the-comparison)
+with four jobs, Cargo 1.99.1, unoptimized dev, debug level 2 and Mizar edition 2026.
+The reused probe sources match Formal's direct.rs and the imported.rs generated
+by [imports.sh](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/imports.sh#L42-L78).
+Run each change independently on both routes. Record exit, streams and collection
+count outside GDB. Use GDB 15.1 separately for the first comparison in the target block.
+
+- Take the [parsing prefix](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5231-L5258)
+  up to but excluding PcGetStoredNonzero. Follow [original.py](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/original.py#L74-L100)
+  for dependency order, local flattening and linked imports. Keep this folded control.
+  For expansion, replace only the first two `get_conflict(R, k)` in PcGetStored
+  (statement and Data) by the [parenthesized existential from PcGetValue](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5281-L5285).
+  Keep Exact folded. Append GetConflictDef after Compare in Common's citation list.
+- Use Same from the Formal observation as a standalone module on each route. For the
+  folded control, prepend a definition with `let a be set` and predicate
+  `HasDef: has_value(a)` whose means body is the original existential.
+  Replace that existential in the statement and Data by `has_value(a)`. Preserve Witness.
+- Reuse [P4's Get after Law](#reachability) with both guards in H, including
+  its renamed, free-input, capture and live-name controls. This supplies a
+  uniqueness comparison on the very same binaries.
+
+### First return and scope
+
+In [the measured Checker](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3425-L3482)
+select `Definitions::proof` under `item` at 3857 for Data (413 prior items for
+PcGetStored, zero for standalone Same), or under `correctness` at 3531 for H (order 1).
+At 3438 record `*slot` and `*v`. At 3473 inspect `**p`, `claim`, `**body`, scope,
+steps, labels and `*has_take`. Trace the derived DefinitionExpr equality calls
+at 1832 until 3474 (return) or 3476 (record Assume). At both `9c95b8be`
+and `1058375a` the [same comparison](../../crates/mizar-checker/src/source_sequent.rs#L3477-L3492)
+is at 3483. The table gives the call order through the first unequal field.
+
+| Block | Completed steps and live labels | Comparison | Consequent still pending |
+|---|---|---|---|
+| PcGetStored, Data at line 5236 before flattening | Three Lets, no labels | And → App 41 → three equal Vars → Not → Exists | pc_get(R, k) = a |
+| Same, Data at line 5 | One Let, no labels | Exists | a = a |
+| Get uniqueness, H | Two Lets and claim Law, only Law | And → Or → And → Exists in P(x) | x = y |
+
+All return at 3474 with `has_take` false, before the existential body, label
+insertion or goal advance. Collection never reaches the next claim (Read or Witness) in either theorem. The later
+theorem check for a `take` at 3858 cannot explain this stop. No sequence reaches
+Kernel. This is the [exact antecedent check](mizar-checker/en/source_sequent.md#local-definitions)
+at the [implication introduction](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules).
+
+[Binding](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3060-L3098)
+assigns a source quantifier the resolved arena length plus its identifier node index.
+[Formula lowering](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3224-L3257)
+restores the enclosing scope after each quantified body. Each proof `let`
+starts at the current scope length and takes the corresponding All ID.
+Those slots remain free **within** both operands. Data's inner names get fresh
+IDs and leave scope again before comparison. Numbers below are specific to
+these inputs. Each row also held with only the inner names in the assumption renamed.
+
+| Input and route | Arena length | Initial slots → live outer IDs | Inner IDs in antecedent → assumption, in binder order |
+|---|---:|---|---|
+| PcGetStored local | 121265 | R,k,a = 0,1,2 → 177053,177055,177057 | v,w = 177073,177075 → 177135,177137 |
+| PcGetStored linked | 98472 | R,k,a = 0,1,2 → 143094,143096,143098 | v,w = 143114,143116 → 143176,143178 |
+| Same, both | 146 | a = 0 → 150 | v = 155 → 176 |
+
+For Same the complete comparison is ∃155 (155 = 150) against ∃176 (176 = 150).
+For PcGetStored, v and w supply the third argument of the first and second
+inner fol_value respectively and both operands of the disequality. Inside
+w's body, v is one level out and w is nearest. R and k still refer to the
+introduced universals. Get uniqueness keeps R,k,x,y at 0,1,2,3.
+The first copied binder pairs with two distinct H binders in disjoint scopes,
+12813 → 12940 and 13034 locally, 12683 → 12810 and 12904 linked.
+These reproduce [P4](#first-mismatch-and-variable-correspondence) on #183.
+
+### Controls and limits
+
+For a separate check of the complete captured operands, express each bound
+use by distance to its enclosing binder, leaving free IDs, tags, application
+slots and child order intact. The table reports both routes. Change Data alone
+unless stated otherwise. A collection refusal here means exit 1 with
+`subset.source.unsupported_or_inconsistent` and no completed count.
+
+| Input change | First outcome | Difference after accounting for scope |
+|---|---|---|
+| Same and expanded PcGetStored, verbatim or rename v to u and w where present to t, including uses | Refusal at 3474 | None |
+| Same with b added after a in both the universal and let | Refusal at 3474 | None. The inner IDs are 161 → 184 |
+| In that two-input control change v = a to v = b | Refusal at 3474 | Free 154 → free 156 |
+| Original Same with v = v | Refusal at 3474 | Free 150 → nearest binder |
+| Expanded PcGetStored, first inner fol_value only, change k to R or v | Refusal at 3474 | Free k → free R or outer existential v under w |
+| Rename the binder v and its uses to live a in Same or k in expanded PcGetStored | Earlier refusal at 3063 in bind | No complete claim |
+| Folded PcGetStored and folded Same | 3476, then success with 414 and 2 items respectively | Exact match |
+| Original Same with both existentials for v replaced by a = a, or separately with the entire proof replaced by a semicolon | Both check one item | Exact match at 3476, or no assumption |
+| Folded PcGetStored with both occurrences of the negative guard in statement and Data replaced by k = k | 3476, collects 414, then `kernel.theorem.unproved` | Exact match on the changed antecedent |
+
+Get uniqueness with H gave the same separation. Verbatim and renamed operands agree by
+scope. Changing k to R or v in P(y)'s first existential leaves a free-slot
+change or capture, masked by the earlier P(x) ID mismatch. Rebinding k stops
+at 3063. Thus the shared first failure can hide a different assumption.
+Across 21 cases per route, 13 stop at 3474 (seven agree by scope, six differ),
+three reject a live name, four check and one reaches a Kernel refusal.
+Any extension beyond [the uniqueness design](#where-to-compare) needs a separate decision.
 
 ## P2 — Matching the complete implication cited by a terminal step
 

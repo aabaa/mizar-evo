@@ -261,6 +261,129 @@ Keep existing paths when the gain is within run variation. Follow
 [Verification Cadence](autonomous_crate_development.md#verification-cadence)
 for changes to test selection or policy.
 
+#### ATP capture and CLI watch under contention (2026-12-19)
+
+[Owner P1](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857227996) tracks two first failures.
+**A common cause remains unconfirmed.** Times below are JST on December 19.
+Command windows show overlap on dev-linux1. They do not identify which task
+was waiting at the failing instruction.
+
+##### ATP capture · [#175](https://github.com/aabaa/mizar-evo/pull/175#pullrequestreview-6420215273)
+
+At `23427dcb` (tree `3572cf05`), the traced full run at 03:47:59–03:50:46
+stopped with 324 passed, one failure and two ignored. In
+[the pipe test](https://github.com/aabaa/mizar-evo/blob/23427dcbf3dc6cdbc778569eb1772fd65eeaea9e/crates/mizar-atp/src/backend/tests.rs#L657-L695)
+the 500 ms assertion covers input preparation, spawn, child completion and
+both capture joins. Script creation precedes timing. The shell exited
+successfully while its background sleep held the pipes. The trace lacks
+timestamps. The assertion failed before checks for reaping, incomplete
+capture and rejection of proof evidence. This measures more than the two
+20 ms join allowances and says nothing about exhaustion of a solver budget.
+
+After failure, host I/O pressure (`some avg10`) was 53.61%. Four small
+write, fsync and chmod probes took 2.69–6.59 s on /data and 0.038–0.066 ms
+on tmpfs. The [stdin staging path](../../crates/mizar-atp/src/backend.rs)
+flushes without fsync. Moving **both** temporary files and trace output
+to tmpfs confounds their effects. After a separate package build passed,
+the original workspace binary passed alone in 0.06 s. The 03:53:29 full
+run passed 6,438 with three ignored, all 92 harness hashes unchanged.
+Both full runs overlapped the #189 baseline and #190 full runs.
+
+[Earlier #178](https://github.com/aabaa/mizar-evo/pull/178#pullrequestreview-6407458590)
+used a different [30 ms mock](https://github.com/aabaa/mizar-evo/blob/29675a1896ad3e5c88822b8f2871c6d7c4b7c0eb/crates/mizar-atp/src/backend/smt_model/tests.rs#L680-L771).
+SIGKILL during the version probe bypassed the batch. A fresh isolated probe
+succeeded and only the isolated solve recorded a PID. A solve killed before
+logging can also leave one of two expected PIDs. In the [#180 measurements](https://github.com/aabaa/mizar-evo/pull/180),
+the old #178 binary passed all 20 solo trials each with and without tracing.
+With four busy peers on one CPU it passed 20 untraced and zero of 20 traced
+(first probe killed in 15). These results precede the fixture change in
+`685c7bc9`. The [#178 integration check](https://github.com/aabaa/mizar-evo/pull/178#pullrequestreview-6420215831)
+remains separate.
+
+##### CLI watch · [#179](https://github.com/aabaa/mizar-evo/pull/179)
+
+At `b7991d79` (tree `7dc4c08a`), the 03:39:30–03:43:55 CLI run passed
+46 of 47. The [watch test](https://github.com/aabaa/mizar-evo/blob/b7991d79d56be6eed21fb949e4d27c9c3ef917a5/crates/mizar-driver/tests/cli.rs#L2524-L2599)
+expected success at line 2544. Cargo metadata reported neither a package
+nor a workspace in `math/Cargo.toml`. The log lacks the file bytes and
+report index. The run overlapped work in #175, #189 (two lanes) and #190,
+with five command streams including itself at 03:40. The two
+failing command windows were disjoint. At 04:34:12, after the overlapping
+commands ended, the exact test passed in 6.26 s. The CLI suite passed all
+47 in 99.52 s versus 260.35 s initially. The unchanged tree then passed
+6,438 with three ignored in a separate full run.
+
+##### Matched runs
+
+On Linux 6.8.0-155 (24 logical CPUs, Rust/Cargo 1.99.1), each saved
+harness ran from its crate with `--exact` and the corresponding test name.
+
+- `backend::tests::descendant_held_output_pipe_returns_bounded_incomplete_and_never_proves`
+- `cargo_watch_rechecks_changed_inputs`
+
+The ATP binary matches the failed full run. The initial CLI harness now
+invokes the same tree's workspace build of `cargo-mizar`, so executable
+identity with the first failure is unverified. Both crate subtrees match
+`9c95b8be`. Five ATP and three CLI rounds alternated forward and reverse
+order without tracing. Each row ran one fresh process per round except
+four concurrent copies (20 ATP and 12 CLI processes). **All 55 ATP and
+30 CLI executions in this matrix passed.** Times are median process wall
+times [min–max] including setup, at 10 ms resolution. Pressure columns
+give median host I/O and CPU stall percentages from changes in Linux
+PSI `some total` per group window.
+
+| Condition | ATP ms | ATP I/O, CPU % | CLI s | CLI I/O, CPU % |
+|---|---:|---:|---:|---:|
+| /data | 50 [50–60] | 0, 0.11 | 11.79 [11.23–16.85] | 0.35, 0.92 |
+| /data × 4 | 50 [50–60] | 0, 0.91 | 17.92 [15.60–22.12] | 0.14, 1.28 |
+| tmpfs | 50 [50–60] | 0, 0.07 | 10.25 [9.05–18.63] | 2.00, 0.51 |
+| tmpfs + writer | 50 [50–60] | 0.18, 0.67 | 9.36 [9.16–19.03] | 0.61, 0.48 |
+| /data + writer | 50 [50–60] | 0.23, 0.37 | 13.83 [9.40–18.63] | 0.32, 0.90 |
+| /data, pinned | 50 [50–60] | 0, 0.19 | 15.91 [8.75–17.75] | 0.16, 1.96 |
+| Pinned + 2 | 70 [70–80] | 0, 9.76 | 37.74 [31.56–45.19] | 0.42, 8.00 |
+| Pinned + 12 | 160 [130–240] | 0, 8.99 | — | — |
+
+Only `TMPDIR` moved between ext4 and tmpfs. The writer overwrote 4 KiB
+on /data, called fdatasync and slept 5 ms per cycle. Pinning placed the
+test and its children on CPU 23 with the indicated number of busy `yes`
+processes there. CPU contention lengthened both tests. Four copies
+increased CLI median time. Writer and control ranges overlap. Background
+I/O varied even with tmpfs. These windows cannot establish the same
+I/O conditions as #175, assign stalls to a test or estimate full-suite risk.
+
+##### Reproductions under controlled delays
+
+**ATP.** With strace 6.8 following process and file operations, the
+pinned test passed three times each alone, with 12 peers, and with
+12 peers plus the tracer pinned too. Lowering the test and its children
+to nice 19 changed the outcome. Alone it still passed three times each
+with and without tracing. With 12 normal-priority peers, all three trials
+in each group failed at line 675. Without tracing, the last sampled
+`/proc` schedstat for each failing test thread showed 3.90–4.10 s of
+cumulative runnable delay over its lifetime. With tracing, private input
+directory creation to script exec alone took 2.54–3.39 s. Scheduling
+delay can exhaust the bound before capture joins. No comparable priority
+or phase timing was recorded for #175.
+
+**CLI.** [Fixture writes](../../crates/mizar-driver/tests/cli.rs) truncate
+in place. [Watch](../../crates/mizar-driver/src/bin/cargo-mizar.rs)
+compares observations before and after checking. Two equal metadata
+errors can therefore consume a report. After the sibling edit, attach
+strace only to the test thread. Delay its fourth subsequent write
+(`inject=write:delay_enter=800ms:when=4`) to widen the interval between
+truncating and restoring the manifest after the expected policy refusal.
+All three traced controls passed. All three delayed trials exposed size
+zero and reproduced line 2544 and the original JSON error after path
+normalization. A broken pipe followed the assertion when the reader
+closed. This shows a sufficient race window, without attributing that
+window to disk or CPU contention in #179.
+
+For a separate test PR, consider atomic replacement for the two complete
+manifest edits while retaining the intentional missing lock, all reports
+and stale-result checks. For ATP, first record staging, spawn, child
+exit and join timings on recurrence. Preserve the bound, incomplete-output
+rejection, product limits, isolated fallback and child reaping.
+
 ## Audit traceability
 
 All 80 original audit rows are retained as 79 unique findings; the two PERF-06 rows are merged because sharing scope and use-site-dependent keys concern the same instantiation identity. PERF-07 signature sharing and PERF-12 proof evidence remain distinct. IDs in the first column are historical audit IDs, not dispatchable packages; cross-package references indicate shared responsibility. Original priorities are retained even where implementation is producer-gated.
