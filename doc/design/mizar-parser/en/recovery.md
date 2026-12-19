@@ -63,7 +63,10 @@ Current behavior:
   `end` or `end;`, matching the surface shape of completed match cases;
   expression-level and definition-side `otherwise` without that algorithm
   prefix is not opened. `else if` is treated as one conditional chain rather
-  than a nested block opener;
+  than a nested block opener. A reverse pass summarizes `do` and `where` up
+  to their respective boundaries. The forward stack indexes tentative closes
+  or EOF by opener position for this parse only. The [grammar](./grammar.md)
+  checks the actual uniqueness proof boundary;
 - missing string literals in synthetic string-required parser contexts are
   diagnosed and represented with an explicit recovered `MissingStringLiteral`
   node;

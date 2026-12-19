@@ -1101,6 +1101,105 @@ mod comment_metadata {
         }
     }
 
+    // EN §§12.7, 15.12, 16.8, 21.6.1, 22.2.2. Compare only the two closed items.
+    #[test]
+    fn uniqueness_prefix_survives_edits_to_the_next_definition() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+        use mizar_session::SourceAnchor;
+
+        let fixture = PackageFixture::new();
+        let prefix = |ast: &SurfaceAst| {
+            let mut stack: Vec<_> = ast
+                .node_views()
+                .find(|n| n.syntax_kind() == ItemList)
+                .unwrap()
+                .child_views()
+                .take(2)
+                .collect();
+            let mut nodes = Vec::new();
+            while let Some(n) = stack.pop() {
+                nodes.push((
+                    n.syntax_kind(),
+                    n.range().start,
+                    n.range().end,
+                    n.children().len(),
+                    n.is_recovered(),
+                ));
+                stack.extend(n.child_views());
+            }
+            nodes
+        };
+        for body in [
+            "let x, y be set; assume Both: x = z & y = z; thus thesis by Both;",
+            "assume H: z = z; Law: z = z proof now thus thesis; end; end; @eval(z) thus thesis;",
+            "Seen: z = z proof thus thesis; end; @[mark] @tag let x be set; @show_type(x) thus thesis;",
+            "let w be set; @[mark(a, b)] @tag(z) assume H: z = z; thus thesis;",
+            "@eval(z) per cases; case z = z; thus thesis; end; case z = z; thus thesis; end;",
+        ] {
+            let closed = format!("{UNIQUENESS}{body} end; {LATER}end; {AFTER}\n");
+            let (baseline, _) = capture(&fixture, &closed);
+            assert!(baseline.diagnostics.is_empty(), "{closed}");
+            let ast = baseline.ast.unwrap();
+            assert_eq!(
+                owner(&ast, FunctorDefinition, closed.find(LATER).unwrap()),
+                Some(DefinitionBlockItem)
+            );
+            assert_eq!(
+                owner(&ast, TheoremItem, closed.find(AFTER).unwrap()),
+                Some(ItemList)
+            );
+            let expected = prefix(&ast);
+            for suffix in [
+                "definition\n",
+                "definition\nend\n",
+                "definition\nend;\n",
+                "definition\n",
+                "",
+            ] {
+                let text = format!("{closed}{suffix}");
+                fixture.write("src/metadata.miz", &text);
+                let output = run_frontend(&fixture, "src/metadata.miz", ProviderSchedule::InOrder);
+                let fresh = run_frontend(&fixture, "src/metadata.miz", ProviderSchedule::InOrder);
+                let restored = FrontendOutput::from_canonical_disk_bytes(
+                    &output.canonical_disk_bytes().unwrap(),
+                    fresh.source.source_id,
+                    &fixture.request("src/metadata.miz").input,
+                );
+                assert_eq!(restored, Some(fresh));
+                let ast = output.ast.unwrap();
+                assert_eq!(prefix(&ast), expected, "{text}");
+                assert!(
+                    output.diagnostics.iter().all(|d| matches!(d.location,
+                    DiagnosticLocation::SourceRange(r) if r.start >= closed.len())),
+                    "{text}"
+                );
+                match suffix {
+                    "definition\n" => assert!(output.diagnostics.iter().any(|d| {
+                        d.code == DiagnosticCode::Syntax("missing_end".into())
+                            && matches!(d.location, DiagnosticLocation::SourceRange(r)
+                                if r.start == text.trim_end().len() && r.start == r.end)
+                            && matches!(d.secondary.as_slice(), [SourceAnchor::Range(r)]
+                                if r.start == closed.len() && r.end == text.trim_end().len())
+                    })),
+                    "definition\nend\n" => assert!(
+                        output
+                            .diagnostics
+                            .iter()
+                            .any(|d| d.code == DiagnosticCode::Syntax("missing_semicolon".into()))
+                    ),
+                    _ => assert!(output.diagnostics.is_empty()),
+                }
+                if !suffix.is_empty() {
+                    assert_eq!(
+                        owner(&ast, DefinitionBlockItem, closed.len()),
+                        Some(ItemList)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn uniqueness_recovery_keeps_the_original_definition_boundaries() {
         use SyntaxKind::*;
@@ -1150,15 +1249,12 @@ mod comment_metadata {
         let inner = owner(&ast, LetStatement, broken.find(intro).unwrap());
         assert_eq!(inner, Some(ProofBlock));
 
-        // Parent recovery snapshots, including the nonlocal effects tracked by P5.
-        for (proof_end, definition_end, tail, later, after) in [
-            ("", "end; ", "", true, ItemList),
-            ("end; ", "", "", false, ItemList),
-            ("", "", "", true, DefinitionBlockItem),
-            ("end; ", "end; ", " definition", false, ItemList),
+        for (proof_end, definition_end, later, after) in [
+            ("", "end; ", true, ItemList),
+            ("end; ", "", false, ItemList),
+            ("", "", true, DefinitionBlockItem),
         ] {
-            let text =
-                format!("{UNIQUENESS}{intro}{proof_end}{LATER}{definition_end}{AFTER}{tail}");
+            let text = format!("{UNIQUENESS}{intro}{proof_end}{LATER}{definition_end}{AFTER}");
             let ast = check(&text, intro, later, after);
             let parameter = owner(&ast, DefinitionParameter, text.find(intro).unwrap());
             assert_eq!(parameter, Some(DefinitionBlockItem));
@@ -1200,6 +1296,27 @@ mod comment_metadata {
         let text =
             format!("{UNIQUENESS}let x be set; @[mark] assume H: z = z; {LATER}end; end; {AFTER}");
         check(&text, "@[mark]", true, ItemList);
+
+        // A later unmatched definition cannot certify a damaged proof either.
+        for body in [
+            "@[mark let w be set; thus thesis; end;",
+            "@tag(z let w be set; thus thesis; end;",
+            "let w be set; @tag(a a a) assume H: z = z; thus thesis; end;",
+            "let w be set; @eval() thus thesis; end;",
+            "let w be set; @show_type(z thus thesis; end;",
+            "let w be set; Seen: z = z proof thus thesis; end thus thesis; end;",
+            "let w be set; thus thesis; end",
+            "let w be set; @tag coherence; end;",
+            "let w be set; case z = z; end; end;",
+        ] {
+            let text = format!("{UNIQUENESS}{body} {LATER}end; {AFTER} definition");
+            check(&text, body, false, ItemList);
+        }
+        for nested in ["", "Seen: z = z proof thus thesis; end; "] {
+            let text =
+                format!("{UNIQUENESS}let w be set; {nested}{LATER}end; end; {AFTER} definition");
+            check(&text, "let w", true, ItemList);
+        }
     }
 
     #[test]
