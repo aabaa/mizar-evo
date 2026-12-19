@@ -449,6 +449,26 @@ fn imported_means_rechecks_the_original_before_activation() {
         check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
     };
     check(law, client).unwrap();
+    let quantified = "import .relation;
+        definition let z be set;
+          func IdDef: ident(z) -> set means value(z,it) & (ex a being set st a = z);
+          existence proof take z; thus thesis by Value; end;
+          uniqueness proof let x,y be set;
+            assume Both: (value(z,x) & (ex b being set st b = z)) &
+                         (value(z,y) & (ex c being set st c = z));
+            thus thesis by Both, Value;
+          end;
+        end;
+        theorem Use: for z being set holds value(z,ident(z)) by IdDef;";
+    check(law, quantified).unwrap();
+    assert_eq!(
+        check(law, &quantified.replace("c = z", "c = c")).unwrap_err(),
+        "subset.source.unsupported_or_inconsistent"
+    );
+    assert_eq!(
+        check(law, &quantified.replace("Both, Value", "Value")).unwrap_err(),
+        "kernel.definition.uniqueness"
+    );
     assert_eq!(
         check(&law.replace("take a", "take {}"), client).unwrap_err(),
         "kernel.theorem.unproved"
