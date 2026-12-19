@@ -6762,7 +6762,7 @@ mod definitions {
         }
         let known = |q: &E| assumptions.iter().any(|p| alpha_equivalent(p, q));
         if boolean_consequence(&assumptions, &goal)
-            || (matches!(goal, Exists(..) | All(..)) && known(&goal))
+            || (matches!(goal, Exists(..) | All(..) | Or(..)) && known(&goal))
             || assumptions.iter().any(|p| universal_instance(p, &goal))
             || matches!(&goal, Or(a, b) if known(a) || known(b))
         {

@@ -4384,6 +4384,21 @@ fn definition_cited_theorems_require_a_checked_complete_instance() {
 }
 
 #[test]
+fn definition_whole_disjunction_preserves_free_inputs_and_binders() {
+    let goal = "theorem Tiny: for z, w being set st
+        ((ex x being set st x in z) & z in w) or w in z
+        holds ((ex y being set st y in z) & z in w) or w in z;";
+    assert_eq!(admit(goal).unwrap().len(), 1);
+    for bad in [
+        goal.replace("y in z", "y in w"),
+        goal.replace("y in z", "y in y"),
+        goal.replace("or w in z;", "or z in w;"),
+    ] {
+        assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
 fn definition_whole_instances_match_ordered_terms_and_guards() {
     let goal = "theorem Instance: for A,B,x,y being set st
         (for a,b being set st a in A & b in B holds a = b or b in a)
