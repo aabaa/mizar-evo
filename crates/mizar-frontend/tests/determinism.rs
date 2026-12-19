@@ -1049,6 +1049,251 @@ mod comment_metadata {
         }
     }
 
+    // EN §§15.10, 15.12, 16.8, 20.1.3, 21.6.1. Check declaration and
+    // diagnostic spans separately, including a diagnostic with no trailing ';'.
+    #[test]
+    fn proof_aliases_are_standalone_statements() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let check = |prefix: &str, steps: &[(SyntaxKind, &str)], suffix: &str| {
+            let body = steps.iter().map(|s| s.1).collect::<Vec<_>>().join(" ");
+            let text = format!("{prefix}{body} end; {suffix}");
+            let (output, _) = capture(&fixture, &text);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            assert_eq!(output, capture(&fixture, &text).0);
+            // v36 returned a recovered tree with the same tokens and parser inputs.
+            let current = output.cache_keys.ast.as_ref().unwrap();
+            let mut old = current.clone();
+            old.parser_version =
+                mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v36");
+            assert_ne!(current.stable_hash(), old.stable_hash());
+            let ast = output.ast.unwrap();
+            let proof = ast
+                .node_views()
+                .find(|n| {
+                    n.syntax_kind() == ProofBlock
+                        && n.range().start == prefix.len() - "proof ".len()
+                })
+                .unwrap();
+            let actual = proof
+                .child_views()
+                .filter(|n| n.as_token().is_none())
+                .map(|n| (n.syntax_kind(), &text[n.range().start..n.range().end]))
+                .collect::<Vec<_>>();
+            assert_eq!(actual, steps, "{text}");
+            if let Some(start) = text.find("@[mark] type") {
+                let wrapper = proof
+                    .child_views()
+                    .find(|n| n.range().start == start)
+                    .unwrap();
+                let alias = wrapper.child_views().last().unwrap();
+                assert_eq!(alias.syntax_kind(), TypeAliasDeclaration);
+                assert_eq!(&text[alias.range().start..alias.range().end], "type A = T;");
+            }
+            if let Some(start) = text.find(LATER) {
+                assert_eq!(
+                    owner(&ast, FunctorDefinition, start),
+                    Some(DefinitionBlockItem)
+                );
+            }
+            assert_eq!(
+                owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+                Some(ItemList)
+            );
+        };
+        let theorem = "theorem P: z = z proof ";
+        let alias = (TypeAliasDeclaration, "type A = T;");
+        let marked = (AnnotatedStatement, "@[mark] type A = T;");
+        let intro = (AnnotatedStatement, "@[mark] assume H: z = z;");
+        let conclude = (ConclusionStatement, "thus thesis;");
+        let tail = format!("{LATER}end; {AFTER}");
+        check(theorem, &[alias], AFTER);
+        check(
+            theorem,
+            &[
+                marked,
+                (TypeAliasDeclaration, "type B = A;"),
+                (LetStatement, "let x be A;"),
+                conclude,
+            ],
+            AFTER,
+        );
+        let leading = (LetStatement, "let w be set;");
+        let assume = (AssumptionStatement, "assume H: z = z;");
+        check(UNIQUENESS, &[alias], &tail);
+        check(UNIQUENESS, &[assume, alias], &tail);
+        check(UNIQUENESS, &[leading, alias, conclude], &tail);
+        for marker in ["@eval(z)", "@show_type(z)"] {
+            let diagnostic = (StandaloneDiagnosticAnnotation, marker);
+            check(UNIQUENESS, &[diagnostic, alias, intro, conclude], &tail);
+            check(UNIQUENESS, &[intro, marked, diagnostic, conclude], &tail);
+            check(UNIQUENESS, &[leading, diagnostic, alias, conclude], &tail);
+            check(UNIQUENESS, &[diagnostic, marked, diagnostic], &tail);
+        }
+    }
+
+    #[test]
+    fn proof_aliases_belong_to_the_innermost_body() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let prefix = UNIQUENESS.replace("take z;", "type E = set; take z;");
+        let text = format!(
+            "{prefix}assume H: z = z; Law: z = z proof type A = T; end; \
+            now type B = set; end; hereby type C = set; end; \
+            per cases; case z = z; type D = set; end; case z = z; type F = set; end; \
+            type G = set; end; type Outer = set; {LATER}end; {AFTER}"
+        );
+        let (output, _) = capture(&fixture, &text);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{text} {:?}",
+            output.diagnostics
+        );
+        assert_eq!(output, capture(&fixture, &text).0);
+        let ast = output.ast.unwrap();
+        for (name, parent) in [
+            ("E", ProofBlock),
+            ("A", ProofBlock),
+            ("B", NowStatement),
+            ("C", HerebyStatement),
+            ("D", CaseItem),
+            ("F", CaseItem),
+            ("G", ProofBlock),
+            ("Outer", DefinitionBlockItem),
+        ] {
+            let offset = text.find(&format!("type {name} =")).unwrap();
+            assert_eq!(
+                owner(&ast, TypeAliasDeclaration, offset),
+                Some(parent),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            owner(&ast, FunctorDefinition, text.find(LATER).unwrap()),
+            Some(DefinitionBlockItem)
+        );
+        assert_eq!(
+            owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+            Some(ItemList)
+        );
+    }
+
+    #[test]
+    fn proof_aliases_require_a_complete_local_declaration_and_end() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+        let fixture = PackageFixture::new();
+        let parse = |text: &str| {
+            fixture.write("src/recovery.miz", text);
+            run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder)
+        };
+        for body in [
+            "type = T;",
+            "type A T;",
+            "type A = ;",
+            "type A = T",
+            "type A = T[set,];",
+            "type A = T[;",
+            "type A = T extra;",
+            "public type A = T;",
+            "private type A = T;",
+            "type A[X] = X;",
+            "then type A = T;",
+            "@[mark] type A = ;",
+            "@eval() type A = T;",
+            "@show_type(z type A = T;",
+        ] {
+            let text = format!("theorem P: z = z proof {body} end; {AFTER}");
+            let output = parse(&text);
+            assert!(
+                output
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.class == DiagnosticClass::Syntax),
+                "{text}"
+            );
+            if let Some(ast) = output.ast {
+                assert!(
+                    !ast.node_views().any(|n| matches!(
+                        n.syntax_kind(),
+                        ProofBlock | AnnotatedStatement
+                    ) && n
+                        .child_views()
+                        .any(|c| c.syntax_kind() == TypeAliasDeclaration)),
+                    "{text}"
+                );
+            }
+        }
+        for (prefix, nested) in [
+            ("", ""),
+            ("@[mark] ", ""),
+            ("@[mark ", ""),
+            ("", "now thus thesis; end; "),
+        ] {
+            let text = format!("theorem P: z = z proof {prefix}type A = T; {nested}{AFTER}");
+            let output = parse(&text);
+            assert!(
+                output
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == DiagnosticCode::Syntax("missing_end".into()))
+            );
+            let ast = output.ast.unwrap();
+            assert_eq!(
+                owner(&ast, TypeAliasDeclaration, text.find("type A").unwrap()),
+                Some(ItemList)
+            );
+            assert_eq!(
+                owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+                Some(ItemList)
+            );
+        }
+        // A compensating end after Later cannot close this proof.
+        for extra in ["", "end; "] {
+            let text = format!("{UNIQUENESS}type A = T; {LATER}end; {extra}{AFTER}");
+            let output = parse(&text);
+            let at_alias = output
+                .diagnostics
+                .iter()
+                .filter_map(|d| match (&d.code, &d.location) {
+                    (DiagnosticCode::Syntax(code), DiagnosticLocation::SourceRange(r))
+                        if r.start == UNIQUENESS.len() =>
+                    {
+                        Some(code.as_ref())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                at_alias,
+                ["malformed_term_expression", "missing_end"],
+                "{text}"
+            );
+            let ast = output.ast.unwrap();
+            assert_eq!(
+                owner(&ast, FunctorDefinition, text.find(LATER).unwrap()),
+                Some(DefinitionBlockItem)
+            );
+            assert_eq!(
+                owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+                Some(ItemList)
+            );
+        }
+        let text = format!("{UNIQUENESS}type A = T; end; end; {LATER}end; {AFTER}");
+        let output = parse(&text);
+        assert!(output.ast.is_none());
+        assert!(
+            output
+                .diagnostics
+                .iter()
+                .any(|d| d.code == DiagnosticCode::Syntax("unrecoverable_input".into()))
+        );
+    }
+
     #[test]
     fn uniqueness_rejects_broken_diagnostics_and_surplus_ends() {
         use mizar_frontend::orchestration::DiagnosticCode;

@@ -1451,7 +1451,8 @@ specification's `correctness_condition` tail uses `justification`.
 A bare leading `let` keeps unannotated `let` and `assume` statements in a
 `uniqueness proof`. At the first other introduction or standalone diagnostic,
 look ahead once without consuming tokens. Skip attachment annotations and complete
-nested blocks. Require a same-depth `end;` before a declaration, correctness clause,
+nested blocks, including complete local type aliases at statement starts.
+Require a same-depth `end;` before an outer declaration, correctness clause,
 item, unrelated case branch or EOF. Check for nonempty, matched parentheses on
 `@eval` and `@show_type`. Read each diagnostic as a separate proof statement.
 Keep definition synchronization on uncertainty or a prepass missing `end`.
@@ -2461,3 +2462,10 @@ on alias right-hand sides and in nested arguments. Preserve them at quantified
 and definition binder sites after an import or local alias declaration.
 Outside a template a bare identifier without an alias source still fails at the
 required binder type. Resolver owns visibility, roles and source order.
+
+In reasoning bodies, admit `type A = T;` as a standalone `TypeAliasDeclaration`
+through its semicolon, inside `AnnotatedStatement` only for an attachment prefix.
+Exclude visibility, formal lists and `then`. Probe the bounded declaration with
+the alias reader and require complete consumption without diagnostics or recovery.
+Reuse the body's same-depth `end;` check even without a preceding introduction.
+Keep the missing-end veto in definition proofs. This grants no proof or binding credit.
