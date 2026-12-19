@@ -756,3 +756,124 @@ Separate exact hits, early misses, late P(y) misses and full α matches. Vary bi
 guard size independently. Count node visits, stack probes and peak live pairs. A reverse scan can cost
 depth per use. Account separately for metadata lookups and newly reached proof work. Hold adoption
 on any unexpected phase or outcome change, lost control, budget breach or unexplained regression.
+
+## Proof-local type aliases at item boundaries
+
+The [Owner review of #190](https://github.com/aabaa/mizar-evo/pull/190#pullrequestreview-6420215088)
+separates this Parser question from the diagnostic fix. An ordinary theorem suffices to expose both
+failures. In a uniqueness proof the same alias can also stop lookahead **before** the alias.
+
+### Minimal reproduction
+
+Use main `9c95b8be96a0e6d35bf2ed92df5f5c9a8e142046`. In the
+[Frontend fixture](../../crates/mizar-frontend/tests/determinism.rs#L497-L517), write each input
+alone to `src/recovery.miz` with `PackageFixture` and call `run_frontend` with `ProviderSchedule::InOrder`
+(edition 2026, no imports). Compare ordered diagnostics, then inspect direct `child_views()` and
+their source slices. Repeated reads agreed on diagnostics and `snapshot_text()` on each revision.
+These are syntax probes. Names such as T and z need no semantic binding for this observation.
+
+In `theorem P: z = z proof type A = T; end;`, replace just the proof body as follows.
+
+| Body | Main observation |
+|---|---|
+| `type A = T;` | `missing_end` and `missing_semicolon` at `type`. The proof spans only `proof` with empty recovery. `ItemList` owns the alias. The real `end` and `;` each draw `unexpected_top_level_token`. |
+| `@[mark] type A = T;` | First `malformed_annotation` at `type` (“expected statement after annotation”). Only `@[mark]` forms an `AnnotatedStatement` in the proof. The same split follows. |
+| `let w be set; type A = T; thus thesis;` | Stops at `type` after the let. Even the conclusion moves outside the proof. |
+| `type A = set;` or `type A = ;` | Same split. The latter also diagnoses the absent RHS. |
+| `type = T;` | No item split. `malformed_formula_expression` at `type` and `;`, with the real end in the proof. |
+| `thus thesis;`, `@[mark] let w be set;` or `@eval(z) thus thesis;` | Clean proof through `end`. The diagnostic and conclusion are siblings. |
+
+Both `type A = T;` alone and `definition type A = T; end;` are clean. Their
+`TypeAliasDeclaration` parents are respectively `ItemList` and `DefinitionBlockItem`.
+The split depends on position and the identifier after `type`, even without a valid RHS.
+
+### Interaction with uniqueness lookahead
+
+Use the [R4 reduction](#recovery-and-following-declarations) with the entire body between
+`uniqueness proof` and its `end;` replaced by the indicated fragments, joined with spaces.
+A denotes `type A = T;`, D denotes either `@eval(z)` or `@show_type(z)`, L `let w be set;`,
+and C `thus thesis;`. Compare the same Frontend inputs with the
+[reviewed #190 revision](https://github.com/aabaa/mizar-evo/blob/c5572233db5a0c5b158b2a3cb49c4a58a630b935/crates/mizar-parser/src/module.rs#L2646-L2774).
+
+| Body | Main | #190 at `c5572233` |
+|---|---|---|
+| C or L C | Clean | Clean |
+| A or L A C | `missing_end` and `malformed_term_expression` at `type`. No alias node | Same |
+| D or L D C | `missing_end` at D | Clean, D is a separate proof child |
+| D A or L D A C | `missing_end` at D. Both D and A become definition children | Same, now because lookahead reaches A |
+| A `@eval(z)` | Stops at A. The diagnostic belongs to the definition | Same |
+| `assume H: z = z;` with and without a following A | Stops at `assume` in both | Stops at `assume` only with A |
+
+In the failing rows of this table the definition consumes the proof's end, Later loses its
+`FunctorDefinition` and After remains an `ItemList` theorem. On the clean rows Later stays
+in the definition. Moving A just after the proof end in the C control gives a clean definition alias.
+Removing the proof end in the A row instead adds lexical `ScopeSkeleton(MissingEnd)`.
+Compensating with an extra `end;` before After removes that count mismatch, yet both damaged
+inputs still report syntax `missing_end` at A and preserve Later and After in their proper parents.
+
+### Where the parser loses the alias
+
+1. `is_item_start_at` delegates to [`item_head_position`](../../crates/mizar-parser/src/module.rs#L18097-L18109), which singles out bare
+   `type` plus identifier. The [reasoning loop](../../crates/mizar-parser/src/module.rs#L2639-L2675)
+   breaks before statement dispatch, even with definition checks off. Its leading-let exception
+   cannot override the item test. In a correctness condition, [tail recovery](../../crates/mizar-parser/src/module.rs#L9064-L9092)
+   can consume the alias through its semicolon because the [definition synchronization set](../../crates/mizar-parser/src/module.rs#L16019-L16024)
+   omits this head.
+2. After a prefix the item test consults only [ordinary item keywords](../../crates/mizar-parser/src/sync.rs#L7-L26).
+   This lets `@[mark]` reach the [statement reader](../../crates/mizar-parser/src/module.rs#L338-L401).
+   It consumes the prefix but `parse_statement_core_at` has no alias alternative. The next iteration sees bare
+   `type`. Changing only the loop would leave even the bare form without a reader.
+3. On #190 the extra `has_local_uniqueness_end` scan rejects an item keyword at **any** nesting
+   depth, including `type A` after a diagnostic or inside a nested proof. Thus a valid earlier
+   statement can lose its local end witness. Main has no such scan.
+
+### Proposed Parser change and regression conditions
+
+[§15.10](../spec/en/15.statements.md#1510-scoping-and-context-rules),
+[§15.12](../spec/en/15.statements.md#1512-complete-syntax-ebnf) and
+[§16.8](../spec/en/16.theorems_and_proofs.md#168-complete-syntax-ebnf) put the alias among
+standalone statements. The [local production](../spec/en/20.algorithm_and_verification.md#2013-variable-declarations-var-const)
+has no visibility or formal list. Limit this repair to the
+[existing identifier form](mizar-parser/en/grammar.md#transparent-type-aliases).
+
+- In reasoning bodies only, classify a candidate **before** the item break, looking through
+  attachment annotations. Require `type`, identifier, `=`, a complete type and its own `;`.
+  Use the same bounds in lookahead and dispatch. A bounded trial of the existing
+  [`parse_type_alias_at`](../../crates/mizar-parser/src/module.rs#L4213-L4259) must consume the whole
+  candidate without diagnostics or recovery. Bound the trial at the first unnested semicolon,
+  stopping at a hard boundary even on malformed input. Discard trial events and diagnostics. Guard the
+  head first because even its local mode allows `public` and template loci.
+- Require a matching `end;` at this body's depth before treating the alias as local. Reuse #190's depth and
+  branch checks, including for an alias reached without an earlier introduction. Let a scan
+  begun earlier step over exactly the complete declaration at a statement start, including
+  after D without an intervening semicolon. Track nested reasoning separately. An inner end
+  cannot close its parent. Reuse the result within that body to avoid scanning the suffix per alias.
+  Keep the existing missing-end veto and leading-let behavior for introductions.
+  In definition proofs retain the veto for aliases too. Use this check for A independently of
+  whether introductions are eligible. Keep #190's permissions for other statements unchanged.
+  Leave other
+  item starts, definition-only heads such as `func`, foreign branches and EOF as barriers.
+  On uncertainty keep recovery at the boundary. Leave [P5](#p5--local-recovery-across-definitions)
+  and global item detection unchanged.
+- Pass the confirmed head only to the reasoning call of the statement reader. At its core
+  emit one `TypeAliasDeclaration` through the semicolon, wrapped in `AnnotatedStatement`
+  only for a real prefix. A failed prefix must leave a following item untouched. Keep the
+  [diagnostic reader](../../crates/mizar-parser/src/module/annotations.rs#L587-L641)
+  first. Each complete D remains a separate child without a semicolon under [§21.6.1](../spec/en/21.source_code_annotation_and_atp.md#2161-eval).
+  Keep `then` restricted to linkable statements. Module, definition and Algorithm paths stay separate.
+
+Require clean, repeatable trees with exact child order and spans for the valid rows above, consecutive
+aliases, a following `let x be A;`, aliases in `existence`, nested proofs, `now`, `hereby` and case
+bodies. Exercise both diagnostics on each side of A, before and after annotated introductions.
+Retain #190's alias-free controls and assert Later and After ownership independently of diagnostic counts.
+
+Reject missing name, `=`, RHS or semicolon, `then`, visibility and left-hand formals in proof position.
+Keep [definition formals](../../tests/fixtures/m-alias/types.miz) valid. Retain errors for empty or
+unclosed diagnostics, omitted or extra ends, the compensated edit above and a missing proof end
+before a module alias followed by another theorem. Check that recovery never claims that outer alias
+as a proof child or skips the theorem. Distinguish unrecoverable surplus ends from recovered trees.
+
+This proposal changes no proof rules or coverage. [Resolve's collector](../../crates/mizar-resolve/src/symbols.rs#L402-L425)
+visits direct module and definition children. Before adoption check that no proof alias is published,
+used as evidence or silently ignored to admit a proof. Binding, expansion and proof acceptance require
+separate review. A clean parse establishes none of them.
