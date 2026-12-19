@@ -17,6 +17,43 @@ fn build_manifest_opts_into_workspace_lints() {
 }
 
 #[test]
+fn every_workspace_member_inherits_the_safe_rust_policy() {
+    let root = workspace_root();
+    let manifest = read_to_string(&root.join("Cargo.toml"))
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(
+        manifest["workspace"]["lints"]["rust"]["unsafe_code"].as_str(),
+        Some("forbid")
+    );
+
+    let output = std::process::Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for package in metadata["packages"].as_array().unwrap() {
+        let path = PathBuf::from(package["manifest_path"].as_str().unwrap());
+        let manifest = read_to_string(&path).parse::<toml::Table>().unwrap();
+        assert_eq!(
+            manifest
+                .get("lints")
+                .and_then(|lints| lints.get("workspace"))
+                .and_then(toml::Value::as_bool),
+            Some(true),
+            "{} must inherit workspace lints",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn workspace_lint_baseline_denies_rustc_warnings_and_clippy_all() {
     let manifest_path = workspace_root().join("Cargo.toml");
     let manifest = read_to_string(&manifest_path);
