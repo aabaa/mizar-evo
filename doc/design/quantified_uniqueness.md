@@ -1201,3 +1201,72 @@ Separate no candidate, early hit, normalized hit and late miss. Vary guard depth
 width independently, including the normalization boundary. Charge repeated work on misses.
 Require deterministic results, unchanged search limits, no unexplained regression, full solver
 regression and independent soundness review before adoption. Cost and downstream effects remain open.
+
+## R3 — Scope-preserving comparison in Checker
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · Design only on `a061ec62`
+
+**Share the comparison rule. Each caller must justify where it applies.**
+In [#198](#first-return-and-scope), the first unequal existential ID hid both
+consistent renamings and changed assumptions. Matching that ID alone cannot
+distinguish them. Compare two complete, already lowered operands in the same
+environment, the current implication's antecedent and the labeled assumption.
+Leave global equality, ordering, proof search and Kernel α comparison alone.
+This proposal needs no shared API or persistent binder table. Kernel option B
+remains a separate medium-term candidate.
+
+### Eligibility and result
+
+The only first use is [#193](#where-to-compare). The outer `means` uniqueness
+proof must have introduced both original candidates and still face the original
+implication. An intervening proved claim can leave it current. Its child block
+cannot inherit eligibility. Match the ordered P(x) and P(y) together, including
+every case and dependent result guard. Consume this opportunity even on an
+exact hit. Existence, theorem assumptions (including Same and PcGetStored),
+nested proofs and subsequent implications retain the current exact check.
+General `assume` requires its own draft, controls and Owner decision.
+
+1. Preserve [label checks, lowering and implication selection](../../crates/mizar-checker/src/source_sequent.rs#L3469-L3493).
+   Binding a live name still fails [during binding](../../crates/mizar-checker/src/source_sequent.rs#L3069-L3081).
+   Try structural equality first, even outside the α subset. Only an eligible
+   miss permits one additional walk from the root.
+2. Apply the [P2 node and binder rules](#a-correspondence-for-each-binder-occurrence).
+   Keep the same ordered constructors, resolved symbols and arities. Pair
+   like quantifiers with recorded plain set domains and trivial guards for
+   their bodies alone. Resolve each use independently on its side. Require
+   the same enclosing binder position or the same free ID on both sides.
+   Formals and introduced slots stay free here. A free/bound pair is capture,
+   even with identical raw leaves. With two witnesses, the outer use cannot
+   match the nearer one. Discard each pair on exit, including failure, so the
+   copied ID in P(y) can acquire a different partner than in P(x).
+3. A mismatch, unsupported node, missing metadata, active ID reuse or
+   incomplete walk leaves the original refusal in force. Publish no step or
+   label and do not advance the goal. Never retry with a guard removed.
+   On success take the existing [implication step](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules)
+   once. Emit payload-free `Assume`, register the local label and leave the
+   consequent to prove. [Kernel replay](../../crates/mizar-kernel/src/checker.rs#L5662-L5701)
+   uses its own antecedent. No proposed renaming supplies evidence.
+
+### Upper bound on additional work
+
+An exact hit or ineligible site adds zero walks. For an eligible miss let n
+be the smaller operand's node count by occurrence, q and v the quantifier
+and variable pairs visited, d the maximum live binder depth, h the smaller
+tree height and m the size of Checker's ordered quantifier map.
+
+- Visit at most n node pairs, checking arity before descending. At most
+  2q metadata lookups, qd live-pair inspections for duplicate binders and
+  2vd inspections for variable resolution give
+  O(n + q log(m + 1) + (q + v)d) time including the walk. Deep binder chains
+  alone can incur quadratic work. Do not clone, normalize or enumerate renamings.
+- Keep at most d live pairs and O(h) traversal frames, including connectives.
+  These bounds give no machine stack safety guarantee. Measure deep
+  negations as well as deep binders and wide late misses. Sum visits and probes
+  across all eligible sites in a collection, including repeated occurrences.
+  Keep existing resource limits. An exhausted budget cannot establish a match.
+
+Use the [P2 adoption controls](#suggested-units-and-adoption-tests) and account
+for newly reached replay separately. [Draft #199](https://github.com/aabaa/mizar-evo/pull/199)
+at [8ead765b](https://github.com/aabaa/mizar-evo/blob/8ead765bfed2c4dd9924be2c8b04028bb015ff6e/crates/mizar-checker/src/source_sequent.rs#L2409-L2447)
+reports that Left, Right and Get pass H then stop at `kernel.definition.uniqueness`.
+Their downstream uses remain unreached. That result covers its own branch only.
