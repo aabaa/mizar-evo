@@ -1,0 +1,79 @@
+// Only expanded inside the disposable #194 checker. Each @ range copies
+// inclusive lines from that revision's source_sequent.rs.
+pub fn s3_collect(
+    // Entry, enclosing loops and complete assertion
+@4116-4159
+    let member = match r.kind(root)? {
+        K::PredicateApplication => false,
+        K::BuiltinPredicateApplication => match r.text(atom(*formula)?[1])? {
+            "=" | "<>" => false,
+            "in" => true,
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
+    let [by] = proof else { return Err(invalid()) };
+    let [keyword, list] = r.parts(*by, &K::JustificationClause)?;
+    r.tokens(&[(keyword, "by")])?;
+    let citations = r.separated(&r.children(list, &K::ReferenceList)?)?;
+    if citations.len() < 2 { return Err(invalid()); }
+
+    // Binding identity, checked_write, siblings and contextual suffix
+@4163-4221
+    let mut local = &siblings[..0];
+    {
+@4240-4260
+    let start = local.first().copied().unwrap_or(site);
+    let mut operands = Vec::new();
+    if member {
+        let [left, _, right] = atom(*formula)?;
+        let assignment = local.iter().rev().copied()
+            .find(|&id| r.kind(id) != Ok(&K::AssertStatement)).ok_or_else(invalid)?;
+        let (dest, _, _, rhs) = checked_write(assignment)?;
+@4290-4296
+    }
+@4334-4337
+    {
+@4339-4344
+@4357-4385
+    ).map_err(|e| format!("references/{e}"))?;
+    // Unique occurrence, original and visibility
+@4387-4411
+        let role = if entry.kind() == SymbolKind::Functor {
+            S::Functor
+        } else if entry.kind() == SymbolKind::Predicate {
+@4415-4455
+    let mut sequence = definitions(producer, env, Some(resolver), None, &[], dependencies)
+        .map_err(|e| format!("declarations/{e}"))?;
+@4471-4481
+    for (_, _, i) in &citations {
+        let row = &sequence.items[*i];
+        if row.kind == S::Theorem && (!row.parameters.is_empty() || row.assumption != E::True
+            || row.cases.len() != 1 || row.cases[0].0 != E::True) {
+            return Err("checker.definition.citation".into());
+        }
+    }
+    if member {
+        let predicate = r.only(*formula, &K::FormulaExpression)?;
+        let head = target(r.only(atom(*formula)?[2], &K::TermExpression)?)?;
+        if !matches!(reference(predicate)?.resolution(), NameResolution::ResolvedBuiltin(b)
+            if b.builtin() == &BuiltinId::language_core("in")?)
+            || !citations.iter().any(|(_, e, i)| e.symbol() == head && sequence.items[*i].kind == S::Functor)
+        {
+            return Err("membership/head".into());
+        }
+    }
+    // Unchanged contextual goal and steps, including pre-write RHS reads
+    {
+@4484-4589
+        Err(invalid())
+    }
+}
+
+impl DefinitionSequence<'_> {
+    pub fn s3_prefix(mut self) -> Self {
+        self.assertion = None;
+        self.proofs.remove(&self.items.len());
+        self
+    }
+}
