@@ -30,8 +30,25 @@ The following are responsibilities and information flows. They require no new pu
 | 2. Translate the whole formula | From the parsed grouping and 1, produce a scoped formula with source origins, bound variables and free reads keyed by binding. Keep formation and definedness obligations. | Preserve polarity, operands, every chain link, quantifier order and guard scope. Retain parentheses in the source map even when removing a wrapper. Reject unsupported nodes, capture or residual syntax. No partial goal. |
 | 3. Resolve and qualify citations | For each occurrence in source order, join 1 to the original declaration under the caller's imports. Retain spelling, qualification, range, identity and permitted role. Bind each to its replay slot once 4 fixes the prefix. | Check even redundant or unused occurrences before search. Reject hidden, unresolved, self, forward, wrong-role or mismatched targets. Visibility alone gives no premise. A broken producer must fail replay even if a different citation suffices. |
 | 4. Determine state and prior dependencies | Use lexical scopes, typed reads and writes, control flow and required origins from 1–3. Return reaching versions, guarded transitions, scoped earlier claims and an ordered closure of original prerequisites with reasons for inclusion. | Separate mandatory replay, possible support and material inspected only for validation. Block missing or cyclic support and unsupported transitions. An unproved optional claim supplies no fact. Never infer an execution result from a declaration. |
-| 5. Generate the verification condition (VC) | Instantiate 2 at the versions from 4. Assemble the original declaration sequence, application obligations, ordered local steps, all slots from 3 and the exact selected goal. | Account for each required path, guard, predecessor and occurrence. Refuse gaps, swapped owners or slots, and weakened conclusions. The result is a candidate. |
-| 6. Independently check the proof | Kernel rechecks the ordered prefix, then checks applications, local steps and the selected obligation against the checked originals. Proof applies the existing policy, registration and freshness checks. | A failed prerequisite blocks the selected check. A rejected selected proof supplies no fact. Release success requires a complete successful Proof call under `VerifierPolicy::release()`. |
+| 5. Generate the verification condition (VC) | Instantiate 2 at the versions from 4. Assemble the original declaration sequence, application obligations, ordered local steps, all slots from 3 and the exact selected goal as input to the [X1 candidate producers][x1-producers]. | Account for each required path, guard, predecessor and occurrence. Refuse gaps, swapped owners or slots, and weakened conclusions. A VC or producer candidate gives no proof credit. |
+| 6. Independently check the proof | Kernel authenticates the supplied evidence for that obligation under the [X1 consumer contract][x1-consumers]. Proof checks its actual dependency closure, effective policy, registrations and freshness before deciding the local result. | A failed prerequisite blocks the selected check. Missing, substituted, stale or unsupported evidence refuses under X1, without rescue by native search. Release success requires a complete successful Proof call under `VerifierPolicy::release()`. |
+
+**Normative handoff.** Stages 5–6 MUST follow the [common evidence contract adopted in PR #213][x1],
+fixed at its Owner-adopted revision pending integration. X1 owns the evidence payload,
+scoped substitutions and binder/dependency binding, deterministic and ATP producers/consumers,
+authentication, independent-witness requirements and refusal rules; S7 defines no parallel contract.
+For this selection, 1–3 supply original symbols, the whole goal and polarity and every ordered
+citation occurrence; 4 supplies reaching state versions, path guards and prerequisite identities.
+Stage 5 binds these and the selected source node to X1's authoritative source/VC context.
+Mandatory prefix replay, actual logical support and inspected-only material remain distinct
+through candidate production, Kernel authentication and Proof's decision. A replay obligation
+is never itself an available premise. Revalidate the pinned reference when X1 is integrated.
+
+[x1]: https://github.com/aabaa/mizar-evo/blob/7ea9808230f16b2f3a211e832a8a77f2473d7b30/doc/design/architecture/en/08.reasoning_boundary.md#staged-evidence-handoff-x1-design-proposal
+[x1-producers]: https://github.com/aabaa/mizar-evo/blob/7ea9808230f16b2f3a211e832a8a77f2473d7b30/doc/design/architecture/en/08.reasoning_boundary.md#obligation-authority-and-candidate-producer
+[x1-consumers]: https://github.com/aabaa/mizar-evo/blob/7ea9808230f16b2f3a211e832a8a77f2473d7b30/doc/design/architecture/en/08.reasoning_boundary.md#evidence-consumers-and-refusal
+[x1-migration]: https://github.com/aabaa/mizar-evo/blob/7ea9808230f16b2f3a211e832a8a77f2473d7b30/doc/design/architecture/en/08.reasoning_boundary.md#current-routes-and-migration-boundaries
+[x1-controls]: https://github.com/aabaa/mizar-evo/blob/7ea9808230f16b2f3a211e832a8a77f2473d7b30/doc/design/architecture/en/08.reasoning_boundary.md#concrete-acceptance-questions
 
 **Order.** First bound the syntactic region, including enclosing loops. After resolving the
 region, formula translation and citation lookup can proceed separately.
@@ -153,10 +170,14 @@ fixtures for VC context and failure phase only. Neither supplies an individual r
 
 ## Migration and cost
 
-Each future step runs alongside the unchanged route on the same inputs and policy. Keep separate
-records per revision. A difference blocks substitution for that route. Retain the old path,
-isolate the first discrepancy and rerun its positive and negative controls. Never fall back to
-whichever proof succeeds. Any adoption or broader support needs separate review.
+The [X1 migration stages 0–3][x1-migration] normatively govern evidence production, independent
+checking and client migration. The S7 comparisons below prepare the assertion-specific mapping;
+they are not a separate evidence migration plan. The current `prove_from` / `universal_instance` /
+`infer` route searches and constructs substitutions inside Kernel. It remains a bounded native
+comparison route outside X1's evidence-only target, not an independent evidence consumer.
+Run comparisons on the same inputs and policy with separate records per revision. A difference
+blocks substitution for that route; retain the comparison path and isolate the first discrepancy.
+Never fall back to whichever proof succeeds. Any adoption or broader support needs separate review.
 
 1. **Observe.** Freeze the input manifest and per-site evidence above. Check selection, diagnostic
    order, stage attribution and deterministic replay before comparing internal representations.
@@ -167,9 +188,18 @@ whichever proof succeeds. Any adoption or broader support needs separate review.
    identical versions up to a binding-preserving renaming, both conditional exits, prefix order,
    proof steps, slots and whole goals. Compare conservative inspection with traced dependencies
    without deleting any replay obligation. Mutate an earlier claim, a loop write and a shadowed name.
-4. **Replay independently.** Feed each candidate through its own unchanged Kernel and Proof path.
-   Require agreement within each revision on diagnostics, provenance, reached stages and release,
-   including negative and stale inputs. Keep #194-specific behavior in its own comparison.
+4. **Compare native checking; migrate under X1.** Feed collection/VC candidates through their
+   unchanged native Kernel and Proof paths to compare diagnostics, provenance, reached stages
+   and release, including negative and stale inputs. Keep #194-specific behavior separate.
+   Agreement earns no independent evidence credit. X1 stages 1–3 separately require candidate
+   production, independent evidence checking and reviewed client migration before cutover;
+   absent or inadequate evidence refuses without native-search or weaker-policy fallback.
+   Use [X1's existing controls][x1-controls], including Formal #138 C4 and #133, for the exact
+   selected obligation and prerequisite closure. They include wrong goal/polarity/guard and
+   solver success with inadequate evidence (B1's N6/N8 boundary), without redefining that matrix.
+   C4 remains on hold pending measured evidence-path results and independent confirmation;
+   keep #133's original and modified inputs distinct. Report mathematics, native acceptance
+   and independent evidence separately as X1 requires. No local result grants execution credit.
 
 **Performance plan.** No new timings or predicted proof gains. Repeated scans of the same body
 and prefix are a cost hypothesis. Use the [definition scaling bench](../../crates/mizar-driver/benches/definition_scaling.rs#L206-L230)
