@@ -371,6 +371,322 @@ theorem Test: for A being set holds fol_subset(A,A) by FolSubsetDef;";
     );
 }
 
+// T2: ordinary theorem closures are isolated correspondence experiments.
+// They do not translate or accept an Algorithm assertion.
+#[test]
+fn t2_structure_argument_correspondence_isolated() {
+    use mizar_checker::source_sequent::{DefinitionExpr as E, check_imported_definitions};
+    use sha2::Digest;
+    let w = Workspace::new();
+    let records = "definition struct Input where field value -> set; field other -> set; end; end;
+        definition struct Other where field value -> set; field other -> set; end; end;
+        definition let I be Input; pred Semantic: semantic(I) means I.value = I.other; end;";
+    w.write("app/src/records.miz", records);
+    let local = "definition let I be Input; let x be set;
+        pred Stored: stored(I,x) means I.value = x; end;";
+    w.write(
+        "app/src/predicates.miz",
+        &format!("import .records; {local}"),
+    );
+    w.write(
+        "app/src/functors.miz",
+        "import .records;
+        definition let I be Input; let x be set;
+        func Read: read(I,x) -> set equals I.value; end;",
+    );
+    w.write(
+        "app/src/foreign.miz",
+        "definition struct Input where
+        field value -> set; field other -> set; end; end;",
+    );
+    w.write(
+        "app/src/envelope.miz",
+        "import .foreign;
+        definition struct ForeignBox where field leaf -> Input; end; end;",
+    );
+    let experiment = std::env::var("MIZAR_T2_FUNCTOR_EXPERIMENT").as_deref() == Ok("1");
+    for (family, imports, declaration, atom, label, owner) in [
+        (
+            "local",
+            ".records",
+            local,
+            "(stored I,x)",
+            "Stored",
+            "client",
+        ),
+        (
+            "import-predicate",
+            ".records, .predicates",
+            "",
+            "(stored I,x)",
+            "Stored",
+            "predicates",
+        ),
+        (
+            "import-functor",
+            ".records, .functors",
+            "",
+            "read(I,x) = x",
+            "Read",
+            "functors",
+        ),
+    ] {
+        let text = format!(
+            "import {imports}; {declaration}
+          theorem Bridge: for I being Input holds for x being set st
+          (semantic I) & I.value = x holds (semantic I) & {atom} by Semantic, {label};"
+        );
+        let cold = predicate_client(&w, &text);
+        assert!(check_module_references(&cold).is_ok());
+        if family == "import-functor" && !experiment {
+            assert_eq!(
+                check_imported_definitions(&cold).unwrap_err(),
+                "subset.source.unsupported_or_inconsistent"
+            );
+            println!("T2 {family} baseline: references=ok collection=refused auxiliary=unreached");
+            continue;
+        }
+        let warm = w.load(&text, &saved_summaries(&cold)).unwrap();
+        for graph in [&cold, &warm] {
+            let sequence = check_imported_definitions(graph).unwrap();
+            let [input, _, semantic, stored, theorem] = sequence.items() else {
+                panic!("T2 source fixture");
+            };
+            assert_eq!(input.symbol.module().path().as_str(), "records");
+            assert_eq!(stored.symbol.module().path().as_str(), owner);
+            assert_eq!(stored.parameters, [E::App(0, vec![E::Var(0)]), E::True]);
+            assert_eq!(semantic.parameters, [E::App(0, vec![E::Var(0)])]);
+            let [(E::True, E::All(v, body))] = theorem.cases.as_slice() else {
+                panic!("T2 closed Structure guard");
+            };
+            let E::Implies(guard, _) = body.as_ref() else {
+                panic!("T2 full guard")
+            };
+            assert_eq!(**guard, E::App(0, vec![E::Var(*v)]));
+            assert!(sequence.structure(&input.symbol).is_some());
+            assert!(
+                check_imported_registration_views(graph, snapshot(), &VerifierPolicy::release())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let prefix = text.split_once("theorem Bridge:").unwrap().0;
+        let dependencies = predicate_client(&w, &format!("{prefix} theorem Prefix: {{}} = {{}};"));
+        assert!(
+            check_imported_registration_views(
+                &dependencies,
+                snapshot(),
+                &VerifierPolicy::release()
+            )
+            .unwrap()
+            .is_empty()
+        );
+        println!(
+            "T2CASE {family} positive collection=ok premises=ok auxiliary=ok selected=unrun sha256={}",
+            mizar_session::lower_hex(&sha2::Sha256::digest(text.as_bytes()))
+        );
+        let proof = |case: &str, source: &str, expected: Result<(), &str>| {
+            let graph = predicate_client(&w, source);
+            check_imported_definitions(&graph).unwrap();
+            let result =
+                check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+                    .map(|_| ());
+            println!(
+                "T2CASE {family} {case} collection=ok premises=ok auxiliary={result:?} selected=unrun sha256={}",
+                mizar_session::lower_hex(&sha2::Sha256::digest(source.as_bytes()))
+            );
+            assert_eq!(
+                result,
+                expected.map_err(str::to_owned),
+                "{family}/{case}: {source}"
+            );
+        };
+        let field_only = text.replace("(semantic I) & ", "");
+        proof("field-only", &field_only, Ok(()));
+        let two = text.replace("for I being Input", "for I,J being Input");
+        for (case, source) in [
+            (
+                "different-binding",
+                two.replace(atom, &atom.replace('I', "J")),
+            ),
+            (
+                "old-J-current-I",
+                two.replace("I.value = x holds", "J.value = x holds"),
+            ),
+            (
+                "missing-semantic",
+                text.replacen("(semantic I) & I.value", "I.value", 1),
+            ),
+            (
+                "wrong-field",
+                field_only.replace("I.value = x holds", "I.other = x holds"),
+            ),
+        ] {
+            proof(case, &source, Err("kernel.theorem.unproved"));
+        }
+        let owner_control = format!(
+            "import {imports}, .envelope; {declaration}
+            theorem Bridge: for I being Input holds for J being ForeignBox holds
+            for x being set st I.value = x holds {atom} & J.leaf = J.leaf by {label};"
+        );
+        let control = predicate_client(&w, &owner_control);
+        assert!(check_module_references(&control).is_ok(), "{owner_control}");
+        println!(
+            "T2CASE {family} owner-control collection=references-ok premises=unrun auxiliary=unrun selected=unrun sha256={}",
+            mizar_session::lower_hex(&sha2::Sha256::digest(owner_control.as_bytes()))
+        );
+        let foreign = owner_control.replace(atom, &atom.replace('I', "J.leaf"));
+        for (case, source) in [
+            (
+                "different-type",
+                field_only.replace("I being Input", "I being Other"),
+            ),
+            ("same-name-foreign-owner", foreign),
+            (
+                "missing-type-guard",
+                field_only.replace("I being Input", "I being object"),
+            ),
+            (
+                "record-as-set",
+                text.replace(atom, &atom.replace(",x", ",I")),
+            ),
+            (
+                "projection-as-record",
+                text.replace(atom, &atom.replace('I', "I.value")),
+            ),
+        ] {
+            let graph = predicate_client(&w, &source);
+            assert_eq!(
+                check_module_references(&graph).unwrap_err(),
+                "checker.operand-type",
+                "{family}/{case}: {source}"
+            );
+            println!(
+                "T2CASE {family} {case} collection=static-refusal premises=unreached auxiliary=unreached selected=unrun sha256={}",
+                mizar_session::lower_hex(&sha2::Sha256::digest(source.as_bytes()))
+            );
+        }
+        let program = format!(
+            "import {imports}; {declaration}
+          definition let I be Input; let x be set; algorithm point(I,x) -> set do
+          assert for y being set st y = x holds {} by {label}; return x; end; end;",
+            atom.replace('x', "y")
+        );
+        let graph = predicate_client(&w, &program);
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let site = source
+            .arena()
+            .iter()
+            .find(|(_, n)| n.kind() == &mizar_syntax::SurfaceNodeKind::AssertStatement)
+            .unwrap()
+            .0;
+        assert_eq!(
+            mizar_checker::source_sequent::check_assertion_instance(&graph, site).unwrap_err(),
+            "checker.operand-type"
+        );
+        println!(
+            "T2CASE {family} algorithm collection=refused premises=unreached auxiliary=unreached selected=unreached sha256={}",
+            mizar_session::lower_hex(&sha2::Sha256::digest(program.as_bytes()))
+        );
+    }
+}
+
+// T2 result-stage probes keep Structure-formal admission separate from the
+// unchanged all-set Algorithm profile and from declaration proof admission.
+#[test]
+fn t2_structure_functor_result_boundaries_isolated() {
+    use mizar_checker::source_sequent::{check_assertion_instance, check_imported_definitions};
+    use sha2::Digest;
+    let w = Workspace::new();
+    w.write(
+        "app/src/records.miz",
+        "definition struct Input where field value -> set; end; end;",
+    );
+    let experiment = std::env::var("MIZAR_T2_FUNCTOR_EXPERIMENT").as_deref() == Ok("1");
+    let functor = "import .records; definition let I be Input; let x be set;
+        func Read: read(I,x) -> set equals I.value; end;";
+    for (case, declaration) in [
+        ("object-result", functor.replace("-> set", "-> object")),
+        (
+            "structure-result",
+            functor.replace("-> set equals I.value", "-> Input equals I"),
+        ),
+    ] {
+        let graph = predicate_client(&w, &declaration);
+        let expected = if experiment {
+            "checker.definition.result_type"
+        } else {
+            "subset.source.unsupported_or_inconsistent"
+        };
+        assert_eq!(check_imported_definitions(&graph).unwrap_err(), expected);
+        println!(
+            "T2CASE functor {case} collection={expected} premises=unreached auxiliary=unreached selected=unrun sha256={}",
+            mizar_session::lower_hex(&sha2::Sha256::digest(declaration.as_bytes()))
+        );
+    }
+    let broken = functor.replace("equals I.value", "means it <> it");
+    w.write("app/src/broken.miz", &broken);
+    for tail in [
+        "theorem Prefix: {} = {};",
+        "theorem Bridge: for I being Input holds for x being set holds read(I,x) = x by Read;",
+    ] {
+        let source = format!("import .records, .broken; {tail}");
+        let graph = predicate_client(&w, &source);
+        if experiment {
+            check_imported_definitions(&graph).unwrap();
+        }
+        assert_eq!(
+            check_imported_registration_views(&graph, snapshot(), &VerifierPolicy::release())
+                .unwrap_err(),
+            if experiment {
+                "kernel.definition.existence"
+            } else {
+                "subset.source.unsupported_or_inconsistent"
+            }
+        );
+    }
+    println!(
+        "T2CASE functor broken-import collection={} premises={} auxiliary=unreached selected=unrun sha256={}",
+        if experiment { "ok" } else { "refused" },
+        if experiment { "refused" } else { "unreached" },
+        mizar_session::lower_hex(&sha2::Sha256::digest(broken.as_bytes()))
+    );
+    for (result, value, expected) in [
+        ("set", "x", "checker.definition.citation"),
+        ("object", "x", "checker.operand-type"),
+        (
+            "Input",
+            "Input(value: x)",
+            "checker.unsupported-application",
+        ),
+    ] {
+        let source = format!(
+            "import .records; definition let x be set;
+            func Value: get_value(x) -> {result} equals {value}; end;
+            definition let x be set; algorithm point(x) -> set do
+            assert for y being set st y = x holds get_value(x) = y by Value;
+            return x; end; end;"
+        );
+        let graph = predicate_client(&w, &source);
+        let (arena, _) = graph.source(graph.entry()).unwrap();
+        let site = arena
+            .arena()
+            .iter()
+            .find(|(_, n)| n.kind() == &mizar_syntax::SurfaceNodeKind::AssertStatement)
+            .unwrap()
+            .0;
+        assert_eq!(
+            check_assertion_instance(&graph, site).unwrap_err(),
+            expected,
+            "{source}"
+        );
+        println!(
+            "T2CASE all-set-formals {result} collection={expected} premises=unreached auxiliary=unreached selected=unreached sha256={}",
+            mizar_session::lower_hex(&sha2::Sha256::digest(source.as_bytes()))
+        );
+    }
+}
+
 // EN §§5.7–8, 9.9.3–5, 16.5. A selector keeps both its owner and its receiver.
 #[test]
 fn cited_structure_predicates_keep_their_guards_and_fields() {
