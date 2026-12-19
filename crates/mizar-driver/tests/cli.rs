@@ -740,6 +740,13 @@ impl SourcePathFixture {
         fs::write(path, contents).unwrap();
     }
 
+    fn replace_manifest(&self, path: &str, contents: &str) {
+        let manifest = self.root.join(path);
+        let staged = manifest.with_extension("tmp");
+        fs::write(&staged, contents).unwrap();
+        fs::rename(staged, manifest).unwrap();
+    }
+
     fn cargo(&self, args: &[&str], code: i32, message: &str) -> Vec<u8> {
         use std::{env, process::Command};
         let root = self.root();
@@ -2568,12 +2575,12 @@ exec "$REAL_CARGO" "$@"
             ));
             fixture.write(local, &source);
             status(None);
-            fixture.write(
+            fixture.replace_manifest(
                 "math/Cargo.toml",
                 &format!("{manifest}proof_evidence = true\n"),
             );
             status(Some("source sequent requires an exact development policy"));
-            fixture.write("math/Cargo.toml", manifest);
+            fixture.replace_manifest("math/Cargo.toml", manifest);
             status(None);
             fs::remove_file(root.join("Cargo.lock")).unwrap();
             status(Some("expected Cargo.toml and Cargo.lock"));
@@ -2604,6 +2611,69 @@ exec "$REAL_CARGO" "$@"
         assert!(child.wait().unwrap().success());
         assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
     }
+}
+
+#[test]
+fn cargo_watch_recovers_from_incomplete_manifest() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['math']\nresolver = '3'\n",
+    );
+    let manifest = "[package]\nname = 'math'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n";
+    fixture.write("math/Cargo.toml", manifest);
+    fixture.write("math/src/lib.rs", "");
+    let definition = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    fixture.write(
+        "math/src/local.miz",
+        &format!("{definition}\ntheorem SubsetTrans: for X, Y, Z being set st X c= Y & Y c= Z holds X c= Z by SubsetDef;\n"),
+    );
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--locked", "--offline", "--message-format", "json"])
+        .args(["--package", "math", "--count", "3"])
+        .env("TMPDIR", root.join("scratch"))
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    for edit in [None, Some(""), Some(manifest)] {
+        // Hold each state until this same watcher has reported it.
+        if let Some(contents) = edit {
+            fixture.replace_manifest("math/Cargo.toml", contents);
+        }
+        let report: serde_json::Value =
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(report["command"], "watch");
+        assert_eq!(report["kind"], "command_finished");
+        assert_eq!(report["success"], edit != Some(""), "{report}");
+        if edit == Some("") {
+            let error = report["error"].as_str().unwrap();
+            assert!(
+                error.contains("cargo metadata failed") && error.contains("math/Cargo.toml"),
+                "{report}"
+            );
+            assert!(report.get("sequents").is_none(), "{report}");
+        } else {
+            assert!(report["error"].is_null());
+            assert_eq!(report["sequents"][0]["package"], "math");
+            assert_eq!(report["sequents"][0]["method"], "solver_trusted_batsat");
+        }
+    }
+    assert!(lines.next().is_none());
+    assert!(child.wait().unwrap().success());
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
 }
 
 #[test]

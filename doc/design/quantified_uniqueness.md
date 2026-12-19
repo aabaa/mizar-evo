@@ -334,6 +334,146 @@ and rebuild them for substitution. At equal width the right spine also needs dee
 These local measurements establish neither a stack bound nor an end-to-end speedup. Assess deep inputs
 and repeated misses before any adoption decision. No product change, rule, axiom, trust or pin change follows.
 
+## T7 — One equality from a specialized conjunction at 11838
+
+**The complete conditional instance passes on the updated #194. Each equality alone fails.**
+Conjunction elimination would justify the last equality **under all five guards**. Even that
+would leave four obligations at the [original assertion](https://github.com/aabaa/mizar-evo-formal/blob/e9c91ba79614befdf6c6377a54612ccd5848b903/tests/parsing/subsettrans/terms.miz#L241-L252).
+The existing result remains **1/4**, with only 31790 accepted.
+
+[Owner T7](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7862933756) ·
+[Formal split of work](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7862937773) ·
+[S5 inputs and controls](https://github.com/aabaa/mizar-evo-formal/blob/f2dd6638ea5171d968801f2c93148df7f1315ccf/docs/pilot-115-s5.md)
+
+### What changes between the two checks
+
+Write L and R for `pc_left` and `pc_right`. Open the four goal sets z, s, k, B at distinct
+arbitrary values. In [PilotTokenProjection](https://github.com/aabaa/mizar-evo-formal/blob/e9c91ba79614befdf6c6377a54612ccd5848b903/tests/parsing/subsettrans/projections.miz#L83-L134)
+keep those four arguments and simultaneously replace span, r1, kind, word by
+L(z), R(z), L(R(z)), R(R(z)). With p = fol_pair(k,B), the instantiated guard G is the
+ordered conjunction of the following five formulas.
+
+1. z = src_token(s,k,B)
+2. pilot_coordinates(fol_pair(s,p),s,p)
+3. pilot_coordinates(p,k,B)
+4. pilot_split(z,L(z),R(z))
+5. pilot_split(R(z),L(R(z)),R(R(z)))
+
+The complete result is (L(z) = s ∧ L(R(z)) = k) ∧ R(R(z)) = B. The last equality in the
+collected tree is identical to the requested equality. Both guards also match structurally.
+Neither comparison requires unfolding a definition. The original goal retains only guard 1.
+The earlier coordinate and split assertions supply no evidence here. A checked application
+establishes formation, leaving the four mathematical hypotheses to prove.
+
+[Checkpoint](../../crates/mizar-kernel/src/checker.rs#L5818-L5896) first tries whole formulas.
+After fresh opening, [inference](../../crates/mizar-kernel/src/checker.rs#L6578-L6615)
+can bind **all eight** variables from corresponding guard positions in either variant. The
+complete simultaneous comparison succeeds for the three equalities. For a single equality
+it compares an And against an Eq. The later fact-based attempt faces the still quantified
+goal with no supporting facts. The [#194 fallback](../../crates/mizar-kernel/src/checker.rs#L5776-L5798)
+takes whole universal leaves of an outer And. This law starts with All. These are different
+operations, even though both involve a conjunction.
+
+### Checks on the updated candidate
+
+Processor `9b266be6d7fe0848bf4c5f0c2a35e84d8d72ac07`, tree `6317645c3356c4d41dbc3bb317177b25c4745551`.
+Use Formal #125 (`e9c91ba7`, 388 items), SHA-256 prefixes `7febb48779a34832` for the package
+manifest, `5cbaadff028c8eef` for terms.miz and `e57e400f2fd5ec0f` for projections.miz.
+The original statement starts at UTF-8 offset 11838 and ends before 11958 (`c52f6bced03d6b44`).
+The cited declaration starts at 2516 and ends before 4321 (`87fe27899e372f86`).
+S5 used #183 `53d49bb5`. The earlier #194 `cc91e16f` and the #126 series of 417 items
+are separate comparisons. No result below comes from those runs.
+
+Use one scratch package per variant with the [release probe](https://github.com/aabaa/mizar-evo-formal/blob/e9c91ba79614befdf6c6377a54612ccd5848b903/tests/parsing/subsettrans/comparison/application.sh)
+built against this processor. Run `application tests.parsing.subsettrans.terms 11838`.
+Follow S5 P2 and P3 for the single-line replacements. Their statement hashes start with
+`6cf49525dfe91f12` and `12977f6886170b23`. Keep the citation fixed. For the other two leaves
+replace just the result. For each main variant delete one guard at a time with its adjacent
+conjunction, change only the final B to k, or remove `, Part2` from the producer's final
+justification. The latter keeps the cited statement intact.
+
+| Scratch selections | Cases | Collected | Prefix passed | Selected proof passed | First stop on failure |
+|---|---:|---:|---:|---:|---|
+| G and all outputs | 1 | 1 | 1 | 1 | — |
+| G and final equality | 1 | 1 | 1 | 0 | Selected proof |
+| G and first or middle equality alone | 2 | 2 | 2 | 0 | Selected proof |
+| One missing guard, both result shapes | 10 | 10 | 10 | 0 | Selected proof |
+| Wrong final value, both shapes | 2 | 2 | 2 | 0 | Selected proof |
+| Unproved producer, both shapes | 2 | 2 | 0 | 0 | Declaration 396 |
+| Nested guard added directly, both shapes and both scopes | 4 | 0 | 0 | 0 | Collection |
+| Separate scope control, both shapes and both scopes | 4 | 4 | 4 | 1 | Selected proof |
+| Total | 26 | 22 | 20 | 2 | |
+
+Collection requires a printed candidate. Trace [declaration replay and assertion entry](../../crates/mizar-kernel/src/checker.rs#L5334-L5356)
+with GDB breakpoints at `definitions::{check,assertion,checkpoint}`. Both main variants pass
+404 declarations, select slot 396 and reach checkpoint. The full result passes. The final
+equality alone and the broken producer both report `kernel.theorem.unproved`. Only the
+broken producer fails before assertion entry among these Kernel refusals. Collection stops
+report `subset.source.unsupported_or_inconsistent` and give no Kernel verdict.
+
+For the direct nested controls append ∃w. w = k ∧ w = B to the producer guard and its
+Data assumption, and to G, then change only the target's w = B to w = w. Because collection
+stops, isolate scope in a scratch theorem TSevenScope appended to projections.miz. Quantify
+sets x,y,z with guard (∃w. w = x ∧ w = y) ∧ x = z ∧ y = y and conclusion x = z ∧ x = y
+`by PilotSplitDef`. Select it at the same offset with x,y,z mapped to a,b,a and w renamed v.
+After 207 declarations the complete instance passes. Replacing v = b by v = v fails.
+For a ≠ b the changed guard holds while a = b fails. Asking only for a = b fails in both
+variants. The full-result pair isolates capture. The [existing overlapping-ID test](../../crates/mizar-kernel/src/checker.rs#L6710-L6724)
+also passed in the candidate's full run. No scratch proof counts as an original success.
+
+For the unchanged four sites reuse the updated candidate's archived release outputs and
+separate prefix checks (4 collected, 4 prefixes passed, 1 selected proof passed). The first
+refusal at 11838, 18210 and 32207 is the selected proof. The post-write check at 31790 passes.
+No auxiliary theorem for the original claim was attempted here. That comparison belongs to T4.
+
+### Scope and cost of a possible check
+
+Under [§14.7.5](../spec/en/14.formulas.md#1475-quantified-formulas),
+[§16.5](../spec/en/16.theorems_and_proofs.md#165-proof-justification-by) and
+[§20.4.2](../spec/en/20.algorithm_and_verification.md#2042-inline-assertions), a narrow
+experiment could be confined to the selected assertion after existing checks miss.
+
+1. Require a single explicit citation matching the original symbol and slot of a replayed,
+   parameterless theorem with a unique unconditional body. Preserve visibility, application,
+   state and proof checks. Never supply a failed earlier claim or retry it with this path.
+2. For a shorter nonempty universal goal, open only its prefix at distinct variables fresh
+   for the law, goal and local facts. Require implications on both sides. Infer one complete
+   assignment from the entire ordered antecedent alone, outside nested binders. Leave free
+   program values fixed. Reject undetermined variables and inconsistent repeated uses.
+3. Apply [capture-free simultaneous substitution](../../crates/mizar-kernel/src/checker.rs#L5367-L5440)
+   to the whole matrix. Require the complete antecedent up to binder renaming, including
+   dependent guards. With that antecedent assumed locally, the checked theorem gives the
+   full consequent. Descend only through its outer And nodes and compare one complete
+   equality leaf to the whole requested result. Discharge the same antecedent and generalize
+   only the fresh variables. Never export a witness, strip another connective or retain an instance.
+
+This would cover all three individual leaves here and still miss the original. Matching only
+word = B would leave six variables undetermined. Searching local facts for their values,
+combining citations or recursively specializing new premises would greatly widen the problem.
+A single-citation restriction could make adding a redundant citation lose a proof. Review
+that case, permutations, malformed unused citations and scope collisions before adoption.
+
+[#192](https://github.com/aabaa/mizar-evo/pull/192) compares an intact implication with a cited
+local fact at a terminal theorem step, before opening or after normalization.
+[#196](https://github.com/aabaa/mizar-evo/pull/196) compares an entire normalized disjunction
+against one assumption in `prove_from`. Neither derives a component of a specialized consequent.
+A disjunction never licenses choosing an arm by this argument.
+
+Counting expression constructors in the dumps, specialization takes the guard from 34 to
+41 nodes and the result from 11 to 16. A left-to-right scan sees two And nodes and at most
+three equality leaves (4, 5 and 5 nodes). One assignment and one instantiated tree suffice.
+After substitution a binder-free scan costs at most a traversal of that result plus the
+guard comparison. Repeating inference per leaf would repeat guard work. Large repeated
+actuals can expand the tree, and freshness and nested α checks can rescan bodies.
+
+On Linux x86-64, Rust 1.99.1, dev opt-level 2, time fresh release-probe processes without
+GDB using a monotonic clock. Warm each once then run full, last, last, full three times.
+Median wall seconds (range) were 3.080 (2.931–4.440) and 3.085 (2.803–4.155) respectively.
+These include loading, collection and replay on a shared host. They cannot isolate a matcher
+delta. No new path was implemented or timed. Deep trees, repeated misses, corpus impact,
+strict execution, independent R generation and integrated P⇒R were not measured here.
+The Formal pin, trust base, axioms, proof rules and acceptance criteria remain unchanged.
+
 ## 2026-12-19 R4 — Introductions inside a uniqueness proof
 
 [Processor request](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7845006071) · [Formal handoff](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7844990878) · Independent of [#183](https://github.com/aabaa/mizar-evo/pull/183)
@@ -963,3 +1103,441 @@ This proposal changes no proof rules or coverage. [Resolve's collector](../../cr
 visits direct module and definition children. Before adoption check that no proof alias is published,
 used as evidence or silently ignored to admit a proof. Binding, expansion and proof acceptance require
 separate review. A clean parse establishes none of them.
+
+## P1 — Where theorem assumptions stop
+
+[Owner request](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857822752) ·
+[Formal #126 observation and Same](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/docs/original-connection-design.md#reproduction-and-first-stops)
+
+**Expanded PcGetStored and Same fail the same exact comparison as Get uniqueness.**
+The first unequal field in each is the ID of an existential binder. All three
+claims have already lowered, and the current goal is an implication.
+[PR #193](https://github.com/aabaa/mizar-evo/pull/193) describes a fallback only for
+the original uniqueness implication. Neither theorem would qualify. This investigation
+measures the unchanged collector and makes no prediction about a subsequent proof.
+
+### Reproduce the three comparisons
+
+Use [#183 at 53d49bb5](https://github.com/aabaa/mizar-evo/tree/53d49bb51143d03f3f692177904b2c00d81f3b2e)
+(tree `9fcdbb89`) with [Formal bbcdbb28](https://github.com/aabaa/mizar-evo-formal/tree/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1)
+(tree `1d9ff177`). Use the [R3 probe build and commands](#reproduce-the-comparison)
+with four jobs, Cargo 1.99.1, unoptimized dev, debug level 2 and Mizar edition 2026.
+The reused probe sources match Formal's direct.rs and the imported.rs generated
+by [imports.sh](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/imports.sh#L42-L78).
+Run each change independently on both routes. Record exit, streams and collection
+count outside GDB. Use GDB 15.1 separately for the first comparison in the target block.
+
+- Take the [parsing prefix](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5231-L5258)
+  up to but excluding PcGetStoredNonzero. Follow [original.py](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/original.py#L74-L100)
+  for dependency order, local flattening and linked imports. Keep this folded control.
+  For expansion, replace only the first two `get_conflict(R, k)` in PcGetStored
+  (statement and Data) by the [parenthesized existential from PcGetValue](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5281-L5285).
+  Keep Exact folded. Append GetConflictDef after Compare in Common's citation list.
+- Use Same from the Formal observation as a standalone module on each route. For the
+  folded control, prepend a definition with `let a be set` and predicate
+  `HasDef: has_value(a)` whose means body is the original existential.
+  Replace that existential in the statement and Data by `has_value(a)`. Preserve Witness.
+- Reuse [P4's Get after Law](#reachability) with both guards in H, including
+  its renamed, free-input, capture and live-name controls. This supplies a
+  uniqueness comparison on the very same binaries.
+
+### First return and scope
+
+In [the measured Checker](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3425-L3482)
+select `Definitions::proof` under `item` at 3857 for Data (413 prior items for
+PcGetStored, zero for standalone Same), or under `correctness` at 3531 for H (order 1).
+At 3438 record `*slot` and `*v`. At 3473 inspect `**p`, `claim`, `**body`, scope,
+steps, labels and `*has_take`. Trace the derived DefinitionExpr equality calls
+at 1832 until 3474 (return) or 3476 (record Assume). At both `9c95b8be`
+and `1058375a` the [same comparison](../../crates/mizar-checker/src/source_sequent.rs#L3477-L3492)
+is at 3483. The table gives the call order through the first unequal field.
+
+| Block | Completed steps and live labels | Comparison | Consequent still pending |
+|---|---|---|---|
+| PcGetStored, Data at line 5236 before flattening | Three Lets, no labels | And → App 41 → three equal Vars → Not → Exists | pc_get(R, k) = a |
+| Same, Data at line 5 | One Let, no labels | Exists | a = a |
+| Get uniqueness, H | Two Lets and claim Law, only Law | And → Or → And → Exists in P(x) | x = y |
+
+All return at 3474 with `has_take` false, before the existential body, label
+insertion or goal advance. Collection never reaches the next claim (Read or Witness) in either theorem. The later
+theorem check for a `take` at 3858 cannot explain this stop. No sequence reaches
+Kernel. This is the [exact antecedent check](mizar-checker/en/source_sequent.md#local-definitions)
+at the [implication introduction](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules).
+
+[Binding](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3060-L3098)
+assigns a source quantifier the resolved arena length plus its identifier node index.
+[Formula lowering](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3224-L3257)
+restores the enclosing scope after each quantified body. Each proof `let`
+starts at the current scope length and takes the corresponding All ID.
+Those slots remain free **within** both operands. Data's inner names get fresh
+IDs and leave scope again before comparison. Numbers below are specific to
+these inputs. Each row also held with only the inner names in the assumption renamed.
+
+| Input and route | Arena length | Initial slots → live outer IDs | Inner IDs in antecedent → assumption, in binder order |
+|---|---:|---|---|
+| PcGetStored local | 121265 | R,k,a = 0,1,2 → 177053,177055,177057 | v,w = 177073,177075 → 177135,177137 |
+| PcGetStored linked | 98472 | R,k,a = 0,1,2 → 143094,143096,143098 | v,w = 143114,143116 → 143176,143178 |
+| Same, both | 146 | a = 0 → 150 | v = 155 → 176 |
+
+For Same the complete comparison is ∃155 (155 = 150) against ∃176 (176 = 150).
+For PcGetStored, v and w supply the third argument of the first and second
+inner fol_value respectively and both operands of the disequality. Inside
+w's body, v is one level out and w is nearest. R and k still refer to the
+introduced universals. Get uniqueness keeps R,k,x,y at 0,1,2,3.
+The first copied binder pairs with two distinct H binders in disjoint scopes,
+12813 → 12940 and 13034 locally, 12683 → 12810 and 12904 linked.
+These reproduce [P4](#first-mismatch-and-variable-correspondence) on #183.
+
+### Controls and limits
+
+For a separate check of the complete captured operands, express each bound
+use by distance to its enclosing binder, leaving free IDs, tags, application
+slots and child order intact. The table reports both routes. Change Data alone
+unless stated otherwise. A collection refusal here means exit 1 with
+`subset.source.unsupported_or_inconsistent` and no completed count.
+
+| Input change | First outcome | Difference after accounting for scope |
+|---|---|---|
+| Same and expanded PcGetStored, verbatim or rename v to u and w where present to t, including uses | Refusal at 3474 | None |
+| Same with b added after a in both the universal and let | Refusal at 3474 | None. The inner IDs are 161 → 184 |
+| In that two-input control change v = a to v = b | Refusal at 3474 | Free 154 → free 156 |
+| Original Same with v = v | Refusal at 3474 | Free 150 → nearest binder |
+| Expanded PcGetStored, first inner fol_value only, change k to R or v | Refusal at 3474 | Free k → free R or outer existential v under w |
+| Rename the binder v and its uses to live a in Same or k in expanded PcGetStored | Earlier refusal at 3063 in bind | No complete claim |
+| Folded PcGetStored and folded Same | 3476, then success with 414 and 2 items respectively | Exact match |
+| Original Same with both existentials for v replaced by a = a, or separately with the entire proof replaced by a semicolon | Both check one item | Exact match at 3476, or no assumption |
+| Folded PcGetStored with both occurrences of the negative guard in statement and Data replaced by k = k | 3476, collects 414, then `kernel.theorem.unproved` | Exact match on the changed antecedent |
+
+Get uniqueness with H gave the same separation. Verbatim and renamed operands agree by
+scope. Changing k to R or v in P(y)'s first existential leaves a free-slot
+change or capture, masked by the earlier P(x) ID mismatch. Rebinding k stops
+at 3063. Thus the shared first failure can hide a different assumption.
+Across 21 cases per route, 13 stop at 3474 (seven agree by scope, six differ),
+three reject a live name, four check and one reaches a Kernel refusal.
+Any extension beyond [the uniqueness design](#where-to-compare) needs a separate decision.
+
+## R3 — Separate draft for theorem assumptions
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · Design and control plan only
+
+**Can Data advance the original theorem implication without changing what
+Kernel must prove?** [#198](#first-return-and-scope) stopped before Read in
+expanded PcGetStored and before Witness in Same. The proof `let` slots retain
+the original universal IDs. Lowering Data allocates distinct inner IDs even
+for verbatim binders. The first unequal ID explains the early return but
+does not establish agreement of the bodies or a subsequent proof result.
+The [uniqueness slice](#where-to-compare) must leave both stops intact.
+
+### Proposed experiment and boundary
+
+For a separately authorized trial, select only the [outer theorem block](../../crates/mizar-checker/src/source_sequent.rs#L3861-L3878).
+Allow one comparison opportunity at the original implication after peeling
+only its leading universals by checked `let` steps. A completed claim does
+not advance the parent goal. Never derive eligibility from the shape of a
+child, a consequent or a goal exposed by `take`. An exact match also consumes
+the opportunity. Keep correctness proofs, recursive claims and other proof
+profiles on their respective baseline paths.
+
+Retain [the existing order](../../crates/mizar-checker/src/source_sequent.rs#L3469-L3493)
+through label checks, lowering and implication selection. On a structural
+miss only, apply [P2's scoped walk](#a-correspondence-for-each-binder-occurrence)
+to the whole antecedent and Data with fresh state. Keep a, or R, k and a,
+fixed. Failure keeps the same refusal without publishing Data. Success
+emits one `Assume` and makes Data visible locally, leaving a = a or
+pc_get(R, k) = a. Preserve the [theorem profile](mizar-checker/en/source_sequent.md#local-definitions)
+requirement for a `take`, which can occur later in Witness or Common.
+[Replay](../../crates/mizar-kernel/src/checker.rs#L5662-L5701) still requires
+each child and uses the original premise with the existing citation rules.
+
+### Paired controls before any activation
+
+Reproduce [all 21 inputs per route](#reproduce-the-three-comparisons) on
+the recorded #183 and Formal revisions. Repeat on `a061ec62` and any trial
+with identical input hashes, build settings and both probe commands.
+Keep a uniqueness-only arm separate. Reconcile the [observed partition](#controls-and-limits)
+on each base before comparing deltas. Change only Data unless indicated.
+
+| Control | Required distinction in a theorem-only trial |
+|---|---|
+| Same and expanded PcGetStored verbatim and consistently renamed, plus unchanged two-input Same | Only these five of the 13 comparison stops per route may advance in the original matrix. Check Data and the next statement separately from completion. |
+| Same with free a changed to b or to bound v, expanded PcGetStored with k changed to R or v | Reject at comparison. Distinguish free substitution from capture under one or two binders. |
+| Rename a binder to live a or k | Preserve the earlier binding refusal. No complete operands exist. |
+| Get uniqueness with H | Keep all outcomes of the chosen base, including independent sibling scopes. Never attribute a uniqueness change to theorem matching. |
+| Folded controls, reflexive Same and proof omitted | Retain the four successes and distinguish exact matches from no assumption. |
+| Folded PcGetStored with the negative guard changed to k = k on both sides | Retain collection of 414 items followed by `kernel.theorem.unproved`. This exact hit exercises no α walk. |
+
+Add targeted pairs beyond #198. Exchange outer v and inner w uses, remove
+a guard, change quantifier kind or change a resolved argument position.
+Require comparison failure after successful lowering. Test identical raw
+leaves at different binder positions and unsupported metadata directly if
+source cannot express them. Repeat a valid rename in a nested claim and
+after an earlier exact assumption. Both sites stay exact. Check a missing
+implication, duplicate label and [escaping child label](../../crates/mizar-test/tests/module_imports.rs#L2960-L3018)
+at their original stages. Remove Witness and its citation from Same to
+isolate the later missing-`take` refusal. Separately keep Witness and change
+only the theorem consequent to a ≠ a. Require Data to advance and Kernel
+to reject the false goal. Preserve a failing child even under a trivial goal.
+
+Record the first failing check, live slots and binder positions, label and
+step counts, residual goal, completed collection, Kernel verdict and first
+unreached use per case. Trace separately from repeated timings. Bound extra
+work to one P2 walk per eligible miss. Sum node pairs and depth-dependent
+probes across theorems, varying count, depth and width independently.
+Separate peak stack, memory, collection time and newly reached replay time.
+Hold activation for unexplained deltas, cost overruns or missing negative
+controls. Reconcile parallel investigation results by revision and phase
+before independent soundness review, full regression and Owner decision.
+
+## P2 — Matching the complete implication cited by a terminal step
+
+[Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7849495593) · [Investigation #188](https://github.com/aabaa/mizar-evo/pull/188) · [Owner supplement](https://github.com/aabaa/mizar-evo/pull/192#pullrequestreview-6420214721)
+
+A cited Step already proves the implication. Reuse that proposition while both sides are intact.
+The two opportunities differ in **when the goal has an implication at its root**.
+The [P6 observations](#observed-on-1938115c) are measurements on 1938115c.
+The source locations below refer to 3a3fa602. The predictions here have not been tested.
+
+### Follow one terminal sequent
+
+Reproduce the [one-theorem reduction](#one-theorem-reduction) unchanged on both indexed routes.
+Keep the witness and the proofs of Keep and Step fixed. Cross the two goals (retain or remove
+only `t = t &`) with final citations Keep alone, Step with Keep, Step alone, and no citation.
+In this reduction T is z = z and M is B(z) at the introduced x. H justifies Keep but is absent
+from the Step-only finish. Use the four-atom failures to distinguish identity from a search limit.
+
+For the full inputs use T, U, M and the four finishes in the P6 table. In a debugger key each
+record by route, target, finish, item index, block depth and call order. Separate the child
+that establishes Step from its parent's final call. Save trees with variable IDs, not just text.
+
+1. At [block exit](../../crates/mizar-kernel/src/checker.rs#L5686-L5702) record the residual
+   goal after replay, the guard prefix, live label slots, selected slots and item citations.
+   At [theorem entry](../../crates/mizar-kernel/src/checker.rs#L5882-L5910) compare that pair
+   of premises and goal with each loop iteration after the initial empty substitution.
+2. Record the first opening and the exact addition to the premises. In `close`,
+   T ∧ Mˢ ⊢ Mᵍ becomes T ∧ Mˢ, Pᵍ(x) ∧ Pᵍ(y) ⊢ x = y. The intact target is gone.
+   In `specialize-again`, T ∧ Mˢ ⊢ T ∧ Mᵍ reaches normalization unopened.
+3. At [prove_from](../../crates/mizar-kernel/src/checker.rs#L6724-L6770) capture inputs,
+   normalized facts before and after splitting, normalized goal, and both sides after any
+   local equality substitution. The wrapped case gives Mˢ ⊢ Mᵍ. Structural identity misses
+   at a quantified guard, `known` excludes implications and Step has no universal prefix.
+   With Keep present U supplies the instance. Record the first successful branch or the
+   [later opening](../../crates/mizar-kernel/src/checker.rs#L6910-L6913) and final diagnostic.
+   Compare trees by binder depth as well as exact ID, reporting the first differing path.
+   Mark unvisited stages explicitly. A reconstruction of Mᵍ after opening is no proof input.
+
+Require a collected sequence first. [P4](#p4--where-checker-stops-during-collection) stops at
+[Keep rebinding](../../crates/mizar-checker/src/source_sequent.rs#L3070-L3074) or, with that
+collision absent, [H comparison](../../crates/mizar-checker/src/source_sequent.rs#L3477-L3487).
+Neither reaches this check. Keep the original `def-close` syntax failure separate too.
+No rebinding, Checker assumption change or definition admission follows.
+
+### Two checks at the theorem block boundary
+
+At the final step of a [theorem proof](../../crates/mizar-kernel/src/checker.rs#L6124-L6131), require
+successful replay of all earlier steps, no item citations and no declaration guards. Validate **all**
+[references](../spec/en/16.theorems_and_proofs.md#165-proof-justification-by) before matching
+or searching. An invalid reference or failed child blocks the proof even if Step would match.
+Preserve every witness and application check. [Visibility](../spec/en/16.theorems_and_proofs.md#1642-scope-and-visibility)
+alone supplies no premise.
+
+**Initial experiment only.** Restrict the trial to exactly one local citation to isolate each check.
+[Collection](../../crates/mizar-checker/src/source_sequent.rs#L3332-L3351) appends a slot for each
+occurrence. Under a count limit, repeating Step or adding an unrelated valid citation could
+disable the new path. This risk is unmeasured.
+
+**Product proposal.** At each check, compare the [remaining thesis](../spec/en/16.theorems_and_proofs.md#1632-the-thesis-keyword)
+G independently against each explicitly cited local fact F. A single F must supply the complete
+implication, either bare or as a top-level conjunct. A miss on one fact cannot veto another.
+Place both attempts at the last handoff from `block` to `theorem`. This keeps the change out of
+assertions, correctness blocks, recursive search and other callers of the shared procedures.
+
+* **Before opening.** If G is an implication, compare it intact with each implication obtained
+  from F by descending only through [top-level conjunctions](../../crates/mizar-kernel/src/checker.rs#L6213-L6219).
+  This exposes Mˢ in Step even before T simplifies. Never add G's antecedent to find a match.
+* **After normalization.** On a miss or a conjunction goal, for G rooted at implication or
+  conjunction and F with an implication among its top-level conjuncts, use temporary views
+  N(F) and N(G). Apply the [existing normalization](../../crates/mizar-kernel/src/checker.rs#L6570-L6576)
+  once per whole operand with the same admitted prefix, empty citation set and depth 64.
+  Require N(G) itself to be an implication. Compare it with each intact implication among
+  the top-level conjuncts of N(F). Thus T disappears on both sides of the wrapped case.
+  A surviving goal conjunction cannot be discharged by matching one component.
+  As in the [whole-disjunction proposal](#small-reproduction-and-proposal-for-review),
+  compare the entire normalized goal modulo α before decomposition. Keep the implication
+  checks at this handoff without changing `prove_from` or its treatment of disjunctions.
+
+At either point use conjunction elimination only as needed, then identity up to
+[bound renaming](../../crates/mizar-kernel/src/checker.rs#L6490-L6511) on the **entire** pair.
+Pair like quantifiers in scope at a shared fresh variable. Keep free inputs, outer references,
+symbols, argument order, both guards and the conclusion fixed in the compared views.
+Never mine a disjunct, unopened binder or nested conditional, combine guards across facts,
+or invoke general logical equivalence. A hit closes only G. If neither check finds a match,
+discard temporary views and pass the original premises, citations and goal to unchanged search
+with its original fuel.
+No new axiom, rule, evidence source, trust boundary or acceptance policy is proposed.
+
+### Implementation units and adoption tests
+
+1. Separately review and freeze the baseline and source controls. Confirm both probes reach
+   the terminal call with a proved Step before attributing any failure to matching.
+2. Isolate the pre-opening comparison. Expect the bare α-match to close and the wrapped
+   failure to remain. Check the actual raw trees before crediting that prediction.
+3. Add the normalized comparison separately. Require both Step-only finishes to pass for
+   Left, Right and Get locally and linked, and in the reduction. Attribute each recovery to
+   its first hit. Preserve the Keep-only and joint successes. In the single-citation trial,
+   Step with Keep still uses the existing route.
+
+For product adoption, test both goals with Step as a bare implication and inside a conjunction,
+locally and linked. Extra is an admissible but unrelated local fact. Use refusal controls with
+no alternative proof.
+
+| Final citations or proof condition | Required outcome |
+|---|---|
+| Step alone, Step twice, Step then Extra, Extra then Step | Accept from Step in all four cases |
+| Extra alone or no citation, with Step visible | Reject at the terminal goal |
+| Step with an inadmissible reference in either order | Reject during citation checks before search |
+| Step cited but its child proof fails | Reject at the child before using Step |
+
+For both shapes test exact identity and consistent inner renaming, then mutate **only the goal**
+with Step unchanged. Change a free input, capture a free use under an inner binder, remove
+either required guard in turn, or change the conclusion. Also hide the candidate under a
+disjunction and leave a nontrivial extra goal conjunct. Require no match. For terminal refusal
+require `kernel.theorem.unproved` at the finish with Keep visible but uncited and no alternative
+proof. Separately preserve out-of-scope label rejection, P4 stops and the propositional guard successes.
+
+Compare baseline, each unit and combined results with fixed processor revisions and trees,
+Formal inputs and hashes, probe commands, toolchain, profile, hardware and four build jobs.
+Replay all 136 records and explain every delta by phase and target. Use separate untimed traces
+and repeated interleaved runs after warm-up. Report sample counts, median and tail latency,
+peak memory and counts of visited conjuncts, normalizations, α-comparisons and fallback calls.
+Separate no candidate, early hit, normalized hit and late miss. Vary guard depth and conjunction
+width independently, including the normalization boundary. Charge repeated work on misses.
+Require deterministic results, unchanged search limits, no unexplained regression, full solver
+regression and independent soundness review before adoption. Cost and downstream effects remain open.
+
+## R3 — Scope-preserving comparison in Checker
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · Design only on `a061ec62`
+
+**Share the comparison rule. Each caller must justify where it applies.**
+In [#198](#first-return-and-scope), the first unequal existential ID hid both
+consistent renamings and changed assumptions. Matching that ID alone cannot
+distinguish them. Compare two complete, already lowered operands in the same
+environment, the current implication's antecedent and the labeled assumption.
+Leave global equality, ordering, proof search and Kernel α comparison alone.
+This proposal needs no shared API or persistent binder table. Kernel option B
+remains a separate medium-term candidate.
+
+### Eligibility and result
+
+The only first use is [#193](#where-to-compare). The outer `means` uniqueness
+proof must have introduced both original candidates and still face the original
+implication. An intervening proved claim can leave it current. Its child block
+cannot inherit eligibility. Match the ordered P(x) and P(y) together, including
+every case and dependent result guard. Consume this opportunity even on an
+exact hit. Existence, theorem assumptions (including Same and PcGetStored),
+nested proofs and subsequent implications retain the current exact check.
+General `assume` requires its own draft, controls and Owner decision.
+
+1. Preserve [label checks, lowering and implication selection](../../crates/mizar-checker/src/source_sequent.rs#L3469-L3493).
+   Binding a live name still fails [during binding](../../crates/mizar-checker/src/source_sequent.rs#L3069-L3081).
+   Try structural equality first, even outside the α subset. Only an eligible
+   miss permits one additional walk from the root.
+2. Apply the [P2 node and binder rules](#a-correspondence-for-each-binder-occurrence).
+   Keep the same ordered constructors, resolved symbols and arities. Pair
+   like quantifiers with recorded plain set domains and trivial guards for
+   their bodies alone. Resolve each use independently on its side. Require
+   the same enclosing binder position or the same free ID on both sides.
+   Formals and introduced slots stay free here. A free/bound pair is capture,
+   even with identical raw leaves. With two witnesses, the outer use cannot
+   match the nearer one. Discard each pair on exit, including failure, so the
+   copied ID in P(y) can acquire a different partner than in P(x).
+3. A mismatch, unsupported node, missing metadata, active ID reuse or
+   incomplete walk leaves the original refusal in force. Publish no step or
+   label and do not advance the goal. Never retry with a guard removed.
+   On success take the existing [implication step](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules)
+   once. Emit payload-free `Assume`, register the local label and leave the
+   consequent to prove. [Kernel replay](../../crates/mizar-kernel/src/checker.rs#L5662-L5701)
+   uses its own antecedent. No proposed renaming supplies evidence.
+
+### Upper bound on additional work
+
+An exact hit or ineligible site adds zero walks. For an eligible miss let n
+be the smaller operand's node count by occurrence, q and v the quantifier
+and variable pairs visited, d the maximum live binder depth, h the smaller
+tree height and m the size of Checker's ordered quantifier map.
+
+- Visit at most n node pairs, checking arity before descending. At most
+  2q metadata lookups, qd live-pair inspections for duplicate binders and
+  2vd inspections for variable resolution give
+  O(n + q log(m + 1) + (q + v)d) time including the walk. Deep binder chains
+  alone can incur quadratic work. Do not clone, normalize or enumerate renamings.
+- Keep at most d live pairs and O(h) traversal frames, including connectives.
+  These bounds give no machine stack safety guarantee. Measure deep
+  negations as well as deep binders and wide late misses. Sum visits and probes
+  across all eligible sites in a collection, including repeated occurrences.
+  Keep existing resource limits. An exhausted budget cannot establish a match.
+
+Use the [P2 adoption controls](#suggested-units-and-adoption-tests) and account
+for newly reached replay separately. [Draft #199](https://github.com/aabaa/mizar-evo/pull/199)
+at [8ead765b](https://github.com/aabaa/mizar-evo/blob/8ead765bfed2c4dd9924be2c8b04028bb015ff6e/crates/mizar-checker/src/source_sequent.rs#L2409-L2447)
+reports that Left, Right and Get pass H then stop at `kernel.definition.uniqueness`.
+Their downstream uses remain unreached. That result covers its own branch only.
+
+## Common test conditions for local proposition reuse
+
+[12/19 second review, R4](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · [Scope](../spec/en/16.theorems_and_proofs.md#1642-scope-and-visibility) · [Justification](../spec/en/16.theorems_and_proofs.md#165-proof-justification-by)
+
+### Citation controls on the unchanged Kernel
+
+Run `cargo test -p mizar-test --test module_imports local_proposition_reuse_checks_citations_before_the_terminal_goal -- --exact`.
+The [test](../../crates/mizar-test/tests/module_imports.rs) sends one import-free theorem through
+both local and imported collection. For arbitrary sets x, z, w let P = x ∈ z, Q = z ∈ w and R = x ∈ w.
+Use F = (P ∧ Q) → R and F = P ∨ Q separately. Assume H stating F, take x for the existential
+witness t in F(t,z,w), prove Extra (x = x), then prove Step stating F by H in a child block.
+Check the child reference and ordered terminal slots (H = 0, Extra = 1, Step = 2), with no item citations.
+
+| Change from finishing by Step | First required result on both routes |
+|---|---|
+| None, repeat Step, or add Extra in either order | Accept. Preserve every occurrence. |
+| Replace Step with Extra or omit all references | Collect, then reject the finish despite visible H and Step. |
+| Add unknown Lost or the visible variable x in either order | Stop at `checker.definition.citation`. Kernel is unreached. |
+| Finish by Step and H | Accept. Changing only the child citation to Extra must fail replay despite H at the finish. |
+| Keep Step fixed and change only the goal | Reject either missing antecedent conjunct, reversed R membership or R alone. For Or reject either arm alone, a changed second arm or their conjunction. |
+
+Both replay failures and unsupported goals return `kernel.theorem.unproved`. Use the paired successes
+to isolate the change. These propositional controls can pass by Boolean reasoning. They establish
+neither a new matcher hit nor behavior across module dependencies.
+
+### Separate observations for candidate trials
+
+Validate the entire reference list, scope, applications, witnesses and child proofs before reuse.
+Record the first stop and every unreached stage separately from a comparison miss. Record original
+and normalized operands with binder IDs, active premises, selected slots, first hit and final verdict.
+
+* [Implication](#two-checks-at-the-theorem-block-boundary) — compare at the terminal handoff before
+  opening, then in temporary normalized views. Cross bare and reflexively wrapped goals and facts.
+  Require one complete implication for the remaining goal. A surviving extra goal conjunct blocks reuse.
+* [Disjunction](#proposed-check) — observe each positive-fuel call after normalization, conjunction
+  splitting, local equality elimination and a Boolean miss, before trying either arm. Compare one
+  complete ordered Or per premise. Keep the three full restatements separate from the seven branch
+  consequences. Reuse the dedicated trial's results only for its recorded inputs and revision.
+
+For each path require identity and consistent bound renaming to match. Change one free argument,
+capture it under a binder, change binder kind, drop a guard or alter the conclusion or default.
+Require a miss, also for a candidate hidden inside a disjunct. Require final refusal only where
+independent search cannot prove the goal. On every miss compare the fallback inputs, call order,
+remaining fuel and cutoff with the baseline at the same call. Charge no search fuel for comparison.
+
+### Cost comparison
+
+Fix processor SHA/tree, input hashes, route, toolchain, profile, host, stack limit and four build jobs.
+Vary premise count, connective width, association and binder depth independently, including depths
+63, 64 and 65 around normalization fuel 64. Separate absent candidates, first and last hits,
+normalization-only hits, late mismatches and repeated recursive misses. In untimed traces count
+visited nodes, scans, substitutions, normalizations, α comparisons and fallback calls per attempt
+and cumulatively per proof. Record peak recursion depth separately from stack high-water bytes
+in an isolated process, retaining overflow and timeout as incomplete runs.
+After warm-up interleave baseline and candidate without tracing on an otherwise idle host.
+Report sample count, median and p95 for comparison, normalization and end-to-end time separately,
+plus peak RSS. Reconcile verdicts and first stops before interpreting timings. Cost, common
+implementation and adoption remain open.
