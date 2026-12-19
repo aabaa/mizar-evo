@@ -47,6 +47,12 @@
 
 ## 横断的な関心事
 
+### Safe Rust
+
+Cargo ワークスペースの全メンバーで、自前の Rust コードにはテスト、サンプル、ベンチマーク、ビルドスクリプトを含めて Safe Rust を使います。ルートの `[workspace.lints.rust]` で `unsafe_code = "forbid"` を設定します。新しいメンバーは必ず `Cargo.toml` の `[lints]` に `workspace = true` を指定してください。
+
+この lint の保証は、各メンバーのターゲットで rustc が検査するコードに限られます。外部依存、ワークスペースから除外した `fuzz`、lint の対象外となる外部マクロの展開結果、別途コンパイルする生成コードには及びません。Mizar-evo のソースやテスト用の入力では、引き続き `unsafe` キーワードを使えます。
+
 ### メモリモデル
 
 メモリのスケーラビリティは、特定のサブシステムの責務ではなく、横断的な設計特性です。その指針——言語仕様としては [doc/spec/ja/12.6.3](../../../spec/ja/12.modules_and_namespaces.md#1263-メモリモデル) と [doc/spec/ja/23.7.9](../../../spec/ja/23.package_management_and_build_system.md#2379-メモリ設計原則) で規範的に述べています——は次のとおりです。**インターフェイスと index は常駐させ、証明本体・トレース・AI 向けの詳細データは遅延的に読み込み、global な index を import closure ごとに複製しない。**
