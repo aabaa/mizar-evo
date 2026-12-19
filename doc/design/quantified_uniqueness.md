@@ -651,3 +651,108 @@ the existing `known` test to implications. For a bare implication, review the sa
 matches. Require unchanged citation scope, both guards, free inputs, binder scope and normalization
 bounds. Test uncited, captured, changed-input and missing-guard cases without alternative proofs.
 Neither change, its cost nor downstream effects have been tested.
+
+## P2 — Matching a scoped uniqueness assumption in Checker
+
+[Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7849495593) · [Investigation #187](https://github.com/aabaa/mizar-evo/pull/187) · Design only, base `3a3fa602`
+
+**Can the label H stand for the entire antecedent already in the goal?**
+Under [§16.3.3](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules),
+a match consumes one implication and leaves its consequent to prove. For
+[means uniqueness](../spec/en/16.theorems_and_proofs.md#1661-existence-and-uniqueness)
+this leaves x = y. The proposal changes only how Checker recognizes that antecedent.
+This design leaves axioms, inference rules, acceptance criteria, pins and the TCB unchanged.
+
+### Where to compare
+
+On both local and linked routes, [correctness with order 1](../../crates/mizar-checker/src/source_sequent.rs#L3521-L3541)
+builds ∀x,y ((P(x) ∧ P(y)) → x = y). Each [candidate](../../crates/mizar-checker/src/source_sequent.rs#L1908-L1954)
+includes its result guard and every guarded case. Substituting the candidate for `it` preserves inner IDs.
+After both `let` introductions, Law can add a claim without consuming the implication.
+[Lowering H](../../crates/mizar-checker/src/source_sequent.rs#L3470-L3493) assigns independent IDs in each guard.
+The [P4 trace](#first-mismatch-and-variable-correspondence) at `1938115c` reached the comparison at 3473
+and diverged at And → Or → And → Exists in P(x), before any variable use.
+The same check is at 3483 on this base. The trace explains the same-name and renamed failures
+but cannot tell whether P(y) is correct without walking further.
+
+Let `correctness` designate just the original implication beneath the two universals for this
+outer proof call. Permit the fallback once, when both introductions have consumed their original
+slots and that very implication is current. Do not infer eligibility from formula shape.
+Theorem, existence and recursive claim calls retain exact comparison, including inside Law or Keep.
+Keep label checks, [binding and freshness](../../crates/mizar-checker/src/source_sequent.rs#L3069-L3108),
+typing and the implication check ahead of matching. A failed comparison keeps the same refusal
+and publishes no label. A match emits the existing payload-free `Assume`, advances the goal once
+and records H in the current block only. Preserve label order, child visibility and block truncation.
+
+### A correspondence for each binder occurrence
+
+1. Keep derived equality on the **whole** antecedent and H as the first check. On a miss,
+   start with an empty stack of pairs. Compare the complete ordered conjunction in lockstep.
+   Neither side may drop, duplicate, reorder or simplify a guard, including a dependent result guard.
+2. Pair `All` only with `All` and `Exists` only with `Exists`. For the first slice require
+   [recorded](../../crates/mizar-checker/src/source_sequent.rs#L3099-L3107) plain set binders
+   (`Radix::Set`, trivial guard) on both sides. A missing entry or another domain fails the fallback.
+   Reject reuse of a live ID on its own side. Push the two IDs for the body alone and pop on return,
+   including failure. Discard all state after the comparison.
+3. At each `Var`, look up each ID independently from the top on its own side.
+   Bound uses must point to the same stack entry. Two absent IDs must be identical free slots.
+   One absent ID always fails, even for numerically equal IDs. Never shortcut an equal subtree
+   under a pairing. Its identical leaves could refer to different binders.
+4. For the [P4 bodies](#reproduction-boundary), descend through `And`, `Or`, `Not`, `Implies`,
+   `Eq` and `App` with identical tags, resolved application slots, arities and child order.
+   Reject other variants on this path. In particular, do not zip enumerations by raw ID order.
+   Leave global `DefinitionExpr` equality and ordering intact.
+
+For local Left, the first 11260 pairs with 11352 in P(x). That pair has expired when
+11260 pairs with 11413 in P(y). A global bijection would reject this valid reuse.
+Conversely, matching only the occurrence of a bound variable would confuse the two witnesses
+in a pair. Stack position preserves which witness occurs at each argument. The formal inputs
+and introduced x,y remain fixed throughout both comparisons.
+
+### Replay and specialization stay separate
+
+[Kernel reconstructs both obligations](../../crates/mizar-kernel/src/checker.rs#L6137-L6188)
+and [replays Assume](../../crates/mizar-kernel/src/checker.rs#L5662-L5701) using its own antecedent.
+No H tree, renaming or new premise crosses that boundary. Only selected local labels join the ambient
+guards alongside explicit item citations at the final step. [Existing specialization](../../crates/mizar-kernel/src/checker.rs#L5880-L5907)
+can [infer instances](../../crates/mizar-kernel/src/checker.rs#L6490-L6527) of universal laws.
+Here every binder must remain present. Do not instantiate, normalize, search citations, split
+conjunctions into facts or try logical equivalence. Keep P6's Step-only question independent.
+
+### Suggested units and adoption tests
+
+**1. Comparison.** Reproduce the [P4 inputs](#reachability) on the intended base and freeze the first stop per case.
+Exercise the private comparison separately, including both operand orders, each tree against itself,
+nested outer versus inner uses, equal raw leaves with different binding status, and sibling reuse.
+Test missing or mismatched binder metadata and unsupported nodes on a structural miss.
+Confirm that exact inputs still work outside the fallback subset.
+
+**2. Collection.** Connect only the designated assumption and check the matrix below for Left, Right and Get on
+`direct sample indexed` and `imported source.parsing indexed`. Record entry, first mismatch,
+emission of `Assume`, collection, Kernel result and downstream use separately. A later failure
+must remain visible. No definition or subsequent use is predicted to pass solely from matching.
+Isolate mutations with well-formed inputs. Use separate guarded examples for nontrivial result
+guards and private comparisons for cases that cannot reach this point through source lowering.
+
+| Control | Required observation |
+|---|---|
+| Both guards verbatim or consistently renamed, including Get's separate v scopes | Reach the next statement with one H and goal x = y. Require the same after renaming only Keep's x,y to s,t. |
+| Original Keep, or a binder renamed to live z or k | Stop at binding (3073) before comparing H. No relaxation of rebinding. |
+| Change a free input, capture it by using a bound witness, exchange witnesses, change a symbol, argument order or quantifier kind | Refuse at comparison. Repeat edits independently in each guard with the other intact. |
+| Remove a binder from either operand, add an unused binder, omit either guard, repeat P(x) for P(y), or lose a required result guard | Refuse even when every remaining use matches. |
+| Replace H by i = i | Refuse And versus Eq. Test reflexivity separately with the two self-comparisons and the passing [IdDef controls](#recovery-and-following-declarations). |
+
+**3. Replay.** Retain [local](../../crates/mizar-test/tests/foundation_pin/m_seq.rs#L3952-L3999)
+and [imported](../../crates/mizar-test/tests/module_imports.rs#L425-L460) proof controls, including
+citation omissions, wrong types and duplicate candidates. Check that child labels cannot escape,
+unrelated proof paths are unchanged and a matching H cannot prove an invalid uniqueness claim.
+Recheck the P6 theorem controls without changing their citations. Require independent soundness
+review and full regression verification before any adoption decision.
+
+Compare base and candidate with recorded revisions, identical hashed inputs, toolchain, build profile,
+machine, budgets and route order. Use P4 debug traces for attribution. Time repeated uninstrumented
+runs separately, reporting sample counts, median and spread for collection and replay.
+Separate exact hits, early misses, late P(y) misses and full α matches. Vary binder depth and repeated
+guard size independently. Count node visits, stack probes and peak live pairs. A reverse scan can cost
+depth per use. Account separately for metadata lookups and newly reached proof work. Hold adoption
+on any unexpected phase or outcome change, lost control, budget breach or unexplained regression.
