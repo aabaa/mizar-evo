@@ -113,10 +113,10 @@ and stable keyed records across the scheduled controls; Z4's O/M records remain 
 Use seed 0 for two warm runs, one cold-load run and one reversed-candidate-arrival run on the
 same inventory, excluding timing and process IDs from semantic equality. Each declared method
 gets one attempt per obligation per scheduled run; outcomes never select further attempts.
-Before first generation, seal a manifest binding this plan revision, implementation/base/tree,
-exact local/imported input bytes and dependency graphs, expanded obligations/mutations, applicable
-method per target, executables/options and effective limits. Missing prerequisites block that target;
-manifest binding cannot replace cases, change methods or tune parameters after seeing results.
+Before first generation, seal a manifest binding this plan revision and the deterministic expansion
+below to implementation/base/tree, exact input bytes, graphs, obligations, methods, executables/options
+and effective limits. The manifest records that expansion; its author chooses none of these values.
+An UNDETERMINED prerequisite blocks the affected trial, never permits a manifest-time selection.
 Any change after fixation requires a recorded amendment retaining the prior plan, old/new values,
 reason, author, UTC time and already available evidence, sealed before affected work under a new
 plan identity. Retain prior outcomes; an amendment grants neither execution authority nor a retest.
@@ -129,7 +129,7 @@ an explicit status/reason, never a success default. This is the internal observa
 not a candidate wire format or evidence authenticator.
 
 Entry to a later implementation dispatch requires separate Owner authorization, the adopted Stage 0
-revision and this reviewed preparation, a fixed implementation base and selected producer subset,
+revision and this reviewed preparation, a fixed implementation base and the producer targets below,
 named owner paths, pinned local/imported input graphs and the existing native baseline records.
 Resolve missing snapshot fields within upstream ownership; if that needs changes beyond candidate
 production/observation, stop and report the prerequisite rather than expanding the unit.
@@ -147,18 +147,101 @@ process memory/output and kills/reaps children on timeout/cancellation. Lack of 
 blocks the experiment. Exhaustion yields resource-limited/incomplete with all remaining obligations
 explicitly unreached; truncation never yields a complete candidate. No automatic budget escalation.
 
-The Stage 0 twelve input families remain the case cap. For Stage 1 their oracle is production,
-structural comparison and recording, not the later authentication decisions. Exercise named mutations
-individually on local/imported clients where applicable; pin the concrete expanded inventory before work.
+### Deterministic trial expansion
 
-| Stage 0 families | Required Stage 1 observation |
-|---|---|
-| 1, 10: correct and #138 support | Produce deterministic and ATP candidates for the exact #138 theorem/helper on local and imported clients. Account for Slots/Here/Graph/Exclude and nested scopes. F-to-H, omitted Exclude and wrong-key variants retain their differences; no proof claim follows. Include the bounded object-return control below in family 1. |
-| 2–5: absence, target, binders, availability | Remove components or mutate each binding/polarity/guard/root/citation as specified by Stage 0, keeping source fixed for package mutations. Report missing or differing joins. Alpha-renamed reloads require explicit correspondence. Structural matches never certify validity. |
-| 6–7: dependencies and stale inputs | Record missing/cyclic/implicit support and source/dependency/state/policy changes against retained candidates; do not promote stale packages. A semantically bad but structurally coherent dependency is explicitly unauthenticated. |
-| 8–9: ATP and deterministic insufficiency | Record unsupported extraction/rule/side condition, missing or foreign witness/map and backend SAT/unknown/success independently. Include the object control's independent-evidence shortage below in family 9. Semantically undetectable defects remain for Stage 2, not falsely marked rejected by Stage 1. |
-| 11: #133 intake/support | Preserve the submitted pinned-grammar stop and selected check as unreached. Only Formal-owned corrected inputs with diagnostics/recovery zero across the graph enter positive production. Otherwise record blocked; a scratch citation replacement cannot supply this evidence. |
-| 12: completion | Observe cancellation, each resource ceiling, middle-obligation failure and unreached suffix. Compare fixed-seed repeated/cold-load runs and reversed candidate arrival order for stable keyed output/first failure, excluding timing and process IDs. |
+The [AA3/AA4 Owner direction](https://github.com/aabaa/mizar-evo/pull/219#issuecomment-7872038317)
+refines the same twelve families. The following rules define trials prospectively, not executable
+fixtures or an injection API. No implementation or observation is authorized by their definition.
+
+**Inputs and graphs.** Q is Formal revision `668d829d2d1410c766ba602c7ecb75b8d75863b6`;
+use its [sequence source](https://github.com/aabaa/mizar-evo-formal/blob/668d829d2d1410c766ba602c7ecb75b8d75863b6/tests/parsing/subsettrans/comparison/sequence_no_conflict.miz)
+and [staging recipe](https://github.com/aabaa/mizar-evo-formal/blob/668d829d2d1410c766ba602c7ecb75b8d75863b6/tests/parsing/subsettrans/comparison/sequence-no-conflict.sh).
+Copy only that recipe's input construction, not its processor assertion, commands or measurements.
+H, T and R denote PilotFunctionNoConflict, PilotSequenceNoConflict and PilotSequenceGetValue.
+L concatenates, in recipe order, fol/syntax, foundation/integers, foundation/collections,
+foundation/data, source/syntax, source/parsing, leaves, rows, tables and sequence_no_conflict,
+removing lines starting `import ` exactly as the recipe does. I preserves those files and their
+imports under the recipe's linked module root `tests.parsing.subsettrans.sequence_no_conflict`.
+All files come from Q; imports resolve only within that staged graph. Missing imports block,
+never fetch a newer library. L retains declaration/proof order; I retains import edges and the
+same declaration/prerequisite closure. Preserve every prefix check; candidate targets do not
+prune the native input. Obj is the import-free object input and empty import graph defined below.
+U is Formal #133 at `745e582f14fac29391d66d1e66a2cff3e7fdb701`,
+[token_projection.miz](https://github.com/aabaa/mizar-evo-formal/blob/745e582f14fac29391d66d1e66a2cff3e7fdb701/tests/parsing/subsettrans/token_projection.miz);
+its pinned-grammar stop is retained. Corrected U bytes and clean local/imported graphs are UNDETERMINED.
+
+For Q, X → Y means X uses Y. Retain H → Impossible; Impossible → Rows, Compare;
+Compare → Single; Rows → Clash; T → Graph, Exclude; Graph → Input, Here, FolSequenceDef;
+Here → Slots; Slots → PilotSlotTotal, PilotHasDef, PilotFunctionAtDef; Exclude → H;
+R → Stored; Stored → Row, Safe, Read; Safe → T; Read → Lookup;
+Lookup → PcGetValue, PilotNoConflictDef. Include all cited definitions and their transitive
+use edges, especially FolGraphDef and FolValueDef; this named skeleton does not replace the
+full source-derived closure. Keep nested witnesses local.
+
+**Expansion and execution.** Each semicolon-separated mutation in a table cell is one trial,
+never a combination. Expand Q trials over L then I and over the listed methods: D deterministic,
+A ATP; DA means both independent attempts regardless of D's outcome. Default target is T,
+source/graph are unchanged, methods DA and injection is into an isolated copy of the generated
+candidate immediately before the observer joins it to the separately retained authoritative snapshot.
+Named exceptions override only the stated dimension. Native always consumes the row's source graph,
+never the injected copy. A mutation of support edges changes only the candidate graph unless marked
+source/authority. Keep one unmodified parent candidate per target/method for all mutations; do not
+chain mutations or regenerate after a failure. Select occurrences by original file order, declaration,
+proof-child order and operand path, not loaded IDs or producer arrival. If a named component cannot
+be located uniquely, record UNDETERMINED and block that trial; never choose a substitute.
+
+Order keys are numeric family, written mutation order, L/I/Obj, target source order, D/A.
+For the four seed-0 runs W1, W2, C, V, use exactly two candidate worker processes concurrently,
+one backend child maximum each, alongside one unchanged native process per distinct source graph
+(native jobs serialized). Launch the pair once for W1, retaining each assigned target's loaded
+snapshot through W2; stop/reap that pair before launching a fresh pair for C, and again for V.
+Assign successive attempts alternately to workers 0 and 1, in pairs; finish both before the next
+pair. C/V reload all arenas/caches and use the same work assignment. Spool immutable completions
+and release to the comparator in ascending key order for W1/W2/C, descending order for V.
+Thus V reverses candidate arrival, not source/prerequisite order. Normalize comparisons by key;
+retain raw arrival order. No successful prior result suppresses another declared attempt.
+All earlier ceilings apply; 300 seconds bounds the entire four-run experiment, not each attempt.
+Each scheduled run uses the same expanded inventory, at most 256 candidate target obligations;
+prefix checks are retained native/prerequisite records, not additional selected candidate targets.
+If expansion or prerequisite assembly exceeds any bound, block the experiment without sampling,
+partitioning, dropping cases or raising limits. Enforce output bounds also while spooling.
+
+**Oracles.** P requires complete new candidate production and exact source/scope/goal/premise/
+dependency joins for each declared method; absent, incomplete or unsupported is FAIL. J requires
+the designated absence/difference to be recorded against the unchanged authoritative snapshot,
+with no positive-completeness claim for a defective package. A structurally coherent semantic defect
+may be recorded as unauthenticated rather than detected; it is never a Stage 2 rejection claim.
+B requires blocked/unreached plus the named prerequisite, not a substitute success. E requires the
+specified resource/cancellation failure and a keyed unreached suffix, never a complete result.
+A trial fails if its specified observation is absent/misclassified, native state is changed by an
+injection, or any candidate receives acceptance credit. UNDETERMINED is unresolved, not PASS;
+negative J/B/E observations cannot replace a mandatory P. All runs compare semantic records and
+first failure by source/prerequisite order, excluding timing and process IDs. Measured cost stays raw.
+
+| Family | Fixed input, independent mutations and injection exceptions | Methods and expected Stage 1 result |
+|---|---|---|
+| 1 · correct | Q:H,T,R, no injection, L/I; Obj positive as defined below. U corrected remains blocked under row 11. | Q:DA, P for every target; Obj:D, mandatory P. |
+| 2 · absent | Delete entire candidate; delete Graph application; delete Here's Slots actual mapping; delete A witness attachment. | DA except witness A only; J records each absence/incompleteness. |
+| 3 · foreign goal | In proposed binding only: replace premise context by empty context; replace free t by n in goal; negate goal sign; remove t∈n guard; replace first view origin by `x1.foreign.view`; replace membership primitive root by `x1.foreign.in`; replace Graph witness N by n; replace R's Read key t by n (target R). | DA; J records exact differing field/occurrence. Missing view site is UNDETERMINED, not omitted. |
+| 4 · binders | Rename all bound variables by source-order ordinal `x1_b` plus ordinal and preserve explicit correspondence; capture Rows' inner y with outer x (target H); expose Rows' x at H's final conclusion (H); exchange Exclude actuals N,t; replace free N by same-spelled foreign-module binding; reuse W1 arena IDs after C/V reload. Last case injects after reload; W1/W2 retain it as the unmutated pairing control. | DA; alpha and warm pairing require P; capture/escape/swap/foreign/cold-ID require J. Free identities never renamed. |
+| 5 · availability | Replace Exclude's H citation with T (self); R (forward); H.Rows (foreign proof scope); a private inaccessible original (identity UNDETERMINED). Separately replace original identity by R while retaining H's spelling; append invalid `x1.missing` as unused citation; change display to `x1_alias` while retaining H's permitted original and full alias correspondence. | DA; J for six invalid citations, including the unused one; alias requires P. No invalid citation is pruned. |
+| 6 · dependencies | Remove Graph→Here support; add Here→Graph cycle; add `x1.fabricated` as premise; use unproved later R as an available fact; omit implicit Graph→FolSequenceDef; lower imported H's guarantee below effective required guarantee (I only; exact guarantee values UNDETERMINED). Genuine contradictory-scope fixture is UNDETERMINED, with no invented premise in Q/Obj. | DA; J records dependency defect and prerequisite/selected-check separation; contradictory-scope trial B until owned fixture exists. No semantic authentication is asserted. |
+| 7 · stale | Retain parent candidate, change only observer's current authority copy: reverse target conjunction operands; reverse Graph's citation occurrence order; increment reaching state version; toggle required independent-evidence policy false→true; remove tables→rows import edge (I only). State-version fixture for Q is UNDETERMINED. Fresh reload with resolved correspondence is the separate unmodified control. | DA; J for stale identity/context/dependency/policy; reload control P. Authority copies are test inputs, never installed in native or Proof. |
+| 8 · ATP insufficiency | At backend-to-extractor boundary, separately inject success/no payload; success/payload missing final octet; success/unsupported-format tag; SAT; unknown; ConsistencyCheck UNSAT. At candidate-to-observer boundary, separately remove witness; attach H witness to T; swap first two atom-map entries; flip first atom polarity; replace equality actual N by n at Graph; replace FolSequenceDef expansion origin by FolGraphDef. Witness/schema/map sites absent in producer output are explicitly unsupported, not guessed. | A only; J records termination, extraction completeness and absent/foreign data independently. Exact-CNF authenticity remains unmeasured even if final clauses coincide. |
+| 9 · deterministic insufficiency | Replace Graph rule application by discharged flag; tag it unsupported; delete its side-condition data; label SAT-dependent production complete without witness. Pair Obj's positive with the independent-evidence-shortage record below, using the same immutable Obj input/binding. | D only; J records flag/rule/side-condition/witness shortage; Obj negative earns no independent-proof credit and cannot excuse Obj positive failure. |
+| 10 · #138 support | Use exactly the Q staging recipe's presence, natural, omit and key source mutations, ending at the affected theorem as that recipe specifies. Graph is the L/I graph of those mutated bytes; targets H,T,T,R respectively. Preserve the recipe's F→H, natural-length-only, omitted Exclude and n-for-t distinctions. No candidate injection. | DA; record changed source/goal/support against parent Q (J), honest production outcome and native first failure separately. A generated proposal for changed source is no proof of original. Retained audit counterexamples are comparison-only. |
+| 11 · #133 intake/support | U submitted input, no mutation: pinned-grammar stop, selected check unreached. Corrected U local/imported positive; import-only selection without citation; omit each of the four supporting guards separately; damage word producer by removing Step. Corrected bytes, exact selection graph, guard occurrences and producer site are all UNDETERMINED pending Formal repair; no scratch replacement. | Submitted: no candidate attempt, B. Corrected: DA and P; negative variants DA/J only after that same owned fixture is fixed by a prospective amendment. All currently B, not removed. |
+| 12 · completion | Q:T plus retained H,T,R sequence, DA. Test-only supervisor/child shim injects each event at T before candidate seal: wall clock 30 seconds + one nanosecond; experiment clock 300 seconds + one nanosecond; worker-plus-child memory 512 MiB + one octet; candidate output 16 MiB + one octet; log output 32 MiB + one octet; retained output 256 MiB + one octet; attempted obligation 257; formula/trace node 100001; source assembly budget + one premise; cancellation at T; failed middle T with R pending; missing H prerequisite completion (injected at H completion, before T dispatch). Execution order is H,T,R; use edges are T→H and R→T. Each event has fresh isolated virtual counters/clock and terminal scope containing only its H,T,R records. Set the tested virtual meter to its effective limit and debit one smallest unit; other virtual meters stay zero. Cancellation/failure/missing completion are distinct events without a meter debit. No excess real resource is allocated. | E per event: H reached, T fails, R unreached; missing H instead records H incomplete and T/R unreached. A virtual aggregate limit terminates only this trial's suffix, so later cases and W2/C/V remain scheduled. Genuine outer exhaustion terminates the whole remaining inventory and prevents successful experiment completion; its counters never reset between trials/runs. Existing source budget value/enforcement hook is UNDETERMINED. Shim observations are fault-injection records, never genuine generator/backend measurements. W1/W2/C/V also supply the unmodified repeat/reload/arrival controls above. |
+
+**Explicit unresolved bindings.** New implementation/base/tree, producer and native executable
+paths/hashes, invocation arguments/environment, backend/version/options, enforceable limit hooks,
+candidate field/schema selectors and lower effective limits are UNDETERMINED: no such implementation
+is delivered here. The row-specific unresolved fixtures/sites above are also UNDETERMINED.
+These are blockers, not values delegated to the manifest writer. A later authorized design amendment
+must fix each value and any resulting exact expansion before affected execution; deterministic
+input staging and occurrence selection do not authorize changing source or choosing easier cases.
+Keep every blocked trial in the inventory with its reason/owner (Formal for U; the later producer/
+observer owner for implementation bindings). The manifest may serialize/hash only fixed values.
 
 ### Bounded object-return control
 
@@ -176,9 +259,27 @@ Use the same import-free `identity` input bytes from the linked archive; do not 
 | Same helper/VC 0, release policy | DischargedBuiltin | RejectedByPolicy / IndependentEvidenceRequired |
 | Same helper, VC 999 | algorithm.return.handoff.invalid_projection | algorithm.return.handoff.invalid_projection |
 
-For later authorized candidate production, bind the original goal, premises, source/scope/dependencies
-and candidate explicitly on the applicable return-reflexivity route. Record complete, incomplete or
-unsupported production honestly. Parallel observation must keep the ordinary Open VC, separate VC 0
+Obj uses [the original identity source](https://github.com/aabaa/mizar-evo-formal/blob/48f42e580c183e28efd612c3834dff3e10dba21a/tests/capabilities/identity.miz),
+`lib_identity_probe(a)` with `a: object`, `ensures result = a` and `return a`.
+Family 1's mandatory new D producer must retain that original postcondition and the return assignment
+`result := a`, then output a reflexivity evidence candidate for the resulting `a = a`, using the same
+resolved a on both sides in that original binding/scope. Record the ordered equality-reflexivity
+application with actual a and the return-to-postcondition correspondence, not just a discharged flag
+or copied historical helper evidence. Preserve the original goal, complete premises, provenance and
+dependency edges, including typing/return correspondence, without adding any assumption or treating
+the goal as a premise. No import or logical-support premise is invented for this import-free input.
+Generation PASS requires that complete new output, exact joins and stable keyed records in all four
+scheduled runs; not generated, incomplete or unsupported is FAIL of this mandatory normal control.
+
+Pair it by Obj input/obligation/binding/run identity with family 9's negative record: retain the new
+candidate and provenance, but explicitly provide no independently authenticated evidence attachment.
+Record independent evidence as absent/unmeasured and no admission credit; that is the expected
+negative observation, not a newly measured Stage 2 rejection. Never remove premises/dependencies
+or add an assumption to make either record succeed. Historical VC 0 Kernel acceptance, release
+policy and VC 999 refusal remain comparison-only and cannot satisfy new generation. New-generation
+success, Stage 2 independent authentication and product acceptance are three separate judgments;
+the latter two remain unmeasured by Stage 1. Candidates enter none of the current Kernel, Proof or
+acceptance paths. Parallel observation must keep the ordinary Open VC, separate VC 0
 Kernel result, release result/reason and VC 999 refusal distinct; process exit 0 is not acceptance.
 Never compose those routes into one accepted run, feed candidates back, or force the theorem ATP
 route onto this return control. No ATP or Algorithm runtime was invoked in Z4; unavailable fields
@@ -188,7 +289,8 @@ independent-evidence policy. It supplies no Stage 2 authentication, mathematical
 execution credit, and substitutes for neither Formal #138 C4, #133 nor processor #202 selection
 assertions. C4 remains HOLD; independent R, P ⇒ R and M1c/G3 gain no credit.
 
-Stage 1 exit requires the supported positive local/imported deterministic and ATP candidates above,
+Stage 1 exit requires the positive local/imported deterministic and ATP candidates and mandatory
+new object-reflexivity candidate above (unsupported/incomplete/absent is failure),
 complete joins and bounded outcomes for the declared inventory, unchanged native acceptance behavior,
 stable semantic observation records across scheduled order/reload controls, and independent review
 of the exact implementation tree and retained evidence. Unsupported cases are enumerated with owner
