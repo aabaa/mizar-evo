@@ -245,8 +245,94 @@ Use only the current normalized assumptions and existing capture-free α compari
 symbols, quantifier kinds, both guards and default, with unchanged fallback on a miss.
 Require Q and the three full Uses including renamings to check. Retain the passing split and staged proofs,
 and reject uncited, wrong-default, swapped and captured variants in isolated controls. Test binder capture separately and recheck cost on large
-disjunctions. This proposal was not implemented. Leave traversal under binders, atom keys, implication
+disjunctions. The original investigation stopped at this proposal. Leave search under binders, atom keys, implication
 specialization and assertion replay unchanged pending separate evidence and Owner review.
+
+### P1 — Whole disjunctions in isolation
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857227996) · [Parallel Formal lemma port](https://github.com/aabaa/mizar-evo-formal/issues/60#issuecomment-7857233711)
+
+**The isolated change recovered Q and all three complete Uses on both routes, including renamings.**
+The [seven guarded consequences](#first-stops-by-branch) remain undecided for direct citation.
+They were excluded from this comparison. The [intermediate proofs](#proof-side-construction-and-controls)
+remain available independently.
+
+#### Proposed check
+
+In a disposable copy of the [fixed #183 processor](#reproduce-the-comparison), add only Or to the
+Exists / All condition for `known(&goal)` in [prove_from](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-kernel/src/checker.rs#L6730-L6778).
+This applies at each call with fuel remaining. Keep normalization, conjunct extraction, local equality
+elimination and Boolean entailment first. Compare the entire remaining Or with **one assumption at a time**.
+A hit reuses that premise. A miss continues with universal instances, individual arms and the existing search
+in their original order. No new fact, citation, substitution candidate or recursive proof goal is generated.
+
+For these formulas [the existing comparison](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-kernel/src/checker.rs#L6498-L6517)
+follows ordered connective pairs, replacing corresponding binders of the same kind with a shared variable
+absent from both bodies. Free inputs, symbols, argument order, both guards and the default must still agree
+in the normalized expressions. This traverses binders for comparison only. There is no search under binders,
+reordering of disjuncts, change to atom keys or general logical equivalence test.
+
+#### Paired source results
+
+Rebuild the two [probes and inputs](#reproduce-the-comparison) before and after that single change.
+Use the expanded passing prefix, the same five linked dependencies and a fresh unit per run.
+Q collects 1 item locally and 191 linked, a prefix 25 and 212, a direct Use 26 and 213,
+and Read followed by Use 27 and 214. Each row gives counts **per route**.
+T is `kernel.theorem.unproved` after collection. A check requires the complete probe to succeed.
+
+| Cases | Count | #183 | With whole Or |
+|---|---:|---|---|
+| Q and each full Use, original and renamed | 8 | T | Check |
+| E ∨ w ∈ z and Q ∨ w ∈ z | 2 | Check | Check |
+| Three prefixes alone, P ∨ Z, Z ∨ D and Z ∨ A for each Functor | 12 | Check | Check |
+| Read with witness, original and renamed Use | 6 | Check | Check |
+| Q with changed free input or capture, and the wrong E split above | 3 | T | T |
+| Full Use without citation, with existence alone, wrong default, swap, inverted D or capture | 18 | T | T |
+| Z ∨ D and Z ∨ A without citation or with Z negated | 12 | T | T |
+| Staged Use without Read, with wrong default or swap | 9 | T | T |
+| Unknown or self citation in Use | 6 | `checker.definition.citation` | Same |
+| Preliminary Read without the witness step | 3 | `subset.source.unsupported_or_inconsistent` | Same |
+
+Only the first row changed. The last two rows stopped before collection completed and give no evidence
+about α matching. The preliminary Read inputs omitted the required `take`. The staged rows use the
+witness construction above.
+
+Change only the conclusion for the direct renamings (x to y in Q, fresh names for a,b or v,w in Use).
+For Q replace y ∈ z by y ∈ w or y ∈ y. For capture in A replace the free z in f by the bound b
+(Left) or a (Right), or k by the bound v (Get), leaving Z intact. Invert only D in the active arm.
+Use the [same default and argument swaps](#proof-side-construction-and-controls) as for the staged negatives.
+
+Separately compare the expressions (∃a,b. a ∈ b ∧ b ∈ u) ∨ z ∈ w and its fresh renaming in both directions,
+with u at the maximum variable ID. They match. Reversing the first membership, replacing u by either binder
+or decrementing its ID fails. With a single existential, changing ∃a. a ∈ u to ∃u. u ∈ u also fails,
+as do changing the quantifier kind and exchanging arms. A fresh binder preserving u matches.
+
+#### Incremental cost
+
+Median microseconds for **one additional assumption scan**. Each cell gives a hit on the last premise
+and a miss on every premise, in that order. A miss changes only the last free argument of the last leaf.
+The original path pays for no such scan. These timings exclude construction, normalization, Boolean
+entailment and any fallback saved by a hit.
+
+| Vary one dimension | Sizes in order | Hit / miss (µs) |
+|---|---|---|
+| Balanced Or, leaves | 2, 16, 128, 512 | 0.30 / 0.30, 2.55 / 2.54, 20.86 / 20.86, 84.30 / 83.70 |
+| Right-associated Or, leaves | 16, 128, 512 | 2.41 / 2.40, 19.11 / 19.15, 76.85 / 76.16 |
+| Premises, 16 balanced leaves each | 1, 8, 64 | 2.55 / 2.55, 20.48 / 20.54, 164.56 / 164.59 |
+| Existentials per leaf, two leaves with 64 atoms each | 1, 4, 16, 32, 64 | 39.64 / 28.59, 118 / 119, 779 / 789, 1980 / 1968, 6104 / 6232 |
+
+Use one premise unless varying their count. Each ordinary leaf is ∃x. x ∈ u with distinct free inputs
+and fresh binder IDs on each side. For depth d, bind d variables outside a left-associated conjunction
+of 64 memberships per leaf. Cycle through those variables on the left and use distinct free inputs on the right.
+Check that normalization leaves every tree unchanged. In a separate release library test on Rust 1.99.1
+(Ryzen 9 5900X, one test thread), time the existing `any` scan with black-box inputs and result.
+Double the batch from one scan until it takes at least 3 ms, then take 11 batches and divide by batch size.
+
+Cost grew roughly in proportion to width and premise count here. At depth 64 even one premise took about 6 ms
+(6.01–9.67 ms across the fixed-body samples). Each paired binder can rescan both bodies for freshness
+and rebuild them for substitution. At equal width the right spine also needs deeper recursion.
+These local measurements establish neither a stack bound nor an end-to-end speedup. Assess deep inputs
+and repeated misses before any adoption decision. No product change, rule, axiom, trust or pin change follows.
 
 ## 2026-12-19 R4 — Introductions inside a uniqueness proof
 
