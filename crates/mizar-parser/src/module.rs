@@ -2643,13 +2643,40 @@ impl Parser {
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
         stop_at_definition_content_start: bool,
     ) -> usize {
+        let uniqueness = stop_at_definition_content_start
+            && cursor
+                .checked_sub(2)
+                .is_some_and(|kw| self.is_reserved_word_at(kw, "uniqueness"))
+            && !self
+                .diagnostics
+                .iter()
+                .any(|d| d.code == SyntaxDiagnosticCode::MissingEnd);
+        // Keep the leading-let path for bare introductions. Resolve any
+        // newly ambiguous head once, including an annotated introduction.
+        let leading_let = uniqueness && self.is_reserved_word_at(cursor, "let");
+        let mut local_end = false;
         while cursor < self.request.tokens.len() {
             if self.is_end_keyword_at(cursor)
                 || self.is_item_start_at(cursor)
                 || self.is_case_branch_keyword_at(cursor)
-                || (stop_at_definition_content_start && self.is_definition_content_start_at(cursor))
             {
                 break;
+            }
+            if stop_at_definition_content_start && self.is_definition_content_start_at(cursor) {
+                let head = self.skip_annotations(cursor);
+                let introduction = self.is_reserved_word_at(head, "let")
+                    || self.is_reserved_word_at(head, "assume");
+                if !uniqueness
+                    || !(introduction || self.is_standalone_diagnostic_annotation_start_at(cursor))
+                {
+                    break;
+                }
+                if !(local_end || leading_let && introduction && head == cursor) {
+                    if !self.has_local_uniqueness_end(head) {
+                        break;
+                    }
+                    local_end = true;
+                }
             }
 
             if let Some(statement) = self.parse_statement_at(cursor) {
@@ -2682,6 +2709,68 @@ impl Parser {
             }
         }
         cursor
+    }
+
+    fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
+        let mut depth = 0;
+        let mut case_head = None;
+        for cursor in start..self.request.tokens.len() {
+            if self.is_end_keyword_at(cursor) {
+                if !self.is_semicolon_at(cursor + 1) {
+                    return false;
+                }
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+                continue;
+            }
+
+            // Check the diagnostic's nonempty delimiters here. The statement
+            // parser owns the term and leaves the following statement untouched.
+            if depth == 0
+                && self.is_standalone_diagnostic_annotation_start_at(cursor)
+                && self
+                    .predicate_parentheses_end_at(cursor + 1)
+                    .is_none_or(|(close, _)| close == cursor + 2)
+            {
+                return false;
+            }
+
+            let tokens = &self.request.tokens;
+            if depth == 0 {
+                // Only branches belonging to a local per cases are nested.
+                if self.is_case_branch_keyword_at(cursor) {
+                    let Some(previous) = case_head else {
+                        return false;
+                    };
+                    if !self.is_semicolon_at(cursor - 1)
+                        || (!self.is_case_reasoning_start_at(previous)
+                            && tokens[previous].text != tokens[cursor].text)
+                    {
+                        return false;
+                    }
+                    case_head = Some(cursor);
+                } else if self.is_case_reasoning_start_at(cursor) {
+                    case_head = Some(cursor);
+                } else if cursor > start && self.is_semicolon_at(cursor - 1) {
+                    case_head = None;
+                }
+            }
+
+            // Inspect the actual keyword once, even after a chain of annotations.
+            if tokens[cursor].kind == ParserTokenKind::ReservedWord
+                && !matches!(tokens[cursor].text.as_ref(), "let" | "assume")
+                && (self.is_item_start_at(cursor)
+                    || self.is_definition_content_core_start_at(cursor))
+            {
+                return false;
+            }
+            if sync::opens_recovery_block_at(tokens, cursor) {
+                depth += 1;
+            }
+        }
+        false
     }
 
     fn parse_required_statement_semicolon(

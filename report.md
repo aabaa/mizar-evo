@@ -1,5 +1,157 @@
 # Phase 5b remaining estimate and historical Phase 4 plan
 
+## Remaining work at 2026-12-18 · E1
+
+**The standard scenario is 12.9 remaining service days to processor feature completion and 147.3 to a possible release decision.** M1c is still open, at 9.0 days. This is the [Owner's R6 reassessment](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7840053674), through D3 integration at main [`cfa83548dc72d28801ecbad4877794fb18fc4a76`](https://github.com/aabaa/mizar-evo/commit/cfa83548dc72d28801ecbad4877794fb18fc4a76). It changes estimates only. The existing [release criteria](doc/design/release_criteria.md), development priorities and acceptance conditions remain in force. All three gates remain open.
+
+The comparison starts at the [December 16 estimate's](#remaining-work-at-2026-12-16) actual cutoff, `f7a80a20383157adfab49adbe1665c40d281dfaa`, December 16 07:45:27 JST, rather than PR #116's later publication. The endpoint is December 18 21:14:17 JST: **61 h 28 min 50 s** of calendar time. Later work, including integration of #173, is outside this snapshot. PR counts supply provenance, never a completion fraction or production rate.
+
+### Delivered scope and unfinished paths
+
+| Repository at the cutoff | Achieved scope since the previous cutoff | Limits retained in the estimate |
+|---|---|---|
+| Processor, `cfa83548` | Indexed local and plain imported Structures; guarded imported predicates and definition interfaces; scoped witnesses, membership transport and graph facts; dependency and semantic-version tools on supported inputs; exact Nat sequence operations and public set transfers; same-package Algorithm imports, copy-loop obligations, static and individual assertions. [D1 #166](https://github.com/aabaa/mizar-evo/pull/166) checks staged dependencies in original modules, [D6 #165](https://github.com/aabaa/mizar-evo/pull/165) partially specializes quantified laws, and [D3 #167](https://github.com/aabaa/mizar-evo/pull/167) checks both `means` obligations before introduction. | These are bounded paths, not completion of their whole families. General registration/overload closure, inheritance and views, structured proof reuse, wider control flow and native representations, full services and all feature exits remain. D2 #173, D5 #174 and performance implementations #175/#178 had not landed. |
+| Formal, [`45532d0b`](https://github.com/aabaa/mizar-evo-formal/commit/45532d0bb79f4c220402fb2a7cc690cdb42e73d3) | Expanded genuine mathematical comparison proofs, including natural addition, sequence length, coordinates, lookup, last index and concatenation; local/linked controls and six launcher modes. R6 receives D3 comparison-copy admission and downstream use for PcAddDef, PcLengthDef and PcConcatDef. | The other four definitions stop at their own existence obligation, before uniqueness. Fixed original `32207` still stops at PcAddDef. Original assertions **1/4**, loops **0/3**, normal returns **0/2**; strict execution, independent R and integrated P ⇒ R remain **0**. Comparison proofs do not establish Tracer/Checker refinement, original-source admission, M1c or G3. |
+| Base, [`e3bc7873`](https://github.com/aabaa/mizar-evo-base/commit/e3bc78738486e466692723a21f01f5665e406cab) | [Five public relation constructors](https://github.com/aabaa/mizar-evo-base/pull/5) support the actual prefix client with 66 collected items, Kernel success and release policy. The previous Base failed module loading; missing-citation controls now reach Kernel rejection. | No release repin or independent certification. Whole-package `cargo mizar check/build` still refused the multiple-source closure in that report. General executable library and correspondence work remain with their existing owners. |
+| MML, [`c615e256`](https://github.com/aabaa/mizar-evo-mml/commit/c615e2568aae51a94d2beec0d4caf5cc8743f7cf) | [Local X-ORDER handoff and pilot](https://github.com/aabaa/mizar-evo-mml/pull/5): fixed archive/order, 103 source/abstract pairs and 11,630 indexed rows checked. TARSKI, XBOOLE_0 and XBOOLE_1 have partial native work; T1 has strict imported LRAT evidence and a genuine missing-premise countermodel. | **Zero complete articles.** The two-citation three-link client and its negative both stop before proof; the negative is inconclusive. Local laws and hand correspondence arguments are distinct from strict article verification. No later article-completion sample was found. |
+
+The [fixed MML pilot report](https://github.com/aabaa/mizar-evo-mml/blob/817e661c0478ba2f7213c3c38c155d8c092fe233/reports/inclusion.md) identifies each item and refusal. The [Formal status at this snapshot](https://github.com/aabaa/mizar-evo-formal/blob/45532d0bb79f4c220402fb2a7cc690cdb42e73d3/README.md#current-status) separates drafting, mechanical checking, execution and assurance. R6's seven-definition results use fixed Formal inputs `ee847da5`, with launcher revision recorded separately. None changes a production or release pin.
+
+### Time, rework and shared capacity
+
+The following measurements have different coverage. They are nested observations and **must not be added together**. Logs and calculation scripts are retained outside the repository under `~/orchestration/runs/mizar-e1estimate-20261218/ev/` (`run-wall.json`, `command-times.json`, `timing-inventory.md`, `scenarios.json`). These are unsigned local records, not release evidence.
+
+| Observation | Recorded time or count | Interpretation |
+|---|---:|---|
+| Outer run-log lifetime proxy, 84 intersecting runs | 155.67 summed h; 34.20 distinct h | File creation to last write, whole seconds, clipped to the cutoff interval; seven started before the baseline. Same proxy as December 16, including reasoning, reviews, tests, locks, queues and unidentified waits. Exclude the duplicate Formal-integration coordination record. |
+| Explicit orchestration start/end subset, seven runs | 7 h 37 min 12 s summed; 4 h 17 min 40 s distinct | Dec 17 next61–66 and PR158 integration; an independent check on a smaller, differently bounded sample. Not a correction to the lifetime proxy. |
+| Timestamped command ledgers | 916 distinct records; 15.64 summed h; 11.45 distinct h | 53 available ledgers, 40 duplicate records removed; 17 undated records excluded. Include failures and repeated trees. This is not a complete command history for all four repositories. |
+| Unfiltered full-suite attempts in those ledgers | 29 attempts, 7.47 h; nine nonzero exits | Includes failed runs, not nine distinct defects. Completion/recovery runs are separate: six partial-regression commands, 1.34 h. Neither partial checks nor failures receive full-run credit. |
+| Other checks in those ledgers | Focused tests 2.80 h; listing 1.33 h; Clippy 1.64 h; fmt 0.17 h | Command wall time includes startup/build and any lock wait. Compile-only records add 0.03 h; other commands, including preflight and document checks, 0.87 h. |
+| Integration and repeated checking | Final D3 full 15.69 min; preceding D3 full 15.96 min | D1 full 16.89 min, final D6 integration 15.81 min and ATP recovery full 15.72 min are additional distinct runs already counted above. D6's earlier failed full took 6.02 min. Rechecks after changed parents are real work. |
+| MML article-specific pilot | Draft/diagnose 9 / 32 / 33 s; item notes 9 / 7 / 8 s | TARSKI / XBOOLE_0 / XBOOLE_1, approximate lower bounds. Fresh replay waits 70 / 90 / 273 ms exclude compilation. Shared setup was at least 5 min 30 s, starting before the baseline; clean scripted build/check 59.25 s. Do not add overlapping setup/build/test intervals. |
+| Implementation, freeze, audit and decision waits | Separate totals unknown | Outer lifetimes contain them. Independent reviews and corrective passes are recorded, but pure coding, specialist review, owner wait, quota stalls and idle time cannot be reliably separated. Base and Formal lack comparable complete labor/wait ledgers in this inventory. |
+
+For the lifetime proxy, summed time minus union is 121.47 h, and at least two wrappers coexist during 26.04 h. Mean occupied wrappers are 4.55 during covered time, with a peak of 11. These are **occupied processes, not useful throughput**. Long-lived runs include queued verification and publication waits. The seven explicit intervals overlap by 3 h 19 min 32 s. Neither sample justifies four or eleven productive lanes. Cargo/package-cache and exclusive full-test locks occur in the logs; their total blocked time is unknown. Keep one build at a time, `CARGO_BUILD_JOBS=4`, and the conservative two-lane capacity assumptions below. Separate target directories do not remove CPU, memory, solver or model-capacity competition.
+
+The [D8 boundary repair #176](https://github.com/aabaa/mizar-evo/pull/176) and [ATP investigation #180](https://github.com/aabaa/mizar-evo/pull/180) were additional work. A delayed/killed CVC5 version probe and a started batch require separate controls and complete child reaping; the host delay behind the earlier failure remains unknown. [D9–D11 measurements and D12 designs](doc/design/performance_optimization_roadmap.md#library-dependency-scaling) identify repeated graph, reference and declaration preparation. Designs and isolated measurements earn no optimization speedup in this forecast. The D11 data below predate D1 and are not an end-to-end Formal/MML benchmark.
+
+### Recalculation and comparison
+
+Retain December 16's independently testable pieces, rounding, rates, two lanes, serial integration reserves and external scenarios. Do not apply another internal audit/repair charge to repriced processor pieces: their 12/33, 9/30 and 15/45 optimistic/standard minutes for mathematics, Algorithms and shared infrastructure already contain it. Stress keeps historical costs. Current model routing and frequent parallel dispatches do not establish a productivity multiplier. The selective deductions below reflect delivered scope, not PR totals; all other counts stay unchanged.
+
+| Remaining allowance | Dec 16 → E1 standard pieces | Basis and retained work |
+|---|---:|---|
+| M-DEF, M-VIEW, M-PROOF | 6→4, 3→2, 13→11 | Credit explicit guarded proof replay, bounded Structures and scoped proof steps. Retain general formation, inheritance/views and full structured proof consumers. Mathematics total 87→82. |
+| A-MAP, A-DATA, A-LOOP, A-CALL | 8→7, 12→10, 10→9, 2→1 | Credit supported set/Nat sequences, linked calls and copy loops. Broader representations, collections, termination and Algorithm correctness remain. Algorithm total 101→96. |
+| S-DEPS, S-IMPORT, S-CLI | 5→3, 2→1, 3→2 | Credit supported graph/API tools and import/dispatch paths. Mixed interfaces, general services and complete workspace/execution exits remain. Shared total 83→79. |
+| Additional cross-project correction cycles | 6 / 10 / 18, optimistic / standard / stress | Reserve 2/4/8 for definition-proof connection and bridges, 2/4/6 for correctness/native and D2×D5/D5×D6 interactions, 2/2/4 for performance integration and controlled remeasurement. These are estimated extra repair cycles exposed by dogfood, beyond the old capability budgets, not completed features or a new queue. |
+
+Price the additional cycles once at historical dedicated-review L costs: 2,882 / 4,252.754 / 8,221 seconds each, including review and repair. This adds 4.8 / 11.8 / 41.1 worker hours. Charge their serial integration reserve once in a separate accounting window immediately after the old window 11; placing it there is a readiness allowance, not a new dependency or priority. Retain the old direct M1c budget (4.8 / 9.5 / 27.4 h) and its post-window-17 placement. The new cycles cover upstream repairs and interactions, not the independent source/R/P ⇒ R/validity checks already priced in M1c.
+
+Five recent successful full runs (D1, D3, final D6 integration, ATP recovery and final D3 integration) took 941.664–1,013.342 s, median 948.687 s. Replace only the optimistic/standard additional-full reserves 678.59/897.5 with 941.664/948.687 s. Retain stress 1,795 s and integration 1,323/1,660/2,001 s per point. Listing and other integration work remain inside the integration allowance, not another added full. Older, slower runs remain in measured costs; the five-run sample is a conditional forward reserve, not a guarantee against another cold build or failed regression.
+
+For each window, multiply pieces by their rates, take `max(lane1, lane2, (lane1 + lane2) / overlap)`, and add `ceil(pieces / group_size) × (integration + extra_full)` serial hours. Use overlap 1.30/1.15/1 through features and 1 thereafter; group sizes 10/8/5. Divide scheduled hours by 20/16/8 available hours per service day. Retain 9/39/81.5 minutes of decision wait at G1 and again after G3. These are conditional workload scenarios, not confidence bounds or calendar promises; unpriced blocking decisions, unknown proof scope and capacity interruptions can extend them indefinitely.
+
+| Cumulative from the E1 cutoff | Worker h, optimistic / standard / stress | Serial integration h, optimistic / standard / stress | Service days, optimistic / standard / stress |
+|---|---:|---:|---:|
+| M1c | 44.6 / 136.3 / 730.4 | 14.5 / 22.5 / 75.9 | 2.6 / 9.0 / 100.8 |
+| Processor feature completion | 68.1 / 200.8 / 973.0 | 18.9 / 29.7 / 100.2 | 3.7 / 12.9 / 134.2 |
+| G1 | 356.2 / 1,340.0 / 6,148.9 | 46.6 / 129.0 / 617.9 | 19.5 / 90.4 / 845.9 |
+| G2 | 362.8 / 1,366.1 / 6,275.5 | 47.2 / 131.9 / 630.6 | 19.9 / 92.2 / 863.3 |
+| G3 checks complete | 587.7 / 2,175.8 / 9,980.6 | 68.6 / 202.9 / 1,001.7 | 32.19 / 147.23 / 1,372.85 |
+| Final Owner release judgment | 587.7 / 2,175.8 / 9,980.6 | 68.6 / 202.9 / 1,001.7 | 32.20 / 147.26 / 1,372.91 |
+
+Worker hours use the same definition as December 16: implementation, reviews, worker tests and repair, before the separate serial reserve. **Total work is worker plus serial integration hours**: standard 158.8 h to M1c, 230.5 h to features, 1,469.0 h to G1, 1,498.0 h to G2 and 2,378.7 h to G3/judgment. Wait is not work. Each row includes companion-lane work up to that milestone; never sum cumulative rows. Rounding the two displayed hour columns can differ by 0.1 h from the unrounded total.
+
+| Standard comparison with Dec 16 | Worker h, old → E1 | Service days, old → E1 | Reason |
+|---|---:|---:|---|
+| M1c | 131.2→136.3 | 8.6→9.0 | Partial capability credit is outweighed by newly exposed correction cycles and updated verification reserve. |
+| Features | 197.3→200.8 | 12.6→12.9 | Delivered deductions save 8.25 worker h; additional cycles add 11.81 h. Net worker increase 3.56 h before rounding. |
+| G1 | 1,336.4→1,340.0 | 89.9→90.4 | Same feature delta plus accumulated verification reserves; no MML rate change. |
+| G2 | 1,362.6→1,366.1 | 91.7→92.2 | Separate whole-corpus validation retained. |
+| G3 and judgment | 2,172.2→2,175.8 | 146.7→147.3 | Independent assurance scope and rates retained; integration grows from 198.9 to 202.9 h. |
+
+The stress worker estimate falls slightly because historical stress costs attach to the delivered deductions, while the new cycles have explicit scenario counts. Optimistic service days rise partly because the former full-run reserve was below the recent sample. Neither change asserts faster article porting or independent proof production. At standard effort, serial workers would need 14.4 service days to features. Halving service availability to eight hours raises features to 25.9 days and the final judgment to about 294.5 days, retaining the same fixed decision reserves.
+
+### Remaining dependencies and critical paths
+
+R6 fixes the current processor integration sequence as **#173 → #174 → #175 → #178**. Correctness obligations, whole versus individual checks and execution limits must remain distinct across those integrations. R3/R4 retain Formal's separate existence/uniqueness lemmas for PcLeft/PcRight/PcGet and the actual `pc_length` bridge for PcGetLastIndex. The three admitted comparison copies are reusable evidence, not completion of that original-source path. Repeated fixed-input comparisons, negative controls and exact-parent regression/audit remain costs on this near-term path.
+
+For **M1c**, the strict export must meet an executable independent parser/AST correspondence, reference semantics and R generator, complete P ⇒ R checking and separate production validity on the actual imported theorem. Representation, traversal, runtime and codec gaps still precede that demonstration. The direct pilot allowance is not a measured proof rate. Original-source definition and Algorithm progress do not yet remove this dependency chain.
+
+For **feature completion and G1**, broad mathematical, Algorithm and service families above remain, followed by complete traceability, performance and installation/equivalence evidence. X-MML supplies the representative release corpus and closure to S-SCALE. G1's corpus/performance path and G2's whole-library validation stay distinct. The MML pilot's local X-ORDER handoff removes uncertainty about the inventory evidence, but supplies no completed-article speed. Retain the full 320/840/1,900-piece X-MML scenarios, eight-piece pilot allocation and prior prerequisite/supplement allowances; do not subtract partial articles or Base work twice. Tools, representations and accepted source handoffs still constrain final corpus checks.
+
+For **G3 and release**, retain X-FORMAL's 424/952/2,128 pieces and the separate M1c allocation from the historical scope proxy. New comparison mathematics does not discharge source fidelity, reference soundness, Tracer/Checker refinement, codec/runtime and complete-corpus assurance. There is no newly measured independent-validation throughput or reconciled bottom-up assurance proof budget to justify shortening this tail. Under the retained allocation, roughly 747 standard worker hours of Formal work remain after the G1/G2 window, before 62.8 h of G3 validation. Formal dominates the standard tail; slower complete-article porting can move the bottleneck to MML and delay both G1 and G3. All four candidates and imported prerequisites must agree at final verification, with affected rechecks after repairs or repins. Only the Owner makes the final release judgment after G1–G3 pass.
+
+## D12-D · Declaration lookup during linked assertion checking (2026-12-18)
+
+**Defer both indexes.** On these graphs the largest median paired saving inside the range lookup was 0.61% of baseline Proof time. For local IDs it was 1.85% on an input deliberately exposing that search. The original D8 graph made **zero** such queries. Whole-call results varied in both directions. Reassess only if representative workloads after A, B and C show a material residual cost. Neither the differential tests nor the measurement harness is part of the product.
+
+### What remains in one selected assertion
+
+[D8](crates/mizar-driver/benches/definition_scaling.rs) puts the D − 1 functors and the theorem in `laws`. The caller selects one of A assertions. [Checker](crates/mizar-checker/src/source_sequent.rs) reconstructs the declaration sequence starting at the original law and its dependencies. With no imports in `laws`, the caller's visible rows never enter that replay. To exercise the local-ID join we moved the same functors into `data`, imported it from `laws` and the caller, and retained the same assertion and D linked items. Compare each candidate only to its own scan control.
+
+Milliseconds at D = 1,000, unchanged inputs, scan controls. Each column is a median. Caller references and rebuild are disjoint parts of Checker. Rebuild includes `source_items` (full symbol validation and recovery checks), range and ID searches. Split Checker and Kernel calls are separate from the whole release Proof call.
+
+| Graph | A | Load | First Proof | References | Rebuild | source_items | Range | Local ID | Checker | Kernel | Repeat Proof |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| D8 | 1 | 1,109.137 | 400.587 | 7.846 | 389.170 | 382.725 | 2.061 | 0 | 396.820 | 0.240 | 399.884 |
+| D8 | 100 | 1,124.756 | 1,176.648 | 750.915 | 397.551 | 391.200 | 2.071 | 0 | 1,149.896 | 0.256 | 1,148.874 |
+| Split | 1 | 1,088.135 | 402.909 | 5.021 | 386.486 | 370.102 | 1.989 | 6.657 | 391.897 | 0.226 | 395.164 |
+| Split | 100 | 1,067.643 | 915.086 | 475.942 | 385.427 | 369.142 | 1.921 | 7.011 | 865.840 | 0.243 | 873.068 |
+
+At A = 1, source validation dominates. At A = 100 the caller dominates. For D8 and split respectively, the local edit, stale check and reload together took 1,094.426 and 1,075.904 ms at A = 1. A dependency edit took 1,085.336 and 1,069.424 ms. Each edit discarded all positions.
+
+### Two separate lookup experiments
+
+The external harness built a hash table on first demand in each original symbol environment. It walked (symbol ID, storage offset) order, retaining the first offset for an exact (source, start, end) or every offset for an exact local ID. It varied only how it found the original entries for `Definitions::item` or the visible-row join in `definitions`. Every successful whole call repeated all three freshness checks, dependency replay, independent Kernel checking and release policy. The single-thread probe resets its offset tables before graph replacement. It does not establish a concurrent publication or lifetime design.
+
+Unchanged A = 1. Visits are entries examined in one linked collection. Times are ms, median (min–max) across three processes. Build is inside first Proof. Repeat lookup excludes construction. Requested and retained bytes come from a separate allocation-counting build.
+
+| Lookup | D | Scan visits | Scan | Build | Repeat lookup | Requested / retained bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Range, D8 | 100 | 5,050 | 0.019 (0.019–0.025) | 0.017 | 0.009 (0.009–0.009) | 8,592 / 4,420 |
+| | 250 | 31,375 | 0.108 (0.104–0.115) | 0.033 | 0.023 (0.023–0.026) | 33,968 / 17,092 |
+| | 500 | 125,250 | 0.401 (0.386–0.432) | 0.101 | 0.067 (0.058–0.078) | 67,776 / 33,988 |
+| | 1,000 | 500,500 | 2.061 (1.993–2.529) | 0.273 | 0.149 (0.148–0.165) | 135,376 / 67,780 |
+| Local ID, split | 100 | 9,801 | 0.053 (0.053–0.054) | 0.018 | 0.014 (0.013–0.014) | 39,548 / 33,392 |
+| | 250 | 62,001 | 0.268 (0.264–0.272) | 0.054 | 0.042 (0.036–0.069) | 118,453 / 93,449 |
+| | 500 | 249,001 | 1.167 (1.156–1.286) | 0.105 | 0.156 (0.123–0.206) | 237,395 / 187,287 |
+| | 1,000 | 998,001 | 6.657 (6.479–7.139) | 0.224 | 0.406 (0.349–0.414) | 475,263 / 374,963 |
+
+At D = 100 the 0.017 ms range build alone exceeded the 0.010 ms repeat saving. At D = 1,000, range construction visited 1,000 symbols with 11 allocation requests. Local-ID construction visited 999, copying 242,447 key bytes with 2,009 requests. Neither copied symbol payloads. Requested bytes include reallocations at full new size. Retained bytes measure the net change in live requested bytes during construction. Maximum whole-process RSS over completed timing profiles was 116,688 / 116,772 KiB (D8 scan / range) and 119,312 / 119,388 KiB (split scan / local ID).
+
+Across 45 completed profiles per experiment, all paired median lookup times improved. Whole repeat Proof improved in 25/45 (range) and 29/45 (local ID). For each profile divide the median paired difference (scan minus candidate) by median scan Proof. Across profiles this gave +0.16% (−5.50% to +5.48%) and +0.89% (−3.50% to +5.96%) respectively. The opening figures use the same denominator with just the paired lookup difference. At D = 1,000 and A = 100, unchanged, local-ID lookup saved 6.566 ms while paired Proof was 14.834 ms slower (differences −32.454 to +24.552 ms). For A = 1 at that D, first Proof medians were 400.587 / 423.367 ms (D8) and 402.909 / 388.809 ms (split), scan then candidate. Scheduling, cache state, instrumentation and unrelated work within a call limit attribution.
+
+### D12-B overlap
+
+Both joins touch the original local ID. [B](https://github.com/aabaa/mizar-evo/pull/178) builds visible name/label candidates for `references_and_selectors`. D needs ordered matches including private and duplicate entries in the original environment, before visibility, kind, alias and conflict checks. In a separate count-only comparison adding B's `interface.rs` alone (blob `3943e971f902441760942c11441036b22481a19d`), D8 at D = 1,000 and A = 1 went from 2,996,003 public-row tests to reading 1,000 labels and 1,000 symbol rows to build B's index. Range visits remained 500,500 and local visits zero. On split, B left 499,501 range and 998,001 local visits intact. Conversely each D candidate left the caller's public-row counts intact. No B saving enters D, and the two graphs' savings cannot be added.
+
+### Boundary and controls
+
+The [Owner authorized a differential test and measurement](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7830883815) under [D12-D](doc/design/performance_optimization_roadmap.md#d12-d-sharing-declaration-preparation-in-one-locked-graph). No production lookup, cache, pin, trust rule or acceptance criterion changed.
+
+At 14:15 JST on 18 December, main was `6adff41977e0313acd9534448d2142009d4f861d`, tree `cd8c93d529107874ef4f234bff0922521af05bcb`. It includes D1, D8 and the C and D designs. The D8 Driver boundary repair and D2 were absent. No implementation branch below had a remote head or merged PR. All three were excluded throughout the primary comparison. At completion main still matched the pin. The implementation PRs below were open.
+
+| Later PR and head | Local branch and starting HEAD | Work excluded |
+|---|---|---|
+| [A #175](https://github.com/aabaa/mizar-evo/pull/175) `eb8d961e` | `work/d12a-defctx-20261218`, `cf811790`, staged | normalizing definition contexts inside symbol collection |
+| [B #178](https://github.com/aabaa/mizar-evo/pull/178) `29675a18` | `work/d12b-import-index-20261218`, `cf811790`, staged | indexing public rows during caller resolution |
+| [C #177](https://github.com/aabaa/mizar-evo/pull/177) `02f0b454` | `work/d12c-trial-20261218`, `6adff419`, clean | sharing caller references and selectors across sites |
+
+- The [offset control](crates/mizar-resolve/src/env/tests.rs) puts the first matching symbol at storage offset 1 and preserves equal-ID offsets 1 and 2 in order. Foreign sources, wrong endpoints and missing IDs cannot match. The [linked control](crates/mizar-test/tests/module_imports.rs) alternates guarded and unguarded goals through a facade, with two equal dependency assertions. It checks cold and supplied summaries, policy mismatch after success, stale inputs and a changed private body with the same client interface. A false second obligation still fails before either goal.
+- The isolated harness checked queried positions against scans, then passed the matches through collection. It compared sequences structurally, including items, registrations, proofs, views and goals. It also compared hidden positions, environments, signature keys, canonical AST and summary bytes including source, interface and dependency hashes. Twelve assertion tests gave identical records for 197 collection results and 123 Proof results. Six injected faults agreed on the first error in both Checker and Proof. Missing ranges and IDs gave `subset.source.unsupported_or_inconsistent`. Duplicate, private, wrong-kind and conflicting origins gave `checker.registration.origin`. These APIs return text only. No extra owner or span is inferred.
+- We reused the [D1](https://github.com/aabaa/mizar-evo/pull/166) baseline for Formal `91f2a662c0acda67df98604ed5f97f21b7889d83`. D1 and starting main have identical production sources. The comparison kept the same probe lock and fixtures. The instrumented comparison preserved each input, selected offset, status and both output streams. Groups 106–108 accepted 16/38, 19/66 and 20/72. All 121 refusals were unchanged. The 11 historical shifts precede this comparison.
+
+### Reproduction and limits
+
+The Draft PR linked from [#30](https://github.com/aabaa/mizar-evo/issues/30) supplies the external probe. Start from a disposable archive of the pinned main. Run the [D8 fixture](crates/mizar-driver/benches/definition_scaling.rs) with unchanged, local and dependency inputs at identical paths. Use dev-linux1, Ryzen 9 5900X, affinity 0–23, Linux 6.8.0-155, Rust/Cargo 1.99.1, locked offline release and four build jobs. Hold the performance and full-test locks. Check tmux, run status and processes before and after, sampling competing processes during execution. Sampling can miss brief activity.
+
+The runs on 18 December between 15:37 and 16:09 JST recorded no competing job across 7,901 in-process samples. The primary arms used the same instrumented binary per graph with just one lookup switched. The standalone producer check remained a scan. Cross D = 100, 250, 500, 1,000 with A = 1, 10, 100, 1,000. After timing the first Proof, rotate first, middle and last positions across three fresh-process repetitions (one site at A = 1), alternating arm order. Pair matching repetition and position. These are sampled selections, not all-sites totals. Positive, false-goal and false-dependency controls passed separately.
+
+Of 552 timing processes, 540 completed with 1,332 sampled sites (666 matched pairs), each with split Checker/Kernel and whole Proof calls. All 12 D = A = 1,000 profiles hit the 30 s limit on the first attempt. Keep their partial output separate (two sampled positions on split unchanged, one elsewhere). The two lookup counts were already resolved, so we stopped at D = 1,000. There is no product speedup claim.
+
 ## D11 · Preparing one Algorithm assertion (2026-12-18)
 
 **The selected position explains little of the cost on this input.** At 100 producer declarations (D), increasing the number of caller assertions (A) from 1 to 1,000 raised median Checker time per selected assertion from 2.804 to 103.760 ms. Checking caller references rose from 0.117 to 98.749 ms. Rebuilding the shared declaration sequence took 2.674 and 2.959 ms respectively. With 1,000 declarations, rebuilding dominated at A = 1 and 10, while checking references dominated at A = 100.

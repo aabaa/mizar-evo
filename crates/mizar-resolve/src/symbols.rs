@@ -3582,8 +3582,8 @@ impl SymbolCollectionResult {
         };
         let locals = frontend.tokens.local_declarations();
         let pairs = self.pair_local_lexical_declarations(locals, map)?;
-        // The lexer activates a functor after its consecutive property
-        // clauses. These shells have local identities but no notation.
+        // The lexer activates a functor after its consecutive correctness
+        // and property clauses. Only properties have separate local identities.
         let mut activation_ends = BTreeMap::new();
         let mut properties = BTreeSet::new();
         for block in ast
@@ -3598,9 +3598,17 @@ impl SymbolCollectionResult {
                     item
                 };
                 match item.kind() {
-                    SurfaceNodeKind::FunctorDefinition => functor = Some(item.range().end),
+                    SurfaceNodeKind::FunctorDefinition => {
+                        let means = item
+                            .child_views()
+                            .any(|n| n.kind() == &SurfaceNodeKind::FormulaDefiniens);
+                        functor = Some((item.range().end, means));
+                    }
+                    SurfaceNodeKind::CorrectnessCondition if matches!(functor, Some((_, true))) => {
+                        activation_ends.insert(functor?.0, item.range().end);
+                    }
                     SurfaceNodeKind::PropertyClause => {
-                        activation_ends.insert(functor?, item.range().end);
+                        activation_ends.insert(functor?.0, item.range().end);
                         properties.insert(item.range().start);
                     }
                     _ => functor = None,
@@ -4746,11 +4754,13 @@ impl<'a> SignatureProjectionExtractor<'a> {
     /// Extracts concrete parser-backed projections for represented shell kinds.
     #[must_use]
     pub fn extract(&self) -> Vec<SymbolDeclarationProjection> {
+        // Shell IDs are local to this collection. Replays must derive their own contexts.
+        let mut contexts = BTreeMap::new();
         let mut projections = self
             .shells
             .declarations()
             .iter()
-            .filter_map(|shell| self.extract_shell(shell))
+            .filter_map(|shell| self.extract_shell(shell, &mut contexts))
             .collect::<Vec<_>>();
         projections.sort_by(|left, right| {
             left.shell()
@@ -4761,7 +4771,11 @@ impl<'a> SignatureProjectionExtractor<'a> {
         projections
     }
 
-    fn extract_shell(&self, shell: &DeclarationShell) -> Option<SymbolDeclarationProjection> {
+    fn extract_shell(
+        &self,
+        shell: &DeclarationShell,
+        contexts: &mut BTreeMap<DeclarationShellId, String>,
+    ) -> Option<SymbolDeclarationProjection> {
         let view = self.ast.node_view(shell.node_id())?;
         match shell.kind() {
             DeclarationShellKind::Theorem => {
@@ -4774,41 +4788,41 @@ impl<'a> SignatureProjectionExtractor<'a> {
                 shell,
                 view,
                 is_attribute_pattern,
-                SymbolKind::Attribute,
-                DefinitionKind::Attribute,
+                (SymbolKind::Attribute, DefinitionKind::Attribute),
                 SymbolOverloadPolicy::Overloadable,
+                contexts,
             ),
             DeclarationShellKind::PredicateDefinition => self.pattern_projection(
                 shell,
                 view,
                 is_predicate_pattern,
-                SymbolKind::Predicate,
-                DefinitionKind::Predicate,
+                (SymbolKind::Predicate, DefinitionKind::Predicate),
                 SymbolOverloadPolicy::Overloadable,
+                contexts,
             ),
             DeclarationShellKind::FunctorDefinition => self.pattern_projection(
                 shell,
                 view,
                 is_functor_pattern,
-                SymbolKind::Functor,
-                DefinitionKind::Functor,
+                (SymbolKind::Functor, DefinitionKind::Functor),
                 SymbolOverloadPolicy::Overloadable,
+                contexts,
             ),
             DeclarationShellKind::ModeDefinition => self.pattern_projection(
                 shell,
                 view,
                 is_mode_pattern,
-                SymbolKind::Mode,
-                DefinitionKind::Mode,
+                (SymbolKind::Mode, DefinitionKind::Mode),
                 SymbolOverloadPolicy::Overloadable,
+                contexts,
             ),
             DeclarationShellKind::StructureDefinition => self.pattern_projection(
                 shell,
                 view,
                 is_structure_pattern,
-                SymbolKind::Structure,
-                DefinitionKind::Structure,
+                (SymbolKind::Structure, DefinitionKind::Structure),
                 SymbolOverloadPolicy::NonOverloadable,
+                contexts,
             ),
             DeclarationShellKind::AlgorithmDefinition => self.algorithm_projection(shell, view),
             DeclarationShellKind::AttributeRedefinition
@@ -4871,9 +4885,9 @@ impl<'a> SignatureProjectionExtractor<'a> {
         shell: &DeclarationShell,
         view: SurfaceNodeView<'_>,
         is_pattern: fn(&SurfaceNodeKind) -> bool,
-        symbol_kind: SymbolKind,
-        definition_kind: DefinitionKind,
+        (symbol_kind, definition_kind): (SymbolKind, DefinitionKind),
         overload_policy: SymbolOverloadPolicy,
+        contexts: &mut BTreeMap<DeclarationShellId, String>,
     ) -> Option<SymbolDeclarationProjection> {
         let pattern = first_child_matching(view, is_pattern).unwrap_or(view);
         let spelling = if symbol_kind == SymbolKind::Attribute {
@@ -5157,7 +5171,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
         let functor_signature_key = match (symbol_kind, definition_kind) {
             (SymbolKind::Functor, DefinitionKind::Functor)
             | (SymbolKind::Predicate, DefinitionKind::Predicate) => {
-                self.functor_signature_key(shell, view, &notation, None)
+                self.functor_signature_key(shell, view, &notation, None, contexts)
             }
             _ => None,
         };
@@ -5198,11 +5212,19 @@ impl<'a> SignatureProjectionExtractor<'a> {
         view: SurfaceNodeView<'_>,
         pattern: &str,
         arity: Option<u32>,
+        contexts: &mut BTreeMap<DeclarationShellId, String>,
     ) -> Option<FunctorSignatureKey> {
         if view.kind() == &SurfaceNodeKind::FunctorDefinition {
             let return_type = first_child_matching(view, is_type_expression)?;
+            let argument_context = match self.definition_context_block(shell) {
+                Some(block) => contexts
+                    .entry(block.id())
+                    .or_insert_with(|| self.definition_context_key(block))
+                    .clone(),
+                None => "_".to_owned(),
+            };
             return Some(FunctorSignatureKey {
-                argument_context: self.definition_context_key(shell),
+                argument_context,
                 pattern: pattern.to_owned(),
                 arity,
                 return_type: Some(normalized_token_shape(return_type)),
@@ -5376,10 +5398,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
         ))
     }
 
-    fn definition_context_key(&self, shell: &DeclarationShell) -> String {
-        let Some(block) = self.definition_context_block(shell) else {
-            return "_".to_owned();
-        };
+    fn definition_context_key(&self, block: &DeclarationShell) -> String {
         let Some(block_view) = self.ast.node_view(block.node_id()) else {
             return "_".to_owned();
         };

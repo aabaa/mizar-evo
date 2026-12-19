@@ -188,6 +188,13 @@ static distinctions. A nested claim becomes visible after its block.
 Keep local references separate from earlier item citations and close every
 block with one `thus thesis` and optional `by`. Reject unsupported steps.
 
+For a `means` Functor, `DefinitionItem::correctness` keeps separate existence
+and uniqueness steps on the immediate owner. Resolve `by` and proof blocks
+in its original context with the pending name and label removed. Each block
+starts with fresh local labels. Candidate set slots follow the formals and
+precede source quantifiers. Match the uniqueness assumption against the two
+candidate conditions in order, including their dependent result guards.
+
 ### Signed registration views
 
 Conditional and functorial registrations keep their resolved subject and lower
@@ -233,9 +240,16 @@ Status markers, implicit justifications and lemma interfaces cannot supply
 imported theorem slots. Earlier local labels take priority over imported theorems.
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
-Resolve the complete formula and citation against the locked source. Replay
-the mathematical origins of the selected terms, law and preceding claims in one signature.
-Quantified set goals can use the mathematical part of a mixed module.
+Resolve the complete formula and every citation against the locked source. Replay
+the mathematical origins of selected terms, laws and preceding claims in one signature.
+Quantified set goals can cite multiple imported public predicate definitions and
+explicitly justified public theorems, including those in mixed modules.
+`DefinitionSequence::assertion_citations` preserves each simple or qualified site
+in order with its original symbol entry and replay slot. Aliases and re-exports
+share the slot. `assertion` projects the first slot and the goal for inspection.
+Use the least directly cited original module ID as the sequence source.
+For other direct origins, authenticate public registrations through the
+caller's locked imports. Each producer can use only its own visible rules.
 Replay each staged dependency Algorithm at its declaration under the owner's
 imports and bindings. Check types and writes through the final return.
 Follow calls to earlier checked declarations, including imported bodies
@@ -244,10 +258,15 @@ Independently traverse every body and compare its direct assertion sites in
 order with the emitted goals. Require the same original declaration, statement
 position, formula, justification, input binders and preceding facts.
 Reject nested assertions and missing, duplicate or reordered obligations.
-If the cited module contains an assertion, `check_set_module` checks the
-entire caller. Unsupported caller syntax, including the selected quantifier,
-can stop collection before proof. Replay checks assertions in mathematical
-dependencies before the goal. Algorithm bodies supply no mathematical premises.
+Check dependency assertions before the selected goal for both direct and
+indirect citations. Whole-entry staging retains the executable check.
+A quantified checkpoint checks references across the module and abstracts
+current values by lexical binding. Check writes in its body up to the site
+and through enclosing loops for mutable targets and set operands.
+Refuse reads and writes that would substitute an outer declaration for an
+unrepresented loop index, element or `processed` binder.
+No caller transitions or dependency assertions become premises.
+Individual success grants no execution authority.
 
 For a named predicate, collect single-citation claims and transitions in the
 same statement list, back to the nearest plain const or unsupported control.
@@ -265,7 +284,8 @@ Neither rule takes intervening assertions as premises.
 
 Keep private dependencies in the Kernel sequence. A hidden Structure retains
 its slot and fields. Only visible names participate in collision checks.
-Imported producers with private existential registrations remain unsupported.
+Private existential registrations remain local to the sequence source.
+They are unsupported in other replayed modules.
 `DefinitionSequence::imports_registration` records visibility by importer
 and original symbol. It grants no admission.
 After [admission](../../mizar-proof/en/status.md#imported-registration-evidence),
