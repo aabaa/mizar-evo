@@ -14,6 +14,9 @@ pub(crate) struct Parser {
     pub(super) events: SyntaxEventSink,
     pub(super) token_node_ids: Vec<SurfaceBuilderNodeId>,
     pub(super) diagnostics: Vec<SyntaxDiagnostic>,
+    // Only openers have entries. The prepass replaces EOF with tentative matches.
+    pub(super) block_ends: Vec<Option<usize>>,
+    pub(super) first_unclosed: Option<usize>,
     pub(super) fixity: BTreeMap<Arc<str>, Vec<OperatorFixityEntry>>,
     pub(super) trivia: SurfaceTriviaBuilder,
     pub(super) template_definition_depth: usize,
@@ -37,6 +40,8 @@ impl Parser {
         }
         Self {
             events: SyntaxEventSink::new(request.source_id),
+            block_ends: crate::sync::initial_block_ends(&request.tokens),
+            first_unclosed: None,
             request,
             token_node_ids: Vec::new(),
             diagnostics: Vec::new(),

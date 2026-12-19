@@ -1454,7 +1454,10 @@ look ahead once without consuming tokens. Skip attachment annotations and comple
 nested blocks. Require a same-depth `end;` before a declaration, correctness clause,
 item, unrelated case branch or EOF. Check for nonempty, matched parentheses on
 `@eval` and `@show_type`. Read each diagnostic as a separate proof statement.
-Keep definition synchronization on uncertainty or a prepass missing `end`.
+When a later block is unclosed, apply the same local check even to a bare
+leading `let` if the proof closes before the first unmatched opener. Keep
+definition synchronization on uncertainty, including an unclosed enclosing
+definition or an incomplete annotation. Token balance alone cannot certify a proof.
 
 Task 23 recovery reuses existing diagnostics. Missing attribute labels,
 subjects, and patterns use `MalformedTermExpression` plus `MissingTerm`.

@@ -7,7 +7,6 @@ use crate::{
 };
 use mizar_session::{SourceAnchor, SourceRange};
 use mizar_syntax::{SyntaxDiagnostic, SyntaxDiagnosticCode, SyntaxRecoveryKind};
-use std::sync::Arc;
 
 impl Parser {
     pub(super) fn recover_syntax(&mut self) -> RecoveryOutcome {
@@ -65,6 +64,10 @@ impl Parser {
         self.add_recovery_node(SyntaxRecoveryKind::MissingStringLiteral, span, Vec::new());
     }
 
+    pub(super) fn opens_recovery_block_at(&self, position: usize) -> bool {
+        self.block_ends.get(position).is_some_and(Option::is_some)
+    }
+
     fn recover_block_ends(&mut self) -> RecoveryOutcome {
         let tokens = self.request.tokens.clone();
         let mut stack = Vec::new();
@@ -73,13 +76,14 @@ impl Parser {
 
         while let Some(token) = cursor.current() {
             let boundary = sync::boundary_at(&cursor, sync_set);
-            if sync::opens_recovery_block_at(&tokens, cursor.position()) {
-                stack.push(BlockStart {
-                    keyword: token.text.clone(),
-                    span: token.span,
-                });
-            } else if boundary == Some(SynchronizationBoundary::EndKeyword) && stack.pop().is_none()
-            {
+            if self.opens_recovery_block_at(cursor.position()) {
+                stack.push(cursor.position());
+            } else if boundary == Some(SynchronizationBoundary::EndKeyword) {
+                if let Some(opener) = stack.pop() {
+                    self.block_ends[opener] = Some(cursor.position());
+                    cursor.advance();
+                    continue;
+                }
                 self.diagnostics.push(
                     SyntaxDiagnostic::new(
                         SyntaxDiagnosticCode::UnrecoverableInput,
@@ -95,25 +99,14 @@ impl Parser {
             cursor.advance();
         }
 
-        if !stack.is_empty() {
-            let offset = tokens.last().map_or(0, |token| token.span.end);
-            self.recover_missing_ends(&mut stack, offset);
-        }
-
-        RecoveryOutcome::Recovered
-    }
-
-    fn recover_missing_ends(&mut self, stack: &mut Vec<BlockStart>, insertion_offset: usize) {
-        while let Some(block) = stack.pop() {
-            let span = SourceRange {
-                source_id: self.request.source_id,
-                start: insertion_offset,
-                end: insertion_offset,
-            };
+        self.first_unclosed = stack.first().copied();
+        for opener in stack.into_iter().rev() {
+            let block = &tokens[opener];
+            let span = cursor.eof_range();
             self.diagnostics.push(
                 SyntaxDiagnostic::new(
                     SyntaxDiagnosticCode::MissingEnd,
-                    format!("missing `end` for `{}` block", block.keyword),
+                    format!("missing `end` for `{}` block", block.text),
                     span,
                 )
                 .with_secondary([SourceAnchor::Range(block.span)])
@@ -121,6 +114,7 @@ impl Parser {
             );
             self.add_recovery_node(SyntaxRecoveryKind::MissingEnd, span, Vec::new());
         }
+        RecoveryOutcome::Recovered
     }
 }
 
@@ -128,10 +122,4 @@ impl Parser {
 pub(super) enum RecoveryOutcome {
     Recovered,
     Unrecoverable,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct BlockStart {
-    keyword: Arc<str>,
-    span: SourceRange,
 }

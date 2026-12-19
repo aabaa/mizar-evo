@@ -5,7 +5,7 @@ use crate::{
     event::SyntaxEvent,
     grammar::Parser,
     path::ParsedPathNode,
-    sync::{self, is_top_level_item_keyword},
+    sync::is_top_level_item_keyword,
 };
 use mizar_session::{SourceAnchor, SourceRange};
 use mizar_syntax::{
@@ -2647,13 +2647,13 @@ impl Parser {
             && cursor
                 .checked_sub(2)
                 .is_some_and(|kw| self.is_reserved_word_at(kw, "uniqueness"))
-            && !self
-                .diagnostics
-                .iter()
-                .any(|d| d.code == SyntaxDiagnosticCode::MissingEnd);
-        // Keep the leading-let path for bare introductions. Resolve any
-        // newly ambiguous head once, including an annotated introduction.
-        let leading_let = uniqueness && self.is_reserved_word_at(cursor, "let");
+            && self.first_unclosed.is_none_or(|first| {
+                // A later unmatched opener cannot truncate this closed prefix.
+                // Balance alone does not rule out an intervening declaration.
+                self.block_ends[cursor - 1].is_some_and(|end| end < first)
+            });
+        let leading_let =
+            uniqueness && self.first_unclosed.is_none() && self.is_reserved_word_at(cursor, "let");
         let mut local_end = false;
         while cursor < self.request.tokens.len() {
             if self.is_end_keyword_at(cursor)
@@ -2672,7 +2672,12 @@ impl Parser {
                     break;
                 }
                 if !(local_end || leading_let && introduction && head == cursor) {
-                    if !self.has_local_uniqueness_end(head) {
+                    let start = if self.first_unclosed.is_some() {
+                        cursor
+                    } else {
+                        head
+                    };
+                    if !self.has_local_uniqueness_end(start) {
                         break;
                     }
                     local_end = true;
@@ -2712,9 +2717,49 @@ impl Parser {
     }
 
     fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
+        let recovering = self.first_unclosed.is_some();
+        let mut annotation_closes = Vec::new();
         let mut depth = 0;
         let mut case_head = None;
         for cursor in start..self.request.tokens.len() {
+            // Check attachment delimiters in this pass. Host recovery can
+            // otherwise scan the same malformed identifier tail at each token.
+            if recovering {
+                if annotation_closes.is_empty() && self.is_reserved_symbol_at(cursor, "@[") {
+                    annotation_closes.push("]");
+                    continue;
+                }
+                if self.is_reserved_symbol_at(cursor, "(")
+                    && (annotation_closes.last() == Some(&"]")
+                        || self
+                            .annotation_marker_text_at(cursor - 1)
+                            .is_some_and(|m| !is_standalone_diagnostic_annotation_marker(m)))
+                {
+                    annotation_closes.push(")");
+                    continue;
+                }
+                if let Some(&close) = annotation_closes.last() {
+                    if self.is_reserved_symbol_at(cursor, close) {
+                        if self.is_reserved_symbol_at(cursor - 1, "@[")
+                            || self.is_reserved_symbol_at(cursor - 1, "(")
+                        {
+                            return false;
+                        }
+                        annotation_closes.pop();
+                    } else if self.is_annotation_argument_token_at(cursor)
+                        || self.is_solver_name_at(cursor)
+                    {
+                        if self.is_annotation_argument_token_at(cursor - 1) {
+                            return false;
+                        }
+                    } else if !self.is_reserved_symbol_at(cursor, ",")
+                        && !self.is_reserved_symbol_at(cursor, ":")
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+            }
             if self.is_end_keyword_at(cursor) {
                 if !self.is_semicolon_at(cursor + 1) {
                     return false;
@@ -2728,7 +2773,7 @@ impl Parser {
 
             // Check the diagnostic's nonempty delimiters here. The statement
             // parser owns the term and leaves the following statement untouched.
-            if depth == 0
+            if (depth == 0 || recovering)
                 && self.is_standalone_diagnostic_annotation_start_at(cursor)
                 && self
                     .predicate_parentheses_end_at(cursor + 1)
@@ -2766,7 +2811,7 @@ impl Parser {
             {
                 return false;
             }
-            if sync::opens_recovery_block_at(tokens, cursor) {
+            if self.opens_recovery_block_at(cursor) {
                 depth += 1;
             }
         }
@@ -10406,6 +10451,7 @@ impl Parser {
             .len();
         let diagnostic_count = self.diagnostics.len();
         let recovery_count = self.events.recovery_node_ids().len();
+        let first_unclosed = self.first_unclosed;
         let trivia = self.trivia.clone();
         let accepted = parse(self)
             && self.diagnostics.len() == diagnostic_count
@@ -10413,6 +10459,7 @@ impl Parser {
         if !accepted {
             self.events.builder.truncate_after(last_node);
             self.diagnostics.truncate(diagnostic_count);
+            self.first_unclosed = first_unclosed;
             self.trivia = trivia;
             for child in self
                 .events
@@ -13483,7 +13530,7 @@ impl Parser {
 
             if self.is_end_keyword_at(cursor) && nested_depth > 0 {
                 nested_depth -= 1;
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 nested_depth += 1;
             }
             cursor += 1;
@@ -13579,7 +13626,7 @@ impl Parser {
                     self.diagnose_missing_semicolon(semicolon);
                     return self.emit_placeholder_item(position, semicolon);
                 }
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -13984,6 +14031,10 @@ impl Parser {
     }
 
     fn add_missing_end(&mut self, opener: usize, position: usize) -> SurfaceBuilderNodeId {
+        self.first_unclosed = Some(
+            self.first_unclosed
+                .map_or(opener, |first| first.min(opener)),
+        );
         if !self.has_missing_end_diagnostic(opener, position) {
             self.diagnose_missing_end(opener, position);
         }
@@ -13995,6 +14046,9 @@ impl Parser {
     }
 
     fn has_missing_end_diagnostic(&self, opener: usize, position: usize) -> bool {
+        if position == self.request.tokens.len() && self.block_ends[opener] == Some(position) {
+            return true;
+        }
         let primary = self.zero_range_at(position);
         let opener_span = self.request.tokens[opener].span;
         self.diagnostics.iter().any(|diagnostic| {
@@ -14882,7 +14936,7 @@ impl Parser {
                         semicolon.min(self.request.tokens.len())
                     };
                 }
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -14934,8 +14988,7 @@ impl Parser {
     fn should_parse_module_skeleton(&self) -> bool {
         self.first_item_start_position().is_some_and(|first_start| {
             first_start == 0
-                || !(0..first_start)
-                    .any(|position| sync::opens_recovery_block_at(&self.request.tokens, position))
+                || !(0..first_start).any(|position| self.opens_recovery_block_at(position))
         })
     }
 
@@ -15775,7 +15828,7 @@ impl Parser {
                 cursor += 1;
                 continue;
             }
-            if delimiters_clear && sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            if delimiters_clear && self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
                 cursor += 1;
                 continue;
@@ -15836,7 +15889,7 @@ impl Parser {
                     cursor += 1;
                     continue;
                 }
-                if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+                if self.opens_recovery_block_at(cursor) {
                     block_depth += 1;
                     cursor += 1;
                     continue;
@@ -15893,7 +15946,7 @@ impl Parser {
                     cursor += 1;
                     continue;
                 }
-                if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+                if self.opens_recovery_block_at(cursor) {
                     block_depth += 1;
                     cursor += 1;
                     continue;
@@ -16538,7 +16591,7 @@ impl Parser {
                 continue;
             }
 
-            if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -16548,8 +16601,7 @@ impl Parser {
     }
 
     fn opens_definition_content_placeholder_block_at(&self, position: usize) -> bool {
-        sync::opens_recovery_block_at(&self.request.tokens, position)
-            || self.is_reserved_word_at(position, "struct")
+        self.opens_recovery_block_at(position) || self.is_reserved_word_at(position, "struct")
     }
 
     fn structure_pattern_boundary_at(&self, position: usize) -> usize {

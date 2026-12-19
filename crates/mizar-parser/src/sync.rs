@@ -116,41 +116,41 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
-pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
-    let Some(token) = tokens.get(position) else {
-        return false;
-    };
-    if token.kind != ParserTokenKind::ReservedWord {
-        return false;
-    }
-    let cursor = TokenCursor::at(token.span.source_id, tokens, position);
-
-    match token.text.as_ref() {
-        "algorithm" | "definition" | "registration" | "proof" | "now" | "hereby" | "case"
-        | "suppose" | "while" | "match" | "claim" | "struct" => true,
-        "inherit" => looks_like_inherit_where_block(&cursor),
-        "if" => looks_like_algorithm_if_block(&cursor),
-        "for" => looks_like_algorithm_for_loop(&cursor),
-        "otherwise" => follows_completed_match_case(&cursor),
-        _ => false,
-    }
-}
-
-fn looks_like_inherit_where_block(cursor: &TokenCursor<'_>) -> bool {
-    let mut cursor = cursor.clone();
-    while let Some(token) = cursor.current() {
-        if is_reserved_word_token(token, "where") {
-            return true;
-        }
+pub(super) fn initial_block_ends(tokens: &[ParserToken]) -> Vec<Option<usize>> {
+    let mut ends = vec![None; tokens.len()];
+    // Summarize both lookaheads once, even for a run of malformed heads.
+    let (mut has_do, mut has_where) = (false, false);
+    for (position, token) in tokens.iter().enumerate().rev() {
         if is_reserved_symbol_token(token, ";") || is_reserved_word_token(token, "end") {
-            return false;
+            has_do = false;
+            has_where = false;
         }
-        cursor.advance();
+        if token.kind != ParserTokenKind::ReservedWord {
+            continue;
+        }
+        let cursor = TokenCursor::at(token.span.source_id, tokens, position);
+        let opens = match token.text.as_ref() {
+            "algorithm" | "definition" | "registration" | "proof" | "now" | "hereby" | "case"
+            | "suppose" | "while" | "match" | "claim" | "struct" => true,
+            "inherit" => has_where,
+            "if" => looks_like_algorithm_if_block(&cursor, has_do),
+            "for" => looks_like_algorithm_for_loop(&cursor, has_do),
+            "otherwise" => follows_completed_match_case(&cursor),
+            _ => false,
+        };
+        if opens {
+            ends[position] = Some(tokens.len());
+        }
+        if is_top_level_item_keyword(token, cursor.peek(1)) {
+            has_do = false;
+        }
+        has_do |= token.text.as_ref() == "do";
+        has_where |= token.text.as_ref() == "where";
     }
-    false
+    ends
 }
 
-fn looks_like_algorithm_if_block(cursor: &TokenCursor<'_>) -> bool {
+fn looks_like_algorithm_if_block(cursor: &TokenCursor<'_>, has_do: bool) -> bool {
     let Some(previous) = cursor.previous() else {
         return false;
     };
@@ -176,27 +176,10 @@ fn looks_like_algorithm_if_block(cursor: &TokenCursor<'_>) -> bool {
     {
         return true;
     }
-    has_statement_body_marker_before_boundary(cursor)
+    has_do
 }
 
-fn has_statement_body_marker_before_boundary(cursor: &TokenCursor<'_>) -> bool {
-    let mut lookahead = 1;
-    while let Some(token) = cursor.token_at(cursor.position() + lookahead) {
-        if is_reserved_word_token(token, "do") {
-            return true;
-        }
-        if is_reserved_word_token(token, "end")
-            || (token.kind == ParserTokenKind::ReservedSymbol && token.text.as_ref() == ";")
-            || is_top_level_item_keyword(token, cursor.token_at(cursor.position() + lookahead + 1))
-        {
-            return false;
-        }
-        lookahead += 1;
-    }
-    false
-}
-
-fn looks_like_algorithm_for_loop(cursor: &TokenCursor<'_>) -> bool {
+fn looks_like_algorithm_for_loop(cursor: &TokenCursor<'_>, has_do: bool) -> bool {
     if let (Some(identifier), Some(next)) = (cursor.peek(1), cursor.peek(2))
         && identifier.kind == ParserTokenKind::Identifier
     {
@@ -222,7 +205,7 @@ fn looks_like_algorithm_for_loop(cursor: &TokenCursor<'_>) -> bool {
         }
     }
 
-    has_statement_body_marker_before_boundary(cursor)
+    has_do
 }
 
 fn follows_completed_match_case(cursor: &TokenCursor<'_>) -> bool {
@@ -319,19 +302,22 @@ mod tests {
 
     #[test]
     fn block_openers_are_contextual_for_formula_keywords() {
+        let opens = |tokens: &[ParserToken], index: usize| {
+            super::initial_block_ends(tokens)[index].is_some()
+        };
         let source_id = source_id();
         let formula_if = vec![
             token(ParserTokenKind::Identifier, "P", 0, 1),
             token(ParserTokenKind::ReservedWord, "if", 2, 4),
             token(ParserTokenKind::Identifier, "Q", 5, 6),
         ];
-        assert!(!super::opens_recovery_block_at(&formula_if, 1));
+        assert!(!opens(&formula_if, 1));
 
         let algorithm_if = vec![
             token(ParserTokenKind::ReservedWord, "algorithm", 0, 9),
             token(ParserTokenKind::ReservedWord, "if", 10, 12),
         ];
-        assert!(super::opens_recovery_block_at(&algorithm_if, 1));
+        assert!(opens(&algorithm_if, 1));
 
         let statement_list_if = vec![
             token(ParserTokenKind::Identifier, "x", 0, 1),
@@ -340,21 +326,21 @@ mod tests {
             token(ParserTokenKind::Identifier, "P", 6, 7),
             token(ParserTokenKind::ReservedWord, "do", 8, 10),
         ];
-        assert!(super::opens_recovery_block_at(&statement_list_if, 2));
+        assert!(opens(&statement_list_if, 2));
 
         let range_for = vec![
             token(ParserTokenKind::ReservedWord, "for", 0, 3),
             token(ParserTokenKind::Identifier, "i", 4, 5),
             token(ParserTokenKind::ReservedSymbol, "=", 6, 7),
         ];
-        assert!(super::opens_recovery_block_at(&range_for, 0));
+        assert!(opens(&range_for, 0));
 
         let collection_for = vec![
             token(ParserTokenKind::ReservedWord, "for", 0, 3),
             token(ParserTokenKind::Identifier, "x", 4, 5),
             token(ParserTokenKind::ReservedWord, "in", 6, 8),
         ];
-        assert!(super::opens_recovery_block_at(&collection_for, 0));
+        assert!(opens(&collection_for, 0));
 
         let malformed_head_for = vec![
             token(ParserTokenKind::ReservedWord, "for", 0, 3),
@@ -363,14 +349,14 @@ mod tests {
             token(ParserTokenKind::Identifier, "Items", 14, 19),
             token(ParserTokenKind::ReservedWord, "do", 20, 22),
         ];
-        assert!(super::opens_recovery_block_at(&malformed_head_for, 0));
+        assert!(opens(&malformed_head_for, 0));
 
         let quantifier_for = vec![
             token(ParserTokenKind::ReservedWord, "for", 0, 3),
             token(ParserTokenKind::Identifier, "x", 4, 5),
             token(ParserTokenKind::ReservedWord, "holds", 6, 11),
         ];
-        assert!(!super::opens_recovery_block_at(&quantifier_for, 0));
+        assert!(!opens(&quantifier_for, 0));
 
         let malformed_head_without_do = vec![
             token(ParserTokenKind::ReservedWord, "for", 0, 3),
@@ -379,23 +365,30 @@ mod tests {
             token(ParserTokenKind::Identifier, "Items", 14, 19),
             token(ParserTokenKind::ReservedSymbol, ";", 19, 20),
         ];
-        assert!(!super::opens_recovery_block_at(
-            &malformed_head_without_do,
-            0
-        ));
+        assert!(!opens(&malformed_head_without_do, 0));
+
+        // A declaration stops the do search. Only end and ; stop where.
+        let heads = [
+            "inherit", "for", "theorem", "where", "do", "inherit", "end", "where",
+        ]
+        .map(|word| token(ParserTokenKind::ReservedWord, word, 0, word.len()));
+        let ends = super::initial_block_ends(&heads);
+        assert_eq!(ends[0], Some(heads.len()));
+        assert_eq!(ends[1], None);
+        assert_eq!(ends[5], None);
 
         let formula_otherwise = vec![
             token(ParserTokenKind::Identifier, "x", 0, 1),
             token(ParserTokenKind::ReservedWord, "otherwise", 2, 11),
         ];
-        assert!(!super::opens_recovery_block_at(&formula_otherwise, 1));
+        assert!(!opens(&formula_otherwise, 1));
 
         let match_otherwise = vec![
             token(ParserTokenKind::ReservedWord, "end", 0, 3),
             token(ParserTokenKind::ReservedSymbol, ";", 3, 4),
             token(ParserTokenKind::ReservedWord, "otherwise", 5, 14),
         ];
-        assert!(super::opens_recovery_block_at(&match_otherwise, 2));
+        assert!(opens(&match_otherwise, 2));
 
         assert_eq!(formula_if[0].span.source_id, source_id);
     }

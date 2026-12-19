@@ -53,6 +53,9 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   現在の stack は top-level block と、それ自身の `end` を持つ algorithm control block を
   含む。parser task 33 は `if`、`while`、`for`、`match` の concrete statement-list
   recovery を所有し、recovery prepass は block-end matching 用の浅い構文 mirror を保つ。
+  逆向きの走査で `do` と `where` の有無をそれぞれの境界まで調べる。順方向の
+  スタック走査は開始位置ごとに暫定の終端または EOF をその解析中だけ記録する。
+  一意性証明の実際の境界は[文法側](./grammar.md)で確認する。
   `for` は `for <identifier> = ...` / `for <identifier> in ...` の loop 風 token shape と、
   次の境界より前に `do` body marker が現れる malformed-head shape で開く。これにより
   formula quantifier が block end を消費しないようにする。`if` は明らかな
