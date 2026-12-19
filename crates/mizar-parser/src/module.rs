@@ -2647,11 +2647,9 @@ impl Parser {
             && cursor
                 .checked_sub(2)
                 .is_some_and(|kw| self.is_reserved_word_at(kw, "uniqueness"))
-            && self.first_unclosed.is_none_or(|first| {
-                // A later unmatched opener cannot truncate this closed prefix.
-                // Balance alone does not rule out an intervening declaration.
-                self.block_ends[cursor - 1].is_some_and(|end| end < first)
-            });
+            // An unclosed enclosing definition does not invalidate this proof's
+            // tentative close. The local scan still rejects competing heads.
+            && self.block_ends[cursor - 1].is_some_and(|end| end < self.request.tokens.len());
         let leading_let =
             uniqueness && self.first_unclosed.is_none() && self.is_reserved_word_at(cursor, "let");
         let mut local_end = false;
@@ -3190,6 +3188,12 @@ impl Parser {
         }
 
         while cursor < self.request.tokens.len() && !self.is_end_keyword_at(cursor) {
+            if self
+                .item_head_position(cursor)
+                .is_some_and(|head| self.is_reserved_word_at(head, "definition"))
+            {
+                break;
+            }
             let content =
                 if parsing_leading_template_parameters && self.is_reserved_word_at(cursor, "let") {
                     self.parse_template_parameter_at(cursor)

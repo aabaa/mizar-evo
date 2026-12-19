@@ -1201,6 +1201,119 @@ mod comment_metadata {
     }
 
     #[test]
+    fn closed_uniqueness_survives_an_unclosed_outer_definition() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+        use mizar_session::SourceAnchor;
+
+        let fixture = PackageFixture::new();
+        let prefix = concat!(
+            "definition\n  let x be set;\n",
+            "  func Keep: keep(x) -> set means it = x;\n",
+            "  existence proof\n    take x;\n    thus thesis;\n  end;\n",
+            "  uniqueness proof\n    let u,v be set;\n",
+            "    assume u = x;\n    assume v = x;\n    thus u = v;\n  end;\n",
+        );
+        let closed = format!("{prefix}end;\n");
+        let (baseline, _) = capture(&fixture, &closed);
+        assert!(baseline.diagnostics.is_empty());
+        let proof_start = prefix.find("uniqueness proof").unwrap() + "uniqueness ".len();
+        let proof_range = proof_start..prefix.trim_end().len() - 1;
+
+        for suffix in [
+            "definition\nend;\n",
+            "definition\n",
+            "@[mark] definition\nend;\n",
+        ] {
+            let text = format!("{prefix}{suffix}");
+            fixture.write("src/metadata.miz", &text);
+            let output = run_frontend(&fixture, "src/metadata.miz", ProviderSchedule::InOrder);
+            let fresh = run_frontend(&fixture, "src/metadata.miz", ProviderSchedule::InOrder);
+            let restored = FrontendOutput::from_canonical_disk_bytes(
+                &output.canonical_disk_bytes().unwrap(),
+                fresh.source.source_id,
+                &fixture.request("src/metadata.miz").input,
+            );
+            assert_eq!(restored, Some(fresh));
+            let key = output.cache_keys.ast.as_ref().unwrap();
+            assert_eq!(
+                key.parser_version.version.as_ref(),
+                "mizar-parser/surface-ast-v37"
+            );
+            let mut old = key.clone();
+            old.parser_version.version = Arc::from("mizar-parser/surface-ast-v36");
+            assert_ne!(key.stable_hash(), old.stable_hash());
+
+            let ast = output.ast.as_ref().unwrap();
+            let proof = ast
+                .node_views()
+                .find(|n| n.syntax_kind() == ProofBlock && n.range().start == proof_start)
+                .unwrap();
+            assert_eq!(
+                proof.range().start..proof.range().end,
+                proof_range,
+                "{text}"
+            );
+            assert!(!proof.is_recovered());
+            assert_eq!(
+                proof
+                    .child_views()
+                    .map(|n| n.syntax_kind())
+                    .collect::<Vec<_>>(),
+                [
+                    Token,
+                    LetStatement,
+                    AssumptionStatement,
+                    AssumptionStatement,
+                    ConclusionStatement,
+                    Token
+                ]
+            );
+            assert_eq!(
+                owner(ast, LetStatement, prefix.find("let u").unwrap()),
+                Some(ProofBlock)
+            );
+            assert_eq!(
+                owner(ast, DefinitionBlockItem, prefix.len()),
+                Some(ItemList)
+            );
+            assert!(
+                output
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.code == DiagnosticCode::Syntax("missing_end".into()))
+                    .all(
+                        |d| matches!(d.secondary.as_slice(), [SourceAnchor::Range(r)]
+                    if &text[r.start..r.end] == "definition")
+                    ),
+                "{text}"
+            );
+            assert!(
+                output.diagnostics.iter().any(|d| d.code
+                    == DiagnosticCode::Syntax("missing_end".into())
+                    && matches!(d.secondary.as_slice(), [SourceAnchor::Range(r)] if r.start == 0)
+                    && matches!(d.location, DiagnosticLocation::SourceRange(r)
+                        if r.start == prefix.len())),
+                "{text}"
+            );
+
+            // Root lists tokens for compatibility; only non-Root edges own syntax.
+            let mut parents = std::collections::HashMap::new();
+            for parent in ast.node_views().filter(|n| n.syntax_kind() != Root) {
+                for child in parent.children() {
+                    assert!(parents.insert(*child, parent.id()).is_none(), "{text}");
+                }
+            }
+            let token = ast
+                .token_views()
+                .find(|n| n.range().start == prefix.find("let u").unwrap())
+                .unwrap();
+            assert!(parents.contains_key(&token.id()));
+            assert!(ast.root_view().unwrap().children().contains(&token.id()));
+        }
+    }
+
+    #[test]
     fn uniqueness_recovery_keeps_the_original_definition_boundaries() {
         use SyntaxKind::*;
         use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
@@ -1251,7 +1364,6 @@ mod comment_metadata {
 
         for (proof_end, definition_end, later, after) in [
             ("", "end; ", true, ItemList),
-            ("end; ", "", false, ItemList),
             ("", "", true, DefinitionBlockItem),
         ] {
             let text = format!("{UNIQUENESS}{intro}{proof_end}{LATER}{definition_end}{AFTER}");
@@ -1259,6 +1371,43 @@ mod comment_metadata {
             let parameter = owner(&ast, DefinitionParameter, text.find(intro).unwrap());
             assert_eq!(parameter, Some(DefinitionBlockItem));
         }
+
+        // EN §§12.7, 16.8: only the definition lacks an end. A theorem is
+        // legal definition content and cannot force recovery to module scope.
+        let text = format!("{UNIQUENESS}{intro}end; {LATER}{AFTER}");
+        fixture.write("src/recovery.miz", &text);
+        let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+        let missing = output
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == DiagnosticCode::Syntax("missing_end".into()))
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 1);
+        assert!(matches!(missing[0].location,
+            DiagnosticLocation::SourceRange(r) if r.start == text.len() && r.end == text.len()));
+        assert!(matches!(missing[0].secondary.as_slice(),
+            [mizar_session::SourceAnchor::Range(r)] if r.start == 0 && r.end == "definition".len()));
+        let ast = output.ast.unwrap();
+        assert_eq!(
+            owner(&ast, LetStatement, text.find(intro).unwrap()),
+            Some(ProofBlock)
+        );
+        assert_eq!(
+            owner(&ast, FunctorDefinition, text.find(LATER).unwrap()),
+            Some(DefinitionBlockItem)
+        );
+        assert_eq!(
+            owner(&ast, TheoremItem, text.find(AFTER).unwrap()),
+            Some(DefinitionBlockItem)
+        );
+        assert!(
+            ast.node_views()
+                .filter(|n| n.syntax_kind() == ProofBlock)
+                .all(|n| n.child_views().all(|child| !matches!(
+                    child.kind(),
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingEnd)
+                )))
+        );
 
         // The spare end after Later balances the count, even with a complete nested proof.
         for (step, kind) in [
