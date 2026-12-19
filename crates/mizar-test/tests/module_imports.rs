@@ -956,6 +956,121 @@ fn algorithm_assertion_checks_quantifier_scope() {
     check("for u,v being set holds (same u,v) by Guarded", unproved);
 }
 
+// EN §§12.6.1, 20.4.2. One original, two obligations and two different goals.
+#[test]
+fn linked_assertions_keep_separate_goals_and_release_checks() {
+    use mizar_checker::source_sequent::{DefinitionRole, check_assertion_instance};
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let data = "definition let x,y be set; pred Match: same(x,y) means x = y; end;
+        definition let x be set; algorithm identity(x) -> set do
+        assert x = x; assert x = x; return x; end; end;";
+    w.write("app/src/data.miz", data);
+    w.write(
+        "app/src/laws.miz",
+        "import .data;
+        theorem Guarded: for x,y being set st x = y holds (same x,y) by Match;",
+    );
+    let facade = "import .laws; export laws;";
+    w.write("app/src/facade.miz", facade);
+    let client = "import .data, .facade as L;
+        definition let a be set; algorithm decide(a) -> set do
+        assert for u,v being set st u = v holds (same u,v) by L.Guarded;
+        assert for u,v being set holds (same u,v) by L.Guarded; return a; end; end;";
+    let cold = predicate_client(&w, client);
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    let summaries = |graph: &ModuleResolver| {
+        std::iter::once(graph.summary())
+            .chain(graph.imports().summaries())
+            .map(|s| mizar_artifact::module_summary::write_module_summary(s).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let bytes = summaries(&cold);
+    assert_eq!(bytes, summaries(&warm));
+    for view in cold.import_views() {
+        assert_eq!(cold.source(view.module()), warm.source(view.module()));
+    }
+    let policy = VerifierPolicy::release();
+    let check = |graph: &ModuleResolver, index: usize, policy: &VerifierPolicy| {
+        let (entry, _) = graph.source(graph.entry()).unwrap();
+        let mut sites = entry
+            .arena()
+            .iter()
+            .filter(|(_, n)| n.kind() == &K::AssertStatement)
+            .collect::<Vec<_>>();
+        sites.sort_by_key(|(_, n)| match n.origin().anchor() {
+            mizar_session::SourceAnchor::Range(r) => r.start,
+            _ => panic!("missing assertion range"),
+        });
+        assert_eq!(sites.len(), 2);
+        let site = sites[index].0;
+        let sequence = check_assertion_instance(graph, site).unwrap();
+        assert_eq!(
+            sequence
+                .items()
+                .iter()
+                .filter(|row| row.kind == DefinitionRole::Assertion)
+                .count(),
+            2
+        );
+        mizar_proof::status::check_assertion_instance(graph, snapshot(), policy, site)
+    };
+    for (graph, order) in [(&cold, [0, 1, 0]), (&warm, [1, 0, 1])] {
+        for index in order {
+            let expected = if index == 0 {
+                Ok(())
+            } else {
+                Err("kernel.theorem.unproved".to_owned())
+            };
+            assert_eq!(check(graph, index, &policy), expected);
+        }
+        let wrong = policy.clone().with_checker_schema_version(2);
+        assert_eq!(
+            check(graph, 0, &wrong).unwrap_err(),
+            "proof.definition.policy"
+        );
+        assert_eq!(summaries(graph), bytes);
+    }
+    let stale = "proof.registration.stale";
+    let foreign = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "05".repeat(32)
+    ))
+    .unwrap();
+    let (entry, _) = cold.source(cold.entry()).unwrap();
+    let site = entry
+        .arena()
+        .iter()
+        .find(|(_, n)| n.kind() == &K::AssertStatement)
+        .unwrap()
+        .0;
+    assert_eq!(
+        mizar_proof::status::check_assertion_instance(&cold, foreign, &policy, site).unwrap_err(),
+        stale
+    );
+    w.write("app/src/facade.miz", "import .laws;");
+    assert_eq!(check(&warm, 0, &policy).unwrap_err(), stale);
+    w.write("app/src/facade.miz", facade);
+    w.write(
+        "app/src/data.miz",
+        &data.replace("assert x = x; return", "assert x <> x; return"),
+    );
+    assert_eq!(check(&cold, 0, &policy).unwrap_err(), stale);
+    let edited = w.load(client, &BTreeMap::new()).unwrap();
+    assert_eq!(
+        cold.summary().interface_hash,
+        edited.summary().interface_hash
+    );
+    for index in [1, 0] {
+        assert_eq!(
+            check(&edited, index, &policy).unwrap_err(),
+            "kernel.assertion.unproved"
+        );
+    }
+    w.write("app/Cargo.toml", "");
+    assert_eq!(check(&edited, 0, &policy).unwrap_err(), stale);
+}
+
 // EN §§12.1, 14.4, 16.5, 20.4.2. Formal #110 and #112, comparison/citations.sh.
 #[test]
 fn quantified_assertion_combines_public_citations() {
