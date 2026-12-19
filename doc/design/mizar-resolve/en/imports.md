@@ -427,6 +427,12 @@ interface, including dependency hashes. The resolver retains the original declar
 and binding nodes for Checker. `ModuleResolver::import_views` exposes each module’s
 own published view in dependency order. The last view is the entry’s `imports()`.
 `references_and_selectors` selects the original module within this locked graph.
+Each `ModuleResolver` retains the first successful whole-entry result
+(`algorithm = None`) as an ordered reference table paired with inferred selectors.
+Concurrent misses may resolve independently. Callers receive owned copies and
+apply their own checks. Errors, restricted queries and other modules bypass
+storage. Reloading starts empty even for identical inputs. The retained pair
+does not appear in summaries, diagnostics or debug output.
 Its reference table uses that module's lexical parents, active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
 A prefix segment contributes its head as one occurrence. Predicate, Functor,
