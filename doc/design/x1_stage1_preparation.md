@@ -37,13 +37,15 @@ A missing upstream field blocks input; never invent it or weaken the assembly bu
 1. Inventory selected obligations in source order before launching work. Seal the authoritative
    input and observation configuration, and assign each obligation and attempt a stable key.
    Preserve mandatory prefix obligations, actual support and inspected-only material separately.
+   Predeclare deterministic and ATP targets and attempts separately against that same snapshot
+   before the first generation. Required dual-method positives observe ATP regardless of
+   deterministic success or failure; the return control below uses only its applicable route.
 2. Run deterministic production on that snapshot. Record each application from its original
    formula, scoped actuals, guards and support, including nested blocks and implicit uses.
    It must not derive substitutions by copying the existing Kernel's search verdict.
-3. Predeclare deterministic and ATP observation attempts separately against the same snapshot;
-   the required dual-method positives run ATP even if deterministic production closes.
-   This observation request never forces native VC state to NeedsAtp. Within the proposed
-   sequential producer route, failure to close a supported obligation emits NeedsAtp without
+3. Run the predeclared ATP attempts. This observation request never forces native VC state
+   to NeedsAtp. Within the proposed sequential producer route, failure to close a supported
+   obligation emits NeedsAtp without
    proof credit before ATP. Unsupported encodings stay unsupported without silent repair.
    Neither route authenticates evidence or retries an authentication failure.
 4. Capture backend identity/options, exact encoded problem, symbol map and raw termination.
@@ -101,6 +103,31 @@ The independent evidence/checker/decision column is not exercised in Stage 1.
 
 ## Entry, bounds and exit
 
+### Observation plan fixation
+
+This revision fixes the observation plan before any Stage 1 observation: the twelve-family
+selection and route applicability below, comparison targets and rules in Parallel observation,
+resource ceilings below, schedule and recording format here. No observation is run by this preparation.
+The comparison targets are the unchanged native path versus candidate production on the same input,
+and stable keyed records across the scheduled controls; Z4's O/M records remain historical baselines.
+Use seed 0 for two warm runs, one cold-load run and one reversed-candidate-arrival run on the
+same inventory, excluding timing and process IDs from semantic equality. Each declared method
+gets one attempt per obligation per scheduled run; outcomes never select further attempts.
+Before first generation, seal a manifest binding this plan revision, implementation/base/tree,
+exact local/imported input bytes and dependency graphs, expanded obligations/mutations, applicable
+method per target, executables/options and effective limits. Missing prerequisites block that target;
+manifest binding cannot replace cases, change methods or tune parameters after seeing results.
+Any change after fixation requires a recorded amendment retaining the prior plan, old/new values,
+reason, author, UTC time and already available evidence, sealed before affected work under a new
+plan identity. Retain prior outcomes; an amendment grants neither execution authority nor a retest.
+
+Record a UTF-8 JSON manifest and JSON Lines records, one per run/obligation/attempt and one per
+comparison/disagreement, with immutable artifact references. Use the fields in Parallel observation
+and Audit package below, plus plan identity, method/route, baseline-versus-new origin, seed/order,
+start/end UTC, exit status and completeness. Unobserved, unsupported and unreached fields carry
+an explicit status/reason, never a success default. This is the internal observation record format,
+not a candidate wire format or evidence authenticator.
+
 Entry to a later implementation dispatch requires separate Owner authorization, the adopted Stage 0
 revision and this reviewed preparation, a fixed implementation base and selected producer subset,
 named owner paths, pinned local/imported input graphs and the existing native baseline records.
@@ -126,12 +153,40 @@ individually on local/imported clients where applicable; pin the concrete expand
 
 | Stage 0 families | Required Stage 1 observation |
 |---|---|
-| 1, 10: correct and #138 support | Produce deterministic and ATP candidates for the exact #138 theorem/helper on local and imported clients. Account for Slots/Here/Graph/Exclude and nested scopes. F-to-H, omitted Exclude and wrong-key variants retain their differences; no proof claim follows. |
+| 1, 10: correct and #138 support | Produce deterministic and ATP candidates for the exact #138 theorem/helper on local and imported clients. Account for Slots/Here/Graph/Exclude and nested scopes. F-to-H, omitted Exclude and wrong-key variants retain their differences; no proof claim follows. Include the bounded object-return control below in family 1. |
 | 2–5: absence, target, binders, availability | Remove components or mutate each binding/polarity/guard/root/citation as specified by Stage 0, keeping source fixed for package mutations. Report missing or differing joins. Alpha-renamed reloads require explicit correspondence. Structural matches never certify validity. |
 | 6–7: dependencies and stale inputs | Record missing/cyclic/implicit support and source/dependency/state/policy changes against retained candidates; do not promote stale packages. A semantically bad but structurally coherent dependency is explicitly unauthenticated. |
-| 8–9: ATP and deterministic insufficiency | Record unsupported extraction/rule/side condition, missing or foreign witness/map and backend SAT/unknown/success independently. Semantically undetectable defects remain for Stage 2, not falsely marked rejected by Stage 1. |
+| 8–9: ATP and deterministic insufficiency | Record unsupported extraction/rule/side condition, missing or foreign witness/map and backend SAT/unknown/success independently. Include the object control's independent-evidence shortage below in family 9. Semantically undetectable defects remain for Stage 2, not falsely marked rejected by Stage 1. |
 | 11: #133 intake/support | Preserve the submitted pinned-grammar stop and selected check as unreached. Only Formal-owned corrected inputs with diagnostics/recovery zero across the graph enter positive production. Otherwise record blocked; a scratch citation replacement cannot supply this evidence. |
 | 12: completion | Observe cancellation, each resource ceiling, middle-obligation failure and unreached suffix. Compare fixed-seed repeated/cold-load runs and reversed candidate arrival order for stable keyed output/first failure, excluding timing and process IDs. |
+
+### Bounded object-return control
+
+Under the [Owner review](https://github.com/aabaa/mizar-evo/pull/219#issuecomment-7870813003),
+reuse [Z4's object identity and retained records](https://github.com/aabaa/mizar-evo-formal/blob/48f42e580c183e28efd612c3834dff3e10dba21a/docs/z4-algtype-compare.md#bounded-object-proof-and-policy)
+at Formal report revision `48f42e580c183e28efd612c3834dff3e10dba21a`.
+O is the Formal processor pin `22d63fd0673b9b00e589ef4c363f67ca350277ec`;
+M is measured processor main `d2d73c48823bb6488324bc766ad1077112ff2cd3`, not subsequent main.
+Use the same import-free `identity` input bytes from the linked archive; do not remeasure O/M.
+
+| Separate recorded route | O | M |
+|---|---|---|
+| Ordinary postcondition generation | Open AlgorithmPostcondition VC | Open AlgorithmPostcondition VC |
+| Return-reflexivity helper, VC 0, Kernel | Accepted | Accepted |
+| Same helper/VC 0, release policy | DischargedBuiltin | RejectedByPolicy / IndependentEvidenceRequired |
+| Same helper, VC 999 | algorithm.return.handoff.invalid_projection | algorithm.return.handoff.invalid_projection |
+
+For later authorized candidate production, bind the original goal, premises, source/scope/dependencies
+and candidate explicitly on the applicable return-reflexivity route. Record complete, incomplete or
+unsupported production honestly. Parallel observation must keep the ordinary Open VC, separate VC 0
+Kernel result, release result/reason and VC 999 refusal distinct; process exit 0 is not acceptance.
+Never compose those routes into one accepted run, feed candidates back, or force the theorem ATP
+route onto this return control. No ATP or Algorithm runtime was invoked in Z4; unavailable fields
+stay unobserved. The historical O/M outcomes do not predict a later implementation's native result.
+This control demonstrates the need to separate candidate generation, native Kernel acceptance and
+independent-evidence policy. It supplies no Stage 2 authentication, mathematical/source proof or
+execution credit, and substitutes for neither Formal #138 C4, #133 nor processor #202 selection
+assertions. C4 remains HOLD; independent R, P ⇒ R and M1c/G3 gain no credit.
 
 Stage 1 exit requires the supported positive local/imported deterministic and ATP candidates above,
 complete joins and bounded outcomes for the declared inventory, unchanged native acceptance behavior,
