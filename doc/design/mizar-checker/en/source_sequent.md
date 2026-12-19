@@ -194,6 +194,12 @@ in its original context with the pending name and label removed. Each block
 starts with fresh local labels. Candidate set slots follow the formals and
 precede source quantifiers. Match the uniqueness assumption against the two
 candidate conditions in order, including their dependent result guards.
+Try structural equality first. Only the original uniqueness implication after
+both introductions permits renaming plain set quantifiers with recorded trivial
+guards. Pair binders within their bodies, keeping free slots and application
+arguments fixed. Compare only variables, applications, equality, negation,
+conjunction, disjunction, implication and like quantifiers on this path.
+Nested claims retain exact matching. Kernel replays its own antecedent.
 
 ### Signed registration views
 

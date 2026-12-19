@@ -4028,9 +4028,104 @@ fn definition_means_scoped_blocks() {
 }
 
 #[test]
+fn definition_means_scoped_uniqueness_assumption() {
+    use mizar_checker::source_sequent::{self, DefinitionStep as Step};
+    let text = "definition let z be set;
+        func IdDef: ident(z) -> set means it = z & (ex a,w being set st a = z & w = a);
+        existence proof take z; thus thesis; end;
+        uniqueness proof let x,y be set;
+          Keep: (for s,t being set holds s = s) proof thus thesis; end;
+          assume Both: (x = z & (ex b,w being set st b = z & w = b)) &
+                       (y = z & (ex c,w being set st c = z & w = c));
+          thus thesis by Both;
+        end;
+        func Later: later(z) -> set equals ident(z);
+      end;
+      theorem After: for z being set holds ident(z) = z by IdDef;";
+    let output = local_source_frontend("relations", text);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    assert!(matches!(sequence.items()[0].correctness[1].as_deref(),
+        Some([Step::Let, Step::Let, Step::Claim(..), Step::Assume, Step::Thus { citations, facts }])
+        if citations.is_empty() && facts == &[1]));
+    assert_eq!(admit(text).unwrap().len(), 3);
+    let invalid = "subset.source.unsupported_or_inconsistent";
+    let first = "(x = z & (ex b,w being set st b = z & w = b)) &";
+    for (from, to) in [
+        (first, ""),
+        ("b = z", "b = x"),
+        ("c = z", "c = c"),
+        ("w = c", "w = w"),
+        ("c,w being set", "c,w,u being set"),
+        ("c,w being set", "c,w being object"),
+        ("ex c,w being set st", "for c,w being set holds"),
+        (
+            "for s,t being set holds s = s",
+            "for x,y being set holds x = x",
+        ),
+        ("y = z", "x = z"),
+    ] {
+        assert_eq!(admit(&text.replace(from, to)).unwrap_err(), invalid, "{to}");
+    }
+    assert_eq!(
+        admit(&text.replace(" by Both", "")).unwrap_err(),
+        UNIQUENESS
+    );
+    let nonunique = text
+        .replace("it = z", "it = it")
+        .replace("x = z", "x = x")
+        .replace("y = z", "y = y");
+    assert_eq!(admit(&nonunique).unwrap_err(), UNIQUENESS);
+
+    // EmptySet is outside the fallback. Identical antecedents still match.
+    let exact = "definition let z be set; func Id: ident(z) -> set means it = z & {} = {};
+        existence proof take z; thus thesis; end;
+        uniqueness proof let x,y be set;
+          assume Both: (x = z & {} = {}) & (y = z & {} = {});
+          thus thesis by Both; end; end;";
+    admit(exact).unwrap();
+
+    let nested = text.replace(
+        "for s,t being set holds s = s) proof",
+        "(ex q being set st q = z) implies z = z) proof assume K: ex r being set st r = z;",
+    );
+    assert_eq!(admit(&nested).unwrap_err(), invalid);
+    let escape = text
+        .replace(
+            "proof thus thesis; end;",
+            "proof Inner: z = z proof thus thesis; end; thus thesis by Inner; end;",
+        )
+        .replace("by Both", "by Inner");
+    assert_eq!(admit(&escape).unwrap_err(), "checker.definition.citation");
+    let theorem = "theorem No: for z being set st (for a being set holds a = a)
+        holds ex y being set st y = z
+        proof let z be set; assume A: for b being set holds b = b; take z; thus thesis; end;";
+    assert_eq!(admit(theorem).unwrap_err(), invalid);
+}
+
+#[test]
 fn definition_means_complete_guards() {
     let base = "definition let p,x be set; attr Same: x is p-same_as means x = p; end;
         registration let p be set; cluster HasSame: p-same_as set; existence by Same; end;";
+    let guarded = format!(
+        "{base}
+        definition let z be set;
+          func IdDef: ident(z) -> z-same_as set means for a being set holds a = a;
+          existence proof take z; thus thesis by Same; end;
+          uniqueness proof let x,y be set;
+            assume Both: (x is z-same_as & (for b being set holds b = b)) &
+                         (y is z-same_as & (for c being set holds c = c));
+            thus thesis by Both, Same;
+          end;
+        end;"
+    );
+    admit(&guarded).unwrap();
+    for guard in ["x is z-same_as & ", "y is z-same_as & "] {
+        assert_eq!(
+            admit(&guarded.replace(guard, "")).unwrap_err(),
+            "subset.source.unsupported_or_inconsistent"
+        );
+    }
     // Here the result type alone determines the unique value.
     let source = format!(
         "{base} definition let a be set;
