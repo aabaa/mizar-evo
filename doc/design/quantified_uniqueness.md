@@ -1482,3 +1482,62 @@ for newly reached replay separately. [Draft #199](https://github.com/aabaa/mizar
 at [8ead765b](https://github.com/aabaa/mizar-evo/blob/8ead765bfed2c4dd9924be2c8b04028bb015ff6e/crates/mizar-checker/src/source_sequent.rs#L2409-L2447)
 reports that Left, Right and Get pass H then stop at `kernel.definition.uniqueness`.
 Their downstream uses remain unreached. That result covers its own branch only.
+
+## Common test conditions for local proposition reuse
+
+[12/19 second review, R4](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · [Scope](../spec/en/16.theorems_and_proofs.md#1642-scope-and-visibility) · [Justification](../spec/en/16.theorems_and_proofs.md#165-proof-justification-by)
+
+### Citation controls on the unchanged Kernel
+
+Run `cargo test -p mizar-test --test module_imports local_proposition_reuse_checks_citations_before_the_terminal_goal -- --exact`.
+The [test](../../crates/mizar-test/tests/module_imports.rs) sends one import-free theorem through
+both local and imported collection. For arbitrary sets x, z, w let P = x ∈ z, Q = z ∈ w and R = x ∈ w.
+Use F = (P ∧ Q) → R and F = P ∨ Q separately. Assume H stating F, take x for the existential
+witness t in F(t,z,w), prove Extra (x = x), then prove Step stating F by H in a child block.
+Check the child reference and ordered terminal slots (H = 0, Extra = 1, Step = 2), with no item citations.
+
+| Change from finishing by Step | First required result on both routes |
+|---|---|
+| None, repeat Step, or add Extra in either order | Accept. Preserve every occurrence. |
+| Replace Step with Extra or omit all references | Collect, then reject the finish despite visible H and Step. |
+| Add unknown Lost or the visible variable x in either order | Stop at `checker.definition.citation`. Kernel is unreached. |
+| Finish by Step and H | Accept. Changing only the child citation to Extra must fail replay despite H at the finish. |
+| Keep Step fixed and change only the goal | Reject either missing antecedent conjunct, reversed R membership or R alone. For Or reject either arm alone, a changed second arm or their conjunction. |
+
+Both replay failures and unsupported goals return `kernel.theorem.unproved`. Use the paired successes
+to isolate the change. These propositional controls can pass by Boolean reasoning. They establish
+neither a new matcher hit nor behavior across module dependencies.
+
+### Separate observations for candidate trials
+
+Validate the entire reference list, scope, applications, witnesses and child proofs before reuse.
+Record the first stop and every unreached stage separately from a comparison miss. Record original
+and normalized operands with binder IDs, active premises, selected slots, first hit and final verdict.
+
+* [Implication](#two-checks-at-the-theorem-block-boundary) — compare at the terminal handoff before
+  opening, then in temporary normalized views. Cross bare and reflexively wrapped goals and facts.
+  Require one complete implication for the remaining goal. A surviving extra goal conjunct blocks reuse.
+* [Disjunction](#proposed-check) — observe each positive-fuel call after normalization, conjunction
+  splitting, local equality elimination and a Boolean miss, before trying either arm. Compare one
+  complete ordered Or per premise. Keep the three full restatements separate from the seven branch
+  consequences. Reuse the dedicated trial's results only for its recorded inputs and revision.
+
+For each path require identity and consistent bound renaming to match. Change one free argument,
+capture it under a binder, change binder kind, drop a guard or alter the conclusion or default.
+Require a miss, also for a candidate hidden inside a disjunct. Require final refusal only where
+independent search cannot prove the goal. On every miss compare the fallback inputs, call order,
+remaining fuel and cutoff with the baseline at the same call. Charge no search fuel for comparison.
+
+### Cost comparison
+
+Fix processor SHA/tree, input hashes, route, toolchain, profile, host, stack limit and four build jobs.
+Vary premise count, connective width, association and binder depth independently, including depths
+63, 64 and 65 around normalization fuel 64. Separate absent candidates, first and last hits,
+normalization-only hits, late mismatches and repeated recursive misses. In untimed traces count
+visited nodes, scans, substitutions, normalizations, α comparisons and fallback calls per attempt
+and cumulatively per proof. Record peak recursion depth separately from stack high-water bytes
+in an isolated process, retaining overflow and timeout as incomplete runs.
+After warm-up interleave baseline and candidate without tracing on an otherwise idle host.
+Report sample count, median and p95 for comparison, normalization and end-to-end time separately,
+plus peak RSS. Reconcile verdicts and first stops before interpreting timings. Cost, common
+implementation and adoption remain open.
