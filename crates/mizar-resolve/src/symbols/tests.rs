@@ -1710,6 +1710,91 @@ fn parser_backed_functor_signature_conflict_uses_extracted_return_types() {
 }
 
 #[test]
+fn functor_context_follows_the_nearest_block_in_each_collection() {
+    use SurfaceNodeKind::DefinitionBlockItem;
+    use SurfaceTokenKind::Identifier;
+
+    let source = source_id();
+    let module = module_id();
+    for (name, recovered) in [("x", false), ("y", true)] {
+        let mut b = SurfaceAstBuilder::new(source);
+        let prefix = token_sequence(&mut b, source, 0, &[(Identifier, name)])[0];
+        let start = b.node_range(prefix).unwrap();
+        let first = visible_functor_definition_item(
+            &mut b,
+            source,
+            start.end + 1,
+            Some("private"),
+            "First",
+            &["set"],
+        );
+        let visible = b.node_range(first).unwrap();
+        let first_start = visible.start + "private ".len();
+        // A sibling inside the first declaration's range is excluded by range, too.
+        let overlap = b.add_token(
+            Identifier,
+            "hidden",
+            range(source, first_start, visible.end),
+        );
+        let inner =
+            definition_block_with_functor(&mut b, source, visible.end + 1, None, "Inner", &["set"]);
+        let after = b.node_range(inner).unwrap().end + 1;
+        let suffix_range = range(source, after, after + "z".len());
+        let suffix = if recovered {
+            b.add_recovered_token(Identifier, "z", suffix_range)
+        } else {
+            b.add_token(Identifier, "z", suffix_range)
+        };
+        let last_start = suffix_range.end + 1;
+        let last = functor_definition_item(&mut b, source, last_start, "Last", &["set"]);
+        let outer = b.add_node(
+            DefinitionBlockItem,
+            range(source, start.start, b.node_range(last).unwrap().end),
+            vec![prefix, first, overlap, inner, suffix, last],
+        );
+        let root = finish_module(&mut b, source, vec![outer]);
+        let ast = b.finish(Some(root), None);
+        let shells = DeclarationShellCollector::new(&ast, &module).collect();
+        let extractor =
+            SignatureProjectionExtractor::new(&ast, &shells, NamespacePath::new("main"));
+        let projections = extractor.extract();
+        let contexts = projections
+            .iter()
+            .map(|p| p.functor_signature_key.as_ref().unwrap())
+            .map(|key| key.argument_context.as_str())
+            .collect::<Vec<_>>();
+        let inner = "definition let x be set end";
+        let outer = format!("{name} {inner} z");
+        assert_eq!(contexts, [outer.as_str(), inner, outer.as_str()]);
+
+        let result = extractor.collect(&module);
+        assert_eq!(result, collect(source, &shells, &projections));
+        let symbols = result.env().symbols();
+        assert_eq!(symbols.iter().count(), 3);
+        for symbol in symbols.iter() {
+            let SourceAnchor::Range(range) = symbol.origin().anchor() else {
+                panic!()
+            };
+            assert_eq!(
+                symbol.visibility() == Visibility::Private,
+                range.start == first_start
+            );
+            assert_eq!(symbol.origin().is_recovered(), recovered);
+        }
+        if recovered {
+            assert!(result.diagnostics().is_empty());
+        } else {
+            assert_eq!(result.diagnostics().len(), 1);
+            let ranges = candidate_source_ranges(&result, result.diagnostics()[0].candidates());
+            assert_eq!(
+                ranges.iter().map(|r| r.start).collect::<Vec<_>>(),
+                [first_start, last_start]
+            );
+        }
+    }
+}
+
+#[test]
 fn parser_backed_same_signature_same_return_functors_conflict() {
     let source_id = source_id();
     let ast = parser_backed_same_signature_conflict_ast(source_id, &["set"], &["set"]);
@@ -3694,7 +3779,7 @@ fn functor_term_arity_preserves_exact_old_projection_and_private_key() {
         ))
         .with_functor_signature_key(
             extractor
-                .functor_signature_key(shell, view, &notation, None)
+                .functor_signature_key(shell, view, &notation, None, &mut BTreeMap::new())
                 .unwrap(),
         );
         if !notation.is_empty() {
@@ -3919,7 +4004,9 @@ fn predicate_term_arity_preserves_exact_old_projection_and_private_key() {
             Some(&notation),
             None,
         ));
-        if let Some(key) = extractor.functor_signature_key(shell, view, &notation, None) {
+        if let Some(key) =
+            extractor.functor_signature_key(shell, view, &notation, None, &mut BTreeMap::new())
+        {
             expected = expected.with_functor_signature_key(key);
         }
         if !notation.is_empty() {
