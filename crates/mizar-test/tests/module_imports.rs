@@ -6588,3 +6588,184 @@ fn set_assertions_require_application_guards_even_for_reflexivity() {
         );
     }
 }
+
+// Owner T3; EN §§16.5, 20.4–6. Characterize collection without adopting a new scan.
+#[test]
+fn assertion_collection_distinguishes_skipped_prefix_from_required_state() {
+    use mizar_checker::source_sequent::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let laws = "definition struct Input where field nodes -> set; end; end;
+        definition let x,y be set; pred SameDef: same(x,y) means x = y; end;
+        theorem AllSame: for x,y being set st x = y holds (same x,y) by SameDef;
+        definition let I be Input; let z be set;
+          pred NodesDef: nodes(I,z) means z = z; end;";
+    w.write("app/src/laws.miz", laws);
+    let client = |steps: &str| {
+        format!(
+            "import .laws;
+            definition let I be Input; let x,y be set;
+            algorithm point(I,x,y) -> set do {steps} return x; end; end;"
+        )
+    };
+    let check = |label: &str,
+                 text: &str,
+                 collected: Result<(), &str>,
+                 producer_result: Result<(), &str>,
+                 proved: Result<(), &str>| {
+        let graph = predicate_client(&w, text);
+        check_module_references(&graph).unwrap();
+        let module = graph.imports().resolution().resolved()[0].target();
+        let (producer, symbols) = graph.source(module).unwrap();
+        assert_eq!(
+            check_source_definitions(producer, symbols, &VerifierPolicy::release()).map(|_| ()),
+            producer_result.map_err(str::to_owned),
+            "{label}: independent producer proof"
+        );
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let site = source
+            .arena()
+            .iter()
+            .filter(|(_, n)| n.kind() == &K::AssertStatement)
+            .last()
+            .unwrap()
+            .0;
+        assert_eq!(
+            check_assertion_instance(&graph, site).map(|s| assert!(s.assertion().is_some())),
+            collected.map_err(str::to_owned),
+            "{label}: collection"
+        );
+        assert_eq!(
+            mizar_proof::status::check_assertion_instance(
+                &graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                site
+            ),
+            proved.map_err(str::to_owned),
+            "{label}: proof"
+        );
+        let producer_text = fs::read_to_string(w.root.join("app/src/laws.miz")).unwrap();
+        println!(
+            "T3 {label} source={text:?} collection={collected:?} producer={producer_result:?} proof={proved:?}"
+        );
+        println!("T3 {label} producer_source={producer_text:?}");
+    };
+    let clean = client("const v := x; assert (same v,v) by AllSame;");
+    check("clean", &clean, Ok(()), Ok(()), Ok(()));
+    let type_stop = Err("checker.operand-type");
+    let unproved = Err("kernel.theorem.unproved");
+    let record_prefix = "assert for z being set st (nodes I,z) holds z = z
+        by SameDef, AllSame;";
+    let set_prefix = "assert for z being set st (same x,z) holds (same z,x)
+        by SameDef, AllSame;";
+    // Like original 15728: the named target scans a predecessor it cannot replay.
+    let with_prefix =
+        |prefix: &str, goal: &str| client(&format!("const v := x; {prefix} assert {goal};"));
+    check(
+        "record-prefix",
+        &with_prefix(record_prefix, "(same v,v) by AllSame"),
+        type_stop,
+        Ok(()),
+        type_stop,
+    );
+    check(
+        "set-prefix",
+        &with_prefix(set_prefix, "(same v,v) by AllSame"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    // Like original 12599: this use is in the selected formula itself.
+    check(
+        "direct-record",
+        &client(record_prefix),
+        type_stop,
+        Ok(()),
+        type_stop,
+    );
+    check(
+        "quantified-after-record",
+        &with_prefix(
+            record_prefix,
+            "for z being set holds (same z,z) by SameDef, AllSame",
+        ),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    let false_prefix = "assert for z being set holds (same z,x) by SameDef, AllSame;";
+    check(
+        "false-predecessor-alone",
+        &client(false_prefix),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    check(
+        "skipped-false-prefix",
+        &with_prefix(false_prefix, "(same v,v) by AllSame"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    check(
+        "skipped-prefix-cannot-prove-target",
+        &with_prefix(false_prefix, "(same y,x) by AllSame"),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+
+    let written = client("var v := y; v := x; assert (same v,x) by AllSame;");
+    check("needed-write", &written, Ok(()), Ok(()), Ok(()));
+    check(
+        "wrong-write",
+        &written.replace("v := x;", "v := y;"),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    check(
+        "old-state-prefix",
+        &client("var v := y; assert (same v,y) by AllSame;"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    check(
+        "old-state",
+        &client(
+            "var v := y; assert (same v,y) by AllSame;
+            v := x; assert (same v,y) by AllSame;",
+        ),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    let bad_write = Err("subset.source.unsupported_or_inconsistent");
+    check(
+        "immutable-write",
+        &written.replace("var v", "const v"),
+        bad_write,
+        Ok(()),
+        bad_write,
+    );
+    // Collection still succeeds; the producing theorem fails before the target.
+    w.write("app/src/laws.miz", &laws.replace("st x = y ", ""));
+    check("corrupt-producer", &clean, Ok(()), unproved, unproved);
+    w.write("app/src/laws.miz", laws);
+
+    let unresolved = with_prefix(
+        &set_prefix.replace("SameDef, AllSame", "Lost, AllSame"),
+        "(same v,v) by AllSame",
+    );
+    assert_eq!(w.check(&unresolved).unwrap_err(), "name.unresolved: Lost");
+    println!("T3 unresolved source={unresolved:?} references=name.unresolved: Lost");
+    w.write(
+        "app/src/laws.miz",
+        &laws.replace("theorem AllSame", "private theorem AllSame"),
+    );
+    assert_eq!(w.check(&clean).unwrap_err(), "name.private: AllSame");
+    println!("T3 private source={clean:?} references=name.private: AllSame");
+}
