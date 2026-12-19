@@ -40,11 +40,18 @@ Current behavior:
   variants, synchronization sets, and recovery-node emission helpers. These are
   internal infrastructure only and do not change the crate-root public API;
 - the synchronization set stops at `;`, `end`, EOF, and the task-5 top-level
-  dispatch starts documented in [grammar.md](./grammar.md): `import`, `export`,
+  boundaries (not necessarily valid dispatch starts): `import`, `export`,
   `definition`, `reserve`, `registration`, `claim`, `theorem`, `lemma`,
-  `open`, `assumed`, `conditional`, `private`, `public`, `infix_operator`,
+  `open`, `assumed`, `private`, `public`, `infix_operator`,
   `prefix_operator`, `postfix_operator`, `synonym`, and `antonym`. Later item
-  grammar tasks expand or narrow this set when they add concrete dispatch;
+  grammar tasks expand or narrow this set when they add concrete dispatch.
+  Reserved `draft` is also a boundary before `theorem` or `lemma`.
+  `conditional` is neither a recovery boundary nor a declaration modifier,
+  visibility target or item prefix. Ordinary source uses it as an identifier;
+  synthetic reserved-token prefixes are diagnosed and skipped by generic
+  recovery. A following recovered theorem/lemma node is not successful parsing.
+  The only theorem/lemma modifiers are `draft`, `open`, and `assumed`
+  ([grammar.md](./grammar.md));
 - missing `end` for block-like keywords is diagnosed at EOF when the parser's
   block stack remains open after matching available `end` tokens, and each
   missing close is represented with an explicit recovered `MissingEnd` node.

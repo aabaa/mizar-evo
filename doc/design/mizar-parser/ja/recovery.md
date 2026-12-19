@@ -39,12 +39,18 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
 - parser は private な有界先読み token cursor、既存の `SyntaxDiagnosticCode`
   variant を再利用する期待トークン診断 helper、同期集合、recovery node 送出
   helper を持つ。これらは内部基盤であり、crate root の公開 API を変更しない。
-- 同期集合は `;`、`end`、EOF、および [grammar.md](./grammar.md) で文書化した
-  task 5 の top-level dispatch start で停止する。具体的には `import`、`export`、
+- 同期集合は `;`、`end`、EOF、および task 5 のトップレベル境界で停止する。
+  境界が正常な dispatch start とは限らない。具体的には `import`、`export`、
   `definition`、`reserve`、`registration`、`claim`、`theorem`、`lemma`、`open`、
-  `assumed`、`conditional`、`private`、`public`、`infix_operator`、
+  `assumed`、`private`、`public`、`infix_operator`、
   `prefix_operator`、`postfix_operator`、`synonym`、`antonym` である。後続の item
   文法タスクが concrete dispatch を追加するときに、この集合を拡張または絞り込む。
+  予約語 `draft` も `theorem` または `lemma` の直前では境界になる。
+  `conditional` は回復境界でも宣言修飾子・visibility target・item prefix でもない。
+  通常ソースでは識別子として使用し、合成予約語の prefix は汎用回復で診断して
+  スキップする。後続の定理・補題ノードを回復しても正常解析とは扱わない。
+  定理・補題の修飾子は `draft`、`open`、`assumed` の3種のみ
+  （[grammar.md](./grammar.md)）。
 - 利用可能な `end` token を対応付けた後も parser の block stack が開いている場合、
   block 風キーワードに対する `end` 欠落を EOF で診断し、各欠落 close に明示的な
   recovered `MissingEnd` node を作る。diagnostic は block opener を secondary anchor

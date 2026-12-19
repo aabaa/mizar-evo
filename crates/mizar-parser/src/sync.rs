@@ -11,7 +11,6 @@ const TOP_LEVEL_ITEM_KEYWORDS: &[&str] = &[
     "lemma",
     "open",
     "assumed",
-    "conditional",
     "private",
     "public",
     "definition",
@@ -308,7 +307,7 @@ mod tests {
 
     #[test]
     fn synchronization_does_not_treat_other_reserved_words_as_top_level_items() {
-        for word in ["func", "draft"] {
+        for word in ["func", "draft", "conditional"] {
             assert_sync_boundary(
                 vec![token(ParserTokenKind::ReservedWord, word, 0, word.len())],
                 SynchronizationBoundary::Eof,

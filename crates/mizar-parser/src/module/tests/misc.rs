@@ -130,9 +130,9 @@ fn parser_dispatches_every_documented_top_level_start() {
             ],
         ),
         (
-            "conditional",
+            "draft",
             &[
-                ("conditional", ParserTokenKind::ReservedWord),
+                ("draft", ParserTokenKind::ReservedWord),
                 ("lemma", ParserTokenKind::ReservedWord),
                 ("C", ParserTokenKind::Identifier),
                 (";", ParserTokenKind::ReservedSymbol),
@@ -673,7 +673,7 @@ fn parser_wraps_visible_theorem_targets_and_preserves_status_tokens() {
                 ("thesis", ParserTokenKind::ReservedWord),
                 (";", ParserTokenKind::ReservedSymbol),
                 ("private", ParserTokenKind::ReservedWord),
-                ("conditional", ParserTokenKind::ReservedWord),
+                ("draft", ParserTokenKind::ReservedWord),
                 ("lemma", ParserTokenKind::ReservedWord),
                 ("VisibleL", ParserTokenKind::Identifier),
                 (":", ParserTokenKind::ReservedSymbol),
@@ -737,14 +737,114 @@ fn parser_wraps_visible_theorem_targets_and_preserves_status_tokens() {
     let lemma = structural_children(&ast, visible_items[1])
         .into_iter()
         .find(|child| matches!(child.kind, SurfaceNodeKind::LemmaItem))
-        .expect("private conditional lemma should be the visible target");
+        .expect("private draft lemma should be the visible target");
     assert_eq!(
         direct_token_texts(&ast, lemma),
-        vec!["conditional", "lemma", "VisibleL", ":", ";"]
+        vec!["draft", "lemma", "VisibleL", ":", ";"]
     );
     assert!(direct_child_has_kind(&ast, lemma, |kind| {
         matches!(kind, SurfaceNodeKind::FormulaExpression)
     }));
+}
+
+#[test]
+fn parser_rejects_conditional_theorem_modifier() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    for kind in [Identifier, ReservedWord] {
+        for role in ["theorem", "lemma"] {
+            for visibility in [None, Some("public"), Some("private")] {
+                let source_id = source_id(171);
+                let mut entries = Vec::new();
+                if let Some(marker) = visibility {
+                    entries.push((marker, ReservedWord));
+                }
+                entries.extend([
+                    ("conditional", kind),
+                    (role, ReservedWord),
+                    ("C", Identifier),
+                    (":", ReservedSymbol),
+                    ("thesis", ReservedWord),
+                    (";", ReservedSymbol),
+                ]);
+                let tokens = token_sequence(source_id, &entries);
+                let conditional = tokens[usize::from(visibility.is_some())].span;
+                let output = parse(ParseRequest::new(
+                    source_id,
+                    Edition::new("2026"),
+                    tokens,
+                    Vec::new(),
+                ));
+                let expected = if visibility.is_some() {
+                    SyntaxDiagnosticCode::MalformedVisibility
+                } else {
+                    SyntaxDiagnosticCode::UnexpectedTopLevelToken
+                };
+                assert!(
+                    output.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == expected && diagnostic.primary == conditional
+                    }),
+                    "{kind:?} {visibility:?} {role}: {:?}",
+                    output.diagnostics
+                );
+                let ast = output
+                    .ast
+                    .expect("rejected prefix keeps recovery structure");
+                for node in ast.nodes().iter().filter(|node| {
+                    matches!(
+                        node.kind,
+                        SurfaceNodeKind::TheoremItem | SurfaceNodeKind::LemmaItem
+                    )
+                }) {
+                    assert!(
+                        !subtree_token_texts(&ast, node)
+                            .iter()
+                            .any(|text| text == "conditional")
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn parser_preserves_conditional_identifier_label_and_set_name() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source_id = source_id(171);
+    let output = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        token_sequence(
+            source_id,
+            &[
+                ("theorem", ReservedWord),
+                ("conditional", Identifier),
+                (":", ReservedSymbol),
+                ("thesis", ReservedWord),
+                (";", ReservedSymbol),
+                ("set", ReservedWord),
+                ("conditional", Identifier),
+                ("=", ReservedSymbol),
+                ("x", Identifier),
+                (";", ReservedSymbol),
+            ],
+        ),
+        Vec::new(),
+    ));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    let theorem = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::TheoremItem));
+    assert_eq!(
+        direct_token_texts(&ast, theorem),
+        vec!["theorem", "conditional", ":", ";"]
+    );
+    let set = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::SetStatement));
+    assert!(
+        subtree_token_texts(&ast, set)
+            .iter()
+            .any(|text| text == "conditional")
+    );
 }
 
 #[test]

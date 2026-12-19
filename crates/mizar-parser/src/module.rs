@@ -15395,10 +15395,7 @@ impl Parser {
     fn is_theorem_status_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
             token.kind == ParserTokenKind::ReservedWord
-                && matches!(
-                    token.text.as_ref(),
-                    "open" | "assumed" | "draft" | "conditional"
-                )
+                && matches!(token.text.as_ref(), "open" | "assumed" | "draft")
         })
     }
 
@@ -15412,7 +15409,7 @@ impl Parser {
         match token.text.as_ref() {
             "theorem" | "lemma" | "infix_operator" | "prefix_operator" | "postfix_operator"
             | "synonym" | "antonym" => true,
-            "open" | "assumed" | "draft" | "conditional" => {
+            "open" | "assumed" | "draft" => {
                 self.request.tokens.get(position + 1).is_some_and(|next| {
                     next.kind == ParserTokenKind::ReservedWord
                         && matches!(next.text.as_ref(), "theorem" | "lemma")
@@ -18283,7 +18280,7 @@ impl Parser {
             token.kind == ParserTokenKind::ReservedWord
                 && matches!(
                     token.text.as_ref(),
-                    "open" | "assumed" | "draft" | "conditional" | "private" | "public"
+                    "open" | "assumed" | "draft" | "private" | "public"
                 )
         })
     }

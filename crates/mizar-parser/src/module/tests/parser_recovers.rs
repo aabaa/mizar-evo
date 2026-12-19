@@ -49,6 +49,59 @@ fn parser_recovers_to_draft_theorem_preserving_modifier_span() {
 }
 
 #[test]
+fn parser_recovers_conditional_garbage_before_following_theorem() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source_id = source_id(95);
+    let tokens = token_sequence(
+        source_id,
+        &[
+            ("theorem", ReservedWord),
+            ("Broken", Identifier),
+            (":", ReservedSymbol),
+            ("thesis", ReservedWord),
+            ("conditional", ReservedWord),
+            ("theorem", ReservedWord),
+            ("C", Identifier),
+            (":", ReservedSymbol),
+            ("thesis", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    let conditional = tokens[4].span;
+    let successor = tokens[5].span;
+    let output = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        tokens,
+        Vec::new(),
+    ));
+    assert!(output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == SyntaxDiagnosticCode::MalformedTermExpression
+            && diagnostic.primary == conditional
+    }));
+    assert!(output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == SyntaxDiagnosticCode::MissingSemicolon && diagnostic.primary == successor
+    }));
+    let ast = output.ast.unwrap();
+    let theorems = ast
+        .nodes()
+        .iter()
+        .filter(|node| matches!(node.kind, SurfaceNodeKind::TheoremItem))
+        .collect::<Vec<_>>();
+    assert_eq!(theorems.len(), 2);
+    assert_eq!(theorems[0].range.end, conditional.end);
+    assert_eq!(theorems[1].range.start, successor.start);
+    let skipped = single_node(&ast, |kind| {
+        matches!(
+            kind,
+            SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+        )
+    });
+    assert_eq!(skipped.range, conditional);
+}
+
+#[test]
 fn parser_recovers_stray_close_before_complete_legacy_statements() {
     use ParserTokenKind::{Identifier, ReservedSymbol, UserSymbol};
 
