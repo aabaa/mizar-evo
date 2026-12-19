@@ -1082,6 +1082,9 @@ instance and every guard. For one theorem and a shorter nonempty universal goal 
 open its binders at distinct variables fresh for the theorem, goal and
 local facts. Check the whole opened goal as a simultaneous instance.
 Only the fresh variables are generalized. Free local terms stay fixed.
+If specialization fails at the selected assertion, a single cited theorem
+may supply a whole universal conjunct. Match only outer conjunction leaves
+up to binder renaming, with every guard intact and no unfolding.
 For multiple citations check every original and role against its slot before
 passing all cited slots to ordinary theorem checking. A valid citation may
 be unused. As the goal's universal prefix opens, match the entire remaining

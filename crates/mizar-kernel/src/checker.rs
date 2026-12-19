@@ -5774,9 +5774,27 @@ mod definitions {
                     .then_some(())
                     .ok_or("theorem.unproved");
             }
-            return checkpoint(items, index, &facts, goal)
-                .then_some(())
-                .ok_or("theorem.unproved");
+            if checkpoint(items, index, &facts, goal) {
+                return Ok(());
+            }
+            // Project only a complete universal conjunct of the cited original.
+            // Keep every guard under its binder, without unfolding definitions.
+            let row = &items[index];
+            if matches!(goal, All(..))
+                && let [(_, origin, slot)] = uses
+                && *slot == index
+                && origin.symbol() == &row.symbol
+                && row.kind == K::Theorem
+                && row.parameters.is_empty()
+                && let Some(law @ And(..)) = unique_body(row)
+            {
+                let mut parts = Vec::new();
+                conjuncts(law, &mut parts);
+                if parts.iter().any(|part| alpha_equivalent(part, goal)) {
+                    return Ok(());
+                }
+            }
+            return Err("theorem.unproved");
         }
         let row = &items[index];
         let proved = match row.kind {
@@ -5883,24 +5901,65 @@ mod definitions {
         // All applications have been checked, including unselected fields.
         let reduced = substitute(goal, &[]);
         let mut goal = &reduced;
+        // Only explicitly cited, unconditional theorems from the checked prefix.
+        let cited = citations.iter().filter_map(|&i| {
+            let row = items.get(i)?;
+            if row.kind == K::Theorem && row.parameters.is_empty() {
+                unique_body(row)
+            } else {
+                None
+            }
+        });
+        let mut pending = cited.clone();
+        let mut seen = 0;
+        let mut universals = Vec::new();
+        // Alpha renaming preserves the number of leading universal binders.
+        let depth = |mut p: &E| {
+            let mut n = 0usize;
+            while let All(_, body) = p {
+                n += 1;
+                p = body;
+            }
+            n
+        };
         loop {
-            // The prefix has passed check_definitions in source order. Only
-            // an explicitly cited, unconditional theorem can close this goal.
             if facts.iter().any(|law| universal_instance(law, goal))
-                || citations.iter().any(|&i| {
-                    items.get(i).is_some_and(|row| {
-                        row.kind == K::Theorem
-                            && row.parameters.is_empty()
-                            && unique_body(row).is_some_and(|law| {
-                                alpha_equivalent(law, goal) || universal_instance(law, goal)
-                            })
-                    })
-                })
+                || cited
+                    .clone()
+                    .any(|law| alpha_equivalent(law, goal) || universal_instance(law, goal))
             {
                 return true;
             }
             match goal {
-                All(_, body) => goal = body,
+                All(_, body) => {
+                    // Keep both guards under their binders. Premises only grow
+                    // along this prefix, so normalize each once for this check.
+                    let mut remember = |fact: &E| {
+                        let fact = normalize(items, citations, fact, 64);
+                        let mut parts = Vec::new();
+                        conjuncts(&fact, &mut parts);
+                        for part in parts {
+                            if matches!(part, All(..)) {
+                                universals.push((depth(part), part.clone()));
+                            }
+                        }
+                    };
+                    pending.by_ref().for_each(&mut remember);
+                    facts[seen..].iter().for_each(remember);
+                    seen = facts.len();
+                    if !universals.is_empty()
+                        && let whole @ All(..) = normalize(items, citations, goal, 64)
+                    {
+                        let n = depth(&whole);
+                        if universals
+                            .iter()
+                            .any(|(d, law)| *d == n && alpha_equivalent(law, &whole))
+                        {
+                            return true;
+                        }
+                    }
+                    goal = body;
+                }
                 Implies(p, body) => {
                     facts.push(*p.clone());
                     goal = body;
@@ -6490,22 +6549,28 @@ mod definitions {
     // Open matching binders together, keeping outer variables distinct even
     // inside guards. The shared variable never leaves this comparison.
     fn alpha_equivalent(left: &E, right: &E) -> bool {
+        alpha_from(left, right, usize::MAX)
+    }
+
+    // Each sibling inherits the same starting point. After zero, restart at
+    // MAX and check both bodies again, just as for any other candidate.
+    fn alpha_from(left: &E, right: &E, mut fresh: usize) -> bool {
         match (left, right) {
             (Exists(v, p), Exists(w, q)) | (All(v, p), All(w, q)) => {
-                let mut fresh = usize::MAX;
                 while occurs(p, &Var(fresh)) || occurs(q, &Var(fresh)) {
-                    fresh -= 1;
+                    fresh = fresh.wrapping_sub(1);
                 }
-                alpha_equivalent(
+                alpha_from(
                     &replace_var(p, *v, &Var(fresh)),
                     &replace_var(q, *w, &Var(fresh)),
+                    fresh.wrapping_sub(1),
                 )
             }
-            (Not(p), Not(q)) => alpha_equivalent(p, q),
+            (Not(p), Not(q)) => alpha_from(p, q, fresh),
             (And(a, b), And(c, d))
             | (Or(a, b), Or(c, d))
             | (Implies(a, b), Implies(c, d))
-            | (Iff(a, b), Iff(c, d)) => alpha_equivalent(a, c) && alpha_equivalent(b, d),
+            | (Iff(a, b), Iff(c, d)) => alpha_from(a, c, fresh) && alpha_from(b, d, fresh),
             _ => left == right,
         }
     }
@@ -6544,6 +6609,99 @@ mod definitions {
                     todo.extend(xs.iter().zip(ys));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_search_matches_restarting_at_each_binder() {
+        // Frozen comparison from 53d49bb5, independent of the search cursor.
+        fn restart(left: &E, right: &E) -> bool {
+            match (left, right) {
+                (Exists(v, p), Exists(w, q)) | (All(v, p), All(w, q)) => {
+                    let mut fresh = usize::MAX;
+                    while occurs(p, &Var(fresh)) || occurs(q, &Var(fresh)) {
+                        fresh -= 1;
+                    }
+                    restart(
+                        &replace_var(p, *v, &Var(fresh)),
+                        &replace_var(q, *w, &Var(fresh)),
+                    )
+                }
+                (Not(p), Not(q)) => restart(p, q),
+                (And(a, b), And(c, d))
+                | (Or(a, b), Or(c, d))
+                | (Implies(a, b), Implies(c, d))
+                | (Iff(a, b), Iff(c, d)) => restart(a, c) && restart(b, d),
+                _ => left == right,
+            }
+        }
+
+        let all = |v, p| All(v, Box::new(p));
+        let ex = |v, p| Exists(v, Box::new(p));
+        let member = |x, y| Member(Var(x).into(), Var(y).into());
+        let max = usize::MAX;
+        let check = |left: E, right: E, expected| {
+            for (p, q) in [(&left, &right), (&right, &left)] {
+                assert_eq!(restart(p, q), expected, "{p:?} vs {q:?}");
+                assert_eq!(alpha_equivalent(p, q), expected, "{p:?} vs {q:?}");
+                // Exercise zero both as an occupied ID and as a fresh one.
+                assert_eq!(alpha_from(p, q, 0), expected, "{p:?} vs {q:?}");
+            }
+        };
+        for x in [0, 1, max - 2, max - 1, max] {
+            let nested = |u, v, a, b| all(u, ex(v, member(a, b)));
+            let law = nested(3, 4, 3, 4);
+            check(law.clone(), nested(x, 5, x, 5), true);
+            check(law.clone(), nested(x, 5, 5, x), false);
+            check(law.clone(), nested(6, 5, x, 5), false);
+            check(law.clone(), all(x, all(5, member(x, 5))), false);
+            check(nested(x, x, x, x), nested(3, 4, 4, 4), true);
+            check(nested(x, x, x, x), law, false);
+            // A vacuous binder may itself be named by the fresh candidate.
+            check(nested(3, x, 3, 2), nested(4, 5, 4, 2), true);
+            // The outer binder is unused. Its successor may be free on one side.
+            check(nested(3, 4, 4, 2), nested(6, 5, x, 2), false);
+            let siblings = |a, b| {
+                all(
+                    a,
+                    And(ex(b, member(a, b)).into(), ex(a, member(a, x)).into()),
+                )
+            };
+            check(siblings(3, 4), siblings(5, 6), true);
+            let project = |owner, index| {
+                all(
+                    3,
+                    Member(
+                        Select(
+                            owner,
+                            vec![Var(index)],
+                            0,
+                            Constructor(7, vec![Var(3)], vec![Var(x)]).into(),
+                        )
+                        .into(),
+                        Var(3).into(),
+                    ),
+                )
+            };
+            check(project(7, 3), all(4, member(x, 4)), true);
+            check(project(7, x), all(4, member(x, 4)), false);
+            check(project(8, 3), all(4, member(x, 4)), false);
+            let aggregate = |index| {
+                let base = Constructor(7, vec![Var(3)], vec![Var(x)]);
+                all(3, App(7, vec![Var(index), base]))
+            };
+            check(aggregate(3), all(4, True), true);
+            check(aggregate(x), all(4, True), false);
+            // Free occurrences in either index, field or receiver must stay free.
+            for term in [
+                |v| Constructor(7, vec![Var(v)], vec![]),
+                |v| Constructor(7, vec![], vec![Var(v)]),
+                |v| Select(7, vec![Var(v)], 0, Var(0).into()),
+                |v| Select(7, vec![], 0, Var(v).into()),
+            ] {
+                let formula = |v| all(3, Member(term(v).into(), Var(3).into()));
+                check(formula(3), formula(x), false);
             }
         }
     }

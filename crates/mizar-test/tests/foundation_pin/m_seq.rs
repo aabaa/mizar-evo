@@ -4104,6 +4104,34 @@ fn definition_means_scoped_uniqueness_assumption() {
 }
 
 #[test]
+fn definition_means_reuses_expired_quantifier_names() {
+    let text = "definition let z,w be set;
+        func Choice: choice(z,w) -> set means it = z & (for a being set holds a = a);
+        existence proof take z; thus thesis; end;
+        uniqueness proof let p,q be set;
+          assume Pair: (p = z & (for b being set holds b = b)) &
+                       (q = z & (for c being set holds c = c));
+          thus thesis by Pair;
+        end;
+      end;
+      theorem UseChoice: for z,w being set holds choice(z,w) = z by Choice;";
+    assert_eq!(admit(text).unwrap().len(), 2);
+    let invalid = "subset.source.unsupported_or_inconsistent";
+    // The live formal z stops lowering before the assumption comparison.
+    let shadow = text.replace("for b being set holds b = b", "for z being set holds z = z");
+    assert_eq!(admit(&shadow).unwrap_err(), invalid);
+
+    // The defining p expires before let p. Each sibling can bind its own b.
+    let reuse = text
+        .replace("for a being set holds a = a", "for p being set holds p = p")
+        .replace("for c being set holds c = c", "for b being set holds b = b");
+    assert_eq!(admit(&reuse).unwrap().len(), 2);
+    for (guard, changed) in [("b = b)) &", "b = p)) &"), ("b = b));", "b = q));")] {
+        assert_eq!(admit(&reuse.replace(guard, changed)).unwrap_err(), invalid);
+    }
+}
+
+#[test]
 fn definition_means_complete_guards() {
     let base = "definition let p,x be set; attr Same: x is p-same_as means x = p; end;
         registration let p be set; cluster HasSame: p-same_as set; existence by Same; end;";

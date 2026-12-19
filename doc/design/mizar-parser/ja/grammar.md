@@ -1349,8 +1349,12 @@ formula を所有する。
 を作らない。仕様の `correctness_condition` tail は `justification` を使うため、
 通常の `by` reference、`by computation(...)`、full proof block を受け入れる。
 
-`let` で始まる閉じた `uniqueness proof` では、`let` と `assume` を証明内の文とする。
-ブロックの事前走査で `end` の欠落を検出した場合は定義内容の境界を保つ。
+注釈なしの `let` で始まる `uniqueness proof` では、注釈なしの `let` と `assume` を証明内の文とする。
+それ以外の導入文か独立した診断文が最初に現れた時点で、入力を消費せず一度だけ先読みする。
+付随する注釈と完結した入れ子を飛ばし、宣言、正当性条件、項目、外側の case 分岐、
+EOF より前に同じ深さの `end;` があることを確認する。`@eval` と `@show_type` は括弧の対応と
+中身が空でないことを確認し、それぞれ証明内の独立した文として読み取る。
+不確定な場合や事前走査で `end` の欠落を検出した場合は定義内容の同期位置を保つ。
 
 Task 23 recovery は既存 diagnostic を再利用する。attribute label、subject、pattern の
 欠落は `MalformedTermExpression` と `MissingTerm` を使う。`means` または formula

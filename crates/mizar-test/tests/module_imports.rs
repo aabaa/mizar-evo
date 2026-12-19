@@ -494,6 +494,137 @@ fn imported_means_rechecks_the_original_before_activation() {
     );
 }
 
+// EN §§14.7.5, 16.5–6. Check the same proof locally and after a real import.
+#[test]
+fn quantified_uniqueness_keeps_the_whole_law() {
+    let w = Workspace::new();
+    w.write("app/src/basis.miz", SUBSET);
+    let policy = VerifierPolicy::release();
+    let check = |text: &str, expected: Result<(), &str>| {
+        for prefix in ["", "import .basis;"] {
+            let graph = predicate_client(&w, &format!("{prefix} {text}"));
+            let result = if prefix.is_empty() {
+                let (source, symbols) = graph.source(graph.entry()).unwrap();
+                check_source_definitions(source, symbols, &policy)
+            } else {
+                check_imported_registration_views(&graph, snapshot(), &policy)
+            };
+            assert_eq!(
+                result.as_ref().map(|_| ()).map_err(String::as_str),
+                expected,
+                "{prefix} {text}"
+            );
+        }
+    };
+    let law = "for x,y being set st (ex a being set st a in z & x in a) &
+        (ex b being set st b in z & y in b) holds x = y";
+    let left = "(ex c being set st c in z & s in c)";
+    let right = "(ex d being set st d in z & t in d)";
+    let goal = format!("for s,t being set st {left} & {right} holds s = t");
+    let unproved = Err("kernel.theorem.unproved");
+    let project = format!("theorem Project: for z,w being set st z = z & ({law}) holds {goal};");
+    check(&project.replace("z = z & ", ""), Ok(()));
+    check(&project, Ok(()));
+    check(&project.replace("z = z", "z in w & z <> w"), Ok(()));
+    // The outer goal has one more binder. Keep the law for the inner goal.
+    check(
+        &project.replace(
+            "holds for s,t",
+            "holds for r being set st r in w holds for s,t",
+        ),
+        Ok(()),
+    );
+    check(
+        &project
+            .replace("a in z & x in a", "a in x")
+            .replace("b in z & y in b", "b in y")
+            .replace("c in z & s in c", "c in s")
+            .replace("d in z & t in d", "d in t"),
+        Ok(()),
+    );
+    for bad in [
+        project
+            .replace("c in z", "c in w")
+            .replace("d in z", "d in w"),
+        project.replace("d in z", "d in s"),
+        project.replace("d in z & t in d", "z in d & d in t"),
+        project.replace(&format!("{left} & "), ""),
+        project.replace(&format!(" & {right}"), ""),
+        project.replace(
+            law,
+            "for x,y being set st (ex a being set st a in z & x in a & y in a) holds x = y",
+        ),
+        project.replace("z = z &", "z in w or"),
+        project.replace("z = z &", "z in w implies"),
+        project.replace("z = z &", "for v being set st v in w holds"),
+    ] {
+        check(&bad, unproved);
+    }
+
+    let prefix = "
+        definition let z,r be set; pred Value: value(z,r) means r = z; end;
+        definition let z be set; pred UniqueDef: unique_value(z) means
+          for x,y being set st (ex a being set st value(z,a) & value(a,x)) &
+            (ex b being set st value(z,b) & value(b,y)) holds x = y; end;
+        theorem Some: for z being set holds ex r being set st
+          ex a being set st value(z,a) & value(a,r)
+        proof let z be set; take z; take z; thus thesis by Value; end;
+        theorem Only: for z being set holds unique_value(z) by UniqueDef, Value;";
+    check(prefix, Ok(()));
+    check(
+        &prefix.replace("take z; take z;", "take {}; take z;"),
+        unproved,
+    );
+    check(
+        &prefix.replace("take z; take z;", "take z; take {};"),
+        unproved,
+    );
+    let expanded = format!(
+        "{prefix}
+        theorem Expanded: for z being set holds for s,t being set st
+          (ex c being set st value(z,c) & value(c,s)) &
+          (ex d being set st value(z,d) & value(d,t)) holds s = t by Only, UniqueDef;"
+    );
+    check(&expanded, Ok(()));
+    check(&expanded.replace("Only, ", ""), unproved);
+    check(&expanded.replace(", UniqueDef", ""), unproved);
+    let proof = "proof Law: (unique_value(z)) proof thus thesis by Only; end;
+          thus thesis by Law, UniqueDef; end";
+    let definition = format!(
+        "{prefix}
+        definition let z be set;
+          func Pick: pick(z) -> set means ex a being set st value(z,a) & value(a,it);
+          existence by Some;
+          uniqueness {proof};
+        end;"
+    );
+    check(&definition, Ok(()));
+    check(
+        &format!(
+            "{definition}
+        theorem Use: for z being set holds pick(z) = z by Pick, Value;"
+        ),
+        Ok(()),
+    );
+    for bad in [
+        definition.replace("existence by Some;", ""),
+        definition
+            .replace("by Some", "by Only")
+            .replace(proof, "by Some"),
+    ] {
+        check(&bad, Err("kernel.definition.existence"));
+    }
+    for bad in [
+        definition.replace("by Law, UniqueDef", "by UniqueDef"),
+        definition.replace("by Law, UniqueDef", "by Law"),
+        definition.replace(proof, "by Only"),
+        definition.replace(proof, "by Some"),
+        definition.replace(&format!("uniqueness {proof};"), ""),
+    ] {
+        check(&bad, Err("kernel.definition.uniqueness"));
+    }
+}
+
 // EN §§11.2–4, 12.3–6, 16.5.1. Replay the original body once, even through a diamond.
 #[test]
 fn imported_theorems_require_the_public_checked_original() {
@@ -1141,6 +1272,48 @@ fn quantified_assertion_combines_public_citations() {
     for refs in ["SameDef, TwinDef", "TwinDef, SameDef"] {
         check_last_assertion(&w, &client(bridge, refs), Ok(()));
     }
+}
+
+// EN §§14.7.5, 16.5, 20.4.2. Extra citations must not enable projection.
+#[test]
+fn quantified_assertion_projects_a_whole_universal_conjunct() {
+    let w = Workspace::new();
+    let definitions = "definition let z,r be set; pred Value: value(z,r) means r = z; end;
+        definition let r be set; pred Zero: iszero(r) means r = {}; end;
+        theorem ExtraLaw: for w being set holds w = w by Value;";
+    let law = "for x,y being set st (ex a being set st iszero(a) & value(a,x)) &
+        (ex b being set st iszero(b) & value(b,y)) holds x = y";
+    let left = "(ex c being set st iszero(c) & value(c,s))";
+    let right = "(ex d being set st iszero(d) & value(d,r))";
+    let client = |guard: &str, refs: &str| {
+        format!(
+            "import .laws; definition let t be set; algorithm point(t) -> set do
+            assert for s,r being set st {guard} holds s = r by {refs}; return t; end; end;"
+        )
+    };
+    let both = format!("{left} & {right}");
+    let unproved = Err("kernel.theorem.unproved");
+    let producer = |body: &str| {
+        w.write(
+            "app/src/laws.miz",
+            &format!("{definitions} theorem Joint: {body} by Value, Zero;"),
+        );
+    };
+    producer(&format!("(for v being set holds value(v,v)) & ({law})"));
+    for refs in [
+        "Joint",
+        "Joint, Joint",
+        "Joint, ExtraLaw",
+        "ExtraLaw, Joint",
+    ] {
+        check_last_assertion(&w, &client(&both, refs), Ok(()));
+    }
+    check_last_assertion(&w, &client(&both, "ExtraLaw"), unproved);
+    for guard in [left, right] {
+        check_last_assertion(&w, &client(guard, "Joint"), unproved);
+    }
+    producer(&format!("(for v being set holds value(v,v)) or ({law})"));
+    check_last_assertion(&w, &client(&both, "Joint"), unproved);
 }
 
 #[test]
