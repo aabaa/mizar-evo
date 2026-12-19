@@ -1076,6 +1076,78 @@ Across 21 cases per route, 13 stop at 3474 (seven agree by scope, six differ),
 three reject a live name, four check and one reaches a Kernel refusal.
 Any extension beyond [the uniqueness design](#where-to-compare) needs a separate decision.
 
+## R3 — Separate draft for theorem assumptions
+
+[Owner scope](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7858468760) · Design and control plan only
+
+**Can Data advance the original theorem implication without changing what
+Kernel must prove?** [#198](#first-return-and-scope) stopped before Read in
+expanded PcGetStored and before Witness in Same. The proof `let` slots retain
+the original universal IDs. Lowering Data allocates distinct inner IDs even
+for verbatim binders. The first unequal ID explains the early return but
+does not establish agreement of the bodies or a subsequent proof result.
+The [uniqueness slice](#where-to-compare) must leave both stops intact.
+
+### Proposed experiment and boundary
+
+For a separately authorized trial, select only the [outer theorem block](../../crates/mizar-checker/src/source_sequent.rs#L3861-L3878).
+Allow one comparison opportunity at the original implication after peeling
+only its leading universals by checked `let` steps. A completed claim does
+not advance the parent goal. Never derive eligibility from the shape of a
+child, a consequent or a goal exposed by `take`. An exact match also consumes
+the opportunity. Keep correctness proofs, recursive claims and other proof
+profiles on their respective baseline paths.
+
+Retain [the existing order](../../crates/mizar-checker/src/source_sequent.rs#L3469-L3493)
+through label checks, lowering and implication selection. On a structural
+miss only, apply [P2's scoped walk](#a-correspondence-for-each-binder-occurrence)
+to the whole antecedent and Data with fresh state. Keep a, or R, k and a,
+fixed. Failure keeps the same refusal without publishing Data. Success
+emits one `Assume` and makes Data visible locally, leaving a = a or
+pc_get(R, k) = a. Preserve the [theorem profile](mizar-checker/en/source_sequent.md#local-definitions)
+requirement for a `take`, which can occur later in Witness or Common.
+[Replay](../../crates/mizar-kernel/src/checker.rs#L5662-L5701) still requires
+each child and uses the original premise with the existing citation rules.
+
+### Paired controls before any activation
+
+Reproduce [all 21 inputs per route](#reproduce-the-three-comparisons) on
+the recorded #183 and Formal revisions. Repeat on `a061ec62` and any trial
+with identical input hashes, build settings and both probe commands.
+Keep a uniqueness-only arm separate. Reconcile the [observed partition](#controls-and-limits)
+on each base before comparing deltas. Change only Data unless indicated.
+
+| Control | Required distinction in a theorem-only trial |
+|---|---|
+| Same and expanded PcGetStored verbatim and consistently renamed, plus unchanged two-input Same | Only these five of the 13 comparison stops per route may advance in the original matrix. Check Data and the next statement separately from completion. |
+| Same with free a changed to b or to bound v, expanded PcGetStored with k changed to R or v | Reject at comparison. Distinguish free substitution from capture under one or two binders. |
+| Rename a binder to live a or k | Preserve the earlier binding refusal. No complete operands exist. |
+| Get uniqueness with H | Keep all outcomes of the chosen base, including independent sibling scopes. Never attribute a uniqueness change to theorem matching. |
+| Folded controls, reflexive Same and proof omitted | Retain the four successes and distinguish exact matches from no assumption. |
+| Folded PcGetStored with the negative guard changed to k = k on both sides | Retain collection of 414 items followed by `kernel.theorem.unproved`. This exact hit exercises no α walk. |
+
+Add targeted pairs beyond #198. Exchange outer v and inner w uses, remove
+a guard, change quantifier kind or change a resolved argument position.
+Require comparison failure after successful lowering. Test identical raw
+leaves at different binder positions and unsupported metadata directly if
+source cannot express them. Repeat a valid rename in a nested claim and
+after an earlier exact assumption. Both sites stay exact. Check a missing
+implication, duplicate label and [escaping child label](../../crates/mizar-test/tests/module_imports.rs#L2960-L3018)
+at their original stages. Remove Witness and its citation from Same to
+isolate the later missing-`take` refusal. Separately keep Witness and change
+only the theorem consequent to a ≠ a. Require Data to advance and Kernel
+to reject the false goal. Preserve a failing child even under a trivial goal.
+
+Record the first failing check, live slots and binder positions, label and
+step counts, residual goal, completed collection, Kernel verdict and first
+unreached use per case. Trace separately from repeated timings. Bound extra
+work to one P2 walk per eligible miss. Sum node pairs and depth-dependent
+probes across theorems, varying count, depth and width independently.
+Separate peak stack, memory, collection time and newly reached replay time.
+Hold activation for unexplained deltas, cost overruns or missing negative
+controls. Reconcile parallel investigation results by revision and phase
+before independent soundness review, full regression and Owner decision.
+
 ## P2 — Matching the complete implication cited by a terminal step
 
 [Owner decision](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7849495593) · [Investigation #188](https://github.com/aabaa/mizar-evo/pull/188) · [Owner supplement](https://github.com/aabaa/mizar-evo/pull/192#pullrequestreview-6420214721)
