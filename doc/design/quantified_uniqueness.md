@@ -963,3 +963,115 @@ This proposal changes no proof rules or coverage. [Resolve's collector](../../cr
 visits direct module and definition children. Before adoption check that no proof alias is published,
 used as evidence or silently ignored to admit a proof. Binding, expansion and proof acceptance require
 separate review. A clean parse establishes none of them.
+
+## P1 — Where theorem assumptions stop
+
+[Owner request](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7857822752) ·
+[Formal #126 observation and Same](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/docs/original-connection-design.md#reproduction-and-first-stops)
+
+**Expanded PcGetStored and Same fail the same exact comparison as Get uniqueness.**
+The first unequal field in each is the ID of an existential binder. All three
+claims have already lowered, and the current goal is an implication.
+[PR #193](https://github.com/aabaa/mizar-evo/pull/193) describes a fallback only for
+the original uniqueness implication. Neither theorem would qualify. This investigation
+measures the unchanged collector and makes no prediction about a subsequent proof.
+
+### Reproduce the three comparisons
+
+Use [#183 at 53d49bb5](https://github.com/aabaa/mizar-evo/tree/53d49bb51143d03f3f692177904b2c00d81f3b2e)
+(tree `9fcdbb89`) with [Formal bbcdbb28](https://github.com/aabaa/mizar-evo-formal/tree/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1)
+(tree `1d9ff177`). Use the [R3 probe build and commands](#reproduce-the-comparison)
+with four jobs, Cargo 1.99.1, unoptimized dev, debug level 2 and Mizar edition 2026.
+The reused probe sources match Formal's direct.rs and the imported.rs generated
+by [imports.sh](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/imports.sh#L42-L78).
+Run each change independently on both routes. Record exit, streams and collection
+count outside GDB. Use GDB 15.1 separately for the first comparison in the target block.
+
+- Take the [parsing prefix](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5231-L5258)
+  up to but excluding PcGetStoredNonzero. Follow [original.py](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/tests/parsing/subsettrans/comparison/original.py#L74-L100)
+  for dependency order, local flattening and linked imports. Keep this folded control.
+  For expansion, replace only the first two `get_conflict(R, k)` in PcGetStored
+  (statement and Data) by the [parenthesized existential from PcGetValue](https://github.com/aabaa/mizar-evo-formal/blob/bbcdbb2801fb2b9efe5f67181c07c46547ce13e1/formal/source/parsing.miz#L5281-L5285).
+  Keep Exact folded. Append GetConflictDef after Compare in Common's citation list.
+- Use Same from the Formal observation as a standalone module on each route. For the
+  folded control, prepend a definition with `let a be set` and predicate
+  `HasDef: has_value(a)` whose means body is the original existential.
+  Replace that existential in the statement and Data by `has_value(a)`. Preserve Witness.
+- Reuse [P4's Get after Law](#reachability) with both guards in H, including
+  its renamed, free-input, capture and live-name controls. This supplies a
+  uniqueness comparison on the very same binaries.
+
+### First return and scope
+
+In [the measured Checker](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3425-L3482)
+select `Definitions::proof` under `item` at 3857 for Data (413 prior items for
+PcGetStored, zero for standalone Same), or under `correctness` at 3531 for H (order 1).
+At 3438 record `*slot` and `*v`. At 3473 inspect `**p`, `claim`, `**body`, scope,
+steps, labels and `*has_take`. Trace the derived DefinitionExpr equality calls
+at 1832 until 3474 (return) or 3476 (record Assume). At both `9c95b8be`
+and `1058375a` the [same comparison](../../crates/mizar-checker/src/source_sequent.rs#L3477-L3492)
+is at 3483. The table gives the call order through the first unequal field.
+
+| Block | Completed steps and live labels | Comparison | Consequent still pending |
+|---|---|---|---|
+| PcGetStored, Data at line 5236 before flattening | Three Lets, no labels | And → App 41 → three equal Vars → Not → Exists | pc_get(R, k) = a |
+| Same, Data at line 5 | One Let, no labels | Exists | a = a |
+| Get uniqueness, H | Two Lets and claim Law, only Law | And → Or → And → Exists in P(x) | x = y |
+
+All return at 3474 with `has_take` false, before the existential body, label
+insertion or goal advance. Collection never reaches the next claim (Read or Witness) in either theorem. The later
+theorem check for a `take` at 3858 cannot explain this stop. No sequence reaches
+Kernel. This is the [exact antecedent check](mizar-checker/en/source_sequent.md#local-definitions)
+at the [implication introduction](../spec/en/16.theorems_and_proofs.md#1633-skeleton-decomposition-rules).
+
+[Binding](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3060-L3098)
+assigns a source quantifier the resolved arena length plus its identifier node index.
+[Formula lowering](https://github.com/aabaa/mizar-evo/blob/53d49bb51143d03f3f692177904b2c00d81f3b2e/crates/mizar-checker/src/source_sequent.rs#L3224-L3257)
+restores the enclosing scope after each quantified body. Each proof `let`
+starts at the current scope length and takes the corresponding All ID.
+Those slots remain free **within** both operands. Data's inner names get fresh
+IDs and leave scope again before comparison. Numbers below are specific to
+these inputs. Each row also held with only the inner names in the assumption renamed.
+
+| Input and route | Arena length | Initial slots → live outer IDs | Inner IDs in antecedent → assumption, in binder order |
+|---|---:|---|---|
+| PcGetStored local | 121265 | R,k,a = 0,1,2 → 177053,177055,177057 | v,w = 177073,177075 → 177135,177137 |
+| PcGetStored linked | 98472 | R,k,a = 0,1,2 → 143094,143096,143098 | v,w = 143114,143116 → 143176,143178 |
+| Same, both | 146 | a = 0 → 150 | v = 155 → 176 |
+
+For Same the complete comparison is ∃155 (155 = 150) against ∃176 (176 = 150).
+For PcGetStored, v and w supply the third argument of the first and second
+inner fol_value respectively and both operands of the disequality. Inside
+w's body, v is one level out and w is nearest. R and k still refer to the
+introduced universals. Get uniqueness keeps R,k,x,y at 0,1,2,3.
+The first copied binder pairs with two distinct H binders in disjoint scopes,
+12813 → 12940 and 13034 locally, 12683 → 12810 and 12904 linked.
+These reproduce [P4](#first-mismatch-and-variable-correspondence) on #183.
+
+### Controls and limits
+
+For a separate check of the complete captured operands, express each bound
+use by distance to its enclosing binder, leaving free IDs, tags, application
+slots and child order intact. The table reports both routes. Change Data alone
+unless stated otherwise. A collection refusal here means exit 1 with
+`subset.source.unsupported_or_inconsistent` and no completed count.
+
+| Input change | First outcome | Difference after accounting for scope |
+|---|---|---|
+| Same and expanded PcGetStored, verbatim or rename v to u and w where present to t, including uses | Refusal at 3474 | None |
+| Same with b added after a in both the universal and let | Refusal at 3474 | None. The inner IDs are 161 → 184 |
+| In that two-input control change v = a to v = b | Refusal at 3474 | Free 154 → free 156 |
+| Original Same with v = v | Refusal at 3474 | Free 150 → nearest binder |
+| Expanded PcGetStored, first inner fol_value only, change k to R or v | Refusal at 3474 | Free k → free R or outer existential v under w |
+| Rename the binder v and its uses to live a in Same or k in expanded PcGetStored | Earlier refusal at 3063 in bind | No complete claim |
+| Folded PcGetStored and folded Same | 3476, then success with 414 and 2 items respectively | Exact match |
+| Original Same with both existentials for v replaced by a = a, or separately with the entire proof replaced by a semicolon | Both check one item | Exact match at 3476, or no assumption |
+| Folded PcGetStored with both occurrences of the negative guard in statement and Data replaced by k = k | 3476, collects 414, then `kernel.theorem.unproved` | Exact match on the changed antecedent |
+
+Get uniqueness with H gave the same separation. Verbatim and renamed operands agree by
+scope. Changing k to R or v in P(y)'s first existential leaves a free-slot
+change or capture, masked by the earlier P(x) ID mismatch. Rebinding k stops
+at 3063. Thus the shared first failure can hide a different assumption.
+Across 21 cases per route, 13 stop at 3474 (seven agree by scope, six differ),
+three reject a live name, four check and one reaches a Kernel refusal.
+Any extension beyond [the uniqueness design](#where-to-compare) needs a separate decision.
