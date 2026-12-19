@@ -1,10 +1,12 @@
-# Schema declaration grammar: investigation and proposal
+# Schema declaration grammar: investigation and adopted basis
 
-Report tag: **「12/20 第1回・Z3」**. Status: investigation and design proposal only.
+Report tag: **「12/20 第1回・Z3」**. Status: investigation with candidate A adopted
+as the basis for the main Parser fix line, per the 2026-12-20 Owner decision
+and AA2 review (linked below).
 Authority: [Owner Z3 directive on #30](https://github.com/aabaa/mizar-evo/issues/30#issuecomment-7869756352).
 No specification, implementation, fixture, formal pin, TCB, axiom, inference rule,
-acceptance criterion or coverage status is changed. Adoption and implementation
-remain separate Owner decisions; this report does not authorize either or a merge.
+acceptance criterion or coverage status is changed by this document. Implementation,
+specification edits and pin migration remain separate work; no merge is authorized.
 
 ## Revisions and method
 
@@ -93,8 +95,8 @@ rules. This is parity for the investigated rules, not an audit of every translat
 At the pin, [§18.8.4](https://github.com/aabaa/mizar-evo/blob/22d63fd0673b9b00e589ef4c363f67ca350277ec/doc/spec/en/18.templates.md#L797-L828)
 explicitly says Algorithm bracket headers list schema parameters following the
 same convention as schema theorems. Chapter 20 and Appendix A already admit that
-header syntactically. This supports explicit theorem headers as the first
-candidate; it does not supply the missing theorem production or settle omitted A.
+header syntactically. This supports A's explicit theorem headers; it does not
+supply the pin's missing theorem production or settle its omitted A retroactively.
 
 Main's [§20.1.1](https://github.com/aabaa/mizar-evo/blob/d2d73c48823bb6488324bc766ad1077112ff2cd3/doc/spec/en/20.algorithm_and_verification.md#L104-L120)
 delegates bracket interfaces/reconstruction to Chapter 18. Algorithms may hide
@@ -105,11 +107,11 @@ Sharing bracket syntax does not equate Algorithm calls with logical theorem
 instantiation, permit Algorithm formals in theorems, or import the pin's executable
 logical-formal policy into main.
 
-| Existing usage | Impact of retaining the explicit-interface candidate |
+| Existing usage | Consequence of adopted A |
 | --- | --- |
 | Pin/main `NatInduction[P]` declaration and citation | Keep the spelling; separate admitted induction authority and proof obligations remain necessary. |
 | Pin `FinSeqConcat[T]`, `PermProduct[T]` | Keep explicit type-slot spelling; actual admission still follows the chosen revision, including differing qua/type rules. |
-| Pin `MonotoneStep[P,F]` and earlier `ClosedUnderCompose[F,P]` | Under main's closure rule their dependent `A` must be explicit: `[A,P,F]` and `[A,F,P]` respectively, preserving each block's declaration order. Calls would gain the corresponding type actual. No silent change to the pin is proposed. |
+| Pin `MonotoneStep[P,F]` and earlier `ClosedUnderCompose[F,P]` | On the adopted main fix line, their dependent `A` is explicit: `[A,P,F]` and `[A,F,P]` respectively. Each declaration and citation has three slots instead of two, with a type actual first; see the worked difference below. The pin remains unchanged. |
 | Main `IdentityEquality[T]`, `ClosedUnderCompose[A,F,P]` | Already match main's declaration interface rule. |
 | Ordinary value-only theorems | Keep headerless syntax and guarded value quantification; do not turn every enclosing value into a bracket slot. |
 | Existing `.miz` schema fixtures | Preserve intent and expectations. `StaysSmall[F]` (logical-result widening), `Inhab[T]` (inhabitation), and `PointEmpty[T]` (qua/view bound) have explicit headers. Parser support alone would not establish that their intended later-stage checks ran. |
@@ -119,7 +121,7 @@ Main's Chapter 18 Algorithm illustrations `reverse[T](s : Seq[T])` and
 `sort[less](s : Seq[T])` also differ from Chapter 20's `identifier_list`, which
 selects surrounding typed `let` bindings. Both translations retain this adjacent
 example/grammar discrepancy. Any example correction belongs to a separate Owner
-decision; the present schema proposal does not broaden Algorithm parameter syntax.
+decision; adopted A does not broaden Algorithm parameter syntax.
 
 ## Parser correspondence at both revisions
 
@@ -135,26 +137,64 @@ Existing Algorithm unit assertions distinguish `TemplateLoci` from use-site
 `TemplateArguments`; they were inspected, not rerun. No diagnostic count, first
 runtime stopping phase, or downstream acceptance result is inferred here.
 
-## Options for Owner decision
+## Adopted A and excluded alternatives
+
+The [Owner adoption](https://github.com/aabaa/mizar-evo/pull/214#issuecomment-7870262831)
+and [AA2 confirmation](https://github.com/aabaa/mizar-evo/pull/214#issuecomment-7872038027)
+select **A as the adopted basis for the Parser fix line**, resolving the choice
+left open in this report at `f1d0485d`. B and C are not adopted.
+
+| Authority / work | Decided rule and boundary |
+| --- | --- |
+| Main §§16.2, 18.2.7, 18.8 (existing) | The syntax permits an absent `theorem_formals`; if present it is nonempty. At legitimate schema declaration sites in a `definition` block, headers select existing enclosing `let` formals. This does not introduce bindings or authorize schemas at module level, in claim blocks or as proof statements. Ordinary value-only theorems retain headerless guarded universal closure. |
+| Main dependency closure (existing, retained by A) | Start with the item's required schematic type/func/pred formals from its signature, bounds, constraints, body and proof, including proof-only uses. Recursively include their required type/func/pred and value dependencies until transitively closed. Expose exactly this required closure in enclosing declaration order; the written header must match that order. Fixed globals are resolved dependencies, not slots; unrelated ambient formals are not exported. Remaining ordinary values receive complete guarded universal closure. |
+| Owner addition to A | Reject duplicate names and extra names outside that required closure, even if the extra name is an otherwise eligible enclosing formal. Also reject undeclared names, missing required names and order violations. These are binding/interface checks, not properties of the identifier-list EBNF. |
+| Main citation rule (existing, retained by A) | Supply every exposed actual, positionally in declaration order and with its declared role. No partial list, inference from the conclusion, named remapping or Algorithm omission rule applies. Resolve actuals in caller scope and substitute without capture; actual admission and mathematical proof obligations remain separate. |
+| Follow-up work (not delivered here) | Record the added duplicate/extra rejection decision in EN/JA specification text separately. Parser lookahead and declaration syntax generation ([#218](https://github.com/aabaa/mizar-evo/pull/218)) must be distinguished from binding/closure validation and later mathematical admission. Neither implementation nor specification edits nor pin backport are part of this document change. |
+
+### Worked difference and explicit exclusions
+
+The [audit's bounded surface difference](https://github.com/aabaa/mizar-evo/pull/214#issuecomment-7871521237)
+is bracketed formal names between a
+theorem label and `:` at a legitimate schema declaration site under enclosing
+`let` bindings, preserving body, proof, existing references and mathematical
+meaning. For example, in `definition` with `let P be pred(Nat);`, the label/colon
+segment `S:` becomes `S[P]:` for the unchanged body `P(0) implies P(0)`.
+This is a syntax illustration, not a claim that the pin defines a valid
+headerless schema interface or that a processor/proof checker admitted it.
+
+A also deliberately retains main's dependency-closed interface, rather than
+claiming that all pin examples need only punctuation repair:
+
+| Pin example and enclosing declaration order | Adopted main declaration interface | Citation consequence |
+| --- | --- | --- |
+| `MonotoneStep[P,F]`; `A`, then `P:pred(A,A)`, then `F:func(A)->A` | `MonotoneStep[A,P,F]` | `MonotoneStep[R,f]` becomes `MonotoneStep[T,R,f]` (two actuals to three): the admitted type actual `T` precedes the binary predicate and functor actuals. |
+| `ClosedUnderCompose[F,P]`; `A`, then `F:func(A)->A`, then `P:pred(A)` | `ClosedUnderCompose[A,F,P]` | `ClosedUnderCompose[f,Q]` becomes `ClosedUnderCompose[T,f,Q]` (two actuals to three): the admitted type actual `T` precedes the functor and unary predicate actuals. |
+
+In both rows, signatures force the transitive dependency on `A`; the added slot
+and corresponding citation type actual are decided consequences of A. The
+theorem body, proof, premise references and mathematical obligation are retained;
+the exported arity and citation spelling change explicitly. This is not a
+meaning-preserving migration claim about the pin's unspecified old interface.
+
+Copying the whole main `theorem_item` production is outside the adopted change
+set. The pin's `conditional` versus main's `draft` status alternatives, and their
+justification/computation-organization differences, are not spelling repairs.
+They remain separate Owner decisions if ever needed. Shared theorem-production
+callers do not gain schema legality merely because bracket syntax is recognized;
+no blanket extension to ordinary theorems or claim blocks is adopted.
 
 | Candidate | Declaration and omission policy | Assessment |
 | --- | --- | --- |
-| **A — explicit at declaration (first candidate)** | Required schemas list dependency-closed enclosing formals in declaration order; no list for ordinary value-only theorems. Citations supply the complete ordered actual list. | Retains `NatInduction[P]`, aligns with main's existing rules and Algorithm header notation, and makes exported arity visible. Pin migration and Parser work remain separate. |
+| **A — explicit at declaration (adopted)** | Required schemas list exactly the dependency-closed enclosing formals in declaration order; no list for ordinary value-only theorems. Citations supply the complete ordered actual list. | Retains `NatInduction[P]`, aligns with main's existing rules and Algorithm header notation, and makes exported arity visible. Implementation remains separate. |
 | B — explicit list optional, inferred when absent | If absent, compute an item's required dependency closure in enclosing source order; explicit and inferred forms would have to export exactly the same interface. No citation inference implied. | Requires new semantics on main and resolution of proof-only dependencies. Editing a proof or signature can silently change an unlisted exported arity; migration and diagnostics need design. |
 | C — no declaration list, implicit block interface | Derive slots from all eligible enclosing declarations in source order and remove bracket headers from examples. Keep explicit actuals at citation. | Resembles the pin's declaration grammar but contradicts its examples and main. Unused ambient formals alter interfaces; must define value closure, role filtering and multi-item blocks. Least suitable. |
 
-Recommendation: use A as the baseline for a separately authorized decision,
-recognizing that main already specifies its central rule. Do not backport,
-reinterpret the pin, relax checking, or claim conformance to make either version
-appear consistent. Owner must decide pin migration, any remaining normative
-clarifications and implementation scope independently.
-
 If implementation is later authorized, the review matrix should cover: explicit
 type/pred/func headers; required dependent values versus universally closed values;
-omitted required headers; empty, duplicate, unknown or reordered names; missing
+omitted required headers; empty, duplicate, extra, unknown or reordered names; missing
 transitive/proof-only dependencies; wrong actual count/role/order; local/qualified/
 grouped citations and capture/shadowing; and matched Algorithm/headerless-value
-controls. Duplicate/extra-name policy needs an explicit Owner disposition before
-tests assert it. Parser structure/diagnostic checks, binding/interface checks and
+controls. Parser structure/diagnostic checks, binding/interface checks and
 later mathematical admission must be reported separately. This is a proposed
 future matrix, not new acceptance criteria or coverage credit.
