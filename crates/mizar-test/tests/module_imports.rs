@@ -2956,6 +2956,104 @@ end;";
     assert_eq!(w.check(client).unwrap_err(), "name.private: chooseval");
 }
 
+// EN §§16.3–5. The ordered local slots are H, Extra and Step.
+#[test]
+fn local_proposition_reuse_checks_citations_before_the_terminal_goal() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionStep::{Claim, Thus},
+    };
+    let w = Workspace::new();
+    for (fact, target, mutations) in [
+        (
+            "((x in z & z in w) implies x in w)",
+            "((t in z & z in w) implies t in w)",
+            [
+                "(z in w implies t in w)",
+                "(t in z implies t in w)",
+                "((t in z & z in w) implies w in t)",
+                "t in w",
+            ],
+        ),
+        (
+            "(x in z or z in w)",
+            "(t in z or z in w)",
+            [
+                "t in z",
+                "z in w",
+                "(t in z or w in z)",
+                "(t in z & z in w)",
+            ],
+        ),
+    ] {
+        let check = |goal: &str, child: &str, finish: &str, slots: &[usize], expected| {
+            let text = format!(
+                "theorem Replay: for x,z,w being set st {fact} holds ex t being set st {goal}
+                 proof let x,z,w be set; assume H: {fact}; take x;
+                 Extra: x = x proof thus thesis; end;
+                 Step: {fact} proof thus thesis by {child}; end;
+                 thus thesis{finish}; end;"
+            );
+            let graph = predicate_client(&w, &text);
+            let (arena, symbols) = graph.source(&w.entry).unwrap();
+            for sequence in [
+                source_sequent::check_source_definitions(arena, symbols),
+                source_sequent::check_imported_definitions(&graph),
+            ] {
+                if expected == Err("checker.definition.citation") {
+                    assert_eq!(
+                        sequence.unwrap_err(),
+                        "checker.definition.citation",
+                        "{text}"
+                    );
+                    continue;
+                }
+                let sequence = sequence.unwrap();
+                assert_eq!(sequence.items().len(), 1);
+                let [.., Claim(_, proof), Thus { citations, facts }] = sequence.proof(0).unwrap()
+                else {
+                    panic!("{text}")
+                };
+                assert!(matches!(proof.as_slice(), [Thus { citations, facts }]
+                    if citations.is_empty() && facts == &[usize::from(child == "Extra")]));
+                assert!(citations.is_empty());
+                assert_eq!(facts, slots, "{text}");
+                let result = mizar_kernel::checker::check_definitions(&sequence);
+                assert_eq!(
+                    result.as_ref().map(|_| ()).map_err(String::as_str),
+                    expected,
+                    "{text}"
+                );
+            }
+        };
+        for (finish, slots) in [
+            (" by Step", &[2][..]),
+            (" by Step, Step", &[2, 2]),
+            (" by Step, Extra", &[2, 1]),
+            (" by Extra, Step", &[1, 2]),
+        ] {
+            check(target, "H", finish, slots, Ok(()));
+        }
+        let unproved = Err("kernel.theorem.unproved");
+        check(target, "H", "", &[], unproved);
+        check(target, "H", " by Extra", &[1], unproved);
+        for goal in mutations {
+            check(goal, "H", " by Step", &[2], unproved);
+        }
+        for finish in [
+            " by Step, Lost",
+            " by Lost, Step",
+            " by Step, x",
+            " by x, Step",
+        ] {
+            check(target, "H", finish, &[], Err("checker.definition.citation"));
+        }
+        // H alone suffices at the finish, but cannot repair a failed child.
+        check(target, "H", " by Step, H", &[2, 0], Ok(()));
+        check(target, "Extra", " by Step, H", &[2, 0], unproved);
+    }
+}
+
 #[test]
 fn proof_labels_are_visible_only_after_their_step_in_their_own_block() {
     let w = Workspace::new();
