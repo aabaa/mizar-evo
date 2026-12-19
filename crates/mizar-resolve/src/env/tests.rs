@@ -1436,6 +1436,53 @@ fn symbol_and_label_duplicate_queries_match_stable_sorted_vectors() {
         labels.insert(label.clone());
         label_rows.push(label);
     }
+    // Declaration replay needs the first exact range and *all* local matches.
+    // Build the test projections in iteration order, retaining insertion offsets.
+    let storage = symbols.entries.storage.as_ref().unwrap();
+    let mut ranges = HashMap::new();
+    let mut locals = HashMap::<_, Vec<_>>::new();
+    for (_, offset) in &storage.order {
+        let row = &storage.values[*offset];
+        if let SourceAnchor::Range(r) = row.origin().anchor() {
+            ranges
+                .entry((r.source_id, r.start, r.end))
+                .or_insert(*offset);
+        }
+        locals
+            .entry(row.symbol().local().as_str())
+            .or_default()
+            .push(*offset);
+    }
+    let SourceAnchor::Range(tied) = *origin.anchor() else {
+        panic!("expected a range");
+    };
+    assert_eq!(ranges[&(source, tied.start, tied.end)], 1);
+    assert_eq!(locals["a"], [1, 2]);
+    for query in [
+        tied,
+        range(source, tied.start, tied.end + 1),
+        range(source_id(10), tied.start, tied.end),
+    ] {
+        let key = (query.source_id, query.start, query.end);
+        assert_eq!(
+            ranges.get(&key).map(|i| &storage.values[*i]),
+            symbols
+                .iter()
+                .find(|e| e.origin().anchor() == &SourceAnchor::Range(query))
+        );
+    }
+    for query in ["z", "a", "m", "same", "missing"] {
+        let indexed = locals
+            .get(query)
+            .into_iter()
+            .flatten()
+            .map(|i| &storage.values[*i]);
+        assert!(
+            indexed.eq(symbols
+                .iter()
+                .filter(|e| e.symbol().local().as_str() == query))
+        );
+    }
     symbol_rows.sort();
     label_rows.sort();
     assert_eq!(
