@@ -2303,6 +2303,35 @@ pub fn generate_source_algorithm_postconditions(
     let mut correspondence = Vec::new();
     let mut source_key = String::new();
     if let Some(source) = core.algorithm_source() {
+        // CFG and expected_sites both use Core order. Match each plain clause
+        // to its original equality occurrence first, even for identical goals.
+        let mut ensures = contracts.ensures.iter();
+        for (_, clause) in source
+            .iter()
+            .filter(|(_, n)| n.kind.as_str() == "AlgorithmEnsuresClause")
+        {
+            let [_, expression] = clause.children.as_slice() else {
+                return Err(invalid());
+            };
+            let expression = source.node(*expression).ok_or_else(invalid)?;
+            let [site] = expression.children.as_slice() else {
+                return Err(invalid());
+            };
+            let equality = source.node(*site).ok_or_else(invalid)?;
+            let id = *ensures.next().ok_or_else(invalid)?;
+            let formula = core.formulas().get(id).ok_or_else(invalid)?;
+            if expression.kind.as_str() != "FormulaExpression"
+                || equality.kind.as_str() != "BuiltinPredicateApplication"
+                || equality.anchor != mizar_session::SourceAnchor::Range(range(&formula.source)?)
+                || formula.source.provenance[0].key.as_str()
+                    != format!("algorithm/source-node#{}", site.index())
+            {
+                return Err(invalid());
+            }
+        }
+        if ensures.next().is_some() {
+            return Err(invalid());
+        }
         // Bind even zero-clause sets and equal-width edits to the checked tree.
         // This key is never a replacement for the structural checks or replay.
         let mut encoding = Vec::new();
@@ -2683,7 +2712,6 @@ pub fn generate_source_algorithm_postconditions(
             })
             .collect::<Result<Vec<_>, String>>()?;
         if sites("ReturnStatement") != return_sources
-            || sites("AlgorithmEnsuresClause").len() != contracts.ensures.len()
             || sites("AssertStatement").len() != assertions.len()
             || sites("WhileStatement").len() != usize::from(source_loop.is_some())
             || set.vcs().len() != raw.vcs().len()

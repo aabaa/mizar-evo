@@ -1,4 +1,4 @@
-"""Test post-lowering variable redirects without exposing a Core mutation API.
+"""Test post-lowering read redirects and clause swaps without a Core mutation API.
 
 Run python3 tests/isolated/algorithm_core_reads.py [git-tree] from the repo.
 """
@@ -16,6 +16,10 @@ impl CoreIr {
         assert!(matches!(row.source.anchor, CoreSourceAnchor::SourceRange(r) if r.start == offset));
         assert_eq!(row.kind, CoreTermKind::Var(CoreVarId::new(1)));
         row.kind = CoreTermKind::Var(CoreVarId::new(0));
+    }
+
+    pub fn swap_ensures(&mut self) {
+        self.algorithms.get_mut(CoreAlgorithmId::new(0)).unwrap().contracts.ensures.swap(0, 1);
     }
 }
 """
@@ -84,6 +88,30 @@ fn native_algorithm_rejects_post_lowering_redirects() {
         assert!(save(&core).is_some());
         assert!(save(&altered).is_none());
         eprintln!("{case} offset={offset} term={index}: intact Open, redirect refused by generation and replay");
+    }
+    for second in ["y", "x"] {
+        let text = format!("definition let x,y be object; algorithm probe(x,y) -> object ensures result = x ensures result = {second} do if x = y do return x; else return y; end; end; end;");
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let retained = adapter.publisher().storage().get(&handle).unwrap();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let core = genuine_algorithm_core(retained.ast.as_ref().unwrap(), &module);
+        let generate = |c| generate_source_algorithm_postconditions(c, source.snapshot,
+            &GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2), &VcSchemaVersion::new(ALGORITHM_VC_V2));
+        let set = generate(&core).unwrap();
+        assert_eq!(set.vcs().len(), 4);
+        for (vc, ordinal) in set.vcs().iter().zip([0, 2, 1, 3]) {
+            assert_eq!(vc.status, VcStatus::Open);
+            assert_eq!(vc.source.primary.provenance.last().unwrap().key.as_str(),
+                       format!("flow-handoff:ensures:{ordinal}"));
+        }
+        let mut altered = core.clone();
+        altered.swap_ensures();
+        assert_eq!(generate(&altered).unwrap_err(), "algorithms.postcondition.unsupported_core");
     }
 }
 """
