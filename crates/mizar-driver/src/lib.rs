@@ -55,6 +55,7 @@ pub use frontend_adapter::native_algorithm_core_from_storage_bytes;
 pub use frontend_adapter::native_algorithm_core_storage_bytes;
 pub use frontend_adapter::native_algorithm_vc_from_storage_bytes;
 pub use frontend_adapter::native_algorithm_vc_storage_bytes;
+pub use frontend_adapter::native_algorithm_vc_v2_from_storage_bytes;
 pub use frontend_adapter::native_export_semicolon_command;
 pub use frontend_adapter::native_export_semicolon_context;
 pub use frontend_adapter::native_theorem_candidate_check_from_storage_bytes;

@@ -43,7 +43,9 @@ pub fn failed_source_algorithm_assertion(
     let [assertion, returned] = algorithm.statements.as_slice() else {
         return Ok(None);
     };
-    let parameter = &algorithm.params[0];
+    let [parameter] = algorithm.params.as_slice() else {
+        return Ok(None);
+    };
     if let S::Pick {
         binder,
         witness_ty: Some(_),

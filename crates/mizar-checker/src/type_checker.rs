@@ -1645,22 +1645,41 @@ fn check_source_algorithm_types_with_mode<'a>(
         return Err(invalid());
     };
     let block = *block;
-    let [definition, parameter, algorithm, end, semi] = parts(block, &K::DefinitionBlockItem)?
+    let [definition, parameters_decl @ .., algorithm, end, semi] =
+        parts(block, &K::DefinitionBlockItem)?
     else {
         return Err(invalid());
     };
     tokens(&[(*definition, "definition"), (*end, "end"), (*semi, ";")])?;
-    let [let_kw, segment, semi] = parts(*parameter, &K::DefinitionParameter)? else {
-        return Err(invalid());
-    };
-    tokens(&[(*let_kw, "let"), (*semi, ";")])?;
-    let [binder, be, parameter_type] = parts(*segment, &K::QualifiedVariableSegment)? else {
-        return Err(invalid());
-    };
-    tokens(&[(*be, "be")])?;
-    let parameter_head = only(only(*parameter_type, &K::TypeExpression)?, &K::TypeHead)?;
+    let mut parameter_sites = Vec::new();
+    for &parameter in parameters_decl {
+        let [let_kw, segment, semi] = parts(parameter, &K::DefinitionParameter)? else {
+            return Err(invalid());
+        };
+        tokens(&[(*let_kw, "let"), (*semi, ";")])?;
+        let [binders @ .., be, parameter_type] = parts(*segment, &K::QualifiedVariableSegment)?
+        else {
+            return Err(invalid());
+        };
+        tokens(&[(*be, "be")])?;
+        if binders.is_empty() || binders.len() % 2 == 0 {
+            return Err(invalid());
+        }
+        for (index, &binder) in binders.iter().enumerate() {
+            if index % 2 == 1 {
+                tokens(&[(binder, ",")])?;
+            } else {
+                identifier(binder)?;
+                parameter_sites.push((binder, parameter, *parameter_type));
+            }
+        }
+    }
     let set_identity = boolean.is_none()
-        && matches!(node(parameter_head)?.kind(), K::Token(t) if t.text.as_ref() == "set");
+        && parameter_sites.first().is_some_and(|(_, _, ty)| {
+            only(*ty, &K::TypeExpression)
+                .and_then(|head| only(head, &K::TypeHead))
+                .is_ok_and(|head| matches!(node(head).map(|n| n.kind()), Ok(K::Token(t)) if t.text.as_ref() == "set"))
+        });
     if set_identity {
         type_head = TypeHeadInput::BuiltinSet;
         expected_head = TypeHeadRef::BuiltinSet;
@@ -1729,7 +1748,9 @@ fn check_source_algorithm_types_with_mode<'a>(
         }
         structure_name = Some(name);
     }
-    check_type(*parameter_type)?;
+    for &(_, _, ty) in &parameter_sites {
+        check_type(ty)?;
+    }
     let algorithm_parts = parts(*algorithm, &K::AlgorithmDefinition)?;
     let (declared_terminating, algorithm_parts) = if let [termination, rest @ ..] = algorithm_parts
         && node(*termination)?.kind() == &K::AlgorithmTerminationClause
@@ -1780,10 +1801,37 @@ fn check_source_algorithm_types_with_mode<'a>(
     };
     tokens(&[(*algorithm_kw, "algorithm"), (*arrow, "->"), (*semi, ";")])?;
     check_type(*return_type)?;
-    let [open, header_parameter, close] = parts(*parameters, &K::AlgorithmParameters)? else {
+    let [open, header_parts @ .., close] = parts(*parameters, &K::AlgorithmParameters)? else {
         return Err(invalid());
     };
     tokens(&[(*open, "("), (*close, ")")])?;
+    if !header_parts.is_empty() && header_parts.len() % 2 == 0 {
+        return Err(invalid());
+    }
+    let mut header_parameters = Vec::new();
+    let mut header_names = BTreeSet::new();
+    for (index, &site) in header_parts.iter().enumerate() {
+        if index % 2 == 1 {
+            tokens(&[(site, ",")])?;
+        } else {
+            let name = identifier(site)?;
+            if !header_names.insert(name) {
+                return Err(invalid());
+            }
+            header_parameters.push(site);
+        }
+    }
+    let mut declared_names = BTreeSet::new();
+    for &(binder, _, _) in &parameter_sites {
+        if !declared_names.insert(identifier(binder)?) {
+            return Err(invalid());
+        }
+    }
+    if header_names != declared_names
+        || ((boolean.is_some() || set_identity) && header_parameters.len() != 1)
+    {
+        return Err(invalid());
+    }
     let [do_kw, statements, end] = parts(*body, &K::AlgorithmBody)? else {
         return Err(invalid());
     };
@@ -1849,13 +1897,16 @@ fn check_source_algorithm_types_with_mode<'a>(
             _ => return Err(invalid()),
         }
     }
-    if boolean.is_none() && ensures_clauses.len() > 1 {
+    let body_statements = parts(*statements, &K::AlgorithmStatementList)?;
+    if boolean.is_none()
+        && ensures_clauses.len() > 1
+        && !matches!(body_statements, [branch] if node(*branch)?.kind() == &K::IfStatement)
+    {
         return Err(invalid());
     }
     let ensures = ensures_clauses.first().map(|(clause, _)| *clause);
     let occurrences = SourceVariableScopeResolver::resolve_algorithm_occurrences(source, symbols)
         .map_err(|_| invalid())?;
-    let body_statements = parts(*statements, &K::AlgorithmStatementList)?;
     if set_identity {
         let [returned] = body_statements else {
             return Err(invalid());
@@ -1871,7 +1922,7 @@ fn check_source_algorithm_types_with_mode<'a>(
             node(*statement)
                 .is_ok_and(|node| matches!(node.kind(), K::AssertStatement | K::SnapshotStatement))
         });
-    if ensures.is_some() && identifier(*binder)? == "result" {
+    if ensures.is_some() && declared_names.contains("result") {
         return Err(invalid());
     }
     let if_fail_profile = body_statements.iter().any(|statement| {
@@ -1918,29 +1969,36 @@ fn check_source_algorithm_types_with_mode<'a>(
         u32::try_from(body.index()).map_err(|_| invalid())?,
     ]);
     let mut bindings = BindingTable::new();
-    let local = LocalTermBinding::new(
-        identifier(*binder)?,
-        definition_scope.clone(),
-        range(*binder)?,
-        range(*parameter)?.end,
-    );
-    let mut draft =
-        BindingDraft::from_local_term(definition_context, BindingKind::DefinitionParameter, &local);
-    draft.type_site = BindingTypeSite::Source(range(*parameter_type)?);
-    let parameter_binding = bindings.insert(draft);
-    let mut source_binding_sites = vec![(
-        *binder,
-        parameter_binding,
-        SourceVariableBindingKind::DefinitionParameter,
-        definition_scope.clone(),
-    )];
-    let mut uses = vec![(
-        *header_parameter,
-        *header_parameter,
-        definition_context,
-        None,
-        false,
-    )];
+    let mut parameter_bindings = Vec::new();
+    let mut source_binding_sites = Vec::new();
+    let mut binding_types = BTreeMap::new();
+    for &(binder, parameter, parameter_type) in &parameter_sites {
+        let local = LocalTermBinding::new(
+            identifier(binder)?,
+            definition_scope.clone(),
+            range(binder)?,
+            range(parameter)?.end,
+        );
+        let mut draft = BindingDraft::from_local_term(
+            definition_context,
+            BindingKind::DefinitionParameter,
+            &local,
+        );
+        draft.type_site = BindingTypeSite::Source(range(parameter_type)?);
+        let binding = bindings.insert(draft);
+        parameter_bindings.push(binding);
+        binding_types.insert(binding, parameter_type);
+        source_binding_sites.push((
+            binder,
+            binding,
+            SourceVariableBindingKind::DefinitionParameter,
+            definition_scope.clone(),
+        ));
+    }
+    let mut uses = header_parameters
+        .iter()
+        .map(|&site| (site, site, definition_context, None, false))
+        .collect::<Vec<_>>();
     let mut formulas = Vec::new();
     let mut equality_sites = Vec::new();
     let mut assignment_targets = BTreeMap::new();
@@ -1978,9 +2036,11 @@ fn check_source_algorithm_types_with_mode<'a>(
         if calls.is_some_and(|calls| calls.contains_key(&term)) {
             return Ok(term);
         }
-        if boolean.is_some() && node(term)?.kind() == &K::NumeralTerm {
+        if (boolean.is_some() || header_parameters.is_empty())
+            && node(term)?.kind() == &K::NumeralTerm
+        {
             let token = only(term, &K::NumeralTerm)?;
-            if !matches!(node(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true"))
+            if !matches!(node(token)?.kind(), K::Token(t) if (boolean.is_some() && t.kind == SurfaceTokenKind::ReservedWord && matches!(t.text.as_ref(), "false" | "true")) || (boolean.is_none() && t.kind == SurfaceTokenKind::Numeral && t.text.as_ref() == "0"))
             {
                 return Err(invalid());
             }
@@ -2609,14 +2669,14 @@ fn check_source_algorithm_types_with_mode<'a>(
             1,
             Some(block),
             Some(definition_scope.clone()),
-            vec![parameter_binding],
-            vec![parameter_binding],
+            parameter_bindings.clone(),
+            parameter_bindings.clone(),
         ),
         (
             2,
             Some(*body),
             Some(body_scope.clone()),
-            all_bindings[1..].to_vec(),
+            all_bindings[parameter_bindings.len()..].to_vec(),
             all_bindings,
         ),
     ] {
@@ -2653,7 +2713,7 @@ fn check_source_algorithm_types_with_mode<'a>(
             layer: BindingContextLayer::Expression,
             lexical_scope: Some(definition_scope.clone()),
             bindings: vec![result],
-            visible_bindings: vec![parameter_binding, result],
+            visible_bindings: parameter_bindings.iter().copied().chain([result]).collect(),
             recovery: BindingContextRecovery::Normal,
         });
     }
@@ -2666,7 +2726,11 @@ fn check_source_algorithm_types_with_mode<'a>(
             layer: BindingContextLayer::Block,
             lexical_scope: Some(scope.clone()),
             bindings: vec![*binding],
-            visible_bindings: vec![parameter_binding, *binding],
+            visible_bindings: parameter_bindings
+                .iter()
+                .copied()
+                .chain([*binding])
+                .collect(),
             recovery: BindingContextRecovery::Normal,
         });
     }
@@ -2678,6 +2742,16 @@ fn check_source_algorithm_types_with_mode<'a>(
         diagnostics: BindingDiagnosticTable::new(),
     })
     .map_err(|_| invalid())?;
+    let mut header_order = BTreeMap::new();
+    for (index, site) in header_parameters.iter().enumerate() {
+        let reference = ordinary_uses.get(site).ok_or_else(invalid)?;
+        let binding = *source_binding_targets
+            .get(&reference.binding())
+            .ok_or_else(invalid)?;
+        if !parameter_bindings.contains(&binding) || header_order.insert(binding, index).is_some() {
+            return Err(invalid());
+        }
+    }
     for (site, (_, captures)) in &mut snapshots {
         let SourceAnchor::Range(snapshot_range) = typed.node(*site).ok_or_else(invalid)?.anchor
         else {
@@ -2699,11 +2773,11 @@ fn check_source_algorithm_types_with_mode<'a>(
                 captures.push(id);
             }
         }
+        captures.sort_by_key(|binding| header_order.get(binding).copied().unwrap_or(usize::MAX));
     }
-    let mut binding_types = BTreeMap::from([(parameter_binding, *parameter_type)]);
     if let Some((_, binding, _)) = &loop_binding {
         // Only the universal object top type is inferred; the loop has no written guard.
-        binding_types.insert(*binding, *parameter_type);
+        binding_types.insert(*binding, *return_type);
     }
     if let Some(result) = result_binding {
         binding_types.insert(result, *return_type);
@@ -2715,6 +2789,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         if call.is_some()
             || boolean.is_some()
                 && matches!(node(token)?.kind(), K::Token(t) if matches!(t.text.as_ref(), "false" | "true"))
+            || header_parameters.is_empty() && node(term)?.kind() == &K::NumeralTerm
         {
             let site = TypedSiteRef::Node(TypedNodeId::new(term.index()));
             let ty = TypeExpressionInput::new(
@@ -2723,7 +2798,11 @@ fn check_source_algorithm_types_with_mode<'a>(
                     role: "algorithm.actual".into(),
                 },
                 range(*return_type)?,
-                "Boolean",
+                if boolean.is_some() {
+                    "Boolean"
+                } else {
+                    "object"
+                },
                 type_head.clone(),
             );
             let mut expected = ty.clone();
@@ -2757,7 +2836,7 @@ fn check_source_algorithm_types_with_mode<'a>(
             result_binding.ok_or_else(invalid)?
         } else {
             let reference = ordinary_uses.remove(&term).ok_or_else(invalid)?;
-            let kind = if term == *header_parameter {
+            let kind = if header_parameters.contains(&term) {
                 R::AlgorithmParameter
             } else if node(term)?.kind() == &K::Lvalue {
                 R::AlgorithmAssignmentTarget
@@ -2849,6 +2928,9 @@ fn check_source_algorithm_types_with_mode<'a>(
         }
     }
     if !ordinary_uses.is_empty() {
+        return Err(invalid());
+    }
+    if runtime_choice.is_some() && header_parameters.len() != 1 {
         return Err(invalid());
     }
     if let Some((choice, target)) = runtime_choice {

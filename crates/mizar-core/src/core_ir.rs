@@ -85,6 +85,9 @@ string_key!(GhostEffectKey);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreIr {
+    // Only source elaboration can supply this independent occurrence inventory.
+    // Rebuilding Core from public parts cannot manufacture source correspondence.
+    pub(crate) algorithm_source: Option<mizar_checker::typed_ast::TypedArena>,
     source_id: SourceId,
     module_id: ModuleId,
     items: CoreItemTable,
@@ -106,6 +109,7 @@ impl CoreIr {
         normalize_core_ir_parts(&mut parts);
         validate_core_ir(&parts)?;
         Ok(Self {
+            algorithm_source: None,
             source_id: parts.source_id,
             module_id: parts.module_id,
             items: parts.items,
@@ -121,6 +125,11 @@ impl CoreIr {
             source_map: parts.source_map,
             diagnostics: parts.diagnostics,
         })
+    }
+
+    /// Original checked syntax for the generalized object Algorithm profile.
+    pub fn algorithm_source(&self) -> Option<&mizar_checker::typed_ast::TypedArena> {
+        self.algorithm_source.as_ref()
     }
 
     pub const fn source_id(&self) -> SourceId {

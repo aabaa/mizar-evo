@@ -1518,10 +1518,27 @@ pub fn native_algorithm_vc_storage_bytes(
     snapshot: mizar_session::BuildSnapshotId,
     generation_schema: &mizar_vc::vc_ir::GenerationSchemaVersion,
 ) -> Result<Option<Vec<u8>>, String> {
+    let generalized = core.algorithm_source().is_some()
+        && generation_schema.as_str() == mizar_vc::generator::ALGORITHM_GENERATION_V2
+        && vcs.schema_version().as_str() == mizar_vc::generator::ALGORITHM_VC_V2;
+    if !generalized
+        && (generation_schema.as_str() == mizar_vc::generator::ALGORITHM_GENERATION_V2
+            || vcs.schema_version().as_str() == mizar_vc::generator::ALGORITHM_VC_V2
+            || core
+                .algorithms()
+                .iter()
+                .any(|(_, row)| row.params.len() != 1))
+    {
+        return Ok(None);
+    }
     let Some(core_bytes) = native_algorithm_core_storage_bytes(ast, module, core)? else {
         return Ok(None);
     };
-    let domain = b"mizar-driver/native-algorithm-vc-storage/v1\0";
+    let domain: &[u8] = if generalized {
+        b"mizar-driver/native-algorithm-vc-storage/v2\0"
+    } else {
+        b"mizar-driver/native-algorithm-vc-storage/v1\0"
+    };
     let fields = [
         generation_schema.as_str().as_bytes(),
         vcs.schema_version().as_str().as_bytes(),
@@ -1565,11 +1582,23 @@ pub fn native_algorithm_vc_from_storage_bytes(
     ) else {
         return Ok(None);
     };
+    if generation == mizar_vc::generator::ALGORITHM_GENERATION_V2
+        || schema == mizar_vc::generator::ALGORITHM_VC_V2
+    {
+        return Ok(None);
+    }
     let generation = mizar_vc::vc_ir::GenerationSchemaVersion::new(generation);
     let schema = mizar_vc::vc_ir::VcSchemaVersion::new(schema);
     let Some(core) = native_algorithm_core_from_storage_bytes(fields[2], source_id, module)? else {
         return Ok(None);
     };
+    if core
+        .algorithms()
+        .iter()
+        .any(|(_, row)| row.params.len() != 1)
+    {
+        return Ok(None);
+    }
     mizar_vc::generator::generate_source_algorithm_postconditions(
         &core,
         snapshot,
@@ -1577,6 +1606,50 @@ pub fn native_algorithm_vc_from_storage_bytes(
         &schema,
     )
     .map(Some)
+}
+
+/// Replays v2 raw obligations against authoritative current syntax, never proof evidence.
+/// The supplied snapshot is regenerated; this stream is not a policy or dependency cache.
+pub fn native_algorithm_vc_v2_from_storage_bytes(
+    bytes: &[u8],
+    ast: &<MizarParserSeam as ParserSeam>::Ast,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+    snapshot: mizar_session::BuildSnapshotId,
+) -> Result<Option<mizar_vc::vc_ir::VcSet>, String> {
+    let Some(fields) = framing::decode::<3>(
+        bytes,
+        b"mizar-driver/native-algorithm-vc-storage/v2\0",
+        32 * 1024 * 1024,
+    ) else {
+        return Ok(None);
+    };
+    if fields[0] != mizar_vc::generator::ALGORITHM_GENERATION_V2.as_bytes()
+        || fields[1] != mizar_vc::generator::ALGORITHM_VC_V2.as_bytes()
+    {
+        return Ok(None);
+    }
+    let Some(core) = native_algorithm_core_from_storage_bytes(fields[2], ast.source_id, module)?
+    else {
+        return Ok(None);
+    };
+    let Some(current) = native_algorithm_core_storage_bytes(ast, module, &core)? else {
+        return Ok(None);
+    };
+    if current.as_slice() != fields[2] {
+        return Ok(None);
+    }
+    let generation =
+        mizar_vc::vc_ir::GenerationSchemaVersion::new(mizar_vc::generator::ALGORITHM_GENERATION_V2);
+    let schema = mizar_vc::vc_ir::VcSchemaVersion::new(mizar_vc::generator::ALGORITHM_VC_V2);
+    let vcs = mizar_vc::generator::generate_source_algorithm_postconditions(
+        &core,
+        snapshot,
+        &generation,
+        &schema,
+    )?;
+    let replayed =
+        native_algorithm_vc_storage_bytes(ast, module, &core, &vcs, snapshot, &generation)?;
+    Ok((replayed.as_deref() == Some(bytes)).then_some(vcs))
 }
 
 /// Stores genuine discharge through one opaque original-VC stream and explicit policy.

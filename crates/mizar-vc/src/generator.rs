@@ -1566,6 +1566,10 @@ pub fn generate_source_void_claim(
     .map_err(|error| error.to_string())
 }
 
+/// Generation and VC encodings reserved for source-bound non-unary records.
+pub const ALGORITHM_GENERATION_V2: &str = "mizar-vc-generation-source-algorithm-v2";
+pub const ALGORITHM_VC_V2: &str = "mizar-vc-vcset-source-algorithm-v2";
+
 /// Generates open contract and inhabitation obligations for authenticated bounded algorithms.
 pub fn generate_source_algorithm_postconditions(
     core: &mizar_core::core_ir::CoreIr,
@@ -1625,13 +1629,41 @@ pub fn generate_source_algorithm_postconditions(
     }
     let (algorithm_id, algorithm) = core.algorithms().iter().next().ok_or_else(invalid)?;
     let item = core.items().get(algorithm.item).ok_or_else(invalid)?;
-    let [parameter] = algorithm.params.as_slice() else {
+    let parameters = &algorithm.params;
+    let generalized = core.algorithm_source().is_some();
+    if generalized != (generation_schema.as_str() == ALGORITHM_GENERATION_V2)
+        || generalized != (vc_schema.as_str() == ALGORITHM_VC_V2)
+        || (!generalized && parameters.len() != 1)
+    {
         return Err(invalid());
     };
     let result = algorithm.result.as_ref().ok_or_else(invalid)?;
-    let statement_id = algorithm.statements.last().ok_or_else(invalid)?;
+    let last = algorithm.statements.last().ok_or_else(invalid)?;
+    // The conditional profile has exactly one value return per arm and no join reads.
+    let branch = match &core
+        .algorithm_statements()
+        .get(*last)
+        .ok_or_else(invalid)?
+        .kind
+    {
+        CoreAlgorithmStmtKind::If {
+            condition,
+            then_body,
+            else_body,
+        } if generalized && algorithm.statements.len() == 1 => {
+            let ([yes], [no]) = (then_body.as_slice(), else_body.as_slice()) else {
+                return Err(invalid());
+            };
+            Some((*condition, yes, no))
+        }
+        _ => None,
+    };
+    let statement_id = branch.map_or(last, |(_, yes, _)| yes);
     let stateful = algorithm.statements.len() > 1;
     let mut statement_order = algorithm.statements.clone();
+    if let Some((_, yes, no)) = branch {
+        statement_order.extend([*yes, *no]);
+    }
     let mut source_loop = None;
     if algorithm.statements.iter().any(|id| {
         core.algorithm_statements()
@@ -1708,6 +1740,18 @@ pub fn generate_source_algorithm_postconditions(
     let CoreAlgorithmStmtKind::Return(Some(returned)) = statement.kind else {
         return Err(invalid());
     };
+    let mut returns = vec![(*statement_id, returned)];
+    if let Some((_, _, no)) = branch {
+        let CoreAlgorithmStmtKind::Return(Some(value)) = core
+            .algorithm_statements()
+            .get(*no)
+            .ok_or_else(invalid)?
+            .kind
+        else {
+            return Err(invalid());
+        };
+        returns.push((*no, value));
+    }
     let contracts = &algorithm.contracts;
     if item.kind != CoreItemKind::Algorithm
         || item.status != CoreItemStatus::Valid
@@ -1718,16 +1762,14 @@ pub fn generate_source_algorithm_postconditions(
         || !item.source.provenance.is_empty()
         || !item.dependencies.is_empty()
         || !algorithm.ghost_effects.is_empty()
-        || parameter.var == result.var
-        || parameter.role.as_str() != "parameter"
         || result.role.as_str() != "result"
         || result.source_name.is_some()
-        || !parameter.source.provenance.is_empty()
+        || !contracts.recipes.is_empty()
         || !contracts.requires.is_empty()
         || !contracts.assertions.is_empty()
         || !contracts.invariants.is_empty()
         || !contracts.decreasing.is_empty()
-        || contracts.ensures.len() > 1
+        || (branch.is_none() && contracts.ensures.len() > 1)
     {
         return Err(invalid());
     }
@@ -1735,11 +1777,17 @@ pub fn generate_source_algorithm_postconditions(
     checked_source(&statement.source)?;
     checked_source(&result.source)?;
     let owner_range = range(&algorithm.source)?;
-    let parameter_range = range(&parameter.source)?;
+    for parameter in parameters {
+        if parameter.role.as_str() != "parameter"
+            || !parameter.source.provenance.is_empty()
+            || range(&parameter.source)?.end > owner_range.start
+        {
+            return Err(invalid());
+        }
+    }
     let result_range = range(&result.source)?;
     let return_range = range(&statement.source)?;
-    if parameter_range.end > owner_range.start
-        || owner_range.start >= result_range.start
+    if owner_range.start >= result_range.start
         || result_range.end >= return_range.start
         || return_range.end > owner_range.end
     {
@@ -1774,7 +1822,9 @@ pub fn generate_source_algorithm_postconditions(
         },
         _ => None,
     };
-    if core.obligation_seeds().len() != usize::from(pick.is_some()) {
+    if (generalized && pick.is_some())
+        || core.obligation_seeds().len() != usize::from(pick.is_some())
+    {
         return Err(invalid());
     }
     let mut sources = CoreSourceMap::new();
@@ -1800,7 +1850,8 @@ pub fn generate_source_algorithm_postconditions(
     if &sources != core.source_map() {
         return Err(invalid());
     }
-    let mut binders = vec![parameter, result];
+    let mut binders = parameters.iter().collect::<Vec<_>>();
+    binders.push(result);
     for id in &algorithm.statements {
         let statement = core.algorithm_statements().get(*id).ok_or_else(invalid)?;
         if let CoreAlgorithmStmtKind::Let {
@@ -1831,7 +1882,6 @@ pub fn generate_source_algorithm_postconditions(
     }
     let mut used_terms = BTreeSet::new();
     let mut used_formulas = BTreeSet::new();
-    let parameter_guard = parameter.ty_guard.ok_or_else(invalid)?;
     for binder in &binders {
         let guard = binder.ty_guard.ok_or_else(invalid)?;
         let formula = core.formulas().get(guard).ok_or_else(invalid)?;
@@ -1921,9 +1971,10 @@ pub fn generate_source_algorithm_postconditions(
     } else {
         None
     };
-    let mut available = BTreeSet::from([parameter.var]);
+    let inputs = parameters.iter().map(|p| p.var).collect::<BTreeSet<_>>();
+    let mut available = inputs.clone();
     let mut assertions = BTreeMap::new();
-    let mut visible = vec![parameter];
+    let mut visible = parameters.iter().collect::<Vec<_>>();
     let mut snapshot_names = BTreeSet::new();
     let mut previous_end = result_range.end;
     for id in &statement_order {
@@ -2039,7 +2090,10 @@ pub fn generate_source_algorithm_postconditions(
                 previous_end = invariant_range.end;
                 operands
             }
-            CoreAlgorithmStmtKind::Assert { formula } => {
+            CoreAlgorithmStmtKind::Assert { formula }
+            | CoreAlgorithmStmtKind::If {
+                condition: formula, ..
+            } => {
                 let outer = core.formulas().get(*formula).ok_or_else(invalid)?;
                 let outer_span = range(&outer.source)?;
                 let entry = if let CoreFormulaKind::Not(child) = outer.kind {
@@ -2068,17 +2122,29 @@ pub fn generate_source_algorithm_postconditions(
                 {
                     return Err(invalid());
                 }
-                assertions.insert(*id, *formula);
+                if matches!(current.kind, CoreAlgorithmStmtKind::If { .. }) {
+                    if branch.is_none() {
+                        return Err(invalid());
+                    }
+                    previous_end = outer_span.end;
+                } else {
+                    assertions.insert(*id, *formula);
+                }
                 vec![left, right]
             }
-            CoreAlgorithmStmtKind::Return(Some(value)) if id == statement_id => vec![*value],
+            CoreAlgorithmStmtKind::Return(Some(value)) if returns.contains(&(*id, *value)) => {
+                vec![*value]
+            }
             _ => return Err(invalid()),
         };
         let mut operand_end = current_range.start;
         for term_id in terms {
             let term = core.terms().get(term_id).ok_or_else(invalid)?;
             let span = range(&term.source)?;
-            if !matches!(term.kind, CoreTermKind::Var(var) if available.contains(&var))
+            let closed = parameters.is_empty()
+                && !stateful
+                && matches!(&term.kind, CoreTermKind::Numeral(n) if n == "0");
+            if !(closed || matches!(term.kind, CoreTermKind::Var(var) if available.contains(&var)))
                 || span.start < operand_end
                 || span.end > current_range.end
                 || !used_terms.insert(term_id)
@@ -2093,7 +2159,7 @@ pub fn generate_source_algorithm_postconditions(
         }
     }
     let mut substituted = None;
-    if let [ensures] = contracts.ensures.as_slice() {
+    for ensures in &contracts.ensures {
         let formula = core.formulas().get(*ensures).ok_or_else(invalid)?;
         let CoreFormulaKind::Equals { left, right } = formula.kind else {
             return Err(invalid());
@@ -2113,7 +2179,8 @@ pub fn generate_source_algorithm_postconditions(
             previous_end = term_range.end;
             operands.push(match term.kind {
                 CoreTermKind::Var(var) if var == result.var => returned,
-                CoreTermKind::Var(var) if var == parameter.var => term_id,
+                CoreTermKind::Var(var) if inputs.contains(&var) => term_id,
+                CoreTermKind::Numeral(ref n) if parameters.is_empty() && n == "0" => term_id,
                 _ => return Err(invalid()),
             });
         }
@@ -2133,36 +2200,134 @@ pub fn generate_source_algorithm_postconditions(
         {
             return Err(invalid());
         }
-        substituted = Some((operands[0], operands[1]));
+        if stateful {
+            substituted = Some((operands[0], operands[1]));
+        }
     }
     if used_formulas.len() != core.formulas().len() {
         return Err(invalid());
     }
-    let header_terms = core
+    let mut header_terms = core
         .terms()
         .iter()
         .filter(|(id, _)| !used_terms.contains(id))
-        .collect::<Vec<_>>();
-    let [(_, header)] = header_terms.as_slice() else {
+        .map(|(_, term)| Ok((range(&term.source)?, term)))
+        .collect::<Result<Vec<_>, String>>()?;
+    header_terms.sort_by_key(|(span, _)| span.start);
+    if header_terms.len() != parameters.len() {
         return Err(invalid());
-    };
-    let header_range = range(&header.source)?;
-    if header.kind != CoreTermKind::Var(parameter.var)
-        || header_range.start <= owner_range.start
-        || header_range.end >= result_range.start
-    {
-        return Err(invalid());
+    }
+    let mut end = owner_range.start;
+    for ((span, term), parameter) in header_terms.iter().zip(parameters) {
+        if span.start <= end
+            || span.end >= result_range.start
+            || term.kind != CoreTermKind::Var(parameter.var)
+        {
+            return Err(invalid());
+        }
+        end = span.end;
+    }
+    let mut correspondence = Vec::new();
+    let mut source_key = String::new();
+    if let Some(source) = core.algorithm_source() {
+        // Bind even zero-clause sets and equal-width edits to the checked tree.
+        // This key is never a replacement for the structural checks or replay.
+        let mut encoding = Vec::new();
+        for (_, node) in source.iter() {
+            let kind = node.kind.as_str().as_bytes();
+            encoding.extend((kind.len() as u64).to_be_bytes());
+            encoding.extend(kind);
+            if let mizar_session::SourceAnchor::Range(span) = node.anchor {
+                encoding.extend(span.start.to_be_bytes());
+                encoding.extend(span.end.to_be_bytes());
+            }
+            encoding.extend((node.children.len() as u64).to_be_bytes());
+            for child in &node.children {
+                encoding.extend((child.index() as u64).to_be_bytes());
+            }
+        }
+        let digest = mizar_session::bridge_fingerprint_hash(ALGORITHM_GENERATION_V2, &encoding);
+        source_key = format!(";algorithm-v2={}", digest.to_lower_hex());
+        let mut headers = source
+            .iter()
+            .filter(|(_, n)| n.kind.as_str() == "AlgorithmParameters");
+        let (_, header) = headers.next().ok_or_else(invalid)?;
+        let [_, written @ .., _] = header.children.as_slice() else {
+            return Err(invalid());
+        };
+        if headers.next().is_some() || written.iter().step_by(2).count() != parameters.len() {
+            return Err(invalid());
+        }
+        for ((site, (_, term)), parameter) in
+            written.iter().step_by(2).zip(&header_terms).zip(parameters)
+        {
+            let token = source.node(*site).ok_or_else(invalid)?;
+            let name = parameter.source_name.as_deref().ok_or_else(invalid)?;
+            if token.anchor != mizar_session::SourceAnchor::Range(range(&term.source)?)
+                || token.kind.as_str()
+                    != format!("Token(SurfaceToken {{ kind: Identifier, text: {name:?} }})")
+                || term.source.provenance[0].key.as_str()
+                    != format!("algorithm/source-node#{}", site.index())
+            {
+                return Err(invalid());
+            }
+            correspondence.extend([parameter.source.clone(), term.source.clone()]);
+        }
+        // Object storage is same-value. Link the result guard to the checked
+        // type of this exact read, independently of any postcondition equality.
+        for &(_, returned) in &returns {
+            let value = core.terms().get(returned).ok_or_else(invalid)?;
+            match &value.kind {
+                CoreTermKind::Var(var) => {
+                    let binder = binders
+                        .iter()
+                        .find(|b| b.var == *var && b.var != result.var)
+                        .ok_or_else(invalid)?;
+                    let guard = core
+                        .formulas()
+                        .get(binder.ty_guard.ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    correspondence.push(guard.source.clone());
+                }
+                CoreTermKind::Numeral(n) if n == "0" && parameters.is_empty() => {}
+                _ => return Err(invalid()),
+            }
+            correspondence.extend([value.source.clone(), result.source.clone()]);
+        }
     }
     let flow_output = build_control_flow_ir(core);
     let (flow_id, flow) = flow_output.flows.iter().next().ok_or_else(invalid)?;
     let block = flow.blocks.get(flow.entry).ok_or_else(invalid)?;
-    let (exit_id, exit) = flow.exits.iter().next().ok_or_else(invalid)?;
     let context = flow.contexts.get(block.context_in).ok_or_else(invalid)?;
-    let parameter_local = flow
+    let mut locals = flow
         .locals
         .iter()
-        .find(|(_, local)| local.kind == LocalKind::Parameter)
-        .ok_or_else(invalid)?;
+        .filter(|(_, row)| row.kind == LocalKind::Parameter);
+    let mut initialized = BTreeSet::new();
+    for parameter in parameters {
+        let (id, local) = locals.next().ok_or_else(invalid)?;
+        if local.algorithm != algorithm_id
+            || local.binder != *parameter
+            || local.declaration != LocalDeclaration::Parameter
+            || local.ghost
+            || local.mutability != LocalMutability::Immutable
+            || local.initialized_at.is_some()
+            || local.source != parameter.source
+            || !initialized.insert(id)
+        {
+            return Err(invalid());
+        }
+    }
+    if locals.next().is_some()
+        || !initialized.iter().eq(&context.definitely_initialized)
+        || !flow.locals.iter().any(|(_, local)| {
+            local.kind == LocalKind::Result
+                && local.binder == *result
+                && local.algorithm == algorithm_id
+        })
+    {
+        return Err(invalid());
+    }
     let return_block = if let Some((loop_statement, condition, invariant, assignment)) = source_loop
     {
         let Some(ControlFlowStatementPlacement::LoopHeader { loop_id, header }) =
@@ -2198,25 +2363,65 @@ pub fn generate_source_algorithm_postconditions(
     } else {
         flow.entry
     };
-    let return_block_row = flow.blocks.get(return_block).ok_or_else(invalid)?;
+    let return_blocks = if let Some((condition, _, _)) = branch {
+        let ControlFlowTerminator::Branch {
+            condition: tested,
+            then_block,
+            else_block,
+        } = block.terminator
+        else {
+            return Err(invalid());
+        };
+        if tested != condition || flow.blocks.len() != 4 || then_block == else_block {
+            return Err(invalid());
+        }
+        vec![then_block, else_block]
+    } else {
+        vec![return_block]
+    };
+    let mut expected_sites = Vec::new();
+    for (index, ((exit_id, exit), &(id, value))) in flow.exits.iter().zip(&returns).enumerate() {
+        let block = flow.blocks.get(exit.from).ok_or_else(invalid)?;
+        if exit.kind != ControlFlowExitKind::Return
+            || exit.statement != Some(id)
+            || exit.algorithm != algorithm_id
+            || exit.from != return_blocks[index]
+            || block.reachable != Reachability::Reachable
+            || block.terminator != ControlFlowTerminator::Return(Some(value))
+        {
+            return Err(invalid());
+        }
+        if let Some((condition, _, _)) = branch {
+            let context = flow.contexts.get(block.context_in).ok_or_else(invalid)?;
+            if context
+                .path_conditions
+                .iter()
+                .copied()
+                .ne((index == 0).then_some(condition))
+                || context
+                    .negated_path_conditions
+                    .iter()
+                    .copied()
+                    .ne((index == 1).then_some(condition))
+                || !initialized.iter().eq(&context.definitely_initialized)
+            {
+                return Err(invalid());
+            }
+        }
+        for &clause in &contracts.ensures {
+            expected_sites.push((exit_id, exit.from, id, clause, value, index));
+        }
+    }
     if flow_output.flows.len() != 1
         || flow.item != algorithm.item
         || flow.algorithm != algorithm_id
         || flow.symbol != algorithm.symbol
-        || (source_loop.is_none() && flow.blocks.len() != 1)
-        || flow.exits.len() != 1
+        || (branch.is_none() && source_loop.is_none() && flow.blocks.len() != 1)
+        || flow.exits.len() != returns.len()
         || flow.locals.len() != binders.len()
-        || (!stateful && flow.contexts.len() != 1)
+        || (!stateful && branch.is_none() && flow.contexts.len() != 1)
         || !flow.diagnostics.is_empty()
         || block.reachable != Reachability::Reachable
-        || return_block_row.terminator != ControlFlowTerminator::Return(Some(returned))
-        || exit.kind != ControlFlowExitKind::Return
-        || exit.statement != Some(*statement_id)
-        || exit.from != return_block
-        || parameter_local.1.binder != *parameter
-        || parameter_local.1.ghost
-        || parameter_local.1.mutability != LocalMutability::Immutable
-        || context.definitely_initialized != [parameter_local.0]
         || !context.available_facts.is_empty()
         || !context.path_conditions.is_empty()
         || (!stateful && !flow.assignment_effects.is_empty())
@@ -2258,13 +2463,14 @@ pub fn generate_source_algorithm_postconditions(
     let ghost_effects = &flow.ghost_effects.ghost_assignment_effects;
     if handoff.entries.len()
         != 1 + usize::from(pick.is_some())
-            + contracts.ensures.len()
+            + expected_sites.len()
             + assertions.len()
             + ghost_effects.len()
             + if source_loop.is_some() { 3 } else { 0 }
     {
         return Err(invalid());
     }
+    let mut matched_sites = BTreeSet::new();
     for (_, entry) in handoff.entries.iter() {
         if let ObligationHandoffOrigin::ExistingCore { seed } = entry.origin {
             if inhabitation.is_none_or(|(id, row)| id != seed || row != &entry.seed)
@@ -2289,11 +2495,12 @@ pub fn generate_source_algorithm_postconditions(
         }
         match site.kind {
             ControlFlowObligationSiteKind::Ensures
-                if contracts.ensures.first().copied() == entry.seed.goal
-                    && entry.seed.kind == ObligationSeedKind::AlgorithmContract
-                    && site.statement == Some(*statement_id)
-                    && site.block == Some(return_block)
-                    && site.exit == Some(exit_id) => {}
+                if entry.seed.kind == ObligationSeedKind::AlgorithmContract
+                    && matched_sites.insert(site.ordinal)
+                    && expected_sites.get(site.ordinal).is_some_and(|&(exit, block, id, clause, ..)| {
+                        entry.seed.goal == Some(clause) && site.statement == Some(id)
+                            && site.block == Some(block) && site.exit == Some(exit)
+                    }) => {}
             ControlFlowObligationSiteKind::StatementAssertion
                 if site.statement.and_then(|id| assertions.get(&id)).copied()
                     == entry.seed.goal
@@ -2329,11 +2536,14 @@ pub fn generate_source_algorithm_postconditions(
             _ => return Err(invalid()),
         }
     }
+    if matched_sites.len() != expected_sites.len() {
+        return Err(invalid());
+    }
     let intake = SeedIntakeTable::try_from_handoff(&handoff).map_err(|error| error.to_string())?;
     let package = core.module_id().package().as_str();
     let path = core.module_id().path().as_str();
     let module = VcModuleRef::new(format!(
-        "package={}:{};module={}:{}",
+        "package={}:{};module={}:{}{source_key}",
         package.len(),
         package,
         path.len(),
@@ -2356,7 +2566,7 @@ pub fn generate_source_algorithm_postconditions(
     .map_err(|error| error.to_string())?;
     if raw.vcs().len()
         != usize::from(pick.is_some())
-            + contracts.ensures.len()
+            + expected_sites.len()
             + assertions.len()
             + if source_loop.is_some() { 2 } else { 0 }
         || raw.seed_accounting().len() != handoff.entries.len()
@@ -2379,22 +2589,400 @@ pub fn generate_source_algorithm_postconditions(
     {
         return Err(invalid());
     }
+    // Reconstruct the expected return sequent from source occurrences and
+    // reaching definitions independently of the producer's substitution map.
+    let verify = |set: VcSet| -> Result<VcSet, String> {
+        let Some(source) = core.algorithm_source() else {
+            return Ok(set);
+        };
+        let sites = |kind: &str| {
+            source
+                .iter()
+                .filter(|(_, n)| n.kind.as_str() == kind)
+                .map(|(_, n)| n.anchor.clone())
+                .collect::<Vec<_>>()
+        };
+        let return_sources = returns
+            .iter()
+            .map(|(id, _)| {
+                let row = core.algorithm_statements().get(*id).ok_or_else(invalid)?;
+                Ok(mizar_session::SourceAnchor::Range(range(&row.source)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if sites("ReturnStatement") != return_sources
+            || sites("AlgorithmEnsuresClause").len() != contracts.ensures.len()
+            || sites("AssertStatement").len() != assertions.len()
+            || sites("WhileStatement").len() != usize::from(source_loop.is_some())
+            || set.vcs().len() != raw.vcs().len()
+            || set.seed_accounting() != raw.seed_accounting()
+        {
+            return Err(invalid());
+        }
+        let mut posts = 0;
+        for (vc, original) in set.vcs().iter().zip(raw.vcs()) {
+            let entries = vc.local_context.entries();
+            if vc.seed != original.seed
+                || vc.kind != original.kind
+                || vc.status != VcStatus::Open
+                || vc.proof_hint.is_some()
+                || entries.len() < parameters.len()
+                || vc.premises.len() != entries.len() + usize::from(source_loop.is_some())
+                || !entries.iter().map(|e| PremiseRef::LocalContext(e.id)).eq(vc
+                    .premises
+                    .iter()
+                    .take(entries.len())
+                    .cloned())
+                || (source_loop.is_some()
+                    && !matches!(
+                        vc.premises.last(),
+                        Some(PremiseRef::ConservativeUnknown { .. })
+                    ))
+                || !vc
+                    .source
+                    .related
+                    .split_last()
+                    .is_some_and(|(_, prior)| prior.ends_with(&correspondence))
+            {
+                return Err(invalid());
+            }
+            for (parameter, entry) in parameters.iter().zip(entries) {
+                if entry.kind != ContextEntryKind::CheckerFact
+                    || entry.formula != parameter.ty_guard.map(VcFormulaRef::Core)
+                    || entry.provenance.is_empty()
+                {
+                    return Err(invalid());
+                }
+            }
+            let site = handoff
+                .entries
+                .get(vc.seed.handoff)
+                .and_then(|e| e.flow_site.as_ref())
+                .ok_or_else(invalid)?;
+            // Read definitions backwards from the consumer. Do not consult
+            // the producer's mutable values or projected contexts.
+            let reaching = |id, before: usize| -> Result<VcProgramValue, String> {
+                let CoreTermKind::Var(var) = core.terms().get(id).ok_or_else(invalid)?.kind else {
+                    return Err(invalid());
+                };
+                let definition = statement_order[..before]
+                    .iter()
+                    .rev()
+                    .find(|id| {
+                        core.algorithm_statements()
+                            .get(**id)
+                            .is_some_and(|stmt| match &stmt.kind {
+                                CoreAlgorithmStmtKind::Let { binder, .. } => binder.var == var,
+                                CoreAlgorithmStmtKind::AssignLocal { target, .. } => *target == var,
+                                CoreAlgorithmStmtKind::While { .. } => !inputs.contains(&var),
+                                _ => false,
+                            })
+                    })
+                    .copied();
+                Ok(VcProgramValue { var, definition })
+            };
+            let mut stop = 0;
+            if stateful {
+                let shape = |formula| {
+                    let VcFormulaRef::Generated(id) = formula else {
+                        return Err(invalid());
+                    };
+                    Ok(&set
+                        .generated_formulas()
+                        .get(id.index())
+                        .ok_or_else(invalid)?
+                        .shape)
+                };
+                let negate = |formula| {
+                    let VcGeneratedFormulaShape::Not(child) = shape(formula)? else {
+                        return Err(invalid());
+                    };
+                    Ok(*child)
+                };
+                let check = |id, actual, before| {
+                    let (inner, actual) = match core.formulas().get(id).ok_or_else(invalid)?.kind {
+                        CoreFormulaKind::Not(child) => (child, negate(actual)?),
+                        _ => (id, actual),
+                    };
+                    let CoreFormulaKind::Equals { left, right } =
+                        core.formulas().get(inner).ok_or_else(invalid)?.kind
+                    else {
+                        return Err(invalid());
+                    };
+                    if *shape(actual)?
+                        != (VcGeneratedFormulaShape::ProgramEquals {
+                            left: reaching(left, before)?,
+                            right: reaching(right, before)?,
+                        })
+                    {
+                        return Err(invalid());
+                    }
+                    Ok(())
+                };
+                let mut facts = entries[parameters.len()..].iter();
+                let mut next = |kind| {
+                    let fact = facts.next().ok_or_else(invalid)?;
+                    if fact.kind != kind || fact.provenance.is_empty() {
+                        return Err(invalid());
+                    }
+                    fact.formula.ok_or_else(invalid)
+                };
+                let guard = |subject: VcProgramValue| {
+                    let id = binders
+                        .iter()
+                        .find(|b| b.var == subject.var)
+                        .and_then(|b| b.ty_guard)
+                        .ok_or_else(invalid)?;
+                    let CoreFormulaKind::TypePred { ty, .. } =
+                        &core.formulas().get(id).ok_or_else(invalid)?.kind
+                    else {
+                        return Err(invalid());
+                    };
+                    Ok(VcGeneratedFormulaShape::ProgramTypePredicate {
+                        subject,
+                        ty: ty.clone(),
+                    })
+                };
+                let mut start = 0;
+                if let Some((head, condition, invariant, assignment)) = source_loop {
+                    // [initializer, loop head, body write, return]. The exit
+                    // observes the head, never the preservation edge's write.
+                    stop = match vc.kind {
+                        VcKind::LoopInvariant {
+                            phase: LoopInvariantPhase::Entry,
+                        } => 1,
+                        VcKind::LoopInvariant {
+                            phase: LoopInvariantPhase::Preservation,
+                        } => 3,
+                        VcKind::AlgorithmPostcondition => 2,
+                        _ => return Err(invalid()),
+                    };
+                    if stop != 1 {
+                        start = 2;
+                        let CoreAlgorithmStmtKind::AssignLocal { target, .. } = core
+                            .algorithm_statements()
+                            .get(assignment)
+                            .ok_or_else(invalid)?
+                            .kind
+                        else {
+                            return Err(invalid());
+                        };
+                        if *shape(next(ContextEntryKind::PostHavocFact)?)?
+                            != guard(VcProgramValue {
+                                var: target,
+                                definition: Some(head),
+                            })?
+                        {
+                            return Err(invalid());
+                        }
+                        check(
+                            invariant,
+                            next(ContextEntryKind::LoopInvariantAvailable)?,
+                            2,
+                        )?;
+                        let path = next(ContextEntryKind::AlgorithmPathCondition)?;
+                        check(condition, if stop == 2 { negate(path)? } else { path }, 2)?;
+                    }
+                    if stop != 2 {
+                        check(invariant, vc.goal, stop)?;
+                    }
+                } else {
+                    stop = statement_order
+                        .iter()
+                        .position(|id| Some(*id) == site.statement)
+                        .ok_or_else(invalid)?;
+                    if vc.kind == VcKind::AlgorithmAssertion {
+                        check(
+                            *assertions.get(&statement_order[stop]).ok_or_else(invalid)?,
+                            vc.goal,
+                            stop,
+                        )?;
+                    } else if vc.kind != VcKind::AlgorithmPostcondition {
+                        return Err(invalid());
+                    }
+                }
+                for (index, &id) in statement_order.iter().enumerate().take(stop).skip(start) {
+                    let (var, value) = match &core
+                        .algorithm_statements()
+                        .get(id)
+                        .ok_or_else(invalid)?
+                        .kind
+                    {
+                        CoreAlgorithmStmtKind::Let {
+                            binder,
+                            value: Some(value),
+                            ..
+                        } => (binder.var, *value),
+                        CoreAlgorithmStmtKind::AssignLocal { target, value } => (*target, *value),
+                        CoreAlgorithmStmtKind::Snapshot { .. } => continue,
+                        CoreAlgorithmStmtKind::Assert { formula } => {
+                            let (handoff, _) = handoff
+                                .entries
+                                .iter()
+                                .find(|(_, e)| {
+                                    e.flow_site
+                                        .as_ref()
+                                        .is_some_and(|s| s.statement == Some(id))
+                                })
+                                .ok_or_else(invalid)?;
+                            check(
+                                *formula,
+                                next(ContextEntryKind::PendingAlgorithmAssertion { handoff })?,
+                                index,
+                            )?;
+                            continue;
+                        }
+                        _ => return Err(invalid()),
+                    };
+                    let left = VcProgramValue {
+                        var,
+                        definition: Some(id),
+                    };
+                    if *shape(next(ContextEntryKind::GeneratedFact)?)?
+                        != (VcGeneratedFormulaShape::ProgramEquals {
+                            left,
+                            right: reaching(value, index)?,
+                        })
+                        || *shape(next(ContextEntryKind::GeneratedFact)?)? != guard(left)?
+                    {
+                        return Err(invalid());
+                    }
+                }
+                if facts.next().is_some() {
+                    return Err(invalid());
+                }
+            } else if entries.len() != parameters.len() + usize::from(branch.is_some()) {
+                return Err(invalid());
+            }
+            if vc.kind != VcKind::AlgorithmPostcondition {
+                continue;
+            }
+            posts += 1;
+            let VcFormulaRef::Core(clause) = original.goal else {
+                return Err(invalid());
+            };
+            let CoreFormulaKind::Equals { left, right } =
+                core.formulas().get(clause).ok_or_else(invalid)?.kind
+            else {
+                return Err(invalid());
+            };
+            let &(_, _, id, expected_clause, returned, arm) =
+                expected_sites.get(site.ordinal).ok_or_else(invalid)?;
+            if clause != expected_clause
+                || !vc.source.related.contains(
+                    &core
+                        .algorithm_statements()
+                        .get(id)
+                        .ok_or_else(invalid)?
+                        .source,
+                )
+            {
+                return Err(invalid());
+            }
+            if let Some((condition, _, _)) = branch {
+                let path = entries.get(parameters.len()).ok_or_else(invalid)?;
+                if entries.len() != parameters.len() + 1
+                    || path.kind != ContextEntryKind::AlgorithmPathCondition
+                    || match path.formula {
+                        Some(VcFormulaRef::Core(f)) => arm != 0 || f != condition,
+                        Some(VcFormulaRef::Generated(f)) => {
+                            arm != 1
+                                || set.generated_formulas().get(f.index()).is_none_or(|row| {
+                                    row.shape
+                                        != VcGeneratedFormulaShape::Not(VcFormulaRef::Core(
+                                            condition,
+                                        ))
+                                })
+                        }
+                        _ => true,
+                    }
+                {
+                    return Err(invalid());
+                }
+            }
+            let expected = |id| -> Result<CoreTermId, String> {
+                let term = core.terms().get(id).ok_or_else(invalid)?;
+                if term.kind == CoreTermKind::Var(result.var) {
+                    Ok(returned)
+                } else {
+                    Ok(id)
+                }
+            };
+            let VcFormulaRef::Generated(goal) = vc.goal else {
+                return Err(invalid());
+            };
+            let formula = set
+                .generated_formulas()
+                .get(goal.index())
+                .ok_or_else(invalid)?;
+            let (left, right) = (expected(left)?, expected(right)?);
+            let shape = if stateful {
+                VcGeneratedFormulaShape::ProgramEquals {
+                    left: reaching(left, stop)?,
+                    right: reaching(right, stop)?,
+                }
+            } else {
+                VcGeneratedFormulaShape::Equals { left, right }
+            };
+            if formula.kind != VcGeneratedFormulaKind::AlgorithmPostcondition
+                || formula.shape != shape
+            {
+                return Err(invalid());
+            }
+        }
+        if posts != expected_sites.len() {
+            return Err(invalid());
+        }
+        Ok(set)
+    };
+    let mut entries = Vec::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        let guard = parameter.ty_guard.ok_or_else(invalid)?;
+        let provenance = if stateful && !generalized {
+            Vec::new()
+        } else {
+            core.formulas()
+                .get(guard)
+                .ok_or_else(invalid)?
+                .source
+                .provenance
+                .iter()
+                .cloned()
+                .map(|core| VcProvenance {
+                    phase: VcProvenancePhase::CoreHandoff,
+                    key: "algorithm-parameter-type".into(),
+                    core: Some(core),
+                })
+                .collect()
+        };
+        entries.push(ContextEntry {
+            id: ContextEntryId::new(index),
+            sort_key: if stateful {
+                format!("algorithm-state-{index:08}")
+            } else if generalized {
+                format!("algorithm-parameter-type-{index:020}")
+            } else {
+                "algorithm-parameter-type-0000".to_owned()
+            }
+            .into(),
+            kind: ContextEntryKind::CheckerFact,
+            formula: Some(VcFormulaRef::Core(guard)),
+            provenance,
+        });
+    }
     if stateful {
         let mut generated = Vec::new();
-        let mut values = BTreeMap::from([(
-            parameter.var,
-            VcProgramValue {
-                var: parameter.var,
-                definition: None,
-            },
-        )]);
-        let mut entries = vec![ContextEntry {
-            id: ContextEntryId::new(0),
-            sort_key: "algorithm-state-00000000".into(),
-            kind: ContextEntryKind::CheckerFact,
-            formula: Some(VcFormulaRef::Core(parameter_guard)),
-            provenance: Vec::new(),
-        }];
+        let mut values = parameters
+            .iter()
+            .map(|p| {
+                (
+                    p.var,
+                    VcProgramValue {
+                        var: p.var,
+                        definition: None,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
         let mut projected = BTreeMap::new();
         let mut goals = BTreeMap::new();
         let mut preceding = BTreeSet::new();
@@ -2631,7 +3219,7 @@ pub fn generate_source_algorithm_postconditions(
                     projected.insert(entry_handoff, entries.clone());
                     // Retain only the immutable parameter context across the cutpoint.
                     // The local's new value has no equality with its entry value.
-                    entries.truncate(1);
+                    entries.truncate(parameters.len());
                     values.insert(
                         target,
                         VcProgramValue {
@@ -2826,7 +3414,7 @@ pub fn generate_source_algorithm_postconditions(
             }
         }
         if raw.vcs().is_empty() {
-            return Ok(raw);
+            return verify(raw.clone());
         }
         let mut vcs = raw.vcs().to_vec();
         for vc in &mut vcs {
@@ -2885,6 +3473,7 @@ pub fn generate_source_algorithm_postconditions(
             }
             vc.goal = goals.remove(&vc.seed.handoff).ok_or_else(invalid)?;
             // Preserve the exact consuming program point separately from the contract formula's source.
+            vc.source.related.extend(correspondence.iter().cloned());
             vc.source.related.push(statement.source.clone());
             vc.anchor = anchor_for_seed(AnchorForSeedInput {
                 schema_version: generation_schema,
@@ -2909,91 +3498,111 @@ pub fn generate_source_algorithm_postconditions(
             vcs,
             seed_accounting: raw.seed_accounting().to_vec(),
         })
-        .map_err(|error| error.to_string());
+        .map_err(|error| error.to_string())
+        .and_then(verify);
     }
-    let Some((left, right)) = substituted else {
-        return Ok(raw);
-    };
-    let [original] = raw.vcs() else {
-        return Err(invalid());
-    };
-    let mut vc = original.clone();
-    let candidate = candidates
-        .candidate_for_handoff(vc.seed.handoff)
-        .ok_or_else(invalid)?;
-    let seed = &handoff
-        .entries
-        .get(vc.seed.handoff)
-        .ok_or_else(invalid)?
-        .seed;
-    if vc.kind != VcKind::AlgorithmPostcondition
-        || vc.status != VcStatus::Open
-        || vc.goal != VcFormulaRef::Core(contracts.ensures[0])
-    {
-        return Err(invalid());
+    let mut generated = Vec::new();
+    let mut vcs = raw.vcs().to_vec();
+    for vc in &mut vcs {
+        let candidate = candidates
+            .candidate_for_handoff(vc.seed.handoff)
+            .ok_or_else(invalid)?;
+        let entry = handoff.entries.get(vc.seed.handoff).ok_or_else(invalid)?;
+        let seed = &entry.seed;
+        let ordinal = entry.flow_site.as_ref().ok_or_else(invalid)?.ordinal;
+        let &(_, _, id, clause, value, arm) = expected_sites.get(ordinal).ok_or_else(invalid)?;
+        if vc.kind != VcKind::AlgorithmPostcondition
+            || vc.status != VcStatus::Open
+            || vc.goal != VcFormulaRef::Core(clause)
+        {
+            return Err(invalid());
+        }
+        let CoreFormulaKind::Equals { left, right } =
+            core.formulas().get(clause).ok_or_else(invalid)?.kind
+        else {
+            return Err(invalid());
+        };
+        let replace_result = |id| {
+            if matches!(core.terms().get(id).map(|t| &t.kind), Some(CoreTermKind::Var(v)) if *v == result.var)
+            {
+                value
+            } else {
+                id
+            }
+        };
+        let (left, right) = (replace_result(left), replace_result(right));
+        let statement = core.algorithm_statements().get(id).ok_or_else(invalid)?;
+        let mut entries = entries.clone();
+        if let Some((condition, _, _)) = branch {
+            let mut path = VcFormulaRef::Core(condition);
+            if arm == 1 {
+                let id = VcGeneratedFormulaId::new(generated.len());
+                generated.push(VcGeneratedFormula {
+                    id,
+                    kind: VcGeneratedFormulaKind::AlgorithmPathCondition,
+                    shape: VcGeneratedFormulaShape::Not(path),
+                    provenance: vc.provenance.clone(),
+                });
+                path = VcFormulaRef::Generated(id);
+            }
+            entries.push(ContextEntry {
+                id: ContextEntryId::new(entries.len()),
+                sort_key: "algorithm-path".into(),
+                kind: ContextEntryKind::AlgorithmPathCondition,
+                formula: Some(path),
+                provenance: vc.provenance.clone(),
+            });
+        }
+        vc.premises = entries
+            .iter()
+            .map(|e| PremiseRef::LocalContext(e.id))
+            .collect();
+        vc.local_context =
+            LocalContext::try_new(entries, vc.local_context.policy_inputs().to_vec())
+                .map_err(|error| error.to_string())?;
+        if generalized {
+            vc.source.related.extend(correspondence.iter().cloned());
+            vc.source.related.push(statement.source.clone());
+        }
+        vc.goal = VcFormulaRef::Generated(VcGeneratedFormulaId::new(generated.len()));
+        vc.provenance.push(VcProvenance {
+            phase: VcProvenancePhase::Generator,
+            key: format!(
+                "source-algorithm-postcondition-v{}:{}",
+                if generalized { 2 } else { 1 },
+                generation_schema.as_str()
+            )
+            .into(),
+            core: None,
+        });
+        vc.anchor = anchor_for_seed(AnchorForSeedInput {
+            schema_version: generation_schema,
+            seed,
+            kind: &vc.kind,
+            owner: candidate.owner.clone(),
+            label: candidate.label.clone(),
+            source: &seed.source,
+            goal: vc.goal,
+            local_context: &vc.local_context,
+        });
+        generated.push(VcGeneratedFormula {
+            id: VcGeneratedFormulaId::new(generated.len()),
+            kind: VcGeneratedFormulaKind::AlgorithmPostcondition,
+            shape: VcGeneratedFormulaShape::Equals { left, right },
+            provenance: vc.provenance.clone(),
+        });
     }
-    let provenance = core
-        .formulas()
-        .get(parameter_guard)
-        .ok_or_else(invalid)?
-        .source
-        .provenance
-        .iter()
-        .cloned()
-        .map(|core| VcProvenance {
-            phase: VcProvenancePhase::CoreHandoff,
-            key: "algorithm-parameter-type".into(),
-            core: Some(core),
-        })
-        .collect();
-    vc.local_context = LocalContext::try_new(
-        vec![ContextEntry {
-            id: ContextEntryId::new(0),
-            sort_key: "algorithm-parameter-type-0000".into(),
-            kind: ContextEntryKind::CheckerFact,
-            formula: Some(VcFormulaRef::Core(parameter_guard)),
-            provenance,
-        }],
-        vc.local_context.policy_inputs().to_vec(),
-    )
-    .map_err(|error| error.to_string())?;
-    vc.premises = vec![PremiseRef::LocalContext(ContextEntryId::new(0))];
-    vc.goal = VcFormulaRef::Generated(VcGeneratedFormulaId::new(0));
-    vc.provenance.push(VcProvenance {
-        phase: VcProvenancePhase::Generator,
-        key: format!(
-            "source-algorithm-postcondition-v1:{}",
-            generation_schema.as_str()
-        )
-        .into(),
-        core: None,
-    });
-    vc.anchor = anchor_for_seed(AnchorForSeedInput {
-        schema_version: generation_schema,
-        seed,
-        kind: &vc.kind,
-        owner: candidate.owner.clone(),
-        label: candidate.label.clone(),
-        source: &seed.source,
-        goal: vc.goal,
-        local_context: &vc.local_context,
-    });
-    let generated = VcGeneratedFormula {
-        id: VcGeneratedFormulaId::new(0),
-        kind: VcGeneratedFormulaKind::AlgorithmPostcondition,
-        shape: VcGeneratedFormulaShape::Equals { left, right },
-        provenance: vc.provenance.clone(),
-    };
     VcSet::try_new(VcSetParts {
         schema_version: vc_schema.clone(),
         snapshot,
         source: core.source_id(),
         module,
-        generated_formulas: vec![generated],
-        vcs: vec![vc],
+        generated_formulas: generated,
+        vcs,
         seed_accounting: raw.seed_accounting().to_vec(),
     })
     .map_err(|error| error.to_string())
+    .and_then(verify)
 }
 
 /// Describes bounded unary input/guard/result associations without checking normal return.
