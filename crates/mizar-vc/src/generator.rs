@@ -1806,11 +1806,19 @@ pub fn generate_source_algorithm_postconditions(
     }
     for (_, term) in core.terms().iter() {
         let site = checked_source(&term.source, false)?;
-        if let Some(tree) = core.algorithm_source()
-            && matches!(term.kind, CoreTermKind::Numeral(_))
-            && tree.node(site).ok_or_else(invalid)?.kind.as_str() != "NumeralTerm"
-        {
-            return Err(invalid());
+        if let (Some(tree), CoreTermKind::Numeral(value)) = (core.algorithm_source(), &term.kind) {
+            let numeral = tree.node(site).ok_or_else(invalid)?;
+            let [leaf] = numeral.children.as_slice() else {
+                return Err(invalid());
+            };
+            let token = tree.node(*leaf).ok_or_else(invalid)?;
+            if numeral.kind.as_str() != "NumeralTerm"
+                || token.anchor != numeral.anchor
+                || value != "0"
+                || token.kind.as_str() != r#"Token(SurfaceToken { kind: Numeral, text: "0" })"#
+            {
+                return Err(invalid());
+            }
         }
     }
     for (_, formula) in core.formulas().iter() {
@@ -2040,12 +2048,97 @@ pub fn generate_source_algorithm_postconditions(
     let mut names = BTreeMap::new();
     let mut statements = Vec::new();
     let mut formula_roots = BTreeMap::new();
+    let identifier =
+        |name: &str| format!("Token(SurfaceToken {{ kind: Identifier, text: {name:?} }})");
+    let word = |text: &str| format!("Token(SurfaceToken {{ kind: ReservedWord, text: {text:?} }})");
+    let symbol =
+        |text: &str| format!("Token(SurfaceToken {{ kind: ReservedSymbol, text: {text:?} }})");
     if let Some(source) = core.algorithm_source() {
         let lookup = |id| source.node(id).ok_or_else(invalid);
+        let kind = |id| Ok::<_, String>(lookup(id)?.kind.as_str());
+        // Table IDs survive into the VC. Check the lowering order even when
+        // rows, references and their source maps are renumbered together.
+        let reads_end = core
+            .terms()
+            .len()
+            .checked_sub(binders.len())
+            .ok_or_else(invalid)?;
+        // Checker sorts uses and equalities by textual node key. Lowering
+        // adds storage guards in declaration order, then the result guard.
+        let uses = core
+            .terms()
+            .iter()
+            .take(reads_end)
+            .map(|(_, t)| &t.source.provenance[0].key);
+        let ends = core
+            .algorithm_statements()
+            .iter()
+            .map(|(_, s)| range(&s.source).map(|r| r.end).ok());
+        let roots = core.formulas().iter().map(|(_, f)| {
+            let start = range(&f.source).map(|r| r.start).ok();
+            match f.kind {
+                CoreFormulaKind::TypePred { .. } => {
+                    (u8::from(f.source == result.source), start, None)
+                }
+                CoreFormulaKind::Equals { .. } => (2, None, Some(&f.source.provenance[0].key)),
+                _ => (3, start, None),
+            }
+        });
+        if !uses.is_sorted() || !ends.is_sorted() || !roots.is_sorted()
+            || core.formulas().iter().take(binders.len()).any(|(id, f)| {
+                !matches!(f.kind, CoreFormulaKind::TypePred { subject, .. } if subject.index() == reads_end + id.index())
+            })
+        {
+            return Err(invalid());
+        }
         let definition = lookup(owner)?;
+        let mut header = definition.children.as_slice();
+        if algorithm.declared_terminating {
+            let (clause, rest) = header.split_first().ok_or_else(invalid)?;
+            let [keyword] = lookup(*clause)?.children.as_slice() else {
+                return Err(invalid());
+            };
+            if kind(*clause)? != "AlgorithmTerminationClause"
+                || kind(*keyword)? != word("terminating")
+            {
+                return Err(invalid());
+            }
+            header = rest;
+        }
+        let [keyword, name, params, arrow, ty, clauses @ .., body, semi] = header else {
+            return Err(invalid());
+        };
+        // Resolver identity for the sole public algorithm in the sole definition block.
+        let module = core.module_id();
+        let path = module.path().as_str();
+        let namespace = path
+            .replace('\\', "\\\\")
+            .replace(':', "\\c")
+            .replace('|', "\\p")
+            .replace('/', "\\s");
+        let local = algorithm.symbol.local().as_str();
+        let spelling = local.strip_prefix(&format!(
+            "contribution=0:namespace={namespace}:owner=definition-block#0/algorithm-definition#0:\
+             shell=algorithm-definition:kind=algorithm:name="
+        ))
+            .and_then(|s| s.strip_suffix(
+                ":notation=_:arity=_:definition=algorithm:registration=_:policy=non-overloadable:\
+                 slot=non-overloadable:_:algorithm:_"))
+            .ok_or_else(invalid)?;
         if definition.kind.as_str() != "AlgorithmDefinition"
-            || lookup(result_site)?.kind.as_str() != "TypeExpression"
-            || !definition.children.contains(&result_site)
+            || kind(*keyword)? != word("algorithm")
+            || kind(*name)? != identifier(spelling)
+            || algorithm.symbol.fqn().as_str()
+                != format!("{}::{path}::{local}", module.package().as_str())
+            || kind(*params)? != "AlgorithmParameters"
+            || kind(*arrow)? != symbol("->")
+            || *ty != result_site
+            || kind(*ty)? != "TypeExpression"
+            || clauses
+                .iter()
+                .any(|&c| kind(c).as_deref() != Ok("AlgorithmEnsuresClause"))
+            || kind(*body)? != "AlgorithmBody"
+            || kind(*semi)? != symbol(";")
         {
             return Err(invalid());
         }
@@ -2054,10 +2147,14 @@ pub fn generate_source_algorithm_postconditions(
         let root = source.root().ok_or_else(invalid)?;
         let mut pending = vec![(root, None)];
         let mut seen = vec![false; source.len()];
-        let mut declarations = BTreeMap::new();
+        let mut declarations = Vec::new();
         while let Some((site, parent)) = pending.pop() {
             let node = lookup(site)?;
-            if std::mem::replace(&mut seen[site.index()], true) {
+            if std::mem::replace(&mut seen[site.index()], true)
+                || node
+                    .resolved_node
+                    .is_none_or(|id| id.index() != site.index())
+            {
                 return Err(invalid());
             }
             let mizar_session::SourceAnchor::Range(span) = node.anchor else {
@@ -2083,12 +2180,57 @@ pub fn generate_source_algorithm_postconditions(
                 pending.push((child, Some(site)));
             }
             let parent_kind = parent.map(lookup).transpose()?.map(|n| n.kind.as_str());
+            let children = node.children.as_slice();
             let valid = match node.kind.as_str() {
+                "DefinitionBlockItem" => matches!(children, [kw, groups @ .., algorithm, end, semi]
+                    if kind(*kw)? == word("definition") && *algorithm == owner
+                    && groups.iter().all(|&id| kind(id).as_deref() == Ok("DefinitionParameter"))
+                    && kind(*end)? == word("end") && kind(*semi)? == symbol(";")),
+                "DefinitionParameter" => matches!(children, [kw, group, semi]
+                    if kind(*kw)? == word("let") && kind(*group)? == "QualifiedVariableSegment" && kind(*semi)? == symbol(";")),
+                "QualifiedVariableSegment" => {
+                    let [ids @ .., be, ty] = children else {
+                        return Err(invalid());
+                    };
+                    if ids.len() % 2 == 0
+                        || kind(*be)? != word("be")
+                        || kind(*ty)? != "TypeExpression"
+                    {
+                        return Err(invalid());
+                    }
+                    for (i, &id) in ids.iter().enumerate() {
+                        if i % 2 == 0 {
+                            declarations.push(id);
+                        } else if kind(id)? != symbol(",") {
+                            return Err(invalid());
+                        }
+                    }
+                    parent_kind == Some("DefinitionParameter")
+                }
+                "TypeExpression" => {
+                    matches!(children, [head] if kind(*head)? == "TypeHead" && lookup(*head)?.anchor == node.anchor)
+                }
+                "TypeHead" => {
+                    matches!(children, [ty] if kind(*ty)? == word("object") && lookup(*ty)?.anchor == node.anchor)
+                }
                 "AlgorithmDefinition" => {
                     site == owner && parent_kind == Some("DefinitionBlockItem")
                 }
-                "AlgorithmEnsuresClause" | "AlgorithmBody" | "AlgorithmParameters" => {
+                "AlgorithmEnsuresClause" => {
                     parent == Some(owner)
+                        && matches!(children, [kw, expr]
+                    if kind(*kw)? == word("ensures") && kind(*expr)? == "FormulaExpression")
+                }
+                "AlgorithmBody" => {
+                    parent == Some(owner)
+                        && matches!(children, [kw, list, end]
+                    if kind(*kw)? == word("do") && kind(*list)? == "AlgorithmStatementList" && kind(*end)? == word("end"))
+                }
+                "AlgorithmParameters" => parent == Some(owner),
+                "VariableBinding" => matches!(children, [_, assign, expr]
+                    if kind(*assign)? == symbol(":=") && kind(*expr)? == "TermExpression"),
+                "TermExpression" => {
+                    matches!(children, [term] if matches!(kind(*term)?, "NumeralTerm" | "TermReference"))
                 }
                 "AlgorithmStatementList" => match parent_kind {
                     Some("AlgorithmBody") => node.children.len() == algorithm.statements.len(),
@@ -2117,6 +2259,7 @@ pub fn generate_source_algorithm_postconditions(
                 r#"Token(SurfaceToken { kind: ReservedWord, text: "not" })"# => {
                     parent_kind == Some("PrefixFormula(Not)")
                 }
+                token if token.starts_with("Token(") => children.is_empty(),
                 _ => true,
             };
             if !valid {
@@ -2124,13 +2267,6 @@ pub fn generate_source_algorithm_postconditions(
             }
             if parent_kind == Some("AlgorithmStatementList") {
                 statements.push(site);
-            }
-            if node
-                .kind
-                .as_str()
-                .starts_with("Token(SurfaceToken \x7b kind: Identifier,")
-            {
-                declarations.insert((span.start, span.end), node.kind.as_str());
             }
             if !matches!(node.kind.as_str(), "TermReference" | "Lvalue") {
                 continue;
@@ -2145,7 +2281,16 @@ pub fn generate_source_algorithm_postconditions(
                 return Err(invalid());
             }
         }
-        if seen.contains(&false) || statements.len() != statement_order.len() {
+        if seen.contains(&false)
+            || statements.len() != statement_order.len()
+            || declarations.len() != parameters.len()
+            || result.var.index()
+                != if contracts.ensures.is_empty() {
+                    binders.len() - 1
+                } else {
+                    parameters.len()
+                }
+        {
             return Err(invalid());
         }
         for binder in &binders {
@@ -2154,12 +2299,15 @@ pub fn generate_source_algorithm_postconditions(
             } else {
                 binder.source_name.as_deref().ok_or_else(invalid)?
             };
-            let token = format!("Token(SurfaceToken {{ kind: Identifier, text: {name:?} }})");
-            let span = range(&binder.source)?;
-            if binder.var != result.var
-                && declarations.get(&(span.start, span.end)) != Some(&token.as_str())
-            {
-                return Err(invalid());
+            let token = identifier(name);
+            if binder.role.as_str() == "parameter" {
+                let declaration =
+                    lookup(*declarations.get(binder.var.index()).ok_or_else(invalid)?)?;
+                if declaration.anchor != mizar_session::SourceAnchor::Range(range(&binder.source)?)
+                    || declaration.kind.as_str() != token
+                {
+                    return Err(invalid());
+                }
             }
             names.insert(binder.var, token);
         }
@@ -2195,6 +2343,8 @@ pub fn generate_source_algorithm_postconditions(
     let mut assertions = BTreeMap::new();
     let mut visible = parameters.iter().collect::<Vec<_>>();
     let mut snapshot_names = BTreeSet::new();
+    let mut ghost_locals = BTreeSet::new();
+    let mut ghost_writes = Vec::new();
     let mut previous_end = result_range.end;
     for (index, id) in statement_order.iter().enumerate() {
         let current = core.algorithm_statements().get(*id).ok_or_else(invalid)?;
@@ -2211,9 +2361,26 @@ pub fn generate_source_algorithm_postconditions(
         )?;
         if let Some(source) = core.algorithm_source() {
             let syntax = source.node(site).ok_or_else(invalid)?;
+            let token = |id| Ok::<_, String>(source.node(id).ok_or_else(invalid)?.kind.as_str());
+            if token(*syntax.children.last().ok_or_else(invalid)?)? != symbol(";") {
+                return Err(invalid());
+            }
             let kind = match (&current.kind, syntax.children.as_slice()) {
-                (CoreAlgorithmStmtKind::Return(_), _) => "ReturnStatement",
-                (CoreAlgorithmStmtKind::If { condition, .. }, [_, guard, _, _, _, _, _, _]) => {
+                (CoreAlgorithmStmtKind::Return(_), [kw, expr, _])
+                    if token(*kw)? == word("return") && token(*expr)? == "TermExpression" =>
+                {
+                    "ReturnStatement"
+                }
+                (
+                    CoreAlgorithmStmtKind::If { condition, .. },
+                    [kw, guard, start, yes, other, no, end, _],
+                ) if token(*kw)? == word("if")
+                    && token(*start)? == word("do")
+                    && token(*yes)? == "AlgorithmStatementList"
+                    && token(*other)? == word("else")
+                    && token(*no)? == "AlgorithmStatementList"
+                    && token(*end)? == word("end") =>
+                {
                     check_formula(*guard, *condition)?;
                     "IfStatement"
                 }
@@ -2223,26 +2390,83 @@ pub fn generate_source_algorithm_postconditions(
                         invariants,
                         ..
                     },
-                    [_, guard, _, clause, _, _, _],
-                ) => {
+                    [kw, guard, start, clause, body, end, _],
+                ) if token(*kw)? == word("while")
+                    && token(*start)? == word("do")
+                    && token(*body)? == "AlgorithmStatementList"
+                    && token(*end)? == word("end") =>
+                {
                     let clause = source.node(*clause).ok_or_else(invalid)?;
-                    let [_, invariant, _] = clause.children.as_slice() else {
+                    let [kw, invariant, semi] = clause.children.as_slice() else {
                         return Err(invalid());
                     };
-                    if clause.kind.as_str() != "LoopInvariantClause" {
+                    if clause.kind.as_str() != "LoopInvariantClause"
+                        || token(*kw)? != word("invariant")
+                        || token(*semi)? != symbol(";")
+                    {
                         return Err(invalid());
                     }
                     check_formula(*guard, *condition)?;
                     check_formula(*invariant, invariants[0])?;
                     "WhileStatement"
                 }
-                (CoreAlgorithmStmtKind::Assert { formula }, [_, expression, _]) => {
+                (CoreAlgorithmStmtKind::Assert { formula }, [kw, expression, _])
+                    if token(*kw)? == word("assert") =>
+                {
                     check_formula(*expression, *formula)?;
                     "AssertStatement"
                 }
-                (CoreAlgorithmStmtKind::Let { .. }, _) => "VariableDeclaration",
-                (CoreAlgorithmStmtKind::AssignLocal { .. }, _) => "AssignmentStatement",
-                (CoreAlgorithmStmtKind::Snapshot { .. }, _) => "SnapshotStatement",
+                (
+                    CoreAlgorithmStmtKind::Let {
+                        binder,
+                        ghost,
+                        value: Some(_),
+                    },
+                    [prefix @ .., role, binding, _],
+                ) => {
+                    let written_ghost = matches!(prefix, [kw] if token(*kw)? == word("ghost"));
+                    let binding = source.node(*binding).ok_or_else(invalid)?;
+                    let declaration = source
+                        .node(*binding.children.first().ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    if (!prefix.is_empty() && !written_ghost)
+                        || *ghost != written_ghost
+                        || token(*role)?
+                            != word(if binder.role.as_str() == "local:var" {
+                                "var"
+                            } else {
+                                "const"
+                            })
+                        || binding.kind.as_str() != "VariableBinding"
+                        || binder.var.index()
+                            != visible.len() + usize::from(!contracts.ensures.is_empty())
+                        || declaration.anchor
+                            != mizar_session::SourceAnchor::Range(range(&binder.source)?)
+                        || declaration.kind.as_str() != names[&binder.var]
+                    {
+                        return Err(invalid());
+                    }
+                    if written_ghost {
+                        ghost_locals.insert(binder.var);
+                        ghost_writes.push(*id);
+                    }
+                    "VariableDeclaration"
+                }
+                (CoreAlgorithmStmtKind::AssignLocal { target, .. }, [place, assign, value, _])
+                    if token(*place)? == "Lvalue"
+                        && token(*assign)? == symbol(":=")
+                        && token(*value)? == "TermExpression" =>
+                {
+                    if ghost_locals.contains(target) {
+                        ghost_writes.push(*id);
+                    }
+                    "AssignmentStatement"
+                }
+                (CoreAlgorithmStmtKind::Snapshot { name, .. }, [kw, written, _])
+                    if token(*kw)? == word("snapshot") && token(*written)? == identifier(name) =>
+                {
+                    "SnapshotStatement"
+                }
                 _ => return Err(invalid()),
             };
             if statements[index] != site || syntax.kind.as_str() != kind {
@@ -2525,10 +2749,19 @@ pub fn generate_source_algorithm_postconditions(
             .iter()
             .filter(|(_, n)| n.kind.as_str() == "AlgorithmParameters");
         let (_, header) = headers.next().ok_or_else(invalid)?;
-        let [_, written @ .., _] = header.children.as_slice() else {
+        let [open, written @ .., close] = header.children.as_slice() else {
             return Err(invalid());
         };
-        if headers.next().is_some() || written.iter().step_by(2).count() != parameters.len() {
+        if headers.next().is_some()
+            || written.len() != (2 * parameters.len()).saturating_sub(1)
+            || source.node(*open).ok_or_else(invalid)?.kind.as_str() != symbol("(")
+            || source.node(*close).ok_or_else(invalid)?.kind.as_str() != symbol(")")
+            || written.iter().skip(1).step_by(2).any(|id| {
+                source
+                    .node(*id)
+                    .is_none_or(|n| n.kind.as_str() != symbol(","))
+            })
+        {
             return Err(invalid());
         }
         for ((site, (_, term)), parameter) in
@@ -2537,8 +2770,7 @@ pub fn generate_source_algorithm_postconditions(
             let token = source.node(*site).ok_or_else(invalid)?;
             let name = parameter.source_name.as_deref().ok_or_else(invalid)?;
             if token.anchor != mizar_session::SourceAnchor::Range(range(&term.source)?)
-                || token.kind.as_str()
-                    != format!("Token(SurfaceToken {{ kind: Identifier, text: {name:?} }})")
+                || token.kind.as_str() != identifier(name)
                 || term.source.provenance[0].key.as_str()
                     != format!("algorithm/source-node#{}", site.index())
             {
@@ -2734,6 +2966,19 @@ pub fn generate_source_algorithm_postconditions(
     }
     let handoff = build_obligation_seed_handoff(core, &flow_output);
     let ghost_effects = &flow.ghost_effects.ghost_assignment_effects;
+    if generalized
+        && (ghost_effects.len() != ghost_writes.len()
+            || ghost_effects
+                .iter()
+                .zip(&ghost_writes)
+                .any(|(effect, statement)| {
+                    flow.assignment_effects
+                        .get(*effect)
+                        .is_none_or(|row| row.statement != *statement)
+                }))
+    {
+        return Err(invalid());
+    }
     if handoff.entries.len()
         != 1 + usize::from(pick.is_some())
             + expected_sites.len()
