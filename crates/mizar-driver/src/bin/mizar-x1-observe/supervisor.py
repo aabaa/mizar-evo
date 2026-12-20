@@ -164,7 +164,7 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
             if offset is not None:
                 try:
                     os.truncate(path, offset)
-                except OSError:
+                except BaseException:
                     used += size
                     raise
             raise
@@ -226,8 +226,8 @@ def cleanup(run):
         before = used
         try:
             store('cleanup.jsonl', record, append=True, final=final)
-        except (RuntimeError, TimeoutError) as exc:
-            # Ordinary deadline/stop and retained refusals precede the append.
+        except BaseException as exc:
+            # An unchanged charge means no append or a restored EOF.
             # Stop first, then spend the protected allowance on this same run.
             if final or used != before:
                 raise

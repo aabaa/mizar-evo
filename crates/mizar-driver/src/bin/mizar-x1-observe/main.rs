@@ -787,8 +787,12 @@ for mode,cap in [('clean',retained),('retain',2108681)]:
         lost.append(mode)
 
 # P2/P3. Run the production final sweep after ordinary cleanup, with no active run.
+import errno, resource
+from unittest.mock import patch
 sweep='try:\n    pass\n'+script[script.index('finally:\n    # The executor'):]
-for run,left in [('W2',0),('W2',140),('W2',4000),*((r,'last') for r in runs[1:]),('V','signal')]:
+faults={'efbig':errno.EFBIG,'short':None,'enospc':errno.ENOSPC}
+for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
+                 *((r,'last') for r in runs[1:]),('V','signal')]:
     folder=output/f'cleanup-{run}-{left}'
     sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
     probe=dict()
@@ -797,8 +801,28 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*((r,'last') for r in runs[1:])
     done=283*(runs.index(run)+1)
     probe['finished'].update(keys[:done])
     original_store=probe['store']
+    attempts=[]
     def boundary(name,obj,**options):
         if name=='cleanup.jsonl':
+            if left in faults and obj['run']==run:
+                attempts.append((options['final'],probe['stop'].is_set(),probe['used'],encode(obj)))
+                if not options['final']:
+                    # Fail the actual append once, including buffered flush on EFBIG.
+                    if left=='efbig':
+                        old=resource.getrlimit(resource.RLIMIT_FSIZE)
+                        try:
+                            resource.setrlimit(resource.RLIMIT_FSIZE,(15,old[1]))
+                            return original_store(name,obj,**options)
+                        finally:
+                            resource.setrlimit(resource.RLIMIT_FSIZE,old)
+                    with (folder/name).open('ab') as f, patch.object(Path,'open',return_value=f):
+                        write=f.write
+                        def fault(data):
+                            if left=='short':
+                                return write(data[:15])
+                            raise OSError(errno.ENOSPC,'no space')
+                        f.write=fault
+                        return original_store(name,obj,**options)
             if left=='last' and not options['final']:
                 assert retained-(2<<20)-probe['used']==len(encode(obj))-1
             if left=='signal':
@@ -817,10 +841,13 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*((r,'last') for r in runs[1:])
             sample=dict(run=run,plan=pin,start_utc_ns=started,end_utc_ns=started,reaped=probe['reaped'],
                         children=[dict(pid=w.pid,exit=c) for w,c in zip(workers,(0,7))])
             probe['used']=retained-(2<<20)-len(encode(sample))+1
-        else:
+        elif left not in faults:
             probe['used']=retained-(2<<20)-left
         try:
             probe['cleanup'](run)
+        except OSError as exc:
+            assert exc.errno==faults[left] and (left!='short' or str(exc)=='short record write')
+            probe['fail'](exc)
         except RuntimeError as exc:
             assert left!=4000 and str(exc)=='retained output ceiling'
             probe['fail'](exc)
@@ -850,9 +877,30 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*((r,'last') for r in runs[1:])
     expected=[(run,w.pid,w.returncode) for w in workers]
     if left=='last':
         expected.append((run,9999999,-9))
+    if left in faults:
+        assert end['failures']==["OSError('short record write')" if left=='short' else "OSError('int')"]
+        data=attempts[0][3]
+        if attempts!=[(False,False,0,data),(True,True,0,data)]:
+            lost.append(left)
     print('P2/P3',run,left,expected,actual)
     if sorted(actual)!=sorted(expected):
         lost.append((run,left))
+
+# A failed rollback must keep the charge even for a non-OS exception.
+folder=output/'rollback'
+sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
+probe=dict()
+exec(script[:split],probe)
+probe.update(identity=pin)
+with (folder/'cleanup.jsonl').open('ab') as f, patch.object(Path,'open',return_value=f) as opened:
+    f.write=lambda data: 0
+    with patch.object(os,'truncate',side_effect=ValueError('unknown EOF')):
+        try:
+            probe['cleanup']('W2')
+        except ValueError as exc:
+            assert str(exc)=='unknown EOF' and probe['used']>0 and opened.call_count==1
+        else:
+            raise AssertionError('rollback failure suppressed')
 
 # Refuse version/worker evidence hand-offs and expire between the W2 waits.
 for mode,target in [('version','manifest.json'),('backend','W1/backend/1.json'),
