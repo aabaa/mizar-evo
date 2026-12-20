@@ -16,7 +16,7 @@ use crate::lexing::{
     LexRecoveryHint, LexingDiagnostic, LexingDiagnosticKind, LexingDiagnosticPayload, TokenStream,
     TokenizeRequest, tokenize,
 };
-use crate::parsing::{ParseRequest, ParserInputs, ParserSeam};
+use crate::parsing::{ParseRequest, ParserInputs, ParserSeam, pipeline::LexedRequest};
 use crate::preprocess::{
     ImportPrescanDiagnosticCode, PreprocessDiagnostic, PreprocessDiagnosticKind,
     PreprocessedSource, SourcePreprocessDiagnosticCode,
@@ -545,7 +545,8 @@ where
         let parser_cache_key_version = self.parser.cache_key_version();
         let parser_inputs_for_cache = parser_inputs.clone();
         let parser_output = measure_phase(&mut observer, "parse", || {
-            self.parser.parse(ParseRequest::new(&tokens, parser_inputs))
+            self.parser
+                .parse_from_lexer(LexedRequest(ParseRequest::new(&tokens, parser_inputs)))
         });
         let ast_cache_key = parser_output.ast.as_ref().map(|_| {
             SurfaceAstCacheKey::new(

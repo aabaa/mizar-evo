@@ -136,7 +136,11 @@ pub struct StubParserSeam;
 pub struct MizarParserSeam;
 ```
 
-`SurfaceAst` と `SyntaxDiagnostic` は `mizar-syntax` が所有する。実 `MizarParserSeam` は字句解析の結果を `mizar_parser::parse_lexed` に渡し、それらの出力をそのまま返す。`StubParserSeam` は source-to-token coordinator 経路のために残り、`ast = None` と空の診断リストを返す。`ParserInputs` は、Step 3 の後にフロントエンドがアクティブ字句環境とエディションから導出する。トップレベルのコーディネータの呼び出し側は、これを渡さない。`ParserSeam::cache_key_version` は `SurfaceAstCacheKey` の parser component を供給する。`MizarParserSeam` と `StubParserSeam` は明示的な version を使い、custom seam は override しない限り保守的な custom-seam version を継承する。
+`SurfaceAst` と `SyntaxDiagnostic` は `mizar-syntax` が所有する。公開の `MizarParserSeam::parse` は、復号・合成したものを含め、渡されたトークン列を常に `mizar_parser::parse` に渡す。
+`ParserSeam::parse_from_lexer` の引数はクレート内部に限定し、オーケストレーションだけが自身の字句解析結果を渡す。
+実 seam はトークンの種別・綴り・範囲を保持して `mizar_parser::parse_lexed` に渡し、ソース上の修飾子の回復処理を有効にする。
+どちらの経路もパーサーの出力をそのまま返す。既定の実装は custom seam と stub seam の `parse` を呼ぶ。
+`StubParserSeam` は source-to-token coordinator 経路のために残り、`ast = None` と空の診断リストを返す。`ParserInputs` は、Step 3 の後にフロントエンドがアクティブ字句環境とエディションから導出する。トップレベルのコーディネータの呼び出し側は、これを渡さない。`ParserSeam::cache_key_version` は `SurfaceAstCacheKey` の parser component を供給する。`MizarParserSeam` と `StubParserSeam` は明示的な version を使い、custom seam は override しない限り保守的な custom-seam version を継承する。
 
 `SurfaceAst` reuse には token stream hash、parser version、parser input hash、range-aware operator view hash、edition の一致が必要である。parser output は syntax のみであり、semantic `DependencySlice` ではなく、proof reuse を認可できない。
 
@@ -200,7 +204,7 @@ parser seam により、フロントエンドは stubbed source-to-token pipelin
 ## 制約と前提
 
 - このモジュールは、AST ノード定義や文法／回復のロジックを所有しない。
-- パーサーは、フロントエンドが生成したトークンストリームを消費する。文字列リテラルにパーサー支援字句解析が必要な場合でも、パーサーは合意済みの狭い文脈／プランオブジェクトを通じてのみ通信し、任意のパーサー状態を字句解析器に晒さない。
+- オーケストレーションでは、パーサーはフロントエンドの字句解析結果を消費する。文字列リテラルにパーサー支援字句解析が必要な場合でも、パーサーは合意済みの狭い文脈／プランオブジェクトを通じてのみ通信し、任意のパーサー状態を字句解析器に晒さない。
 - `ParserInputs` は文法に影響する設定のみを運び、解決器の状態は運ばない。
 - `SurfaceAst` は回復ノードを含みうる。後のフェーズは、それらを明示的に許容または拒否しなければならない。
 - `SurfaceAst` のキャッシュキーは、トークンストリームハッシュ、パーサーバージョン、parser inputs hash、エディションである。

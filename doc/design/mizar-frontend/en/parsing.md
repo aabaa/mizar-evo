@@ -148,9 +148,14 @@ pub struct StubParserSeam;
 pub struct MizarParserSeam;
 ```
 
-`SurfaceAst` and `SyntaxDiagnostic` are owned by `mizar-syntax`. The real
-`MizarParserSeam` passes lexer output to `mizar_parser::parse_lexed` and
-returns its outputs unchanged. `StubParserSeam` remains available for source-to-token
+`SurfaceAst` and `SyntaxDiagnostic` are owned by `mizar-syntax`. Public
+`MizarParserSeam::parse` always uses `mizar_parser::parse` for supplied streams,
+including decoded and synthetic tokens. Only orchestration passes its own
+tokenization result through `ParserSeam::parse_from_lexer`. Its argument is
+internal to the crate. The real seam forwards the original token kinds,
+spellings and ranges to `mizar_parser::parse_lexed` for source modifier
+recovery. Both routes return parser outputs unchanged. The default dispatch
+calls `parse` for custom and stub seams. `StubParserSeam` remains available for source-to-token
 coordinator paths and returns `ast = None` plus an empty diagnostic list.
 `ParserInputs` is derived by the frontend from the active lexical environment
 and edition after Step 3; callers do not supply it to the top-level frontend
@@ -314,7 +319,7 @@ Key scenarios:
 ## Constraints and Assumptions
 
 - This module does not own AST node definitions or grammar/recovery logic.
-- The parser consumes the token stream produced by the frontend. If
+- In orchestration the parser consumes the frontend lexer output. If
   parser-assisted lexing is needed for string literals, the parser communicates
   only through the agreed narrow context/plan object and never exposes arbitrary
   parser state to the lexer.
