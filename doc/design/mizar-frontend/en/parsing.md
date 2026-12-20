@@ -155,8 +155,10 @@ tokenization result through `ParserSeam::parse_from_lexer`. Its argument is
 internal to the crate. The real seam forwards the original token kinds,
 spellings and ranges to `mizar_parser::parse_lexed` for source modifier
 recovery. The [parser's lexer checks](../../mizar-parser/en/grammar.md#responsibilities)
-include maximal matches across touching ranges and whether the lexer can
-emit the supplied recovery tokens in context. Gaps reveal no source bytes.
+replay touching runs with the string planner’s preceding significant character
+across gaps. They check recovery tokens and maximal matches against a single
+environment consistent with the import prelude, local declarations, bindings
+and operator table. Gaps reveal no source bytes.
 Any violation sends the original request in full to `mizar_parser::parse`.
 Both routes return parser outputs unchanged. The default dispatch
 calls `parse` for custom and stub seams. `StubParserSeam` remains available for source-to-token

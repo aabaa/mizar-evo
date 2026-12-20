@@ -756,9 +756,17 @@ fn parser_rejects_conditional_theorem_modifier() {
             for visibility in [None, Some("public"), Some("private")] {
                 let source_id = source_id(171);
                 let mut entries = Vec::new();
+                if kind == ParserTokenKind::UserSymbol {
+                    entries.extend([
+                        ("import", ReservedWord),
+                        ("names", Identifier),
+                        (";", ReservedSymbol),
+                    ]);
+                }
                 if let Some(marker) = visibility {
                     entries.push((marker, ReservedWord));
                 }
+                let modifier = entries.len();
                 entries.extend([
                     ("conditional", kind),
                     (role, ReservedWord),
@@ -768,7 +776,7 @@ fn parser_rejects_conditional_theorem_modifier() {
                     (";", ReservedSymbol),
                 ]);
                 let tokens = token_sequence(source_id, &entries);
-                let conditional = tokens[usize::from(visibility.is_some())].span;
+                let conditional = tokens[modifier].span;
                 let end = tokens.last().unwrap().span.end;
                 let request =
                     ParseRequest::new(source_id, Edition::new("2026"), tokens, Vec::new());

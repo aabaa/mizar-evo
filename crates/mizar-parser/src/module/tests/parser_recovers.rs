@@ -437,6 +437,21 @@ fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
             Some(ReservedWord),
         ] {
             let mut case = entries.clone();
+            let offset = if kind == Some(ParserTokenKind::UserSymbol) {
+                case.splice(
+                    ..0,
+                    [
+                        ("import", ReservedWord),
+                        ("names", Identifier),
+                        (";", ReservedSymbol),
+                    ],
+                );
+                3
+            } else {
+                0
+            };
+            let modifier = offset + modifier;
+            let semicolon = offset + semicolon;
             if let Some(kind) = kind {
                 case.insert(modifier, ("conditional", kind));
             }
