@@ -957,8 +957,6 @@ obligation/definition/route/acceptance/fact/coverage creditなし。
 
 `lower_source_algorithms(&SourceAlgorithmCheck) -> Result<CoreIr, String>` は封印された静的 profile または平坦な object 状態 profile を消費する。実際の仮引数・局所変数・result 同一性、記述された return 型、var/const/ghost role、初期化子、文順序と checker 由来を既存 lowering で保持する。直接変数への書込みは検査済み代入先 BindingId から型付き AssignLocal seed にし、同じ algorithm の束縛を要求する。opaque CorePlace 文字列に束縛同一性を符号化しない。ソース所有の式 map は header 等式だけを CoreContractSet.ensures に、本文 assertion を各 Assert seed に渡し、契約 result 束縛を既存の独立した暗黙 result slot に対応させる。prefix 否定等式は既存 Equals と Not(child) に下げ、両 checked formula の同一性・親子辺・範囲・由来を保持し、Assert は外側を参照する。source map と空の Core obligation 表の境界を維持し、配置と静的代入診断は CFG、値の世代と具体的な式は VC が所有する。生の resolver 権限、algorithm 承認、terminating 昇格を導入しない。
 
-局所 object ではヘッダの各トークンと検査済み束縛を対応させ、ヘッダ順を保ち、明記した結果型を独立に変換する。引数が一つ以外または本体が単一の if なら、読出し・書込み先・式のオペランド・節順を Checker と照合し、元の型付き構文を `CoreIr::algorithm_source` に保持する。公開 Core 部品からの構築にはこの根拠がない。引数なしの対照は検査済みの数値 0 を使う。
-
 Boolean の各記憶域には選択した Mode 同一性と完全な `x = 0 or x = 1` ガードを用いる。元の false/true は順序数 0/1 になる。各格納フィールドを宣言順に別の変数へ対応付け、元の束縛の ghost フラグを引き継ぐ。名前付き構築引数が逆順でも、検査済みフィールド番号で読み書き先を選ぶ。タプル代入は両方の旧値を新しい不変束縛に保存してから両方を書き込む。共有 CFG は通常の局所書込みと合流時の効果を保持する。
 
 通常項と ghost 項の Algorithm 適用を内側から、元の記号、引数 ID、ソース範囲を持つ個別の Apply に下げる。意味付けは[有限遷移検査](../../mizar-kernel/ja/computation.md)が担う。
