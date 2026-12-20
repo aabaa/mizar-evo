@@ -6588,6 +6588,107 @@ fn linked_set_comparison_checks_nullary_entry_and_callee_guards() {
 }
 
 #[test]
+fn linked_set_comparison_leaves_postconditions_open() {
+    use mizar_codegen::{emit_linked_set_comparison, emit_set_transfers};
+    use mizar_core::{
+        core_ir::{CoreFormulaKind as F, CoreTermKind as T},
+        elaborator::{lower_linked_set_algorithm, lower_set_module},
+    };
+    use mizar_vc::{
+        generator::{generate_source_algorithm_postconditions, generate_source_theorem_vcs},
+        vc_ir::{GenerationSchemaVersion, VcFormulaRef, VcKind, VcSchemaVersion, VcStatus},
+    };
+
+    let w = Workspace::new();
+    let generation = GenerationSchemaVersion::new("mizar-vc-generation-step5c14-return-v1");
+    let schema = VcSchemaVersion::new("mizar-vc-vcset-step5c14-return-v1");
+    for (pre, post) in [("=", "="), ("=", "<>"), ("<>", "=")] {
+        let source = format!(
+            "definition let x be set; algorithm echo(x) -> set
+             requires x {pre} x ensures result {post} x do return x; end; end;"
+        );
+        w.write("app/src/client.miz", &source);
+        let graph = w.load(&source, &BTreeMap::new()).unwrap();
+        let core = lower_linked_set_algorithm(&graph, &[], false).unwrap();
+        let (_, entry) = core.algorithms().iter().next().unwrap();
+        let [clause] = entry.contracts.ensures.as_slice() else {
+            panic!("expected one postcondition")
+        };
+        let formula = |id| &core.formulas().get(id).unwrap().kind;
+        let equality = match (post, formula(*clause)) {
+            ("<>", F::Not(inner)) => formula(*inner),
+            ("=", clause) => clause,
+            _ => panic!("lost negation"),
+        };
+        let F::Equals { left, right } = equality else {
+            panic!("expected result equality")
+        };
+        let term = |id| &core.terms().get(id).unwrap().kind;
+        assert_eq!(term(*left), &T::Var(entry.result.as_ref().unwrap().var));
+        assert_eq!(term(*right), &T::Var(entry.params[0].var));
+
+        let (rust, slots) = emit_linked_set_comparison(std::slice::from_ref(&core)).unwrap();
+        assert!(slots.is_empty());
+        let expected = if pre == "=" {
+            "Ok(x)"
+        } else {
+            r#"Err("precondition")"#
+        };
+        w.write(
+            "echo.rs",
+            &format!(
+                r#"{rust}
+                fn main() {{
+                    let x = Set(Default::default());
+                    let value = evaluate(x.clone());
+                    println!("requires x {pre} x, ensures result {post} x => {{value:?}}");
+                    assert_eq!(value, {expected});
+                }}"#
+            ),
+        );
+        assert!(
+            Command::new("rustc")
+                .current_dir(&w.root)
+                .args(["--edition=2024", "echo.rs"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new(w.root.join("echo"))
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        // Inspect the raw CFG obligation independently of the authenticated return profile.
+        let raw = generate_source_theorem_vcs(&core, snapshot(), &generation, &schema).unwrap();
+        let mut posts = raw
+            .vcs()
+            .iter()
+            .filter(|vc| vc.kind == VcKind::AlgorithmPostcondition);
+        let vc = posts.next().unwrap();
+        assert!(posts.next().is_none());
+        assert_eq!(vc.goal, VcFormulaRef::Core(*clause));
+        assert_eq!(vc.status, VcStatus::Open);
+        let profile =
+            generate_source_algorithm_postconditions(&core, snapshot(), &generation, &schema)
+                .unwrap_err();
+        assert_eq!(profile, "algorithms.postcondition.unsupported_core");
+
+        let (math, mut blocks) = lower_set_module(&graph, &[]).unwrap();
+        assert!(!math);
+        assert_eq!(blocks.len(), 1);
+        let transfer = emit_set_transfers(&[(blocks.pop().unwrap(), "echo")]).unwrap_err();
+        assert_eq!(transfer, "unsupported linked verification");
+        println!(
+            "raw ensures={:?}, return profile={profile}, transfer={transfer}",
+            vc.status
+        );
+    }
+}
+
+#[test]
 fn comparison_graph_operations_require_explicit_slots_and_exact_rows() {
     use mizar_codegen::{SET_GRAPH_OPERATIONS, emit_set_comparison};
     let w = Workspace::new();
