@@ -328,6 +328,9 @@ try:
 except RuntimeError as error:
     assert str(error)=='retained output ceiling' and not (output/'excess').exists()
     assert used==before and budget.left['logs']==logs_left
+assert stop.is_set()
+stop.clear()
+failures.clear()
 limits['retained']=retained
 encode=original_encode
 sample={'λ':[True,None,17,'\n\r\t\x00\x1f"\\🤔']}
@@ -357,6 +360,18 @@ from pathlib import Path
 mode = Path.cwd().parents[1].name
 if sys.argv[1]=='--version':
     print('Vampire 4.9 fixture')
+elif sys.argv[1]=='--x1-native':
+    mode=Path.cwd().parents[2].name
+    if mode in ('large','compact'):
+        value=dict(verdict='accept',pad='') if mode=='large' else dict(
+            phase='AlgorithmPostcondition',verdict='Open',binding=dict(target='Obj'),pad='')
+        size=2200032 if mode=='large' else 1859
+        value['pad']='x'*(size-len(json.dumps(value,separators=(',',':')))-1)
+        print(json.dumps(value,separators=(',',':')))
+    elif mode=='blocked':
+        print(json.dumps(dict(blocked='resource-limited native')))
+    else:
+        print('{}')
 elif sys.argv[1]=='--x1-project':
     print(json.dumps(dict(T=dict(nodes=481,reserved_nodes=1924,premises=[]))))
 elif sys.argv[1]=='--x1-worker' and mode!='signal':
@@ -455,6 +470,111 @@ for mode in ('empty','signal','exact','labels','overflow','timeout','resource-li
         assert 'invalid experiment bindings' in str(end['failures'])
     assert all(r['status']=='unreached' for r in ledger[int(mode=='signal'):])
     print(mode,end,[r['status'] for r in ledger[:4]])
+
+# The first line, stdout remainder and stderr share one retained allowance.
+for usable in (7,6):
+    child=subprocess.Popen([sys.executable,'-c','import sys; print("{}"); print("x"); print("y",file=sys.stderr)'],
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+    limits['retained']=used+(2<<20)+usable
+    try:
+        value,measurement=exchange(child)
+        assert usable==7 and value=={} and measurement['log_bytes']==2
+        terminate(child)
+    except RuntimeError as exc:
+        assert usable==6 and str(exc)=='retained output ceiling' and stop.is_set()
+limits['retained']=retained
+stop.clear()
+failures.clear()
+
+# Hold D in flight until the native refusal. Run the real dispatch and terminal
+# ledger in an isolated namespace so the test can observe the submission set.
+script=(output.parent/'supervisor.py').read_text()
+split=script.index('signal.signal(')
+for mode,usable in [('large',65536),('compact',2000),('blocked',None),('D',None),('A',None)]:
+    folder=output/mode
+    trials=inventory[2:6]
+    if mode=='compact':
+        trials=[dict(t,graph='Obj') for t in trials]
+    fixture=dict(plan,inventory=trials,backend_args=[])
+    assert limits['retained']==268435456
+    sys.argv[1:]=[shim,stage,folder,bindings,encode(fixture)]
+    probe={}
+    exec(script[:split],probe)
+    entered=threading.Event()
+    consumed=0
+    decoded=[]
+    surfaced=[]
+    def observed(child,request,budget):
+        global consumed
+        if request is not None:
+            if request['trial']['method']==mode:
+                raise RuntimeError('injected exchange refusal')
+            if usable:
+                entered.set()
+                assert probe['stop'].wait(5)
+                raise RuntimeError('later candidate error')
+        if request is not None or not probe['workers'] or mode in ('D','A'):
+            return real_capture(child,request,budget)
+        assert entered.wait(5)
+        if mode=='blocked':
+            return real_capture(child,request,budget)
+        def bounded(fd,count):
+            global consumed
+            assert count<=usable-consumed+1
+            packet=read(fd,count)
+            consumed+=len(packet)
+            return packet
+        os.read=bounded
+        json.loads=lambda buf: decoded.append(len(buf)) or decode(buf)
+        try:
+            return real_capture(child,request,budget)
+        finally:
+            os.read=read
+            json.loads=decode
+    def checked(*args):
+        if usable:
+            probe['used']=limits['retained']-(2<<20)-usable
+        try:
+            real_execute(*args)
+        except RuntimeError as exc:
+            surfaced.append(str(exc))
+            raise
+    real_capture,real_execute=probe['capture'],probe['execute']
+    probe.update(capture=observed,execute=checked)
+    if mode=='blocked':
+        # Fail after the last D debit, immediately before the deferred A submit.
+        check_budget=probe['Budget'].check
+        def after_debit(self,change=0):
+            left=check_budget(self,change)
+            if change==-1 and (folder/'attempts.jsonl').exists():
+                entered.set()
+                assert probe['stop'].wait(5)
+            return left
+        probe['Budget'].check=after_debit
+    try:
+        exec(script[split:],probe)
+    except SystemExit as exit:
+        assert exit.code==1
+    end=decode((folder/'exit.json').read_bytes())
+    reason='retained output ceiling' if usable else (
+        'resource-limited native' if mode=='blocked' else 'injected exchange refusal')
+    assert surfaced==[reason] and end['failures']==[repr(RuntimeError(reason))],(surfaced,end)
+    assert probe['stop'].is_set() and not probe['live']
+    submitted=2 if mode=='A' else 1
+    assert probe['dispatched']=={('W1',i) for i in range(submitted)}
+    if usable:
+        assert (consumed,decoded)==((65537,[]) if mode=='large' else (1859,[1859]))
+        assert not list((folder/'W1/native').rglob('record.json'))
+        assert not (folder/'W1/candidates').exists()
+    observed_indices=[0] if mode in ('A','blocked') else []
+    assert [int(f.stem) for f in folder.glob('*/spool/*.json')]==observed_indices
+    attempts=folder/'attempts.jsonl'
+    rows=attempts.read_bytes().splitlines() if attempts.exists() else []
+    assert [decode(r)['attempt'] for r in rows]==observed_indices
+    ledger=list(map(decode,(folder/'unreached.jsonl').read_bytes().splitlines()))
+    assert [r['status'] for r in ledger]==['incomplete']*submitted+['unreached']*(16-submitted)
+    assert all(r['failure']==end['failures'] and not r['complete'] for r in ledger)
+    print(mode,consumed,decoded,surfaced)
 "##;
     let dir = std::env::temp_dir().join(format!("x1-supervision-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

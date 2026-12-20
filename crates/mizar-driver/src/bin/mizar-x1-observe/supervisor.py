@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 exe, stage, output, bindings = map(Path, sys.argv[1:5])
@@ -23,7 +24,7 @@ env.update(CARGO_NET_OFFLINE='true', LC_ALL='C', MALLOC_ARENA_MAX='1')
 started = time.time_ns()
 deadline = time.monotonic_ns() + limits['experiment_ns']
 output.mkdir(exist_ok=False)
-lock = threading.Lock()
+lock = threading.RLock()
 used = 0
 live = set()
 reaped = []
@@ -90,15 +91,44 @@ def budget_for(run, trial):
         return budgets[key]
 
 
+def fail(exc):
+    # Publish the cause and stop atomically with respect to dispatch and writes.
+    with lock:
+        if not stop.is_set():
+            failures.append(exc)
+            stop.set()
+
+
+@contextmanager
+def stop_on_error():
+    try:
+        yield
+    except BaseException as exc:
+        fail(exc)
+        if failures and failures[0] is not exc:
+            raise failures[0] from None
+        raise
+
+
+def retained_left(size, final=False):
+    # Under lock. Leave room for terminal records after genuine exhaustion.
+    left = limits['retained'] - used - (0 if final else 2 << 20) - size
+    if left < 0:
+        exc = RuntimeError('retained output ceiling')
+        fail(exc)
+        raise exc
+    return left
+
+
 def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
     global used
     size = json_size(obj) + 1
     if budget:
         budget.check()
     with lock:
-        # Leave room for explicit terminal records even after genuine exhaustion.
-        if used + size > limits['retained'] - (0 if final else 2 << 20):
-            raise RuntimeError('retained output ceiling')
+        if not final:
+            remaining(deadline)
+        retained_left(size, final)
         if budget and size > budget.left[meter]:
             raise RuntimeError(f'{meter} ceiling')
         data = encode(obj)
@@ -177,9 +207,7 @@ def exchange(child, request=None):
         budget = None if request is None else budget_for(request['run'], request['trial'])
         return capture(child, request, budget)
     except BaseException as exc:
-        if not stop.is_set():
-            failures.append(repr(exc))
-        stop.set()
+        fail(exc)
         terminate(child)
         raise
 
@@ -212,7 +240,14 @@ def capture(child, request, budget):
                     count = min(count, budget.left['logs'] + 1)
                     if first:
                         count = min(count, budget.left['candidate'] + 1)
-                packet = os.read(key.fd, count)
+                    packet = os.read(key.fd, count)
+                else:
+                    # One shared allowance across stdout, its remainder and stderr.
+                    with lock:
+                        buffered = len(out) + len(logs) + len(err)
+                        left = retained_left(buffered)
+                        packet = os.read(key.fd, min(count, left + 1))
+                        retained_left(buffered + len(packet))
                 if not packet:
                     sel.unregister(stream)
                     continue
@@ -234,7 +269,12 @@ def capture(child, request, budget):
     status = child.wait(timeout=remaining(deadline)) if request is None else child.poll()
     if not out or (request is not None and status is not None):
         raise RuntimeError(f'child stopped {status}: {err[:1024]!r}')
-    result = json.loads(out)
+    if budget:
+        result = json.loads(out)
+    else:
+        with lock:
+            retained_left(len(out) + len(logs) + len(err))
+            result = json.loads(out)
     parent = result.get('parent') or {}
     raw = (json.loads(logs) or {}) if request is not None else {}
     if raw:
@@ -254,6 +294,7 @@ def capture(child, request, budget):
         log_bytes=log_bytes, stderr=err.decode(errors='backslashreplace'))
 
 
+@stop_on_error()
 def inspect(role, run):
     results = {}
     for graph in graphs:
@@ -273,6 +314,9 @@ def inspect(role, run):
                             raise RuntimeError('formula or assembly ceiling')
             ref = store(f'{run}/{role}/{graph}/record.json', dict(result=value, measurement=measurement))
             results[graph] = value, ref
+        except BaseException as exc:
+            fail(exc)
+            raise
         finally:
             if child in live:
                 terminate(child)
@@ -335,6 +379,7 @@ def compare(run, index, trial, item, native, position):
         finished.add((run,index))
 
 
+@stop_on_error()
 def execute(run, pool, workers, sources, warm):
     native = pool.submit(inspect,'native',run)
     parents = {}
@@ -360,18 +405,21 @@ def execute(run, pool, workers, sources, warm):
                 message['helper']=parents[g,'H',method][0]
             if t['family']==10:
                 message['helper']={'binding':sources[t['route']][0][target]}
-            remaining(deadline)
             # Never issue the same byte balance twice. Independent keys can
             # overlap; the second method sees all first-method debits.
             shared = slot and t['order'][:-1] == inventory[start_index]['order'][:-1]
-            job = None if shared else pool.submit(exchange, workers[slot], message)
-            if job:
-                dispatched.add((run, start_index + slot))
+            with lock:
+                remaining(deadline)
+                job = None if shared else pool.submit(exchange, workers[slot], message)
+                if job:
+                    dispatched.add((run, start_index + slot))
             scheduled.append((job,key,ref,produce,parent,message))
         for job,key,ref,produce,parent,message in scheduled:
             if job is None:
-                job = pool.submit(exchange, workers[1], message)
-                dispatched.add((run, start_index + 1))
+                with lock:
+                    remaining(deadline)
+                    job = pool.submit(exchange, workers[1], message)
+                    dispatched.add((run, start_index + 1))
             reply, measurement = job.result(timeout=remaining(deadline))
             index = len(spool)
             budget = budget_for(run, inventory[index])
@@ -480,11 +528,7 @@ try:
                     raise RuntimeError(f'cold scoped correspondence failed: {run}/{g}')
             if run!='W2':
                 workers=[start('worker',backend,output/run/f'worker{i}') for i in range(2)]
-            try:
-                execute(run,pool,workers,sources,warm)
-            except BaseException:
-                stop.set()
-                raise
+            execute(run,pool,workers,sources,warm)
             active_run=None
             cleanup(run)
             exits=[]
@@ -499,8 +543,7 @@ try:
         raise RuntimeError('input drift during experiment')
     remaining(deadline)
 except BaseException as exc:
-    if not failures:
-        failures.append(repr(exc))
+    failures = [repr(failures[0] if failures else exc)]
     stop.set()
 finally:
     # The executor has drained, including any interrupted exchanges.
