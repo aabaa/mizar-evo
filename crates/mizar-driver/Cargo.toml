@@ -10,6 +10,10 @@ repository.workspace = true
 name = "mizar_driver"
 path = "src/lib.rs"
 
+[[bin]]
+name = "mizar-x1-observe"
+path = "src/bin/mizar-x1-observe/main.rs"
+
 [lints]
 workspace = true
 
