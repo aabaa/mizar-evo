@@ -333,14 +333,24 @@ item and changes ranges and diagnostics. Reusing v36 could return the old
 recovery tree. Replay under v37 preserves the exact headerless T1 tree.
 The token namespace, key format, storage policy and public API are unchanged.
 
-Round 2 advances the parser to `mizar-parser/surface-ast-v44`. Under v37,
+Round 2 advanced the parser to `mizar-parser/surface-ast-v44`. Under v37,
 `open let A be terminating algorithm() -> T; end;` produced a diagnostic-free
 placeholder and a reusable native Frontend record. Recognizing the formal
 leaves an unmatched `end` and no AST for the same tokens. The old record
 must be invalidated even though ordinary failing signatures had diagnostics.
 
+Round 3 advances the parser to `mizar-parser/surface-ast-v46` to invalidate
+stale trees. For identical source, parser output changed from round 2 on
+604 of 3,154 inputs. The changes cover bare type formals and aliases in
+ordinary `is` and `is not` assertions, Algorithm openers with registered
+spellings, recursive type expressions in signatures, lexical frames for
+named inputs, and recovery for forbidden `do`/`end` pairs and invalid prefixes.
+All 2,069 previously diagnostic-free outputs were byte-identical.
+The separate lexical-frame capture changed on 1,930 inputs.
+
 Allocations are v36 base, v37 #238, v38 #221, v39 #242, v40 #208,
-v41 #242-fix, v42 #221-fix6, v43 #208-fix5 and v44 #238-fix2.
+v41 #242-fix1, v42 #221-fix6, v43 #208-fix5, v44 #238-fix2,
+v45 #208-fix6 and v46 #238-fix3.
 
 ## Retained cache-key storage
 

@@ -102,7 +102,7 @@ fn computation_replay_keeps_contextual_boolean_tokens_and_numeric_controls() {
             assert_eq!(token.kind, expected, "{} at {}", token.text, token.span.start);
         }
         let current = frontend.cache_keys.ast.as_ref().unwrap();
-        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v44");
+        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v46");
         let mut retained = current.clone();
         retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v32");
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -385,7 +385,7 @@ fn computation_term_calls_preserve_direct_calls_callees_arguments_and_option_ord
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v44");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v46");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v25");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -662,7 +662,7 @@ fn computation_contextual_inputs_preserve_real_source_shapes_order_and_identity(
     assert_eq!(frontend.ast, repeated.ast);
     assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v9");
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v44");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v46");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v29");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
