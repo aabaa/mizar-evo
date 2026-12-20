@@ -7940,6 +7940,38 @@ fn symbol_id(local: &str, fqn: &str) -> SymbolId {
     )
 }
 
+#[test]
+fn source_algorithm_return_read_rejects_redirected_final_reference() {
+    let text = "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do return y; end; end;";
+    let (_, symbols, source) = source_functor_definition_cycles::parsed(text);
+    let typed = source_nodes_typed(&source, |nodes| {
+        for (node, (_, original)) in nodes.iter_mut().zip(source.arena().iter()) {
+            node.kind = format!("{:?}", original.kind()).into();
+        }
+    });
+    let check = check_source_algorithm_types(&source, typed.nodes(), &symbols).unwrap();
+    let mut terms = check.inference().terms().clone();
+    let start = text.find("return y").unwrap() + "return ".len();
+    let row = terms
+        .entries
+        .iter_mut()
+        .find(|row| {
+            typed.nodes().node(row.site.node()).unwrap().anchor
+                == SourceAnchor::Range(range(source.source_id(), start, start + 1))
+        })
+        .unwrap();
+    let resolved = BTreeMap::from([(row.site.clone(), BindingId::new(1))]);
+    assert_eq!(
+        row.reference,
+        Some(TermReference::Binding(BindingId::new(1)))
+    );
+    row.reference = Some(TermReference::Binding(BindingId::new(0)));
+    assert_eq!(
+        check_source_algorithm_return_reads(&terms, &resolved),
+        Err("algorithms.unsupported_source_types".into())
+    );
+}
+
 mod source_functor_definition_cycles {
     use super::*;
     use mizar_frontend::{
@@ -7977,7 +8009,7 @@ mod source_functor_definition_cycles {
         }
     }
 
-    fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
+    pub(super) fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
         let root = std::env::temp_dir().join(format!(
             "mizar-checker-cycles-{}-{}",
             std::process::id(),

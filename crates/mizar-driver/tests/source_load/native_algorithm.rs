@@ -2281,6 +2281,62 @@ fn native_algorithm_core_storage_replays_genuine_outputs() {
 }
 
 #[test]
+fn native_algorithm_core_storage_isolates_non_unary_arities() {
+    use mizar_driver::{
+        native_algorithm_core_from_storage_bytes, native_algorithm_core_storage_bytes,
+    };
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    for (text, arity) in [
+        (
+            "definition let x be object; algorithm project(x) -> object do return x; end; end;",
+            1,
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object do return x; end; end;",
+            2,
+        ),
+        (
+            "definition algorithm project() -> object do return 0; end; end;",
+            0,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let (_, _, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let output = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let core = genuine_algorithm_core(ast, &module);
+        assert_eq!(
+            core.algorithms().iter().next().unwrap().1.params.len(),
+            arity
+        );
+        let syntax = ast.canonical_bytes().unwrap();
+        let mut v1 = b"mizar-driver/native-algorithm-core-storage/v1\0".to_vec();
+        for field in [b"alpha".as_slice(), b"main", &syntax] {
+            v1.extend_from_slice(&u64::try_from(field.len()).unwrap().to_le_bytes());
+            v1.extend_from_slice(field);
+        }
+        let mut v2 = v1.clone();
+        v2[b"mizar-driver/native-algorithm-core-storage/v".len()] = b'2';
+        let (expected, rejected) = if arity == 1 { (v1, v2) } else { (v2, v1) };
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(&rejected, ast.source_id, &module),
+            Ok(None)
+        );
+        let saved = native_algorithm_core_storage_bytes(ast, &module, &core)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(&saved, ast.source_id, &module),
+            Ok(Some(core))
+        );
+    }
+}
+
+#[test]
 fn native_algorithm_core_storage_preserves_refusals() {
     use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
     use mizar_driver::{

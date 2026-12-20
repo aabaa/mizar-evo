@@ -1345,6 +1345,23 @@ pub fn check_importing_boolean_algorithm_types<'a>(
     )
 }
 
+fn check_source_algorithm_return_reads(
+    terms: &CheckedTermTable,
+    resolved: &BTreeMap<TypedSiteRef, BindingId>,
+) -> Result<(), String> {
+    for (site, binding) in resolved {
+        let mut rows = terms.iter().filter(|(_, term)| &term.site == site);
+        if rows.next().is_none_or(|(_, term)| {
+            term.kind != TermKind::Variable
+                || term.reference != Some(TermReference::Binding(*binding))
+        }) || rows.next().is_some()
+        {
+            return Err("algorithms.unsupported_source_types".into());
+        }
+    }
+    Ok(())
+}
+
 fn check_source_algorithm_types_with_mode<'a>(
     source: &SurfaceResolvedArena,
     typed: &'a crate::typed_ast::TypedArena,
@@ -2784,6 +2801,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     }
     let mut terms = Vec::new();
     let mut lvalue_types = BTreeMap::new();
+    let mut return_reads = BTreeMap::new();
     for (_, (term, token, context, initialized_binding, is_return)) in uses {
         let call = calls.and_then(|calls| calls.get(&term));
         if call.is_some()
@@ -2914,6 +2932,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         .with_reference(TermReference::Binding(binding))
         .with_result_type(type_input(ty, "algorithm.actual")?);
         if is_return {
+            return_reads.insert(TypedSiteRef::Node(typed_node), binding);
             input = input.with_expected_type(type_input(*return_type, "algorithm.return")?);
         } else if let Some(target) = assignment_targets.get(&term) {
             let expected = *lvalue_types.get(target).ok_or_else(invalid)?;
@@ -3038,6 +3057,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         formulas,
         boolean.map(|(_, mode)| mode),
     );
+    check_source_algorithm_return_reads(inference.terms(), &return_reads)?;
     for (first, repeated) in tuple_repeats {
         let reference = |node: ResolvedNodeId| {
             inference

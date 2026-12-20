@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn source_algorithm_vc_output_preserves_return_reads_and_profiles() {
+    use crate::runner::shared::METAMORPHIC_SOURCE;
+    use mizar_core::core_ir::CoreTermKind;
+    use mizar_vc::vc_ir::{PremiseRef, VcFormulaRef, VcGeneratedFormulaShape, VcKind, VcStatus};
+
+    let config = config();
+    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let case = plan
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "pass_proof_verification_algorithm_ensures_return_001")
+        .unwrap();
+    for (params, returned, index, schema) in [
+        ("x", "x", 0, "mizar-vc-vcset-step5c14-return-v1"),
+        ("x,y", "x", 0, mizar_vc::generator::ALGORITHM_VC_V2),
+        ("x,y", "y", 1, mizar_vc::generator::ALGORITHM_VC_V2),
+    ] {
+        let text = format!(
+            "definition let {params} be object; algorithm project({params}) -> object ensures result = x do return {returned}; end; end;"
+        );
+        let output = METAMORPHIC_SOURCE.with(|slot| {
+            let previous = slot.replace(Some((case.source_path.clone(), text)));
+            let result = source_algorithm_vc_output(&config.workspace_root, case);
+            slot.replace(previous);
+            result
+        });
+        let (core, vcs) = output.unwrap();
+        let core = core.unwrap();
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        assert_eq!(vcs.schema_version().as_str(), schema);
+        let [vc] = vcs.vcs() else {
+            panic!("expected one VC")
+        };
+        assert_eq!(vc.kind, VcKind::AlgorithmPostcondition);
+        assert_eq!(vc.status, VcStatus::Open);
+        let entries = vc.local_context.entries();
+        assert_eq!(entries.len(), params.split(',').count());
+        assert_eq!(vc.premises.len(), entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let param = &algorithm.params[i];
+            assert_eq!(param.var.index(), i);
+            assert_eq!(
+                entry.formula,
+                Some(VcFormulaRef::Core(param.ty_guard.unwrap()))
+            );
+            assert_eq!(vc.premises[i], PremiseRef::LocalContext(entry.id));
+        }
+        let VcFormulaRef::Generated(goal) = vc.goal else {
+            panic!("expected generated goal")
+        };
+        let VcGeneratedFormulaShape::Equals { left, right } =
+            vcs.generated_formulas()[goal.index()].shape
+        else {
+            panic!("expected equality")
+        };
+        for (term, slot) in [(left, index), (right, 0)] {
+            assert_eq!(
+                core.terms().get(term).unwrap().kind,
+                CoreTermKind::Var(algorithm.params[slot].var)
+            );
+        }
+    }
+}
+
+#[test]
 fn source_algorithm_return_canonical_components_preserve_genuine_content() {
     use mizar_checker::type_checker::check_source_algorithm_types;
     use mizar_core::elaborator::{lower_source_algorithms, source_algorithm_formula_payloads};
