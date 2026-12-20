@@ -1601,21 +1601,33 @@ pub fn generate_source_algorithm_postconditions(
         }
         _ => Err(invalid()),
     };
-    let checked_source = |source: &CoreSourceRef| -> Result<(), String> {
-        range(source)?;
-        let [provenance] = source.provenance.as_slice() else {
+    let checked_source = |source: &CoreSourceRef, assignment: bool| {
+        let span = range(source)?;
+        let (provenance, rest) = source.provenance.split_last().ok_or_else(invalid)?;
+        if rest.len() != usize::from(assignment) {
             return Err(invalid());
-        };
-        if provenance.phase != CoreProvenancePhase::Checker
-            || provenance
-                .key
+        }
+        let site = |p: &mizar_core::core_ir::CoreProvenance| {
+            p.key
                 .as_str()
                 .strip_prefix("algorithm/source-node#")
-                .is_none_or(|id| id.parse::<usize>().is_err())
+                .and_then(|id| id.parse::<usize>().ok())
+                .filter(|_| p.phase == CoreProvenancePhase::Checker)
+                .map(mizar_checker::typed_ast::TypedNodeId::new)
+                .ok_or_else(invalid)
+        };
+        let id = site(provenance)?;
+        if assignment && site(&rest[0])? == id {
+            return Err(invalid());
+        }
+        if let Some(tree) = core.algorithm_source()
+            && (tree.node(id).ok_or_else(invalid)?.anchor
+                != mizar_session::SourceAnchor::Range(span)
+                || provenance.key.as_str() != format!("algorithm/source-node#{}", id.index()))
         {
             return Err(invalid());
         }
-        Ok(())
+        Ok(id)
     };
     if core.items().len() != 1
         || core.algorithms().len() != 1
@@ -1773,9 +1785,8 @@ pub fn generate_source_algorithm_postconditions(
     {
         return Err(invalid());
     }
-    checked_source(&algorithm.source)?;
-    checked_source(&statement.source)?;
-    checked_source(&result.source)?;
+    let owner = checked_source(&algorithm.source, false)?;
+    let result_site = checked_source(&result.source, false)?;
     let owner_range = range(&algorithm.source)?;
     for parameter in parameters {
         if parameter.role.as_str() != "parameter"
@@ -1794,10 +1805,50 @@ pub fn generate_source_algorithm_postconditions(
         return Err(invalid());
     }
     for (_, term) in core.terms().iter() {
-        checked_source(&term.source)?;
+        let site = checked_source(&term.source, false)?;
+        if let Some(tree) = core.algorithm_source()
+            && matches!(term.kind, CoreTermKind::Numeral(_))
+            && tree.node(site).ok_or_else(invalid)?.kind.as_str() != "NumeralTerm"
+        {
+            return Err(invalid());
+        }
     }
     for (_, formula) in core.formulas().iter() {
-        checked_source(&formula.source)?;
+        let site = checked_source(&formula.source, false)?;
+        if let Some(tree) = core.algorithm_source() {
+            let syntax = tree.node(site).ok_or_else(invalid)?;
+            let kind = syntax.kind.as_str();
+            let valid = match formula.kind {
+                CoreFormulaKind::Equals { left, right } => {
+                    let [l, _, r] = syntax.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    for (edge, term) in [(*l, left), (*r, right)] {
+                        let expression = tree.node(edge).ok_or_else(invalid)?;
+                        let row = core.terms().get(term).ok_or_else(invalid)?;
+                        if expression.kind.as_str() != "TermExpression"
+                            || expression.children != [checked_source(&row.source, false)?]
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                    kind == "BuiltinPredicateApplication"
+                }
+                CoreFormulaKind::Not(inner) => {
+                    let row = core.formulas().get(inner).ok_or_else(invalid)?;
+                    kind == "PrefixFormula(Not)"
+                        && syntax.children.last() == Some(&checked_source(&row.source, false)?)
+                }
+                CoreFormulaKind::TypePred { .. } => {
+                    site == result_site
+                        || kind.starts_with("Token(SurfaceToken \x7b kind: Identifier,")
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(invalid());
+            }
+        }
     }
     let pick = match algorithm.statements.as_slice() {
         [id, _] => match &core
@@ -1976,31 +2027,92 @@ pub fn generate_source_algorithm_postconditions(
     // syntax against declarations visible at the use, before building any VC.
     let mut reads = BTreeMap::new();
     let mut names = BTreeMap::new();
+    let mut statements = Vec::new();
     if let Some(source) = core.algorithm_source() {
+        let lookup = |id| source.node(id).ok_or_else(invalid);
+        let definition = lookup(owner)?;
+        if definition.kind.as_str() != "AlgorithmDefinition"
+            || lookup(result_site)?.kind.as_str() != "TypeExpression"
+            || !definition.children.contains(&result_site)
+        {
+            return Err(invalid());
+        }
+        // Root also indexes tokens directly. Walk only the syntax edges, in
+        // written order, and require one parent per occurrence.
+        let root = source.root().ok_or_else(invalid)?;
+        let mut pending = vec![(root, None)];
+        let mut seen = vec![false; source.len()];
         let mut declarations = BTreeMap::new();
-        for (site, node) in source.iter() {
+        while let Some((site, parent)) = pending.pop() {
+            let node = lookup(site)?;
+            if std::mem::replace(&mut seen[site.index()], true) {
+                return Err(invalid());
+            }
+            let mizar_session::SourceAnchor::Range(span) = node.anchor else {
+                return Err(invalid());
+            };
+            let mut end = span.end;
+            for &child in node.children.iter().rev() {
+                let edge = lookup(child)?;
+                if site == root && edge.kind.as_str().starts_with("Token(") {
+                    continue;
+                }
+                let mizar_session::SourceAnchor::Range(at) = edge.anchor else {
+                    return Err(invalid());
+                };
+                if at.source_id != core.source_id()
+                    || at.start < span.start
+                    || at.end > end
+                    || at.start >= at.end
+                {
+                    return Err(invalid());
+                }
+                end = at.start;
+                pending.push((child, Some(site)));
+            }
+            let parent_kind = parent.map(lookup).transpose()?.map(|n| n.kind.as_str());
+            let valid = match node.kind.as_str() {
+                "AlgorithmDefinition" => {
+                    site == owner && parent_kind == Some("DefinitionBlockItem")
+                }
+                "AlgorithmEnsuresClause" | "AlgorithmBody" | "AlgorithmParameters" => {
+                    parent == Some(owner)
+                }
+                "AlgorithmStatementList" => match parent_kind {
+                    Some("AlgorithmBody") => node.children.len() == algorithm.statements.len(),
+                    Some("IfStatement" | "WhileStatement") => node.children.len() == 1,
+                    _ => false,
+                },
+                _ => true,
+            };
+            if !valid {
+                return Err(invalid());
+            }
+            if parent_kind == Some("AlgorithmStatementList") {
+                statements.push(site);
+            }
             if node
                 .kind
                 .as_str()
                 .starts_with("Token(SurfaceToken \x7b kind: Identifier,")
-                && let mizar_session::SourceAnchor::Range(span) = node.anchor
             {
                 declarations.insert((span.start, span.end), node.kind.as_str());
             }
             if !matches!(node.kind.as_str(), "TermReference" | "Lvalue") {
                 continue;
             }
-            let ([id], mizar_session::SourceAnchor::Range(span)) =
-                (node.children.as_slice(), &node.anchor)
-            else {
+            let [id] = node.children.as_slice() else {
                 return Err(invalid());
             };
-            let token = source.node(*id).ok_or_else(invalid)?;
+            let token = lookup(*id)?;
             if token.anchor != node.anchor
                 || reads.insert(span.start, (site, node, token)).is_some()
             {
                 return Err(invalid());
             }
+        }
+        if seen.contains(&false) || statements.len() != statement_order.len() {
+            return Err(invalid());
         }
         for binder in &binders {
             let name = if binder.var == result.var {
@@ -2030,7 +2142,7 @@ pub fn generate_source_algorithm_postconditions(
             .rev()
             .find(|binder| names[&binder.var] == token.kind.as_str());
         if expected.is_none_or(|binder| binder.var != var)
-            || !at.provenance.iter().any(|p| p.key.as_str() == key)
+            || at.provenance[0].key.as_str() != key
             || (node.kind.as_str() == "Lvalue") != (at.provenance.len() == 2)
             || (at.provenance.len() == 1 && node.anchor != mizar_session::SourceAnchor::Range(span))
         {
@@ -2043,7 +2155,7 @@ pub fn generate_source_algorithm_postconditions(
     let mut visible = parameters.iter().collect::<Vec<_>>();
     let mut snapshot_names = BTreeSet::new();
     let mut previous_end = result_range.end;
-    for id in &statement_order {
+    for (index, id) in statement_order.iter().enumerate() {
         let current = core.algorithm_statements().get(*id).ok_or_else(invalid)?;
         let current_range = range(&current.source)?;
         if (current_range.start < previous_end && !(pick.is_some() && id == statement_id))
@@ -2052,19 +2164,26 @@ pub fn generate_source_algorithm_postconditions(
             return Err(invalid());
         }
         previous_end = current_range.end;
-        if matches!(current.kind, CoreAlgorithmStmtKind::AssignLocal { .. }) {
-            if current.source.provenance.len() != 2
-                || current.source.provenance[0] == current.source.provenance[1]
+        let site = checked_source(
+            &current.source,
+            matches!(current.kind, CoreAlgorithmStmtKind::AssignLocal { .. }),
+        )?;
+        if let Some(source) = core.algorithm_source() {
+            let kind = match current.kind {
+                CoreAlgorithmStmtKind::Return(_) => "ReturnStatement",
+                CoreAlgorithmStmtKind::If { .. } => "IfStatement",
+                CoreAlgorithmStmtKind::While { .. } => "WhileStatement",
+                CoreAlgorithmStmtKind::Assert { .. } => "AssertStatement",
+                CoreAlgorithmStmtKind::Let { .. } => "VariableDeclaration",
+                CoreAlgorithmStmtKind::AssignLocal { .. } => "AssignmentStatement",
+                CoreAlgorithmStmtKind::Snapshot { .. } => "SnapshotStatement",
+                _ => return Err(invalid()),
+            };
+            if statements[index] != site
+                || source.node(site).ok_or_else(invalid)?.kind.as_str() != kind
             {
                 return Err(invalid());
             }
-            for provenance in &current.source.provenance {
-                let mut single = current.source.clone();
-                single.provenance = vec![provenance.clone()];
-                checked_source(&single)?;
-            }
-        } else {
-            checked_source(&current.source)?;
         }
         let terms = match &current.kind {
             CoreAlgorithmStmtKind::Pick { binder, .. }
@@ -2305,11 +2424,13 @@ pub fn generate_source_algorithm_postconditions(
     if let Some(source) = core.algorithm_source() {
         // CFG and expected_sites both use Core order. Match each plain clause
         // to its original equality occurrence first, even for identical goals.
+        let definition = source.node(owner).ok_or_else(invalid)?;
         let mut ensures = contracts.ensures.iter();
-        for (_, clause) in source
-            .iter()
-            .filter(|(_, n)| n.kind.as_str() == "AlgorithmEnsuresClause")
-        {
+        for &child in &definition.children {
+            let clause = source.node(child).ok_or_else(invalid)?;
+            if clause.kind.as_str() != "AlgorithmEnsuresClause" {
+                continue;
+            }
             let [_, expression] = clause.children.as_slice() else {
                 return Err(invalid());
             };
@@ -2317,14 +2438,10 @@ pub fn generate_source_algorithm_postconditions(
             let [site] = expression.children.as_slice() else {
                 return Err(invalid());
             };
-            let equality = source.node(*site).ok_or_else(invalid)?;
             let id = *ensures.next().ok_or_else(invalid)?;
             let formula = core.formulas().get(id).ok_or_else(invalid)?;
             if expression.kind.as_str() != "FormulaExpression"
-                || equality.kind.as_str() != "BuiltinPredicateApplication"
-                || equality.anchor != mizar_session::SourceAnchor::Range(range(&formula.source)?)
-                || formula.source.provenance[0].key.as_str()
-                    != format!("algorithm/source-node#{}", site.index())
+                || *site != checked_source(&formula.source, false)?
             {
                 return Err(invalid());
             }
@@ -2694,29 +2811,10 @@ pub fn generate_source_algorithm_postconditions(
     // Reconstruct the expected return sequent from source occurrences and
     // reaching definitions independently of the producer's substitution map.
     let verify = |set: VcSet| -> Result<VcSet, String> {
-        let Some(source) = core.algorithm_source() else {
+        if !generalized {
             return Ok(set);
-        };
-        let sites = |kind: &str| {
-            source
-                .iter()
-                .filter(|(_, n)| n.kind.as_str() == kind)
-                .map(|(_, n)| n.anchor.clone())
-                .collect::<Vec<_>>()
-        };
-        let return_sources = returns
-            .iter()
-            .map(|(id, _)| {
-                let row = core.algorithm_statements().get(*id).ok_or_else(invalid)?;
-                Ok(mizar_session::SourceAnchor::Range(range(&row.source)?))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        if sites("ReturnStatement") != return_sources
-            || sites("AssertStatement").len() != assertions.len()
-            || sites("WhileStatement").len() != usize::from(source_loop.is_some())
-            || set.vcs().len() != raw.vcs().len()
-            || set.seed_accounting() != raw.seed_accounting()
-        {
+        }
+        if set.vcs().len() != raw.vcs().len() || set.seed_accounting() != raw.seed_accounting() {
             return Err(invalid());
         }
         let mut posts = 0;
@@ -2759,6 +2857,28 @@ pub fn generate_source_algorithm_postconditions(
                 .get(vc.seed.handoff)
                 .and_then(|e| e.flow_site.as_ref())
                 .ok_or_else(invalid)?;
+            let consumer = match (&vc.kind, source_loop) {
+                (
+                    VcKind::LoopInvariant {
+                        phase: LoopInvariantPhase::Entry,
+                    },
+                    Some((head, ..)),
+                ) => head,
+                (
+                    VcKind::LoopInvariant {
+                        phase: LoopInvariantPhase::Preservation,
+                    },
+                    Some((.., write)),
+                ) => write,
+                _ => site.statement.ok_or_else(invalid)?,
+            };
+            let statement = core
+                .algorithm_statements()
+                .get(consumer)
+                .ok_or_else(invalid)?;
+            if vc.source.related.last() != Some(&statement.source) {
+                return Err(invalid());
+            }
             // Read definitions backwards from the consumer. Do not consult
             // the producer's mutable values or projected contexts.
             let reaching = |id, before: usize| -> Result<VcProgramValue, String> {
@@ -2968,15 +3088,7 @@ pub fn generate_source_algorithm_postconditions(
             };
             let &(_, _, id, expected_clause, returned, arm) =
                 expected_sites.get(site.ordinal).ok_or_else(invalid)?;
-            if clause != expected_clause
-                || !vc.source.related.contains(
-                    &core
-                        .algorithm_statements()
-                        .get(id)
-                        .ok_or_else(invalid)?
-                        .source,
-                )
-            {
+            if clause != expected_clause || consumer != id {
                 return Err(invalid());
             }
             if let Some((condition, _, _)) = branch {

@@ -21,6 +21,38 @@ impl CoreIr {
     pub fn swap_ensures(&mut self) {
         self.algorithms.get_mut(CoreAlgorithmId::new(0)).unwrap().contracts.ensures.swap(0, 1);
     }
+
+    pub fn swap_return_keys(&mut self) {
+        let returns = self.algorithm_statements.iter()
+            .filter(|(_, s)| matches!(s.kind, CoreAlgorithmStmtKind::Return(_)))
+            .map(|(id, s)| (id, s.source.provenance.clone())).collect::<Vec<_>>();
+        let [(a, left), (b, right)] = returns.as_slice() else { panic!() };
+        assert_ne!(left, right);
+        for (id, keys) in [(*a, right), (*b, left)] {
+            let row = self.algorithm_statements.get_mut(id).unwrap();
+            row.source.provenance = keys.clone();
+            self.source_map.algorithm_sources.insert(id, row.source.clone());
+        }
+    }
+
+    pub fn change_edges(&mut self, change: &str) {
+        use mizar_checker::typed_ast::TypedArena;
+        let tree = self.algorithm_source.as_ref().unwrap();
+        let mut nodes = tree.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+        let owner = nodes.iter_mut().find(|n| n.kind.as_str() == "AlgorithmDefinition").unwrap();
+        let edges = &mut owner.children;
+        let first = edges.iter().position(|id| tree.node(*id).unwrap().kind.as_str()
+            == "AlgorithmEnsuresClause").unwrap();
+        match change {
+            "swap" => edges.swap(first, first + 1),
+            "detach" => { edges.remove(first + 1); }
+            "duplicate" => edges[first + 1] = edges[first],
+            "reverse" => nodes.iter_mut().find(|n| n.kind.as_str()
+                == "BuiltinPredicateApplication").unwrap().children.reverse(),
+            _ => panic!(),
+        }
+        self.algorithm_source = Some(TypedArena::try_new(tree.root(), nodes).unwrap());
+    }
 }
 """
 
@@ -100,7 +132,7 @@ fn native_algorithm_rejects_post_lowering_redirects() {
         let retained = adapter.publisher().storage().get(&handle).unwrap();
         let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
         let core = genuine_algorithm_core(retained.ast.as_ref().unwrap(), &module);
-        let generate = |c| generate_source_algorithm_postconditions(c, source.snapshot,
+        let generate = |c: &mizar_core::core_ir::CoreIr| generate_source_algorithm_postconditions(c, source.snapshot,
             &GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2), &VcSchemaVersion::new(ALGORITHM_VC_V2));
         let set = generate(&core).unwrap();
         assert_eq!(set.vcs().len(), 4);
@@ -112,6 +144,15 @@ fn native_algorithm_rejects_post_lowering_redirects() {
         let mut altered = core.clone();
         altered.swap_ensures();
         assert_eq!(generate(&altered).unwrap_err(), "algorithms.postcondition.unsupported_core");
+        for change in ["swap", "detach", "duplicate", "reverse", "return-keys"] {
+            let mut altered = core.clone();
+            if change == "return-keys" {
+                altered.swap_return_keys();
+            } else {
+                altered.change_edges(change);
+            }
+            assert_eq!(generate(&altered).unwrap_err(), "algorithms.postcondition.unsupported_core", "{change}");
+        }
     }
 }
 """
