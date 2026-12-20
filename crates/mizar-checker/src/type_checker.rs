@@ -1097,6 +1097,7 @@ pub fn check_source_unary_child_call<'a>(
     ) in profiles
     {
         let mut terms = Vec::new();
+        let mut resolved_reads = BTreeMap::new();
         for use_site in [header, argument]
             .into_iter()
             .chain(ensures.into_iter().flat_map(|(_, operands)| operands))
@@ -1119,6 +1120,10 @@ pub fn check_source_unary_child_call<'a>(
             {
                 return Err(invalid());
             }
+            resolved_reads.insert(
+                TypedSiteRef::Node(TypedNodeId::new(use_site.index())),
+                target,
+            );
             terms.push(
                 TermInput::new(
                     TypedSiteRef::Node(TypedNodeId::new(use_site.index())),
@@ -1164,7 +1169,10 @@ pub fn check_source_unary_child_call<'a>(
                 )
             })
             .transpose()?;
+        #[cfg(test)]
+        tests::redirect_algorithm_read(&mut terms);
         let inference = TermFormulaChecker::default().infer(symbols, &bindings, terms, formulas);
+        check_source_algorithm_reads(inference.terms(), resolved_reads).map_err(|_| invalid())?;
         if !inference.diagnostics().is_empty()
             || inference.terms().len() != if ensures.is_some() { 4 } else { 2 }
             || inference.terms().iter().any(|(_, t)| {
@@ -1345,19 +1353,26 @@ pub fn check_importing_boolean_algorithm_types<'a>(
     )
 }
 
-fn check_source_algorithm_return_reads(
+fn check_source_algorithm_reads(
     terms: &CheckedTermTable,
-    resolved: &BTreeMap<TypedSiteRef, BindingId>,
+    mut resolved: BTreeMap<TypedSiteRef, BindingId>,
 ) -> Result<(), String> {
-    for (site, binding) in resolved {
-        let mut rows = terms.iter().filter(|(_, term)| &term.site == site);
-        if rows.next().is_none_or(|(_, term)| {
-            term.kind != TermKind::Variable
-                || term.reference != Some(TermReference::Binding(*binding))
-        }) || rows.next().is_some()
-        {
+    let mut seen = BTreeSet::new();
+    for (_, term) in terms.iter() {
+        if !seen.insert(&term.site) {
             return Err("algorithms.unsupported_source_types".into());
         }
+        match resolved.remove(&term.site) {
+            Some(binding)
+                if term.kind == TermKind::Variable
+                    && term.reference == Some(TermReference::Binding(binding)) => {}
+            None if term.kind != TermKind::Variable
+                && !matches!(term.reference, Some(TermReference::Binding(_))) => {}
+            _ => return Err("algorithms.unsupported_source_types".into()),
+        }
+    }
+    if !resolved.is_empty() {
+        return Err("algorithms.unsupported_source_types".into());
     }
     Ok(())
 }
@@ -2801,7 +2816,7 @@ fn check_source_algorithm_types_with_mode<'a>(
     }
     let mut terms = Vec::new();
     let mut lvalue_types = BTreeMap::new();
-    let mut return_reads = BTreeMap::new();
+    let mut resolved_reads = BTreeMap::new();
     for (_, (term, token, context, initialized_binding, is_return)) in uses {
         let call = calls.and_then(|calls| calls.get(&term));
         if call.is_some()
@@ -2923,6 +2938,7 @@ fn check_source_algorithm_types_with_mode<'a>(
                 type_head.clone(),
             ))
         };
+        resolved_reads.insert(TypedSiteRef::Node(typed_node), binding);
         let mut input = TermInput::new(
             TypedSiteRef::Node(typed_node),
             context,
@@ -2932,7 +2948,6 @@ fn check_source_algorithm_types_with_mode<'a>(
         .with_reference(TermReference::Binding(binding))
         .with_result_type(type_input(ty, "algorithm.actual")?);
         if is_return {
-            return_reads.insert(TypedSiteRef::Node(typed_node), binding);
             input = input.with_expected_type(type_input(*return_type, "algorithm.return")?);
         } else if let Some(target) = assignment_targets.get(&term) {
             let expected = *lvalue_types.get(target).ok_or_else(invalid)?;
@@ -3050,6 +3065,8 @@ fn check_source_algorithm_types_with_mode<'a>(
                 .with_expected_type(expected),
         );
     }
+    #[cfg(test)]
+    tests::redirect_algorithm_read(&mut terms);
     let inference = TermFormulaChecker::default().infer_with_mode(
         boolean.map_or(symbols, |(env, _)| env),
         &bindings,
@@ -3057,7 +3074,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         formulas,
         boolean.map(|(_, mode)| mode),
     );
-    check_source_algorithm_return_reads(inference.terms(), &return_reads)?;
+    check_source_algorithm_reads(inference.terms(), resolved_reads)?;
     for (first, repeated) in tuple_repeats {
         let reference = |node: ResolvedNodeId| {
             inference

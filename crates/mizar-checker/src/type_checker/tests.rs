@@ -7940,6 +7940,150 @@ fn symbol_id(local: &str, fqn: &str) -> SymbolId {
     )
 }
 
+thread_local! {
+    static REDIRECT_READ: std::cell::Cell<Option<TypedNodeId>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn redirect_algorithm_read(terms: &mut [TermInput]) {
+    for term in terms {
+        if REDIRECT_READ.get() == Some(term.site.node()) {
+            let Some(TermReference::Binding(binding)) = term.reference else {
+                panic!()
+            };
+            term.reference = Some(TermReference::Binding(BindingId::new(usize::from(
+                binding.index() == 0,
+            ))));
+            REDIRECT_READ.set(None);
+        }
+    }
+}
+
+#[test]
+fn source_algorithm_reads_reject_each_redirected_occurrence() {
+    let (_, library, _) = source_functor_definition_cycles::parsed(include_str!(
+        "../../../../tests/fixtures/x-base2026/foundation/src/boolean.miz"
+    ));
+    let mode = library
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    for (text, expected) in [
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = y do return x; end; end;",
+            &[0, 1, 2, 1, 0][..],
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := y; return z; end; end;",
+            &[0, 1, 2, 0, 1, 3],
+        ),
+        (
+            "definition let x,y be object; algorithm project(y,x) -> object ensures result = y ensures y = result do if y = x do return y; else return x; end; end; end;",
+            &[1, 0, 2, 1, 1, 2, 1, 0, 1, 0],
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := x; while not z = y do invariant y = z; z := y; end; return z; end; end;",
+            &[0, 1, 2, 0, 0, 3, 1, 1, 3, 3, 1, 3],
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do const z := y; assert y = z; return z; end; end;",
+            &[0, 1, 2, 0, 1, 1, 3, 3],
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object do for i = y to y step y do invariant i = y; assert y = i; end; return y; end; end;",
+            &[0, 1, 1, 1, 1, 2, 1, 1, 2, 1],
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object do for i in y do invariant i = y; assert y = i; end; return y; end; end;",
+            &[0, 1, 1, 2, 1, 1, 2, 1],
+        ),
+        (
+            "definition let x be object; algorithm child(x) -> object do return x; end; end; definition let y be object; algorithm caller(y) -> object ensures result = y do return child(y); end; end;",
+            &[0, 0, 1, 2, 1, 1],
+        ),
+        (
+            "import base.boolean; definition let x be Boolean; algorithm project(x) -> Boolean requires x = x do var y := x; return child(y); end; end;",
+            &[0, 0, 0, 0, 1],
+        ),
+        (
+            include_str!("../../../../tests/fixtures/a-bool/state.miz"),
+            &[
+                0, 1, 1, 1, 0, 0, 0, 3, 3, 2, 3, 3, 3, 2, 3, 2, 4, 4, 4, 4, 0, 4, 5, 4, 0, 4,
+            ],
+        ),
+    ] {
+        let (_, symbols, source) = source_functor_definition_cycles::parsed(text);
+        let typed = source_nodes_typed(&source, |nodes| {
+            for (node, (_, original)) in nodes.iter_mut().zip(source.arena().iter()) {
+                node.kind = format!("{:?}", original.kind()).into();
+            }
+        });
+        let child = text.contains("algorithm caller");
+        let calls = source
+            .arena()
+            .iter()
+            .filter(|(_, n)| n.kind() == &K::ApplicationTerm)
+            .map(|(id, _)| (id, symbol_id("child", "other.child")))
+            .collect();
+        let check = || {
+            let reads = |checked: &SourceAlgorithmCheck<'_>| {
+                checked
+                    .inference()
+                    .terms()
+                    .iter()
+                    .filter_map(|(_, term)| match term.reference {
+                        Some(TermReference::Binding(id)) => Some((term.site.node(), id.index())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if child {
+                let pair = check_source_unary_child_call(&source, &symbols, &typed)?;
+                Ok::<_, String>(pair.algorithms().iter().flat_map(reads).collect::<Vec<_>>())
+            } else if text.contains("import base.boolean") {
+                let checked = check_source_algorithm_types_with_mode(
+                    &source,
+                    typed.nodes(),
+                    &symbols,
+                    Some((&library, mode)),
+                    Some(&calls),
+                )?;
+                Ok(reads(&checked))
+            } else {
+                Ok(reads(&check_source_algorithm_types(
+                    &source,
+                    typed.nodes(),
+                    &symbols,
+                )?))
+            }
+        };
+        let mut intact = check().unwrap_or_else(|e| panic!("{text}: {e}"));
+        // Inference sorts by site key. The fixture lists bindings in source order.
+        intact.sort_by_key(
+            |(site, _)| match typed.nodes().node(*site).unwrap().anchor {
+                SourceAnchor::Range(range) => range.start,
+                _ => panic!(),
+            },
+        );
+        assert_eq!(
+            intact.iter().map(|(_, id)| *id).collect::<Vec<_>>(),
+            expected,
+            "{text}"
+        );
+        for (site, _) in intact {
+            REDIRECT_READ.set(Some(site));
+            let error = if child {
+                "algorithms.unsupported_unary_child_call"
+            } else {
+                "algorithms.unsupported_source_types"
+            };
+            assert_eq!(check().unwrap_err(), error, "{text} {site:?}");
+            assert_eq!(REDIRECT_READ.get(), None);
+        }
+    }
+}
+
 #[test]
 fn source_algorithm_return_read_rejects_redirected_final_reference() {
     let text = "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do return y; end; end;";
@@ -7951,6 +8095,24 @@ fn source_algorithm_return_read_rejects_redirected_final_reference() {
     });
     let check = check_source_algorithm_types(&source, typed.nodes(), &symbols).unwrap();
     let mut terms = check.inference().terms().clone();
+    let resolved = terms
+        .iter()
+        .map(|(_, term)| {
+            let Some(TermReference::Binding(id)) = term.reference else {
+                panic!()
+            };
+            (term.site.clone(), id)
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        check_source_algorithm_reads(&terms, resolved.clone()),
+        Ok(())
+    );
+    let mut damaged = terms.clone();
+    let last = damaged.entries.pop().unwrap();
+    assert!(check_source_algorithm_reads(&damaged, resolved.clone()).is_err());
+    damaged.entries.extend([last.clone(), last]);
+    assert!(check_source_algorithm_reads(&damaged, resolved.clone()).is_err());
     let start = text.find("return y").unwrap() + "return ".len();
     let row = terms
         .entries
@@ -7960,14 +8122,13 @@ fn source_algorithm_return_read_rejects_redirected_final_reference() {
                 == SourceAnchor::Range(range(source.source_id(), start, start + 1))
         })
         .unwrap();
-    let resolved = BTreeMap::from([(row.site.clone(), BindingId::new(1))]);
     assert_eq!(
         row.reference,
         Some(TermReference::Binding(BindingId::new(1)))
     );
     row.reference = Some(TermReference::Binding(BindingId::new(0)));
     assert_eq!(
-        check_source_algorithm_return_reads(&terms, &resolved),
+        check_source_algorithm_reads(&terms, resolved),
         Err("algorithms.unsupported_source_types".into())
     );
 }
@@ -7994,13 +8155,52 @@ mod source_functor_definition_cycles {
     use std::collections::BTreeMap;
     use syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind};
 
-    struct NoImports;
+    struct FixtureImports;
 
-    impl LexicalSummaryProvider for NoImports {
+    impl LexicalSummaryProvider for FixtureImports {
         fn resolve_imports(
             &self,
-            _: &LexicalEnvironmentRequest<'_>,
+            request: &LexicalEnvironmentRequest<'_>,
         ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+            if let [stub] = request.import_stubs
+                && stub.path.spelling.as_ref() == "base.boolean"
+            {
+                let module = mizar_lexer::ModuleId::new("base.boolean");
+                let local = mizar_lexer::collect_local_lexical_declarations(
+                    &mizar_lexer::scan_raw(include_str!(
+                        "../../../../tests/fixtures/x-base2026/foundation/src/boolean.miz"
+                    ))
+                    .unwrap(),
+                    module.clone(),
+                );
+                let exports = local
+                    .user_symbols
+                    .into_iter()
+                    .map(|s| mizar_lexer::ExportedSymbolShape {
+                        spelling: s.spelling,
+                        symbol_id: s.symbol_id,
+                        source_module: s.source_module,
+                        export_rank: s.export_rank,
+                        kind: s.kind,
+                        arity: s.arity,
+                        operator: s.operator,
+                    })
+                    .collect();
+                return Ok(ResolvedImports {
+                    imports: vec![mizar_frontend::lexical_env::ResolvedImportEntry {
+                        stub_ordinal: 0,
+                        stub_span: stub.span,
+                        import: mizar_lexer::ResolvedImport {
+                            module_id: module.clone(),
+                        },
+                    }],
+                    summaries: vec![
+                        mizar_lexer::ModuleLexicalSummary::from_exported_symbols(module, exports)
+                            .unwrap(),
+                    ],
+                    diagnostics: vec![],
+                });
+            }
             Ok(ResolvedImports {
                 imports: vec![],
                 summaries: vec![],
@@ -8024,7 +8224,7 @@ mod source_functor_definition_cycles {
         std::fs::write(&path, text).unwrap();
         let output = Frontend::new(
             FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
-            NoImports,
+            FixtureImports,
             MizarParserSeam,
         )
         .run(

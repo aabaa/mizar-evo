@@ -66,6 +66,159 @@ fn source_algorithm_vc_output_preserves_return_reads_and_profiles() {
 }
 
 #[test]
+fn source_algorithm_vc_output_preserves_clause_state_and_guard_reads() {
+    use crate::runner::shared::METAMORPHIC_SOURCE;
+    use mizar_core::core_ir::{
+        CoreAlgorithmStmtKind as Stmt, CoreFormulaKind, CoreTermKind, CoreVarId,
+    };
+    use mizar_vc::vc_ir::{
+        VcFormulaRef, VcGeneratedFormulaShape as Shape, VcKind, VcProgramValue, VcStatus,
+    };
+
+    let config = config();
+    let plan = crate::harness::build_test_plan(&config).unwrap();
+    let case = plan
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "pass_proof_verification_algorithm_ensures_return_001")
+        .unwrap();
+    for (site, text) in [
+        (
+            "clause",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = y do return x; end; end;",
+        ),
+        (
+            "initializer",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := y; return z; end; end;",
+        ),
+        (
+            "assignment",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := x; z := y; return z; end; end;",
+        ),
+        (
+            "assertion",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do const z := y; assert y = z; return z; end; end;",
+        ),
+        (
+            "loop",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := x; while not z = y do invariant y = z; z := y; end; return z; end; end;",
+        ),
+        (
+            "branch",
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = y do if y = x do return y; else return x; end; end; end;",
+        ),
+    ] {
+        let (core, vcs) = METAMORPHIC_SOURCE
+            .with(|slot| {
+                let previous = slot.replace(Some((case.source_path.clone(), text.into())));
+                let result = source_algorithm_vc_output(&config.workspace_root, case);
+                slot.replace(previous);
+                result
+            })
+            .unwrap_or_else(|e| panic!("{site}: {e}"));
+        let core = core.unwrap();
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        let statements = &algorithm.statements;
+        let shape = |formula| {
+            let VcFormulaRef::Generated(id) = formula else {
+                panic!("{site}")
+            };
+            &vcs.generated_formulas()[id.index()].shape
+        };
+        let value = |var, definition| VcProgramValue {
+            var: CoreVarId::new(var),
+            definition,
+        };
+        let x = value(0, None);
+        let y = value(1, None);
+        let equality = |left, right| Shape::ProgramEquals { left, right };
+        let operands =
+            |left, right| [left, right].map(|id| core.terms().get(id).unwrap().kind.clone());
+        assert!(vcs.vcs().iter().all(|vc| vc.status == VcStatus::Open));
+        let posts = vcs
+            .vcs()
+            .iter()
+            .filter(|vc| vc.kind == VcKind::AlgorithmPostcondition)
+            .collect::<Vec<_>>();
+        assert_eq!(posts.len(), if site == "branch" { 2 } else { 1 });
+        for (arm, post) in posts.iter().enumerate() {
+            let entries = post.local_context.entries();
+            if matches!(site, "clause" | "branch") {
+                let Shape::Equals { left, right } = *shape(post.goal) else {
+                    panic!()
+                };
+                let returned = if site == "branch" && arm == 0 { y } else { x };
+                assert_eq!(
+                    operands(left, right),
+                    [returned.var, y.var].map(CoreTermKind::Var)
+                );
+                if site == "branch" {
+                    let Stmt::If { condition, .. } =
+                        core.algorithm_statements().get(statements[0]).unwrap().kind
+                    else {
+                        panic!()
+                    };
+                    let CoreFormulaKind::Equals { left, right } =
+                        core.formulas().get(condition).unwrap().kind
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(operands(left, right), [y.var, x.var].map(CoreTermKind::Var));
+                    let path = entries[2].formula.unwrap();
+                    if arm == 0 {
+                        assert_eq!(path, VcFormulaRef::Core(condition));
+                    } else {
+                        assert_eq!(*shape(path), Shape::Not(VcFormulaRef::Core(condition)));
+                    }
+                }
+                continue;
+            }
+            let z = value(
+                3,
+                Some(statements[usize::from(matches!(site, "loop" | "assignment"))]),
+            );
+            assert_eq!(*shape(post.goal), equality(z, x));
+            if site == "loop" {
+                let Stmt::While { ref body, .. } =
+                    core.algorithm_statements().get(statements[1]).unwrap().kind
+                else {
+                    panic!()
+                };
+                let written = value(3, Some(body[0]));
+                assert_eq!(*shape(entries[3].formula.unwrap()), equality(y, z));
+                let Shape::Not(condition) = *shape(entries[4].formula.unwrap()) else {
+                    panic!()
+                };
+                let Shape::Not(inner) = *shape(condition) else {
+                    panic!()
+                };
+                assert_eq!(*shape(inner), equality(z, y));
+                let preservation = vcs
+                    .vcs()
+                    .iter()
+                    .find(|vc| *shape(vc.goal) == equality(y, written))
+                    .unwrap();
+                assert_eq!(
+                    *shape(preservation.local_context.entries()[5].formula.unwrap()),
+                    equality(written, y)
+                );
+            } else {
+                let fact = if site == "assignment" { 4 } else { 2 };
+                assert_eq!(*shape(entries[fact].formula.unwrap()), equality(z, y));
+                if site == "assertion" {
+                    assert!(
+                        vcs.vcs()
+                            .iter()
+                            .any(|vc| vc.kind == VcKind::AlgorithmAssertion
+                                && *shape(vc.goal) == equality(y, z))
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn source_algorithm_return_canonical_components_preserve_genuine_content() {
     use mizar_checker::type_checker::check_source_algorithm_types;
     use mizar_core::elaborator::{lower_source_algorithms, source_algorithm_formula_payloads};
