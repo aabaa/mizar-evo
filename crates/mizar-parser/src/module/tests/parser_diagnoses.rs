@@ -21,7 +21,11 @@ fn parser_diagnoses_missing_export_semicolon_before_next_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MissingSemicolon
@@ -200,7 +204,11 @@ fn parser_diagnoses_missing_import_semicolon_before_next_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MissingSemicolon
@@ -284,7 +292,11 @@ fn parser_diagnoses_missing_branch_import_close() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedImport
@@ -321,7 +333,11 @@ fn parser_diagnoses_missing_semicolon_before_next_item_boundary() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MissingSemicolon

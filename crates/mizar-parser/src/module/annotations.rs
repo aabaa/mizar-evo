@@ -285,35 +285,45 @@ impl Parser {
             && opener < cursor
             && cursor < close
             && !(opener + 1..close).any(|i| {
-                // A list reader can already have consumed `qua`. Trial its
-                // complete type inside the delimiter, including nested type
-                // arguments, without emitting nodes in the recovering parse.
-                if i >= target_end && self.is_reserved_word_at(i, "qua") {
+                if i >= cursor
+                    && i >= target_end
+                    && (self.is_end_keyword_at(i)
+                        || self.is_annotation_recovery_host_boundary_at(
+                            i,
+                            AnnotationDelimitedListBoundary::ProofHintOption,
+                        ))
+                {
+                    return true;
+                }
+                // Trial complete terms before treating their internal keywords
+                // as statement heads. A list reader may have consumed `qua`,
+                // so its type also needs an independent bounded trial.
+                if i >= target_end {
                     let parser = trial.get_or_insert_with(|| {
                         let mut parser = Parser::new(crate::ParseRequest::new(
                             self.request.source_id,
                             self.request.edition.clone(),
                             self.request.tokens[opener..close].to_vec(),
-                            Vec::new(),
+                            self.request.operator_fixity.clone(),
                         ));
                         parser.add_token_nodes();
                         parser.in_alias_rhs = true;
                         parser
                     });
-                    if let Some(ty) = parser.parse_type_expression_at(i + 1 - opener)
-                        && ty.recovery_nodes.is_empty()
+                    let diagnostics = parser.diagnostics.len();
+                    let term = if self.is_reserved_word_at(i, "qua") {
+                        parser.parse_type_expression_at(i + 1 - opener)
+                    } else {
+                        parser.parse_binder_term_expression_at(i - opener, false)
+                    };
+                    if let Some(term) = term
+                        && term.recovery_nodes.is_empty()
+                        && parser.diagnostics.len() == diagnostics
                     {
-                        target_end = opener + ty.next_position;
+                        target_end = opener + term.next_position;
                     }
                 }
-                if i < cursor || i < target_end && self.is_reserved_word_at(i, "set") {
-                    return false;
-                }
-                self.is_end_keyword_at(i)
-                    || self.is_annotation_recovery_host_boundary_at(
-                        i,
-                        AnnotationDelimitedListBoundary::ProofHintOption,
-                    )
+                false
             })
             && let Some(tail) = self.emit_malformed_tail_recovery(cursor, close)
         {
@@ -673,7 +683,7 @@ impl Parser {
         }
 
         if self.lvalue_assignment_operator_at(cursor).is_none()
-            && let Some(term) = self.parse_term_expression_at(cursor)
+            && let Some(term) = self.parse_binder_term_expression_at(cursor, false)
         {
             cursor = term.next_position;
             children.push(term.id);

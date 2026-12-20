@@ -454,10 +454,14 @@ mod tests {
             Vec::new(),
         ));
 
-        assert_eq!(output.diagnostics.len(), 2);
-        assert_eq!(output.diagnostics[0].code, SyntaxDiagnosticCode::MissingEnd);
+        assert_eq!(output.diagnostics.len(), 3);
         assert_eq!(
             output.diagnostics[1].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
+        assert_eq!(output.diagnostics[0].code, SyntaxDiagnosticCode::MissingEnd);
+        assert_eq!(
+            output.diagnostics[2].code,
             SyntaxDiagnosticCode::MissingSemicolon
         );
         assert_eq!(
@@ -581,7 +585,11 @@ mod tests {
             Vec::new(),
         ));
 
-        assert!(output.diagnostics.is_empty());
+        assert_eq!(output.diagnostics.len(), 1);
+        assert_eq!(
+            output.diagnostics[0].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
         assert!(
             output.ast.is_some(),
             "nested algorithm/do ends should not make the outer end stray"
@@ -815,10 +823,14 @@ mod tests {
             Vec::new(),
         ));
 
-        assert_eq!(output.diagnostics.len(), 2);
-        assert_eq!(output.diagnostics[0].code, SyntaxDiagnosticCode::MissingEnd);
+        assert_eq!(output.diagnostics.len(), 3);
         assert_eq!(
             output.diagnostics[1].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
+        assert_eq!(output.diagnostics[0].code, SyntaxDiagnosticCode::MissingEnd);
+        assert_eq!(
+            output.diagnostics[2].code,
             SyntaxDiagnosticCode::MissingSemicolon
         );
         assert_eq!(

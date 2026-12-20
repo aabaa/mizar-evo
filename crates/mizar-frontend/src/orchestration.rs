@@ -2841,7 +2841,10 @@ mod tests {
     #[test]
     fn real_parser_frontend_accepts_annotation_string_arguments_from_source() {
         let fixture = PackageFixture::new();
-        fixture.write("src/annotation_string.miz", "@[label(\"α::β\")]\n");
+        fixture.write(
+            "src/annotation_string.miz",
+            "@[label(\"α::β\")] theorem T: thesis;\n",
+        );
         let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
         let ids = InMemorySessionIdAllocator::new();
 
@@ -2980,7 +2983,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v47");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v48");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +3037,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v47",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v48",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +3119,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v47"
+                "mizar-parser/surface-ast-v48"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3139,15 +3142,15 @@ mod tests {
             .expect("nested missing end should recover through the real parser frontend");
 
         assert!(output.ast.is_some());
+        assert!(output.diagnostics.iter().any(|d| matches!(
+            &d.code, DiagnosticCode::Syntax(code) if code.as_ref() == "unexpected_top_level_token"
+        )));
         let syntax = output
             .diagnostics
             .iter()
-            .find(|diagnostic| diagnostic.class == DiagnosticClass::Syntax)
+            .find(|d| matches!(&d.code, DiagnosticCode::Syntax(code) if code.as_ref() == "missing_end"))
             .expect("nested missing end should be merged as a syntax diagnostic");
-        assert!(matches!(
-            &syntax.code,
-            DiagnosticCode::Syntax(code) if code.as_ref() == "missing_end"
-        ));
+        assert_eq!(syntax.class, DiagnosticClass::Syntax);
         assert_eq!(
             syntax.recovery_note.as_deref(),
             Some("insert `end` before this synchronization point")
@@ -3164,7 +3167,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v47",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v48",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3240,7 +3243,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v47"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +3302,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v47"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

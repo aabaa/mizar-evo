@@ -19,10 +19,10 @@ fn parser_builds_compilation_unit_and_placeholder_items() {
         Vec::new(),
     ));
 
-    assert!(
-        output.diagnostics.is_empty(),
-        "unexpected diagnostics: {:?}",
-        output.diagnostics
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
     let ast = output.ast.expect("module skeleton should parse");
     let compilation_unit = single_node(&ast, |kind| {
@@ -231,7 +231,18 @@ fn parser_dispatches_every_documented_top_level_start() {
             Vec::new(),
         ));
 
-        assert!(output.diagnostics.is_empty(), "{name} should dispatch");
+        if matches!(
+            *name,
+            "theorem" | "lemma" | "open" | "assumed" | "conditional" | "public" | "private"
+        ) {
+            assert_eq!(output.diagnostics.len(), 1, "{name}");
+            assert_eq!(
+                output.diagnostics[0].code,
+                SyntaxDiagnosticCode::UnexpectedTopLevelToken
+            );
+        } else {
+            assert!(output.diagnostics.is_empty(), "{name} should dispatch");
+        }
         let ast = output.ast.expect("top-level start should recover an AST");
         let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
         assert_eq!(item_list.children.len(), 1, "{name} should make one item");
@@ -278,7 +289,11 @@ fn parser_wraps_annotated_visible_item_in_source_order() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output.ast.expect("annotated visible item should parse");
     let visible = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::VisibleItem));
     assert_eq!(visible.range, expected_range);
@@ -363,12 +378,20 @@ fn block_placeholder_requires_semicolon_after_matching_end() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 3);
     assert_eq!(
         output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[2].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[1].code,
         SyntaxDiagnosticCode::MissingSemicolon
     );
-    assert_eq!(output.diagnostics[0].primary, range(source_id, 29, 36));
+    assert_eq!(output.diagnostics[1].primary, range(source_id, 29, 36));
     let ast = output.ast.expect("missing block semicolon should recover");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 2);
@@ -1017,7 +1040,11 @@ fn annotation_prefix_stays_with_the_following_placeholder_item() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output.ast.expect("annotated placeholder item should parse");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 1);
@@ -1045,7 +1072,11 @@ fn reserved_word_garbage_before_first_item_is_recovered() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
@@ -1147,7 +1178,11 @@ fn statement_if_after_separator_stays_inside_block_placeholder() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output
         .ast
         .expect("statement if should not close its container early");

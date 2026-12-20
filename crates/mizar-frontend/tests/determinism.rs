@@ -950,11 +950,21 @@ mod comment_metadata {
         let check = |text: &str, parent| {
             fixture.write("src/recovery.miz", text);
             let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
-            assert!(
-                output.diagnostics.is_empty(),
-                "{text} {:?}",
-                output.diagnostics
-            );
+            if let Some(start) = text.find("compatibility") {
+                use mizar_frontend::orchestration::DiagnosticLocation;
+                assert_eq!(output.diagnostics.len(), 1);
+                let diagnostic = &output.diagnostics[0];
+                assert!(diagnostic.message.contains("compatibility"));
+                assert!(
+                    matches!(diagnostic.location, DiagnosticLocation::SourceRange(r) if r.start == start)
+                );
+            } else {
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+            }
             let ast = output.ast.unwrap();
             for (marker, kind) in [
                 ("@eval", StandaloneDiagnosticAnnotation),
@@ -1405,6 +1415,185 @@ mod comment_metadata {
     }
 
     #[test]
+    fn annotated_aliases_and_complete_terms_keep_their_owners() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for prefix in ["@show_resolution", "@show_thesis", "@[mark]", "@note(x)"] {
+            for visibility in ["", "private ", "public "] {
+                let text = format!("{prefix} {visibility}type C = set;\n");
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+                let ast = output.ast.unwrap();
+                assert_eq!(owner(&ast, TypeAliasDeclaration, 0), Some(ItemList));
+                assert_eq!(owner(&ast, Annotation, 0), Some(TypeAliasDeclaration));
+            }
+        }
+        for marker in ["@eval", "@show_type"] {
+            for term in [
+                "x |-> x",
+                "(x,y) |-> x",
+                "the C",
+                "x qua C",
+                "x qua +*+ of set",
+                "x qua +*+ over object",
+            ] {
+                let text = format!(
+                    "import alpha; theorem P: thesis proof type C = set; {marker}({term}) end;\n"
+                );
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+                let ast = output.ast.unwrap();
+                let start = text.find(marker).unwrap() + marker.len() + 1;
+                assert_eq!(
+                    owner(&ast, TermExpression, start),
+                    Some(StandaloneDiagnosticAnnotation)
+                );
+                assert!(ast.node_views().any(|n| n.syntax_kind() == TermExpression
+                    && n.range().start == start
+                    && n.range().end == start + term.len()));
+            }
+        }
+    }
+
+    #[test]
+    fn storage_proofs_and_property_siblings_preserve_the_definition() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for ty in ["non +*+ A", "+*+[non +*+ A]", "expr of non +*+ A"] {
+            let text = format!(
+                "import alpha; definition let M be +*+; property M.simple means thesis; existence; uniqueness; algorithm act() -> set do type A = set; var y := z being {ty} proof type C = set; let z be C; assume thesis; end; end; func Later: g -> set equals z; end;\n"
+            );
+            fixture.write("src/recovery.miz", &text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            for (kind, needle, parent) in [
+                (PropertyImplementation, "property", DefinitionBlockItem),
+                (TypeExpression, ty, VariableDeclaration),
+                (ProofBlock, "proof", VariableDeclaration),
+                (LetStatement, "let z", ProofBlock),
+                (FunctorDefinition, "func Later", DefinitionBlockItem),
+            ] {
+                assert_eq!(
+                    owner(&ast, kind, text.find(needle).unwrap()),
+                    Some(parent),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_recovery_keeps_closes_assignments_and_compact_hosts() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for marker in ["@eval", "@show_type"] {
+            for extra in ["the set", "f(the set)", "{the set}", "the expr of set"] {
+                let diagnostic = format!("{marker}(x, {extra})");
+                let text = format!(
+                    "definition func Prime: h -> set means it = z; existence; uniqueness proof {diagnostic} end; func Later: g -> set equals z; end;\n"
+                );
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                assert_eq!(
+                    output.diagnostics.len(),
+                    1,
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+                let ast = output.ast.unwrap();
+                let start = text.find(marker).unwrap();
+                assert_eq!(
+                    owner(&ast, StandaloneDiagnosticAnnotation, start),
+                    Some(ProofBlock)
+                );
+                assert_eq!(
+                    owner(&ast, Token, start + diagnostic.len() - 1),
+                    Some(StandaloneDiagnosticAnnotation)
+                );
+                assert_eq!(
+                    owner(&ast, Token, text.find("end;").unwrap()),
+                    Some(ProofBlock)
+                );
+                assert_eq!(
+                    owner(&ast, FunctorDefinition, text.find("func Later").unwrap()),
+                    Some(DefinitionBlockItem)
+                );
+            }
+            for opener in ["(", "f(g(", "[", "{"] {
+                for target in ["(a,b)", "a", "a.x"] {
+                    let text = format!(
+                        "definition algorithm act() -> set do {marker}({opener}  {target} := z; end; end;\n"
+                    );
+                    fixture.write("src/recovery.miz", &text);
+                    let output =
+                        run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                    assert!(!output.diagnostics.is_empty());
+                    let ast = output.ast.unwrap();
+                    let start = text.find(" := ").unwrap() - target.len();
+                    assert_eq!(
+                        owner(&ast, AssignmentStatement, start),
+                        Some(AlgorithmStatementList),
+                        "{text}"
+                    );
+                    assert_eq!(
+                        owner(&ast, Token, text.rfind("end;").unwrap()),
+                        Some(DefinitionBlockItem)
+                    );
+                }
+            }
+        }
+        let text = "theorem P: thesis proof @[blue(x, x = z by Ref; end;\n";
+        fixture.write("src/recovery.miz", text);
+        let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+        assert!(!output.diagnostics.is_empty());
+        assert_eq!(
+            owner(&output.ast.unwrap(), CompactStatement, 34),
+            Some(ProofBlock)
+        );
+    }
+
+    #[test]
+    fn hostless_annotations_and_wrong_block_content_are_diagnosed() {
+        use mizar_frontend::orchestration::DiagnosticLocation;
+        let fixture = PackageFixture::new();
+        for (text, start) in [
+            ("@show_resolution", 0),
+            ("@[bad(", 0),
+            ("@tag(x)", 0),
+            ("definition @eval(x) end;", 11),
+            ("registration @eval(x) end;", 13),
+            ("definition @show_type(x) end;", 11),
+            ("registration @show_type(x) end;", 13),
+            ("definition thus thesis; end;", 11),
+            ("registration thus thesis; end;", 13),
+        ] {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(
+                output.diagnostics.iter().any(
+                    |d| matches!(d.location, DiagnosticLocation::SourceRange(r) if r.start == start)
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn interrupted_attachments_keep_the_earlier_proof_close() {
         use SyntaxKind::*;
         use mizar_frontend::orchestration::DiagnosticLocation;
@@ -1817,9 +2006,22 @@ mod comment_metadata {
                         .unwrap_or_else(|| panic!("{text} {:?}", output.diagnostics));
                     let start = before.len() + fragment.len() + 1;
                     let bad = text.find("= ; theorem After").unwrap() + 2;
+                    let orphan = tail.starts_with("compatibility;");
+                    if orphan {
+                        let misplaced = output
+                            .diagnostics
+                            .iter()
+                            .find(|d| d.message.contains("compatibility"))
+                            .expect("orphan compatibility must be diagnosed");
+                        let DiagnosticLocation::SourceRange(range) = misplaced.location else {
+                            panic!("expected clause span");
+                        };
+                        assert_eq!(range.start, start, "{text}");
+                    }
                     let error = |lo, hi| {
                         output.diagnostics.iter().any(|d| {
-                            matches!(d.location,
+                            !d.message.contains("compatibility")
+                                && matches!(d.location,
                     DiagnosticLocation::SourceRange(r) if lo<=r.start && r.start<=hi)
                         })
                     };
@@ -1841,7 +2043,7 @@ mod comment_metadata {
                     if !broken {
                         assert_eq!(
                             output.diagnostics.len(),
-                            1 + usize::from(singleton),
+                            1 + usize::from(singleton) + usize::from(orphan),
                             "{text} {:?}",
                             output.diagnostics
                         );
@@ -2088,7 +2290,7 @@ mod comment_metadata {
             "struct S where field x -> set; end;",
             "inherit X extends Y where field f from f; end;",
             "redefine func F: f x -> set equals x; coherence by Fact;",
-            "property M.simple means thesis;",
+            "property M.simple means thesis; existence; uniqueness;",
             "existence;",
             "uniqueness;",
             "coherence;",
@@ -2107,7 +2309,11 @@ mod comment_metadata {
             "sethood;",
         ] {
             check(
-                "definition ",
+                if host.starts_with("property ") {
+                    "import alpha; definition let M be +*+; "
+                } else {
+                    "definition "
+                },
                 "@note(         ",
                 "type A = T[z,];",
                 "type A = set;",
@@ -2810,7 +3016,7 @@ mod comment_metadata {
             let key = output.cache_keys.ast.as_ref().unwrap();
             assert_eq!(
                 key.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v47"
+                "mizar-parser/surface-ast-v48"
             );
             let mut old = key.clone();
             old.parser_version.version = Arc::from("mizar-parser/surface-ast-v36");

@@ -37,10 +37,10 @@ fn parser_parses_export_prelude_and_visibility_items() {
         Vec::new(),
     ));
 
-    assert!(
-        output.diagnostics.is_empty(),
-        "unexpected diagnostics: {:?}",
-        output.diagnostics
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
     let ast = output.ast.expect("export and visible items should parse");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
@@ -134,7 +134,11 @@ fn parser_parses_import_alias_relative_and_branch_items() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output.ast.expect("import item should parse");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 2);
@@ -360,11 +364,13 @@ fn parser_parses_task23_definition_blocks_and_attributes() {
         Vec::new(),
     ));
 
-    assert!(
-        output.diagnostics.is_empty(),
-        "task-23 definition blocks should parse without diagnostics: {:?}",
-        output.diagnostics
+    // The intervening assumption leaves compatibility without an owner.
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::MalformedFormulaExpression
     );
+    assert!(output.diagnostics[0].message.contains("compatibility"));
     let ast = output
         .ast
         .expect("task-23 definition blocks should keep an AST");
@@ -1561,10 +1567,10 @@ fn parser_parses_task27_redefinitions_and_notation_aliases() {
         Vec::new(),
     ));
 
-    assert!(
-        output.diagnostics.is_empty(),
-        "task-27 redefinitions and aliases should parse without diagnostics: {:?}",
-        output.diagnostics
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
     let ast = output
         .ast

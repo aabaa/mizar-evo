@@ -323,7 +323,7 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
-## Parser Cache Generation Allocation (v36-v47)
+## Parser Cache Generation Allocation (v36-v48)
 
 Parser cache generations are allocated centrally. Each number belongs to
 one change and is never reused.
@@ -348,13 +348,19 @@ one change and is never reused.
   tokens after malformed diagnostics and recovering damaged annotations
   also changed.
 - `mizar-parser/surface-ast-v46` - PR #238 fix round 3.
-- `mizar-parser/surface-ast-v47` - PR #208 fix round 7. This branch uses v47
-  for `MIZAR_PARSER_CACHE_KEY_VERSION`. Identical source can yield different
-  ASTs or diagnostics than in round 6 for bare `expr` in alias bodies and
-  local aliases in Algorithm storage declarations. Recovery also changed
-  for interrupted attachments before a later open block, `qua` targets
-  mistaken for statement heads, damaged library labels and standalone
-  diagnostics before tuple assignments.
+- `mizar-parser/surface-ast-v47` - PR #208 fix round 7 (superseded by v48). Identical
+  source can yield different ASTs or diagnostics than in round 6 for bare
+  `expr` in alias bodies and local aliases in Algorithm storage declarations.
+  Recovery also changed for interrupted attachments before a later open
+  block, `qua` targets mistaken for statement heads, damaged library labels
+  and standalone diagnostics before tuple assignments.
+- `mizar-parser/surface-ast-v48` - PR #208 fix round 8. Identical source can
+  yield different ASTs or diagnostics than in round 7 for annotated module
+  type aliases, typed Algorithm storage declarations and their justifications,
+  complete terms in diagnostic arguments, and neighboring property clauses.
+  Recovery and diagnostics also changed for malformed nested annotations,
+  misplaced annotations and placeholders, and annotations without an eligible
+  host.
 
 ## Retained cache-key storage
 
