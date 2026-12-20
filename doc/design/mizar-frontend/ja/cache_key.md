@@ -249,6 +249,23 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
+## Parser Cache Generation Allocation (v37-v40)
+
+parser cache の generation は中央で割り当てられ、各番号は1つの変更だけが所有し、
+再利用されない。v36 はこれらの割り当てより前の base generation である。
+
+- `mizar-parser/surface-ast-v37` - PR #238 に割り当て。
+- `mizar-parser/surface-ast-v38` - PR #221 に割り当て。
+- `mizar-parser/surface-ast-v39` - PR #242 に割り当て。
+- `mizar-parser/surface-ast-v40` - PR #208。proof-local alias の認識と annotation
+  recovery の所有権により、同じ source でも生成される AST と diagnostics が変わる
+  ため、それ以前の generation でキャッシュされた tree を再利用してはならない。
+  このブランチの `MIZAR_PARSER_CACHE_KEY_VERSION` は
+  `mizar-parser/surface-ast-v40` である。
+
+v37-v39 の各項目は他所への割り当てとしてここに記録し、それぞれの invalidation
+理由は所有する変更側が記録する。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と

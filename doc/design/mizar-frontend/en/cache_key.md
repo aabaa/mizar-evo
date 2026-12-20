@@ -323,6 +323,24 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
+## Parser Cache Generation Allocation (v37-v40)
+
+Parser cache generations are allocated centrally; each generation number is
+owned by exactly one change and is never reused. Generation v36 is the base
+generation preceding these allocations.
+
+- `mizar-parser/surface-ast-v37` - allocated to PR #238.
+- `mizar-parser/surface-ast-v38` - allocated to PR #221.
+- `mizar-parser/surface-ast-v39` - allocated to PR #242.
+- `mizar-parser/surface-ast-v40` - PR #208. Proof-local alias recognition
+  and annotation recovery ownership change the AST and diagnostics produced
+  for identical source, so trees cached under earlier generations must not
+  be reused. `MIZAR_PARSER_CACHE_KEY_VERSION` is
+  `mizar-parser/surface-ast-v40` on this branch.
+
+The v37-v39 entries are recorded here as allocated elsewhere; their
+invalidation reasons are recorded by their owning changes.
+
 ## Retained cache-key storage
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` and
