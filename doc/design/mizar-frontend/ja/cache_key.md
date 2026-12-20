@@ -265,6 +265,30 @@ v36 → v37（Z3 Parser P1、PR #238）→ v38（本変更）の順に割り当�
 コールド解析と一致した。正常なヒット 4,659 件の AST もコールド解析とバイト単位で
 一致した。トークンの名前空間、キー形式、保存方針、公開 API に変更はない。
 
+## パーサーキャッシュ世代の割り当て（v37-v42）
+
+パーサーキャッシュの世代番号は中央で割り当て、各番号は1つの変更だけが
+所有し、再利用しない。v36 はこれらの割り当てに先立つ基準世代である。
+
+- `mizar-parser/surface-ast-v37` - PR #238 に割り当て。
+- `mizar-parser/surface-ast-v38` - PR #221 に割り当て（下記 v42 で置き換え）。
+- `mizar-parser/surface-ast-v39` - PR #242 に割り当て（その初版 head）。
+- `mizar-parser/surface-ast-v40` - PR #208 に割り当て。
+- `mizar-parser/surface-ast-v41` - PR #242 に割り当て（その修正ラウンド）。
+- `mizar-parser/surface-ast-v42` - PR #221、修正ラウンド6。本修正は v38 の
+  head と比べて、同一ソースに対する AST と診断の出力を変える。定義内容の
+  中で `theorem` / `lemma` の直前にある shadow された `conditional` の綴りは
+  回復処理と同じ lexer-mode の判定で振り分けられるため、列挙した障害入力では
+  余分な binding エラーとスキップが消えてテンプレートパラメータの形が回復し、
+  公開 lexer 入口は呼び出し側から渡されたトークン列を lexer が生成可能な
+  不変条件で検証し、生成不可能な列には通常のパースへフォールバックする。
+  v38 で保存した木はそれらの入力では古くなるため、世代を進める。
+  このブランチの `MIZAR_PARSER_CACHE_KEY_VERSION` は
+  `mizar-parser/surface-ast-v42` である。
+
+v37、v39、v40、v41 の各項目は他所への割り当てとしてここに記録する。
+それらの無効化理由は各所有変更が記録する。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と
