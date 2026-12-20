@@ -1,0 +1,106 @@
+"""Test post-lowering variable redirects without exposing a Core mutation API.
+
+Run python3 tests/isolated/algorithm_core_reads.py [git-tree] from the repo.
+"""
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+MUTATOR = """
+impl CoreIr {
+    pub fn redirect_read(&mut self, index: usize, offset: usize) {
+        let row = self.terms.get_mut(CoreTermId::new(index)).unwrap();
+        assert!(matches!(row.source.anchor, CoreSourceAnchor::SourceRange(r) if r.start == offset));
+        assert_eq!(row.kind, CoreTermKind::Var(CoreVarId::new(1)));
+        row.kind = CoreTermKind::Var(CoreVarId::new(0));
+    }
+}
+"""
+
+TEST = """
+#[test]
+fn native_algorithm_rejects_post_lowering_redirects() {
+    use mizar_core::core_ir::{CoreTermKind::Var, CoreVarId};
+    use mizar_vc::{
+        generator::{ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions},
+        vc_ir::{GenerationSchemaVersion, PremiseRef, VcFormulaRef, VcGeneratedFormulaShape as Shape,
+                VcProgramValue, VcSchemaVersion, VcStatus},
+    };
+    for (case, offset, index, text) in [
+        ("diff", 93, 4, "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do  return y; end; end;"),
+        ("clause", 80, 3, "definition let x,y be object; algorithm project(x,y) -> object ensures result = y do  return x; end; end;"),
+        ("init", 94, 4, "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := y; return z; end; end;"),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let retained = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = retained.ast.as_ref().unwrap();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let core = genuine_algorithm_core(ast, &module);
+        let generate = |c| generate_source_algorithm_postconditions(c, source.snapshot,
+            &GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2), &VcSchemaVersion::new(ALGORITHM_VC_V2));
+        let set = generate(&core).unwrap();
+        let [vc] = set.vcs() else { panic!() };
+        assert_eq!(vc.status, VcStatus::Open);
+        let entries = vc.local_context.entries();
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        assert_eq!(vc.premises.len(), if case == "init" { 4 } else { 2 });
+        for (i, param) in algorithm.params.iter().enumerate() {
+            assert_eq!(param.var.index(), i);
+            assert_eq!(entries[i].formula, param.ty_guard.map(VcFormulaRef::Core));
+            assert_eq!(vc.premises[i], PremiseRef::LocalContext(entries[i].id));
+        }
+        let shape = |formula| {
+            let VcFormulaRef::Generated(id) = formula else { panic!() };
+            &set.generated_formulas()[id.index()].shape
+        };
+        let mut altered = genuine_algorithm_core(ast, &module);
+        assert_eq!(altered, core);
+        altered.redirect_read(index, offset);
+        let (x, y) = (CoreVarId::new(0), CoreVarId::new(1));
+        if case == "init" {
+            let z = VcProgramValue { var: CoreVarId::new(3), definition: Some(algorithm.statements[0]) };
+            let equality = |var| Shape::ProgramEquals { left: z, right: VcProgramValue { var, definition: None } };
+            assert_eq!(*shape(entries[2].formula.unwrap()), equality(y));
+            assert_eq!(*shape(vc.goal), equality(x));
+        } else {
+            let Shape::Equals { left, right } = *shape(vc.goal) else { panic!() };
+            let operands = |c: &mizar_core::core_ir::CoreIr| {
+                [left, right].map(|id| c.terms().get(id).unwrap().kind.clone())
+            };
+            assert_eq!(operands(&core), if case == "diff" { [Var(y), Var(x)] } else { [Var(x), Var(y)] });
+            // In particular, the very same clause term ID now denotes x.
+            assert_eq!(operands(&altered), [Var(x), Var(x)]);
+        }
+        assert_eq!(generate(&altered).unwrap_err(), "algorithms.postcondition.unsupported_core");
+        let save = |c| mizar_driver::native_algorithm_core_storage_bytes(ast, &module, c).unwrap();
+        assert!(save(&core).is_some());
+        assert!(save(&altered).is_none());
+        eprintln!("{case} offset={offset} term={index}: intact Open, redirect refused by generation and replay");
+    }
+}
+"""
+
+
+if __name__ == "__main__":
+    tree = sys.argv[1] if len(sys.argv) > 1 else "HEAD"
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as archive:
+        root = Path(directory)
+        subprocess.run(["git", "archive", tree], stdout=archive, check=True)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as files:
+            files.extractall(root, members=(f for f in files if f.name != "target"), filter="data")
+        with (root / "crates/mizar-core/src/core_ir.rs").open("a") as core:
+            core.write(MUTATOR)
+        with (root / "crates/mizar-driver/tests/source_load/native_algorithm.rs").open("a") as driver:
+            driver.write(TEST)
+        subprocess.run(["cargo", "test", "--locked", "-p", "mizar-driver", "--test", "source_load",
+                        "native_algorithm_rejects_post_lowering_redirects", "--", "--nocapture"],
+                       cwd=root, check=True)

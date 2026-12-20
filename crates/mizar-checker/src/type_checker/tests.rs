@@ -7940,27 +7940,53 @@ fn symbol_id(local: &str, fqn: &str) -> SymbolId {
     )
 }
 
-thread_local! {
-    static REDIRECT_READ: std::cell::Cell<Option<TypedNodeId>> = const { std::cell::Cell::new(None) };
-}
-
-pub(super) fn redirect_algorithm_read(terms: &mut [TermInput]) {
-    for term in terms {
-        if REDIRECT_READ.get() == Some(term.site.node()) {
-            let Some(TermReference::Binding(binding)) = term.reference else {
-                panic!()
-            };
-            term.reference = Some(TermReference::Binding(BindingId::new(usize::from(
-                binding.index() == 0,
-            ))));
-            REDIRECT_READ.set(None);
-        }
+#[test]
+fn source_algorithm_rejects_redirected_resolver_translation() {
+    for (offset, site, text) in [
+        (
+            93,
+            43,
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do  return y; end; end;",
+        ),
+        (
+            80,
+            38,
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = y do  return x; end; end;",
+        ),
+        (
+            94,
+            48,
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do var z := y; return z; end; end;",
+        ),
+    ] {
+        let (_, symbols, source) = parsed(text);
+        let typed = source_nodes_typed(&source, |nodes| {
+            for (node, (_, original)) in nodes.iter_mut().zip(source.arena().iter()) {
+                node.kind = format!("{:?}", original.kind()).into();
+            }
+        });
+        let check = || check_source_algorithm_types(&source, typed.nodes(), &symbols);
+        let intact = check().unwrap();
+        assert!(
+            intact
+                .inference()
+                .terms()
+                .iter()
+                .any(|(_, term)| term.site.node().index() == site
+                    && term.reference == Some(TermReference::Binding(BindingId::new(1))))
+        );
+        REDIRECT_TRANSLATION.set(Some(offset));
+        assert_eq!(
+            check().err().as_deref(),
+            Some("algorithms.unsupported_source_types")
+        );
+        assert_eq!(REDIRECT_TRANSLATION.get(), None);
     }
 }
 
 #[test]
 fn source_algorithm_reads_reject_each_redirected_occurrence() {
-    let (_, library, _) = source_functor_definition_cycles::parsed(include_str!(
+    let (_, library, _) = parsed(include_str!(
         "../../../../tests/fixtures/x-base2026/foundation/src/boolean.miz"
     ));
     let mode = library
@@ -8013,7 +8039,7 @@ fn source_algorithm_reads_reject_each_redirected_occurrence() {
             ],
         ),
     ] {
-        let (_, symbols, source) = source_functor_definition_cycles::parsed(text);
+        let (_, symbols, source) = parsed(text);
         let typed = source_nodes_typed(&source, |nodes| {
             for (node, (_, original)) in nodes.iter_mut().zip(source.arena().iter()) {
                 node.kind = format!("{:?}", original.kind()).into();
@@ -8087,7 +8113,7 @@ fn source_algorithm_reads_reject_each_redirected_occurrence() {
 #[test]
 fn source_algorithm_return_read_rejects_redirected_final_reference() {
     let text = "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do return y; end; end;";
-    let (_, symbols, source) = source_functor_definition_cycles::parsed(text);
+    let (_, symbols, source) = parsed(text);
     let typed = source_nodes_typed(&source, |nodes| {
         for (node, (_, original)) in nodes.iter_mut().zip(source.arena().iter()) {
             node.kind = format!("{:?}", original.kind()).into();
@@ -8133,8 +8159,7 @@ fn source_algorithm_return_read_rejects_redirected_final_reference() {
     );
 }
 
-mod source_functor_definition_cycles {
-    use super::*;
+fn parsed(text: &str) -> (syntax::SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
     use mizar_frontend::{
         lexical_env::{
             FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
@@ -8145,15 +8170,11 @@ mod source_functor_definition_cycles {
         source::{FrontendSourceLoader, SourceUnitRequest},
     };
     use mizar_resolve::{
-        declarations::DeclarationShellCollector,
-        resolved_ast::SymbolRef,
-        symbols::{SignatureProjectionExtractor, source_definiens_dependencies},
+        declarations::DeclarationShellCollector, symbols::SignatureProjectionExtractor,
     };
     use mizar_session::{
         DiskSourceLoader, Edition, Hash, SourceInput, SourceOriginInput, normalize_path,
     };
-    use std::collections::BTreeMap;
-    use syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind};
 
     struct FixtureImports;
 
@@ -8209,62 +8230,65 @@ mod source_functor_definition_cycles {
         }
     }
 
-    pub(super) fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
-        let root = std::env::temp_dir().join(format!(
-            "mizar-checker-cycles-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        std::fs::create_dir(root.join("src")).unwrap();
-        let path = root.join("src/main.miz");
-        std::fs::write(&path, text).unwrap();
-        let output = Frontend::new(
-            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
-            FixtureImports,
-            MizarParserSeam,
-        )
-        .run(
-            SourceUnitRequest {
-                snapshot: BuildSnapshotId::from_published_schema_str(&format!(
-                    "mizar-session-build-snapshot-v1:{}",
-                    "47".repeat(Hash::BYTE_LEN)
-                ))
-                .unwrap(),
-                input: SourceInput {
-                    package_id: PackageId::new("pkg"),
-                    module_path: ModulePath::new("main"),
-                    normalized_path: normalize_path(&root, &path).unwrap(),
-                    edition: Edition::new("2025"),
-                    origin: SourceOriginInput::Disk { path },
-                },
+    let root = std::env::temp_dir().join(format!(
+        "mizar-checker-cycles-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.miz");
+    std::fs::write(&path, text).unwrap();
+    let output = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+        FixtureImports,
+        MizarParserSeam,
+    )
+    .run(
+        SourceUnitRequest {
+            snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                "mizar-session-build-snapshot-v1:{}",
+                "47".repeat(Hash::BYTE_LEN)
+            ))
+            .unwrap(),
+            input: SourceInput {
+                package_id: PackageId::new("pkg"),
+                module_path: ModulePath::new("main"),
+                normalized_path: normalize_path(&root, &path).unwrap(),
+                edition: Edition::new("2025"),
+                origin: SourceOriginInput::Disk { path },
             },
-            &InMemorySessionIdAllocator::new(),
-        )
-        .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
-        assert!(
-            output.diagnostics.is_empty(),
-            "{text}\n{:?}",
-            output.diagnostics
-        );
-        let ast = output.ast.unwrap();
-        let module = module_id();
-        let shells = DeclarationShellCollector::new(&ast, &module).collect();
-        let collected =
-            SignatureProjectionExtractor::new(&ast, &shells, NamespacePath::new("main"))
-                .collect(&module);
-        assert!(
-            collected.diagnostics().is_empty(),
-            "{:?}",
-            collected.diagnostics()
-        );
-        let arena = SurfaceResolvedArena::lower(&ast, &module).unwrap();
-        (ast, collected.into_env(), arena)
-    }
+        },
+        &InMemorySessionIdAllocator::new(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(
+        output.diagnostics.is_empty(),
+        "{text}\n{:?}",
+        output.diagnostics
+    );
+    let ast = output.ast.unwrap();
+    let module = module_id();
+    let shells = DeclarationShellCollector::new(&ast, &module).collect();
+    let collected = SignatureProjectionExtractor::new(&ast, &shells, NamespacePath::new("main"))
+        .collect(&module);
+    assert!(
+        collected.diagnostics().is_empty(),
+        "{:?}",
+        collected.diagnostics()
+    );
+    let arena = SurfaceResolvedArena::lower(&ast, &module).unwrap();
+    (ast, collected.into_env(), arena)
+}
+
+mod source_functor_definition_cycles {
+    use super::*;
+    use mizar_resolve::{resolved_ast::SymbolRef, symbols::source_definiens_dependencies};
+    use syntax::{SurfaceAst, SurfaceNodeKind};
 
     fn symbol<'a>(env: &'a SymbolEnv, text: &str, declaration: &str) -> &'a SymbolEntry {
         let start = text.find(declaration).unwrap();

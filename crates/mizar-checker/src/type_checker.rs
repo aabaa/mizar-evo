@@ -1108,7 +1108,7 @@ pub fn check_source_unary_child_call<'a>(
                 binding
             };
             let actual_type = if target == binding { ty } else { result };
-            if bindings
+            let BindingLookupResult::Local(expected) = bindings
                 .lookup(&BindingLookupSite::new(
                     identifier(use_site)?,
                     context,
@@ -1116,13 +1116,15 @@ pub fn check_source_unary_child_call<'a>(
                     range(use_site)?.start,
                 ))
                 .map_err(|_| invalid())?
-                != BindingLookupResult::Local(target)
-            {
+            else {
+                return Err(invalid());
+            };
+            if expected != target {
                 return Err(invalid());
             }
             resolved_reads.insert(
                 TypedSiteRef::Node(TypedNodeId::new(use_site.index())),
-                target,
+                expected,
             );
             terms.push(
                 TermInput::new(
@@ -1170,7 +1172,7 @@ pub fn check_source_unary_child_call<'a>(
             })
             .transpose()?;
         #[cfg(test)]
-        tests::redirect_algorithm_read(&mut terms);
+        redirect_algorithm_read(&mut terms);
         let inference = TermFormulaChecker::default().infer(symbols, &bindings, terms, formulas);
         check_source_algorithm_reads(inference.terms(), resolved_reads).map_err(|_| invalid())?;
         if !inference.diagnostics().is_empty()
@@ -2774,13 +2776,38 @@ fn check_source_algorithm_types_with_mode<'a>(
         diagnostics: BindingDiagnosticTable::new(),
     })
     .map_err(|_| invalid())?;
+    // Join each Resolver occurrence to its declaration in the finished environment,
+    // independently of the translation used for header order and TermInput below.
+    let mut by_declaration = BTreeMap::new();
+    for (id, entry) in bindings.bindings().iter() {
+        let span = entry.declaration_range;
+        if by_declaration.insert((span.start, span.end), id).is_some() {
+            return Err(invalid());
+        }
+    }
+    let mut resolved_reads = BTreeMap::new();
+    for (site, reference) in &ordinary_uses {
+        let declaration = occurrences
+            .bindings()
+            .get(reference.binding().index())
+            .filter(|row| row.id() == reference.binding())
+            .ok_or_else(invalid)?;
+        let span = declaration.range();
+        let expected = *by_declaration
+            .get(&(span.start, span.end))
+            .ok_or_else(invalid)?;
+        resolved_reads.insert(TypedSiteRef::Node(TypedNodeId::new(site.index())), expected);
+    }
     let mut header_order = BTreeMap::new();
     for (index, site) in header_parameters.iter().enumerate() {
         let reference = ordinary_uses.get(site).ok_or_else(invalid)?;
         let binding = *source_binding_targets
             .get(&reference.binding())
             .ok_or_else(invalid)?;
-        if !parameter_bindings.contains(&binding) || header_order.insert(binding, index).is_some() {
+        if resolved_reads.get(&TypedSiteRef::Node(TypedNodeId::new(site.index()))) != Some(&binding)
+            || !parameter_bindings.contains(&binding)
+            || header_order.insert(binding, index).is_some()
+        {
             return Err(invalid());
         }
     }
@@ -2816,7 +2843,6 @@ fn check_source_algorithm_types_with_mode<'a>(
     }
     let mut terms = Vec::new();
     let mut lvalue_types = BTreeMap::new();
-    let mut resolved_reads = BTreeMap::new();
     for (_, (term, token, context, initialized_binding, is_return)) in uses {
         let call = calls.and_then(|calls| calls.get(&term));
         if call.is_some()
@@ -2866,6 +2892,11 @@ fn check_source_algorithm_types_with_mode<'a>(
             &body_scope
         };
         let binding = if context == ensures_context && identifier(token)? == "result" {
+            let span = range(*return_type)?;
+            let expected = *by_declaration
+                .get(&(span.start, span.end))
+                .ok_or_else(invalid)?;
+            resolved_reads.insert(TypedSiteRef::Node(TypedNodeId::new(term.index())), expected);
             result_binding.ok_or_else(invalid)?
         } else {
             let reference = ordinary_uses.remove(&term).ok_or_else(invalid)?;
@@ -2883,9 +2914,12 @@ fn check_source_algorithm_types_with_mode<'a>(
             {
                 return Err(invalid());
             }
-            *source_binding_targets
+            let original = *source_binding_targets
                 .get(&reference.binding())
-                .ok_or_else(invalid)?
+                .ok_or_else(invalid)?;
+            #[cfg(test)]
+            let original = translate_algorithm_read(range(token)?.start, original);
+            original
         };
         if boolean.is_some() && node(term)?.kind() == &K::Lvalue {
             let ghost = mutable_bindings
@@ -2938,7 +2972,6 @@ fn check_source_algorithm_types_with_mode<'a>(
                 type_head.clone(),
             ))
         };
-        resolved_reads.insert(TypedSiteRef::Node(typed_node), binding);
         let mut input = TermInput::new(
             TypedSiteRef::Node(typed_node),
             context,
@@ -3066,7 +3099,7 @@ fn check_source_algorithm_types_with_mode<'a>(
         );
     }
     #[cfg(test)]
-    tests::redirect_algorithm_read(&mut terms);
+    redirect_algorithm_read(&mut terms);
     let inference = TermFormulaChecker::default().infer_with_mode(
         boolean.map_or(symbols, |(env, _)| env),
         &bindings,
@@ -27572,6 +27605,37 @@ fn projected_binding_kind(kind: SourceVariableBindingKind) -> BindingKind {
             BindingKind::GivenWitness
         }
         _ => BindingKind::Generated,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static REDIRECT_READ: std::cell::Cell<Option<TypedNodeId>> = const { std::cell::Cell::new(None) };
+    static REDIRECT_TRANSLATION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn translate_algorithm_read(offset: usize, original: BindingId) -> BindingId {
+    if REDIRECT_TRANSLATION.get() == Some(offset) && original.index() == 1 {
+        REDIRECT_TRANSLATION.set(None);
+        BindingId::new(0)
+    } else {
+        original
+    }
+}
+
+#[cfg(test)]
+fn redirect_algorithm_read(terms: &mut [TermInput]) {
+    for term in terms {
+        if REDIRECT_READ.get() == Some(term.site.node()) {
+            let Some(TermReference::Binding(binding)) = term.reference else {
+                panic!()
+            };
+            term.reference = Some(TermReference::Binding(BindingId::new(usize::from(
+                binding.index() == 0,
+            ))));
+            REDIRECT_READ.set(None);
+        }
     }
 }
 

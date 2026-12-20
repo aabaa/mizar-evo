@@ -1972,6 +1972,72 @@ pub fn generate_source_algorithm_postconditions(
         None
     };
     let inputs = parameters.iter().map(|p| p.var).collect::<BTreeSet<_>>();
+    // The lowered term ID survives a change of its variable. Resolve the retained
+    // syntax against declarations visible at the use, before building any VC.
+    let mut reads = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    if let Some(source) = core.algorithm_source() {
+        let mut declarations = BTreeMap::new();
+        for (site, node) in source.iter() {
+            if node
+                .kind
+                .as_str()
+                .starts_with("Token(SurfaceToken { kind: Identifier,")
+                && let mizar_session::SourceAnchor::Range(span) = node.anchor
+            {
+                declarations.insert((span.start, span.end), node.kind.as_str());
+            }
+            if !matches!(node.kind.as_str(), "TermReference" | "Lvalue") {
+                continue;
+            }
+            let ([id], mizar_session::SourceAnchor::Range(span)) =
+                (node.children.as_slice(), &node.anchor)
+            else {
+                return Err(invalid());
+            };
+            let token = source.node(*id).ok_or_else(invalid)?;
+            if token.anchor != node.anchor
+                || reads.insert(span.start, (site, node, token)).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        for binder in &binders {
+            let name = if binder.var == result.var {
+                "result"
+            } else {
+                binder.source_name.as_deref().ok_or_else(invalid)?
+            };
+            let token = format!("Token(SurfaceToken {{ kind: Identifier, text: {name:?} }})");
+            let span = range(&binder.source)?;
+            if binder.var != result.var
+                && declarations.get(&(span.start, span.end)) != Some(&token.as_str())
+            {
+                return Err(invalid());
+            }
+            names.insert(binder.var, token);
+        }
+    }
+    let mut check_read = |at: &CoreSourceRef, var, scope: &[&mizar_core::core_ir::CoreBinder]| {
+        if !generalized {
+            return Ok(());
+        }
+        let span = range(at)?;
+        let (site, node, token) = reads.remove(&span.start).ok_or_else(invalid)?;
+        let key = format!("algorithm/source-node#{}", site.index());
+        let expected = scope
+            .iter()
+            .rev()
+            .find(|binder| names[&binder.var] == token.kind.as_str());
+        if expected.is_none_or(|binder| binder.var != var)
+            || !at.provenance.iter().any(|p| p.key.as_str() == key)
+            || (node.kind.as_str() == "Lvalue") != (at.provenance.len() == 2)
+            || (at.provenance.len() == 1 && node.anchor != mizar_session::SourceAnchor::Range(span))
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    };
     let mut available = inputs.clone();
     let mut assertions = BTreeMap::new();
     let mut visible = parameters.iter().collect::<Vec<_>>();
@@ -2028,6 +2094,7 @@ pub fn generate_source_algorithm_postconditions(
                     .any(|binder| binder.var == *target && binder.role.as_str() == "local:var")
                     && available.contains(target) =>
             {
+                check_read(&current.source, *target, &visible)?;
                 vec![*value]
             }
             CoreAlgorithmStmtKind::Snapshot { name, captures } => {
@@ -2141,6 +2208,9 @@ pub fn generate_source_algorithm_postconditions(
         for term_id in terms {
             let term = core.terms().get(term_id).ok_or_else(invalid)?;
             let span = range(&term.source)?;
+            if let CoreTermKind::Var(var) = term.kind {
+                check_read(&term.source, var, &visible)?;
+            }
             let closed = parameters.is_empty()
                 && !stateful
                 && matches!(&term.kind, CoreTermKind::Numeral(n) if n == "0");
@@ -2170,6 +2240,9 @@ pub fn generate_source_algorithm_postconditions(
         for term_id in [left, right] {
             let term = core.terms().get(term_id).ok_or_else(invalid)?;
             let term_range = range(&term.source)?;
+            if let CoreTermKind::Var(var) = term.kind {
+                check_read(&term.source, var, &binders[..=parameters.len()])?;
+            }
             if !used_terms.insert(term_id)
                 || term_range.start < previous_end
                 || term_range.end > ensures_range.end
@@ -2204,7 +2277,7 @@ pub fn generate_source_algorithm_postconditions(
             substituted = Some((operands[0], operands[1]));
         }
     }
-    if used_formulas.len() != core.formulas().len() {
+    if !reads.is_empty() || used_formulas.len() != core.formulas().len() {
         return Err(invalid());
     }
     let mut header_terms = core
