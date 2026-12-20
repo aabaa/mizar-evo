@@ -2294,6 +2294,10 @@ fn native_algorithm_core_storage_isolates_non_unary_arities() {
             1,
         ),
         (
+            "definition let x be set; algorithm project(x) -> set do return x; end; end;",
+            1,
+        ),
+        (
             "definition let x,y be object; algorithm project(x,y) -> object do return x; end; end;",
             2,
         ),
@@ -2337,6 +2341,128 @@ fn native_algorithm_core_storage_isolates_non_unary_arities() {
 }
 
 #[test]
+fn native_algorithm_core_storage_isolates_conditional_clauses() {
+    use mizar_driver::{
+        native_algorithm_core_from_storage_bytes, native_algorithm_core_storage_bytes,
+        native_algorithm_vc_from_storage_bytes, native_algorithm_vc_storage_bytes,
+        native_algorithm_vc_v2_from_storage_bytes,
+    };
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        vc_ir::{GenerationSchemaVersion, VcSchemaVersion, VcStatus},
+    };
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let frame = |prefix: &[u8], fields: [&[u8]; 3]| {
+        let mut bytes = prefix.to_vec();
+        for field in fields {
+            bytes.extend_from_slice(&u64::try_from(field.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(field);
+        }
+        bytes
+    };
+    for (text, clauses) in [
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x do if x = x do return x; else return x; end; end; end;",
+            1,
+        ),
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do if x = x do return x; else return x; end; end; end;",
+            2,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let output = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let core = genuine_algorithm_core(ast, &module);
+        let syntax = ast.canonical_bytes().unwrap();
+        let fields = [b"alpha".as_slice(), b"main", &syntax];
+        let v1 = frame(b"mizar-driver/native-algorithm-core-storage/v1\0", fields);
+        let v2 = frame(b"mizar-driver/native-algorithm-core-storage/v2\0", fields);
+        let (expected, rejected) = if clauses == 1 { (&v1, &v2) } else { (&v2, &v1) };
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(rejected, ast.source_id, &module),
+            Ok(None)
+        );
+        let loaded = native_algorithm_core_from_storage_bytes(expected, ast.source_id, &module)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded, core);
+        assert_eq!(
+            native_algorithm_core_storage_bytes(ast, &module, &loaded)
+                .unwrap()
+                .as_ref(),
+            Some(expected)
+        );
+
+        let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+        let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+        let vcs =
+            generate_source_algorithm_postconditions(&core, source.snapshot, &generation, &schema)
+                .unwrap();
+        assert_eq!(vcs.vcs().len(), 2 * clauses);
+        assert!(vcs.vcs().iter().all(|vc| vc.status == VcStatus::Open));
+        let save = native_algorithm_vc_storage_bytes(
+            ast,
+            &module,
+            &core,
+            &vcs,
+            source.snapshot,
+            &generation,
+        )
+        .unwrap()
+        .unwrap();
+        let envelope = |inner: &[u8]| {
+            frame(
+                b"mizar-driver/native-algorithm-vc-storage/v2\0",
+                [
+                    ALGORITHM_GENERATION_V2.as_bytes(),
+                    ALGORITHM_VC_V2.as_bytes(),
+                    inner,
+                ],
+            )
+        };
+        assert_eq!(save, envelope(expected));
+        assert_eq!(
+            native_algorithm_vc_v2_from_storage_bytes(&save, ast, &module, source.snapshot),
+            Ok(Some(vcs))
+        );
+        assert_eq!(
+            native_algorithm_vc_v2_from_storage_bytes(
+                &envelope(rejected),
+                ast,
+                &module,
+                source.snapshot
+            ),
+            Ok(None)
+        );
+        if clauses == 2 {
+            for inner in [&v1, &v2] {
+                let legacy = frame(
+                    b"mizar-driver/native-algorithm-vc-storage/v1\0",
+                    [b"legacy", b"legacy", inner],
+                );
+                assert_eq!(
+                    native_algorithm_vc_from_storage_bytes(
+                        &legacy,
+                        ast.source_id,
+                        &module,
+                        source.snapshot
+                    ),
+                    Ok(None)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn native_algorithm_core_storage_preserves_refusals() {
     use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
     use mizar_driver::{
@@ -2360,6 +2486,10 @@ fn native_algorithm_core_storage_preserves_refusals() {
         (
             "definition let a be object; algorithm unsupported(a) -> object do return 0; end; end;",
             "unsupported-algorithm",
+        ),
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do return x; end; end;",
+            "two-linear-clauses",
         ),
         (
             "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
@@ -2971,6 +3101,26 @@ fn native_algorithm_vc_storage_preserves_refusals() {
         assert_eq!(collected.outputs_dropped, 2);
         assert_eq!(collected.abandoned_slots_dropped, 0);
     }
+    let multi = Fixture::new(
+        b"definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do if x = x do return x; else return x; end; end; end;",
+    );
+    let (_, submission, adapter, handle, _) =
+        native_disk_frontend_record_submission(&multi, &ids, &snapshots, 0);
+    let (_, source) = native_disk_lookup_context(&submission, &ids);
+    let output = adapter.publisher().storage().get(&handle).unwrap();
+    let ast = output.ast.as_ref().unwrap();
+    let multi_core = genuine_algorithm_core(ast, &module);
+    assert_eq!(
+        native_algorithm_vc_storage_bytes(
+            ast,
+            &module,
+            &multi_core,
+            &vcs,
+            source.snapshot,
+            &generation
+        ),
+        Ok(None)
+    );
     let twice = Fixture::new(
         b"definition let a be object; algorithm twice(a) -> object do return a; return a; end; end;",
     );

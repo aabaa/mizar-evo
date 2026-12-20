@@ -929,8 +929,16 @@ pub fn native_theorem_core_from_storage_bytes(
 const ALGORITHM_CORE_V1: &[u8] = b"mizar-driver/native-algorithm-core-storage/v1\0";
 const ALGORITHM_CORE_V2: &[u8] = b"mizar-driver/native-algorithm-core-storage/v2\0";
 
+// Native replay uses the plain source checker. Its original profile allowed
+// multiple exits, but only one parameter and at most one ensures clause.
+pub(super) fn requires_algorithm_core_v2(core: &mizar_core::core_ir::CoreIr) -> bool {
+    core.algorithms()
+        .iter()
+        .any(|(_, row)| row.params.len() != 1 || row.contracts.ensures.len() > 1)
+}
+
 /// Stores lossless source syntax only when genuine replay reproduces the supplied Core.
-/// Unary Algorithms retain their v1 framing, including unary inputs to VC v2.
+/// Original profiles retain their v1 framing even inside VC v2.
 pub fn native_algorithm_core_storage_bytes(
     ast: &<MizarParserSeam as ParserSeam>::Ast,
     module: &mizar_resolve::resolved_ast::ModuleId,
@@ -939,11 +947,7 @@ pub fn native_algorithm_core_storage_bytes(
     let Some(syntax) = ast.canonical_bytes() else {
         return Ok(None);
     };
-    let domain = if core
-        .algorithms()
-        .iter()
-        .any(|(_, row)| row.params.len() != 1)
-    {
+    let domain = if requires_algorithm_core_v2(core) {
         ALGORITHM_CORE_V2
     } else {
         ALGORITHM_CORE_V1
@@ -1018,11 +1022,7 @@ pub fn native_algorithm_core_from_storage_bytes(
     .map_err(|error| error.to_string())?;
     let check = mizar_checker::type_checker::check_source_algorithm_types(&arena, &typed, &env)?;
     let core = mizar_core::elaborator::lower_source_algorithms(&check)?;
-    let non_unary = core
-        .algorithms()
-        .iter()
-        .any(|(_, row)| row.params.len() != 1);
-    Ok((generalized == non_unary).then_some(core))
+    Ok((generalized == requires_algorithm_core_v2(&core)).then_some(core))
 }
 
 /// Stores a deterministic replay of the genuine theorem preparation pair.

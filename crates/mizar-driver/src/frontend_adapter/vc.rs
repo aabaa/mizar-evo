@@ -1524,10 +1524,7 @@ pub fn native_algorithm_vc_storage_bytes(
     if !generalized
         && (generation_schema.as_str() == mizar_vc::generator::ALGORITHM_GENERATION_V2
             || vcs.schema_version().as_str() == mizar_vc::generator::ALGORITHM_VC_V2
-            || core
-                .algorithms()
-                .iter()
-                .any(|(_, row)| row.params.len() != 1))
+            || super::core::requires_algorithm_core_v2(core))
     {
         return Ok(None);
     }
@@ -1592,11 +1589,7 @@ pub fn native_algorithm_vc_from_storage_bytes(
     let Some(core) = native_algorithm_core_from_storage_bytes(fields[2], source_id, module)? else {
         return Ok(None);
     };
-    if core
-        .algorithms()
-        .iter()
-        .any(|(_, row)| row.params.len() != 1)
-    {
+    if super::core::requires_algorithm_core_v2(&core) {
         return Ok(None);
     }
     mizar_vc::generator::generate_source_algorithm_postconditions(
