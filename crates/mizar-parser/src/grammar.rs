@@ -16,6 +16,8 @@ pub(crate) struct Parser {
     pub(super) diagnostics: Vec<SyntaxDiagnostic>,
     pub(super) fixity: BTreeMap<Arc<str>, Vec<OperatorFixityEntry>>,
     pub(super) trivia: SurfaceTriviaBuilder,
+    // Declaration token and whether it introduces an assertion type head.
+    pub(super) assertion_bindings: Vec<(usize, bool)>,
     pub(super) template_definition_depth: usize,
     pub(super) predicate_templates: BTreeMap<Arc<str>, bool>,
     pub(super) formula_closing_parens: Option<Vec<Option<usize>>>,
@@ -42,6 +44,7 @@ impl Parser {
             diagnostics: Vec::new(),
             fixity,
             trivia: SurfaceTriviaBuilder::new(source_id),
+            assertion_bindings: Vec::new(),
             template_definition_depth: 0,
             predicate_templates: BTreeMap::new(),
             formula_closing_parens: None,

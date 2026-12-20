@@ -163,9 +163,10 @@ duplicate-name diagnosticsを変え、lexically disambiguated tokenも変え得�
 probeは厳密なdeclaration-tail discriminatorで停止し、initializer/type本文を走査しません。
 key shape/storageは不変で、parser seam versionは引き続きAST cache keyが所有します。
 
-`MIZAR_PARSER_CACHE_KEY_VERSION` は `mizar-parser/surface-ast-v39` である。
-`is` または `is not` の後の単独の識別子は、同じ token 列でも従来の回復ノードから型の先頭に変わり得る。
-v37 は #238、v38 は #221 に割り当て済みである。[過去の版](parsing.md#bare-algorithm-failure-cache-namespace)を参照。
+`MIZAR_PARSER_CACHE_KEY_VERSION` は `mizar-parser/surface-ast-v41` である。
+PR #242 では単独の型仮引数名を束縛に基づいて受理することで、同じソースでも AST や診断が変わるため、v39 から v41 に進める。
+`is` または `is not` の後の未束縛の識別子は再び拒否し、可視な型仮引数や型別名の前の属性は同じ型式に含める。
+v37 は #238、v38 は #221、v40 は #208 に別途割り当て済みである。[過去の版](parsing.md#bare-algorithm-failure-cache-namespace)を参照。
 
 `SurfaceAstCacheKey` は token-stream content hash、parser seam cache version、parser-input hash、edition を組み合わせる。Parser seam は `ParserSeam::cache_key_version` により version を公開する。`parser_inputs_hash` は、token stream が不変でも AST shape を変え得るため、edition、string-required context、operator fixity entries を含む。各 fixity entry hash は spelling、fixity kind、precedence、その metadata が有効になる source byte offset、fixity kind が infix の場合の associativity を含む。parser-facing operator metadata は選択済み overload root ではなく spelling 単位の notation に付くため、symbol id は hash しない。
 
