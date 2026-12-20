@@ -4450,6 +4450,43 @@ fn parser_recovers_missing_builtin_predicate_right_term() {
 }
 
 #[test]
+fn bare_type_formal_fallback_preserves_invalid_assertion_bodies() {
+    use super::super::FormulaOperandContext;
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord};
+
+    for invalid in [
+        &[("left", ReservedWord)][..],
+        &[("1", Numeral)],
+        &[
+            ("T", Identifier),
+            ("(", ReservedSymbol),
+            ("x", Identifier),
+            (")", ReservedSymbol),
+        ],
+    ] {
+        let mut tokens = vec![("y", Identifier), ("is", ReservedWord)];
+        tokens.extend_from_slice(invalid);
+        let (_, diagnostics) = run_step5a8_private_path(&tokens, |parser| {
+            let formula = parser
+                .parse_formula_expression_at(0, FormulaOperandContext::Ordinary)
+                .unwrap();
+            assert_eq!(formula.next_position, 2);
+            assert_eq!(parser.diagnostics[0].primary, parser.request.tokens[2].span);
+            formula.id
+        });
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].code,
+            SyntaxDiagnosticCode::MalformedTypeExpression
+        );
+        assert_eq!(
+            diagnostics[0].message.as_ref(),
+            "expected type or attribute assertion body after `is`"
+        );
+    }
+}
+
+#[test]
 fn parser_recovers_missing_is_assertion_body() {
     let source_id = source_id(48);
     let output = parse(ParseRequest::new(

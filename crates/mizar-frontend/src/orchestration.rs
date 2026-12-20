@@ -2980,7 +2980,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v41");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +3034,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v41",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +3116,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v41"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3164,9 +3164,48 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v41",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
+    }
+
+    #[test]
+    fn bare_type_formal_in_template_assertions() {
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/miz/fail/templates/fail_template_type_actual_missing_existential_001.miz"
+        ));
+        let control = source.replace("theorem Inhab[T]:", "theorem Inhab:");
+        let fixture = PackageFixture::new();
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        for assertion in ["y is T", "y is not T"] {
+            let text = control.replace("y is T", assertion);
+            fixture.write("src/inhab.miz", &text);
+            let output = frontend
+                .run(
+                    fixture.request("src/inhab.miz"),
+                    &InMemorySessionIdAllocator::new(),
+                )
+                .unwrap();
+            // The separate choice term in `take the T` can still diagnose its T.
+            let choice = text.rfind("take the T;").unwrap() + "take the ".len();
+            assert!(output.diagnostics.iter().all(|d| matches!(
+                d.location, DiagnosticLocation::SourceRange(r) if r.start == choice && r.end == choice + 1
+            )), "{:#?}", output.diagnostics);
+            let ast = output.ast.unwrap();
+            let body = ast
+                .node_views()
+                .filter_map(|v| v.as_is_assertion())
+                .find(|v| &text[v.range().start..v.range().end] == assertion)
+                .unwrap()
+                .child_views()
+                .last()
+                .unwrap()
+                .as_type_expression()
+                .unwrap();
+            let head = body.child_views().next().unwrap().as_type_head().unwrap();
+            assert_eq!(&text[head.range().start..head.range().end], "T");
+        }
     }
 
     #[test]
@@ -3240,7 +3279,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v41"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +3338,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v41"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

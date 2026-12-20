@@ -3185,6 +3185,456 @@ fn parser_parses_primary_terms_in_type_and_attribute_arguments() {
     );
 }
 
+fn parse_formal_assertion(source: &str) -> crate::ParseOutput {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord, UserSymbol};
+
+    let entries = source
+        .split_whitespace()
+        .map(|word| {
+            let kind = match word {
+                "A" | "B" | "+" => UserSymbol,
+                "T" | "U" | "G" | "P" | "F" | "Alias" | "Trial" | "x" | "ns" => Identifier,
+                ":" | ";" | "=" | "," | "." | "[" | "]" | "(" | ")" | "->" => ReservedSymbol,
+                _ => ReservedWord,
+            };
+            (word, kind)
+        })
+        .collect::<Vec<_>>();
+    let id = source_id(249);
+    parse(ParseRequest::new(
+        id,
+        Edition::new("2026"),
+        token_sequence(id, &entries),
+        Vec::new(),
+    ))
+}
+
+#[test]
+fn theorem_and_lemma_own_formals_before_the_formula() {
+    for (role, kind) in [
+        ("theorem", SurfaceNodeKind::TheoremItem),
+        ("public draft lemma", SurfaceNodeKind::LemmaItem),
+    ] {
+        for polarity in ["is", "is not"] {
+            let source = format!(
+                "definition let T be type ; let G be T ; let P be pred ( object ) ; \
+                 let F be func ( object ) -> object ; {role} Trial [ T , G , P , F ] : \
+                 for x being object holds x {polarity} T ; end ;"
+            );
+            let output = parse_formal_assertion(&source);
+            assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+            let ast = output.ast.unwrap();
+            let item = single_node(&ast, |k| *k == kind);
+            let children = structural_children(&ast, item);
+            assert_eq!(children[0].kind, SurfaceNodeKind::TemplateLoci);
+            assert_eq!(structural_children(&ast, children[0]).len(), 4);
+            assert_eq!(children[1].kind, SurfaceNodeKind::FormulaExpression);
+            let assertion = single_node(&ast, |k| *k == SurfaceNodeKind::IsAssertion);
+            assert_eq!(assertion.range.end, children[1].range.end);
+            assert_eq!(assertion.range.start, source.find("x is").unwrap());
+        }
+    }
+    for list in ["[ ]", "[ T , ]", "[ , T ]", "[ T"] {
+        let output = parse_formal_assertion(&format!("lemma Trial {list} : x is object ;"));
+        assert!(!output.diagnostics.is_empty(), "{list}");
+        let ast = output.ast.unwrap();
+        single_node(&ast, |k| *k == SurfaceNodeKind::IsAssertion);
+    }
+}
+
+#[test]
+fn assertion_symbols_require_constructor_spelling() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord, UserSymbol};
+    for symbol in [
+        "A",
+        "_N'2",
+        "C-star-algebra",
+        "1-sorted",
+        "+",
+        "++",
+        "**",
+        "<=",
+        ".",
+        "|.",
+        "C*-algebra",
+        "A--B",
+        "-A",
+        "A-",
+        "1",
+        "2A",
+        "'A",
+    ] {
+        let id = source_id(249);
+        let tokens = token_sequence(
+            id,
+            &[
+                ("theorem", ReservedWord),
+                ("Trial", Identifier),
+                (":", ReservedSymbol),
+                ("x", Identifier),
+                ("is", ReservedWord),
+                (symbol, UserSymbol),
+                (";", ReservedSymbol),
+            ],
+        );
+        let span = tokens[5].span;
+        let output = parse(ParseRequest::new(
+            id,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+        let valid = matches!(symbol, "A" | "_N'2" | "C-star-algebra" | "1-sorted");
+        assert_eq!(output.diagnostics.is_empty(), valid, "{symbol}");
+        let ast = output.ast.unwrap();
+        assert_eq!(
+            ast.nodes()
+                .iter()
+                .any(|n| n.kind == SurfaceNodeKind::TypeHead && n.range == span),
+            valid,
+            "{symbol}"
+        );
+    }
+    for source in [
+        "theorem Trial : x is not ns . + ;",
+        "theorem Trial : x is non + ;",
+        "theorem Trial : x is + T ;",
+        "type T = + ;",
+        "definition let G be + ; property G . x equals G ; coherence ; end ;",
+    ] {
+        let output = parse_formal_assertion(source);
+        assert!(!output.diagnostics.is_empty(), "{source}");
+        let ast = output.ast.unwrap();
+        assert!(
+            !ast.nodes().iter().any(|n| matches!(
+                n.kind,
+                SurfaceNodeKind::TypeHead | SurfaceNodeKind::AttributeRef
+            )),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn bare_type_formal_requires_a_visible_type_binding() {
+    use SyntaxDiagnosticCode::{
+        MalformedTermExpression, MalformedTypeExpression, MissingSemicolon,
+    };
+
+    let formal = "definition let T be type ; ";
+    let end = " end ;";
+    for (prefix, binder, body, suffix) in [
+        ("definition ", "x", "T", end),
+        ("", "x", "T", ""),
+        ("definition ", "x", "T", " let T be type ; end ;"),
+        (
+            "definition let T be type ; end ; definition ",
+            "x",
+            "T",
+            end,
+        ),
+        ("definition let T be type ; end ; ", "x", "T", ""),
+        ("definition type T = set ; end ; ", "x", "T", ""),
+        (
+            "definition public type U = set ; type T = set ; end ; ",
+            "x",
+            "T",
+            "",
+        ),
+        ("definition let T be object ; ", "x", "T", end),
+        ("definition let T be type ; let G be T ; ", "x", "G", end),
+        ("definition let T be pred ( object ) ; ", "x", "T", end),
+        (
+            "definition let T be func ( object ) -> object ; ",
+            "x",
+            "T",
+            end,
+        ),
+        (formal, "T", "T", end),
+        (formal, "x", "U", end),
+        (formal, "x", "T [ U ]", end),
+        (formal, "x", "T of G", end),
+        (formal, "x", "ns . T", end),
+        (formal, "x", "", end),
+        (formal, "x", "non", end),
+    ] {
+        for polarity in ["is", "is not"] {
+            let start =
+                format!("{prefix}theorem Trial : for {binder} being object holds x {polarity}");
+            let source = format!("{start} {body} ;{suffix}");
+            let output = parse_formal_assertion(&source);
+            let mut expected = vec![MalformedTypeExpression];
+            match body {
+                "" => (),
+                "T [ U ]" => expected.push(MissingSemicolon),
+                _ => expected.push(MalformedTermExpression),
+            }
+            assert_eq!(
+                output
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.code.clone())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{source}"
+            );
+            for d in &output.diagnostics {
+                assert_eq!(d.primary.start, start.len() + 1, "{source}");
+            }
+            let ast = output.ast.unwrap();
+            let assertion = ast
+                .nodes()
+                .iter()
+                .find(|n| n.kind == SurfaceNodeKind::IsAssertion)
+                .unwrap();
+            assert_eq!(assertion.range.end, start.len(), "{source}");
+            assert_eq!(
+                ast.node(*assertion.children.last().unwrap()).unwrap().kind,
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTypeExpression),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bare_type_formal_shadowing_ends_with_the_inner_scope() {
+    for inner in [
+        "let T be object ;",
+        "let T be pred ( object ) ;",
+        "let T be func ( object ) -> object ;",
+        "mode Trial : T is object ;",
+        "pred Trial : T means x = x ;",
+        "func Trial : T -> object equals x ;",
+        "attr Trial : x is T means x = x ;",
+    ] {
+        let source = format!(
+            "type T = set ; definition {inner} theorem Trial : x is T ; end ; theorem Trial : x is T ;"
+        );
+        let output = parse_formal_assertion(&source);
+        assert_eq!(
+            output.diagnostics.len(),
+            2,
+            "{source}: {:?}",
+            output.diagnostics
+        );
+        let ast = output.ast.unwrap();
+        let bodies = ast
+            .node_views()
+            .filter_map(|v| v.as_is_assertion())
+            .map(|a| a.child_views().last().unwrap().kind().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            bodies,
+            [
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTypeExpression),
+                SurfaceNodeKind::TypeExpression,
+            ],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn bare_type_formal_and_alias_heads_follow_scope() {
+    for (prefix, head, suffix) in [
+        (
+            "definition let T be type ; end ; definition let T be type ; ",
+            "T",
+            " end ;",
+        ),
+        (
+            "definition let U , T being type extends set ; ",
+            "T",
+            " end ;",
+        ),
+        (
+            "definition let x be object ; assume x = x ; let T be type ; ",
+            "T",
+            " end ;",
+        ),
+        ("type Alias = set ; ", "Alias", ""),
+        ("definition type Alias = set ; ", "Alias", " end ;"),
+        (
+            "definition type U = set ; public type Alias = set ; end ; ",
+            "Alias",
+            "",
+        ),
+        (
+            "definition public type T = set ; end ; definition ",
+            "T",
+            " end ;",
+        ),
+    ] {
+        let source = format!("{prefix}theorem Trial : x is {head} ;{suffix}");
+        let output = parse_formal_assertion(&source);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{source}: {:?}",
+            output.diagnostics
+        );
+        let ast = output.ast.unwrap();
+        let assertion = ast.node_views().find_map(|v| v.as_is_assertion()).unwrap();
+        let body = assertion
+            .child_views()
+            .last()
+            .unwrap()
+            .as_type_expression()
+            .unwrap();
+        let head_node = body.child_views().next().unwrap().as_type_head().unwrap();
+        assert_eq!(
+            view_token_text(head_node.child_views().next().unwrap()),
+            Some(head)
+        );
+    }
+}
+
+#[test]
+fn bare_type_formal_composes_only_with_bound_attribute_remainders() {
+    for (declaration, head) in [
+        ("let T be type ; ", "T"),
+        ("type Alias = set ; ", "Alias"),
+        ("", "set"),
+        ("", "T"),
+    ] {
+        for polarity in ["is", "is not"] {
+            for attributes in ["A", "non A", "A B", "non A B"] {
+                let start =
+                    format!("definition {declaration}theorem Trial : x {polarity} {attributes}");
+                let source = format!("{start} {head} ; end ;");
+                let output = parse_formal_assertion(&source);
+                let ast = output.ast.unwrap();
+                let assertion = ast
+                    .nodes()
+                    .iter()
+                    .find(|n| n.kind == SurfaceNodeKind::IsAssertion)
+                    .unwrap();
+                let body = ast.node(*assertion.children.last().unwrap()).unwrap();
+                if declaration.is_empty() && head == "T" {
+                    assert_eq!(assertion.range.end, start.len(), "{source}");
+                    assert_eq!(subtree_token_texts(&ast, body).join(" "), attributes);
+                    let expected = if attributes == "non A" {
+                        SurfaceNodeKind::AttributeTestChain
+                    } else {
+                        SurfaceNodeKind::TypeExpression
+                    };
+                    assert_eq!(body.kind, expected, "{source}");
+                    assert_eq!(output.diagnostics.len(), 1, "{source}");
+                    let d = &output.diagnostics[0];
+                    assert_eq!(d.code, SyntaxDiagnosticCode::MalformedTermExpression);
+                    assert_eq!(d.message.as_ref(), "unexpected token in theorem item");
+                    assert_eq!(d.primary.start, start.len() + 1);
+                    continue;
+                }
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{source}: {:?}",
+                    output.diagnostics
+                );
+                assert_eq!(assertion.range.end, start.len() + 1 + head.len());
+                assert_eq!(body.kind, SurfaceNodeKind::TypeExpression);
+                let [chain, name] = body.children[..] else {
+                    panic!("{source}")
+                };
+                let chain = ast.node(chain).unwrap();
+                let name = ast.node(name).unwrap();
+                assert_eq!(chain.kind, SurfaceNodeKind::AttributeChain);
+                assert_eq!(subtree_token_texts(&ast, chain).join(" "), attributes);
+                assert_eq!(name.kind, SurfaceNodeKind::TypeHead);
+                assert_eq!(subtree_token_texts(&ast, name), [head]);
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_type_formal_in_inhab_assertion() {
+    use super::super::FormulaOperandContext;
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    // Skipping the header leaves T unbound. Contrast a processed parameter.
+    for boundary in [
+        "proof",
+        "and",
+        "if",
+        "otherwise",
+        "do",
+        "ensures",
+        "being",
+        "for",
+    ] {
+        for bound in [false, true] {
+            let mut tokens = if bound {
+                vec![
+                    ("let", ReservedWord),
+                    ("T", Identifier),
+                    ("be", ReservedWord),
+                    ("type", ReservedWord),
+                    (";", ReservedSymbol),
+                ]
+            } else {
+                vec![
+                    ("theorem", ReservedWord),
+                    ("Inhab", Identifier),
+                    ("[", ReservedSymbol),
+                    ("T", Identifier),
+                    ("]", ReservedSymbol),
+                    (":", ReservedSymbol),
+                ]
+            };
+            let start = tokens.len();
+            tokens.extend([
+                ("ex", ReservedWord),
+                ("y", Identifier),
+                ("being", ReservedWord),
+                ("object", ReservedWord),
+                ("st", ReservedWord),
+                ("y", Identifier),
+                ("is", ReservedWord),
+                ("T", Identifier),
+                (boundary, ReservedWord),
+            ]);
+            let (ast, diagnostics) = run_step5a8_private_path(&tokens, |parser| {
+                if bound {
+                    assert_eq!(parser.parse_template_parameter_at(0).next_position, start);
+                }
+                let formula = parser
+                    .parse_formula_expression_at(start, FormulaOperandContext::Ordinary)
+                    .unwrap();
+                assert_eq!(formula.next_position, start + 7 + usize::from(bound));
+                formula.id
+            });
+            let assertion = ast.node_views().find_map(|v| v.as_is_assertion()).unwrap();
+            let body = assertion.child_views().last().unwrap();
+            if bound {
+                assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+                let head = body
+                    .as_type_expression()
+                    .unwrap()
+                    .child_views()
+                    .next()
+                    .unwrap()
+                    .as_type_head()
+                    .unwrap();
+                assert_eq!(
+                    view_token_text(head.child_views().next().unwrap()),
+                    Some("T")
+                );
+            } else {
+                assert_eq!(diagnostics.len(), 1);
+                assert_eq!(
+                    diagnostics[0].code,
+                    SyntaxDiagnosticCode::MalformedTypeExpression
+                );
+                assert!(matches!(
+                    body.kind(),
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTypeExpression)
+                ));
+            }
+        }
+    }
+}
+
 #[test]
 fn parser_parses_atomic_formula_placeholder_payloads() {
     let source_id = source_id(45);

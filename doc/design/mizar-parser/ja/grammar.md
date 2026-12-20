@@ -620,9 +620,10 @@ subject `TermExpression`、`is` token、任意の formula-level `not`、generic 
 `AttributeRef` surface を再利用し、trailing type head を持たない `non empty` のような
 attribute-only body を表現できる。task 13 の active fixture では、`empty` のような bare
 lowercase attribute-like body も、trailing type head によって `TypeExpression` を形成できない
-場合は `AttributeTestChain` として保持する。`T` のような uppercase body や type argument を
-持つ body は `TypeExpression` surface のままである。これは syntactic preservation rule であり、
-resolver classification ではない。
+場合は `AttributeTestChain` として保持する。`is` または `is not` の後で、末尾の単独の
+`Identifier` を単体または `AttributeChain` に続く `TypeHead` として扱うのは、
+このモジュールで既に解析した最も近い可視の束縛が型仮引数または型別名の場合に限る。
+ブロックを出ると外側の束縛が復元される。意味上の役割は名前解決時に検査する（§3.3）。
 
 `PredicateApplication` は通常 / 混合 chain を順序付き `PredicateSegment` child として保持する。segment は left/right term-list、任意の negation、および `PredicateHead` または直接の固定 `=` / `<>` token を持ち、chain に `BuiltinPredicateApplication` child はない。予約語 `in` は `PredicateHead` 直下の token で、qualified `core.in` では `NamespacePath` と dot も持つ。単独 plain binary primitive は意味選択せず、歴史的な compact `BuiltinPredicateApplication` 形を保つ。Task 13 の混合連鎖拒否は過去の挙動である。adjacency と overload validity は resolver の責務であり、task 31 以後は `template_args` を表現する。
 

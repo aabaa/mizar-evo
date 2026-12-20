@@ -9,6 +9,13 @@ use mizar_syntax::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AssertionBinding {
+    Shadow,
+    Type,
+    PublishedAlias,
+}
+
 pub(crate) struct Parser {
     pub(super) request: ParseRequest,
     pub(super) events: SyntaxEventSink,
@@ -16,6 +23,7 @@ pub(crate) struct Parser {
     pub(super) diagnostics: Vec<SyntaxDiagnostic>,
     pub(super) fixity: BTreeMap<Arc<str>, Vec<OperatorFixityEntry>>,
     pub(super) trivia: SurfaceTriviaBuilder,
+    pub(super) assertion_bindings: Vec<(usize, AssertionBinding)>,
     pub(super) template_definition_depth: usize,
     pub(super) predicate_templates: BTreeMap<Arc<str>, bool>,
     pub(super) formula_closing_parens: Option<Vec<Option<usize>>>,
@@ -42,6 +50,7 @@ impl Parser {
             diagnostics: Vec::new(),
             fixity,
             trivia: SurfaceTriviaBuilder::new(source_id),
+            assertion_bindings: Vec::new(),
             template_definition_depth: 0,
             predicate_templates: BTreeMap::new(),
             formula_closing_parens: None,
