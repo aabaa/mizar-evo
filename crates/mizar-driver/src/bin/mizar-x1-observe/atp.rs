@@ -339,12 +339,14 @@ fn clause_atoms(steps: &Value) -> Option<(Vec<Value>, Vec<bool>)> {
 
 pub(super) fn attempt(
     binding: &Value,
+    nodes_left: u64,
     search: impl FnOnce(&str) -> std::io::Result<observation::Capture>,
 ) -> Result<Value, String> {
     // Reserve a conservative factor for the FOF guards, indexed sites
     // and scoped maps before constructing the encoded problem.
     let source_nodes = binding["nodes"].as_u64().ok_or("missing source count")?;
-    if source_nodes > 100_000 / 16 {
+    let limit = nodes_left.min(100_000);
+    if source_nodes > limit / 16 {
         return Err("resource-limited: FOF reservation".into());
     }
     let decls = &binding["declarations"];
@@ -423,7 +425,7 @@ pub(super) fn attempt(
             word = id;
         }
     }
-    let exhausted = nodes > 100_000;
+    let exhausted = nodes > limit;
     let (outcome, proof) = if output.limited || exhausted {
         ("resource-limited", None)
     } else {
@@ -538,7 +540,7 @@ fn x1_clause_provenance() {
                 let binding = &snapshot["result"][trial["target"].as_str().unwrap()];
                 let raw = load(&format!("{run}/backend/{index}.json"));
                 let stdout = raw["stdout"].as_str().unwrap().as_bytes();
-                let proposal = attempt(binding, |input| {
+                let proposal = attempt(binding, 100_000, |input| {
                     assert_eq!(input, raw["input"]);
                     Ok(observation::Capture {
                         stdout: stdout.to_vec(),

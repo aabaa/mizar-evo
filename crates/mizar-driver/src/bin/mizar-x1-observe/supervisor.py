@@ -251,8 +251,6 @@ def compare(run, index, trial, item, native, position):
         claim['production'] = virtual['phase']
         for row in [*virtual['sequence'], virtual['first_failure']]:
             row['key'][0] = 'run'
-    if obs['outcome'] == 'backend injection':
-        claim['production'] = 'backend injection'
     control = trial['mutation'] == 'arena' and run in ('C','V')
     if control and obs.get('observed',{}).get('change',{}).get('path')=='/binding/arena':
         claim = json.loads(encode(claim))
@@ -278,7 +276,8 @@ def compare(run, index, trial, item, native, position):
     if disagreement:
         store('disagreements.jsonl',record,append=True,budget=budget)
     budget.check(-1)
-    finished.add((run,index))
+    if position is not None:
+        finished.add((run,index))
 
 
 def execute(run, pool, workers, sources, warm):
@@ -294,6 +293,12 @@ def execute(run, pool, workers, sources, warm):
             produce = t['family'] in (1,10)
             parent, ref = parents.get(key, ({},None))
             message = dict(run=run, trial=t, binding=binding, parent=parent, produce=produce)
+            if produce:
+                budget = budget_for(run, t)
+                if method == 'D' and 'nodes' in binding:
+                    budget.debit('nodes', binding['reserved_nodes'])
+                if method == 'A':
+                    message['nodes_left'] = budget.left['nodes']
             if t['mutation']=='arena':
                 message['warm']=warm[g][0][target]
             if t['mutation']=='foreign-witness':
@@ -310,29 +315,42 @@ def execute(run, pool, workers, sources, warm):
             budget = budget_for(run, inventory[index])
             budget.check(1)
             g,target,method=key
+            obs = reply['observation']
             if produce:
                 parent = reply.pop('parent')
                 backend_result=parent.get('backend')
                 if backend_result:
+                    nodes = backend_result['node_upper_bound']
+                    if nodes > budget.left['nodes']:
+                        parent.update(outcome='resource-limited', candidate=None, reason='nodes ceiling')
+                    else:
+                        budget.debit('nodes', nodes)
                     raw=store(f'{run}/backend/{index}.json',backend_result,budget=budget)
                 ref=store(f'{run}/candidates/{index}.json', {**parent,'backend':raw if backend_result else 'not invoked'},budget=budget,meter='candidate')
                 parents[key]=parent,ref
-            obs = reply['observation']
-            sealed = store(f'{run}/spool/{index}.json',dict(trial=inventory[index],result=obs,
+            injection = obs['outcome'] == 'backend injection'
+            production = obs['outcome'] if injection else parent.get('outcome','not applicable')
+            exhausted = production in ('resource-limited', 'timeout')
+            if exhausted:
+                obs.update(outcome=production, complete=False, reason=parent.get('reason', production),
+                           observed=dict(production=production), **{'pass': False})
+            sealed = store(f'{run}/spool/{index}.json',dict(trial=inventory[index],result=obs,production=production,
                 measurement=measurement,parent=ref,authority=sources[g][1]),budget=budget,meter='candidate')
             store('attempts.jsonl',dict(run=run,plan=identity,attempt=index,obligation=inventory[index]['order'][:-1],
                 trial=inventory[index],worker=index%2,record=sealed,origin='virtual' if inventory[index]['family']==12 else
                 'retained' if g=='U' else 'new',seed=0,complete=obs['complete'],outcome=obs['outcome'],
-                phase='unreached' if g=='U' else 'observed',**measurement),append=True,budget=budget)
-            if parent.get('outcome')=='resource-limited':
-                raise RuntimeError(f'candidate ceiling at {run}/{index}')
+                production=production,phase='unreached' if g=='U' else 'observed',**measurement),append=True,budget=budget)
             candidate=parent.get('candidate')
-            if inventory[index]['family']==12 or inventory[index]['mutation'] in ('no-payload','truncate','unsupported-format','SAT','unknown','consistency'):
+            if inventory[index]['family']==12 or injection:
                 candidate=None
             spool.append(dict(observation=obs,record=sealed,parent=ref or sealed,authority=sources[g][1],
-                semantic=digest(encode(semantic(candidate))),production=parent.get('outcome','not applicable'),
+                semantic=digest(encode(semantic(candidate))),production=production,
                 present=bool(candidate) and obs['outcome']!='absent',measurement=measurement))
             budget.check(-1)
+            if exhausted:
+                # No native release or completion credit for the interrupted pair.
+                compare(run,index,inventory[index],spool[-1],{g: ({},None)},None)
+                raise RuntimeError(f"{production} at {run}/{index}: {obs['reason']}")
     baseline = native.result(timeout=remaining(deadline))
     indices = list(range(len(spool)))
     if run=='V':

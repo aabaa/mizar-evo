@@ -587,13 +587,7 @@ pub(super) fn observe(
         let pass = result["injected"] == true
             && result["candidate"].is_null()
             && result["outcome"] == expected;
-        let outcome =
-            if result["injected"] == true && matches!(event, "truncate" | "unsupported-format") {
-                "backend injection"
-            } else {
-                result["outcome"].as_str().unwrap_or("unobserved")
-            };
-        return record(outcome, pass, event, result.clone());
+        return record("backend injection", pass, event, result);
     }
     let candidate = &parent["candidate"];
     let joined = binding.is_object()
@@ -718,6 +712,28 @@ pub(super) fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x1_injection_phases() {
+        let parent = json!({"outcome":"generated","candidate":{"present":true},
+            "backend":{"stdout":"% SZS output start Proof\nfof(f1,plain,p).\n% SZS output end Proof\n"}});
+        for (event, expected) in EXTRACTIONS.into_iter().zip([
+            "extraction-incomplete",
+            "extraction-incomplete",
+            "extraction-incomplete",
+            "SAT",
+            "unknown",
+            "consistency-only",
+        ]) {
+            let trial = json!({"family":8,"mutation":event,"oracle":"J"});
+            let row = observe(&trial, "W1", &Value::Null, &parent, None, None);
+            assert_eq!(row["outcome"], "backend injection", "{event}");
+            assert_eq!(row["observed"]["outcome"], expected);
+            assert!(row["observed"]["candidate"].is_null());
+            assert_eq!(row["pass"], true);
+            assert_eq!(row["complete"], false);
+        }
+    }
 
     #[test]
     fn x1_order_and_method_expansion() {
