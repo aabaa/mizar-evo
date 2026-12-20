@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) struct Parser {
     pub(super) request: ParseRequest,
+    pub(super) lexed: bool,
     pub(super) events: SyntaxEventSink,
     pub(super) token_node_ids: Vec<SurfaceBuilderNodeId>,
     pub(super) diagnostics: Vec<SyntaxDiagnostic>,
@@ -38,6 +39,7 @@ impl Parser {
         Self {
             events: SyntaxEventSink::new(request.source_id),
             request,
+            lexed: false,
             token_node_ids: Vec::new(),
             diagnostics: Vec::new(),
             fixity,

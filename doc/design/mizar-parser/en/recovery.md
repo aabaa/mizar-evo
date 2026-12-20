@@ -40,11 +40,22 @@ Current behavior:
   variants, synchronization sets, and recovery-node emission helpers. These are
   internal infrastructure only and do not change the crate-root public API;
 - the synchronization set stops at `;`, `end`, EOF, and the task-5 top-level
-  dispatch starts documented in [grammar.md](./grammar.md): `import`, `export`,
+  boundaries (not necessarily valid dispatch starts): `import`, `export`,
   `definition`, `reserve`, `registration`, `claim`, `theorem`, `lemma`,
-  `open`, `assumed`, `conditional`, `private`, `public`, `infix_operator`,
+  `open`, `assumed`, `private`, `public`, `infix_operator`,
   `prefix_operator`, `postfix_operator`, `synonym`, and `antonym`. Later item
-  grammar tasks expand or narrow this set when they add concrete dispatch;
+  grammar tasks expand or narrow this set when they add concrete dispatch.
+  Reserved `draft` is also a boundary before `theorem` or `lemma`.
+  `conditional` remains a legal identifier and user symbol. Direct `parse`
+  preserves ordinary recovery for those kinds and the item boundary and
+  prefix handling of constructed reserved words, even before a role.
+  In `parse_lexed`, at module or definition scope after optional visibility,
+  an identifier or user symbol `conditional` immediately before `theorem`
+  or `lemma` triggers an unsupported modifier diagnostic on that token.
+  Recovery skips the declaration including its proof and emits no theorem
+  or lemma item.
+  The only theorem/lemma modifiers are `draft`, `open`, and `assumed`
+  ([grammar.md](./grammar.md));
 - missing `end` for block-like keywords is diagnosed at EOF when the parser's
   block stack remains open after matching available `end` tokens, and each
   missing close is represented with an explicit recovered `MissingEnd` node.

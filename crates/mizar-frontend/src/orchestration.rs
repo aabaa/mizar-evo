@@ -16,7 +16,7 @@ use crate::lexing::{
     LexRecoveryHint, LexingDiagnostic, LexingDiagnosticKind, LexingDiagnosticPayload, TokenStream,
     TokenizeRequest, tokenize,
 };
-use crate::parsing::{ParseRequest, ParserInputs, ParserSeam};
+use crate::parsing::{ParseRequest, ParserInputs, ParserSeam, pipeline::LexedRequest};
 use crate::preprocess::{
     ImportPrescanDiagnosticCode, PreprocessDiagnostic, PreprocessDiagnosticKind,
     PreprocessedSource, SourcePreprocessDiagnosticCode,
@@ -545,7 +545,8 @@ where
         let parser_cache_key_version = self.parser.cache_key_version();
         let parser_inputs_for_cache = parser_inputs.clone();
         let parser_output = measure_phase(&mut observer, "parse", || {
-            self.parser.parse(ParseRequest::new(&tokens, parser_inputs))
+            self.parser
+                .parse_from_lexer(LexedRequest(ParseRequest::new(&tokens, parser_inputs)))
         });
         let ast_cache_key = parser_output.ast.as_ref().map(|_| {
             SurfaceAstCacheKey::new(
@@ -2980,7 +2981,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v42");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +3035,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v42",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +3117,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v42"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3164,7 +3165,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v42",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3240,7 +3241,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +3300,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

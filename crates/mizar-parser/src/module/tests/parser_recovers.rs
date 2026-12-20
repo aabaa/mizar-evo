@@ -49,6 +49,492 @@ fn parser_recovers_to_draft_theorem_preserving_modifier_span() {
 }
 
 #[test]
+fn parser_preserves_reserved_conditional_placeholders_without_an_adjacent_role() {
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord};
+
+    let id = source_id(95);
+    let word = token(id, ReservedWord, "conditional", 0, 11);
+    for (tail, end, successor) in [
+        (vec![token(id, ReservedSymbol, ";", 11, 12)], 12, None),
+        (vec![], 11, None),
+        (
+            vec![
+                token(id, Identifier, "other", 12, 17),
+                token(id, ReservedSymbol, ";", 17, 18),
+            ],
+            18,
+            None,
+        ),
+        (
+            vec![
+                token(id, ReservedSymbol, ";", 12, 13),
+                token(id, ReservedWord, "theorem", 14, 21),
+                token(id, Identifier, "A", 22, 23),
+                token(id, ReservedSymbol, ":", 23, 24),
+                token(id, Numeral, "0", 25, 26),
+                token(id, ReservedSymbol, "=", 27, 28),
+                token(id, Numeral, "0", 29, 30),
+                token(id, ReservedSymbol, ";", 30, 31),
+            ],
+            13,
+            Some(range(id, 14, 31)),
+        ),
+    ] {
+        let missing_semicolon = tail.is_empty();
+        let mut tokens = vec![word.clone()];
+        tokens.extend(tail);
+        let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+        if missing_semicolon {
+            assert_eq!(
+                output.diagnostics,
+                [mizar_syntax::SyntaxDiagnostic::new(
+                    SyntaxDiagnosticCode::MissingSemicolon,
+                    "expected `;` before continuing at the next syntax boundary",
+                    range(id, 11, 11),
+                )
+                .with_recovery_note("insert `;` before continuing")]
+            );
+        } else {
+            assert!(output.diagnostics.is_empty());
+        }
+        let ast = output.ast.unwrap();
+        let list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+        let mut items = list.children.iter().map(|child| ast.node(*child).unwrap());
+        let placeholder = items.next().unwrap();
+        assert_eq!(placeholder.kind, SurfaceNodeKind::PlaceholderItem);
+        assert_eq!(placeholder.range, range(id, 0, end));
+        if let Some(expected) = successor {
+            let theorem = items.next().unwrap();
+            assert_eq!(theorem.kind, SurfaceNodeKind::TheoremItem);
+            assert_eq!(theorem.range, expected);
+        }
+        assert!(items.next().is_none());
+    }
+}
+
+#[test]
+fn parser_preserves_constructed_conditional_before_roles() {
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord, UserSymbol};
+
+    let id = source_id(95);
+    for role in ["theorem", "lemma"] {
+        for (kind, backing) in [
+            (ReservedWord, "conditional"),
+            (ReservedWord, "conditioned"),
+            (ReservedWord, ""),
+            (Identifier, "conditioned"),
+            (UserSymbol, "conditioned"),
+            (Identifier, ""),
+            (UserSymbol, ""),
+        ] {
+            // Only the range reaches parse. The payload need not match the backing bytes.
+            let source = format!("{backing} {role} A: 0 = 0; lemma OK: 0 = 0;");
+            let mut tokens = vec![token(id, kind, "conditional", 0, backing.len())];
+            let mut cursor = backing.len();
+            for (word, label) in [(role, "A"), ("lemma", "OK")] {
+                for (text, kind) in [
+                    (word, ReservedWord),
+                    (label, Identifier),
+                    (":", ReservedSymbol),
+                    ("0", Numeral),
+                    ("=", ReservedSymbol),
+                    ("0", Numeral),
+                    (";", ReservedSymbol),
+                ] {
+                    let start = cursor + source[cursor..].find(text).unwrap();
+                    cursor = start + text.len();
+                    tokens.push(token(id, kind, text, start, cursor));
+                }
+            }
+            let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+            let ast = output.ast.unwrap();
+            let list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+            let mut items = list.children.iter().map(|child| ast.node(*child).unwrap());
+            let start = if kind == ReservedWord {
+                assert!(output.diagnostics.is_empty());
+                0
+            } else {
+                let prefix = range(id, 0, backing.len());
+                assert_eq!(
+                    output.diagnostics,
+                    [mizar_syntax::SyntaxDiagnostic::new(
+                        SyntaxDiagnosticCode::UnexpectedTopLevelToken,
+                        "unexpected token while parsing top-level module item",
+                        prefix,
+                    )
+                    .with_recovery_note("skip tokens until the next top-level item boundary")]
+                );
+                let skipped = items.next().unwrap();
+                assert_eq!(
+                    skipped.kind,
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+                );
+                assert_eq!(skipped.range, prefix);
+                backing.len() + 1
+            };
+            let first = items.next().unwrap();
+            let end = source.find(';').unwrap() + 1;
+            assert_eq!(
+                first.kind,
+                if role == "theorem" {
+                    SurfaceNodeKind::TheoremItem
+                } else {
+                    SurfaceNodeKind::LemmaItem
+                }
+            );
+            assert_eq!(first.range, range(id, start, end));
+            let last = items.next().unwrap();
+            assert_eq!(last.kind, SurfaceNodeKind::LemmaItem);
+            assert_eq!(last.range, range(id, end + 1, source.len()));
+            assert!(items.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn parser_recovers_conditional_garbage_before_following_theorem() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source_id = source_id(95);
+    let mut tokens = token_sequence(
+        source_id,
+        &[
+            ("theorem", ReservedWord),
+            ("Broken", Identifier),
+            (":", ReservedSymbol),
+            ("thesis", ReservedWord),
+            ("conditional", ReservedWord),
+            ("theorem", ReservedWord),
+            ("C", Identifier),
+            (":", ReservedSymbol),
+            ("thesis", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    let conditional = tokens[4].span;
+    let successor = tokens[5].span;
+    let reserved = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        tokens.clone(),
+        vec![],
+    ));
+    assert_eq!(reserved.diagnostics.len(), 1);
+    assert_eq!(
+        reserved.diagnostics[0].code,
+        SyntaxDiagnosticCode::MissingSemicolon
+    );
+    assert_eq!(reserved.diagnostics[0].primary, conditional);
+    let ast = reserved.ast.unwrap();
+    let ranges = ast
+        .nodes()
+        .iter()
+        .filter(|n| n.kind == SurfaceNodeKind::TheoremItem)
+        .map(|n| n.range)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ranges,
+        [
+            range(source_id, 0, tokens[3].span.end),
+            range(source_id, conditional.start, tokens[9].span.end)
+        ]
+    );
+
+    tokens[4].kind = Identifier;
+    let output = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        tokens,
+        Vec::new(),
+    ));
+    assert!(output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == SyntaxDiagnosticCode::MalformedTermExpression
+            && diagnostic.primary == conditional
+    }));
+    assert!(output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == SyntaxDiagnosticCode::MissingSemicolon && diagnostic.primary == successor
+    }));
+    let ast = output.ast.unwrap();
+    let theorems = ast
+        .nodes()
+        .iter()
+        .filter(|node| matches!(node.kind, SurfaceNodeKind::TheoremItem))
+        .collect::<Vec<_>>();
+    assert_eq!(theorems.len(), 2);
+    assert_eq!(theorems[0].range.end, conditional.end);
+    assert_eq!(theorems[1].range.start, successor.start);
+    let skipped = single_node(&ast, |kind| {
+        matches!(
+            kind,
+            SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+        )
+    });
+    assert_eq!(skipped.range, conditional);
+}
+
+#[test]
+fn conditional_modifier_requires_a_lexer_shaped_stream() {
+    use ParserTokenKind::*;
+
+    let ids = InMemorySessionIdAllocator::new();
+    let id = ids.next_source_id(snapshot_id(95)).unwrap();
+    let source = "definition conditional lemma A: 0 = 0; lemma Good: 1 = 1; end;";
+    let mut offset = 0;
+    let tokens = [
+        ("definition", ReservedWord),
+        ("conditional", Identifier),
+        ("lemma", ReservedWord),
+        ("A", Identifier),
+        (":", ReservedSymbol),
+        ("0", Numeral),
+        ("=", ReservedSymbol),
+        ("0", Numeral),
+        (";", ReservedSymbol),
+        ("lemma", ReservedWord),
+        ("Good", Identifier),
+        (":", ReservedSymbol),
+        ("1", Numeral),
+        ("=", ReservedSymbol),
+        ("1", Numeral),
+        (";", ReservedSymbol),
+        ("end", ReservedWord),
+        (";", ReservedSymbol),
+    ]
+    .into_iter()
+    .map(|(text, kind)| {
+        let start = offset + source[offset..].find(text).unwrap();
+        offset = start + text.len();
+        token(id, kind, text, start, offset)
+    })
+    .collect();
+    let request = ParseRequest::new(id, Edition::new("2026"), tokens, vec![]);
+    let genuine = crate::parse_lexed(request.clone());
+    assert_ne!(genuine, parse(request.clone()));
+    assert_eq!(genuine.diagnostics.len(), 1);
+    assert_eq!(
+        genuine.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(genuine.diagnostics[0].primary, range(id, 11, 22));
+    let ast = genuine.ast.unwrap();
+    let skipped = single_node(&ast, |kind| {
+        matches!(
+            kind,
+            SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+        )
+    });
+    assert_eq!(skipped.range, range(id, 11, 38));
+    let good = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::LemmaItem));
+    assert_eq!(good.range, range(id, 39, 57));
+
+    let check = |index: usize, replacement: ParserToken| {
+        let mut invalid = request.clone();
+        invalid.tokens[index] = replacement;
+        assert_eq!(
+            crate::parse_lexed(invalid.clone()),
+            parse(invalid.clone()),
+            "{:?}",
+            invalid.tokens[index]
+        );
+    };
+    check(1, token(id, Identifier, "conditional", 11, 11));
+    let last = request.tokens.len() - 1;
+    for span in [
+        range(id, 58, 61),
+        range(id, 60, 61),
+        range(id, 61, 92),
+        range(id, 62, 61),
+        range(ids.next_source_id(snapshot_id(95)).unwrap(), 61, 62),
+    ] {
+        check(last, ParserToken::new(ReservedSymbol, ";", span));
+    }
+    for (kind, text) in [
+        (Numeral, ";"),
+        (Unknown, ";"),
+        (LexemeRun, ";"),
+        (ErrorRecovery, "end"),
+        (ReservedSymbol, ""),
+        (ReservedSymbol, "?"),
+        (ReservedWord, "conditional"),
+        (Identifier, "end"),
+        (Identifier, "1"),
+        (UserSymbol, ";"),
+        (UserSymbol, "end"),
+        (UserSymbol, "::"),
+        (StringLiteral, "'bad"),
+        (AnnotationMarker, "@["),
+    ] {
+        check(last, token(id, kind, text, 61, 61 + text.len()));
+    }
+}
+
+#[test]
+fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source_id = source_id(95);
+    let formula = [
+        (":", ReservedSymbol),
+        ("for", ReservedWord),
+        ("x", Identifier),
+        ("being", ReservedWord),
+        ("object", ReservedWord),
+        ("holds", ReservedWord),
+        ("x", Identifier),
+        ("=", ReservedSymbol),
+        ("x", Identifier),
+    ];
+    let proof = [
+        ("proof", ReservedWord),
+        ("let", ReservedWord),
+        ("x", Identifier),
+        ("be", ReservedWord),
+        ("object", ReservedWord),
+        (";", ReservedSymbol),
+        ("thus", ReservedWord),
+        ("x", Identifier),
+        ("=", ReservedSymbol),
+        ("x", Identifier),
+        (";", ReservedSymbol),
+        ("end", ReservedWord),
+    ];
+    let citation = [("by", ReservedWord), ("Pre", Identifier)];
+    let check = |nested: bool,
+                 neighbors: bool,
+                 visibility: &str,
+                 role: &str,
+                 tail: &[(&str, ParserTokenKind)]| {
+        let mut entries = Vec::new();
+        if nested {
+            entries.push(("definition", ReservedWord));
+        }
+        if neighbors {
+            entries.extend([("theorem", ReservedWord), ("Pre", Identifier)]);
+            entries.extend(formula);
+            entries.push((";", ReservedSymbol));
+        }
+        if !visibility.is_empty() {
+            entries.push((visibility, ReservedWord));
+        }
+        let modifier = entries.len();
+        entries.extend([(role, ReservedWord), ("C", Identifier)]);
+        entries.extend(formula);
+        entries.extend_from_slice(tail);
+        entries.push((";", ReservedSymbol));
+        let semicolon = entries.len() - 1;
+        if neighbors {
+            entries.extend([("theorem", ReservedWord), ("Post", Identifier)]);
+            entries.extend(formula);
+            entries.push((";", ReservedSymbol));
+        }
+        if nested {
+            entries.extend([("end", ReservedWord), (";", ReservedSymbol)]);
+        }
+        for kind in [
+            None,
+            Some(Identifier),
+            Some(ParserTokenKind::UserSymbol),
+            Some(ReservedWord),
+        ] {
+            let mut case = entries.clone();
+            let offset = if kind == Some(ParserTokenKind::UserSymbol) {
+                case.splice(
+                    ..0,
+                    [
+                        ("import", ReservedWord),
+                        ("names", Identifier),
+                        (";", ReservedSymbol),
+                    ],
+                );
+                3
+            } else {
+                0
+            };
+            let modifier = offset + modifier;
+            let semicolon = offset + semicolon;
+            if let Some(kind) = kind {
+                case.insert(modifier, ("conditional", kind));
+            }
+            let tokens = token_sequence(source_id, &case);
+            let prefix = tokens[modifier].span;
+            let end = tokens[semicolon + usize::from(kind.is_some())].span.end;
+            let request = ParseRequest::new(source_id, Edition::new("2026"), tokens, Vec::new());
+            let reserved = kind == Some(ReservedWord);
+            let output = if reserved {
+                parse(request)
+            } else {
+                crate::parse_lexed(request)
+            };
+            let ast = output.ast.unwrap();
+            let rejected = kind.is_some() && !reserved;
+            if rejected {
+                assert_eq!(
+                    output.diagnostics.len(),
+                    1,
+                    "{case:?}: {:?}",
+                    output.diagnostics
+                );
+                let diagnostic = &output.diagnostics[0];
+                assert_eq!(diagnostic.primary, prefix);
+                assert!(diagnostic.message.contains("unsupported"));
+                assert!(diagnostic.message.contains("conditional"));
+                assert!(diagnostic.message.contains("theorem modifier"));
+                let skipped = single_node(&ast, |kind| {
+                    matches!(
+                        kind,
+                        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+                    )
+                });
+                assert_eq!(skipped.range.end, end);
+            } else {
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{case:?}: {:?}",
+                    output.diagnostics
+                );
+            }
+            let expected: &[&str] = match (neighbors, rejected) {
+                (true, false) => &["Pre", "C", "Post"],
+                (true, true) => &["Pre", "Post"],
+                (false, false) => &["C"],
+                (false, true) => &[],
+            };
+            let labels = ast
+                .nodes()
+                .iter()
+                .filter(|node| {
+                    matches!(
+                        node.kind,
+                        SurfaceNodeKind::TheoremItem | SurfaceNodeKind::LemmaItem
+                    )
+                })
+                .map(|node| {
+                    let texts = direct_token_texts(&ast, node);
+                    if reserved && node.range.start == prefix.start {
+                        assert_eq!(node.range.end, end);
+                        assert_eq!(&texts[..2], ["conditional", role]);
+                        texts[2].clone()
+                    } else {
+                        texts[1].clone()
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(labels, expected, "{case:?}");
+        }
+    };
+    check(true, false, "", "theorem", &[]);
+    for nested in [true, false] {
+        for role in ["theorem", "lemma"] {
+            for visibility in ["", "public", "private"] {
+                for tail in [&[][..], &citation, &proof] {
+                    check(nested, true, visibility, role, tail);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn parser_recovers_stray_close_before_complete_legacy_statements() {
     use ParserTokenKind::{Identifier, ReservedSymbol, UserSymbol};
 

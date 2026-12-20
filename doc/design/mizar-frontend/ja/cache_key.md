@@ -249,6 +249,46 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
+## conditional 定理修飾子のキャッシュ評価
+
+PR #221 ではパーサーキーを `mizar-parser/surface-ast-v36` から
+`mizar-parser/surface-ast-v38` に進める。世代番号は重複させず、
+v36 → v37（Z3 Parser P1、PR #238）→ v38（本変更）の順に割り当てる。
+このブランチでは意図的に v37 を飛ばす。両ブランチは v36 当時の main から
+独立に分岐した。どちらの PR が後でマージされても、その PR に割り当てた
+番号を維持し、統合後は両方のキャッシュ評価を残す。
+
+`00bd5b1b` で診断のない AST だけを保存し、`50a58be9` の v36 で再利用すると、
+定義内の `conditional theorem` と、定義内でインポートした記号が `lemma` の
+直前にある例の両方で、コールド解析では拒否される入力に対して古い正常な木が
+返った。v38 では以前は正常だった違反例 624 件すべてがミスとなり、診断と回復木は
+コールド解析と一致した。正常なヒット 4,659 件の AST もコールド解析とバイト単位で
+一致した。トークンの名前空間、キー形式、保存方針、公開 API に変更はない。
+
+## パーサーキャッシュ世代の割り当て（v37-v42）
+
+パーサーキャッシュの世代番号は中央で割り当て、各番号は1つの変更だけが
+所有し、再利用しない。v36 はこれらの割り当てに先立つ基準世代である。
+
+- `mizar-parser/surface-ast-v37` - PR #238 に割り当て。
+- `mizar-parser/surface-ast-v38` - PR #221 に割り当て（下記 v42 で置き換え）。
+- `mizar-parser/surface-ast-v39` - PR #242 に割り当て（その初版 head）。
+- `mizar-parser/surface-ast-v40` - PR #208 に割り当て。
+- `mizar-parser/surface-ast-v41` - PR #242 に割り当て（その修正ラウンド）。
+- `mizar-parser/surface-ast-v42` - PR #221、修正ラウンド6。本修正は v38 の
+  head と比べて、同一ソースに対する AST と診断の出力を変える。定義内容の
+  中で `theorem` / `lemma` の直前にある shadow された `conditional` の綴りは
+  回復処理と同じ lexer-mode の判定で振り分けられるため、列挙した障害入力では
+  余分な binding エラーとスキップが消えてテンプレートパラメータの形が回復し、
+  公開 lexer 入口は呼び出し側から渡されたトークン列を lexer が生成可能な
+  不変条件で検証し、生成不可能な列には通常のパースへフォールバックする。
+  v38 で保存した木はそれらの入力では古くなるため、世代を進める。
+  このブランチの `MIZAR_PARSER_CACHE_KEY_VERSION` は
+  `mizar-parser/surface-ast-v42` である。
+
+v37、v39、v40、v41 の各項目は他所への割り当てとしてここに記録する。
+それらの無効化理由は各所有変更が記録する。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と

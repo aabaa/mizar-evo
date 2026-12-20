@@ -39,12 +39,22 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
 - parser は private な有界先読み token cursor、既存の `SyntaxDiagnosticCode`
   variant を再利用する期待トークン診断 helper、同期集合、recovery node 送出
   helper を持つ。これらは内部基盤であり、crate root の公開 API を変更しない。
-- 同期集合は `;`、`end`、EOF、および [grammar.md](./grammar.md) で文書化した
-  task 5 の top-level dispatch start で停止する。具体的には `import`、`export`、
+- 同期集合は `;`、`end`、EOF、および task 5 のトップレベル境界で停止する。
+  境界が正常な dispatch start とは限らない。具体的には `import`、`export`、
   `definition`、`reserve`、`registration`、`claim`、`theorem`、`lemma`、`open`、
-  `assumed`、`conditional`、`private`、`public`、`infix_operator`、
+  `assumed`、`private`、`public`、`infix_operator`、
   `prefix_operator`、`postfix_operator`、`synonym`、`antonym` である。後続の item
   文法タスクが concrete dispatch を追加するときに、この集合を拡張または絞り込む。
+  予約語 `draft` も `theorem` または `lemma` の直前では境界になる。
+  `conditional` は識別子やユーザー定義記号として引き続き使用できる。`parse` は
+  これらの通常の回復処理を維持し、合成予約語では定理・補題の役割語の直前でも
+  項目の境界と接頭辞の扱いを維持する。`parse_lexed` では、モジュール直下と
+  定義ブロック内で、任意の可視性指定に続く `theorem` または `lemma` の直前に
+  識別子またはユーザー定義記号の `conditional` がある場合、そのトークンに
+  未対応の修飾子という診断を出す。回復時は証明を含む宣言全体をスキップし、
+  定理・補題の項目を生成しない。
+  定理・補題の修飾子は `draft`、`open`、`assumed` の3種のみ
+  （[grammar.md](./grammar.md)）。
 - 利用可能な `end` token を対応付けた後も parser の block stack が開いている場合、
   block 風キーワードに対する `end` 欠落を EOF で診断し、各欠落 close に明示的な
   recovered `MissingEnd` node を作る。diagnostic は block opener を secondary anchor

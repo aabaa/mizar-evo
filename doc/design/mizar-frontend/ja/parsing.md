@@ -136,7 +136,14 @@ pub struct StubParserSeam;
 pub struct MizarParserSeam;
 ```
 
-`SurfaceAst` と `SyntaxDiagnostic` は `mizar-syntax` が所有する。実 `MizarParserSeam` は `mizar-parser` のエントリポイントへ委譲し、それらの出力をそのまま返す。`StubParserSeam` は source-to-token coordinator 経路のために残り、`ast = None` と空の診断リストを返す。`ParserInputs` は、Step 3 の後にフロントエンドがアクティブ字句環境とエディションから導出する。トップレベルのコーディネータの呼び出し側は、これを渡さない。`ParserSeam::cache_key_version` は `SurfaceAstCacheKey` の parser component を供給する。`MizarParserSeam` と `StubParserSeam` は明示的な version を使い、custom seam は override しない限り保守的な custom-seam version を継承する。
+`SurfaceAst` と `SyntaxDiagnostic` は `mizar-syntax` が所有する。公開の `MizarParserSeam::parse` は、復号・合成したものを含め、渡されたトークン列を常に `mizar_parser::parse` に渡す。
+`ParserSeam::parse_from_lexer` の引数はクレート内部に限定し、オーケストレーションだけが自身の字句解析結果を渡す。
+実 seam はトークンの種別・綴り・範囲を保持して `mizar_parser::parse_lexed` に渡し、ソース上の修飾子の回復処理を有効にする。
+[パーサーの字句検査](../../mizar-parser/ja/grammar.md#責務)では、隙間を越えて直前の有意な文字を追跡し、文字列の認識範囲を決めて、範囲が接する列を再度字句解析する。
+import 前置部、ローカル宣言、束縛、演算子表と整合する単一の環境で、回復トークンと最長一致を検査する。
+範囲間の隙間にあるソースのバイト列は推定しない。違反が一つでもあれば、元のリクエスト全体を `mizar_parser::parse` で処理する。
+どちらの経路もパーサーの出力をそのまま返す。既定の実装は custom seam と stub seam の `parse` を呼ぶ。
+`StubParserSeam` は source-to-token coordinator 経路のために残り、`ast = None` と空の診断リストを返す。`ParserInputs` は、Step 3 の後にフロントエンドがアクティブ字句環境とエディションから導出する。トップレベルのコーディネータの呼び出し側は、これを渡さない。`ParserSeam::cache_key_version` は `SurfaceAstCacheKey` の parser component を供給する。`MizarParserSeam` と `StubParserSeam` は明示的な version を使い、custom seam は override しない限り保守的な custom-seam version を継承する。
 
 `SurfaceAst` reuse には token stream hash、parser version、parser input hash、range-aware operator view hash、edition の一致が必要である。parser output は syntax のみであり、semantic `DependencySlice` ではなく、proof reuse を認可できない。
 
@@ -200,7 +207,7 @@ parser seam により、フロントエンドは stubbed source-to-token pipelin
 ## 制約と前提
 
 - このモジュールは、AST ノード定義や文法／回復のロジックを所有しない。
-- パーサーは、フロントエンドが生成したトークンストリームを消費する。文字列リテラルにパーサー支援字句解析が必要な場合でも、パーサーは合意済みの狭い文脈／プランオブジェクトを通じてのみ通信し、任意のパーサー状態を字句解析器に晒さない。
+- オーケストレーションでは、パーサーはフロントエンドの字句解析結果を消費する。文字列リテラルにパーサー支援字句解析が必要な場合でも、パーサーは合意済みの狭い文脈／プランオブジェクトを通じてのみ通信し、任意のパーサー状態を字句解析器に晒さない。
 - `ParserInputs` は文法に影響する設定のみを運び、解決器の状態は運ばない。
 - `SurfaceAst` は回復ノードを含みうる。後のフェーズは、それらを明示的に許容または拒否しなければならない。
 - `SurfaceAst` のキャッシュキーは、トークンストリームハッシュ、パーサーバージョン、parser inputs hash、エディションである。
@@ -264,4 +271,4 @@ namespace を無効化する。
 ## Bare algorithm failure cache namespace
 bare failはnamespacev8、expr型はv9、Binderのset右辺/括弧内/再帰本文はv10を必要とした。Binder項リスト/algorithm rootはv11を用いた。container値rootはv12を用いた。matchのotherwise省略はv13を用いた。数学文/定義のBinder rootはv14を用いた。通常quaのconstructor field所有権はv15を用いた。of/over constructorとgeneric-templateのBinder actualはv16を用いた。通常formula/反復等式のBinder項slotはv17を用いた。一般constructorとgeneric-template bracketの完全な項候補はv18を用いた。root typeと通常qua targetのunary attribute argument所有権は、v18が誤処理した同一caller-supplied tokens/parser inputsに対してmizar-parser/surface-ast-v19を用いた。古いrecovery endpointを越えるattribute argument listの継続は、v19が誤処理した同一inputsに対してmizar-parser/surface-ast-v20を必要とする。exhaustive廃止は既存の予約語fingerprintによるtoken keyも変更する。token namespace/key shape/storageは不変で、coordinator token keyは予約語全体のfingerprintを含む。 bracket/templateと単一ref bare-isの完全な属性dispatchは、v20が誤処理した同一inputにmizar-parser/surface-ast-v21を必要とする。 大文字表記を含む明示的endingのbare属性chainには、v21が誤処理した同一input向けにmizar-parser/surface-ast-v22を使う。 contextual replay boolean option は v22 が誤処理した同一 input に mizar-parser/surface-ast-v23 を必要とする。 terminating definition label は v23 が誤処理した同一 input に mizar-parser/surface-ast-v24 を必要とする。 明示的 formula の algorithm RHS candidate は v24 が誤処理した同一 input に mizar-parser/surface-ast-v25 を必要とする。 通常 term 引数の明示 computation call は v25 が誤処理した同一 input に mizar-parser/surface-ast-v26 を必要とする。明示 formula MatchCase pattern は、同じtokenとparser inputでFormulaExpression pattern childを生成するため、mizar-parser/surface-ast-v27を必要とする。bare Boolean pattern operand は同じtokenとinputでcontextual TermExpression childを生成するため、mizar-parser/surface-ast-v28を必要とする。選択済みalgorithm RHSのbare Boolean referenceと厳密なdeclaration-tail stopは、同じparser inputに対するmizar-parser/surface-ast-v29を必要とします。別途、lexical comma ownershipが同一sourceのscope binding/diagnosticsを変え、tokenも変え得るため、token cacheをv4からv5へ進めます。key shape/storageは不変です。 明示的な計算のFormulaExpression入力と直接thesis配置は、同一token/parser inputにmizar-parser/surface-ast-v30を必要とする。token namespace、key shapeとstorageは不変とする。
 
-反復節、unsafe 節、タプル代入、文字列付き fail のため parser cache は `mizar-parser/surface-ast-v36` を使う。v35 は連続する混在 predicate head を扱った。v34 は通常の `in`、混在 chain、snapshot と claim 構文の廃止を扱った。v33 は Boolean オプション名の `replay` から `evidence` への変更を区別した。予約語表は字句環境の fingerprint にも含まれる。
+parser cache は `mizar-parser/surface-ast-v42` を使う。修正ラウンド6が v38 と比べて同一ソースに対する AST と診断の出力を変えるためである（定義内容での shadow された `conditional` 修飾子の振り分けと、公開 lexer 入口での呼び出し側トークン列の検証）。v37 から v41 の世代割り当ては cache_key の所有文書に記録したとおりである（v37 = PR #238、v38 = 本変更の旧世代、v39 = PR #242、v40 = PR #208、v41 = PR #242 の修正ラウンド）。v36 は反復節、unsafe 節、タプル代入、文字列付き fail を扱った。v35 は連続する混在 predicate head を扱った。v34 は通常の `in`、混在 chain、snapshot と claim 構文の廃止を扱った。v33 は Boolean オプション名の `replay` から `evidence` への変更を区別した。予約語表は字句環境の fingerprint にも含まれる。

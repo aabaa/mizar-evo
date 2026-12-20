@@ -17,7 +17,7 @@ pub const DEFAULT_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/parser-seam/c
 /// Cache-key version used by the stub parser seam.
 pub const STUB_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/stub-parser/no-ast-v1";
 /// Cache-key version used by the real Mizar parser seam.
-pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v36";
+pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v42";
 
 /// Parser request containing a token stream and parser inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +237,11 @@ impl<A, D> ParseOutput<A, D> {
     }
 }
 
+pub(crate) mod pipeline {
+    /// Carries orchestration’s freshly tokenized input through the generic parser seam.
+    pub struct LexedRequest<'a>(pub(crate) super::ParseRequest<'a>);
+}
+
 /// Parser seam consumed by frontend orchestration.
 pub trait ParserSeam {
     /// AST type returned by the parser seam.
@@ -249,8 +254,16 @@ pub trait ParserSeam {
         ParserCacheKeyVersion::new(DEFAULT_PARSER_CACHE_KEY_VERSION)
     }
 
-    /// Parses a token stream.
+    /// Parses a caller-supplied token stream without assuming lexer provenance.
     fn parse(&self, request: ParseRequest<'_>) -> ParseOutput<Self::Ast, Self::Diagnostic>;
+
+    #[doc(hidden)]
+    fn parse_from_lexer(
+        &self,
+        request: pipeline::LexedRequest<'_>,
+    ) -> ParseOutput<Self::Ast, Self::Diagnostic> {
+        self.parse(request.0)
+    }
 }
 
 /// Version tag included in surface-AST cache keys for parser outputs.
@@ -302,6 +315,22 @@ impl ParserSeam for MizarParserSeam {
     }
 
     fn parse(&self, request: ParseRequest<'_>) -> ParseOutput<Self::Ast, Self::Diagnostic> {
+        Self::parse_with(request, mizar_parser::parse)
+    }
+
+    fn parse_from_lexer(
+        &self,
+        request: pipeline::LexedRequest<'_>,
+    ) -> ParseOutput<Self::Ast, Self::Diagnostic> {
+        Self::parse_with(request.0, mizar_parser::parse_lexed)
+    }
+}
+
+impl MizarParserSeam {
+    fn parse_with(
+        request: ParseRequest<'_>,
+        parse: fn(mizar_parser::ParseRequest) -> mizar_parser::ParseOutput,
+    ) -> ParseOutput<mizar_syntax::SurfaceAst, mizar_syntax::SyntaxDiagnostic> {
         let parser_request = mizar_parser::ParseRequest::new(
             request.tokens.source_id,
             request.parser_inputs.edition,
@@ -322,7 +351,7 @@ impl ParserSeam for MizarParserSeam {
         .with_string_required_context(parser_string_required_context(
             request.parser_inputs.string_required_positions,
         ));
-        let output = mizar_parser::parse(parser_request);
+        let output = parse(parser_request);
         ParseOutput::new(output.ast, output.diagnostics)
     }
 }
@@ -677,6 +706,144 @@ mod tests {
         assert!(output.diagnostics.is_empty());
     }
 
+    fn parse_supplied(
+        tokens: Vec<Token>,
+    ) -> super::ParseOutput<mizar_syntax::SurfaceAst, mizar_syntax::SyntaxDiagnostic> {
+        let stream = token_stream(tokens[0].span.source_id, tokens);
+        let inputs = ParserInputs::new(
+            Edition::new("2026"),
+            OperatorFixityTable::empty(),
+            StringRequiredContext::None,
+        );
+        MizarParserSeam.parse(ParseRequest::new(&stream, inputs))
+    }
+
+    fn supplied_lemma(id: SourceId, start: usize, label: &str) -> [Token; 7] {
+        use TokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord};
+        let colon = start + 6 + label.len();
+        [
+            token(id, ReservedWord, "lemma", start, start + 5),
+            token(id, Identifier, label, start + 6, colon),
+            token(id, ReservedSymbol, ":", colon, colon + 1),
+            token(id, Numeral, "0", colon + 2, colon + 3),
+            token(id, ReservedSymbol, "=", colon + 4, colon + 5),
+            token(id, Numeral, "0", colon + 6, colon + 7),
+            token(id, ReservedSymbol, ";", colon + 7, colon + 8),
+        ]
+    }
+
+    #[test]
+    fn supplied_zero_width_name_in_definition_preserves_placeholder_and_lemma() {
+        let id = source_id(1);
+        let mut tokens = vec![
+            token(id, TokenKind::ReservedWord, "definition", 0, 10),
+            token(id, TokenKind::Identifier, "conditional", 11, 11),
+        ];
+        tokens.extend(supplied_lemma(id, 12, "A"));
+        tokens.push(token(id, TokenKind::ReservedWord, "end", 28, 31));
+        tokens.push(token(id, TokenKind::ReservedSymbol, ";", 31, 32));
+        let output = parse_supplied(tokens);
+        assert!(output.diagnostics.is_empty());
+        let ast = output.ast.unwrap();
+        let block = ast
+            .nodes()
+            .iter()
+            .find(|n| n.kind == SurfaceNodeKind::DefinitionBlockItem)
+            .unwrap();
+        assert_eq!((block.range.start, block.range.end), (0, 32));
+        let contents = block
+            .children
+            .iter()
+            .map(|&child| ast.node(child).unwrap())
+            .filter(|n| !matches!(n.kind, SurfaceNodeKind::Token(_)))
+            .map(|n| (&n.kind, n.range.start, n.range.end))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            contents,
+            [
+                (&SurfaceNodeKind::PlaceholderItem, 11, 11),
+                (&SurfaceNodeKind::LemmaItem, 12, 27)
+            ]
+        );
+    }
+
+    #[test]
+    fn supplied_truncated_lemma_preserves_generic_error_and_missing_semicolon() {
+        let id = source_id(1);
+        let output = parse_supplied(vec![
+            token(id, TokenKind::Identifier, "conditional", 0, 0),
+            token(id, TokenKind::ReservedWord, "lemma", 1, 6),
+        ]);
+        assert_eq!(output.diagnostics.len(), 2);
+        let first = &output.diagnostics[0];
+        assert_eq!(first.code, SyntaxDiagnosticCode::UnexpectedTopLevelToken);
+        assert_eq!(
+            first.message.as_ref(),
+            "unexpected token while parsing top-level module item"
+        );
+        assert_eq!((first.primary.start, first.primary.end), (0, 0));
+        let last = &output.diagnostics[1];
+        assert_eq!(last.code, SyntaxDiagnosticCode::MissingSemicolon);
+        assert_eq!((last.primary.start, last.primary.end), (6, 6));
+    }
+
+    #[test]
+    fn supplied_conditional_prefix_preserves_both_lemmas() {
+        use TokenKind::{Identifier, ReservedWord, UserSymbol};
+        let id = source_id(1);
+        for (kind, backing) in [
+            (Identifier, "conditioned"),
+            (UserSymbol, "conditioned"),
+            (Identifier, ""),
+            (UserSymbol, ""),
+            (ReservedWord, "conditional"),
+        ] {
+            // Only the range of the illustrative backing text reaches the seam.
+            let prefix = token(id, kind, "conditional", 0, backing.len());
+            let span = prefix.span;
+            let mut tokens = vec![prefix];
+            let end = backing.len() + " lemma A: 0 = 0;".len();
+            tokens.extend(supplied_lemma(id, backing.len() + 1, "A"));
+            tokens.extend(supplied_lemma(id, end + 1, "OK"));
+            let output = parse_supplied(tokens);
+            let ast = output.ast.unwrap();
+            let list = ast
+                .nodes()
+                .iter()
+                .find(|n| n.kind == SurfaceNodeKind::ItemList)
+                .unwrap();
+            let mut items = list.children.iter().map(|&child| ast.node(child).unwrap());
+            let start = if kind == ReservedWord {
+                assert!(output.diagnostics.is_empty());
+                0
+            } else {
+                assert_eq!(
+                    output.diagnostics,
+                    [mizar_syntax::SyntaxDiagnostic::new(
+                        SyntaxDiagnosticCode::UnexpectedTopLevelToken,
+                        "unexpected token while parsing top-level module item",
+                        span,
+                    )
+                    .with_recovery_note("skip tokens until the next top-level item boundary")]
+                );
+                let skip = items.next().unwrap();
+                assert_eq!(
+                    skip.kind,
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+                );
+                assert_eq!(skip.range, span);
+                backing.len() + 1
+            };
+            let last = end + " lemma OK: 0 = 0;".len();
+            for (start, end) in [(start, end), (end + 1, last)] {
+                let lemma = items.next().unwrap();
+                assert_eq!(lemma.kind, SurfaceNodeKind::LemmaItem);
+                assert_eq!((lemma.range.start, lemma.range.end), (start, end));
+            }
+            assert!(items.next().is_none());
+        }
+    }
+
     #[test]
     fn real_parser_seam_returns_surface_ast_with_preserved_token_order_and_ranges() {
         let source_id = source_id(2);
@@ -793,7 +960,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
     }
 
@@ -845,7 +1012,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_ne!(
             seam.cache_key_version().version.as_ref(),
@@ -1694,7 +1861,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1743,7 +1910,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1796,7 +1963,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(
             retained.parser_version.version.as_ref(),
@@ -1861,7 +2028,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1932,7 +2099,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v42"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);

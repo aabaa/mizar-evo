@@ -11,7 +11,6 @@ const TOP_LEVEL_ITEM_KEYWORDS: &[&str] = &[
     "lemma",
     "open",
     "assumed",
-    "conditional",
     "private",
     "public",
     "definition",
@@ -187,6 +186,7 @@ fn has_statement_body_marker_before_boundary(cursor: &TokenCursor<'_>) -> bool {
         }
         if is_reserved_word_token(token, "end")
             || (token.kind == ParserTokenKind::ReservedSymbol && token.text.as_ref() == ";")
+            || is_reserved_word_token(token, "conditional")
             || is_top_level_item_keyword(token, cursor.token_at(cursor.position() + lookahead + 1))
         {
             return false;
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn synchronization_does_not_treat_other_reserved_words_as_top_level_items() {
-        for word in ["func", "draft"] {
+        for word in ["func", "draft", "conditional"] {
             assert_sync_boundary(
                 vec![token(ParserTokenKind::ReservedWord, word, 0, word.len())],
                 SynchronizationBoundary::Eof,

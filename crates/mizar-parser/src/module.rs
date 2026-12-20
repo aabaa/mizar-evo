@@ -2973,7 +2973,13 @@ impl Parser {
         children.push(marker);
 
         let target_position = marker_position + 1;
-        let cursor = if self.is_visibility_target_start_at(target_position) {
+        let cursor = if let Some(recovery) =
+            self.recover_conditional_theorem(target_position, target_position, true)
+        {
+            children.push(recovery.id);
+            recovery_nodes.extend(recovery.recovery_nodes);
+            recovery.next_position
+        } else if self.is_visibility_target_start_at(target_position) {
             let target = if self.is_operator_declaration_start_at(target_position) {
                 let declaration = self.parse_operator_declaration_at(target_position);
                 ParsedItem {
@@ -4429,7 +4435,10 @@ impl Parser {
         if self.is_visibility_marker_at(position) && self.is_notation_alias_start_at(position + 1) {
             return Some(self.parse_visible_notation_alias_at(position));
         }
-        if let Some(item) = self.parse_theorem_item(position) {
+        let visible = self.is_visibility_marker_at(position);
+        if let Some(item) = self.parse_theorem_item(position).or_else(|| {
+            self.recover_conditional_theorem(position, position + usize::from(visible), visible)
+        }) {
             return Some(ParsedTypeNode {
                 id: item.id,
                 next_position: item.next_position,
@@ -13606,7 +13615,48 @@ impl Parser {
         }
     }
 
+    fn is_conditional_theorem_at(&self, modifier: usize) -> bool {
+        self.lexed
+            && self.request.tokens.get(modifier).is_some_and(|token| {
+                matches!(
+                    token.kind,
+                    ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
+                ) && token.text.as_ref() == "conditional"
+            })
+            && (self.is_reserved_word_at(modifier + 1, "theorem")
+                || self.is_reserved_word_at(modifier + 1, "lemma"))
+    }
+
+    fn recover_conditional_theorem(
+        &mut self,
+        position: usize,
+        modifier: usize,
+        visible: bool,
+    ) -> Option<ParsedItem> {
+        if !self.is_conditional_theorem_at(modifier) {
+            return None;
+        }
+        let code = if visible {
+            SyntaxDiagnosticCode::MalformedVisibility
+        } else {
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        };
+        self.diagnostics.push(SyntaxDiagnostic::new(
+            code,
+            "unsupported theorem modifier `conditional`",
+            self.request.tokens[modifier].span,
+        ));
+        // Start at the role so it cannot become a separate declaration during recovery.
+        let end = self.definition_content_placeholder_end(modifier + 1);
+        self.emit_malformed_tail_recovery(position, end)
+    }
+
     fn recover_unexpected_top_level_tokens(&mut self, position: usize) -> ParsedItem {
+        if let Some(item) =
+            self.recover_conditional_theorem(position, self.skip_annotations(position), false)
+        {
+            return item;
+        }
         let mut cursor = position;
         let prefixed_head = self
             .item_head_position(position)
@@ -15963,12 +16013,14 @@ impl Parser {
 
     fn definition_content_is_template_only_at(&self, position: usize) -> bool {
         if self.theorem_role_position_at(position).is_some()
+            || self.is_conditional_theorem_at(position)
             || self.is_registration_item_start_at(position)
         {
             return true;
         }
         if self.is_visibility_marker_at(position) {
             return self.theorem_role_position_at(position + 1).is_some()
+                || self.is_conditional_theorem_at(position + 1)
                 || self.is_registration_item_start_at(position + 1)
                 || self.definition_definition_has_template_loci_at(position + 1);
         }
@@ -18268,7 +18320,9 @@ impl Parser {
 
     fn is_top_level_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
+            // Only constructed streams can supply this reserved prefix.
             is_top_level_item_keyword(token, self.request.tokens.get(position + 1))
+                || self.is_reserved_word_at(position, "conditional")
         })
     }
 

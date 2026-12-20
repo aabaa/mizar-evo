@@ -69,6 +69,14 @@ parser output は後段の `ObligationAnchor` construction に十分な source-s
 - crate root の公開 API（`parse`、`ParseRequest`、`ParserToken`、
   `ParseOutput`、および関連する転送 enum / entry）は、従来の
   `mizar_parser::...` path から到達可能なまま保つ。
+- `parse(ParseRequest)` は個別に構築したトークンを受け付ける。同じリクエストが
+  異なるソースのバイト列に対応し得る。フロントエンドは字句解析時の種別、テキスト、
+  範囲を保持したトークンを `parse_lexed(ParseRequest)` に渡し、
+  [ソース上の修飾子の回復](./recovery.md)を有効にする前に、パーサーは
+  ソース ID の一致、バイト範囲の順序・非重複、綴りのバイト長、および
+  `mizar-lexer` の規則に基づく最終トークンの形式を検査する。
+  違反が一つでもあればリクエスト全体を `parse` で処理する。
+  元のテキストや有効な語彙との一致までは確認できない。
 - `grammar` は現在の parser orchestration と syntax-event sink への受け渡しを
   所有する。Pratt expression parsing と recovery policy は、後続タスクで完全な
   文法を成長させるまで、兄弟の実装 module に置く。
@@ -1931,7 +1939,9 @@ production への traceability を固定する必要がある。
 Task 31 は Chapter 18 の template syntax を parser-visible にする。
 template-shaped definition block は、先頭の `let` declaration と、theorem item、
 registration item、parameterized predicate / functor pattern などの template-only
-content から検出する。そのような block では、先頭の `let` declaration は
+content から検出する。字句解析モードでは、先頭の内容の判定時に可視性指定の
+有無にかかわらず、拒否対象の `conditional` の直後の役割語を認識し、
+回復時にも先行する束縛を保持する。そのような block では、先頭の `let` declaration は
 `TemplateParameter` node になる。parser は ordinary value parameter、optional
 `extends` を持つ `type` parameter、`pred(...)` parameter、`func(...) -> ...`
 parameter、通常の definition parameter と同じ syntax-level constraint、proof、
