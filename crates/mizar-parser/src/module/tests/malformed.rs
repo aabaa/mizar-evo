@@ -615,3 +615,51 @@ fn malformed_annotation_stops_at_host_before_later_stray_closer() {
         2
     );
 }
+
+#[test]
+fn malformed_diagnostic_after_an_introduction_keeps_the_local_proof_close() {
+    use ParserTokenKind::*;
+    use SurfaceNodeKind::{AssumptionStatement, ProofBlock, StandaloneDiagnosticAnnotation};
+    let source = source_id(71);
+    for marker in ["@eval", "@show_type"] {
+        let tokens = token_sequence(
+            source,
+            &[
+                ("definition", ReservedWord),
+                ("uniqueness", ReservedWord),
+                ("proof", ReservedWord),
+                ("assume", ReservedWord),
+                ("thesis", ReservedWord),
+                (";", ReservedSymbol),
+                (marker, AnnotationMarker),
+                ("(", ReservedSymbol),
+                ("z", Identifier),
+                ("end", ReservedWord),
+                (";", ReservedSymbol),
+                ("end", ReservedWord),
+                (";", ReservedSymbol),
+            ],
+        );
+        let output = parse(ParseRequest::new(
+            source,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+        assert_eq!(
+            output
+                .diagnostics
+                .iter()
+                .map(|d| &d.code)
+                .collect::<Vec<_>>(),
+            [&SyntaxDiagnosticCode::MalformedAnnotation]
+        );
+        let ast = output.ast.unwrap();
+        let proof = single_node(&ast, |kind| matches!(kind, ProofBlock));
+        assert_eq!(direct_token_texts(&ast, proof), ["proof", "end"]);
+        assert!(
+            matches!(structural_children(&ast, proof).as_slice(), [intro, diagnostic]
+            if intro.kind == AssumptionStatement && diagnostic.kind == StandaloneDiagnosticAnnotation)
+        );
+    }
+}

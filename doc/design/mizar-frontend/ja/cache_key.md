@@ -249,22 +249,23 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
-## Parser Cache Generation Allocation (v37-v40)
+## Parser Cache Generation Allocation (v36-v43)
 
-parser cache の generation は中央で割り当てられ、各番号は1つの変更だけが所有し、
-再利用されない。v36 はこれらの割り当てより前の base generation である。
+parser cache の世代番号は中央で割り当てる。各番号は一つの変更だけに対応し、再利用しない。
 
-- `mizar-parser/surface-ast-v37` - PR #238 に割り当て。
-- `mizar-parser/surface-ast-v38` - PR #221 に割り当て。
-- `mizar-parser/surface-ast-v39` - PR #242 に割り当て。
-- `mizar-parser/surface-ast-v40` - PR #208。proof-local alias の認識と annotation
-  recovery の所有権により、同じ source でも生成される AST と diagnostics が変わる
-  ため、それ以前の generation でキャッシュされた tree を再利用してはならない。
-  このブランチの `MIZAR_PARSER_CACHE_KEY_VERSION` は
-  `mizar-parser/surface-ast-v40` である。
-
-v37-v39 の各項目は他所への割り当てとしてここに記録し、それぞれの invalidation
-理由は所有する変更側が記録する。
+- `mizar-parser/surface-ast-v36` - 基準世代。
+- `mizar-parser/surface-ast-v37` - PR #238。
+- `mizar-parser/surface-ast-v38` - PR #221。
+- `mizar-parser/surface-ast-v39` - PR #242。
+- `mizar-parser/surface-ast-v40` - PR #208。証明内の型別名の認識とアノテーションの
+  エラー回復の帰属が変わり、AST と診断が変化した。
+- `mizar-parser/surface-ast-v41` - PR #242 の修正。
+- `mizar-parser/surface-ast-v42` - PR #221 の第6回修正。
+- `mizar-parser/surface-ast-v43` - PR #208 の第5回修正。存在性を含む正当性条件の
+  証明内に単独の診断文を保持する。壊れたアノテーションのエラー回復も証明内で行い、
+  証明を閉じるトークンの帰属を保つ。同じソースでも AST と診断が変わるため、
+  以前の世代のキャッシュを無効にする。このブランチの
+  `MIZAR_PARSER_CACHE_KEY_VERSION` は v43 である。
 
 ## 保持済みキャッシュキーの保存
 

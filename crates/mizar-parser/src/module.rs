@@ -340,13 +340,13 @@ impl Parser {
         position: usize,
         local_alias: Option<usize>,
     ) -> Option<ParsedTypeNode> {
-        if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
-            return Some(annotation);
-        }
-
         let prefix = self.parse_annotations_at(position, true);
         let statement = if Some(prefix.next_position) == local_alias {
             self.parse_type_alias_at(prefix.next_position, true)
+        } else if prefix.recovery_nodes.is_empty()
+            && self.is_standalone_diagnostic_annotation_start_at(prefix.next_position)
+        {
+            self.parse_standalone_diagnostic_annotation_at(prefix.next_position)
         } else {
             self.parse_statement_core_at(prefix.next_position)
         };
@@ -2677,16 +2677,17 @@ impl Parser {
             {
                 break;
             } else if stop_at_definition_content_start
+                // A diagnostic is itself a statement, even when its argument
+                // needs recovery. Leave the next boundary to the body loop.
+                && !self.is_standalone_diagnostic_annotation_start_at(cursor)
                 && self.is_definition_content_start_at(cursor)
             {
                 let introduction = self.is_reserved_word_at(head, "let")
                     || self.is_reserved_word_at(head, "assume");
-                if !uniqueness
-                    || !(introduction || self.is_standalone_diagnostic_annotation_start_at(cursor))
-                {
+                if !uniqueness || !introduction {
                     break;
                 }
-                if !(local_end || leading_let && introduction && head == cursor) {
+                if !(local_end || leading_let && head == cursor) {
                     let start = if self.first_unclosed.is_some() {
                         cursor
                     } else {
@@ -2741,7 +2742,10 @@ impl Parser {
         while next < self.request.tokens.len() {
             let cursor = next;
             next += 1;
-            if cursor == statement_head || self.is_semicolon_at(cursor - 1) {
+            if cursor == statement_head
+                || self.is_semicolon_at(cursor - 1)
+                || (!recovering && cursor > statement_head && self.is_annotation_start_at(cursor))
+            {
                 statement_head = self.skip_annotations(cursor);
             }
             // Check complete attachments in this pass. Host recovery can
@@ -2827,8 +2831,10 @@ impl Parser {
                         return false;
                     }
                     statement_head = close + 1;
-                } else if depth == 0 || recovering {
+                } else if recovering {
                     return false;
+                } else {
+                    statement_head = next;
                 }
             }
 
@@ -14283,13 +14289,9 @@ impl Parser {
     ) -> Option<ParsedItem> {
         let mut cursor = position;
         while cursor < self.request.tokens.len()
-            && !self.is_semicolon_at(cursor)
+            && !self.is_term_argument_list_boundary_at(cursor)
             && !self.is_reserved_symbol_at(cursor, ",")
-            && !self.is_reserved_symbol_at(cursor, ")")
-            && !self.is_reserved_symbol_at(cursor, "]")
-            && !self.is_reserved_symbol_at(cursor, "}")
             && (close_symbol.is_empty() || !self.is_reserved_symbol_at(cursor, close_symbol))
-            && !self.is_item_start_at(cursor)
         {
             cursor += 1;
         }
@@ -15694,6 +15696,11 @@ impl Parser {
         })
     }
 
+    fn is_annotation_start_at(&self, position: usize) -> bool {
+        self.annotation_marker_text_at(position).is_some()
+            || self.is_reserved_symbol_at(position, "@[")
+    }
+
     fn is_standalone_diagnostic_annotation_start_at(&self, position: usize) -> bool {
         self.annotation_marker_text_at(position)
             .is_some_and(is_standalone_diagnostic_annotation_marker)
@@ -15723,7 +15730,8 @@ impl Parser {
         position: usize,
         boundary: AnnotationDelimitedListBoundary,
     ) -> bool {
-        self.is_top_level_keyword_at(position)
+        self.is_annotation_start_at(position)
+            || self.is_top_level_keyword_at(position)
             || self.is_definition_content_core_start_at(position)
             || self.is_registration_content_core_start_at(position)
             || self.is_algorithm_statement_core_start_at(position)
@@ -18307,6 +18315,8 @@ impl Parser {
 
     fn is_term_argument_list_boundary_at(&self, position: usize) -> bool {
         position >= self.request.tokens.len()
+            || self.is_end_keyword_at(position)
+            || self.is_annotation_start_at(position)
             || self.is_semicolon_at(position)
             || self.is_reserved_symbol_at(position, ")")
             || self.is_reserved_symbol_at(position, "]")
@@ -18401,6 +18411,10 @@ impl Parser {
     ) -> Option<usize> {
         let mut cursor = position + 1;
         while cursor < self.request.tokens.len() {
+            // Do not look through a broken prefix into the next host's annotations.
+            if self.is_annotation_start_at(cursor) {
+                return None;
+            }
             if self.is_annotation_argument_list_boundary_at(cursor, boundary) {
                 return Some(cursor);
             }

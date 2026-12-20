@@ -24,7 +24,9 @@ impl Parser {
             recovery_nodes.extend(annotation.recovery_nodes);
             // A broken prefix can stop exactly at the next item's annotations.
             if !made_progress
-                || (stop_at_item && !recovery_nodes.is_empty() && self.is_item_start_at(cursor))
+                || (stop_at_item
+                    && !recovery_nodes.is_empty()
+                    && (self.is_annotation_start_at(cursor) || self.is_item_start_at(cursor)))
             {
                 break;
             }

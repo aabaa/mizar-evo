@@ -942,6 +942,260 @@ mod comment_metadata {
             .map(|n| n.syntax_kind())
     }
 
+    // EN §§15.12, 16.8, 21.5–6. Exercise each caller of the reasoning reader.
+    #[test]
+    fn diagnostics_stay_in_their_reasoning_body() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let check = |text: &str, parent| {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            for (marker, kind) in [
+                ("@eval", StandaloneDiagnosticAnnotation),
+                ("@show_type", StandaloneDiagnosticAnnotation),
+                ("@show_resolution", AnnotatedStatement),
+                ("@show_thesis", AnnotatedStatement),
+                ("set q", SetStatement),
+                ("func Later", FunctorDefinition),
+                ("theorem After", TheoremItem),
+            ] {
+                for (start, _) in text.match_indices(marker) {
+                    let expected = match kind {
+                        FunctorDefinition => DefinitionBlockItem,
+                        TheoremItem => ItemList,
+                        _ => parent,
+                    };
+                    assert_eq!(owner(&ast, kind, start), Some(expected), "{text}");
+                }
+            }
+            ast
+        };
+        for body in ["@eval(z)", "set q = z;", "@show_type(z)"] {
+            let text = format!(
+                "definition func First: f -> T means it = z; existence proof {body} end; uniqueness; end;\n"
+            );
+            let ast = check(&text, ProofBlock);
+            let proof = ast
+                .node_views()
+                .find(|n| n.syntax_kind() == ProofBlock)
+                .unwrap();
+            assert_eq!(
+                (proof.range().start, proof.range().end),
+                (54, text.find("end;").unwrap() + 3)
+            );
+            assert_eq!(
+                owner(&ast, CorrectnessCondition, text.find("uniqueness").unwrap()),
+                Some(DefinitionBlockItem)
+            );
+        }
+        check(
+            "definition\nfunc First: f -> T means it = z;\nexistence proof @eval(z) end;\nuniqueness proof\nthus thesis;\nend;\nfunc Later: g -> T equals z;\nend;\ntheorem After: z = z;\n",
+            ProofBlock,
+        );
+
+        let body = "@eval(z) @show_resolution thus thesis; @show_thesis thus thesis; @show_type(z)";
+        for clause in [
+            "existence",
+            "uniqueness",
+            "coherence",
+            "compatibility",
+            "consistency",
+            "reducibility",
+        ] {
+            check(
+                &format!("definition {clause} proof {body} end; end;"),
+                ProofBlock,
+            );
+        }
+        for host in [
+            "theorem P: z = z #;",
+            "definition theorem P: z = z #; end;",
+            "lemma L: thesis #;",
+            "theorem P: thesis proof Law: z = z #; thus thesis #; reconsider x as set #; end;",
+            "definition let x be set such that x = x #; end;",
+            "import alpha; definition let M be +*+; property M.simple means thesis; existence #; uniqueness #; end;",
+            "definition mode SimpleDef: Simple is set; sethood #; reflexivity #; end;",
+            "definition inherit X extends Y where field f from f; coherence #; end; end;",
+            "definition redefine func F: f x -> set equals x; coherence #; end;",
+            "import alpha; registration cluster A: non +*+ set; existence #; cluster B: +*+ -> +*+ for set; coherence #; cluster C: f(x) -> +*+ for set; coherence #; reduce D: f(x) to x; reducibility #; end;",
+            "definition algorithm f() do var y := z as set #; const c := y as set #; assert thesis #; return y #; end; end;",
+            "definition algorithm f() do while thesis do invariant thesis #; decreasing z #; break; end; end; end;",
+        ] {
+            check(&host.replace('#', &format!("proof {body} end")), ProofBlock);
+        }
+        for (start, kind) in [
+            ("now", NowStatement),
+            ("hereby", HerebyStatement),
+            ("per cases; case thesis;", CaseItem),
+            ("per cases; suppose thesis;", SupposeItem),
+        ] {
+            check(
+                &format!("theorem P: thesis proof {start} {body} end; end;"),
+                kind,
+            );
+        }
+    }
+
+    #[test]
+    fn damaged_annotations_recover_inside_the_proof_at_the_ordinary_boundary() {
+        use SyntaxKind::*;
+        use mizar_syntax::{SurfaceNodeKind, SyntaxRecoveryKind};
+        let fixture = PackageFixture::new();
+        let check =
+            |body: &str, tail: &str, kind, insertion: bool| {
+                let text =
+                    format!("{FIRST}{body}{tail}end;\ntheorem Bad: z = ;\ntheorem After: z = z;\n");
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                let ast = output.ast.unwrap();
+                let proof = ast
+                    .node_views()
+                    .find(|n| n.syntax_kind() == ProofBlock)
+                    .unwrap();
+                let close = text.rfind("\nend;\n").unwrap();
+                let first = FIRST.len() + body.len() + tail.find("end;").unwrap();
+                assert_eq!(
+                    (proof.range().start, proof.range().end),
+                    (66, first + 3),
+                    "{text}"
+                );
+                assert_eq!(owner(&ast, kind, FIRST.len()), Some(ProofBlock), "{text}");
+                for (at, host) in [
+                    (first, ProofBlock),
+                    (first + 3, CorrectnessCondition),
+                    (close + 1, DefinitionBlockItem),
+                    (close + 4, DefinitionBlockItem),
+                ] {
+                    assert!(
+                        ast.node_views().any(|n| n.syntax_kind() == host
+                            && n.child_views()
+                                .any(|c| c.syntax_kind() == Token && c.range().start == at)),
+                        "{text} {at}"
+                    );
+                }
+                for (marker, node, host) in [
+                    ("thus thesis", ConclusionStatement, ProofBlock),
+                    ("@show_resolution type", AnnotatedStatement, ProofBlock),
+                    ("type B", TypeAliasDeclaration, AnnotatedStatement),
+                    ("func Later", FunctorDefinition, DefinitionBlockItem),
+                    ("theorem Bad", TheoremItem, ItemList),
+                    ("theorem After", TheoremItem, ItemList),
+                ] {
+                    if let Some(at) = text.find(marker) {
+                        assert_eq!(owner(&ast, node, at), Some(host), "{text}");
+                    }
+                }
+                assert!(
+                    !ast.node_views().any(|n| matches!(
+                        n.kind(),
+                        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingEnd)
+                    )),
+                    "{text}"
+                );
+                if insertion {
+                    let at = FIRST.len() + body.len() + tail.len() - tail.trim_start().len();
+                    let mut pending = vec![
+                        proof
+                            .child_views()
+                            .find(|n| n.range().start == FIRST.len())
+                            .unwrap(),
+                    ];
+                    let mut found = false;
+                    while let Some(n) = pending.pop() {
+                        found |= n.syntax_kind() == ErrorRecovery
+                            && n.range().start == at
+                            && n.range().end == at;
+                        pending.extend(n.child_views());
+                    }
+                    assert!(found, "{text}");
+                }
+                let bad = text.find(";\ntheorem After").unwrap();
+                assert!(output.diagnostics.iter().any(|d| matches!(
+                    d.location, mizar_frontend::orchestration::DiagnosticLocation::SourceRange(r)
+                    if r.start == bad
+                )), "{text}");
+                assert_eq!(
+                    output.diagnostics.len() == 1,
+                    matches!(body, "@eval(z)" | "set q = z"),
+                    "{text}"
+                );
+            };
+        let end = "\nend;\n";
+        let semi = ";\nthus thesis;\nend;\nfunc Later: g -> T equals z;\n";
+        let alias = "\n@show_resolution type B = T;\nend;\nfunc Later: g -> T equals z;\n";
+        for (tail, fault, ordinary, kind) in [
+            (end, "@eval(z", "take (z", TakeStatement),
+            (end, "@eval", "set q =", SetStatement),
+            (semi, "@eval(z", "set q = f(z", SetStatement),
+            (alias, "@eval", "now end", NowStatement),
+        ] {
+            check(ordinary, tail, kind, kind != NowStatement && tail != semi);
+            check(fault, tail, StandaloneDiagnosticAnnotation, true);
+            if tail == semi {
+                check("set q = z", tail, SetStatement, false);
+            } else {
+                check("@eval(z)", tail, StandaloneDiagnosticAnnotation, false);
+            }
+        }
+        for marker in ["@eval", "@show_type"] {
+            for nested in ["(f(g(z)", "(f(", "(f(z,"] {
+                let fault = format!("{marker}{nested}");
+                let width = fault.len();
+                let control = format!("take {nested}");
+                check(&format!("{control:width$}"), end, TakeStatement, true);
+                check(&fault, end, StandaloneDiagnosticAnnotation, true);
+                check(&fault, alias, StandaloneDiagnosticAnnotation, true);
+            }
+        }
+        for (marker, value) in [
+            ("@eval", "z"),
+            ("@show_type", "z"),
+            ("@show_thesis", "z"),
+            ("@show_resolution", "z"),
+            ("@proof_hint", "timeout:1"),
+            ("@latex", "\"z\""),
+            ("@suppress", "z"),
+            ("@tag", "z"),
+            ("@[mark", "z"),
+            ("@tag @eval", "z"),
+            ("@[mark] @show_type", "z"),
+            ("@[mark] @tag", "z"),
+        ] {
+            let kind = if matches!(marker, "@eval" | "@show_type") {
+                StandaloneDiagnosticAnnotation
+            } else {
+                AnnotatedStatement
+            };
+            for (damage, control, ordinary) in [
+                ("", "set q =", SetStatement),
+                ("(", "take (", TakeStatement),
+                (&format!("({value}"), "take (z", TakeStatement),
+            ] {
+                let fault = format!("{marker}{damage}");
+                let width = fault.len().max(control.len());
+                for tail in [end, semi] {
+                    check(&format!("{control:width$}"), tail, ordinary, true);
+                    check(&format!("{fault:width$}"), tail, kind, true);
+                }
+                // A complete argumentless prefix may stack with the alias prefix.
+                if !damage.is_empty()
+                    || !matches!(
+                        marker,
+                        "@tag" | "@show_thesis" | "@show_resolution" | "@[mark] @tag"
+                    )
+                {
+                    check(&format!("{fault:width$}"), alias, kind, true);
+                }
+            }
+        }
+    }
+
     #[test]
     fn uniqueness_local_alias_preserves_the_proof_and_following_functor() {
         use SyntaxKind::*;
@@ -1431,7 +1685,7 @@ mod comment_metadata {
             let key = output.cache_keys.ast.as_ref().unwrap();
             assert_eq!(
                 key.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v40"
+                "mizar-parser/surface-ast-v43"
             );
             let mut old = key.clone();
             old.parser_version.version = Arc::from("mizar-parser/surface-ast-v36");
