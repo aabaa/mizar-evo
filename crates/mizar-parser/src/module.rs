@@ -3,7 +3,7 @@ use crate::{
     cursor::is_reserved_word_token,
     diagnostic::{ExpectedToken, expected_token_diagnostic},
     event::SyntaxEvent,
-    grammar::Parser,
+    grammar::{AssertionBinding, Parser},
     path::ParsedPathNode,
     sync::{self, is_top_level_item_keyword},
 };
@@ -3064,6 +3064,12 @@ impl Parser {
         if self.is_identifier_at(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
+            if self.is_reserved_symbol_at(cursor, "[") {
+                let formals = self.parse_template_loci_at(cursor);
+                children.push(formals.id);
+                recovery_nodes.extend(formals.recovery_nodes);
+                cursor = formals.next_position;
+            }
         } else {
             self.diagnose_malformed_term_expression(cursor, "expected theorem label");
             self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
@@ -3185,7 +3191,11 @@ impl Parser {
             self.template_definition_depth -= 1;
         }
 
-        self.assertion_bindings.truncate(scope);
+        self.assertion_bindings
+            .extract_if(scope.., |(_, role)| {
+                *role != AssertionBinding::PublishedAlias
+            })
+            .for_each(drop);
         if self.is_end_keyword_at(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -3446,6 +3456,7 @@ impl Parser {
     }
 
     fn parse_property_mode_application_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+        self.qualified_constructor_next_at(position)?;
         let symbol = self.parse_qualified_symbol_at(position)?;
         let mut children = vec![symbol.id];
         let mut recovery_nodes = Vec::new();
@@ -4347,7 +4358,12 @@ impl Parser {
         }
         cursor = self.parse_required_statement_semicolon(cursor, &mut children);
         if self.diagnostics.len() == diagnostics && recovery_nodes.is_empty() {
-            self.assertion_bindings.push((head + 1, true));
+            let role = if local && self.is_reserved_word_at(position, "public") {
+                AssertionBinding::PublishedAlias
+            } else {
+                AssertionBinding::Type
+            };
+            self.assertion_bindings.push((head + 1, role));
         }
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::TypeAliasDeclaration,
@@ -4669,8 +4685,13 @@ impl Parser {
         // recovered declaration before parsing the next definition item.
         let scope = self.assertion_bindings.len();
         if self.diagnostics.len() == diagnostics && recovery_nodes.is_empty() {
+            let role = if type_formal {
+                AssertionBinding::Type
+            } else {
+                AssertionBinding::Shadow
+            };
             self.assertion_bindings
-                .extend(names.into_iter().map(|name| (name, type_formal)));
+                .extend(names.into_iter().map(|name| (name, role)));
         }
 
         cursor =
@@ -4856,7 +4877,7 @@ impl Parser {
         if let Some(type_expression) = self.parse_type_expression_at(position) {
             return Some(type_expression);
         }
-        if !(self.is_identifier_at(position) || self.is_user_symbol_at(position)) {
+        if !(self.is_identifier_at(position) || self.is_constructor_symbol_at(position)) {
             return None;
         }
         let mut cursor = position + 1;
@@ -10770,7 +10791,8 @@ impl Parser {
 
     fn shadow_assertion_type(&mut self, name: usize) {
         if !self.assertion_bindings.is_empty() {
-            self.assertion_bindings.push((name, false));
+            self.assertion_bindings
+                .push((name, AssertionBinding::Shadow));
         }
     }
 
@@ -10795,7 +10817,7 @@ impl Parser {
                 .iter()
                 .rev()
                 .find(|(name, _)| self.request.tokens[*name].text == self.request.tokens[head].text)
-                .is_some_and(|(_, is_type)| *is_type)
+                .is_some_and(|(_, role)| *role != AssertionBinding::Shadow)
         {
             if head == position {
                 return self.parse_template_type_expression_at(position);
@@ -15526,6 +15548,7 @@ impl Parser {
         }
         self.is_identifier_at(label_or_colon)
             && (self.is_reserved_symbol_at(label_or_colon + 1, ":")
+                || self.is_reserved_symbol_at(label_or_colon + 1, "[")
                 || self.can_start_formula_at(label_or_colon + 1)
                 || self.is_reserved_word_at(label_or_colon + 1, "by")
                 || self.is_reserved_word_at(label_or_colon + 1, "proof"))
@@ -17893,6 +17916,27 @@ impl Parser {
             .filter(|&end| !self.is_reserved_word_at(end - 1, "in"))
     }
 
+    fn qualified_constructor_next_at(&self, position: usize) -> Option<usize> {
+        self.qualified_symbol_next_at(position)
+            .filter(|&end| self.is_constructor_symbol_at(end - 1))
+    }
+
+    fn is_constructor_symbol_at(&self, position: usize) -> bool {
+        if !self.is_user_symbol_at(position) {
+            return false;
+        }
+        // §2.5.2: the lexer already excludes reserved words from UserSymbol.
+        // Only hyphenated constructor names may start with a digit or apostrophe.
+        let name = &self.request.tokens[position].text;
+        (name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || name.contains('-'))
+            && name.split('-').all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'\''))
+            })
+    }
+
     fn attribute_symbol_next_at(&self, position: usize) -> Option<usize> {
         self.attribute_symbol_plan_at(position)
             .map(|plan| plan.next_position)
@@ -17913,10 +17957,7 @@ impl Parser {
             prefix_segments.push((cursor, cursor + 1));
             cursor += 2;
         }
-        self.request
-            .tokens
-            .get(cursor)
-            .is_some_and(|token| token.kind == ParserTokenKind::UserSymbol)
+        self.is_constructor_symbol_at(cursor)
             .then_some(AttributeSymbolPlan {
                 prefix_segments,
                 final_symbol: cursor,
@@ -17925,18 +17966,13 @@ impl Parser {
     }
 
     fn is_attribute_symbol_prefix_at(&self, position: usize) -> bool {
-        self.request.tokens.get(position).is_some_and(|token| {
-            matches!(
-                token.kind,
-                ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
-            )
-        })
+        self.is_identifier_at(position) || self.is_constructor_symbol_at(position)
     }
 
     fn can_start_type_head_at(&self, position: usize) -> bool {
         self.is_reserved_word_at(position, "expr")
             || self.is_builtin_type_word_at(position)
-            || self.qualified_symbol_next_at(position).is_some()
+            || self.qualified_constructor_next_at(position).is_some()
     }
 
     fn can_parse_structure_constructor_after_symbol(&self, symbol_end: usize) -> bool {
@@ -18080,7 +18116,7 @@ impl Parser {
         if self.is_builtin_type_word_at(cursor) {
             return Some(cursor + 1);
         }
-        let mut cursor = self.qualified_symbol_next_at(cursor)?;
+        let mut cursor = self.qualified_constructor_next_at(cursor)?;
         if self.is_type_arguments_start_at(cursor) {
             cursor = self.type_arguments_end_at(cursor)?;
         }
