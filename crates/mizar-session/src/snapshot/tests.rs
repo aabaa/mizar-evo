@@ -1,7 +1,7 @@
 use super::{
     BuildSnapshot, DependencyArtifactRef, Edition, GeneratedSourceKind, ModulePath, PackageId,
-    RetentionReason, SnapshotError, SnapshotInput, SnapshotRegistry, SnapshotRegistryState,
-    SourceOrigin, SourceVersion, ToolchainInfo, WorkspaceRoot, sort_source_versions_canonical,
+    RetentionReason, SnapshotError, SnapshotInput, SnapshotRegistry, SourceOrigin, SourceVersion,
+    ToolchainInfo, WorkspaceRoot, sort_source_versions_canonical,
 };
 use crate::source::hash_text;
 use crate::{
@@ -11,8 +11,8 @@ use crate::{
     SourceRange, normalize_source_path,
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 static NEXT_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -1435,8 +1435,7 @@ fn repeated_acquire_lease_returns_unique_ids_and_counts_by_reason() {
 
 #[test]
 fn acquire_lease_allocates_lease_id_without_holding_registry_mutex() {
-    let registry = SnapshotRegistry::with_allocator(RegistryMutexProbeAllocator::new());
-    registry.allocator.bind_state(&registry.state);
+    let registry = RegistryMutexProbeAllocator::registry();
     let (snapshot, _) = registry
         .create_snapshot(request_id(), snapshot_input())
         .unwrap();
@@ -1458,6 +1457,16 @@ fn acquire_lease_allocates_lease_id_without_holding_registry_mutex() {
             .load(Ordering::Relaxed),
         1
     );
+}
+
+#[test]
+#[should_panic(expected = "registry mutex was held during lease id allocation")]
+fn lease_id_probe_detects_held_registry_mutex() {
+    let registry = RegistryMutexProbeAllocator::registry();
+    let _guard = registry.state.lock().unwrap();
+    registry
+        .allocate_lease(snapshot_id(1), RetentionReason::DiagnosticIndex)
+        .unwrap();
 }
 
 #[test]
@@ -2671,34 +2680,24 @@ impl SessionIdAllocator for CountingLeaseAllocator {
 #[derive(Debug)]
 struct RegistryMutexProbeAllocator {
     inner: InMemorySessionIdAllocator,
-    state: AtomicPtr<std::sync::Mutex<SnapshotRegistryState>>,
+    registry: Weak<SnapshotRegistry<Self>>,
     registry_mutex_available_checks: AtomicUsize,
 }
 
 impl RegistryMutexProbeAllocator {
-    fn new() -> Self {
-        Self {
-            inner: InMemorySessionIdAllocator::new(),
-            state: AtomicPtr::new(std::ptr::null_mut()),
-            registry_mutex_available_checks: AtomicUsize::new(0),
-        }
-    }
-
-    fn bind_state(&self, state: &std::sync::Mutex<SnapshotRegistryState>) {
-        self.state
-            .store(std::ptr::from_ref(state).cast_mut(), Ordering::Relaxed);
+    fn registry() -> Arc<SnapshotRegistry<Self>> {
+        Arc::new_cyclic(|registry| {
+            SnapshotRegistry::with_allocator(Self {
+                inner: InMemorySessionIdAllocator::new(),
+                registry: registry.clone(),
+                registry_mutex_available_checks: AtomicUsize::new(0),
+            })
+        })
     }
 
     fn record_registry_mutex_available(&self) {
-        let state = self.state.load(Ordering::Relaxed);
-        assert!(
-            !state.is_null(),
-            "registry mutex probe allocator was not bound to registry state"
-        );
-        // SAFETY: `bind_state` stores a pointer to this test's registry state,
-        // and the registry outlives every allocator call in the test.
-        let state = unsafe { &*state };
-        match state.try_lock() {
+        let registry = self.registry.upgrade().expect("test registry dropped");
+        match registry.state.try_lock() {
             Ok(_guard) => {
                 self.registry_mutex_available_checks
                     .fetch_add(1, Ordering::Relaxed);
