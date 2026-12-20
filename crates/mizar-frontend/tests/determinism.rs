@@ -2401,7 +2401,7 @@ mod comment_metadata {
             let key = output.cache_keys.ast.as_ref().unwrap();
             assert_eq!(
                 key.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v43"
+                "mizar-parser/surface-ast-v45"
             );
             let mut old = key.clone();
             old.parser_version.version = Arc::from("mizar-parser/surface-ast-v36");

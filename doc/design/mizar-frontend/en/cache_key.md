@@ -323,7 +323,7 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
-## Parser Cache Generation Allocation (v36-v43)
+## Parser Cache Generation Allocation (v36-v45)
 
 Parser cache generations are allocated centrally. Each number belongs to
 one change and is never reused.
@@ -336,11 +336,17 @@ one change and is never reused.
   and annotation recovery ownership changed the AST and diagnostics.
 - `mizar-parser/surface-ast-v41` - PR #242 fix round.
 - `mizar-parser/surface-ast-v42` - PR #221 fix round 6.
-- `mizar-parser/surface-ast-v43` - PR #208 fix round 5. Proofs now retain
-  standalone diagnostics in correctness clauses, including existence.
+- PR #208 fix round 5 (between v42 and v44, superseded by v45). Proofs
+  retain standalone diagnostics in correctness clauses, including existence.
   Damaged annotations recover inside the proof and preserve its closing
-  tokens. For identical source these changes invalidate earlier trees and
-  diagnostics. This branch uses v43 for `MIZAR_PARSER_CACHE_KEY_VERSION`.
+  tokens.
+- `mizar-parser/surface-ast-v44` - PR #238 fix round 2.
+- `mizar-parser/surface-ast-v45` - PR #208 fix round 6. Compared with round 5,
+  identical source can produce different ASTs or diagnostics for standalone
+  diagnostics in existence proofs, compound types on the right of type
+  aliases, and local aliases in Algorithm bodies. Scanning for closing
+  tokens after malformed diagnostics and recovering damaged annotations
+  also changed. This branch uses v45 for `MIZAR_PARSER_CACHE_KEY_VERSION`.
 
 ## Retained cache-key storage
 

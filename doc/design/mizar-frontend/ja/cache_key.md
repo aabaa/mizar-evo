@@ -249,7 +249,7 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
-## Parser Cache Generation Allocation (v36-v43)
+## Parser Cache Generation Allocation (v36-v45)
 
 parser cache の世代番号は中央で割り当てる。各番号は一つの変更だけに対応し、再利用しない。
 
@@ -261,11 +261,15 @@ parser cache の世代番号は中央で割り当てる。各番号は一つの�
   エラー回復の帰属が変わり、AST と診断が変化した。
 - `mizar-parser/surface-ast-v41` - PR #242 の修正。
 - `mizar-parser/surface-ast-v42` - PR #221 の第6回修正。
-- `mizar-parser/surface-ast-v43` - PR #208 の第5回修正。存在性を含む正当性条件の
-  証明内に単独の診断文を保持する。壊れたアノテーションのエラー回復も証明内で行い、
-  証明を閉じるトークンの帰属を保つ。同じソースでも AST と診断が変わるため、
-  以前の世代のキャッシュを無効にする。このブランチの
-  `MIZAR_PARSER_CACHE_KEY_VERSION` は v43 である。
+- PR #208 の第5回修正（v42 と v44 の間の世代。v45 で更新）。存在性を含む
+  正当性条件の証明内に単独の診断文を保持する。壊れたアノテーションの
+  エラー回復も証明内で行い、証明を閉じるトークンの帰属を保つ。
+- `mizar-parser/surface-ast-v44` - PR #238 の第2回修正。
+- `mizar-parser/surface-ast-v45` - PR #208 の第6回修正。存在証明内の単独の診断文、
+  型別名の右辺の複合型、Algorithm 本体のローカルな型別名について、第5回修正時と
+  同じソースでも AST や診断が変わり得る。壊れた診断文の後で閉じトークンを探す
+  処理と、壊れたアノテーションのエラー回復も変わった。このブランチの
+  `MIZAR_PARSER_CACHE_KEY_VERSION` は v45 である。
 
 ## 保持済みキャッシュキーの保存
 
