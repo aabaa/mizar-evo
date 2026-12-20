@@ -47,6 +47,12 @@ Architecture documents are numbered by reading order and design dependency, not 
 
 ## Cross-Cutting Concerns
 
+### Safe Rust
+
+All first-party Rust in every Cargo workspace member must use Safe Rust, including tests, examples, benchmarks and build scripts. The root `[workspace.lints.rust]` sets `unsafe_code = "forbid"`. Each new member must set `workspace = true` under `[lints]` in its `Cargo.toml`.
+
+The lint covers code that rustc checks in member targets. It gives no guarantee for external dependencies, the excluded `fuzz` workspace, expansions from external macros that escape linting, or generated code compiled separately. Mizar-evo’s `unsafe` keyword remains valid in language sources and fixtures.
+
 ### Memory Model
 
 Memory scalability is a cross-cutting design property rather than the responsibility of any single subsystem. The guiding principle — stated normatively for the language in [doc/spec/en/12.6.3](../../../spec/en/12.modules_and_namespaces.md#1263-memory-model) and [doc/spec/en/23.7.9](../../../spec/en/23.package_management_and_build_system.md#2379-memory-design-principles) — is: **keep interfaces and indexes resident; load proof bodies, traces, and detailed AI-facing data lazily, and never duplicate global indexes per import closure.**

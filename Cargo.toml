@@ -33,6 +33,7 @@ repository = "https://github.com/hanabishi/mizar-evo"
 
 [workspace.lints.rust]
 warnings = "deny"
+unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "deny"
