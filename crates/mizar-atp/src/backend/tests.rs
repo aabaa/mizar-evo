@@ -654,6 +654,18 @@ fn stdout_and_stderr_are_drained_after_retained_limit_and_hash_complete_streams(
     assert_eq!(limited.stderr().hash(), full.stderr().hash());
 }
 
+thread_local! {
+    static PIPE_STAGES: std::cell::RefCell<Option<Vec<(&'static str, Instant)>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn record_pipe_stage(stage: &'static str) {
+    PIPE_STAGES.with_borrow_mut(|stages| {
+        if let Some(stages) = stages {
+            stages.push((stage, Instant::now()));
+        }
+    });
+}
+
 #[test]
 fn descendant_held_output_pipe_returns_bounded_incomplete_and_never_proves() {
     let _guard = private_temp_guard();
@@ -663,6 +675,7 @@ fn descendant_held_output_pipe_returns_bounded_incomplete_and_never_proves() {
         "#!/bin/sh\ntrap '' HUP\n/bin/sleep 1 &\nprintf 'done'\n/bin/cat >/dev/null\nexit 0\n",
         true,
     );
+    PIPE_STAGES.set(Some(Vec::with_capacity(7)));
     let start = Instant::now();
     let result = run_backend(run_input(
         script,
@@ -672,8 +685,17 @@ fn descendant_held_output_pipe_returns_bounded_incomplete_and_never_proves() {
         BackendResourceLimits::new().with_kill_grace(Duration::from_millis(20)),
     ));
 
+    let finished = Instant::now();
+    let elapsed = finished - start;
+    // Keep formatting and output outside the original 500 ms interval.
+    let mut previous = start;
+    for (stage, end) in PIPE_STAGES.take().unwrap() {
+        eprintln!("{stage}={:?}", end - previous);
+        previous = end;
+    }
+    eprintln!("finish={:?} total={elapsed:?}", finished - previous);
     assert!(
-        start.elapsed() < Duration::from_millis(500),
+        elapsed < Duration::from_millis(500),
         "capture join should be bounded when descendants keep a pipe open"
     );
     assert_eq!(result.status(), BackendRunStatus::Unknown, "{result:?}");

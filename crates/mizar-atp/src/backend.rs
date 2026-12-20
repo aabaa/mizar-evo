@@ -2929,6 +2929,8 @@ fn run_backend_inner(input: BackendRunInput, require_vampire_version: bool) -> B
     if let Some(problem_file) = &temp_problem {
         args.push(problem_file.path().display().to_string());
     }
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("prepare");
     let stdin_file = if input.io_mode == BackendIoMode::Stdin {
         match PrivateProblemFile::create(input.encoded_problem.input_text()) {
             Ok(file) => Some(file),
@@ -2987,6 +2989,8 @@ fn run_backend_inner(input: BackendRunInput, require_vampire_version: bool) -> B
         None => None,
     };
 
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("stdin_staging");
     let execution = execute_process(ProcessRequest {
         executable: input.command.executable.clone(),
         args,
@@ -3324,6 +3328,8 @@ fn execute_process(request: ProcessRequest) -> ProcessExecution {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut diagnostics = Vec::new();
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("command_setup");
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -3346,6 +3352,8 @@ fn execute_process(request: ProcessRequest) -> ProcessExecution {
         }
     };
 
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("spawn");
     let stdout_handle = child
         .stdout
         .take()
@@ -3414,18 +3422,24 @@ fn execute_process(request: ProcessRequest) -> ProcessExecution {
         thread::sleep(poll_sleep_duration(start, request.timeout));
     }
 
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("child_exit_observed");
     let stdout = join_capture_reader(
         stdout_handle,
         "stdout",
         request.kill_grace,
         &mut diagnostics,
     );
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("stdout_join");
     let stderr = join_capture_reader(
         stderr_handle,
         "stderr",
         request.kill_grace,
         &mut diagnostics,
     );
+    #[cfg(all(test, unix))]
+    tests::record_pipe_stage("stderr_join");
     if stdout.incomplete() {
         diagnostics.push(BackendDiagnostic::new(
             "stdout_incomplete",
