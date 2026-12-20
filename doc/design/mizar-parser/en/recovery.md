@@ -46,8 +46,10 @@ Current behavior:
   `prefix_operator`, `postfix_operator`, `synonym`, and `antonym`. Later item
   grammar tasks expand or narrow this set when they add concrete dispatch.
   Reserved `draft` is also a boundary before `theorem` or `lemma`.
-  `conditional` is neither a recovery boundary nor a declaration modifier,
-  visibility target or item prefix. It remains a legal identifier and user symbol. At module
+  `conditional` remains a legal identifier and user symbol. For constructed
+  reserved-word tokens, module parsing preserves the placeholder boundary
+  and prefix handling unless a theorem or lemma role immediately follows.
+  Positional recovery takes precedence over status and visibility recognition. At module
   or definition scope, after optional visibility, `conditional` immediately
   before `theorem` or `lemma` triggers an unsupported modifier diagnostic on
   that token (identifier, user symbol or synthetic reserved word). Recovery skips the

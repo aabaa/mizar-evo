@@ -49,6 +49,70 @@ fn parser_recovers_to_draft_theorem_preserving_modifier_span() {
 }
 
 #[test]
+fn parser_preserves_reserved_conditional_placeholders_without_an_adjacent_role() {
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord};
+
+    let id = source_id(95);
+    let word = token(id, ReservedWord, "conditional", 0, 11);
+    for (tail, end, successor) in [
+        (vec![token(id, ReservedSymbol, ";", 11, 12)], 12, None),
+        (vec![], 11, None),
+        (
+            vec![
+                token(id, Identifier, "other", 12, 17),
+                token(id, ReservedSymbol, ";", 17, 18),
+            ],
+            18,
+            None,
+        ),
+        (
+            vec![
+                token(id, ReservedSymbol, ";", 12, 13),
+                token(id, ReservedWord, "theorem", 14, 21),
+                token(id, Identifier, "A", 22, 23),
+                token(id, ReservedSymbol, ":", 23, 24),
+                token(id, Numeral, "0", 25, 26),
+                token(id, ReservedSymbol, "=", 27, 28),
+                token(id, Numeral, "0", 29, 30),
+                token(id, ReservedSymbol, ";", 30, 31),
+            ],
+            13,
+            Some(range(id, 14, 31)),
+        ),
+    ] {
+        let missing_semicolon = tail.is_empty();
+        let mut tokens = vec![word.clone()];
+        tokens.extend(tail);
+        let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+        if missing_semicolon {
+            assert_eq!(
+                output.diagnostics,
+                [mizar_syntax::SyntaxDiagnostic::new(
+                    SyntaxDiagnosticCode::MissingSemicolon,
+                    "expected `;` before continuing at the next syntax boundary",
+                    range(id, 11, 11),
+                )
+                .with_recovery_note("insert `;` before continuing")]
+            );
+        } else {
+            assert!(output.diagnostics.is_empty());
+        }
+        let ast = output.ast.unwrap();
+        let list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+        let mut items = list.children.iter().map(|child| ast.node(*child).unwrap());
+        let placeholder = items.next().unwrap();
+        assert_eq!(placeholder.kind, SurfaceNodeKind::PlaceholderItem);
+        assert_eq!(placeholder.range, range(id, 0, end));
+        if let Some(expected) = successor {
+            let theorem = items.next().unwrap();
+            assert_eq!(theorem.kind, SurfaceNodeKind::TheoremItem);
+            assert_eq!(theorem.range, expected);
+        }
+        assert!(items.next().is_none());
+    }
+}
+
+#[test]
 fn parser_recovers_conditional_garbage_before_following_theorem() {
     use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
 

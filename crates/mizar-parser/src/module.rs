@@ -2973,7 +2973,13 @@ impl Parser {
         children.push(marker);
 
         let target_position = marker_position + 1;
-        let cursor = if self.is_visibility_target_start_at(target_position) {
+        let cursor = if let Some(recovery) =
+            self.recover_conditional_theorem(target_position, target_position, true)
+        {
+            children.push(recovery.id);
+            recovery_nodes.extend(recovery.recovery_nodes);
+            recovery.next_position
+        } else if self.is_visibility_target_start_at(target_position) {
             let target = if self.is_operator_declaration_start_at(target_position) {
                 let declaration = self.parse_operator_declaration_at(target_position);
                 ParsedItem {
@@ -2995,12 +3001,6 @@ impl Parser {
             children.push(target.id);
             recovery_nodes.extend(target.recovery_nodes);
             target.next_position
-        } else if let Some(recovery) =
-            self.recover_conditional_theorem(target_position, target_position, true)
-        {
-            children.push(recovery.id);
-            recovery_nodes.extend(recovery.recovery_nodes);
-            recovery.next_position
         } else {
             self.diagnose_malformed_visibility(target_position);
             let mut cursor = target_position;
@@ -15443,7 +15443,10 @@ impl Parser {
     fn is_theorem_status_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
             token.kind == ParserTokenKind::ReservedWord
-                && matches!(token.text.as_ref(), "open" | "assumed" | "draft")
+                && matches!(
+                    token.text.as_ref(),
+                    "open" | "assumed" | "draft" | "conditional"
+                )
         })
     }
 
@@ -15457,7 +15460,7 @@ impl Parser {
         match token.text.as_ref() {
             "theorem" | "lemma" | "infix_operator" | "prefix_operator" | "postfix_operator"
             | "synonym" | "antonym" => true,
-            "open" | "assumed" | "draft" => {
+            "open" | "assumed" | "draft" | "conditional" => {
                 self.request.tokens.get(position + 1).is_some_and(|next| {
                     next.kind == ParserTokenKind::ReservedWord
                         && matches!(next.text.as_ref(), "theorem" | "lemma")
@@ -18313,7 +18316,11 @@ impl Parser {
 
     fn is_top_level_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
+            // Constructed reserved words retain their placeholder boundary except
+            // before a role, where the modifier must reach positional recovery.
             is_top_level_item_keyword(token, self.request.tokens.get(position + 1))
+                || (self.is_reserved_word_at(position, "conditional")
+                    && self.theorem_role_position_at(position).is_none())
         })
     }
 
@@ -18328,7 +18335,7 @@ impl Parser {
             token.kind == ParserTokenKind::ReservedWord
                 && matches!(
                     token.text.as_ref(),
-                    "open" | "assumed" | "draft" | "private" | "public"
+                    "open" | "assumed" | "draft" | "conditional" | "private" | "public"
                 )
         })
     }

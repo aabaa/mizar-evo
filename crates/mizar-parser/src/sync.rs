@@ -186,6 +186,7 @@ fn has_statement_body_marker_before_boundary(cursor: &TokenCursor<'_>) -> bool {
         }
         if is_reserved_word_token(token, "end")
             || (token.kind == ParserTokenKind::ReservedSymbol && token.text.as_ref() == ";")
+            || is_reserved_word_token(token, "conditional")
             || is_top_level_item_keyword(token, cursor.token_at(cursor.position() + lookahead + 1))
         {
             return false;

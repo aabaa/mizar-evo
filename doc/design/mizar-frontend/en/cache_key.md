@@ -323,6 +323,23 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
+## Conditional Theorem Modifier Cache Assessment
+
+PR #221 advances the parser key from `mizar-parser/surface-ast-v36` to
+`mizar-parser/surface-ast-v38`. Generations are unique and ordered
+v36 → v37 (Z3 Parser P1, PR #238) → v38 (this change). This branch skips
+v37 by design. Both branches started independently from v36-era main.
+Whichever PR merges second keeps its assigned number. Retain both cache
+assessments after integration.
+
+With a clean-only AST store populated by `00bd5b1b`, v36 at `50a58be9`
+replayed stale clean trees for both a definition containing `conditional theorem`
+and an imported symbol before `lemma` in a definition. Cold parsing rejected
+both. Under v38 all 624 formerly clean offenders missed and reproduced the
+cold diagnostics and recovery trees. All 4,659 clean hits matched cold ASTs
+byte for byte. The token namespace, key format, storage policy and public API
+are unchanged.
+
 ## Retained cache-key storage
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` and

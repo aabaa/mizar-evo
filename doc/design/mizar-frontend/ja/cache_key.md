@@ -249,6 +249,22 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
+## conditional 定理修飾子のキャッシュ評価
+
+PR #221 ではパーサーキーを `mizar-parser/surface-ast-v36` から
+`mizar-parser/surface-ast-v38` に進める。世代番号は重複させず、
+v36 → v37（Z3 Parser P1、PR #238）→ v38（本変更）の順に割り当てる。
+このブランチでは意図的に v37 を飛ばす。両ブランチは v36 当時の main から
+独立に分岐した。どちらの PR が後でマージされても、その PR に割り当てた
+番号を維持し、統合後は両方のキャッシュ評価を残す。
+
+`00bd5b1b` で診断のない AST だけを保存し、`50a58be9` の v36 で再利用すると、
+定義内の `conditional theorem` と、定義内でインポートした記号が `lemma` の
+直前にある例の両方で、コールド解析では拒否される入力に対して古い正常な木が
+返った。v38 では以前は正常だった違反例 624 件すべてがミスとなり、診断と回復木は
+コールド解析と一致した。正常なヒット 4,659 件の AST もコールド解析とバイト単位で
+一致した。トークンの名前空間、キー形式、保存方針、公開 API に変更はない。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と
