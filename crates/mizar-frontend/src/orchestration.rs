@@ -3645,8 +3645,10 @@ mod tests {
 
     #[test]
     fn z3_p1_c2() {
+        let text = "claim C do theorem S[Q]: 0 = 0; end;";
+        let start = text.rfind("end").unwrap();
         let out = z3_frontend(
-            "claim C do theorem S[Q]: 0 = 0; end;",
+            text,
             Some((
                 SyntaxDiagnosticCode::UnrecoverableInput,
                 "unrecoverable_input",
@@ -3658,8 +3660,8 @@ mod tests {
             out.diagnostics[0].location,
             DiagnosticLocation::SourceRange(SourceRange {
                 source_id: out.source.source_id,
-                start: 32,
-                end: 35,
+                start,
+                end: start + "end".len(),
             })
         );
         assert!(out.diagnostics[0].secondary.is_empty());
