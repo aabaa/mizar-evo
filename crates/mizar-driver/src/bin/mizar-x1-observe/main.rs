@@ -217,7 +217,7 @@ fn x1_worker_byte_allowances() {
 fn x1_supervision_and_comparator() {
     // Exercise the embedded supervisor with virtual deadlines and no backend.
     let script = include_str!("supervisor.py");
-    let (lib, _) = script.split_once("signal.signal(").unwrap();
+    let (lib, _) = script.split_once("try:\n    config =").unwrap();
     let check = r##"
 identity = 'fixture'
 item=dict(production='generated', semantic='fixture', present=True, authority={}, record={}, parent={},
@@ -562,7 +562,7 @@ stop.clear()
 failures.clear()
 
 script=(output.parent/'supervisor.py').read_text()
-split=script.index('signal.signal(')
+split=script.index('try:\n    config =')
 # T3. Inject only the secondary fault or the balance/clock at the pipe boundary.
 for mode in ('term-retained','term-deadline','term-cleanup','term-launch'):
     folder=output/mode
@@ -903,6 +903,7 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),('W
         expected.append((run,9999999,-9))
     if left=='interrupted':
         assert len(attempts)==2 and attempts[0]==attempts[1]
+        assert end['cancelled'] and end['failures']==["OSError('int')"]
     if left in faults:
         assert end['failures']==["OSError('short record write')" if left=='short' else "OSError('int')"]
         data=attempts[0][3]
@@ -912,7 +913,8 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),('W
     if sorted(actual)!=sorted(expected):
         lost.append((run,left))
 
-# A rolled-back exclusive exit must still resolve every suffix reference.
+# A rolled-back exit must still resolve every reference, even if repeated
+# notifications arrive inside stop publication while its condition is locked.
 folder=output/'exit-short'
 sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
 probe={}
@@ -924,23 +926,71 @@ opened=Path.open
 faulted=[]
 def transient(path,*args,**kwargs):
     f=opened(path,*args,**kwargs)
-    if path.name in ('cleanup.jsonl','exit.json') and path.name not in faulted:
+    if path.name in ('cleanup.jsonl','.exit.pending') and path.name not in faulted:
         faulted.append(path.name)
         write=f.write
         f.write=lambda b: write(b[:15])
     return f
-with patch.object(Path,'open',transient):
+condition=probe['stop']._cond
+notify=condition.notify_all
+def interrupt_stop():
+    if '.exit.pending' in faulted:
+        assert condition._lock.locked()
+        os.kill(os.getpid(),signal.SIGTERM)
+        os.kill(os.getpid(),signal.SIGINT)
+    notify()
+import faulthandler
+faulthandler.dump_traceback_later(5,exit=True)
+with patch.object(Path,'open',transient), patch.object(condition,'notify_all',interrupt_stop):
     try:
         exec(sweep,probe)
     except SystemExit as exit:
         assert exit.code==1
-assert faulted==['cleanup.jsonl','exit.json']
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+assert faulted==['cleanup.jsonl','.exit.pending']
 end=decode((folder/'exit.json').read_bytes())
 check_terminal(folder,end,keys)
-assert end['failures']==["RuntimeError('backend pin')"] and end['cleanup_errors']==1
+assert end['cancelled'] and end['failures']==["RuntimeError('backend pin')"] and end['cleanup_errors']==1
 assert probe['used']==sum(p.stat().st_size for p in folder.iterdir())
 assert [(r['run'],c['exit']) for r in map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines())
         for c in r['reaped']]==[('W1',0)]
+
+# No success through expiry at close, or readable proposal on failed rollback.
+for mode in ('sweep','close','truncate','unlink'):
+    folder=output/('decision-'+mode)
+    sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
+    probe={}
+    exec(script[:split],probe)
+    probe.update(identity=pin,finished=set(keys))
+    path=folder/'exit.json'
+    def delayed(p,*args,**kwargs):
+        f=opened(p,*args,**kwargs)
+        close=f.close
+        def finish():
+            close()
+            if mode in ('sweep','close'):
+                probe['deadline']=time.monotonic_ns()
+            else:
+                os.kill(os.getpid(),signal.SIGTERM)
+        if p.name==('cleanup.jsonl' if mode=='sweep' else '.exit.pending'):
+            f.close=finish
+        return f
+    def uncertain(*args):
+        raise OSError(errno.EIO,'rollback')
+    with patch.object(Path,'open',delayed), patch.object(os,'truncate',uncertain if mode=='truncate' else os.truncate), \
+            patch.object(Path,'unlink',uncertain if mode=='unlink' else Path.unlink):
+        try:
+            exec(sweep,probe)
+        except SystemExit as exit:
+            assert exit.code==1 and mode in ('sweep','close')
+        except OSError as exc:
+            assert exc.errno==errno.EIO and 'exit.json' in probe['uncertain']
+    if mode in ('sweep','close'):
+        end=decode(path.read_bytes())
+        assert end['exit']==1 and not end['artifact_complete'] and 'aggregate deadline' in end['failures'][0]
+    else:
+        assert not path.exists() and probe['used']>=(folder/'.exit.pending').stat().st_size
 
 # A failed rollback must keep the charge even for a non-OS exception.
 folder=output/'rollback'

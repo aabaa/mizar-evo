@@ -13,6 +13,19 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
+# Never enter Event.set (or any other lock) from an interrupted thread.
+cancelled = False
+
+
+def cancel(signum, frame):
+    global cancelled
+    cancelled = True
+
+
+signal.signal(signal.SIGTERM, cancel)
+signal.signal(signal.SIGINT, cancel)
+started = time.time_ns()
+begin_ns = time.monotonic_ns()
 exe, stage, output, bindings = map(Path, sys.argv[1:5])
 plan = json.loads(sys.argv[5])
 limits = plan['limits']
@@ -24,9 +37,9 @@ terminal_floor = exit_bound + compact_bound * len(runs) * len(inventory)
 graphs = list(dict.fromkeys(t['graph'] for t in inventory))
 env = {k: os.environ[k] for k in ('HOME', 'PATH', 'CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS') if k in os.environ}
 env.update(CARGO_NET_OFFLINE='true', LC_ALL='C', MALLOC_ARENA_MAX='1')
-started = time.time_ns()
-deadline = time.monotonic_ns() + limits['experiment_ns']
+deadline = begin_ns + limits['experiment_ns']
 output.mkdir(exist_ok=False)
+libc = ctypes.CDLL(None, use_errno=True)
 lock = threading.RLock()
 used = 0
 live = set()
@@ -154,30 +167,46 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
         if budget and size > budget.left[meter]:
             raise RuntimeError(f'{meter} ceiling')
         data = encode(obj)
-        path = output/name
-        path.parent.mkdir(parents=True, exist_ok=True)
+        decision = name == 'exit.json'
+        path = output/('.exit.pending' if decision else name)
         offset = None
+        # Final accounting can outlive the experiment. Bound even a wedged
+        # filesystem with a last-resort process alarm, never a lock-taking handler.
+        if final:
+            signal.alarm(5)
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             with path.open('ab' if append else 'xb') as file:
                 offset = file.tell() if append else 0
                 if file.write(data) != size:
                     raise OSError('short record write')
-            # A successful decision commits only after close and this stop check.
-            if name == 'exit.json' and not obj['exit'] and stop.is_set():
-                raise cancelled_exit
+            if decision:
+                # Decide after all data I/O and close, then atomically publish
+                # without replacing another writer (AT_FDCWD, RENAME_NOREPLACE).
+                publish = libc.renameat2
+                source, target = os.fsencode(path), os.fsencode(output/name)
+                if not obj['exit'] and time.monotonic_ns() >= deadline:
+                    raise expired_exit
+                if cancelled and not obj.get('cancelled'):
+                    raise cancelled_exit
+                if publish(-100, source, -100, target, 1):
+                    raise OSError(ctypes.get_errno(), 'exit publication')
         except BaseException:
             # A failed flush or close may already have appended bytes. Only
             # release the reservation for retry after restoring the old EOF.
             if offset is not None:
                 try:
                     os.truncate(path, offset)
-                    if name == 'exit.json':
+                    if decision:
                         path.unlink()  # Only our rolled-back exclusive creation.
                 except BaseException:
                     uncertain.add(name)
                     used += size
                     raise
             raise
+        finally:
+            if final:
+                signal.alarm(0)
         used += size
         if budget:
             budget.debit(meter, size)
@@ -186,11 +215,20 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
 
 def remaining(end):
     left = (min(deadline, end)-time.monotonic_ns())/1e9
-    if stop.is_set():
+    if cancelled or stop.is_set():
         raise RuntimeError('cancelled')
     if left <= 0:
         raise TimeoutError('aggregate deadline' if deadline <= end else 'obligation wall deadline')
     return left
+
+
+def wait_for(operation, end):
+    while True:
+        try:
+            return operation(timeout=min(.1, remaining(end)))
+        except subprocess.TimeoutExpired:
+            if end < deadline and time.monotonic_ns() >= end:
+                raise
 
 
 def terminate(child):
@@ -199,11 +237,17 @@ def terminate(child):
         os.killpg(child.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    child.wait()
+    until = time.monotonic() + 5
+    child.wait(timeout=5)
     # The supervisor is a subreaper. Collect even an interrupted backend.
     while True:
         try:
-            pid, status = os.waitpid(-child.pid, 0)
+            pid, status = os.waitpid(-child.pid, os.WNOHANG)
+            if not pid:
+                if time.monotonic() >= until:
+                    raise TimeoutError('descendant reap')
+                time.sleep(.01)
+                continue
             reaped.append(dict(pid=pid, exit=os.waitstatus_to_exitcode(status), group=child.pid))
         except ChildProcessError:
             break
@@ -216,11 +260,11 @@ def cleanup(run):
     exits = waited.get(run, [])
     try:
         for child in list(live):
-            if run is None or stop.is_set():
+            if run is None or cancelled or stop.is_set():
                 terminate(child)
             elif run != 'W1':
                 child.stdin.close()
-                child.wait(timeout=remaining(deadline))
+                wait_for(child.wait, deadline)
                 exits.append(dict(pid=child.pid, exit=child.returncode))
                 waited[run] = exits
                 live.discard(child)
@@ -231,7 +275,7 @@ def cleanup(run):
         pending_backend.clear()
         record = dict(run=run, plan=identity, start_utc_ns=begin, end_utc_ns=time.time_ns(),
                       children=exits, reaped=reaped)
-        final = run is None or stop.is_set()
+        final = run is None or cancelled or stop.is_set()
         if json_size(record)+1 > min(65536, limits['retained']-used-terminal_floor):
             raise RuntimeError('terminal cleanup space')
         before = used
@@ -332,7 +376,7 @@ def capture(child, request, budget):
                 logs.extend(packet)
             if request is not None and logs.endswith(b'\n'):
                 break
-    status = child.wait(timeout=remaining(deadline)) if request is None else child.poll()
+    status = wait_for(child.wait, deadline) if request is None else child.poll()
     if not out or (request is not None and status is not None):
         raise RuntimeError(f'child stopped {status}: stderr bytes={len(err)} sha256={digest(err)}')
     if budget:
@@ -459,6 +503,7 @@ def compare(run, index, trial, item, native, position):
 
 @stop_on_error()
 def execute(run, pool, workers, sources, warm):
+    remaining(deadline)
     native = pool.submit(inspect,'native',run)
     parents = {}
     spool = []
@@ -554,25 +599,21 @@ def execute(run, pool, workers, sources, warm):
 def seal_inputs():
     hashes = {}
     for path in [exe,backend,bindings,*sorted(stage.rglob('*'))]:
+        remaining(deadline)
         if path.is_file():
             hashes[str(path)]=digest(path.read_bytes())
     return hashes
 
 
-def cancel(*_):
-    stop.set()
-
-
-signal.signal(signal.SIGTERM,cancel)
-signal.signal(signal.SIGINT,cancel)
 identity=None
 active_run=None
 workers=[]
 try:
     config = json.loads(bindings.read_bytes())
+    remaining(deadline)
     identity=digest(encode([config,plan]))
     store('inventory.json',dict(plan=identity,inventory=inventory,runs=runs,limits=limits))
-    if ctypes.CDLL(None).prctl(36,1,0,0,0)!=0:  # PR_SET_CHILD_SUBREAPER
+    if libc.prctl(36,1,0,0,0)!=0:  # PR_SET_CHILD_SUBREAPER
         raise RuntimeError('cannot enforce descendant reaping')
     if len({tuple(t['order'][:-1]) for t in inventory})>limits['obligations']:
         raise RuntimeError('inventory ceiling')
@@ -585,14 +626,16 @@ try:
         raise RuntimeError('executable drift')
     if {str(p.relative_to(stage)):hashes[str(p)] for p in stage.rglob('*') if p.is_file()}!=config['inputs']:
         raise RuntimeError('staging drift')
+    remaining(deadline)
     active_run='W1'
-    with subprocess.Popen([backend,'--version'],env={},start_new_session=True,
-                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as probe:
-        try:
-            version,probe_stderr=probe.communicate(timeout=5)
-        finally:
-            terminate(probe)
-            reaped[-1]['role']='version'
+    probe = subprocess.Popen([backend,'--version'],env={},start_new_session=True,
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        version,probe_stderr=wait_for(probe.communicate, time.monotonic_ns()+5_000_000_000)
+    finally:
+        terminate(probe)
+        reaped[-1]['role']='version'
+    remaining(deadline)
     if probe.returncode or not version.startswith(b'Vampire 4.9 '):
         raise RuntimeError('backend pin')
     warm=inspect('project','W1')
@@ -676,25 +719,34 @@ finally:
         unwritten = len(missing)
     finally:
         cancelled_exit = RuntimeError('cancelled')
+        expired_exit = TimeoutError('aggregate deadline')
         retry = True
         while True:
-            if stop.is_set() and not failures:
-                fail(RuntimeError('cancelled'))
+            if not failures:
+                if cancelled or stop.is_set():
+                    fail(cancelled_exit)
+                elif time.monotonic_ns() >= deadline:
+                    fail(expired_exit)
             decision = dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
                 failures=[f'{kind}({detail!r})' for kind,detail in failures],measured=len(finished),
                 missing=len(missing),retained_before_exit=used,cleanup_errors=cleanup_errors,
                 row_errors=row_errors,unwritten=unwritten,
                 artifact_complete=not failures and not missing,review='independent N1 pending',
                 limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD'])
+            if failures and cancelled:
+                decision['cancelled'] = True
             before = used
             try:
                 store('exit.json',decision,final=True)
                 break
             except BaseException as exc:
-                # Cancellation can veto success once. Allow one storage fault,
-                # and only if no decision was committed or left uncertain.
-                if used != before or not retry:
+                # A new cancellation fact or expiry invalidates the proposal
+                # independently of the one unchanged-charge storage retry.
+                if used != before:
                     raise
+                if exc is not cancelled_exit and exc is not expired_exit:
+                    if not retry:
+                        raise
+                    retry = False
                 fail(exc)
-                retry = exc is cancelled_exit
 sys.exit(int(bool(failures)))
