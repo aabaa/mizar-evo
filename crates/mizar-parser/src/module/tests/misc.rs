@@ -782,7 +782,11 @@ fn parser_rejects_conditional_theorem_modifier() {
                 };
                 assert!(
                     output.diagnostics.iter().any(|diagnostic| {
-                        diagnostic.code == expected && diagnostic.primary == conditional
+                        diagnostic.code == expected
+                            && diagnostic.primary == conditional
+                            && diagnostic.message.contains("unsupported")
+                            && diagnostic.message.contains("conditional")
+                            && diagnostic.message.contains("theorem modifier")
                     }),
                     "{kind:?} {visibility:?} {role}: {:?}",
                     output.diagnostics

@@ -47,9 +47,11 @@ Current behavior:
   grammar tasks expand or narrow this set when they add concrete dispatch.
   Reserved `draft` is also a boundary before `theorem` or `lemma`.
   `conditional` is neither a recovery boundary nor a declaration modifier,
-  visibility target or item prefix. Ordinary source uses it as an identifier;
-  synthetic reserved-token prefixes are diagnosed and skipped by generic
-  recovery. A following recovered theorem/lemma node is not successful parsing.
+  visibility target or item prefix. It remains a legal identifier. At module
+  or definition scope, after optional visibility, `conditional` immediately
+  before `theorem` or `lemma` triggers an unsupported modifier diagnostic on
+  that token (identifier or synthetic reserved word). Recovery skips the
+  declaration including its proof and emits no theorem or lemma item.
   The only theorem/lemma modifiers are `draft`, `open`, and `assumed`
   ([grammar.md](./grammar.md));
 - missing `end` for block-like keywords is diagnosed at EOF when the parser's

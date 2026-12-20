@@ -47,8 +47,10 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   文法タスクが concrete dispatch を追加するときに、この集合を拡張または絞り込む。
   予約語 `draft` も `theorem` または `lemma` の直前では境界になる。
   `conditional` は回復境界でも宣言修飾子・visibility target・item prefix でもない。
-  通常ソースでは識別子として使用し、合成予約語の prefix は汎用回復で診断して
-  スキップする。後続の定理・補題ノードを回復しても正常解析とは扱わない。
+  識別子としては引き続き使用できる。モジュール直下と定義ブロック内では、任意の
+  可視性指定に続く `theorem` または `lemma` の直前に `conditional` がある場合、
+  識別子と合成予約語のどちらでもそのトークンに未対応の修飾子という診断を出す。
+  回復時は証明を含む宣言全体をスキップし、定理・補題の項目を生成しない。
   定理・補題の修飾子は `draft`、`open`、`assumed` の3種のみ
   （[grammar.md](./grammar.md)）。
 - 利用可能な `end` token を対応付けた後も parser の block stack が開いている場合、

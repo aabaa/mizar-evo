@@ -2995,6 +2995,12 @@ impl Parser {
             children.push(target.id);
             recovery_nodes.extend(target.recovery_nodes);
             target.next_position
+        } else if let Some(recovery) =
+            self.recover_conditional_theorem(target_position, target_position, true)
+        {
+            children.push(recovery.id);
+            recovery_nodes.extend(recovery.recovery_nodes);
+            recovery.next_position
         } else {
             self.diagnose_malformed_visibility(target_position);
             let mut cursor = target_position;
@@ -4429,7 +4435,10 @@ impl Parser {
         if self.is_visibility_marker_at(position) && self.is_notation_alias_start_at(position + 1) {
             return Some(self.parse_visible_notation_alias_at(position));
         }
-        if let Some(item) = self.parse_theorem_item(position) {
+        let visible = self.is_visibility_marker_at(position);
+        if let Some(item) = self.parse_theorem_item(position).or_else(|| {
+            self.recover_conditional_theorem(position, position + usize::from(visible), visible)
+        }) {
             return Some(ParsedTypeNode {
                 id: item.id,
                 next_position: item.next_position,
@@ -13606,7 +13615,44 @@ impl Parser {
         }
     }
 
+    fn recover_conditional_theorem(
+        &mut self,
+        position: usize,
+        modifier: usize,
+        visible: bool,
+    ) -> Option<ParsedItem> {
+        let token = self.request.tokens.get(modifier)?;
+        let role = modifier + 1;
+        if !matches!(
+            token.kind,
+            ParserTokenKind::Identifier | ParserTokenKind::ReservedWord
+        ) || token.text.as_ref() != "conditional"
+            || !(self.is_reserved_word_at(role, "theorem")
+                || self.is_reserved_word_at(role, "lemma"))
+        {
+            return None;
+        }
+        let code = if visible {
+            SyntaxDiagnosticCode::MalformedVisibility
+        } else {
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        };
+        self.diagnostics.push(SyntaxDiagnostic::new(
+            code,
+            "unsupported theorem modifier `conditional`",
+            token.span,
+        ));
+        // Start at the role so it cannot become a separate declaration during recovery.
+        let end = self.definition_content_placeholder_end(role);
+        self.emit_malformed_tail_recovery(position, end)
+    }
+
     fn recover_unexpected_top_level_tokens(&mut self, position: usize) -> ParsedItem {
+        if let Some(item) =
+            self.recover_conditional_theorem(position, self.skip_annotations(position), false)
+        {
+            return item;
+        }
         let mut cursor = position;
         let prefixed_head = self
             .item_head_position(position)
