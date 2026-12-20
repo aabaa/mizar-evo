@@ -1585,20 +1585,25 @@ pub fn native_algorithm_vc_from_storage_bytes(
         return Ok(None);
     }
     let generation = mizar_vc::vc_ir::GenerationSchemaVersion::new(generation);
-    let schema = mizar_vc::vc_ir::VcSchemaVersion::new(schema);
     let Some(core) = native_algorithm_core_from_storage_bytes(fields[2], source_id, module)? else {
         return Ok(None);
     };
     if super::core::requires_algorithm_core_v2(&core) {
         return Ok(None);
     }
+    regenerate_stored_algorithm_vcs(&core, snapshot, &generation, schema).map(Some)
+}
+
+fn regenerate_stored_algorithm_vcs(
+    core: &mizar_core::core_ir::CoreIr,
+    snapshot: mizar_session::BuildSnapshotId,
+    generation: &mizar_vc::vc_ir::GenerationSchemaVersion,
+    schema: &str,
+) -> Result<mizar_vc::vc_ir::VcSet, String> {
+    let schema = mizar_vc::vc_ir::VcSchemaVersion::new(schema);
     mizar_vc::generator::generate_source_algorithm_postconditions(
-        &core,
-        snapshot,
-        &generation,
-        &schema,
+        core, snapshot, generation, &schema,
     )
-    .map(Some)
 }
 
 /// Replays v2 raw obligations against authoritative current syntax, never proof evidence.
@@ -1633,12 +1638,11 @@ pub fn native_algorithm_vc_v2_from_storage_bytes(
     }
     let generation =
         mizar_vc::vc_ir::GenerationSchemaVersion::new(mizar_vc::generator::ALGORITHM_GENERATION_V2);
-    let schema = mizar_vc::vc_ir::VcSchemaVersion::new(mizar_vc::generator::ALGORITHM_VC_V2);
-    let vcs = mizar_vc::generator::generate_source_algorithm_postconditions(
+    let vcs = regenerate_stored_algorithm_vcs(
         &core,
         snapshot,
         &generation,
-        &schema,
+        mizar_vc::generator::ALGORITHM_VC_V2,
     )?;
     let replayed =
         native_algorithm_vc_storage_bytes(ast, module, &core, &vcs, snapshot, &generation)?;

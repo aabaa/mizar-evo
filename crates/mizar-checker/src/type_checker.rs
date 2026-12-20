@@ -27609,10 +27609,18 @@ fn projected_binding_kind(kind: SourceVariableBindingKind) -> BindingKind {
 }
 
 #[cfg(test)]
-thread_local! {
-    static REDIRECT_READ: std::cell::Cell<Option<TypedNodeId>> = const { std::cell::Cell::new(None) };
-    static REDIRECT_TRANSLATION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+mod read_redirects {
+    use super::TypedNodeId;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static REDIRECT_READ: Cell<Option<TypedNodeId>> = const { Cell::new(None) };
+        pub(super) static REDIRECT_TRANSLATION: Cell<Option<usize>> = const { Cell::new(None) };
+    }
 }
+
+#[cfg(test)]
+use read_redirects::{REDIRECT_READ, REDIRECT_TRANSLATION};
 
 #[cfg(test)]
 fn translate_algorithm_read(offset: usize, original: BindingId) -> BindingId {

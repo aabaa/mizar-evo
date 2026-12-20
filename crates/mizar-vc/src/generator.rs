@@ -1982,7 +1982,7 @@ pub fn generate_source_algorithm_postconditions(
             if node
                 .kind
                 .as_str()
-                .starts_with("Token(SurfaceToken { kind: Identifier,")
+                .starts_with("Token(SurfaceToken \x7b kind: Identifier,")
                 && let mizar_session::SourceAnchor::Range(span) = node.anchor
             {
                 declarations.insert((span.start, span.end), node.kind.as_str());
