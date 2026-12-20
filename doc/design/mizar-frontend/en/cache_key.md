@@ -383,3 +383,18 @@ type is involved. Existing stable hashes and key version constants do not change
 Inline tests pin fixed wire fields and all context tags independently of the encoder, preserve
 all keys and stable hashes (including absent AST, opaque versions and nonuniform plans), and
 reject malformed, noncanonical, oversized, path-mismatched and out-of-range inputs.
+
+## Parse-free restart (accepted inherited property)
+
+Fresh-process restart is not parse-free in this design. Before a retained
+record is accepted as a hit, its actual AST presence, clean diagnostics and
+exact expected storage are checked against an independently expected output,
+and a second analysis validates publication even on a hit. Both validation
+calls are inherited from v37. The cache key itself is predictable from token
+identity, parser version, inputs and edition, but the SourceLoad and store
+paths supply no independent output commitment, and retained ReadOnly reuse
+needs a live oracle. This is recorded as an accepted inherited property of
+the current replay design (owner decision 2026-12-21, registry
+`G-MIZAR-238-PARSEFREE-20261220`). A parse-free restart would require a
+separately approved persistent validation design; no code, key version,
+golden or storage change follows from this record.
