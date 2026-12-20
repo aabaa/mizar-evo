@@ -5,29 +5,21 @@ impl Parser {
         &mut self,
         position: usize,
     ) -> ParsedAnnotationPrefix {
-        self.parse_annotations_at(position, false)
-    }
-
-    pub(super) fn parse_annotations_at(
-        &mut self,
-        position: usize,
-        stop_at_item: bool,
-    ) -> ParsedAnnotationPrefix {
         let mut children = Vec::new();
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
 
+        let diagnostics = self.diagnostics.len();
         while let Some(annotation) = self.parse_annotation_at(cursor) {
             let made_progress = annotation.next_position > cursor;
             cursor = annotation.next_position;
             children.push(annotation.id);
             recovery_nodes.extend(annotation.recovery_nodes);
             // A broken prefix can stop exactly at the next item's annotations.
-            if !made_progress
-                || (stop_at_item
-                    && !recovery_nodes.is_empty()
-                    && (self.is_annotation_start_at(cursor) || self.is_item_start_at(cursor)))
-            {
+            if self.diagnostics.len() != diagnostics && recovery_nodes.is_empty() {
+                self.push_malformed_annotation(cursor, &mut children, &mut recovery_nodes);
+            }
+            if !made_progress || !recovery_nodes.is_empty() {
                 break;
             }
         }
@@ -279,6 +271,33 @@ impl Parser {
         }
     }
 
+    fn recover_annotation_arguments(
+        &mut self,
+        opener: usize,
+        cursor: usize,
+        children: &mut Vec<SurfaceBuilderNodeId>,
+        recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
+    ) -> usize {
+        if (!recovery_nodes.is_empty() || !self.is_reserved_symbol_at(cursor, ")"))
+            && let Some((close, _)) = self.predicate_parentheses_end_at(opener)
+            && cursor < close
+            && !(cursor..close).any(|i| {
+                self.is_end_keyword_at(i)
+                    || self.is_annotation_recovery_host_boundary_at(
+                        i,
+                        AnnotationDelimitedListBoundary::ProofHintOption,
+                    )
+            })
+            && let Some(tail) = self.emit_malformed_tail_recovery(cursor, close)
+        {
+            self.diagnose_malformed_annotation(cursor, "unexpected annotation arguments");
+            children.push(tail.id);
+            recovery_nodes.extend(tail.recovery_nodes);
+            return close;
+        }
+        cursor
+    }
+
     pub(super) fn parse_required_annotation_argument_list_at(
         &mut self,
         position: usize,
@@ -310,6 +329,8 @@ impl Parser {
             }
         }
 
+        cursor =
+            self.recover_annotation_arguments(position, cursor, &mut children, &mut recovery_nodes);
         if self.is_reserved_symbol_at(cursor, ")") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -346,13 +367,17 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
 
-        if self.annotation_argument_requirement_matches(position, requirement) {
+        let boundary = self.is_annotation_argument_list_boundary_at(
+            position,
+            AnnotationDelimitedListBoundary::Argument,
+        );
+        if !boundary && self.annotation_argument_requirement_matches(position, requirement) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         } else {
             self.diagnose_malformed_annotation(cursor, missing_message);
             self.push_missing_annotation_argument(cursor, &mut children, &mut recovery_nodes);
-            if self.is_annotation_argument_token_at(cursor) {
+            if !boundary && self.is_annotation_argument_token_at(cursor) {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
             }
@@ -452,6 +477,8 @@ impl Parser {
             self.push_missing_annotation_argument(cursor, &mut children, &mut recovery_nodes);
         }
 
+        cursor =
+            self.recover_annotation_arguments(position, cursor, &mut children, &mut recovery_nodes);
         if self.is_reserved_symbol_at(cursor, ")") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -628,6 +655,12 @@ impl Parser {
             self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
         }
 
+        cursor = self.recover_annotation_arguments(
+            position + 1,
+            cursor,
+            &mut children,
+            &mut recovery_nodes,
+        );
         if self.is_reserved_symbol_at(cursor, ")") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -671,7 +704,14 @@ impl Parser {
             children.push(node.id);
             recovery_nodes.extend(node.recovery_nodes);
         } else {
-            self.diagnose_malformed_annotation(cursor, missing_message);
+            if recovery_nodes.is_empty()
+                || self.is_end_keyword_at(cursor)
+                || self.is_semicolon_at(cursor)
+                || self.is_annotation_start_at(cursor)
+                || cursor == self.request.tokens.len()
+            {
+                self.diagnose_malformed_annotation(cursor, missing_message);
+            }
             let recovery = self.add_missing_statement(cursor);
             children.push(recovery);
             recovery_nodes.push(recovery);

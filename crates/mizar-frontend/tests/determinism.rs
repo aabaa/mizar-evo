@@ -1043,6 +1043,722 @@ mod comment_metadata {
     }
 
     #[test]
+    fn explicit_sorry_inherits_only_draft_and_open_theorem_owners() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let check = |text: &str, valid| {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert_eq!(
+                output.diagnostics.is_empty(),
+                valid,
+                "{text} {:?}",
+                output.diagnostics
+            );
+            if valid {
+                let ast = output.ast.unwrap();
+                for (at, _) in text.match_indices("sorry;") {
+                    assert!(
+                        ast.node_views().any(|n| n.syntax_kind() == StatementItem
+                            && n.range().start == at
+                            && n.range().end == at + 6
+                            && n.child_views().filter(|c| c.syntax_kind() == Token).count() == 2),
+                        "{text}"
+                    );
+                }
+            }
+        };
+        for status in ["draft", "open"] {
+            for role in ["theorem", "lemma"] {
+                for body in [
+                    "thus thesis;",
+                    "sorry;",
+                    "@eval(z) sorry;",
+                    "type A = set; sorry;",
+                    "@show_type(z) type A = set; @show_resolution sorry;",
+                    "now sorry; end;",
+                    "hereby sorry; end;",
+                    "per cases; case thesis; sorry; end;",
+                    "per cases; suppose thesis; sorry; end;",
+                    "Law: z = z proof sorry; end;",
+                    "thus thesis proof sorry; end;",
+                    "hence thesis proof sorry; end;",
+                    "reconsider x as set proof sorry; end;",
+                ] {
+                    check(
+                        &format!("{status} {role} P: z = z proof {body} end;\n"),
+                        true,
+                    );
+                }
+                check(
+                    &format!("definition {status} {role} P[X,Y]: thesis proof sorry; end; end;"),
+                    true,
+                );
+                check(
+                    &format!("public {status} {role} P: thesis proof sorry; end;"),
+                    true,
+                );
+            }
+        }
+        for text in [
+            "theorem P: thesis proof sorry; end;",
+            "assumed lemma P: thesis proof sorry; end;",
+            "draft theorem P: thesis proof then sorry; end;",
+            "open lemma L: thesis proof sorry end;",
+            "open theorem P: thesis proof sorry; end; theorem Q: thesis proof sorry; end;",
+            "definition existence proof sorry; end; end;",
+            "registration reduce X: f(z) to z; reducibility proof sorry; end; end;",
+            "definition algorithm f() do return z proof sorry; end; end; end;",
+        ] {
+            check(text, false);
+        }
+    }
+
+    #[test]
+    fn compound_alias_arguments_keep_their_declaration_and_host() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let check = |text: &str, host| {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            let at = text.find("type A").unwrap();
+            assert_eq!(owner(&ast, TypeAliasDeclaration, at), Some(host), "{text}");
+            assert!(
+                ast.node_views()
+                    .any(|n| n.syntax_kind() == TypeAliasDeclaration
+                        && n.range().start == at
+                        && n.range().end == at + text[at..].find(';').unwrap() + 1)
+            );
+            if let Some(at) = text.find("func Later") {
+                assert_eq!(
+                    owner(&ast, FunctorDefinition, at),
+                    Some(DefinitionBlockItem)
+                );
+            }
+        };
+        for rhs in [
+            "Element of z",
+            "Box of z",
+            "Box over z",
+            "Box[z]",
+            "ns.Box over z",
+            "Box of Element over z",
+            "Box[Element of z]",
+            "Box of ns.A[z], set",
+            "Box over Pair[Box of z, object]",
+            "expr of Box[z]",
+            "set",
+            "object",
+            "+*+ of z",
+            "+*+ over Box[z]",
+            "+*+[Element of z]",
+            "alpha.+*+ over z",
+            "non +*+ Box of z",
+            "Box of non +*+ Box[z]",
+            "Box of z qua Box of y",
+            "Box[z qua A[x]]",
+            "Box of ns.F[T](z)",
+            "Box[ns.f(z)]",
+        ] {
+            let imports = if rhs.contains("+*+") {
+                "import alpha; "
+            } else {
+                ""
+            };
+            for (prefix, host, close) in [
+                ("", ItemList, ""),
+                ("theorem P: thesis proof ", ProofBlock, " end;"),
+                ("definition uniqueness proof ", ProofBlock, " end; end;"),
+                ("definition ", DefinitionBlockItem, " end;"),
+                (
+                    "definition algorithm f() do ",
+                    AlgorithmStatementList,
+                    " end; end;",
+                ),
+            ] {
+                check(&format!("{imports}{prefix}type A = {rhs};{close}\n"), host);
+            }
+        }
+        for source in [
+            "theorem Main: z = z proof type A = Element of z; end;",
+            "definition let z be set; func IdDef: ident(z) -> set means it = z; existence proof take z; thus thesis; end; uniqueness proof type A = Element of z; end; func Later: later(z) -> set equals ident(z); end;",
+        ] {
+            check(
+                &format!("{source} theorem After: for z being set holds ident(z) = z by IdDef;\n"),
+                ProofBlock,
+            );
+        }
+    }
+
+    #[test]
+    fn algorithm_lists_admit_the_same_local_statements() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        let check = |text: &str, valid| {
+            fixture.write("src/recovery.miz", text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert_eq!(
+                output.diagnostics.is_empty(),
+                valid,
+                "{text} {:?}",
+                output.diagnostics
+            );
+            if valid && let Some(at) = text.find("type A") {
+                let host = if text.contains("@note type") {
+                    AnnotatedAlgorithmStatement
+                } else {
+                    AlgorithmStatementList
+                };
+                assert_eq!(
+                    owner(&output.ast.unwrap(), TypeAliasDeclaration, at),
+                    Some(host),
+                    "{text}"
+                );
+            }
+        };
+        for site in [
+            "#",
+            "if thesis do # else break; end;",
+            "if thesis do break; else # end;",
+            "while thesis do # end;",
+            "for i = 1 to 3 do # end;",
+            "for i in xs do # end;",
+            "match z do case z do # end; end;",
+            "match z do case z do break; end; otherwise # end; end;",
+        ] {
+            for body in [
+                "type A = set;",
+                "@eval(z)",
+                "@eval(z) type A = set;",
+                "type A = set; @eval(z)",
+                "@show_type(z)",
+                "@show_type(z) type A = set;",
+                "type A = set; @show_type(z)",
+                "@eval(z) @show_resolution return z; @show_type(z)",
+                "@note type A = set;",
+                "@show_resolution @eval(z) @note @show_type(z)",
+                "var x := z; const y := z; ghost var b := z; ghost const c := z;",
+                "x := z; x.y := z; (x,y) := z; assert thesis; break; continue; fail(\"x\"); return z;",
+                "while thesis do break; end; if thesis do break; end; for i = 2 downto 1 do break; end; for i in xs do break; end; match z do case z do break; end; end;",
+            ] {
+                check(
+                    &format!(
+                        "definition algorithm work() do {} end; end; theorem After: for z being set holds ident(z) = z by IdDef;\n",
+                        site.replace('#', body)
+                    ),
+                    true,
+                );
+            }
+        }
+        for body in ["type A = set;", "return z;", "@eval(z)", "@show_type(z)"] {
+            check(
+                &format!("definition algorithm f() do {body} end; end;\n"),
+                true,
+            );
+        }
+        for body in [
+            "public type A = set;",
+            "private type A = set;",
+            "type A[X] = set;",
+            "then type A = set;",
+            "ghost type A = set;",
+            "let w be set;",
+            "thus thesis;",
+            "sorry;",
+        ] {
+            check(
+                &format!("definition algorithm f() do {body} end; end;"),
+                false,
+            );
+        }
+    }
+
+    // Compare each fault to its own ordinary error and to its local repair.
+    #[test]
+    fn annotation_damage_preserves_the_ordinary_close_and_suffix() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::DiagnosticLocation;
+        let fixture = PackageFixture::new();
+        let check = |prefix: &str, fault: &str, ordinary: &str, repair: &str, tail: &str| {
+            assert_eq!(fault.len(), ordinary.len(), "{fault} vs {ordinary}");
+            for (body, broken) in [(fault, true), (ordinary, true), (repair, false)] {
+                let text = format!("{prefix}{body} {tail}\n");
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                let ast = output.ast.unwrap();
+                let end = prefix.len() + body.len() + 1;
+                let bad = text.find("= ;").unwrap() + 2;
+                let at = |r: std::ops::RangeInclusive<usize>| {
+                    output.diagnostics.iter().any(|d|
+                    matches!(d.location,DiagnosticLocation::SourceRange(loc) if r.contains(&loc.start)))
+                };
+                assert_eq!(
+                    at(prefix.len()..=end),
+                    broken,
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+                assert!(at(bad..=bad), "{text}");
+                assert!(
+                    !at(text.find("proof").unwrap()..=prefix.len() - 1),
+                    "{text}"
+                );
+                let proof = ast
+                    .node_views()
+                    .find(|n| n.syntax_kind() == ProofBlock)
+                    .unwrap();
+                assert_eq!(proof.range().end, end + 3, "{text}");
+                assert!(
+                    proof
+                        .child_views()
+                        .any(|n| n.range().start == prefix.len() && n.range().end <= end),
+                    "{text}"
+                );
+                let clause = if prefix.starts_with("theorem") {
+                    TheoremItem
+                } else {
+                    CorrectnessCondition
+                };
+                for (pos, parent) in [(end, ProofBlock), (end + 3, clause)] {
+                    assert_eq!(owner(&ast, Token, pos), Some(parent), "{text}");
+                }
+                if let Some(pos) = text.find("func Later") {
+                    assert_eq!(
+                        owner(&ast, FunctorDefinition, pos),
+                        Some(DefinitionBlockItem),
+                        "{text}"
+                    );
+                    let close = pos + text[pos..].find("end;").unwrap();
+                    for pos in [close, close + 3] {
+                        assert_eq!(owner(&ast, Token, pos), Some(DefinitionBlockItem), "{text}");
+                    }
+                }
+                for item in ["theorem Bad", "theorem After"] {
+                    assert_eq!(
+                        owner(&ast, TheoremItem, text.find(item).unwrap()),
+                        Some(ItemList),
+                        "{text}"
+                    );
+                }
+                if broken && body.trim_end().ends_with(')') {
+                    let close = prefix.len() + body.trim_end().len() - 1;
+                    assert!(
+                        proof
+                            .child_views()
+                            .any(|n| n.range().start == prefix.len() && n.range().end == close + 1),
+                        "{text}"
+                    );
+                }
+            }
+        };
+        let unique = "definition uniqueness proof ";
+        let later =
+            "end; func Later: g -> set equals z; end; theorem Bad: z = ; theorem After: z = z;";
+        let unclosed = format!("{later}definition");
+        let closed = format!("{later}definition end;");
+        for (prefix, tail) in [
+            (
+                "definition uniqueness proof type A = set; ",
+                unclosed.as_str(),
+            ),
+            ("definition existence proof type A = set; ", &unclosed),
+            ("definition uniqueness proof assume H: z = z; ", &unclosed),
+            ("definition uniqueness proof let w be set; ", &unclosed),
+            (
+                "theorem P: thesis proof type A = set; ",
+                "end; theorem Bad: z = ; theorem After: z = z;definition",
+            ),
+            ("definition uniqueness proof type A = set; ", &closed),
+            (unique, &unclosed),
+            (
+                "definition uniqueness proof thus thesis; @note let w be set; ",
+                &unclosed,
+            ),
+            (
+                "definition uniqueness proof @show_resolution assume H: z = z; ",
+                &unclosed,
+            ),
+            (
+                "definition uniqueness proof @note type A = set; ",
+                &unclosed,
+            ),
+        ] {
+            for (marker, value, repair) in [
+                ("@eval", "z", "@eval(z)"),
+                ("@show_type", "z", "@show_type(z)"),
+                ("@show_resolution", "z", "@show_resolution thus thesis;"),
+                ("@show_thesis", "z", "@show_thesis thus thesis;"),
+                (
+                    "@proof_hint",
+                    "timeout:1",
+                    "@proof_hint(timeout:1) thus thesis;",
+                ),
+                ("@latex", "\"z\"", "@latex(\"z\") thus thesis;"),
+                ("@suppress", "z", "@suppress(z) thus thesis;"),
+                ("@note", "z", "@note(z) thus thesis;"),
+                ("@[mark", "z", "@[mark(z)] thus thesis;"),
+                ("@note @eval", "z", "@note @eval(z)"),
+                ("@[mark] @show_type", "z", "@[mark] @show_type(z)"),
+            ] {
+                for (damage, control) in [
+                    ("", ""),
+                    ("(", "("),
+                    ("()", "()"),
+                    (&format!("({value}"), "(z"),
+                ] {
+                    let fault = format!("{marker}{damage}");
+                    let ordinary = format!(
+                        "{:<width$}{control}",
+                        "take",
+                        width = fault.len() - control.len()
+                    );
+                    check(prefix, &fault, &ordinary, repair, tail);
+                }
+            }
+        }
+        check(
+            unique,
+            "@show_type(z,w)",
+            "take     f(z, )",
+            "@show_type(z)",
+            later,
+        );
+        check(unique, "@eval(z,w)", "take f(z,)", "@eval(z)", later);
+        check(
+            "definition uniqueness proof type A = set; ",
+            "@eval(f(z)",
+            "take (f(z)",
+            "@eval(f()) thus thesis;",
+            &unclosed,
+        );
+        for (marker, repair) in [
+            ("@show_type", "@show_type(z)"),
+            ("@eval", "@eval(z)"),
+            ("@show_thesis", "@show_thesis thus thesis;"),
+            ("@show_resolution", "@show_resolution thus thesis;"),
+            ("@note", "@note(z) thus thesis;"),
+            ("@[mark", "@[mark(z)] thus thesis;"),
+            ("@proof_hint", "@proof_hint(timeout:1) thus thesis;"),
+            ("@latex", "@latex(\"z\") thus thesis;"),
+            ("@suppress", "@suppress(z) thus thesis;"),
+        ] {
+            for args in [
+                "", ",", ",z", "z,", "z,,w", "z,w", "z,f(w)", "z w", "timeout:",
+            ] {
+                if args == "z,w" && matches!(marker, "@note" | "@[mark") {
+                    continue;
+                }
+                let bracket = if marker == "@[mark" { "]" } else { "" };
+                let fault = format!("{marker}({args}){bracket}");
+                let control = if fault.len() < 10 {
+                    "take ()"
+                } else {
+                    "take f(z,)"
+                };
+                let ordinary = format!(
+                    "take{}{}",
+                    " ".repeat(fault.len() - control.len()),
+                    &control[4..]
+                );
+                check(unique, &fault, &ordinary, repair, later);
+            }
+        }
+    }
+
+    #[test]
+    fn broken_attachments_hand_back_the_next_head() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::DiagnosticLocation;
+        let fixture = PackageFixture::new();
+        let check =
+            |before: &str, fault: &str, ordinary: &str, repair: &str, tail: &str, parent| {
+                assert_eq!(fault.len(), ordinary.len());
+                let mut expected = None;
+                for (fragment, broken) in [(repair, false), (ordinary, true), (fault, true)] {
+                    let text = format!(
+                        "{before}{fragment} {tail} theorem Bad: z = ; theorem After: z = z;\n"
+                    );
+                    fixture.write("src/recovery.miz", &text);
+                    let output =
+                        run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                    let ast = output
+                        .ast
+                        .unwrap_or_else(|| panic!("{text} {:?}", output.diagnostics));
+                    let start = before.len() + fragment.len() + 1;
+                    let bad = text.find("= ; theorem After").unwrap() + 2;
+                    let error = |lo, hi| {
+                        output.diagnostics.iter().any(|d| {
+                            matches!(d.location,
+                    DiagnosticLocation::SourceRange(r) if lo<=r.start && r.start<=hi)
+                        })
+                    };
+                    assert_eq!(
+                        error(before.len(), start),
+                        broken,
+                        "{text} {:?}",
+                        output.diagnostics
+                    );
+                    assert!(error(bad, bad), "{text}");
+                    if !broken {
+                        assert_eq!(
+                            output.diagnostics.len(),
+                            1,
+                            "{text} {:?}",
+                            output.diagnostics
+                        );
+                    }
+                    for item in ["theorem Bad", "theorem After"] {
+                        assert_eq!(
+                            owner(&ast, TheoremItem, text.find(item).unwrap()),
+                            Some(ItemList),
+                            "{text}"
+                        );
+                    }
+                    if let Some(later) = text.find("func Later") {
+                        assert_eq!(
+                            owner(&ast, FunctorDefinition, later),
+                            Some(DefinitionBlockItem),
+                            "{text}"
+                        );
+                    }
+                    let head = ast
+                        .node_views()
+                        .filter(|n| n.syntax_kind() == parent)
+                        .flat_map(|n| n.child_views())
+                        .find(|n| n.range().start == start && n.range().end > start)
+                        .unwrap_or_else(|| panic!("{text} {parent:?} {:?}", output.diagnostics));
+                    let actual = (head.syntax_kind(), head.range().end - start);
+                    assert_eq!(*expected.get_or_insert(actual), actual, "{text}");
+                    if matches!(head.syntax_kind(), CaseItem | SupposeItem) {
+                        let branches: Vec<_> = ast
+                            .node_views()
+                            .filter(|n| n.syntax_kind() == head.syntax_kind())
+                            .map(|n| (n.range().start, n.range().end))
+                            .collect();
+                        assert_eq!(
+                            branches,
+                            [
+                                (40, before.len() + fragment.trim_end().len()),
+                                (start, start + tail.find("end;").unwrap() + 4)
+                            ],
+                            "{text}"
+                        );
+                    }
+                }
+            };
+        for branch in ["case", "suppose"] {
+            let start = format!("theorem P: thesis proof per cases by F; {branch} thesis; ");
+            for marker in [
+                "@note(",
+                "@show_resolution(",
+                "@proof_hint(",
+                "@show_thesis(",
+                "@latex(",
+                "@suppress(",
+                "@[mark(",
+                "@eval(",
+                "@show_type(",
+            ] {
+                let width = marker.len();
+                let repair = if matches!(marker, "@eval(" | "@show_type(") {
+                    "@eval(z) end;"
+                } else {
+                    "@note(z) thus thesis; end;"
+                };
+                check(
+                    &start,
+                    marker,
+                    &format!("{:<width$}", "take ("),
+                    repair,
+                    &format!("{branch} thesis; end; end;"),
+                    CaseReasoningStatement,
+                );
+            }
+        }
+        for host in ["type A = set;", "thus thesis;"] {
+            check(
+                "definition uniqueness proof ",
+                "@note(",
+                "take (",
+                "@note(z) thus thesis;",
+                &format!("{host} end; func Later: g -> set equals z; end;"),
+                ProofBlock,
+            );
+        }
+        check(
+            "theorem P: thesis; ",
+            "@[alpha,]     ",
+            "type A = T[z,]",
+            "@[alpha] theorem Good: thesis;",
+            "@show_resolution theorem Next: z = z;",
+            ItemList,
+        );
+        for host in [
+            "type A = set;",
+            "thus thesis;",
+            "hence thesis;",
+            "then thus thesis;",
+            "now end;",
+            "N: now end;",
+            "hereby end;",
+            "per cases; case thesis; end;",
+            "let x be set;",
+            "assume H: z = z;",
+            "given v be set such that v = z;",
+            "take z;",
+            "set q = z;",
+            "consider b be set such that b = z by Fact;",
+            "reconsider v = z as set;",
+            "deffunc h(u being set) -> set equals u;",
+            "defpred p(u being set) means u = u;",
+            "sorry;",
+            "L: z = z;",
+            "z = z;",
+            "z = z by Fact .= z by Fact;",
+            "(z = z);",
+            "thesis;",
+            "not thesis;",
+            "for z being object holds z = z;",
+            "@eval(z)",
+            "@show_type(z)",
+            "@show_resolution thus thesis;",
+            "@[mark] thus thesis;",
+        ] {
+            check(
+                "draft theorem P: thesis proof ",
+                "@note(",
+                "take ;",
+                "@note(z) thus thesis;",
+                &format!("{host} end;"),
+                ProofBlock,
+            );
+        }
+        for host in [
+            "theorem Q: thesis;",
+            "lemma Q: thesis;",
+            "draft theorem Q: thesis;",
+            "open lemma Q: thesis;",
+            "assumed theorem Q: thesis;",
+            "public theorem Q: thesis;",
+            "private lemma Q: thesis;",
+            "definition end;",
+            "registration end;",
+            "reserve x for set;",
+            "type B = set;",
+            "infix_operator(\"+\", left, 10);",
+            "prefix_operator(\"+\", 10);",
+            "postfix_operator(\"+\", 10);",
+            "synonym h for f;",
+            "antonym h for f;",
+        ] {
+            check(
+                "theorem P: thesis; ",
+                "@[alpha,]     ",
+                "type A = T[z,]",
+                "@[alpha] theorem Good: thesis;",
+                host,
+                ItemList,
+            );
+        }
+        for host in [
+            "let w be set;",
+            "assume H: z = z;",
+            "type B = set;",
+            "theorem Q: thesis;",
+            "func F: f -> set equals z;",
+            "pred P: p means thesis;",
+            "mode M: Simple is set;",
+            "attr A: x is nice means thesis;",
+            "algorithm f() do return z; end;",
+            "struct S where field x -> set; end;",
+            "inherit X extends Y where field f from f; end;",
+            "redefine func F: f x -> set equals x; coherence by Fact;",
+            "property M.simple means thesis;",
+            "existence;",
+            "uniqueness;",
+            "coherence;",
+            "compatibility;",
+            "consistency;",
+            "reducibility;",
+            "symmetry;",
+            "asymmetry;",
+            "connectedness;",
+            "reflexivity;",
+            "irreflexivity;",
+            "commutativity;",
+            "idempotence;",
+            "involutiveness;",
+            "projectivity;",
+            "sethood;",
+        ] {
+            check(
+                "definition ",
+                "@note(         ",
+                "type A = T[z,];",
+                "type A = set;",
+                &format!("{host} end;"),
+                DefinitionBlockItem,
+            );
+        }
+        for host in [
+            "let w be set;",
+            "cluster X: non +*+ set; existence;",
+            "reduce X: f(z) to z; reducibility;",
+        ] {
+            check(
+                "import alpha; registration ",
+                "@note(   ",
+                "let x be;",
+                "let x be set;",
+                &format!("{host} end;"),
+                RegistrationBlockItem,
+            );
+        }
+        check(
+            "definition algorithm f() do if thesis do ",
+            "@note(  ",
+            "assert ;",
+            "assert thesis;",
+            "else break; end; end; end;",
+            IfStatement,
+        );
+        for host in [
+            "type B = set;",
+            "if thesis do break; end;",
+            "while thesis do break; end;",
+            "for i in xs do break; end;",
+            "for i = 1 to 2 do break; end;",
+            "match z do case z do break; end; end;",
+            "assert thesis;",
+            "break;",
+            "continue;",
+            "return z;",
+            "fail(\"x\");",
+            "var x := z;",
+            "const x := z;",
+            "ghost var x := z;",
+            "x := z;",
+            "x.y := z;",
+            "(x,y) := z;",
+        ] {
+            check(
+                "definition algorithm f() do ",
+                "@note(  ",
+                "assert ;",
+                "assert thesis;",
+                &format!("{host} end; end;"),
+                AlgorithmStatementList,
+            );
+        }
+    }
+
+    #[test]
     fn damaged_annotations_recover_inside_the_proof_at_the_ordinary_boundary() {
         use SyntaxKind::*;
         use mizar_syntax::{SurfaceNodeKind, SyntaxRecoveryKind};

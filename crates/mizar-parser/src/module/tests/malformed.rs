@@ -205,6 +205,60 @@ fn predicate_argument_groups_preserve_inline_and_nullary_controls() {
 }
 
 #[test]
+fn broken_prefix_returns_control_and_legacy_boundaries_to_the_caller() {
+    use ParserTokenKind::{AnnotationMarker, Identifier, ReservedSymbol, ReservedWord};
+    let source = source_id(71);
+    for head in [
+        "import",
+        "export",
+        "claim",
+        "conditional",
+        "notation",
+        "else",
+        "case",
+        "otherwise",
+        "suppose",
+    ] {
+        let mut offset = None;
+        for (fragment, broken) in [
+            ("@tag (", true),
+            ("take ;", true),
+            ("@tag ( x ) thus thesis ;", false),
+        ] {
+            let mut parts = fragment
+                .split_whitespace()
+                .map(|word| {
+                    let kind = match word {
+                        "@tag" => AnnotationMarker,
+                        "x" => Identifier,
+                        "(" | ")" | ";" => ReservedSymbol,
+                        _ => ReservedWord,
+                    };
+                    (word, kind)
+                })
+                .collect::<Vec<_>>();
+            let boundary = parts.len();
+            parts.push((head, ReservedWord));
+            let tokens = token_sequence(source, &parts);
+            if broken {
+                let at = tokens[boundary].span.start;
+                assert_eq!(*offset.get_or_insert(at), at);
+            }
+            let mut parser = crate::grammar::Parser::new(ParseRequest::new(
+                source,
+                Edition::new("2026"),
+                tokens,
+                Vec::new(),
+            ));
+            parser.add_token_nodes();
+            let statement = parser.parse_statement_at(0, None).unwrap();
+            assert_eq!(statement.next_position, boundary, "{fragment} {head}");
+            assert_eq!(parser.diagnostics.is_empty(), !broken, "{fragment} {head}");
+        }
+    }
+}
+
+#[test]
 fn malformed_top_level_annotation_prefix_still_finds_the_host_item() {
     let source_id = source_id(70);
     let tokens = token_sequence(
