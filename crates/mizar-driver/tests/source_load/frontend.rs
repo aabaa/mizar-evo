@@ -340,6 +340,91 @@ fn frontend_computation_scope_unicode_relocation_retains_current_readable_sites(
 }
 
 #[test]
+fn z3_p1_algorithm_parameters_preserve_theorem_and_lemma_headers() {
+    use mizar_resolve::resolved_ast::SurfaceResolvedArena;
+
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let unused = "let A be type; let G be algorithm(set) -> set;";
+    let minimal = "let G be algorithm(set) -> set;";
+    let dependent =
+        "let A be type; let F be func(A) -> A; let P be pred(A); let G be algorithm() -> A;";
+    let quantified = "for x being A holds x = x";
+    for role in ["theorem", "lemma"] {
+        for (parameters, header, body) in [
+            (unused, "[A]", quantified),
+            (unused, "", quantified),
+            (unused, "", "x = x"),
+            (minimal, "[G]", "x = x"),
+            (minimal, "", "x = x"),
+            (dependent, "[A,G]", quantified),
+            (dependent, "", quantified),
+            ("", "[G]", "x = x"),
+        ] {
+            let declaration = format!("{role} Test{header}: {body};");
+            let text = if parameters.is_empty() {
+                declaration.clone()
+            } else {
+                format!("definition {parameters} {declaration} end;")
+            };
+            let fixture = Fixture::new(text.as_bytes());
+            let (_, _, adapter, handle, _) = native_disk_frontend_record_submission(
+                &fixture,
+                &InMemorySessionIdAllocator::new(),
+                &SnapshotRegistry::new(),
+                usize::MAX,
+            );
+            let output = adapter.publisher().storage().get(&handle).unwrap();
+            assert!(output.diagnostics.is_empty(), "{text}");
+            let ast = output.ast.as_ref().unwrap();
+            let mut items = ast.node_views().filter_map(|n| {
+                if role == "theorem" {
+                    n.as_theorem_item()
+                } else {
+                    n.as_lemma_item()
+                }
+            });
+            let item = items.next().unwrap();
+            assert!(items.next().is_none());
+            assert_eq!(&text[item.range().start..item.range().end], declaration);
+            if !parameters.is_empty() {
+                let parameter = ast
+                    .node_views()
+                    .filter_map(|n| n.as_template_parameter())
+                    .next_back()
+                    .unwrap();
+                assert_eq!(parameter.range().end + 1, item.range().start);
+            }
+            let mut lists = item.child_views().filter_map(|n| n.as_template_loci());
+            if !header.is_empty() {
+                let list = lists.next().unwrap();
+                assert_eq!(&text[list.range().start..list.range().end], header);
+                let names = list
+                    .child_views()
+                    .filter_map(|n| n.as_template_locus())
+                    .map(|n| {
+                        let name = n.child_views().next().unwrap();
+                        name.as_token().unwrap().text.as_ref()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(names.join(","), &header[1..header.len() - 1]);
+            }
+            assert!(lists.next().is_none());
+            let lowered = SurfaceResolvedArena::lower(ast, &module).unwrap();
+            for node in ast.node_views() {
+                let id = lowered.resolved_node_for(node.id()).unwrap();
+                let resolved = lowered.arena().node(id).unwrap();
+                assert_eq!(resolved.kind(), node.kind());
+                let children = node
+                    .children()
+                    .iter()
+                    .map(|&id| lowered.resolved_node_for(id).unwrap());
+                assert!(resolved.children().iter().copied().eq(children));
+            }
+        }
+    }
+}
+
+#[test]
 fn frontend_publishes_only_clean_loaded_source_with_parent_and_storage_maps() {
     for threshold in [usize::MAX, 3] {
         let fixture = Fixture::new(b"\xef\xbb\xbfdefinition\r\nend;\r\n");

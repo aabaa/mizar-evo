@@ -66,6 +66,9 @@ parser output は後段の `ObligationAnchor` construction に十分な source-s
 
 現在の挙動:
 
+- 型リストが空または無名の型列である先頭の `let G be algorithm(...) -> T;` は
+  1 つの `TemplateParameter` になる。後続の theorem や lemma は、後段の役割検査で
+  `G` を拒否すべき場合も、省略可能な `TemplateLoci` を自身の子として保持する。
 - crate root の公開 API（`parse`、`ParseRequest`、`ParserToken`、
   `ParseOutput`、および関連する転送 enum / entry）は、従来の
   `mizar_parser::...` path から到達可能なまま保つ。

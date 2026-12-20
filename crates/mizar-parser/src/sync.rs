@@ -116,6 +116,19 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
+pub(super) fn is_algorithm_parameter_at(tokens: &[ParserToken], position: usize) -> bool {
+    let Some([binding, name, be, algorithm, open]) =
+        tokens.get(position.saturating_sub(3)..=position + 1)
+    else {
+        return false;
+    };
+    is_reserved_word_token(binding, "let")
+        && name.kind == ParserTokenKind::Identifier
+        && is_reserved_word_token(be, "be")
+        && is_reserved_word_token(algorithm, "algorithm")
+        && is_reserved_symbol_token(open, "(")
+}
+
 pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
     let Some(token) = tokens.get(position) else {
         return false;
@@ -126,8 +139,9 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
     match token.text.as_ref() {
-        "algorithm" | "definition" | "registration" | "proof" | "now" | "hereby" | "case"
-        | "suppose" | "while" | "match" | "claim" | "struct" => true,
+        "algorithm" => !is_algorithm_parameter_at(tokens, position),
+        "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
+        | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
         "if" => looks_like_algorithm_if_block(&cursor),
         "for" => looks_like_algorithm_for_loop(&cursor),

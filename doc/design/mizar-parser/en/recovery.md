@@ -52,7 +52,8 @@ Current behavior:
   node itself has no required context child so later module skeleton nodes can
   own the source tokens without duplicating non-root parents.
   The current stack includes top-level blocks plus algorithm control blocks
-  with their own `end`. Parser task 33 owns concrete statement-list recovery
+  with their own `end`. A `let G be algorithm(` signature leaves the stack unchanged.
+  Parser task 33 owns concrete statement-list recovery
   for `if`, `while`, `for`, and `match`; the recovery prepass keeps a shallow
   syntactic mirror for block-end matching. `for` is opened for loop-like
   `for <identifier> = ...` / `for <identifier> in ...` token shapes and for

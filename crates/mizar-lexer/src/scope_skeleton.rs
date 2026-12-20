@@ -188,6 +188,19 @@ impl ScopeSkeletonBuilder {
             if token.kind == ScopeSkeletonTokenKind::Word {
                 match token.lexeme.as_str() {
                     "algorithm" => {
+                        // A template signature has no body or matching end.
+                        if let [.., binding, name, be] = &self.tokens[..self.cursor]
+                            && binding.lexeme == "let"
+                            && name.kind == ScopeSkeletonTokenKind::Word
+                            && be.lexeme == "be"
+                            && self
+                                .tokens
+                                .get(self.cursor + 1)
+                                .is_some_and(|t| t.kind == ScopeSkeletonTokenKind::LParen)
+                        {
+                            self.advance();
+                            continue;
+                        }
                         self.advance();
                         self.open_frame(LexicalBlockKind::Algorithm, token.span.start);
                         continue;

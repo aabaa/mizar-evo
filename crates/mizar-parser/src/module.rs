@@ -4566,6 +4566,7 @@ impl Parser {
             );
         }
 
+        let algorithm = sync::is_algorithm_parameter_at(&self.request.tokens, cursor);
         if self.is_reserved_word_at(cursor, "type") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4594,7 +4595,7 @@ impl Parser {
                 &mut children,
                 &mut recovery_nodes,
             );
-        } else if self.is_reserved_word_at(cursor, "func") {
+        } else if self.is_reserved_word_at(cursor, "func") || algorithm {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
             cursor = self.parse_template_parameter_type_list_at(
@@ -4612,7 +4613,11 @@ impl Parser {
                 } else {
                     self.diagnose_malformed_type_expression(
                         cursor,
-                        "expected functor-parameter return type",
+                        if algorithm {
+                            "expected algorithm-parameter return type"
+                        } else {
+                            "expected functor-parameter return type"
+                        },
                     );
                     let missing = self.add_missing_type_expression(cursor);
                     children.push(missing);
@@ -4621,7 +4626,11 @@ impl Parser {
             } else {
                 self.diagnose_malformed_type_expression(
                     cursor,
-                    "expected `->` in functor template parameter",
+                    if algorithm {
+                        "expected `->` in algorithm template parameter"
+                    } else {
+                        "expected `->` in functor template parameter"
+                    },
                 );
             }
         } else if let Some(type_expression) = self.parse_template_type_expression_at(cursor) {
@@ -16052,6 +16061,7 @@ impl Parser {
                     if self.is_reserved_word_at(template_keyword, "type")
                         || self.is_reserved_word_at(template_keyword, "pred")
                         || self.is_reserved_word_at(template_keyword, "func")
+                        || sync::is_algorithm_parameter_at(&self.request.tokens, template_keyword)
                     {
                         return Some(template_keyword);
                     }
