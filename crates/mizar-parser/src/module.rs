@@ -13625,7 +13625,9 @@ impl Parser {
         let role = modifier + 1;
         if !matches!(
             token.kind,
-            ParserTokenKind::Identifier | ParserTokenKind::ReservedWord
+            ParserTokenKind::Identifier
+                | ParserTokenKind::ReservedWord
+                | ParserTokenKind::UserSymbol
         ) || token.text.as_ref() != "conditional"
             || !(self.is_reserved_word_at(role, "theorem")
                 || self.is_reserved_word_at(role, "lemma"))

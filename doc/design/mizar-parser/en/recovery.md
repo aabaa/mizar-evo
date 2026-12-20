@@ -47,10 +47,10 @@ Current behavior:
   grammar tasks expand or narrow this set when they add concrete dispatch.
   Reserved `draft` is also a boundary before `theorem` or `lemma`.
   `conditional` is neither a recovery boundary nor a declaration modifier,
-  visibility target or item prefix. It remains a legal identifier. At module
+  visibility target or item prefix. It remains a legal identifier and user symbol. At module
   or definition scope, after optional visibility, `conditional` immediately
   before `theorem` or `lemma` triggers an unsupported modifier diagnostic on
-  that token (identifier or synthetic reserved word). Recovery skips the
+  that token (identifier, user symbol or synthetic reserved word). Recovery skips the
   declaration including its proof and emits no theorem or lemma item.
   The only theorem/lemma modifiers are `draft`, `open`, and `assumed`
   ([grammar.md](./grammar.md));

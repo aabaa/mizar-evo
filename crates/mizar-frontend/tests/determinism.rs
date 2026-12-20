@@ -249,6 +249,90 @@ fn import_edits_invalidate_frontend_cache_keys_end_to_end() {
     assert_ne!(baseline.cache_keys.ast, changed_import.cache_keys.ast);
 }
 
+const CONDITIONAL_FUNCTOR: &str =
+    "definition let X, Y be set; func Def: X conditional Y -> set equals X; end;";
+
+#[test]
+fn conditional_user_symbol_is_rejected_only_as_a_theorem_modifier() {
+    use mizar_frontend::orchestration::DiagnosticLocation;
+    use mizar_syntax::SurfaceNodeKind::{LemmaItem, TheoremItem};
+
+    let fixture = PackageFixture::new();
+    let check = |head: &str, tail: &str, sentinel: &str| {
+        for modifier in ["", "conditional "] {
+            let source = format!("{head}{modifier}{tail}");
+            fixture.write("src/test.miz", &source);
+            let output = run_frontend(&fixture, "src/test.miz", ProviderSchedule::InOrder);
+            if modifier.is_empty() {
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{source}: {:?}",
+                    output.diagnostics
+                );
+            } else {
+                let token = output
+                    .tokens
+                    .tokens()
+                    .iter()
+                    .find(|t| t.span.start == head.len())
+                    .unwrap();
+                assert_eq!(token.kind, TokenKind::UserSymbol, "{source}");
+                assert_eq!(output.diagnostics.len(), 1, "{source}");
+                let error = &output.diagnostics[0];
+                assert_eq!(error.location, DiagnosticLocation::SourceRange(token.span));
+                assert_eq!(
+                    error.message.as_ref(),
+                    "unsupported theorem modifier `conditional`"
+                );
+            }
+            let last_symbol = output
+                .tokens
+                .tokens()
+                .iter()
+                .rfind(|t| t.text.as_ref() == "conditional")
+                .unwrap();
+            assert_eq!(last_symbol.kind, TokenKind::UserSymbol, "{source}");
+            let ast = output.ast.unwrap();
+            let items = ast
+                .nodes()
+                .iter()
+                .filter(|node| matches!(node.kind, TheoremItem | LemmaItem))
+                .map(|node| &source[node.range.start..node.range.end])
+                .collect::<Vec<_>>();
+            assert_eq!(
+                items.len(),
+                1 + usize::from(modifier.is_empty()),
+                "{source}"
+            );
+            assert_eq!(items.last(), Some(&sentinel), "{source}");
+        }
+    };
+
+    let predicate = "definition let X, Y be set; pred Def: X conditional Y means X = Y; end;";
+    for (activation, formula) in [
+        (predicate, "X conditional Y"),
+        (CONDITIONAL_FUNCTOR, "X conditional Y = X"),
+        ("import names;", "X conditional Y = X"),
+    ] {
+        let sentinel = format!("theorem Sentinel: for X, Y being set holds {formula};");
+        for (open, close) in [("", ""), ("definition ", " end;")] {
+            for role in ["theorem", "lemma"] {
+                for prefix in [
+                    "",
+                    "public ",
+                    "private ",
+                    "@[simp] ",
+                    "@[simp] @[tag(1)] public ",
+                ] {
+                    let head = format!("{activation} {open}{prefix}");
+                    let tail = format!("{role} C: 0 = 0; {sentinel}{close}");
+                    check(&head, &tail, &sentinel);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn imported_postfix_parser_recovery_is_deterministic_end_to_end() {
     const RECOVERABLE_MUTATIONS: [usize; 9] = [48, 49, 50, 51, 52, 53, 54, 112, 148];
@@ -424,7 +508,7 @@ impl LexicalSummaryProvider for DeterminismProvider {
 
         for (stub_ordinal, stub) in request.import_stubs.iter().enumerate() {
             match stub.path.spelling.as_ref() {
-                "alpha" | "beta" | "gamma" | "parser.type_fixtures" => {
+                "alpha" | "beta" | "gamma" | "parser.type_fixtures" | "names" => {
                     uses_type_fixtures |= stub.path.spelling.as_ref() == "parser.type_fixtures";
                     imports.push(ResolvedImportEntry {
                         stub_ordinal,
@@ -461,6 +545,20 @@ impl LexicalSummaryProvider for DeterminismProvider {
                 vec![symbol("**", "beta.times", "beta")],
             ),
         ];
+        if imports
+            .iter()
+            .any(|entry| entry.import.module_id.as_str() == "names")
+        {
+            let raw = mizar_lexer::scan_raw(CONDITIONAL_FUNCTOR).unwrap();
+            let declarations =
+                mizar_lexer::collect_local_lexical_declarations(&raw, ModuleId::new("names"));
+            let functor = &declarations.user_symbols[0];
+            summaries.push(summary(
+                "names",
+                404,
+                vec![symbol(&functor.spelling, "names.conditional", "names")],
+            ));
+        }
         if uses_type_fixtures {
             summaries.push(summary(
                 "parser.type_fixtures",
