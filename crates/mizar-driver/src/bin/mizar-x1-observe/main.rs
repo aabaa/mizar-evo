@@ -245,7 +245,8 @@ limits.update(candidate=1,logs=1)
 child = subprocess.Popen([sys.executable,'-c','import sys; print("{}"); print("err",file=sys.stderr)'],
     stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
 live.add(child)
-value, measured = exchange(child)
+value, measured, stderr = exchange(child)
+assert stderr==b'err\n'
 assert measured['elapsed_ns']>limits['wall_ns'] and measured['captured_bytes']>limits['candidate']
 assert measured['log_bytes']>limits['logs']
 store('native/record.json',dict(result=value,measurement=measured))
@@ -362,7 +363,22 @@ if sys.argv[1]=='--version':
     print('Vampire 4.9 fixture')
 elif sys.argv[1]=='--x1-native':
     mode=Path.cwd().parents[2].name
-    if mode in ('large','compact'):
+    if mode.startswith('term-'):
+        if mode=='term-malformed':
+            print('E'*245760)
+            sys.exit(1)
+        if mode=='term-block':
+            print(json.dumps(dict(blocked='resource-limited '+'E'*245760)))
+            sys.exit(0)
+        if mode!='term-stopped':
+            print('{"verdict":"accept"}',flush=True)
+        stream=sys.stdout if mode=='term-stdout' else sys.stderr
+        stream.write('E'*(491520 if mode=='term-double' else 245760))
+        stream.flush()
+        if mode=='term-deadline':
+            signal.pause()
+        sys.exit(0 if mode=='term-retained' else 1)
+    elif mode in ('large','compact'):
         value=dict(verdict='accept',pad='') if mode=='large' else dict(
             phase='AlgorithmPostcondition',verdict='Open',binding=dict(target='Obj'),pad='')
         size=2200032 if mode=='large' else 1859
@@ -373,7 +389,11 @@ elif sys.argv[1]=='--x1-native':
     else:
         print('{}')
 elif sys.argv[1]=='--x1-project':
-    print(json.dumps(dict(T=dict(nodes=481,reserved_nodes=1924,premises=[]))))
+    print('{}' if Path.cwd().parents[2].name.startswith('term-') else
+          json.dumps(dict(T=dict(nodes=481,reserved_nodes=1924,premises=[]))))
+elif sys.argv[1]=='--x1-worker' and mode.startswith('term-'):
+    sys.stdin.readline()
+    signal.pause()
 elif sys.argv[1]=='--x1-worker' and mode!='signal':
     for line in sys.stdin:
         msg=json.loads(line)
@@ -385,6 +405,8 @@ elif sys.argv[1]=='--x1-worker' and mode!='signal':
             raw=dict(node_upper_bound=98077 if mode=='overflow' else 98076)
             if mode in ('timeout','resource-limited'):
                 parent.update(outcome=mode,candidate=None)
+                if mode=='resource-limited':
+                    parent.update(reason='E'*245760)
                 if mode=='timeout':
                     raw.update(stdout='% SZS status Timeout for test',exit=1,termination='exited')
         obs=dict(oracle='P',classification='support',observed={},owner='test',reason='fixture',
@@ -406,14 +428,30 @@ else:
 """)
 shim.chmod(0o700)
 pin = digest(shim.read_bytes())
-for mode in ('empty','signal','exact','labels','overflow','timeout','resource-limited'):
+keys=[(run,i) for run in runs for i in range(283)]
+def check_terminal(folder,end,expected):
+    lines=(folder/'unreached.jsonl').read_bytes().splitlines(keepends=True)
+    rows=list(map(decode,lines))
+    assert [(r['run'],r['attempt']) for r in rows]==expected
+    assert end['exit']==1 and not end['artifact_complete'] and not end['unwritten']
+    assert end['missing']==len(expected) and end['measured']==1132-len(expected)
+    assert len(end['failures'])==1 and len(end['failures'][0])<=836
+    assert all(not r['complete'] and r['failure']==0 and r['status'] in ('incomplete','unreached') for r in rows)
+    sizes=list(map(len,lines))
+    exit_size=(folder/'exit.json').stat().st_size
+    assert max(sizes)<=196 and exit_size<=4096 and end['retained_before_exit']+exit_size<=268435456
+    print(folder.name,len(rows),max(sizes),sum(sizes),exit_size,end['failures'][0][:78])
+    return rows,sizes,sum(sizes)+exit_size
+
+for mode in ('empty','signal','exact','labels','overflow','timeout','resource-limited',
+             'term-stderr','term-double','term-stdout','term-block','term-stopped','term-malformed'):
     folder = output/mode
     fixture = dict(plan,backend_args=[])
     if mode=='signal':
         fixture['inventory']=inventory[:1]
     elif mode=='labels':
         fixture['inventory']=[inventory[i] for i in (2,13,183)]
-    elif mode!='empty':
+    elif mode!='empty' and not mode.startswith('term-'):
         fixture['inventory']=inventory[2:5]
     bindings.write_bytes(encode({} if mode=='empty' else
         dict(backend=str(shim),sha256=pin,backend_sha256=pin,inputs={})))
@@ -445,11 +483,31 @@ for mode in ('empty','signal','exact','labels','overflow','timeout','resource-li
     assert not clean[-1]['children'] and not clean[-1]['reaped']
     ledger = list(map(decode,(folder/'unreached.jsonl').read_bytes().splitlines()))
     assert end['missing']==len(ledger)==4*len(fixture['inventory']) and not end['artifact_complete']
+    if mode.startswith('term-'):
+        rows,sizes,total=check_terminal(folder,end,keys)
+        assert all(r['order']==inventory[r['attempt']]['order'] and len(r['plan'])==64 for r in rows)
+        assert all(r['status']=='unreached' for r in rows[1:])
+        cause=end['failures'][0]
+        if mode=='term-block':
+            assert 'resource-limited' in cause
+        elif mode=='term-malformed':
+            assert 'JSONDecodeError' in cause
+        elif mode=='term-stopped':
+            assert 'child stopped 1' in cause
+        else:
+            size=491520 if mode=='term-double' else 245760
+            assert 'unsuccessful exit 1' in cause and digest(b'E'*size) in cause
+            assert ('remainder' if mode=='term-stdout' else 'stderr')+f' bytes={size}' in cause
+            if mode=='term-stderr':
+                baseline=sizes,total
+            elif mode=='term-double':
+                assert sizes==baseline[0] and abs(total-baseline[1])<=1
+        continue
     if mode in ('overflow','timeout','resource-limited'):
         reason='timeout' if mode=='timeout' else 'resource-limited'
         assert reason in str(end['failures']) and 'W1/1' in str(end['failures'])
         assert [r['status'] for r in ledger]==['incomplete']*2+['unreached']*10
-        assert all(not r['complete'] and r['failure']==end['failures'] for r in ledger)
+        assert len(end['failures'])==1 and all(not r['complete'] and r['failure']==0 for r in ledger)
         first,last=map(decode,(folder/'attempts.jsonl').read_bytes().splitlines())
         assert first['production']=='generated' and last['production']==reason and not last['complete']
         parent=decode((folder/'W1/candidates/1.json').read_bytes())
@@ -457,6 +515,10 @@ for mode in ('empty','signal','exact','labels','overflow','timeout','resource-li
         row=decode((folder/'comparisons.jsonl').read_bytes())
         assert row['attempt']==1 and row['phases'][1]==reason and not row['complete']
         assert not row['oracle_met'] and row['combination']==['unobserved','absent']
+        if mode=='resource-limited':
+            assert parent['reason']=='E'*245760 and len(end['failures'][0])==400
+            assert row['disposition']['omitted_json_bytes']>245760
+            assert row['first_failure']['omitted_json_bytes']>245760
         print(mode,end)
         continue
     if mode=='signal':
@@ -477,7 +539,7 @@ for usable in (7,6):
         stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
     limits['retained']=used+(2<<20)+usable
     try:
-        value,measurement=exchange(child)
+        value,measurement,stderr=exchange(child)
         assert usable==7 and value=={} and measurement['log_bytes']==2
         terminate(child)
     except RuntimeError as exc:
@@ -486,10 +548,106 @@ limits['retained']=retained
 stop.clear()
 failures.clear()
 
-# Hold D in flight until the native refusal. Run the real dispatch and terminal
-# ledger in an isolated namespace so the test can observe the submission set.
 script=(output.parent/'supervisor.py').read_text()
 split=script.index('signal.signal(')
+# T3. Inject only the secondary fault or the balance/clock at the pipe boundary.
+for mode in ('term-retained','term-deadline','term-cleanup','term-launch'):
+    folder=output/mode
+    sys.argv[1:]=[shim,stage,folder,bindings,encode(dict(plan,backend_args=[]))]
+    probe={}
+    exec(script[:split],probe)
+    original_start,original_store=probe['start'],probe['store']
+    consumed=0
+    wrapped=[]
+    def interrupted(fd,n):
+        global consumed
+        packet=read(fd,n)
+        consumed+=packet.count(b'E')
+        if consumed>=245760:
+            probe['deadline']=0
+        return packet
+    def launch(role,*args):
+        if role=='native' and mode=='term-launch':
+            raise OSError('launch '+'\\'*245760)
+        child=original_start(role,*args)
+        if role=='native':
+            if mode=='term-retained':
+                probe['used']=retained-(2<<20)-245760-len(b'{"verdict":"accept"}\n')
+            if mode=='term-deadline':
+                os.read=interrupted
+        return child
+    def write(name,obj,**options):
+        if mode=='term-retained' and '/native/' in name:
+            wrapped.append(len(obj['measurement']['stderr']))
+        if mode=='term-cleanup':
+            if name=='cleanup.jsonl' and obj['run']=='W1':
+                raise OSError('cleanup '+'E'*245760)
+            if name=='unreached.jsonl' and obj['attempt']==2 and 'order' in obj:
+                raise RuntimeError('retained output ceiling')
+            if name=='unreached.jsonl' and obj['attempt'] in (3,4) and 'order' in obj:
+                real_open=Path.open
+                @contextmanager
+                def broken(path,mode):
+                    with real_open(path,mode) as f:
+                        offset=f.tell()
+                        yield f
+                        if obj['attempt']==3:
+                            f.truncate(offset+7)
+                    raise OSError('append failed before charge')
+                Path.open=broken
+                try:
+                    return original_store(name,obj,**options)
+                finally:
+                    Path.open=real_open
+        return original_store(name,obj,**options)
+    probe.update(start=launch,store=write)
+    try:
+        exec(script[split:],probe)
+    except SystemExit as exit:
+        assert exit.code==1
+    finally:
+        os.read=read
+    end=decode((folder/'exit.json').read_bytes())
+    rows,_,_=check_terminal(folder,end,keys)
+    assert not probe['live']
+    cause=end['failures'][0]
+    if mode=='term-cleanup':
+        assert 'unsuccessful exit 1' in cause and end['cleanup_errors']==1 and end['row_errors']==12
+        assert all(('order' not in r)==(r['attempt'] in (2,3,4)) for r in rows)
+        assert probe['used']==sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
+    elif mode=='term-retained':
+        assert wrapped==[245760] and 'retained output ceiling' in cause
+        assert not (folder/'W1/native/L/record.json').exists()
+    elif mode=='term-deadline':
+        assert consumed==245760 and 'aggregate deadline' in cause
+    else:
+        assert 'launch' in cause
+
+# T4. Seed the finished prefix in actual release order, then exhaust ordinary
+# storage. Also force exactly the compact bound, below ordinary headroom.
+release=keys[:849]+keys[849:][::-1]
+for count in (1,566,1132):
+    for tight in (False,True):
+        folder=output/f'suffix-{count}-{tight}'
+        sys.argv[1:]=[shim,stage,folder,bindings,encode(dict(plan,backend_args=[]))]
+        probe={}
+        exec(script[:split],probe)
+        probe['finished'].update(release[:-count])
+        probe['dispatched'].add(release[-count])
+        probe['used']=retained-(4096+96*count if tight else 2<<20)
+        try:
+            exec(script[split:],probe)
+        except SystemExit as exit:
+            assert exit.code==1
+        end=decode((folder/'exit.json').read_bytes())
+        rows,sizes,_=check_terminal(folder,end,[key for key in keys if key not in probe['finished']])
+        assert 'retained output ceiling' in end['failures'][0] and end['row_errors']==0
+        assert all((r['status']=='incomplete')==((r['run'],r['attempt'])==release[-count]) for r in rows)
+        assert all(('order' not in r)==('plan' not in r)==tight for r in rows)
+        assert max(sizes)<=(96 if tight else probe['full_bound'])
+
+# Hold D in flight until the native refusal. Run the real dispatch and terminal
+# ledger in an isolated namespace so the test can observe the submission set.
 for mode,usable in [('large',65536),('compact',2000),('blocked',None),('D',None),('A',None)]:
     folder=output/mode
     trials=inventory[2:6]
@@ -573,7 +731,7 @@ for mode,usable in [('large',65536),('compact',2000),('blocked',None),('D',None)
     assert [decode(r)['attempt'] for r in rows]==observed_indices
     ledger=list(map(decode,(folder/'unreached.jsonl').read_bytes().splitlines()))
     assert [r['status'] for r in ledger]==['incomplete']*submitted+['unreached']*(16-submitted)
-    assert all(r['failure']==end['failures'] and not r['complete'] for r in ledger)
+    assert all(r['failure']==0 and not r['complete'] for r in ledger)
     print(mode,consumed,decoded,surfaced)
 "##;
     let dir = std::env::temp_dir().join(format!("x1-supervision-{}", std::process::id()));

@@ -18,6 +18,9 @@ plan = json.loads(sys.argv[5])
 limits = plan['limits']
 inventory = plan['inventory']
 runs = ['W1', 'W2', 'C', 'V']
+exit_bound = 4096
+compact_bound = 96  # run <= 2, attempt <= 282, longest status "incomplete", including LF
+terminal_floor = exit_bound + compact_bound * len(runs) * len(inventory)
 graphs = list(dict.fromkeys(t['graph'] for t in inventory))
 env = {k: os.environ[k] for k in ('HOME', 'PATH', 'CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS') if k in os.environ}
 env.update(CARGO_NET_OFFLINE='true', LC_ALL='C', MALLOC_ARENA_MAX='1')
@@ -59,6 +62,21 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def excerpt(value):
+    # Slice before formatting, even for implicit errors with arbitrary arguments.
+    if not isinstance(value, str):
+        return type(value).__name__[:64]
+    text = value[:384].encode('ascii', 'replace').decode()
+    return ''.join(c if ' ' <= c <= '~' else '?' for c in text)
+
+
+def summary(value):
+    # Only for repeated metadata. The referenced raw record and semantic
+    # comparison still use the original value.
+    size = json_size(value)
+    return value if size <= 1024 else dict(omitted_json_bytes=size)
+
+
 class Budget:
     # One balance per run and obligation. Charge each active phase, including
     # both methods when a pair shares the key, but not idle queue time.
@@ -94,9 +112,10 @@ def budget_for(run, trial):
 def fail(exc):
     # Publish the cause and stop atomically with respect to dispatch and writes.
     with lock:
-        if not stop.is_set():
-            failures.append(exc)
-            stop.set()
+        if not failures:
+            detail = excerpt(exc.args[0]) if exc.args else ''
+            failures.append((excerpt(type(exc).__name__)[:64], detail))
+        stop.set()
 
 
 @contextmanager
@@ -105,9 +124,7 @@ def stop_on_error():
         yield
     except BaseException as exc:
         fail(exc)
-        if failures and failures[0] is not exc:
-            raise failures[0] from None
-        raise
+        raise RuntimeError(failures[0][1]) from None
 
 
 def retained_left(size, final=False):
@@ -134,8 +151,22 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
         data = encode(obj)
         path = output/name
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('ab' if append else 'xb') as file:
-            file.write(data)
+        offset = None
+        try:
+            with path.open('ab' if append else 'xb') as file:
+                offset = file.tell()
+                if file.write(data) != size:
+                    raise OSError('short record write')
+        except BaseException:
+            # A failed flush or close may already have appended bytes. Only
+            # release the reservation for retry after restoring the old EOF.
+            if offset is not None:
+                try:
+                    os.truncate(path, offset)
+                except OSError:
+                    used += size
+                    raise
+            raise
         used += size
         if budget:
             budget.debit(meter, size)
@@ -184,8 +215,12 @@ def cleanup(run):
             else:
                 exits.append(dict(pid=child.pid, exit='warm pair retained'))
     finally:
-        store('cleanup.jsonl', dict(run=run, plan=identity, start_utc_ns=begin, end_utc_ns=time.time_ns(),
-              children=exits, reaped=reaped), append=True, final=run is None or stop.is_set())
+        record = dict(run=run, plan=identity, start_utc_ns=begin, end_utc_ns=time.time_ns(),
+                      children=exits, reaped=reaped)
+        final = run is None or stop.is_set()
+        if final and json_size(record)+1 > min(65536, limits['retained']-used-terminal_floor):
+            raise RuntimeError('terminal cleanup space')
+        store('cleanup.jsonl', record, append=True, final=final)
         reaped.clear()
 
 
@@ -268,7 +303,7 @@ def capture(child, request, budget):
                 break
     status = child.wait(timeout=remaining(deadline)) if request is None else child.poll()
     if not out or (request is not None and status is not None):
-        raise RuntimeError(f'child stopped {status}: {err[:1024]!r}')
+        raise RuntimeError(f'child stopped {status}: stderr bytes={len(err)} sha256={digest(err)}')
     if budget:
         result = json.loads(out)
     else:
@@ -289,9 +324,12 @@ def capture(child, request, budget):
         budget.check(-1)
     else:
         remaining(deadline)
-    return result, dict(worker_peak=memory,start_utc_ns=utc, end_utc_ns=time.time_ns(), elapsed_ns=time.monotonic_ns()-start_ns,
+    measurement = dict(worker_peak=memory,start_utc_ns=utc, end_utc_ns=time.time_ns(), elapsed_ns=time.monotonic_ns()-start_ns,
         pid=child.pid, exit=status if request is None else 'persistent worker', captured_bytes=len(out),
-        log_bytes=log_bytes, stderr=err.decode(errors='backslashreplace'))
+        log_bytes=log_bytes, stderr_bytes=len(err), stderr_sha256=digest(err))
+    if request is None and logs:
+        measurement.update(remainder_bytes=len(logs), remainder_sha256=digest(logs))
+    return result, measurement, err
 
 
 @stop_on_error()
@@ -301,17 +339,20 @@ def inspect(role, run):
         remaining(deadline)
         child = start(role, graph, output/run/role/graph)
         try:
-            value, measurement = exchange(child)
+            value, measurement, err = exchange(child)
             if measurement['exit'] != 0:
-                raise RuntimeError(f'{role}/{graph} unsuccessful exit {measurement}')
+                raise RuntimeError(f"{role}/{excerpt(graph)} unsuccessful exit {measurement['exit']} "
+                    f"stderr bytes={len(err)} sha256={measurement['stderr_sha256']} "
+                    f"remainder bytes={measurement.get('remainder_bytes',0)} sha256={measurement.get('remainder_sha256','-')}")
             if 'resource-limited' in value.get('blocked',''):
-                raise RuntimeError(value['blocked'])
+                raise RuntimeError(excerpt(value['blocked']))
             if role == 'project' and graph not in ('Obj','U'):
                 for t in ('H','T','R'):
                     if t in value:
                         value[t]['arena'] = run
                         if value[t]['nodes'] > limits['nodes'] or len(value[t]['premises']) > limits['premises']:
                             raise RuntimeError('formula or assembly ceiling')
+            measurement['stderr'] = err.decode(errors='backslashreplace')
             ref = store(f'{run}/{role}/{graph}/record.json', dict(result=value, measurement=measurement))
             results[graph] = value, ref
         except BaseException as exc:
@@ -371,6 +412,7 @@ def compare(run, index, trial, item, native, position):
         oracle_met=obs['pass'], classification=category, disagreement=disagreement,
         disposition={'owner':obs['owner'],'reason':obs['reason'],'action':'retain for review'},
         **item['measurement'])
+    record = {k: summary(v) for k,v in record.items()}
     store('comparisons.jsonl',record,append=True,budget=budget)
     if disagreement:
         store('disagreements.jsonl',record,append=True,budget=budget)
@@ -420,7 +462,7 @@ def execute(run, pool, workers, sources, warm):
                     remaining(deadline)
                     job = pool.submit(exchange, workers[1], message)
                     dispatched.add((run, start_index + 1))
-            reply, measurement = job.result(timeout=remaining(deadline))
+            reply, measurement, err = job.result(timeout=remaining(deadline))
             index = len(spool)
             budget = budget_for(run, inventory[index])
             budget.check(1)
@@ -445,12 +487,13 @@ def execute(run, pool, workers, sources, warm):
             if exhausted:
                 obs.update(outcome=production, complete=False, reason=parent.get('reason', production),
                            observed=dict(production=production), **{'pass': False})
-            sealed = store(f'{run}/spool/{index}.json',dict(trial=inventory[index],result=obs,production=production,
-                measurement=measurement,parent=ref,authority=sources[g][1]),budget=budget,meter='candidate')
+            sealed = store(f'{run}/spool/{index}.json',dict(trial=inventory[index],result=obs,production=summary(production),
+                measurement=dict(measurement,stderr=err.decode(errors='backslashreplace')),
+                parent=ref,authority=sources[g][1]),budget=budget,meter='candidate')
             store('attempts.jsonl',dict(run=run,plan=identity,attempt=index,obligation=inventory[index]['order'][:-1],
                 trial=inventory[index],worker=index%2,record=sealed,origin='virtual' if inventory[index]['family']==12 else
-                'retained' if g=='U' else 'new',seed=0,complete=obs['complete'],outcome=obs['outcome'],
-                production=production,phase='unreached' if g=='U' else 'observed',**measurement),append=True,budget=budget)
+                'retained' if g=='U' else 'new',seed=0,complete=summary(obs['complete']),outcome=summary(obs['outcome']),
+                production=summary(production),phase='unreached' if g=='U' else 'observed',**measurement),append=True,budget=budget)
             candidate=parent.get('candidate')
             if inventory[index]['family']==12 or injection:
                 candidate=None
@@ -461,7 +504,7 @@ def execute(run, pool, workers, sources, warm):
             if exhausted:
                 # No native release or completion credit for the interrupted pair.
                 compare(run,index,inventory[index],spool[-1],{g: ({},None)},None)
-                raise RuntimeError(f"{production} at {run}/{index}: {obs['reason']}")
+                raise RuntimeError(f"{production} at {run}/{index}: {excerpt(obs['reason'])}")
     baseline = native.result(timeout=remaining(deadline))
     indices = list(range(len(spool)))
     if run=='V':
@@ -525,7 +568,7 @@ try:
             sources=warm if run in ('W1','W2') else inspect('project',run)
             for g in graphs:
                 if semantic(sources[g][0])!=semantic(warm[g][0]):
-                    raise RuntimeError(f'cold scoped correspondence failed: {run}/{g}')
+                    raise RuntimeError(f'cold scoped correspondence failed: {run}/{excerpt(g)}')
             if run!='W2':
                 workers=[start('worker',backend,output/run/f'worker{i}') for i in range(2)]
             execute(run,pool,workers,sources,warm)
@@ -543,21 +586,51 @@ try:
         raise RuntimeError('input drift during experiment')
     remaining(deadline)
 except BaseException as exc:
-    failures = [repr(failures[0] if failures else exc)]
-    stop.set()
+    fail(exc)
 finally:
     # The executor has drained, including any interrupted exchanges.
-    if active_run is not None:
-        cleanup(active_run)
-    cleanup(None)
+    cleanup_errors = row_errors = unwritten = 0
+    for pending in ([active_run, None] if active_run is not None else [None]):
+        try:
+            cleanup(pending)
+        except BaseException as exc:
+            fail(exc)
+            cleanup_errors += 1
     missing=[(run,i) for run in runs for i in range(len(inventory)) if (run,i) not in finished]
-    if missing:
+    try:
+        # The compact keys resolve through inventory.json and exit.failures[0].
+        # Reserve the longest order and status even for a short suffix.
+        balance = limits['retained'] - used
+        full_bound = compact_bound + max((json_size(dict(order=inventory[i]['order'],plan=identity))
+                                          for _,i in missing), default=0)
+        compact = len(missing)*full_bound + exit_bound > balance
+        if len(missing)*compact_bound + exit_bound > balance:
+            raise RuntimeError('terminal reserve exhausted')
         for run,i in missing:
-            store('unreached.jsonl',dict(run=run,attempt=i,order=inventory[i]['order'],plan=identity,
-                  status='incomplete' if (run,i) in dispatched else 'unreached',
-                  failure=failures,complete=False),append=True,final=True)
-    store('exit.json',dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
-        failures=failures,measured=len(finished),missing=len(missing),retained_before_exit=used,
-        artifact_complete=not failures and not missing,review='independent N1 pending',
-        limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD']), final=True)
+            row = dict(run=run,attempt=i,status='incomplete' if (run,i) in dispatched else 'unreached',
+                       failure=0,complete=False)
+            before = used
+            try:
+                store('unreached.jsonl',row if compact else dict(row,order=inventory[i]['order'],plan=identity),
+                      append=True,final=True)
+            except BaseException as exc:
+                fail(exc)
+                row_errors += 1
+                if used != before:  # Rollback failed. Do not append a duplicate.
+                    unwritten += 1
+                    continue
+                try:
+                    store('unreached.jsonl',row,append=True,final=True)
+                except BaseException:
+                    unwritten += 1
+    except BaseException as exc:
+        fail(exc)
+        unwritten = len(missing)
+    finally:
+        store('exit.json',dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
+            failures=[f'{kind}({detail!r})' for kind,detail in failures],measured=len(finished),
+            missing=len(missing),retained_before_exit=used,cleanup_errors=cleanup_errors,
+            row_errors=row_errors,unwritten=unwritten,
+            artifact_complete=not failures and not missing,review='independent N1 pending',
+            limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD']), final=True)
 sys.exit(int(bool(failures)))
