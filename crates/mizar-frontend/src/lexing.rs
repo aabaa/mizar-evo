@@ -838,8 +838,13 @@ impl ScopeView {
                 && position < frame.range.end
                 && frame.bindings.iter().any(|binding| {
                     binding.spelling.as_ref() == spelling
-                        && binding.introduced_at.end <= position
-                        && position < frame.range.end
+                        && (binding.introduced_at.end <= position
+                            || (binding.introduced_at.start == position
+                                && (frame.range.start == position
+                                    || matches!(
+                                        binding.kind,
+                                        BindingShapeKind::For | BindingShapeKind::Ex
+                                    ))))
                 })
         })
     }

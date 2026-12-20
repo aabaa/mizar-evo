@@ -2833,6 +2833,355 @@ mod tests {
     }
 
     #[test]
+    fn z3_algorithm_formal_assertion_bindings() {
+        use mizar_syntax::SyntaxKind::*;
+        let first = "  theorem First[T,P]: for x being T holds P(x) implies P(x);\n";
+        let second = "  lemma Second[T]: for y being T holds y is T;\n";
+        let algorithm = "  let A be algorithm() -> set;\n";
+        for (decl, left, right, span) in [
+            (algorithm, first, second, 159..185),
+            ("", first, second, 128..154),
+            (algorithm, second, first, 98..124),
+        ] {
+            let text = format!(
+                "definition\n  let T be type;\n  let P be pred(T);\n{decl}{left}{right}end;\ntheorem Outside: for z being set holds z is set;\n"
+            );
+            let out = algorithm_formal_frontend(&text);
+            assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+            assert!(
+                out.ast
+                    .unwrap()
+                    .node_views()
+                    .any(|n| n.syntax_kind() == FormulaExpression
+                        && (n.range().start..n.range().end) == span)
+            );
+        }
+
+        let attrs = "definition let x be set; attr Ad: x is A means thesis; attr Bd: x is B means thesis; end; ";
+        for role in ["theorem", "lemma"] {
+            for neg in ["", "not "] {
+                let item = format!("{role} H: x is {neg}T;");
+                for text in [
+                    format!("definition let T be type; {item} end;"),
+                    format!("definition let T being type; {item} end;"),
+                    format!("definition let T be type extends set; {item} end;"),
+                    format!("definition let U, T be type; {item} end;"),
+                    format!("type T = set; {item}"),
+                    format!("definition type T = set; {item} end;"),
+                    format!("type T = set; definition let T be set; lemma X: x = x; end; {item}"),
+                    format!(
+                        "definition let T be type; {role} Trial[T]: for x being object holds x is {neg}T; end;"
+                    ),
+                ] {
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    assert!(
+                        out.ast
+                            .unwrap()
+                            .node_views()
+                            .any(|n| n.syntax_kind() == TypeHead
+                                && n.range().start == text.rfind("T;").unwrap())
+                    );
+                }
+                for chain in ["A", "non A", "non A B"] {
+                    let body = format!("{chain} T");
+                    let text = format!(
+                        "{attrs}definition let T be type; {role} H: x is {neg}{body}; end;"
+                    );
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    let ast = out.ast.unwrap();
+                    let ty = ast
+                        .node_views()
+                        .find(|n| {
+                            n.syntax_kind() == TypeExpression
+                                && text[n.range().start..n.range().end] == body
+                        })
+                        .unwrap();
+                    let attrs = ty.child_views().next().unwrap();
+                    assert_eq!(attrs.syntax_kind(), AttributeChain);
+                    assert_eq!(
+                        attrs
+                            .child_views()
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>(),
+                        if chain.ends_with('B') {
+                            vec!["non A", "B"]
+                        } else {
+                            vec![chain]
+                        }
+                    );
+                }
+                let mut refused = vec![
+                    item.clone(),
+                    format!("definition {item} let T be type; end;"),
+                    format!("definition let T be type; end; {item}"),
+                    format!(
+                        "definition let T be type; {role} H: for T being set holds x is {neg}T; end;"
+                    ),
+                ];
+                for decl in [
+                    "let T be set;",
+                    "let G be type; let T be G;",
+                    "let T be pred(set);",
+                    "let T be func(set) -> set;",
+                    "let T be algorithm() -> set;",
+                    "let T be type; let T be set;",
+                ] {
+                    refused.push(format!("definition {decl} {item} end;"));
+                }
+                for head in ["T[U]", "T of G", "T over G", "ns.T", "T.U", "", "non"] {
+                    refused.push(format!(
+                        "definition let T be type; {role} H[T]: x is {neg}{head}; end;"
+                    ));
+                }
+                for text in refused {
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(
+                        out.ast.is_some()
+                            && out
+                                .diagnostics
+                                .iter()
+                                .any(|d| d.class == DiagnosticClass::Syntax),
+                        "{text}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_signatures_and_recovery() {
+        use mizar_syntax::SyntaxKind::*;
+        let types = "definition let x be set; attr R: x is 2-ranked means thesis; mode E: Element of x is set; mode Yd: Y over x is set; mode Pd: Pair is set; end; ";
+        for (role, kind) in [("theorem", TheoremItem), ("lemma", LemmaItem)] {
+            for modifier in ["", "terminating "] {
+                let mut cases = Vec::new();
+                for decl in [
+                    "mode Ad: A is set;",
+                    "let x be set; attr D: x is A means thesis;",
+                    "let x be set; pred D: A(x) means thesis;",
+                    "let x be set; func D: A(x) -> set equals x;",
+                    "struct A where field v -> set; end;",
+                ] {
+                    cases.push((
+                        format!("definition {decl} end; "),
+                        format!("{modifier}algorithm() -> T"),
+                        false,
+                    ));
+                }
+                for ty in [
+                    "expr",
+                    "expr of T",
+                    "expr of set",
+                    "expr of expr of T",
+                    "ranked(x,y) T",
+                    "Y over non ranked(x,y) T",
+                    "Pair[expr of T,T]",
+                    "Element of Y over T",
+                    "Pair of object, set",
+                    "Pair[Element of Y over T,T]",
+                ] {
+                    let prefix = if ty.starts_with("expr") { "" } else { types };
+                    for signature in [
+                        format!("(a: {ty}, w: T) -> T"),
+                        format!("(u: set, a: {ty}, w: T) -> T"),
+                        format!("(u: set) -> {ty}"),
+                    ] {
+                        cases.push((
+                            prefix.to_owned(),
+                            format!("{modifier}algorithm{signature}"),
+                            false,
+                        ));
+                    }
+                }
+                for signature in [
+                    "(expr of T) -> T",
+                    "(set, expr of T) -> T",
+                    "() -> expr of T",
+                    "(expr) -> T",
+                ] {
+                    cases.push((
+                        String::new(),
+                        format!("{modifier}algorithm{signature}"),
+                        false,
+                    ));
+                }
+                for prefix in [
+                    "unsafe ",
+                    "private ",
+                    "terminating terminating ",
+                    ":",
+                    "proof ",
+                    "foo ",
+                ] {
+                    cases.push((
+                        String::new(),
+                        format!("{prefix}{modifier}algorithm() -> T"),
+                        true,
+                    ));
+                }
+                for body in ["return x;", "if x = x do return x; end; return x;"] {
+                    cases.push((
+                        String::new(),
+                        format!("{modifier}algorithm() -> T do {body} end"),
+                        true,
+                    ));
+                }
+                for (prefix, signature, bad) in cases {
+                    let parameter = format!("let A be {signature};");
+                    let formula = if signature.contains("expr") || bad {
+                        "for x being T holds x = x"
+                    } else {
+                        "x = x"
+                    };
+                    let header = format!("{role} H[T]: {formula} by Ref;");
+                    for err in ["", "lemma Err[]: z = z; "] {
+                        if !bad && !err.is_empty() {
+                            continue;
+                        }
+                        let text = format!(
+                            "{prefix}definition let T be type; {parameter} {header} {err}lemma S: z = z; end; theorem Outside: z = z;"
+                        );
+                        let out = algorithm_formal_frontend(&text);
+                        let start = text.find(&parameter).unwrap();
+                        assert_eq!(out.diagnostics.iter().any(|d| matches!(d.location, DiagnosticLocation::SourceRange(r) if (start..start+parameter.len()).contains(&r.start))),bad,"{text}");
+                        if !bad {
+                            assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                        }
+                        let ast = out.ast.unwrap();
+                        let block = ast
+                            .node_views()
+                            .find(|n| {
+                                n.syntax_kind() == DefinitionBlockItem
+                                    && n.range().start == prefix.len()
+                            })
+                            .unwrap();
+                        assert_eq!(block.range().end, text.find(" theorem Outside").unwrap());
+                        for (k, part) in [
+                            (TemplateParameter, parameter.as_str()),
+                            (kind, &header),
+                            (LemmaItem, "lemma S: z = z;"),
+                        ] {
+                            assert!(
+                                block.child_views().any(|n| n.syntax_kind() == k
+                                    && &text[n.range().start..n.range().end] == part),
+                                "{text}"
+                            );
+                        }
+                        assert!(
+                            ast.node_views()
+                                .find(|n| n.syntax_kind() == ItemList)
+                                .unwrap()
+                                .child_views()
+                                .any(|n| n.syntax_kind() == TheoremItem
+                                    && n.range().end == text.len())
+                        );
+                        if bad {
+                            continue;
+                        }
+                        let param = block
+                            .child_views()
+                            .find(|n| n.range().start == start)
+                            .unwrap();
+                        let slices = param
+                            .child_views()
+                            .filter(|n| n.syntax_kind() == TypeExpression)
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>();
+                        let (args, result) = signature.split_once(") -> ").unwrap();
+                        assert_eq!(slices.last(), Some(&result), "{text}");
+                        if let Some((_, arg)) = args.split_once("a: ") {
+                            assert!(
+                                slices.contains(&arg.strip_suffix(", w: T").unwrap()),
+                                "{text}"
+                            );
+                        }
+                        if args.ends_with("expr of T") {
+                            assert!(slices.contains(&"expr of T"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_lexical_frames() {
+        for role in ["theorem", "lemma"] {
+            for modifier in ["", "terminating "] {
+                for (prefix, signature, inputs, locals) in [
+                    (
+                        "definition mode Ud: u is set; end; ",
+                        "(u: set) -> T",
+                        "u",
+                        "",
+                    ),
+                    (
+                        "",
+                        "(u: set, v: Element of u, w: T) -> T requires for b being T holds b = b ensures ex d being T st d = result such that z = z by Ref",
+                        "uvw",
+                        "bd",
+                    ),
+                    (
+                        "",
+                        "(u: set) -> T requires for b being T holds b = b such that z = z",
+                        "u",
+                        "b",
+                    ),
+                    (
+                        "",
+                        "(u: T) -> T requires for b being T, c being T holds b = c ensures ex d being T st d = result",
+                        "u",
+                        "bcd",
+                    ),
+                    (
+                        "definition mode Ud: u is set; mode Qd: q is set; end; ",
+                        "(u: set, v: Element of u, w: T) -> T requires for q being T holds q = q ensures ex b being T st b = result",
+                        "uvw",
+                        "qb",
+                    ),
+                ] {
+                    let text = format!(
+                        "{prefix}definition let T be type; let A be {modifier}algorithm{signature}; {role} H[T]: u = u by Ref; lemma S: u = u; end; theorem Outside: z = z;"
+                    );
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    let scope = &out.tokens.scope_view;
+                    let end = text
+                        .find("such")
+                        .unwrap_or_else(|| text.find(&format!("; {role} H")).unwrap());
+                    for name in inputs.chars().chain(locals.chars()) {
+                        let name = name.to_string();
+                        let at = text
+                            .find(&format!("{name}: "))
+                            .or_else(|| text.find(&format!("{name} being")))
+                            .unwrap();
+                        let stop = if inputs.contains(&name) {
+                            end
+                        } else if let Some(offset) = text[at..].find("ensures") {
+                            at + offset
+                        } else if text.contains("such") {
+                            end
+                        } else {
+                            end + 1
+                        };
+                        assert!(
+                            scope.frames.iter().any(|f| f.range.end == stop
+                                && f.bindings
+                                    .iter()
+                                    .any(|b| b.spelling.as_ref() == name
+                                        && b.introduced_at.start == at)),
+                            "{text}: {name}"
+                        );
+                        assert!(!scope.binding_overrides_symbol(&name, stop));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn z3_algorithm_formals_keep_definition_and_successor_boundaries() {
         use crate::lexing::{BindingShapeKind, LexicalBlockKind};
         use mizar_syntax::{SyntaxKind::*, SyntaxRecoveryKind};

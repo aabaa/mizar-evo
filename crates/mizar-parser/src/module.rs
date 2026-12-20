@@ -2235,6 +2235,10 @@ impl Parser {
             cursor += 2;
         }
 
+        for name in (position..cursor).step_by(2) {
+            self.assertion_bindings.push((name, false));
+        }
+
         if self.is_reserved_word_at(cursor, "be") || self.is_reserved_word_at(cursor, "being") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -2643,6 +2647,7 @@ impl Parser {
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
         stop_at_definition_content_start: bool,
     ) -> usize {
+        let scope = self.assertion_bindings.len();
         let uniqueness = stop_at_definition_content_start
             && cursor
                 .checked_sub(2)
@@ -2708,6 +2713,7 @@ impl Parser {
                 break;
             }
         }
+        self.assertion_bindings.truncate(scope);
         cursor
     }
 
@@ -3143,6 +3149,7 @@ impl Parser {
                 .copied(),
         );
         let mut cursor = head + 1;
+        let scope = self.assertion_bindings.len();
         let template_definition = self.definition_block_is_template_shaped_at(cursor);
         let mut parsing_leading_template_parameters = template_definition;
 
@@ -3168,6 +3175,19 @@ impl Parser {
             }
         }
 
+        // A public alias in a definition is a module member (§12).
+        let mut keep = scope;
+        for index in scope..self.assertion_bindings.len() {
+            let (name, is_type) = self.assertion_bindings[index];
+            if is_type
+                && self.is_reserved_word_at(name - 1, "type")
+                && self.is_reserved_word_at(name - 2, "public")
+            {
+                self.assertion_bindings[keep] = (name, true);
+                keep += 1;
+            }
+        }
+        self.assertion_bindings.truncate(keep);
         if template_definition {
             self.template_definition_depth -= 1;
         }
@@ -3583,6 +3603,7 @@ impl Parser {
                 .iter()
                 .copied(),
         );
+        let scope = self.assertion_bindings.len();
         let mut cursor = head + 1;
 
         while cursor < self.request.tokens.len() && !self.is_end_keyword_at(cursor) {
@@ -3603,6 +3624,7 @@ impl Parser {
             }
         }
 
+        self.assertion_bindings.truncate(scope);
         if self.is_end_keyword_at(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4291,6 +4313,7 @@ impl Parser {
     }
 
     fn parse_type_alias_at(&mut self, position: usize, local: bool) -> Option<ParsedTypeNode> {
+        let diagnostics = self.diagnostics.len();
         let head = position + usize::from(self.is_visibility_marker_at(position));
         if !self.is_reserved_word_at(head, "type")
             || (local && self.is_reserved_word_at(position, "private"))
@@ -4326,6 +4349,9 @@ impl Parser {
             self.diagnose_malformed_type_expression(cursor, "expected alias type expression");
         }
         cursor = self.parse_required_statement_semicolon(cursor, &mut children);
+        if self.diagnostics.len() == diagnostics && recovery_nodes.is_empty() {
+            self.assertion_bindings.push((head + 1, true));
+        }
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::TypeAliasDeclaration,
             range: self.covering_token_range(position, cursor),
@@ -4553,9 +4579,11 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
+        let diagnostics = self.diagnostics.len();
         cursor =
             self.parse_template_parameter_bindings_at(cursor, &mut children, &mut recovery_nodes);
 
+        let names_end = cursor;
         if self.is_reserved_word_at(cursor, "be") || self.is_reserved_word_at(cursor, "being") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4566,7 +4594,19 @@ impl Parser {
             );
         }
 
+        let scope = self.assertion_bindings.len();
+        let type_formal = self.is_reserved_word_at(cursor, "type");
         let algorithm = sync::algorithm_parameter_keyword_at(&self.request.tokens, cursor);
+        if let Some(keyword) = algorithm
+            && keyword != cursor + usize::from(self.is_reserved_word_at(cursor, "terminating"))
+        {
+            self.diagnose_malformed_type_expression(
+                cursor,
+                "unexpected algorithm parameter modifier",
+            );
+            children.extend_from_slice(&self.token_node_ids[cursor..keyword]);
+            cursor = keyword;
+        }
         if self.is_reserved_word_at(cursor, "type") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4606,6 +4646,7 @@ impl Parser {
                 &mut children,
                 &mut recovery_nodes,
             );
+            self.signature_inputs = algorithm.map(|_| false);
             if self.is_reserved_symbol_at(cursor, "->") {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
@@ -4636,6 +4677,7 @@ impl Parser {
                     },
                 );
             }
+            self.signature_inputs = None;
             if self.in_algorithm_parameter {
                 cursor = self.parse_algorithm_header_clauses_at(
                     cursor,
@@ -4643,6 +4685,18 @@ impl Parser {
                     &mut recovery_nodes,
                 );
                 self.in_algorithm_parameter = false;
+                if self.is_reserved_word_at(cursor, "do") {
+                    self.diagnose_malformed_type_expression(
+                        cursor,
+                        "algorithm parameters cannot have bodies",
+                    );
+                    let start = cursor;
+                    cursor = self.block_like_tail_semicolon_position(start);
+                    if let Some(body) = self.emit_malformed_tail_recovery(start, cursor) {
+                        children.push(body.id);
+                        recovery_nodes.extend(body.recovery_nodes);
+                    }
+                }
             }
         } else if let Some(type_expression) = self.parse_template_type_expression_at(cursor) {
             cursor = type_expression.next_position;
@@ -4655,6 +4709,21 @@ impl Parser {
             recovery_nodes.push(missing);
         }
 
+        self.assertion_bindings.truncate(scope);
+        if self.diagnostics.len() == diagnostics
+            && recovery_nodes.is_empty()
+            && (position + 1..names_end).all(|i| {
+                if (i - position) % 2 == 1 {
+                    self.is_identifier_at(i) || self.is_user_symbol_at(i)
+                } else {
+                    self.is_reserved_symbol_at(i, ",")
+                }
+            })
+        {
+            for name in (position + 1..names_end).step_by(2) {
+                self.assertion_bindings.push((name, type_formal));
+            }
+        }
         cursor =
             self.parse_definition_parameter_tail_at(cursor, &mut children, &mut recovery_nodes);
 
@@ -4766,6 +4835,7 @@ impl Parser {
         let mut expecting_type = true;
         let mut saw_type = false;
         let named = self.in_algorithm_parameter && self.is_field_argument_start_at(cursor);
+        self.signature_inputs = self.in_algorithm_parameter.then_some(!named);
 
         while cursor < self.request.tokens.len() && !self.is_reserved_symbol_at(cursor, ")") {
             if self.is_reserved_symbol_at(cursor, ",") {
@@ -4783,6 +4853,7 @@ impl Parser {
 
             if named {
                 if self.is_field_argument_start_at(cursor) {
+                    self.assertion_bindings.push((cursor, false));
                     children.extend_from_slice(&self.token_node_ids[cursor..cursor + 2]);
                     cursor += 2;
                 } else {
@@ -4845,6 +4916,16 @@ impl Parser {
         if !(self.is_identifier_at(position) || self.is_user_symbol_at(position)) {
             return None;
         }
+        let head = self.parse_template_type_head_at(position);
+        let id = self.events.emit(SyntaxEvent::Node {
+            kind: SurfaceNodeKind::TypeExpression,
+            range: self.covering_token_range(position, head.next_position),
+            children: vec![head.id],
+        });
+        Some(ParsedTypeNode { id, ..head })
+    }
+
+    fn parse_template_type_head_at(&mut self, position: usize) -> ParsedTypeNode {
         let mut cursor = position + 1;
         while self.is_reserved_symbol_at(cursor, ".") && self.is_identifier_at(cursor + 1) {
             cursor += 2;
@@ -4864,21 +4945,16 @@ impl Parser {
             recovery_nodes = args.recovery_nodes;
         }
         let range = self.covering_token_range(position, cursor);
-        let head = self.events.emit(SyntaxEvent::Node {
+        let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::TypeHead,
             range,
             children,
         });
-        let id = self.events.emit(SyntaxEvent::Node {
-            kind: SurfaceNodeKind::TypeExpression,
-            range,
-            children: vec![head],
-        });
-        Some(ParsedTypeNode {
+        ParsedTypeNode {
             id,
             next_position: cursor,
             recovery_nodes,
-        })
+        }
     }
 
     fn parse_correctness_condition_at(&mut self, position: usize) -> ParsedTypeNode {
@@ -9570,7 +9646,9 @@ impl Parser {
             cursor = plan.next_position;
         }
 
-        if !self.can_start_type_head_at(cursor) {
+        if !(self.can_start_type_head_at(cursor)
+            || (cursor > position && self.can_start_attributed_head_at(cursor)))
+        {
             return None;
         }
 
@@ -9733,11 +9811,10 @@ impl Parser {
             if has_of {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
-            } else {
-                self.diagnose_malformed_type_expression(cursor, "expected `of` after `expr`");
             }
-            let target = if has_of
-                && self.is_identifier_at(cursor)
+            let target = if !has_of {
+                None
+            } else if self.is_identifier_at(cursor)
                 && self.request.tokens[cursor].text.as_ref() == "boolean"
                 && !self.is_reserved_symbol_at(cursor + 1, ".")
             {
@@ -9757,6 +9834,8 @@ impl Parser {
                     next_position: cursor + 1,
                     recovery_nodes: Vec::new(),
                 })
+            } else if self.in_algorithm_parameter {
+                self.parse_template_type_expression_at(cursor)
             } else {
                 match policy {
                     Some(policy) => self.parse_required_type_expression_at(
@@ -9775,20 +9854,23 @@ impl Parser {
                 children.push(target.id);
                 recovery_nodes.extend(target.recovery_nodes);
                 cursor = target.next_position;
-            } else {
-                if has_of {
-                    self.diagnose_malformed_type_expression(
-                        cursor,
-                        "expected type expression after `expr of`",
-                    );
-                }
+            } else if has_of {
+                self.diagnose_malformed_type_expression(
+                    cursor,
+                    "expected type expression after `expr of`",
+                );
                 let recovery = self.add_missing_type_expression(cursor);
                 children.push(recovery);
                 recovery_nodes.push(recovery);
             }
-        } else if self.is_builtin_type_word_at(cursor) {
+        } else if self.is_builtin_type_word_at(cursor) || self.assertion_head == Some(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
+        } else if self.in_algorithm_parameter
+            && self.is_identifier_at(cursor)
+            && self.qualified_symbol_next_at(cursor).is_none()
+        {
+            return Some(self.parse_template_type_head_at(cursor));
         } else {
             let symbol = self.parse_qualified_symbol_at(cursor)?;
             children.push(symbol.id);
@@ -10201,6 +10283,7 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
+        let scope = self.assertion_bindings.len();
         let first_segment = self.parse_quantifier_variable_segment_at(cursor)?;
         cursor = first_segment.next_position;
         children.push(first_segment.id);
@@ -10235,6 +10318,7 @@ impl Parser {
             }
         }
 
+        self.assertion_bindings.truncate(scope);
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::QuantifiedFormula(quantifier),
             range: self.covering_token_range(position, cursor.max(position + 1)),
@@ -10366,6 +10450,10 @@ impl Parser {
             children.push(self.token_node_ids[cursor]);
             children.push(self.token_node_ids[cursor + 1]);
             cursor += 2;
+        }
+
+        for name in (position..cursor).step_by(2) {
+            self.assertion_bindings.push((name, false));
         }
 
         if self.is_reserved_word_at(cursor, "be") || self.is_reserved_word_at(cursor, "being") {
@@ -10714,6 +10802,24 @@ impl Parser {
             cursor += 1;
         }
 
+        // The list on a theorem names existing declarations. It introduces none.
+        let mut head = cursor;
+        while let Some(plan) = self.plan_attribute_ref_at(head) {
+            head = plan.next_position;
+        }
+        let outer_head = self.assertion_head;
+        self.assertion_head = (self.is_identifier_at(head)
+            && (self.is_formula_expression_boundary_at(head + 1)
+                || self.is_end_keyword_at(head + 1)
+                || self.is_reserved_word_at(head + 1, "such")
+                || self.is_algorithm_header_verification_keyword_at(head + 1))
+            && self
+                .assertion_bindings
+                .iter()
+                .rev()
+                .find(|(name, _)| self.request.tokens[*name].text == self.request.tokens[head].text)
+                .is_some_and(|(_, is_type)| *is_type))
+        .then_some(head);
         if self.should_parse_bare_attribute_test_body_at(cursor)
             && let Some(body) = self.parse_attribute_test_chain_at(cursor)
         {
@@ -10738,6 +10844,7 @@ impl Parser {
             recovery_nodes.push(missing);
         }
 
+        self.assertion_head = outer_head;
         let id = self.events.emit(SyntaxEvent::Node {
             kind: SurfaceNodeKind::IsAssertion,
             range: self.covering_token_range(start_position, cursor.max(is_position + 1)),
@@ -11185,6 +11292,18 @@ impl Parser {
         self.parse_of_over_type_arguments_at_with_options(position, true, None)
     }
 
+    fn signature_type_application_at(&self, mut cursor: usize) -> bool {
+        if !self.in_algorithm_parameter {
+            return false;
+        }
+        while self.is_identifier_at(cursor) && self.is_reserved_symbol_at(cursor + 1, ".") {
+            cursor += 2;
+        }
+        (self.is_identifier_at(cursor) || self.is_user_symbol_at(cursor))
+            && (self.is_reserved_word_at(cursor + 1, "of")
+                || self.is_reserved_word_at(cursor + 1, "over"))
+    }
+
     fn parse_of_over_type_arguments_at_with_options(
         &mut self,
         position: usize,
@@ -11225,7 +11344,16 @@ impl Parser {
                 expecting_argument = true;
                 continue;
             }
-            let term = if self.is_reserved_word_at(cursor, "expr") {
+            let term = if self.in_algorithm_parameter
+                && (self.is_builtin_type_word_at(cursor)
+                    || self.is_reserved_word_at(cursor, "non")
+                    || self
+                        .plan_complete_attribute_ref_at(cursor)
+                        .is_some_and(|p| self.can_form_type_expression_at(p.next_position))
+                    || self.signature_type_application_at(cursor))
+            {
+                self.parse_template_type_expression_at(cursor)
+            } else if self.is_reserved_word_at(cursor, "expr") {
                 match policy {
                     Some(policy) => self.parse_required_type_expression_at(
                         cursor,
@@ -11250,7 +11378,8 @@ impl Parser {
                 if self.in_algorithm_parameter
                     && ((self.is_reserved_symbol_at(cursor, ",")
                         && (self.is_field_argument_start_at(cursor + 1)
-                            || self.is_builtin_type_word_at(cursor + 1)
+                            || (self.signature_inputs == Some(true)
+                                && self.is_builtin_type_word_at(cursor + 1))
                             || self.is_reserved_word_at(cursor + 2, "being")
                             || self.is_reserved_word_at(cursor + 2, "be")))
                         || self.is_reserved_word_at(cursor, "requires")
@@ -11371,10 +11500,11 @@ impl Parser {
                 });
             let application =
                 self.template_argument_starts_term_application_at(cursor) && !attributed_type;
-            let payload = if alias
-                && self.is_identifier_at(cursor)
-                && (self.is_reserved_symbol_at(cursor + 1, "[")
-                    || self.is_reserved_symbol_at(cursor + 1, "."))
+            let payload = if self.signature_type_application_at(cursor)
+                || alias
+                    && self.is_identifier_at(cursor)
+                    && (self.is_reserved_symbol_at(cursor + 1, "[")
+                        || self.is_reserved_symbol_at(cursor + 1, "."))
             {
                 self.parse_template_type_expression_at(cursor)
             } else if term_tail || constructor || prefix || application {
@@ -17180,13 +17310,13 @@ impl Parser {
         if self.is_type_expression_boundary_at(position) {
             return false;
         }
-        if self.can_start_type_head_at(position) {
+        if self.can_start_attributed_head_at(position) {
             return true;
         }
         let mut cursor = position;
         while let Some(plan) = self.plan_attribute_ref_at(cursor) {
             cursor = plan.next_position;
-            if self.can_start_type_head_at(cursor) {
+            if self.can_start_attributed_head_at(cursor) {
                 return true;
             }
             if self.is_type_expression_boundary_at(cursor) {
@@ -17869,8 +17999,14 @@ impl Parser {
         })
     }
 
+    fn can_start_attributed_head_at(&self, position: usize) -> bool {
+        self.can_start_type_head_at(position)
+            || (self.signature_inputs.is_some() && self.is_identifier_at(position))
+    }
+
     fn can_start_type_head_at(&self, position: usize) -> bool {
-        self.is_reserved_word_at(position, "expr")
+        self.assertion_head == Some(position)
+            || self.is_reserved_word_at(position, "expr")
             || self.is_builtin_type_word_at(position)
             || self.qualified_symbol_next_at(position).is_some()
     }
@@ -18010,6 +18146,8 @@ impl Parser {
                 {
                     return Some(cursor + 1);
                 }
+            } else {
+                return Some(cursor);
             }
             return self.type_expression_end_at(cursor);
         }

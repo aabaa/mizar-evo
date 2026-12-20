@@ -116,28 +116,35 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
-// Template parsing starts after `be`; block recovery visits `algorithm` itself.
+// Locate the anonymous signature even with a damaged modifier. The
+// parameter parser diagnoses the prefix, and recovery skips it as a unit.
 pub(super) fn algorithm_parameter_keyword_at(
     tokens: &[ParserToken],
     position: usize,
 ) -> Option<usize> {
-    let keyword =
-        position + usize::from(is_reserved_word_token(tokens.get(position)?, "terminating"));
-    if !is_reserved_word_token(tokens.get(keyword)?, "algorithm")
-        || !is_reserved_symbol_token(tokens.get(keyword + 1)?, "(")
+    let [.., binding, name, be] = tokens.get(..position)? else {
+        return None;
+    };
+    if !is_reserved_word_token(binding, "let")
+        || !is_reserved_word_token(be, "be")
+        || !(name.kind == ParserTokenKind::Identifier
+            || name.kind == ParserTokenKind::UserSymbol
+                && name
+                    .text
+                    .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && name
+                    .text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '\'')))
     {
         return None;
     }
-    let prefix = match &tokens[..keyword] {
-        [prefix @ .., modifier] if is_reserved_word_token(modifier, "terminating") => prefix,
-        prefix => prefix,
-    };
-    let [.., binding, name, be] = prefix else {
-        return None;
-    };
-    (is_reserved_word_token(binding, "let")
-        && name.kind == ParserTokenKind::Identifier
-        && is_reserved_word_token(be, "be"))
+    let keyword = position
+        + tokens[position..]
+            .iter()
+            .position(|token| matches!(token.text.as_ref(), "algorithm" | ";" | "end"))?;
+    (is_reserved_word_token(&tokens[keyword], "algorithm")
+        && is_reserved_symbol_token(tokens.get(keyword + 1)?, "("))
     .then_some(keyword)
 }
 
@@ -151,7 +158,18 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
     match token.text.as_ref() {
-        "algorithm" => algorithm_parameter_keyword_at(tokens, position).is_none(),
+        // A definition requires a name. A forbidden formal body must
+        // still own its end, even though the signature opens no block.
+        "algorithm" => !tokens
+            .get(position + 1)
+            .is_some_and(|t| is_reserved_symbol_token(t, "(")),
+        "do" => (0..position)
+            .rev()
+            .take_while(|&i| !matches!(tokens[i].text.as_ref(), ";" | "do" | "end"))
+            .any(|i| {
+                is_reserved_word_token(&tokens[i], "algorithm")
+                    && is_reserved_symbol_token(&tokens[i + 1], "(")
+            }),
         "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
         | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
