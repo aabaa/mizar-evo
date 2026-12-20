@@ -323,7 +323,7 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
-## Parser Cache Generation Allocation (v36-v45)
+## Parser Cache Generation Allocation (v36-v47)
 
 Parser cache generations are allocated centrally. Each number belongs to
 one change and is never reused.
@@ -336,17 +336,25 @@ one change and is never reused.
   and annotation recovery ownership changed the AST and diagnostics.
 - `mizar-parser/surface-ast-v41` - PR #242 fix round.
 - `mizar-parser/surface-ast-v42` - PR #221 fix round 6.
-- PR #208 fix round 5 (between v42 and v44, superseded by v45). Proofs
+- PR #208 fix round 5 (between v42 and v44, superseded by round 6). Proofs
   retain standalone diagnostics in correctness clauses, including existence.
   Damaged annotations recover inside the proof and preserve its closing
   tokens.
 - `mizar-parser/surface-ast-v44` - PR #238 fix round 2.
-- `mizar-parser/surface-ast-v45` - PR #208 fix round 6. Compared with round 5,
+- PR #208 fix round 6 (between v44 and v46, superseded by v47). Compared with round 5,
   identical source can produce different ASTs or diagnostics for standalone
   diagnostics in existence proofs, compound types on the right of type
   aliases, and local aliases in Algorithm bodies. Scanning for closing
   tokens after malformed diagnostics and recovering damaged annotations
-  also changed. This branch uses v45 for `MIZAR_PARSER_CACHE_KEY_VERSION`.
+  also changed.
+- `mizar-parser/surface-ast-v46` - PR #238 fix round 3.
+- `mizar-parser/surface-ast-v47` - PR #208 fix round 7. This branch uses v47
+  for `MIZAR_PARSER_CACHE_KEY_VERSION`. Identical source can yield different
+  ASTs or diagnostics than in round 6 for bare `expr` in alias bodies and
+  local aliases in Algorithm storage declarations. Recovery also changed
+  for interrupted attachments before a later open block, `qua` targets
+  mistaken for statement heads, damaged library labels and standalone
+  diagnostics before tuple assignments.
 
 ## Retained cache-key storage
 
