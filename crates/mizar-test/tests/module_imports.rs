@@ -7002,3 +7002,390 @@ fn set_assertions_require_application_guards_even_for_reflexivity() {
         );
     }
 }
+
+// PR #211 B1; EN §§16.5, 20.4.2. Inspect candidates independently of proof success.
+#[test]
+fn assertion_collection_preserves_candidate_contents_and_boundaries() {
+    use mizar_checker::source_sequent::{
+        DefinitionExpr as E, DefinitionStep as S, check_assertion_instance,
+    };
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/laws.miz",
+        "definition let x,y be set; pred PDef: p(x,y) means x = y; end;
+        definition let x,y be set; pred QDef: q(x,y) means y = x; end;
+        theorem PTrue: for x,y being set st x = y holds (p x,y) by PDef;
+        theorem Bridge: for x,y being set st (p x,y) holds (q x,y) by PDef, QDef;",
+    );
+    let p = "assert (p v,x) by PTrue;";
+    let q = "assert (q v,x) by Bridge;";
+    for (label, body, selected, expected, accepted) in [
+        (
+            "prior",
+            format!("const v := x; {p} {q}"),
+            1,
+            vec![("p", "PTrue")],
+            true,
+        ),
+        ("first", format!("const v := x; {q} {p}"), 0, vec![], false),
+        (
+            "middle",
+            format!("const v := x; {p} {q} {p}"),
+            1,
+            vec![("p", "PTrue")],
+            true,
+        ),
+        (
+            "duplicate",
+            format!("const v := x; {p} {p} {q}"),
+            2,
+            vec![("p", "PTrue"), ("p", "PTrue")],
+            true,
+        ),
+        (
+            "ordered",
+            format!("const v := x; {p} {q} {p} {q}"),
+            3,
+            vec![("p", "PTrue"), ("q", "Bridge"), ("p", "PTrue")],
+            true,
+        ),
+        (
+            "failed-claim",
+            format!("const v := x; assert (p v,x) by Bridge; {q}"),
+            1,
+            vec![("p", "Bridge")],
+            false,
+        ),
+        (
+            "child",
+            format!("if x = x do const v := x; {p} end; const v := x; {q}"),
+            1,
+            vec![],
+            false,
+        ),
+        (
+            "child-local",
+            format!("if x = x do const v := x; {p} {q} end;"),
+            1,
+            vec![("p", "PTrue")],
+            true,
+        ),
+        (
+            "const-barrier",
+            format!("const old := x; assert (p old,x) by PTrue; const v := x; {q}"),
+            1,
+            vec![],
+            false,
+        ),
+    ] {
+        let text = format!(
+            "import .laws; definition let x be set; algorithm point(x) -> set do
+            {body} return x; end; end;"
+        );
+        let graph = predicate_client(&w, &text);
+        let references = check_module_references(&graph).unwrap();
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let range = |node: &mizar_resolve::resolved_ast::ResolvedNode| {
+            let SourceAnchor::Range(range) = node.origin().anchor() else {
+                panic!()
+            };
+            range.start..range.end
+        };
+        let mut sites = source
+            .arena()
+            .iter()
+            .filter(|(_, node)| node.kind() == &K::AssertStatement)
+            .collect::<Vec<_>>();
+        sites.sort_by_key(|(_, node)| range(node).start);
+        let (site, node) = sites[selected];
+        let sequence = check_assertion_instance(&graph, site).unwrap();
+        let slot = |name: &str| {
+            let symbol = references
+                .iter()
+                .find_map(|(_, entry)| match entry.resolution() {
+                    NameResolution::Resolved(target) if entry.site().spelling() == name => {
+                        Some(target.symbol())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            sequence
+                .items()
+                .iter()
+                .position(|item| &item.symbol == symbol)
+                .unwrap()
+        };
+        // The nearest v initializer supplies the original declaration and first x read.
+        let (binding, declaration) = source
+            .arena()
+            .iter()
+            .filter(|(_, n)| {
+                n.kind() == &K::VariableBinding
+                    && range(n).end < range(node).start
+                    && &text[range(n)] == "v := x"
+            })
+            .max_by_key(|(_, n)| range(n).start)
+            .unwrap();
+        let x = source
+            .arena()
+            .iter()
+            .find(|(_, n)| {
+                n.kind() == &K::TermReference
+                    && range(declaration).start <= range(n).start
+                    && range(n).end <= range(declaration).end
+                    && &text[range(n)] == "x"
+            })
+            .unwrap()
+            .1
+            .children()[0]
+            .index();
+        let args = vec![E::Var(binding.index()), E::Var(x)];
+        let replay = sequence.proof(sequence.items().len()).unwrap();
+        assert_eq!(
+            replay.len(),
+            1 + expected.len(),
+            "{label}: complete candidate sequence"
+        );
+        assert!(matches!(replay[0], S::Assume), "{label}: state first");
+        for (step, (predicate, law)) in replay[1..].iter().zip(expected) {
+            let S::Claim(formula, proof) = step else {
+                panic!("{label}: expected claim")
+            };
+            assert_eq!(
+                *formula,
+                E::App(slot(predicate), args.clone()),
+                "{label}: formula and bindings"
+            );
+            assert!(
+                matches!(proof.as_slice(), [S::Thus { citations, facts }]
+                if citations == &[slot(law)] && facts.is_empty()),
+                "{label}: claim citation"
+            );
+        }
+        assert_eq!(
+            sequence.assertion().unwrap().1,
+            &E::Implies(
+                E::Eq(args[0].clone().into(), args[1].clone().into()).into(),
+                E::App(slot("q"), args).into(),
+            ),
+            "{label}: complete guarded goal"
+        );
+        let [(citation, entry, index)] = sequence.assertion_citations() else {
+            panic!()
+        };
+        let original = references
+            .iter()
+            .find_map(|(_, entry)| {
+                (entry.site().spelling() == "Bridge"
+                    && range(node).start <= entry.site().range().start
+                    && entry.site().range().end <= range(node).end)
+                    .then_some(entry)
+            })
+            .unwrap();
+        assert_eq!(citation.node(), original.site().node());
+        assert_eq!(citation.range(), original.site().range());
+        assert_eq!(citation.spelling(), "Bridge");
+        let NameResolution::Resolved(target) = original.resolution() else {
+            panic!()
+        };
+        assert_eq!(entry.symbol(), target.symbol());
+        assert_eq!(*index, slot("Bridge"));
+        assert_eq!(
+            mizar_proof::status::check_assertion_instance(
+                &graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                site,
+            ),
+            if accepted {
+                Ok(())
+            } else {
+                Err("kernel.theorem.unproved".to_owned())
+            },
+            "{label}: checked claim required by bridge"
+        );
+    }
+}
+
+// Owner T3; EN §§16.5, 20.4–6. Characterize collection without adopting a new scan.
+#[test]
+fn assertion_collection_distinguishes_skipped_prefix_from_required_state() {
+    use mizar_checker::source_sequent::check_assertion_instance;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let laws = "definition struct Input where field nodes -> set; end; end;
+        definition let x,y be set; pred SameDef: same(x,y) means x = y; end;
+        theorem AllSame: for x,y being set st x = y holds (same x,y) by SameDef;
+        definition let I be Input; let z be set;
+          pred NodesDef: nodes(I,z) means z = z; end;";
+    w.write("app/src/laws.miz", laws);
+    let client = |steps: &str| {
+        format!(
+            "import .laws;
+            definition let I be Input; let x,y be set;
+            algorithm point(I,x,y) -> set do {steps} return x; end; end;"
+        )
+    };
+    let check = |label: &str,
+                 text: &str,
+                 collected: Result<(), &str>,
+                 producer_result: Result<(), &str>,
+                 proved: Result<(), &str>| {
+        let graph = predicate_client(&w, text);
+        check_module_references(&graph).unwrap();
+        let module = graph.imports().resolution().resolved()[0].target();
+        let (producer, symbols) = graph.source(module).unwrap();
+        assert_eq!(
+            check_source_definitions(producer, symbols, &VerifierPolicy::release()).map(|_| ()),
+            producer_result.map_err(str::to_owned),
+            "{label}: independent producer proof"
+        );
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let site = source
+            .arena()
+            .iter()
+            .filter(|(_, n)| n.kind() == &K::AssertStatement)
+            .last()
+            .unwrap()
+            .0;
+        assert_eq!(
+            check_assertion_instance(&graph, site).map(|s| assert!(s.assertion().is_some())),
+            collected.map_err(str::to_owned),
+            "{label}: collection"
+        );
+        assert_eq!(
+            mizar_proof::status::check_assertion_instance(
+                &graph,
+                snapshot(),
+                &VerifierPolicy::release(),
+                site
+            ),
+            proved.map_err(str::to_owned),
+            "{label}: proof"
+        );
+        let producer_text = fs::read_to_string(w.root.join("app/src/laws.miz")).unwrap();
+        println!(
+            "T3 {label} source={text:?} collection={collected:?} producer={producer_result:?} proof={proved:?}"
+        );
+        println!("T3 {label} producer_source={producer_text:?}");
+    };
+    let clean = client("const v := x; assert (same v,v) by AllSame;");
+    check("clean", &clean, Ok(()), Ok(()), Ok(()));
+    let type_stop = Err("checker.operand-type");
+    let unproved = Err("kernel.theorem.unproved");
+    let record_prefix = "assert for z being set st (nodes I,z) holds z = z
+        by SameDef, AllSame;";
+    let set_prefix = "assert for z being set st (same x,z) holds (same z,x)
+        by SameDef, AllSame;";
+    // Like original 15728: the named target scans a predecessor it cannot replay.
+    let with_prefix =
+        |prefix: &str, goal: &str| client(&format!("const v := x; {prefix} assert {goal};"));
+    check(
+        "record-prefix",
+        &with_prefix(record_prefix, "(same v,v) by AllSame"),
+        type_stop,
+        Ok(()),
+        type_stop,
+    );
+    check(
+        "set-prefix",
+        &with_prefix(set_prefix, "(same v,v) by AllSame"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    // Like original 12599: this use is in the selected formula itself.
+    check(
+        "direct-record",
+        &client(record_prefix),
+        type_stop,
+        Ok(()),
+        type_stop,
+    );
+    check(
+        "quantified-after-record",
+        &with_prefix(
+            record_prefix,
+            "for z being set holds (same z,z) by SameDef, AllSame",
+        ),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    let false_prefix = "assert for z being set holds (same z,x) by SameDef, AllSame;";
+    check(
+        "false-predecessor-alone",
+        &client(false_prefix),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    check(
+        "skipped-false-prefix",
+        &with_prefix(false_prefix, "(same v,v) by AllSame"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    check(
+        "skipped-prefix-cannot-prove-target",
+        &with_prefix(false_prefix, "(same y,x) by AllSame"),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+
+    let written = client("var v := y; v := x; assert (same v,x) by AllSame;");
+    check("needed-write", &written, Ok(()), Ok(()), Ok(()));
+    check(
+        "wrong-write",
+        &written.replace("v := x;", "v := y;"),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    check(
+        "old-state-prefix",
+        &client("var v := y; assert (same v,y) by AllSame;"),
+        Ok(()),
+        Ok(()),
+        Ok(()),
+    );
+    check(
+        "old-state",
+        &client(
+            "var v := y; assert (same v,y) by AllSame;
+            v := x; assert (same v,y) by AllSame;",
+        ),
+        Ok(()),
+        Ok(()),
+        unproved,
+    );
+    let bad_write = Err("subset.source.unsupported_or_inconsistent");
+    check(
+        "immutable-write",
+        &written.replace("var v", "const v"),
+        bad_write,
+        Ok(()),
+        bad_write,
+    );
+    // Collection still succeeds; the producing theorem fails before the target.
+    w.write("app/src/laws.miz", &laws.replace("st x = y ", ""));
+    check("corrupt-producer", &clean, Ok(()), unproved, unproved);
+    w.write("app/src/laws.miz", laws);
+
+    let unresolved = with_prefix(
+        &set_prefix.replace("SameDef, AllSame", "Lost, AllSame"),
+        "(same v,v) by AllSame",
+    );
+    assert_eq!(w.check(&unresolved).unwrap_err(), "name.unresolved: Lost");
+    println!("T3 unresolved source={unresolved:?} references=name.unresolved: Lost");
+    w.write(
+        "app/src/laws.miz",
+        &laws.replace("theorem AllSame", "private theorem AllSame"),
+    );
+    assert_eq!(w.check(&clean).unwrap_err(), "name.private: AllSame");
+    println!("T3 private source={clean:?} references=name.private: AllSame");
+}
