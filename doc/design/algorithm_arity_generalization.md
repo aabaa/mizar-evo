@@ -21,9 +21,54 @@ entry points. A refusal there alone establishes no defect or loss in an admitted
 |---|---|---|
 | Local source | [Checker](../../crates/mizar-checker/src/type_checker.rs) `check_source_algorithm_types_with_mode` (1644–1856) and [Resolver](../../crates/mizar-resolve/src/names.rs) `resolve_algorithm_occurrences` (5725) expect one binder and one header name. AB1 M0, M2a/b and MD stop at Checker with `algorithms.unsupported_source_types`. | Resolve every selected binding and reference. Keep the local object profile separate from the narrow set identity and Boolean modes. Preserve refusal of requires and multiple ensures here until separately supported. |
 | [Elaborator](../../crates/mizar-core/src/elaborator.rs) | `lower_source_algorithms` finds the first header term for a parameter (17570) and derives the result type from the first slot (17689). `lower_algorithm_inputs` (21364) already preserves supplied parameter order. | Lower each header occurrence with its own type site. Lower the declared result independently, including for an empty list. |
-| [Source generator][vc] | `generate_source_algorithm_postconditions` (1615–1741) checks one item, Algorithm and parameter. Other Core arities give `algorithms.postcondition.unsupported_core`. Lines 1803–1850, 1924–1926 and 2095–2155 check distinct binders, guards, available and visible names, equality operands and a single remaining header term. | Check all slots, their exact header uses and the separate result. Preserve source maps, ownership, scope, shadowing and complete term/formula accounting. Keep the [bounded body and equality checks][profile], including final value return. |
+| [Source generator][vc] | `generate_source_algorithm_postconditions` (1615–1741) checks one item, Algorithm and parameter. Other Core arities give `algorithms.postcondition.unsupported_core`. Lines 1803–1850 check distinct binders and guards. Lines 1924–1926 only initialize `available`, `assertions` and `visible`. Assignments require an available mutable local (1974–1980). Snapshot captures must match visible binders in order after shadowing (1982–1996). Reads require available variables (2077–2087) before a new binding joins `available` and `visible` (2090–2093). Lines 2095–2155 check equality operands and a single remaining header term. | Check all slots, their exact header uses and the separate result. Preserve source maps, ownership, scope, shadowing and complete term/formula accounting. Keep the [bounded body and equality checks][profile], including final value return. |
 | [CFG][cfg] and VC | `finish` already iterates parameters. VC (2161–2224, 2384–2398, 2632, 2934–2960) finds one Parameter, checks singleton initialization, seeds one value and guard, truncates the loop context to one entry and uses one flat premise. | Check the full entry state and project all immutable inputs at cutpoints. Retain the current loop shape and separate choice restrictions. |
 | Calls and evidence | `check_source_unary_child_call` checks a two-block pair and one selected edge. `generate_source_unary_child_call_caller_e2_request` (3078) rechecks and lowers it, then builds a guarded, single-input returns implication quantified over the result. The [local projection][projection] requires one guard and variable zero. | Preserve these checks, unary descriptors, direct-return requests and their consumers. General calls need their own complete correspondence. Ground call selection, staged set transfers and `cases_run()` execution establish no general E2 proof. |
+
+The following local paths enter the source generator at different points.
+
+- **Ghost copies.** After checking and lowering, the [runner](../../crates/mizar-test/src/runner/proof_verification.rs)
+  builds the CFG early for `algorithms.ghost` (983–1060). It stops before generation
+  unless it finds a flow and owner, one parameter and three statements. The first two
+  must copy the parameter through a ghost var then a ghost const, with matching checked
+  declarations, CFG placements and initializers. Any checked snapshot or a count other
+  than two ghost assignment effects also stops the run. The generator builds its own CFG
+  after Core validation (2156).
+- **Failure observation.** For admitted Algorithm cases, `metamorphic_proof_observation`
+  (1103–1127) generates once and calls `failed_source_algorithm_assertion` for
+  `algorithms.assertions` or `algorithms.contracts`. For a returned ID it maps
+  a postcondition to `algorithms.ensures.unprovable` and an assertion to
+  `algorithms.assert.unprovable`. `run_proof_verification_case` (1334–1382)
+  generates twice, compares CFGs, Core, VC sets and debug text, then checks the text
+  against the saved snapshot. Only expected failures invoke the observer here and
+  require an ID of the expected kind.
+  The [observer](../../crates/mizar-vc/src/discharge.rs) (23–167) returns `Ok(None)`
+  without replay for an empty set. Otherwise it regenerates and rejects a different
+  set. Only two-statement bodies can yield an ID. A typed, non-ghost Pick with two
+  Open VCs and three seeds can yield the postcondition equating the chosen set and
+  parameter under their guards. Asserting `not a = a` then returning parameter `a`
+  with no ensures can yield the sole Open assertion under its parameter guard.
+  Both branches require matching formulas and premises and no proof hints.
+- **Return replay.** In [Proof](../../crates/mizar-proof/src/status.rs),
+  `source_algorithm_return_canonical_inputs` (8044–8093) lowers the supplied check,
+  generates VCs and obtains guard payloads before calling
+  [`source_algorithm_return_canonical_components`](../../crates/mizar-vc/src/vc_ir.rs)
+  (689–741). `check_source_algorithm_e2_result` (8283–8345) rechecks the source and
+  uses `source_algorithm_formula_payloads` to compare fresh lowering with supplied Core
+  (Elaborator 15257–15269) before generation, dependency slicing and the return handoff.
+  `check_source_algorithm_return_reflexivity` (8615–8677) checks, lowers, generates and
+  calls that handoff before parsing evidence and consulting policy. Both canonical
+  components and [`build_source_algorithm_return_kernel_handoff`](../../crates/mizar-vc/src/kernel_evidence_handoff.rs)
+  (1832–1922) regenerate and require an equal VC set before looking up the target ID.
+- **State transitivity.** Proof's `check_source_algorithm_state_transitivity` and
+  `try_check_source_algorithm_state_transitivity` (8144–8275) each recheck, lower,
+  generate and call `build_source_algorithm_state_kernel_handoff` (1540–1682). It
+  regenerates and compares the set before target lookup. It requires a nonempty prefix
+  of writes (non-ghost var/const initializations or assignments to mutable locals), a final
+  variable return, one ensures and just one Open postcondition VC. An extra assertion
+  VC rules out this handoff. After parsing, the first path uses the supplied middle
+  variable. The search variant returns `Ok(None)` before Kernel checking if it selects
+  no transitivity names (8257–8262).
 
 ## AC4.1 Complete input sequence
 
