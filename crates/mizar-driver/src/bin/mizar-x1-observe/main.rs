@@ -386,10 +386,13 @@ elif sys.argv[1]=='--x1-native':
         print(json.dumps(value,separators=(',',':')))
     elif mode=='blocked':
         print(json.dumps(dict(blocked='resource-limited native')))
+    elif mode in ('clean','retain'):
+        print('{"verdict":"accept"}')
     else:
         print('{}')
 elif sys.argv[1]=='--x1-project':
-    print('{}' if Path.cwd().parents[2].name.startswith('term-') else
+    print('{"verdict":"accept"}' if Path.cwd().parents[2].name in ('clean','retain') else
+          '{}' if Path.cwd().parents[2].name.startswith('term-') else
           json.dumps(dict(T=dict(nodes=481,reserved_nodes=1924,premises=[]))))
 elif sys.argv[1]=='--x1-worker' and mode.startswith('term-'):
     sys.stdin.readline()
@@ -403,6 +406,8 @@ elif sys.argv[1]=='--x1-worker' and mode!='signal':
             assert msg['nodes_left']==98076
             assert 0<msg['candidate_left']<16<<20 and 0<msg['logs_left']<32<<20
             raw=dict(node_upper_bound=98077 if mode=='overflow' else 98076)
+            if mode in ('backend','warm','partial'):
+                raw.update(pid=9999999,exit=7,termination='exited')
             if mode in ('timeout','resource-limited'):
                 parent.update(outcome=mode,candidate=None)
                 if mode=='resource-limited':
@@ -500,8 +505,16 @@ for mode in ('empty','signal','exact','labels','overflow','timeout','resource-li
             assert ('remainder' if mode=='term-stdout' else 'stderr')+f' bytes={size}' in cause
             if mode=='term-stderr':
                 baseline=sizes,total
+                def reconciles(records,exit_record):
+                    return (exit_record is not None and exit_record['missing']==len(records)
+                            and [(r['run'],r['attempt']) for r in records]==keys)
+                swapped=[dict(r) for r in rows]
+                swapped[0]['run'],swapped[-1]['run']=swapped[-1]['run'],swapped[0]['run']
+                assert reconciles(rows,end) and not reconciles(rows[:-1]+[rows[-2]],end)
+                assert not reconciles(swapped,end) and not reconciles(rows,None)
+                print('reconciliation rejected duplicate, swapped runs and missing exit')
             elif mode=='term-double':
-                assert sizes==baseline[0] and abs(total-baseline[1])<=1
+                assert (sizes,total)==baseline
         continue
     if mode in ('overflow','timeout','resource-limited'):
         reason='timeout' if mode=='timeout' else 'resource-limited'
@@ -733,6 +746,152 @@ for mode,usable in [('large',65536),('compact',2000),('blocked',None),('D',None)
     assert [r['status'] for r in ledger]==['incomplete']*submitted+['unreached']*(16-submitted)
     assert all(r['failure']==0 and not r['complete'] for r in ledger)
     print(mode,consumed,decoded,surfaced)
+
+# P1. Real ordinary writes through W2 comparison, then refuse its cleanup.
+lost=[]
+config=decode(bindings.read_bytes())
+config['pad']=''
+for mode,cap in [('clean',retained),('retain',2108681)]:
+    folder=output/mode
+    bindings.write_bytes(encode(config))
+    fixture=dict(inventory=inventory[:1],limits=dict(limits,retained=cap),backend_args=[])
+    proc=subprocess.run([sys.executable,'-I','-B',output.parent/'supervisor.py',shim,'stage',
+        mode,'../config',encode(fixture)],cwd=output,env={},capture_output=True,timeout=10)
+    assert proc.returncode==int(mode=='retain') and not proc.stderr,proc.stderr
+    end=decode((folder/'exit.json').read_bytes())
+    clean=list(map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines()))
+    warm=clean[0]['children']
+    assert len(warm)==2 and all(c['exit']=='warm pair retained' for c in warm)
+    pids={c['pid'] for c in warm}
+    assert len(pids)==2
+    statuses=[(r['run'],c['pid'],c['exit']) for r in clean for c in r['children']+r['reaped']
+              if c['pid'] in pids and isinstance(c['exit'],int)]
+    before=sum((folder/f).stat().st_size for f in ('inventory.json','manifest.json'))
+    before+=sum(p.stat().st_size for r in runs[:2] for p in (folder/r).rglob('*.json'))
+    for f,n in [('attempts',2),('comparisons',2),('runs',1),('cleanup',1)]:
+        before+=sum(map(len,(folder/(f+'.jsonl')).read_bytes().splitlines(keepends=True)[:n]))
+    print('P1',mode,before,statuses,end)
+    if mode=='clean':
+        # Compensate for path lengths, two shorter cap fields and the folder name.
+        config['pad']='x'*(11443+3-before)
+    if mode=='retain':
+        assert 0<=cap-(2<<20)-before<220
+        assert (end['measured'],end['missing'],end['exit'])==(2,2,1)
+        assert 'retained output ceiling' in str(end['failures']) and not end['artifact_complete']
+        assert [decode(r)['run'] for r in (folder/'runs.jsonl').read_bytes().splitlines()]==['W1']
+        assert [decode(r)['run'] for r in (folder/'unreached.jsonl').read_bytes().splitlines()]==['C','V']
+        assert not (end['cleanup_errors'] or end['row_errors'] or end['unwritten'])
+    assert all(r['plan']==clean[0]['plan'] for r in clean)
+    if (sorted(statuses)!=sorted(('W2',pid,0) for pid in pids)
+            or not any(r['run']=='W2' and len(r['reaped'])==1 and r['reaped'][0]['exit']==0 for r in clean)):
+        lost.append(mode)
+
+# P2/P3. Run the production final sweep after ordinary cleanup, with no active run.
+sweep='try:\n    pass\n'+script[script.index('finally:\n    # The executor'):]
+for run,left in [('W2',0),('W2',140),('W2',4000),*((r,'last') for r in runs[1:]),('V','signal')]:
+    folder=output/f'cleanup-{run}-{left}'
+    sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
+    probe=dict()
+    exec(script[:split],probe)
+    probe.update(identity=pin,active_run=None)
+    done=283*(runs.index(run)+1)
+    probe['finished'].update(keys[:done])
+    original_store=probe['store']
+    def boundary(name,obj,**options):
+        if name=='cleanup.jsonl':
+            if left=='last' and not options['final']:
+                assert retained-(2<<20)-probe['used']==len(encode(obj))-1
+            if left=='signal':
+                os.kill(os.getpid(),signal.SIGTERM)
+        return original_store(name,obj,**options)
+    probe['store']=boundary
+    if left=='signal':
+        signal.signal(signal.SIGTERM,probe['cancel'])
+        probe['remaining'](probe['deadline'])
+    else:
+        workers=[subprocess.Popen([sys.executable,'-c',f'import sys; sys.stdin.read(); sys.exit({code})'],
+            stdin=subprocess.PIPE,start_new_session=True) for code in (0,7)]
+        probe['live'].update(workers)
+        if left=='last':
+            probe['reaped'].append(dict(pid=9999999,exit=-9,group=workers[0].pid))
+            sample=dict(run=run,plan=pin,start_utc_ns=started,end_utc_ns=started,reaped=probe['reaped'],
+                        children=[dict(pid=w.pid,exit=c) for w,c in zip(workers,(0,7))])
+            probe['used']=retained-(2<<20)-len(encode(sample))+1
+        else:
+            probe['used']=retained-(2<<20)-left
+        try:
+            probe['cleanup'](run)
+        except RuntimeError as exc:
+            assert left!=4000 and str(exc)=='retained output ceiling'
+            probe['fail'](exc)
+        else:
+            assert left==4000
+            probe['fail'](RuntimeError('synthetic stop'))
+        assert [w.returncode for w in workers]==[0,7]
+    try:
+        exec(sweep,probe)
+    except SystemExit as exit:
+        code=exit.code
+    end=decode((folder/'exit.json').read_bytes())
+    assert code==end['exit'] and end['measured']==done and end['missing']==1132-done
+    assert not (end['cleanup_errors'] or end['row_errors'] or end['unwritten'] or probe['live'])
+    if left=='signal':
+        print('final SIGTERM',end)
+        if not (probe['stop'].is_set() and code==1 and not end['artifact_complete']
+                and end['failures']==[repr(RuntimeError('cancelled'))]):
+            lost.append(left)
+        continue
+    if done<1132:
+        check_terminal(folder,end,keys[done:])
+    assert code==1 and not end['artifact_complete']
+    clean=list(map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines()))
+    assert all(r['plan']==pin for r in clean)
+    actual=[(r['run'],c['pid'],c['exit']) for r in clean for c in r['children']+r['reaped']]
+    expected=[(run,w.pid,w.returncode) for w in workers]
+    if left=='last':
+        expected.append((run,9999999,-9))
+    print('P2/P3',run,left,expected,actual)
+    if sorted(actual)!=sorted(expected):
+        lost.append((run,left))
+
+# Refuse version/worker evidence hand-offs and expire between the W2 waits.
+for mode,target in [('version','manifest.json'),('backend','W1/backend/1.json'),
+                    ('warm','runs.jsonl'),('partial',None)]:
+    folder=output/mode
+    sys.argv[1:]=[shim,stage,folder,bindings,encode(dict(plan,inventory=inventory[2:4],backend_args=[]))]
+    probe={}
+    exec(script[:split],probe)
+    original_store,original_remaining=probe['store'],probe['remaining']
+    def refuse(name,obj,**options):
+        if name==target and not options.get('final'):
+            probe['used']=retained-(2<<20)
+        return original_store(name,obj,**options)
+    def expire(end):
+        if mode=='partial' and probe.get('run')=='W2' and len(probe['live'])==1:
+            probe['deadline']=0
+        return original_remaining(end)
+    probe.update(store=refuse,remaining=expire)
+    try:
+        exec(script[split:],probe)
+    except SystemExit as exit:
+        assert exit.code==1
+    end=decode((folder/'exit.json').read_bytes())
+    assert ('aggregate deadline' if mode=='partial' else 'retained output ceiling') in str(end['failures'])
+    assert not (probe['live'] or end['cleanup_errors'] or end['artifact_complete'])
+    clean=list(map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines()))
+    records=[(r['run'],c) for r in clean for c in r['reaped']+r['children']]
+    if mode=='version':
+        ok=any(r=='W1' and c.get('role')=='version' and c['exit']==0 for r,c in records)
+    else:
+        owner='W2' if mode=='partial' else 'W1'
+        ok=all([(r,c['exit']) for r,c in records if c['pid']==w.pid and isinstance(c['exit'],int)]
+               ==[(owner,w.returncode)] for w in probe['workers'])
+        assert (folder/'W1/backend/1.json').is_file()==(mode!='backend')
+        ok &= [(r,c['exit']) for r,c in records if c['pid']==9999999]==([('W1',7)] if mode=='backend' else [])
+    print('handoff',mode,ok)
+    if not ok:
+        lost.append(mode)
+assert not lost,lost
 "##;
     let dir = std::env::temp_dir().join(format!("x1-supervision-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

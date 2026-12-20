@@ -31,6 +31,7 @@ lock = threading.RLock()
 used = 0
 live = set()
 reaped = []
+pending_backend = {}
 finished = set()
 dispatched = set()
 budgets = {}
@@ -215,12 +216,25 @@ def cleanup(run):
             else:
                 exits.append(dict(pid=child.pid, exit='warm pair retained'))
     finally:
+        reaped.extend(pending_backend.values())
+        pending_backend.clear()
         record = dict(run=run, plan=identity, start_utc_ns=begin, end_utc_ns=time.time_ns(),
                       children=exits, reaped=reaped)
         final = run is None or stop.is_set()
-        if final and json_size(record)+1 > min(65536, limits['retained']-used-terminal_floor):
+        if json_size(record)+1 > min(65536, limits['retained']-used-terminal_floor):
             raise RuntimeError('terminal cleanup space')
-        store('cleanup.jsonl', record, append=True, final=final)
+        before = used
+        try:
+            store('cleanup.jsonl', record, append=True, final=final)
+        except (RuntimeError, TimeoutError) as exc:
+            # Ordinary deadline/stop and retained refusals precede the append.
+            # Stop first, then spend the protected allowance on this same run.
+            if final or used != before:
+                raise
+            fail(exc)
+            store('cleanup.jsonl', record, append=True, final=True)
+            reaped.clear()
+            raise
         reaped.clear()
 
 
@@ -314,6 +328,11 @@ def capture(child, request, budget):
     raw = (json.loads(logs) or {}) if request is not None else {}
     if raw:
         parent['backend']=raw
+        if 'pid' in raw:
+            # The worker has waited this backend. Its peer can stop release
+            # before execute even reaches this reply's ordinary raw store.
+            pending_backend[child.pid] = dict(pid=raw['pid'], group=child.pid,
+                exit=raw['exit'], termination=raw['termination'])
     log_bytes = len(err)+sum(len(raw.get(k,'').encode()) if isinstance(raw.get(k,''),str) else len(raw[k]['octets'])//2 for k in ('stdout','stderr'))
     memory = 'unobserved: process exited'
     try:
@@ -478,6 +497,7 @@ def execute(run, pool, workers, sources, warm):
                     else:
                         budget.debit('nodes', nodes)
                     raw=store(f'{run}/backend/{index}.json',backend_result,budget=budget)
+                    pending_backend.pop(measurement['pid'],None)
                 ref=store(f'{run}/candidates/{index}.json', {**parent,'backend':raw if backend_result else 'not invoked'},budget=budget,meter='candidate')
                 parents[key]=parent,ref
             injection = obs['outcome'] == 'backend injection'
@@ -548,12 +568,19 @@ try:
         raise RuntimeError('executable drift')
     if {str(p.relative_to(stage)):hashes[str(p)] for p in stage.rglob('*') if p.is_file()}!=config['inputs']:
         raise RuntimeError('staging drift')
-    probe=subprocess.run([backend,'--version'],env={},capture_output=True,check=True,timeout=5)
-    if not probe.stdout.startswith(b'Vampire 4.9 '):
+    active_run='W1'
+    with subprocess.Popen([backend,'--version'],env={},start_new_session=True,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as probe:
+        try:
+            version,probe_stderr=probe.communicate(timeout=5)
+        finally:
+            terminate(probe)
+            reaped[-1]['role']='version'
+    if probe.returncode or not version.startswith(b'Vampire 4.9 '):
         raise RuntimeError('backend pin')
     warm=inspect('project','W1')
     manifest=dict(plan,identity=identity,bindings=config,files=hashes,seed=0,start_utc_ns=started,
-        version=probe.stdout.decode(),probe_stderr=probe.stderr.decode(),env=env,backend_env={},
+        version=version.decode(),probe_stderr=probe_stderr.decode(),env=env,backend_env={},
         arguments=[str(exe),'--experiment',str(stage),str(output),str(bindings)],runs=runs,
         commands={r:[[str(exe),'--x1-'+r,str(stage),g] for g in graphs] for r in ('project','native')},
         workers=['/usr/bin/prlimit','--as=268435456:268435456','--',str(exe),'--x1-worker',str(stage),str(backend)],
@@ -572,7 +599,6 @@ try:
             if run!='W2':
                 workers=[start('worker',backend,output/run/f'worker{i}') for i in range(2)]
             execute(run,pool,workers,sources,warm)
-            active_run=None
             cleanup(run)
             exits=[]
             if run!='W1':
@@ -582,6 +608,7 @@ try:
             store('runs.jsonl',dict(plan=identity,run=run,seed=0,workers=[w.pid for w in workers],
                 start_utc_ns=utc,end_utc_ns=time.time_ns(),exit=exits or 'warm pair retained',
                 attempts=len(inventory),artifacts='recorded'),append=True)
+            active_run=None
     if hashes!=seal_inputs():
         raise RuntimeError('input drift during experiment')
     remaining(deadline)
@@ -590,7 +617,7 @@ except BaseException as exc:
 finally:
     # The executor has drained, including any interrupted exchanges.
     cleanup_errors = row_errors = unwritten = 0
-    for pending in ([active_run, None] if active_run is not None else [None]):
+    for pending in ([active_run, None] if active_run is not None and (live or reaped) else [None]):
         try:
             cleanup(pending)
         except BaseException as exc:
@@ -627,6 +654,8 @@ finally:
         fail(exc)
         unwritten = len(missing)
     finally:
+        if stop.is_set() and not failures:
+            fail(RuntimeError('cancelled'))
         store('exit.json',dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
             failures=[f'{kind}({detail!r})' for kind,detail in failures],measured=len(finished),
             missing=len(missing),retained_before_exit=used,cleanup_errors=cleanup_errors,
