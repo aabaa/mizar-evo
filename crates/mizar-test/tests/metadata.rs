@@ -3926,8 +3926,8 @@ fn syntax_smoke_repository_has_exactly_360_cases_353_passed_7_expected_and_no_fa
     let report = run_syntax_smoke_corpus(&repository_config()).unwrap();
 
     assert_eq!(report.results.len(), 382);
-    assert_eq!(report.passed_count(), 375);
-    assert_eq!(report.expected_rejection_count(), 7);
+    assert_eq!(report.passed_count(), 376);
+    assert_eq!(report.expected_rejection_count(), 6);
     assert_eq!(report.failed_count(), 0);
     assert_eq!(report.error_count(), 0, "{:#?}", report.diagnostics);
 }
@@ -10970,8 +10970,8 @@ fn syntax_smoke_cli_reports_repository_360_353_7_0_summary() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("syntax-smoke cases: 382"));
-    assert!(stdout.contains("passed: 375"));
-    assert!(stdout.contains("expected syntax rejections: 7"));
+    assert!(stdout.contains("passed: 376"));
+    assert!(stdout.contains("expected syntax rejections: 6"));
     assert!(stdout.contains("failed: 0"));
     assert!(stdout.contains("errors: 0"));
 }
