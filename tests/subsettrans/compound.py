@@ -25,7 +25,6 @@ def prepare(work, formal):
         data = subprocess.check_output(["git", "archive", sha], cwd=repo)
         subprocess.run(["tar", "-xf", "-"], input=data, cwd=dest, check=True)
 
-    # Reuse the #125 byte manifest and #127 inventory, never their verdicts.
     os.chdir(work / "formal")
     unit = work / "unit"
     (unit / "src").mkdir(parents=True)
@@ -34,17 +33,6 @@ def prepare(work, formal):
     manifest = launcher.split('cat > "$W/unit/Cargo.toml" <<\'TOML\'\n')[1].split('TOML\n')[0]
     (unit / "Cargo.toml").write_text(manifest)
     subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=unit, check=True)
-    pilot = runpy.run_path(str(P / "comparison/pilot-115.py"))
-    source = (pilot["package"](work) / "src" / P / "terms.miz").read_bytes()
-    inventory = pilot["inventory"](source)
-    with open("docs/pilot-115-stops.tsv") as f:
-        rows = list(csv.DictReader(f, delimiter="\t"))
-    for row, item in zip(rows, inventory, strict=True):
-        assert (row["start"], row["end"]) == (item["start"], item["end"])
-    rows = [r for r in rows if r["outcome_or_stop"] == "shape"]
-    groups = [[r for r in rows if {"1": 0, "0": 2}.get(r["by_count"], 1) == i]
-              for i in range(3)]
-    assert list(map(len, groups)) == [9, 19, 4]
 
     probe = work / "probe"
     probe.mkdir()
@@ -94,21 +82,39 @@ def prepare(work, formal):
     Ok(())
 }
 """)
+    subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"],
+                   cwd=probe, check=True, stdout=subprocess.DEVNULL)
+
+
+def corpus(work):
+    # Reuse the #125 byte manifest and #127 inventory, never their verdicts.
+    pilot = runpy.run_path(str(P / "comparison/pilot-115.py"))
+    source = (pilot["package"](work) / "src" / P / "terms.miz").read_bytes()
+    inventory = pilot["inventory"](source)
+    with open("docs/pilot-115-stops.tsv") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    for row, item in zip(rows, inventory, strict=True):
+        assert (row["start"], row["end"]) == (item["start"], item["end"])
+    rows = [r for r in rows if r["outcome_or_stop"] == "shape"]
+    groups = [[r for r in rows if {"1": 0, "0": 2}.get(r["by_count"], 1) == i]
+              for i in range(3)]
+    assert list(map(len, groups)) == [9, 19, 4]
     return groups[0] + groups[1] + groups[2], source
 
 
-def replay(work, rows, name):
+def build(work, name):
     probe = work / "probe"
     if name == "trial":
         subprocess.run(["patch", "-p1", "--fuzz=0", "--batch", "-i", HERE / "compound.patch"],
                        cwd=work / "processor", check=True)
-    else:
-        subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"],
-                       cwd=probe, check=True, stdout=subprocess.DEVNULL)
     assert hashlib.sha256((probe / "Cargo.lock").read_bytes()).hexdigest() == (
         "26a51169f2e8fd4580de19c9311386b12c358bc549afaa32c450b76c1e8ab5c9")
     subprocess.run(["cargo", "build", "--locked", "--offline"], cwd=probe, check=True)
-    binary = shutil.copy(work / "target/debug/application", work / name)
+    return shutil.copy(work / "target/debug/application", work / name)
+
+
+def replay(work, rows, name):
+    binary = build(work, name)
     log = work / (name + ".log")
     with log.open("wb") as f:
         subprocess.run([binary, "tests.parsing.subsettrans.terms", *(r["start"] for r in rows)],
@@ -144,6 +150,73 @@ theorem ExtraLaw: for a being set holds (same a,a) by SameDef;"""
     for refs in ["Truth, SameDef", "SameDef, Truth"]:
         check(goal + " by " + refs, "stop checker.definition.citation")
     check(goal, "stop s4.no-producer")
+
+
+def focused(work, binary):
+    unit = work / "unit"
+    prefix = "import .laws; definition let a,b,c be set; algorithm point(a,b,c) -> set do "
+    universal = "for z being set holds z = z"
+    compound = "((for x being set holds x = x) & (for y being set holds y = y))"
+    names = [f"C{i}" for i in range(33)]
+    (unit / "src/laws.miz").write_text(
+        "definition let a,b be set; pred SameDef: same(a,b) means a = b; end;\n"
+        f"theorem Truth: {universal} by SameDef;\n"
+        + "".join(f"theorem {name}: {compound} by SameDef;\n" for name in names))
+    slots = {name: i for i, name in enumerate(["Truth", *names], 1)}
+    ok, limit = "release Ok(())", "stop s4.compound-limit"
+
+    def check(case, goal, refs, expected, seen=None):
+        source = prefix + f"assert {goal} by {', '.join(refs)}; return a; end; end;"
+        (unit / "src/client.miz").write_text(source)
+        trace = subprocess.check_output([binary, "client", str(len(prefix))], cwd=unit, text=True)
+        (work / f"{case}.log").write_text(trace)
+        lines = trace.splitlines()
+        assert lines[-1] == expected, (case, trace)
+        print(case, expected)
+        cites = re.findall(r"^cite \d+\.\.\d+ (\w+) Theorem$", trace, re.M)
+        if expected == limit:
+            assert cites == (refs if seen is None else seen), trace
+            assert not any(s.startswith(("read ", "candidate ", "slot ", "prerequisites ",
+                                         "multi gate", "release ")) for s in lines), trace
+            return
+        assert cites == refs * 2 and lines.count("prerequisites ok") == 1, trace
+        assert ("multi gate" in lines) == (goal != universal and len(refs) > 1), trace
+        actual = re.findall(r"^slot (\d+) (\d+) (\d+)$", trace, re.M)
+        assert [(source[int(a):int(b)], int(i)) for a, b, i in actual] == [
+            (name, slots[name]) for name in refs], trace
+        candidate, = re.findall(r"^candidate \d+ (.+)$", trace, re.M)
+        assert re.findall(r"^read (.+)$", trace, re.M) == [candidate, candidate], trace
+        return candidate
+
+    # Only the outer And counts. The quantified Truth and universal goal cost zero.
+    check("total-0", universal, ["Truth"], ok)
+    check("total-1", compound, ["Truth"], UNPROVED)
+    for total in (31, 32, 33):
+        check(f"total-{total}", compound, names[:total-1], limit if total == 33 else UNPROVED)
+    for total in (32, 33):
+        refs = names[:total]
+        expected = ok if total == 32 else limit
+        check(f"distributed-{total}", universal, refs, expected)
+        check(f"interspersed-{total}", universal, [r for n in refs for r in ("Truth", n)], expected)
+        check(f"duplicates-{total}", universal, ["C0"] * total, expected)
+        check(f"reverse-{total}", compound, names[:total-1][::-1], UNPROVED if total == 32 else limit)
+    check("stop-at-33", universal, names + ["Truth"], limit, seen=names)
+    nested = "a = a"
+    for _ in range(6):
+        nested = f"({nested} & {nested})"
+    assert check("nested-32", nested, names[:31], UNPROVED).count("And(") == 63
+
+    # P = (a = b) and Q = (b = c) permit all four truth rows. The shared b
+    # distinguishes P implies Q from its converse. Negation covers the whole And.
+    for op, goal in [("And", "a = b & b = c"), ("Or", "a = b or b = c"),
+                     ("Implies", "a = b implies b = c"), ("Iff", "a = b iff b = c"),
+                     ("Not", "not (a = b & b = c)")]:
+        tree = check(op, goal, ["Truth"], UNPROVED)
+        a, b, _, c = re.findall(r"Var\(\d+\)", tree)
+        assert len({a, b, c}) == 3
+        operands = f"Eq({a}, {b}), Eq({b}, {c})"
+        assert tree == (f"Not(And({operands}))" if op == "Not" else f"{op}({operands})"), tree
+        check(f"{op}-33", goal, names[:32], limit)
 
 
 def observations(rows, source, base, trial):
@@ -199,12 +272,16 @@ def observations(rows, source, base, trial):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 3:
-        sys.exit("Run python3 tests/subsettrans/compound.py FORMAL_REPO NEW_DIRECTORY without -O")
-    formal, work = (Path(path).resolve() for path in sys.argv[1:])
+    if not __debug__ or len(sys.argv) < 3 or sys.argv[3:] not in ([], ["--focused"]):
+        sys.exit("Run python3 tests/subsettrans/compound.py FORMAL_REPO NEW_DIRECTORY [--focused] without -O")
+    formal, work = (Path(path).resolve() for path in sys.argv[1:3])
     os.environ.update(CARGO_BUILD_JOBS="4", CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0",
                       CARGO_TARGET_DIR=str(work / "target"))
-    rows, source = prepare(work, formal)
+    prepare(work, formal)
+    if sys.argv[3:]:
+        focused(work, build(work, "trial"))
+        sys.exit(0)
+    rows, source = corpus(work)
     base = replay(work, rows, "base")
     trial = replay(work, rows, "trial")
     actual = work / "observed.tsv"

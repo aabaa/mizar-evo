@@ -34,6 +34,21 @@ The `shape` attribution follows from that dispatch and the observed roots. No pr
    A damaged producer can return the same error earlier. Preserve the [Kernel restriction](../../crates/mizar-kernel/src/checker.rs#L5742-L5748)
    to quantified goals for multiple citations. Neither a new matcher nor a change in search budget is tested.
 
+## Limit per complete problem
+
+The isolated collector on #194 (`cc91e16f`) admits at most **32 outer compound formulas per assertion**.
+This experimental limit is independent of the number of corpus sites. In step 3, count each eligible
+theorem occurrence in citation order using its resolved declaration, then the positive assertion conclusion.
+Look through grouping only. An outer `&`, `or`, `implies`, `iff` or `not` costs one, including duplicates
+and aliases. Atomic and quantified roots cost zero even with compound bodies. Predicate or functor
+references, uncited declarations, nested nodes, generated guards and proof instantiations cost nothing.
+
+Count on source formulas before staging or lowering, without normalization or deduplication.
+Refuse the entire collection with `s4.compound-limit` on the first debit from zero (root 33).
+Never wrap, truncate a list or return a partial candidate. Release recollection repeats the same check.
+For example, 32 compound citations interleaved with universal theorems fit with a universal goal.
+With a compound goal only 31 such citations fit. The later multiple-citation restriction still applies.
+
 ## Paired observations
 
 The [Formal classification](https://github.com/aabaa/mizar-evo-formal/blob/38eacaa5c5b0d0e5cd90549d68f90f17acc6055d/docs/pilot-115-stops.tsv) supplies positions only.
@@ -52,6 +67,10 @@ At line 365 two theorem references precede the rejected predicate. No original l
 The five refusals at lines 368, 424, 510, 541 and 562 establish no estimate for a richer context or an integrated verifier.
 
 ## Reproduction
+
+Run `python3 tests/subsettrans/compound.py ../mizar-evo-formal ../s4-focused --focused` for the
+isolated boundary and checked connective tests alone. They use fresh Algorithm assertions and imported
+theorems, check collection separately from proof, and leave the historical comparison below untouched.
 
 From this repository with both commits available, Python 3.12, GNU patch, tar and offline Cargo dependencies, run
 `python3 tests/subsettrans/compound.py ../mizar-evo-formal ../s4-new`.
