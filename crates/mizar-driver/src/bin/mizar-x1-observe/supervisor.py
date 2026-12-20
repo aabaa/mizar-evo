@@ -26,6 +26,7 @@ output.mkdir(exist_ok=False)
 lock = threading.Lock()
 used = 0
 live = set()
+reaped = []
 finished = set()
 dispatched = set()
 budgets = {}
@@ -37,6 +38,20 @@ stop = threading.Event()
 
 def encode(obj):
     return (json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False)+'\n').encode()
+
+
+def json_size(obj):
+    # Compact ensure_ascii=False JSON, without the framing LF. iterencode
+    # alone can still materialize an entire escaped string in one chunk.
+    if isinstance(obj, str):
+        return 2 + sum(2 if c in '"\\\b\f\n\r\t' else 6 if c < ' ' else len(c.encode()) for c in obj)
+    if isinstance(obj, dict):
+        body = sum(json_size(k) + 1 + json_size(v) for k, v in obj.items())
+    elif isinstance(obj, (list, tuple)):
+        body = sum(map(json_size, obj))
+    else:
+        return len(json.dumps(obj))
+    return 2 + max(0, len(obj)-1) + body
 
 
 def digest(data):
@@ -77,19 +92,23 @@ def budget_for(run, trial):
 
 def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
     global used
-    data = encode(obj)
+    size = json_size(obj) + 1
     if budget:
-        budget.debit(meter, len(data))
         budget.check()
     with lock:
         # Leave room for explicit terminal records even after genuine exhaustion.
-        if used + len(data) > limits['retained'] - (0 if final else 2 << 20):
+        if used + size > limits['retained'] - (0 if final else 2 << 20):
             raise RuntimeError('retained output ceiling')
-        used += len(data)
+        if budget and size > budget.left[meter]:
+            raise RuntimeError(f'{meter} ceiling')
+        data = encode(obj)
         path = output/name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('ab' if append else 'xb') as file:
             file.write(data)
+        used += size
+        if budget:
+            budget.debit(meter, size)
         return dict(path=name, sha256=digest(data), bytes=len(data))
 
 
@@ -103,6 +122,7 @@ def remaining(end):
 
 
 def terminate(child):
+    begin = time.time_ns()
     try:
         os.killpg(child.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -111,10 +131,32 @@ def terminate(child):
     # The supervisor is a subreaper. Collect even an interrupted backend.
     while True:
         try:
-            os.waitpid(-child.pid, 0)
+            pid, status = os.waitpid(-child.pid, 0)
+            reaped.append(dict(pid=pid, exit=os.waitstatus_to_exitcode(status), group=child.pid))
         except ChildProcessError:
             break
     live.discard(child)
+    reaped.append(dict(pid=child.pid, exit=child.returncode, start_utc_ns=begin, end_utc_ns=time.time_ns()))
+
+
+def cleanup(run):
+    begin = time.time_ns()
+    exits = []
+    try:
+        for child in list(live):
+            if run is None or stop.is_set():
+                terminate(child)
+            elif run != 'W1':
+                child.stdin.close()
+                child.wait(timeout=remaining(deadline))
+                live.discard(child)
+                exits.append(dict(pid=child.pid, exit=child.returncode))
+            else:
+                exits.append(dict(pid=child.pid, exit='warm pair retained'))
+    finally:
+        store('cleanup.jsonl', dict(run=run, plan=identity, start_utc_ns=begin, end_utc_ns=time.time_ns(),
+              children=exits, reaped=reaped), append=True, final=run is None or stop.is_set())
+        reaped.clear()
 
 
 def start(role, arg, cwd):
@@ -132,7 +174,7 @@ def start(role, arg, cwd):
 
 def exchange(child, request=None):
     try:
-        budget = Budget() if request is None else budget_for(request['run'], request['trial'])
+        budget = None if request is None else budget_for(request['run'], request['trial'])
         return capture(child, request, budget)
     except BaseException as exc:
         if not stop.is_set():
@@ -144,7 +186,9 @@ def exchange(child, request=None):
 
 def capture(child, request, budget):
     start_ns = time.monotonic_ns()
-    budget.check(1)
+    if budget:
+        budget.check(1)
+        request.update(candidate_left=budget.left['candidate'], logs_left=budget.left['logs'])
     utc = time.time_ns()
     out, err, logs = bytearray(), bytearray(), bytearray()
     data = memoryview(encode(request)) if request is not None else None
@@ -154,30 +198,40 @@ def capture(child, request, budget):
         if data:
             sel.register(child.stdin, selectors.EVENT_WRITE)
         while sel.get_map():
-            for key, _ in sel.select(min(.1, budget.check())):
+            for key, _ in sel.select(min(.1, budget.check() if budget else remaining(deadline))):
                 stream = key.fileobj
                 if stream is child.stdin:
                     data = data[os.write(key.fd, data[:4096]):]
                     if not data:
                         sel.unregister(stream)
                     continue
-                packet = os.read(key.fd, 65536)
+                first = stream is child.stdout and not out.endswith(b'\n')
+                count = 65536
+                if budget:
+                    # One overflow byte. A stdout read can straddle the LF.
+                    count = min(count, budget.left['logs'] + 1)
+                    if first:
+                        count = min(count, budget.left['candidate'] + 1)
+                packet = os.read(key.fd, count)
                 if not packet:
                     sel.unregister(stream)
                     continue
                 if stream is child.stderr:
-                    budget.debit('logs', len(packet))
+                    if budget:
+                        budget.debit('logs', len(packet))
                     err.extend(packet)
                     continue
-                if not out.endswith(b'\n'):
+                if first:
                     body, sep, packet = packet.partition(b'\n')
-                    budget.debit('candidate', len(body)+len(sep))
+                    if budget:
+                        budget.debit('candidate', len(body)+len(sep))
                     out.extend(body+sep)
-                budget.debit('logs', len(packet))
+                if budget:
+                    budget.debit('logs', len(packet))
                 logs.extend(packet)
             if request is not None and logs.endswith(b'\n'):
                 break
-    status = child.wait(timeout=budget.check()) if request is None else child.poll()
+    status = child.wait(timeout=remaining(deadline)) if request is None else child.poll()
     if not out or (request is not None and status is not None):
         raise RuntimeError(f'child stopped {status}: {err[:1024]!r}')
     result = json.loads(out)
@@ -186,14 +240,15 @@ def capture(child, request, budget):
     if raw:
         parent['backend']=raw
     log_bytes = len(err)+sum(len(raw.get(k,'').encode()) if isinstance(raw.get(k,''),str) else len(raw[k]['octets'])//2 for k in ('stdout','stderr'))
-    if log_bytes > limits['logs'] or len(encode(parent.get('candidate'))) > limits['candidate']:
-        raise RuntimeError('candidate or log ceiling')
     memory = 'unobserved: process exited'
     try:
         memory=next(line for line in Path(f"/proc/{child.pid}/status").read_text().splitlines() if line.startswith("VmHWM:"))
     except (OSError, StopIteration):
         pass
-    budget.check(-1)
+    if budget:
+        budget.check(-1)
+    else:
+        remaining(deadline)
     return result, dict(worker_peak=memory,start_utc_ns=utc, end_utc_ns=time.time_ns(), elapsed_ns=time.monotonic_ns()-start_ns,
         pid=child.pid, exit=status if request is None else 'persistent worker', captured_bytes=len(out),
         log_bytes=log_bytes, stderr=err.decode(errors='backslashreplace'))
@@ -306,10 +361,17 @@ def execute(run, pool, workers, sources, warm):
             if t['family']==10:
                 message['helper']={'binding':sources[t['route']][0][target]}
             remaining(deadline)
-            job = pool.submit(exchange, workers[slot], message)
-            dispatched.add((run, start_index + slot))
-            scheduled.append((job,key,ref,produce,parent))
-        for job,key,ref,produce,parent in scheduled:
+            # Never issue the same byte balance twice. Independent keys can
+            # overlap; the second method sees all first-method debits.
+            shared = slot and t['order'][:-1] == inventory[start_index]['order'][:-1]
+            job = None if shared else pool.submit(exchange, workers[slot], message)
+            if job:
+                dispatched.add((run, start_index + slot))
+            scheduled.append((job,key,ref,produce,parent,message))
+        for job,key,ref,produce,parent,message in scheduled:
+            if job is None:
+                job = pool.submit(exchange, workers[1], message)
+                dispatched.add((run, start_index + 1))
             reply, measurement = job.result(timeout=remaining(deadline))
             index = len(spool)
             budget = budget_for(run, inventory[index])
@@ -329,7 +391,8 @@ def execute(run, pool, workers, sources, warm):
                 ref=store(f'{run}/candidates/{index}.json', {**parent,'backend':raw if backend_result else 'not invoked'},budget=budget,meter='candidate')
                 parents[key]=parent,ref
             injection = obs['outcome'] == 'backend injection'
-            production = obs['outcome'] if injection else parent.get('outcome','not applicable')
+            deficient = inventory[index]['family'] in (2,9)
+            production = obs['outcome'] if injection or deficient else parent.get('outcome','not applicable')
             exhausted = production in ('resource-limited', 'timeout')
             if exhausted:
                 obs.update(outcome=production, complete=False, reason=parent.get('reason', production),
@@ -375,6 +438,7 @@ def cancel(*_):
 signal.signal(signal.SIGTERM,cancel)
 signal.signal(signal.SIGINT,cancel)
 identity=None
+active_run=None
 workers=[]
 try:
     config = json.loads(bindings.read_bytes())
@@ -408,6 +472,7 @@ try:
     store('manifest.json',manifest)
     with ThreadPoolExecutor(max_workers=3) as pool:
         for run in runs:
+            active_run=run
             utc=time.time_ns()
             sources=warm if run in ('W1','W2') else inspect('project',run)
             for g in graphs:
@@ -420,12 +485,11 @@ try:
             except BaseException:
                 stop.set()
                 raise
+            active_run=None
+            cleanup(run)
             exits=[]
             if run!='W1':
-                for child in workers:
-                    child.stdin.close()
-                    exits.append(child.wait(timeout=remaining(deadline)))
-                    live.discard(child)
+                exits=[child.returncode for child in workers]
                 if any(exits):
                     raise RuntimeError(f'worker shutdown {exits}')
             store('runs.jsonl',dict(plan=identity,run=run,seed=0,workers=[w.pid for w in workers],
@@ -439,8 +503,10 @@ except BaseException as exc:
         failures.append(repr(exc))
     stop.set()
 finally:
-    for child in list(live):
-        terminate(child)
+    # The executor has drained, including any interrupted exchanges.
+    if active_run is not None:
+        cleanup(active_run)
+    cleanup(None)
     missing=[(run,i) for run in runs for i in range(len(inventory)) if (run,i) not in finished]
     if missing:
         for run,i in missing:

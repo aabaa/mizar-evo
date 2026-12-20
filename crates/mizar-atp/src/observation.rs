@@ -8,6 +8,7 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
     thread,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const ARGS: &[&str] = &[
@@ -27,27 +28,37 @@ pub const ARGS: &[&str] = &[
 
 /// Closed set-variable fragment. A positive arity names a predicate
 /// definition, and zero denotes a theorem with its quantifiers intact.
-pub fn problem(premises: &[(u64, usize, String)], goal: &str) -> Result<String, String> {
+pub fn problem(
+    premises: &[(u64, usize, String)],
+    goal: &str,
+    mut input: impl std::fmt::Write,
+) -> Result<(), String> {
     if premises.len() > 128 {
         return Err("proof.atp.axiom_budget_exceeded".into());
     }
-    let mut input = String::new();
-    for (slot, arity, body) in premises {
-        let mut formula = body.clone();
-        if *arity > 0 {
-            let names = (0..*arity)
-                .map(|i| format!("X{i}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            formula = format!("(s{slot}({names}) <=> {body})");
-            for i in (0..*arity).rev() {
-                formula = format!("(![X{i}]:(is_set(X{i}) => {formula}))");
+    let mut emit = || {
+        for (slot, arity, body) in premises {
+            write!(input, "fof(p{slot},axiom,")?;
+            if *arity > 0 {
+                for i in 0..*arity {
+                    write!(input, "(![X{i}]:(is_set(X{i}) => ")?;
+                }
+                write!(input, "(s{slot}(X0")?;
+                for i in 1..*arity {
+                    write!(input, ",X{i}")?;
+                }
+                write!(input, ") <=> {body})")?;
+                for _ in 0..*arity {
+                    input.write_str("))")?;
+                }
+            } else {
+                input.write_str(body)?;
             }
+            input.write_str(").\n")?;
         }
-        input.push_str(&format!("fof(p{slot},axiom,{formula}).\n"));
-    }
-    input.push_str(&format!("fof(goal,conjecture,{goal}).\n"));
-    Ok(input)
+        writeln!(input, "fof(goal,conjecture,{goal}).")
+    };
+    emit().map_err(|_| "resource-limited: backend problem".into())
 }
 
 pub struct Capture {
@@ -55,11 +66,15 @@ pub struct Capture {
     pub stderr: Vec<u8>,
     pub exit: Option<i32>,
     pub limited: bool,
+    pub pid: u32,
+    pub start_utc_ns: u128,
+    pub end_utc_ns: u128,
+    pub sampled_peak: Option<String>,
 }
 
 /// One child, sharing the worker's hard address-space limit. The enclosing
 /// supervisor owns the process group deadline and cancellation.
-pub fn search(vampire: &Path, input: &str) -> io::Result<Capture> {
+pub fn search(vampire: &Path, input: &str, logs_left: usize) -> io::Result<Capture> {
     let pinned = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tools/provers/vampire-4.9/vampire")
         .canonicalize()?;
@@ -69,6 +84,13 @@ pub fn search(vampire: &Path, input: &str) -> io::Result<Capture> {
             "unexpected X1 backend",
         ));
     }
+    let utc = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    };
+    let start_utc_ns = utc();
     let mut child = Command::new(pinned)
         .args(ARGS)
         .env_clear()
@@ -84,6 +106,10 @@ pub fn search(vampire: &Path, input: &str) -> io::Result<Capture> {
         stderr: vec![],
         exit: None,
         limited: false,
+        pid: child.id(),
+        start_utc_ns,
+        end_utc_ns: 0,
+        sampled_peak: None,
     };
     let result = thread::scope(|threads| {
         let (tx, rx) = mpsc::sync_channel(2);
@@ -102,13 +128,18 @@ pub fn search(vampire: &Path, input: &str) -> io::Result<Capture> {
         }
         drop(tx);
         let writer = threads.spawn(move || stdin.write_all(input.as_bytes()));
-        let mut remaining = 32 * 1024 * 1024;
+        let mut remaining = logs_left.min(32 * 1024 * 1024);
         let mut error = None;
         for (i, bytes, read) in rx {
             let Ok(count) = read else {
                 error = read.err();
                 break;
             };
+            if let Ok(status) = std::fs::read_to_string(format!("/proc/{}/status", child.id()))
+                && let Some(peak) = status.lines().find(|s| s.starts_with("VmHWM:"))
+            {
+                capture.sampled_peak = Some(peak.to_owned());
+            }
             let buf = if i == 0 {
                 &mut capture.stdout
             } else {
@@ -134,6 +165,7 @@ pub fn search(vampire: &Path, input: &str) -> io::Result<Capture> {
         Ok(())
     });
     capture.exit = child.wait()?.code();
+    capture.end_utc_ns = utc();
     result?;
     Ok(capture)
 }

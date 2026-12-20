@@ -8,9 +8,53 @@ mod theorems;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    fmt::{self, Write},
     io::{self, BufRead},
     path::Path,
 };
+
+// Count the exact compact JSON with the same Display implementation used
+// on the wire. For FOF, retain only chunks admitted by this same check.
+struct Output {
+    left: usize,
+    text: Option<String>,
+}
+
+impl fmt::Write for Output {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.left = self.left.checked_sub(s.len()).ok_or(fmt::Error)?;
+        if let Some(text) = &mut self.text {
+            text.push_str(s);
+        }
+        Ok(())
+    }
+}
+
+fn frames(
+    msg: &Value,
+    mut parent: Value,
+    observation: &Value,
+    mut out: impl io::Write,
+) -> Result<(), String> {
+    let logs = parent
+        .get_mut("backend")
+        .map(Value::take)
+        .unwrap_or_default();
+    let candidate = format_args!("{{\"observation\":{observation},\"parent\":{parent}}}\n");
+    for (field, frame) in [
+        ("candidate_left", candidate),
+        ("logs_left", format_args!("{logs}\n")),
+    ] {
+        let mut count = Output {
+            left: msg[field].as_u64().unwrap_or(0) as usize,
+            text: None,
+        };
+        count
+            .write_fmt(frame)
+            .map_err(|_| format!("resource-limited: {field}"))?;
+    }
+    writeln!(out, "{candidate}{logs}").map_err(|e| e.to_string())
+}
 
 fn worker(root: &Path, vampire: &Path) -> Result<(), String> {
     let mut inputs = BTreeMap::new();
@@ -46,7 +90,9 @@ fn worker(root: &Path, vampire: &Path) -> Result<(), String> {
                 (_, Some("A")) => atp::attempt(
                     binding,
                     msg["nodes_left"].as_u64().unwrap_or(100_000),
-                    |input| mizar_atp::observation::search(vampire, input),
+                    msg["candidate_left"].as_u64().unwrap_or(0) as usize,
+                    msg["logs_left"].as_u64().unwrap_or(0) as usize,
+                    |input, left| mizar_atp::observation::search(vampire, input, left),
                 ),
                 _ => Err("unsupported method".to_owned()),
             };
@@ -63,10 +109,7 @@ fn worker(root: &Path, vampire: &Path) -> Result<(), String> {
         if !produce {
             parent = Value::Null
         }
-        // Frame the raw backend streams separately from the proposal.
-        let logs = parent.get_mut("backend").map(Value::take);
-        println!("{}", json!({"parent":parent,"observation":observation}));
-        println!("{}", json!(logs));
+        frames(&msg, parent, &observation, io::stdout().lock())?;
     }
     Ok(())
 }
@@ -106,6 +149,71 @@ fn main() -> Result<(), String> {
 }
 
 #[test]
+fn x1_worker_byte_allowances() {
+    let logs = json!({"stdout":"λ\n\"","stderr":""});
+    let parent = json!({"outcome":"generated","candidate":["λ",true],"backend":logs});
+    let obs = json!({"complete":true});
+    let mut old = parent.clone();
+    old["backend"] = Value::Null;
+    let first = format!("{}\n", json!({"parent":old,"observation":obs}));
+    let second = format!("{logs}\n");
+    let exact = json!({"candidate_left":first.len(),"logs_left":second.len()});
+    let mut bytes = vec![];
+    for field in ["candidate_left", "logs_left"] {
+        let mut msg = exact.clone();
+        msg[field] = json!(exact[field].as_u64().unwrap() - 1);
+        assert_eq!(
+            frames(&msg, parent.clone(), &obs, &mut bytes).unwrap_err(),
+            format!("resource-limited: {field}")
+        );
+        assert!(bytes.is_empty());
+    }
+    frames(&exact, parent, &obs, &mut bytes).unwrap();
+    assert_eq!(bytes, format!("{first}{second}").as_bytes());
+    let binding = json!({"nodes":1,"premises":[],"goal":{"sign":"positive","formula":["true"]}});
+    let problem = "fof(goal,conjecture,$true).\n";
+    let error = atp::attempt(&binding, 100_000, problem.len() - 1, 1024, |_, _| {
+        panic!("oversized problem submitted")
+    })
+    .unwrap_err();
+    assert_eq!(error, "resource-limited: backend problem");
+    let mut input = String::new();
+    mizar_atp::observation::problem(&[(7, 2, "member(X0,X1)".into())], "$true", &mut input)
+        .unwrap();
+    assert_eq!(
+        input,
+        format!(
+            "fof(p7,axiom,(![X0]:(is_set(X0) => (![X1]:(is_set(X1) => (s7(X0,X1) <=> member(X0,X1))))))).\n{problem}"
+        )
+    );
+    let search = |_: &str, _| {
+        Ok(mizar_atp::observation::Capture {
+            stdout: b"\"\n".to_vec(),
+            stderr: vec![0xff],
+            exit: Some(1),
+            limited: false,
+            pid: 7,
+            start_utc_ns: 1,
+            end_utc_ns: 2,
+            sampled_peak: None,
+        })
+    };
+    let reply = atp::attempt(&binding, 100_000, problem.len(), 1024, search).unwrap();
+    let raw = &reply["backend"];
+    assert_eq!(raw["input"], problem);
+    assert_eq!(raw["stderr"]["octets"], "ff");
+    let size = format!("{raw}\n").len();
+    assert_eq!(
+        atp::attempt(&binding, 100_000, 1024, size, search).unwrap(),
+        reply
+    );
+    assert_eq!(
+        atp::attempt(&binding, 100_000, 1024, size - 1, search).unwrap_err(),
+        "resource-limited: backend logs"
+    );
+}
+
+#[test]
 fn x1_supervision_and_comparator() {
     // Exercise the embedded supervisor with virtual deadlines and no backend.
     let script = include_str!("supervisor.py");
@@ -133,6 +241,16 @@ except TimeoutError:
     assert child.poll() is not None and child not in live
 stop.clear()
 failures.clear()
+limits.update(candidate=1,logs=1)
+child = subprocess.Popen([sys.executable,'-c','import sys; print("{}"); print("err",file=sys.stderr)'],
+    stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+live.add(child)
+value, measured = exchange(child)
+assert measured['elapsed_ns']>limits['wall_ns'] and measured['captured_bytes']>limits['candidate']
+assert measured['log_bytes']>limits['logs']
+store('native/record.json',dict(result=value,measurement=measured))
+assert json.loads((output/'native/record.json').read_bytes())['result']=={}
+terminate(child)
 limits['wall_ns']=30_000_000_000
 # Each response advances the virtual clock by 16s at decode.
 clock = time.monotonic_ns
@@ -168,15 +286,52 @@ for line in sys.stdin:
 json.loads = decode
 time.monotonic_ns = clock
 stop.clear()
+read = os.read
+for stream, payload in [('stdout',b'12345'),('stdout',b'{}\n12345'),('stderr',b'12345')]:
+    child = subprocess.Popen([sys.executable,'-c',f'import sys; sys.stdin.readline(); sys.{stream}.buffer.write({payload!r})'],
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+    budget=Budget()
+    budget.left.update(candidate=4,logs=4)
+    def capped(fd, size):
+        assert size<=5
+        return read(fd,size)
+    os.read=capped
+    try:
+        capture(child,{},budget)
+        raise AssertionError('oversized read')
+    except RuntimeError as error:
+        meter='candidate' if stream=='stdout' and b'\n' not in payload else 'logs'
+        assert str(error)==meter+' ceiling' and budget.left[meter]>=0
+    finally:
+        os.read=read
+        terminate(child)
 budget = budget_for('C',inventory[13])
 budget.left['candidate']=len(encode(item))
 store('first',item,budget=budget,meter='candidate')
+original_encode=encode
+def encode(obj):
+    raise AssertionError('serialized rejected record')
+before=used
 try:
     store('overflow',{},budget=budget_for('C',inventory[14]),meter='candidate')
     raise AssertionError('spool')
 except RuntimeError as error:
     assert str(error)=='candidate ceiling' and not (output/'overflow').exists()
+    assert used==before and budget.left['candidate']==0
     print('spool', str(error))
+retained=limits['retained']
+limits['retained']=used+(2<<20)
+logs_left=budget.left['logs']
+try:
+    store('excess',item,budget=budget)
+    raise AssertionError('retained ceiling')
+except RuntimeError as error:
+    assert str(error)=='retained output ceiling' and not (output/'excess').exists()
+    assert used==before and budget.left['logs']==logs_left
+limits['retained']=retained
+encode=original_encode
+sample={'λ':[True,None,17,'\n\r\t\x00\x1f"\\🤔']}
+assert json_size(sample)+1==len(encode(sample))
 limits.update(candidate=16<<20,logs=32<<20)
 budgets.clear()
 budget_for('W1',inventory[2]).debit('nodes',1924)
@@ -211,6 +366,7 @@ elif sys.argv[1]=='--x1-worker' and mode!='signal':
         raw=None
         if msg['trial']['method']=='A':
             assert msg['nodes_left']==98076
+            assert 0<msg['candidate_left']<16<<20 and 0<msg['logs_left']<32<<20
             raw=dict(node_upper_bound=98077 if mode=='overflow' else 98076)
             if mode in ('timeout','resource-limited'):
                 parent.update(outcome=mode,candidate=None)
@@ -219,6 +375,9 @@ elif sys.argv[1]=='--x1-worker' and mode!='signal':
         obs=dict(oracle='P',classification='support',observed={},owner='test',reason='fixture',
                  outcome=parent['outcome'],complete=bool(parent['candidate']))
         obs['pass']=obs['complete']
+        if not msg['produce']:
+            parent=None
+            obs.update(oracle='J',complete=False,outcome='difference')
         print(json.dumps(dict(observation=obs,parent=parent)))
         print(json.dumps(raw),flush=True)
 elif sys.argv[1]=='--x1-worker':
@@ -232,23 +391,43 @@ else:
 """)
 shim.chmod(0o700)
 pin = digest(shim.read_bytes())
-for mode in ('empty','signal','exact','overflow','timeout','resource-limited'):
+for mode in ('empty','signal','exact','labels','overflow','timeout','resource-limited'):
     folder = output/mode
     fixture = dict(plan,backend_args=[])
     if mode=='signal':
         fixture['inventory']=inventory[:1]
+    elif mode=='labels':
+        fixture['inventory']=[inventory[i] for i in (2,13,183)]
     elif mode!='empty':
         fixture['inventory']=inventory[2:5]
     bindings.write_bytes(encode({} if mode=='empty' else
         dict(backend=str(shim),sha256=pin,backend_sha256=pin,inputs={})))
     proc = subprocess.run([sys.executable,'-I','-B',str(output.parent/'supervisor.py'),shim,stage,
         folder,bindings,encode(fixture)],capture_output=True,timeout=10)
-    assert proc.returncode==int(mode!='exact') and not proc.stderr,proc.stderr
+    assert proc.returncode==int(mode not in ('exact','labels')) and not proc.stderr,proc.stderr
     end = decode((folder/'exit.json').read_bytes())
+    clean=list(map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines()))
+    if mode=='labels':
+        assert [r['run'] for r in clean]==runs+[None]
+        assert all(r['start_utc_ns']<=r['end_utc_ns'] for r in clean)
+        assert [c['exit'] for r in clean for c in r['children']]==['warm pair retained']*2+[0]*6
+        for name in ('attempts','comparisons'):
+            rows=list(map(decode,(folder/(name+'.jsonl')).read_bytes().splitlines()))
+            for r in rows:
+                i=r['attempt']
+                label='difference' if i else 'generated'
+                spool=decode((folder/r['run']/'spool'/f'{i}.json').read_bytes())
+                assert spool['production']==label
+                assert (r['production'] if name=='attempts' else r['phases'][1])==label
+                if i:
+                    assert 'generated' not in str([r,spool]) and not r['complete']
+        continue
     if mode=='exact':
         assert end['artifact_complete'] and end['measured']==12 and not end['missing']
         print(mode,end)
         continue
+    assert [r['run'] for r in clean]==([None] if mode=='empty' else ['W1',None])
+    assert not clean[-1]['children'] and not clean[-1]['reaped']
     ledger = list(map(decode,(folder/'unreached.jsonl').read_bytes().splitlines()))
     assert end['missing']==len(ledger)==4*len(fixture['inventory']) and not end['artifact_complete']
     if mode in ('overflow','timeout','resource-limited'):
@@ -270,6 +449,7 @@ for mode in ('empty','signal','exact','overflow','timeout','resource-limited'):
         assert [r['run'] for r in ledger]==runs and ledger[0]['status']=='incomplete'
         pids=(folder/'W1/worker0/pids').read_text().split()
         assert all(not Path('/proc',pid).exists() for pid in pids)
+        assert set(map(int,pids))<={r['pid'] for r in clean[0]['reaped']}
         print('reaped',pids)
     else:
         assert 'invalid experiment bindings' in str(end['failures'])

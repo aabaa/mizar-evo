@@ -1,10 +1,12 @@
 //! Maps only the pinned Q set fragment to the observation-only ATP adapter.
+use super::Output;
 pub(super) use mizar_atp::observation::ARGS;
 use mizar_atp::{
     backend::BackendTermination,
     observation::{self, extract},
 };
 use serde_json::{Value, json};
+use std::fmt::Write;
 
 // Keep a direct occurrence map from every encoded symbol and equality
 // back to its ordered operands, scoped binder and source formula.
@@ -14,12 +16,14 @@ fn render(
     sites: &mut Vec<Value>,
     symbols: &mut Value,
     decls: &Value,
-) -> Result<String, String> {
+    buf: &mut Output,
+) -> Result<(), String> {
     let kind = e[0].as_str().ok_or("unsupported formula")?;
     let index = || e[1].as_u64().ok_or("missing scoped identity");
+    let full = |_| "resource-limited: FOF formula";
     match kind {
-        "var" => Ok(format!("X{}", index()?)),
-        "true" => Ok("$true".into()),
+        "var" => write!(buf, "X{}", index()?).map_err(full)?,
+        "true" => buf.write_str("$true").map_err(full)?,
         "app" => {
             let slot = index()?;
             let decl = &decls[slot.to_string()];
@@ -29,59 +33,59 @@ fn render(
             let name = format!("s{slot}");
             symbols[&name] = json!({"slot":slot,"owner":decl["owner"],"module":decl["module"]});
             let args = e[2].as_array().ok_or("missing actuals")?;
-            let mut terms = vec![];
+            buf.write_str(&name).map_err(full)?;
             for (i, arg) in args.iter().enumerate() {
-                terms.push(render(
-                    arg,
-                    &format!("{path}/2/{i}"),
-                    sites,
-                    symbols,
-                    decls,
-                )?);
+                buf.write_str(if i == 0 { "(" } else { "," })
+                    .map_err(full)?;
+                render(arg, &format!("{path}/2/{i}"), sites, symbols, decls, buf)?;
+            }
+            if !args.is_empty() {
+                buf.write_str(")").map_err(full)?;
             }
             sites.push(
                 json!({"site":path,"slot":slot,"origin":decl["name"],"actuals":args,
                 "simultaneous":args.iter().enumerate().collect::<Vec<_>>()}),
             );
-            Ok(if terms.is_empty() {
-                name
-            } else {
-                format!("{name}({})", terms.join(","))
-            })
         }
         "all" | "exists" => {
             let id = index()?;
-            let body = render(&e[2], &format!("{path}/2"), sites, symbols, decls)?;
-            sites.push(json!({"site":path,"bound":id,"symbol":format!("X{id}"),"guard":"set"}));
             let (q, op) = if kind == "all" {
                 ("!", "=>")
             } else {
                 ("?", "&")
             };
-            Ok(format!("({q}[X{id}]:(is_set(X{id}) {op} {body}))"))
+            write!(buf, "({q}[X{id}]:(is_set(X{id}) {op} ").map_err(full)?;
+            render(&e[2], &format!("{path}/2"), sites, symbols, decls, buf)?;
+            sites.push(json!({"site":path,"bound":id,"symbol":format!("X{id}"),"guard":"set"}));
+            buf.write_str("))").map_err(full)?;
         }
-        "not" => Ok(format!(
-            "(~{})",
-            render(&e[1], &format!("{path}/1"), sites, symbols, decls)?
-        )),
+        "not" => {
+            buf.write_str("(~").map_err(full)?;
+            render(&e[1], &format!("{path}/1"), sites, symbols, decls, buf)?;
+            buf.write_str(")").map_err(full)?;
+        }
         "and" | "or" | "eq" | "in" | "implies" | "iff" => {
-            let x = render(&e[1], &format!("{path}/1"), sites, symbols, decls)?;
-            let y = render(&e[2], &format!("{path}/2"), sites, symbols, decls)?;
+            buf.write_str(if kind == "in" { "member(" } else { "(" })
+                .map_err(full)?;
+            render(&e[1], &format!("{path}/1"), sites, symbols, decls, buf)?;
             let op = match kind {
-                "in" => return Ok(format!("member({x},{y})")),
-                "eq" => {
-                    sites.push(json!({"site":path,"root":"equality","actuals":[e[1],e[2]]}));
-                    "="
-                }
-                "and" => "&",
-                "or" => "|",
-                "implies" => "=>",
-                _ => "<=>",
+                "in" => ",",
+                "eq" => " = ",
+                "and" => " & ",
+                "or" => " | ",
+                "implies" => " => ",
+                _ => " <=> ",
             };
-            Ok(format!("({x} {op} {y})"))
+            buf.write_str(op).map_err(full)?;
+            render(&e[2], &format!("{path}/2"), sites, symbols, decls, buf)?;
+            if kind == "eq" {
+                sites.push(json!({"site":path,"root":"equality","actuals":[e[1],e[2]]}));
+            }
+            buf.write_str(")").map_err(full)?;
         }
-        _ => Err(format!("unsupported FOF shape {kind}")),
+        _ => return Err(format!("unsupported FOF shape {kind}")),
     }
+    Ok(())
 }
 
 // Vampire 4.9 prints a conjunction as a flattened list in reverse order.
@@ -340,7 +344,9 @@ fn clause_atoms(steps: &Value) -> Option<(Vec<Value>, Vec<bool>)> {
 pub(super) fn attempt(
     binding: &Value,
     nodes_left: u64,
-    search: impl FnOnce(&str) -> std::io::Result<observation::Capture>,
+    candidate_left: usize,
+    logs_left: usize,
+    search: impl FnOnce(&str, usize) -> std::io::Result<observation::Capture>,
 ) -> Result<Value, String> {
     // Reserve a conservative factor for the FOF guards, indexed sites
     // and scoped maps before constructing the encoded problem.
@@ -360,6 +366,11 @@ pub(super) fn attempt(
     if slots.len() > 128 {
         return Err("resource-limited: premise budget".into());
     }
+    let bytes = candidate_left.min(logs_left);
+    let mut buf = Output {
+        left: bytes,
+        text: Some(String::new()),
+    };
     for id in slots {
         let slot = id.as_u64().ok_or("missing premise slot")?;
         let declaration = &decls[slot.to_string()];
@@ -382,29 +393,35 @@ pub(super) fn attempt(
                 json!({"slot":slot,"owner":declaration["owner"],"module":declaration["module"]});
         }
         let path = format!("/declarations/{slot}/cases/0/1");
-        let body = render(
+        render(
             &declaration["cases"][0][1],
             &path,
             &mut sites,
             &mut symbols,
             decls,
+            &mut buf,
         )?;
+        let body = std::mem::take(buf.text.as_mut().unwrap());
         symbols[format!("p{slot}")] = json!({"slot":slot,"owner":declaration["owner"],"module":declaration["module"],"site":path});
         premises.push((slot, parameters.len(), body));
     }
     if binding["goal"]["sign"] != "positive" {
         return Err("unsupported claim polarity".into());
     }
-    let goal = render(
+    render(
         &binding["goal"]["formula"],
         "/goal/formula",
         &mut sites,
         &mut symbols,
         decls,
+        &mut buf,
     )?;
-    let input = observation::problem(&premises, &goal)?;
+    let goal = std::mem::take(buf.text.as_mut().unwrap());
+    buf.left = bytes;
+    observation::problem(&premises, &goal, &mut buf)?;
+    let input = buf.text.unwrap();
     let problem_hash = blake3::hash(input.as_bytes()).to_hex().to_string();
-    let output = search(&input).map_err(|e| format!("Vampire: {e}"))?;
+    let output = search(&input, logs_left).map_err(|e| format!("Vampire: {e}"))?;
     // Count lexical nodes before parsing. Include both encoded operands and
     // the untrusted trace, excluding whitespace and performance comments.
     let mut nodes = source_nodes * 16;
@@ -456,16 +473,49 @@ pub(super) fn attempt(
     } else {
         outcome
     };
-    let stream = |bytes: &[u8]| match std::str::from_utf8(bytes) {
-        Ok(text) => json!(text),
-        Err(_) => json!({"encoding":"hex","octets":mizar_session::lower_hex(bytes)}),
+    let mut backend = json!({"input_blake3":problem_hash,
+        "node_upper_bound":nodes,"trace_budget_exhausted":exhausted,"args":ARGS,"exit":output.exit,"truncated":output.limited,
+        "termination":if output.limited{"resource-limited"}else if output.exit.is_some(){"exited"}else{"signal"}});
+    backend["input"] = Value::String(input);
+    backend["symbols"] = symbols;
+    if output.pid != 0 {
+        backend["pid"] = json!(output.pid);
+        backend["start_utc_ns"] = json!(output.start_utc_ns);
+        backend["end_utc_ns"] = json!(output.end_utc_ns);
+        backend["sampled_peak"] = json!(
+            output
+                .sampled_peak
+                .as_deref()
+                .unwrap_or("unobserved: no VmHWM sample")
+        );
+    }
+    // Count escaped UTF-8 and reserve hex expansion before creating octets.
+    let mut left = Output {
+        left: logs_left,
+        text: None,
     };
-    Ok(
-        json!({"outcome":outcome,"candidate":candidate,"backend":{"input":input,"input_blake3":problem_hash,
-        "symbols":symbols,"node_upper_bound":nodes,"trace_budget_exhausted":exhausted,"args":ARGS,"exit":output.exit,"truncated":output.limited,
-        "termination":if output.limited{"resource-limited"}else if output.exit.is_some(){"exited"}else{"signal"},
-        "stdout":stream(&output.stdout),"stderr":stream(&output.stderr)}}),
-    )
+    let mut hex = vec![];
+    for (key, bytes) in [("stdout", output.stdout), ("stderr", output.stderr)] {
+        match String::from_utf8(bytes) {
+            Ok(text) => backend[key] = Value::String(text),
+            Err(e) => {
+                left.left = left
+                    .left
+                    .checked_sub(e.as_bytes().len() * 2)
+                    .ok_or("resource-limited: backend hex")?;
+                backend[key] = json!({"encoding":"hex","octets":""});
+                hex.push((key, e.into_bytes()));
+            }
+        }
+    }
+    writeln!(left, "{backend}").map_err(|_| "resource-limited: backend logs")?;
+    for (key, bytes) in hex {
+        backend[key]["octets"] = Value::String(mizar_session::lower_hex(&bytes));
+    }
+    let mut parent = json!({"outcome":outcome});
+    parent["candidate"] = candidate.unwrap_or_default();
+    parent["backend"] = backend;
+    Ok(parent)
 }
 
 pub(super) fn inject(parent: &Value, event: &str) -> Value {
@@ -540,9 +590,13 @@ fn x1_clause_provenance() {
                 let binding = &snapshot["result"][trial["target"].as_str().unwrap()];
                 let raw = load(&format!("{run}/backend/{index}.json"));
                 let stdout = raw["stdout"].as_str().unwrap().as_bytes();
-                let proposal = attempt(binding, 100_000, |input| {
+                let proposal = attempt(binding, 100_000, 16 << 20, 32 << 20, |input, _| {
                     assert_eq!(input, raw["input"]);
                     Ok(observation::Capture {
+                        pid: raw["pid"].as_u64().unwrap_or_default() as u32,
+                        start_utc_ns: raw["start_utc_ns"].as_u64().unwrap_or_default() as u128,
+                        end_utc_ns: raw["end_utc_ns"].as_u64().unwrap_or_default() as u128,
+                        sampled_peak: raw["sampled_peak"].as_str().map(str::to_owned),
                         stdout: stdout.to_vec(),
                         stderr: raw["stderr"].as_str().unwrap().as_bytes().to_vec(),
                         exit: raw["exit"].as_i64().map(|code| code.try_into().unwrap()),
