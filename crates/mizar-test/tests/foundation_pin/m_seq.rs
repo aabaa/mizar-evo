@@ -4662,6 +4662,65 @@ fn definition_existential_instances() {
 }
 
 #[test]
+fn definition_proof_let_shadowing() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, Var},
+        DefinitionStep::{Claim, Let, Take, Thus},
+    };
+    use mizar_frontend::{lexing::LexingDiagnosticKind, orchestration::DiagnosticCode};
+    use mizar_lexer::ScopeSkeletonDiagnosticCode;
+
+    for name in ["x", "y"] {
+        let text = format!(
+            "theorem Outer: for a,b being set holds ex t being set st t = a
+            proof let x,b be set;
+              Inner: (for u being set holds ex t being set st t = u)
+              proof let {name} be set; take {name}; thus thesis; end;
+              take x; thus thesis;
+            end;"
+        );
+        let output = local_source_frontend("relations", &text);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let (source, symbols) = resolve_local(&output).unwrap();
+        let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+        let [(_, All(outer, _))] = sequence.items()[0].cases.as_slice() else {
+            panic!("outer universal")
+        };
+        let [
+            Let,
+            Let,
+            Claim(All(inner, _), child),
+            Take(after),
+            Thus { .. },
+        ] = sequence.proof(0).unwrap()
+        else {
+            panic!("nested claim")
+        };
+        assert_ne!(outer, inner);
+        assert!(matches!(child.as_slice(), [Let, Take(Var(v)), Thus { .. }] if v == inner));
+        assert_eq!(after, &Var(*outer));
+        admit(&text).unwrap();
+        for bad in [
+            text.replacen(&format!("take {name};"), "take b;", 1),
+            text.replace("take x; thus thesis;\n", "take b; thus thesis;\n"),
+        ] {
+            assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved");
+        }
+    }
+    for duplicate in ["let x,x be set;", "let x be set; let x be set;"] {
+        let text = format!(
+            "theorem Dup: for a,b being set holds a = a proof {duplicate} thus thesis; end;"
+        );
+        let output = local_source_frontend("relations", &text);
+        assert!(output.diagnostics.iter().any(|d| d.code
+            == DiagnosticCode::Lexing(LexingDiagnosticKind::ScopeSkeleton(
+                ScopeSkeletonDiagnosticCode::DuplicateBindingName
+            ))));
+    }
+}
+
+#[test]
 fn definition_take_block() {
     let proof = "theorem Covered: for R being set holds
         (for i,x being set st ordered_pair(i,x) in R holds x in graph_range(R))

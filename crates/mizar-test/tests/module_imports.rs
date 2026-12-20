@@ -790,6 +790,120 @@ fn imported_means_rechecks_the_original_before_activation() {
     );
 }
 
+#[test]
+fn definition_guard_shadowing() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, And, Eq, Var},
+        DefinitionStep::{Claim, Let, Thus},
+    };
+
+    let w = Workspace::new();
+    w.write("app/src/basis.miz", SUBSET);
+    let policy = VerifierPolicy::release();
+    fn collect(
+        graph: &ModuleResolver,
+        linked: bool,
+    ) -> Result<source_sequent::DefinitionSequence<'_>, String> {
+        if !linked {
+            let (source, symbols) = graph.source(graph.entry()).unwrap();
+            source_sequent::check_source_definitions(source, symbols)
+        } else {
+            source_sequent::check_imported_definitions(graph)
+        }
+    }
+    for prefix in ["", "import .basis;"] {
+        let linked = !prefix.is_empty();
+        let pair = "(p = z & (for z being set holds z = z)) &
+                    (q = z & (for c being set holds c = c))";
+        let assumption = format!("assume Pair: {pair}; thus thesis by Pair;");
+        let text = format!(
+            "{prefix} definition let z,w be set;
+            func Choice: choice(z,w) -> set means it = z & (for a being set holds a = a);
+            existence proof take z; thus thesis; end;
+            uniqueness proof let p,q be set;
+              {assumption}
+            end;
+          end;
+          theorem UseChoice: for z,w being set holds choice(z,w) = z by Choice;"
+        );
+        // The second guard must be read even when the first shadows z.
+        let missing = predicate_client(&w, &text.replace("c = c", "c = missing"));
+        assert_eq!(
+            collect(&missing, linked).unwrap_err(),
+            "checker.definition.unknown"
+        );
+
+        // Retain the same formula as a claim to inspect both sides before Kernel replay.
+        let claim = text.replace(
+            &assumption,
+            &format!("Pair: {pair} proof thus thesis; end; thus thesis;"),
+        );
+        for input in [
+            claim.clone(),
+            claim.replace("for z being set holds z = z", "for b being set holds b = b"),
+            // The defining p expires before let p. Each sibling shadows z independently.
+            claim
+                .replace("for a being set holds a = a", "for p being set holds p = p")
+                .replace("for c being set holds c = c", "for z being set holds z = z"),
+            claim
+                .replace("for z being set holds z = z", "for p being set holds p = p")
+                .replace("for c being set holds c = c", "for q being set holds q = q"),
+        ] {
+            let graph = predicate_client(&w, &input);
+            let sequence = collect(&graph, linked).unwrap();
+            let items = sequence.items();
+            let choice = &items[items.len() - 2];
+            let [(_, And(_, original))] = choice.cases.as_slice() else {
+                panic!("definition")
+            };
+            let All(expired, _) = original.as_ref() else {
+                panic!("defining quantifier")
+            };
+            let [Let, Let, Claim(And(left, right), _), Thus { .. }] =
+                choice.correctness[1].as_deref().unwrap()
+            else {
+                panic!("candidate pair")
+            };
+            assert!(*expired > 3);
+            let mut ids = vec![0, 1, 2, 3, *expired];
+            for (guard, candidate) in [(left, 2), (right, 3)] {
+                let And(equality, quantified) = guard.as_ref() else {
+                    panic!("guard")
+                };
+                assert_eq!(**equality, Eq(Var(candidate).into(), Var(0).into()));
+                let All(inner, body) = quantified.as_ref() else {
+                    panic!("universal")
+                };
+                assert!(!ids.contains(inner));
+                ids.push(*inner);
+                assert_eq!(**body, Eq(Var(*inner).into(), Var(*inner).into()));
+            }
+        }
+        // Discharge the original goal directly, without comparing a second copy of its binders.
+        let direct = text.replace("for a being set holds a = a", "for z being set holds z = z");
+        let direct = direct.replace(&assumption, "thus thesis;");
+        let check = |input: &str| {
+            let graph = predicate_client(&w, input);
+            if prefix.is_empty() {
+                let (source, symbols) = graph.source(graph.entry()).unwrap();
+                check_source_definitions(source, symbols, &policy)
+            } else {
+                check_imported_registration_views(&graph, snapshot(), &policy)
+            }
+        };
+        check(&direct).unwrap();
+        assert_eq!(
+            check(&direct.replace("it = z &", "(it = z or it = w) &")).unwrap_err(),
+            "kernel.definition.uniqueness"
+        );
+        assert_eq!(
+            check(&direct.replace("choice(z,w) = z by", "choice(z,w) = w by")).unwrap_err(),
+            "kernel.theorem.unproved"
+        );
+    }
+}
+
 // EN §§14.7.5, 16.5–6. Check the same proof locally and after a real import.
 #[test]
 fn quantified_uniqueness_keeps_the_whole_law() {
