@@ -13615,23 +13615,25 @@ impl Parser {
         }
     }
 
+    fn is_conditional_theorem_at(&self, modifier: usize) -> bool {
+        self.lexed
+            && self.request.tokens.get(modifier).is_some_and(|token| {
+                matches!(
+                    token.kind,
+                    ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
+                ) && token.text.as_ref() == "conditional"
+            })
+            && (self.is_reserved_word_at(modifier + 1, "theorem")
+                || self.is_reserved_word_at(modifier + 1, "lemma"))
+    }
+
     fn recover_conditional_theorem(
         &mut self,
         position: usize,
         modifier: usize,
         visible: bool,
     ) -> Option<ParsedItem> {
-        let token = self.request.tokens.get(modifier)?;
-        let role = modifier + 1;
-        if !self.lexed
-            || !matches!(
-                token.kind,
-                ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
-            )
-            || token.text.as_ref() != "conditional"
-            || !(self.is_reserved_word_at(role, "theorem")
-                || self.is_reserved_word_at(role, "lemma"))
-        {
+        if !self.is_conditional_theorem_at(modifier) {
             return None;
         }
         let code = if visible {
@@ -13642,10 +13644,10 @@ impl Parser {
         self.diagnostics.push(SyntaxDiagnostic::new(
             code,
             "unsupported theorem modifier `conditional`",
-            token.span,
+            self.request.tokens[modifier].span,
         ));
         // Start at the role so it cannot become a separate declaration during recovery.
-        let end = self.definition_content_placeholder_end(role);
+        let end = self.definition_content_placeholder_end(modifier + 1);
         self.emit_malformed_tail_recovery(position, end)
     }
 
@@ -16011,12 +16013,14 @@ impl Parser {
 
     fn definition_content_is_template_only_at(&self, position: usize) -> bool {
         if self.theorem_role_position_at(position).is_some()
+            || self.is_conditional_theorem_at(position)
             || self.is_registration_item_start_at(position)
         {
             return true;
         }
         if self.is_visibility_marker_at(position) {
             return self.theorem_role_position_at(position + 1).is_some()
+                || self.is_conditional_theorem_at(position + 1)
                 || self.is_registration_item_start_at(position + 1)
                 || self.definition_definition_has_template_loci_at(position + 1);
         }

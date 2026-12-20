@@ -701,6 +701,7 @@ dependencies = [
 name = "mizar-parser"
 version = "0.1.0"
 dependencies = [
+ "mizar-lexer",
  "mizar-session",
  "mizar-syntax",
 ]

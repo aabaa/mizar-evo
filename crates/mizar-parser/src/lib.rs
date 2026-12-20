@@ -169,9 +169,71 @@ pub fn parse(request: ParseRequest) -> ParseOutput {
 }
 
 /// Parse frontend lexer output, enabling source-specific modifier recovery.
-/// Callers must supply the original token kinds, spellings and source ranges.
-/// Use [`parse`] for independently constructed tokens.
+/// Checks source identity, ordered non-overlapping byte ranges, and lexer
+/// kinds and spellings. Any violation sends the entire request to [`parse`].
+/// The request has no source text or lexicon to verify provenance. Supply
+/// original lexer tokens and use [`parse`] for independent constructions.
 pub fn parse_lexed(request: ParseRequest) -> ParseOutput {
+    use ParserTokenKind::*;
+    use mizar_lexer as lexer;
+
+    for (i, token) in request.tokens.iter().enumerate() {
+        let previous = request.tokens[..i].last();
+        let span = token.span;
+        let text = token.text.as_ref();
+        if span.source_id != request.source_id
+            || span.end.checked_sub(span.start) != Some(text.len())
+            || previous.is_some_and(|prev| prev.span.end > span.start)
+            || text.is_empty()
+        {
+            return parse(request);
+        }
+        let valid = match token.kind {
+            Identifier => lexer::is_identifier(text),
+            ReservedWord => lexer::is_reserved_word(text),
+            // The parameter prefix in an attribute such as X-adj is contextual.
+            ReservedSymbol if text == "-" => {
+                previous.is_some_and(|prev| {
+                    prev.span.end == span.start
+                        && (matches!(prev.kind, Identifier | Numeral)
+                            || (prev.kind == ReservedSymbol && prev.text.as_ref() == ")"))
+                }) && request
+                    .tokens
+                    .get(i + 1)
+                    .is_some_and(|next| next.span.start == span.end)
+            }
+            ReservedSymbol => lexer::is_reserved_symbol(text),
+            Numeral => lexer::is_numeral(text),
+            UserSymbol => {
+                lexer::is_user_symbol_spelling(text)
+                    && !lexer::is_reserved_word(text)
+                    && (text == "." || !lexer::is_reserved_symbol(text))
+            }
+            StringLiteral => {
+                lexer::is_string_literal_spelling(text) && !text.contains(['\r', '\n'])
+            }
+            // A rejected annotation name keeps the same spelling as a marker.
+            ErrorRecovery
+                if request.tokens.len() == 1
+                    || text.chars().count() == 1
+                    || lexer::is_numeral(text)
+                    || text == "@["
+                    || (text.starts_with(['\'', '"'])
+                        && !lexer::is_string_literal_spelling(text)) =>
+            {
+                true
+            }
+            AnnotationMarker | ErrorRecovery => text.strip_prefix('@').is_some_and(|name| {
+                let mut chars = name.chars();
+                chars.next().is_some_and(lexer::is_identifier_start)
+                    && chars.all(lexer::is_identifier_continue)
+            }),
+            LexemeRun | Unknown => false,
+        };
+        if !valid {
+            return parse(request);
+        }
+    }
     let mut parser = grammar::Parser::new(request);
     parser.lexed = true;
     parser.parse()

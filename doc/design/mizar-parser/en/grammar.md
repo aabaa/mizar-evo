@@ -76,7 +76,11 @@ Current behavior:
 - `parse(ParseRequest)` accepts independently constructed tokens. The same
   request can describe different source bytes. The frontend uses
   `parse_lexed(ParseRequest)` for tokens with their original lexer kinds,
-  text and ranges, enabling [source modifier recovery](./recovery.md).
+  text and ranges. Before enabling [source modifier recovery](./recovery.md),
+  the parser checks the request source ID, ordered non-overlapping byte
+  ranges, spelling lengths and final token forms using `mizar-lexer` rules.
+  Any failure routes the entire request through `parse`. These checks cannot
+  authenticate the backing text or active lexicon.
 - `grammar` owns the current parser orchestration and syntax-event sink handoff,
   while Pratt expression parsing and recovery policy live in sibling
   implementation modules until later tasks grow the full grammar;
@@ -2069,7 +2073,9 @@ separately by S-016/parser task 35.
 Task 31 makes Chapter 18 template syntax parser-visible. Template-shaped
 definition blocks are detected from leading `let` declarations and
 template-only content such as theorem items, registration items, or
-parameterized predicate/functor patterns. In such blocks, leading `let`
+parameterized predicate/functor patterns. In lexer mode the first content
+test sees the role through a rejected `conditional` prefix, including after
+visibility, so recovery preserves earlier bindings. In such blocks, leading `let`
 declarations become `TemplateParameter` nodes. The parser preserves ordinary
 value parameters, `type` parameters with optional `extends`, `pred(...)`
 parameters, `func(...) -> ...` parameters, and the same syntax-level

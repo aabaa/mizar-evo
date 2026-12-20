@@ -273,6 +273,102 @@ fn parser_recovers_conditional_garbage_before_following_theorem() {
 }
 
 #[test]
+fn conditional_modifier_requires_a_lexer_shaped_stream() {
+    use ParserTokenKind::*;
+
+    let ids = InMemorySessionIdAllocator::new();
+    let id = ids.next_source_id(snapshot_id(95)).unwrap();
+    let source = "definition conditional lemma A: 0 = 0; lemma Good: 1 = 1; end;";
+    let mut offset = 0;
+    let tokens = [
+        ("definition", ReservedWord),
+        ("conditional", Identifier),
+        ("lemma", ReservedWord),
+        ("A", Identifier),
+        (":", ReservedSymbol),
+        ("0", Numeral),
+        ("=", ReservedSymbol),
+        ("0", Numeral),
+        (";", ReservedSymbol),
+        ("lemma", ReservedWord),
+        ("Good", Identifier),
+        (":", ReservedSymbol),
+        ("1", Numeral),
+        ("=", ReservedSymbol),
+        ("1", Numeral),
+        (";", ReservedSymbol),
+        ("end", ReservedWord),
+        (";", ReservedSymbol),
+    ]
+    .into_iter()
+    .map(|(text, kind)| {
+        let start = offset + source[offset..].find(text).unwrap();
+        offset = start + text.len();
+        token(id, kind, text, start, offset)
+    })
+    .collect();
+    let request = ParseRequest::new(id, Edition::new("2026"), tokens, vec![]);
+    let genuine = crate::parse_lexed(request.clone());
+    assert_ne!(genuine, parse(request.clone()));
+    assert_eq!(genuine.diagnostics.len(), 1);
+    assert_eq!(
+        genuine.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(genuine.diagnostics[0].primary, range(id, 11, 22));
+    let ast = genuine.ast.unwrap();
+    let skipped = single_node(&ast, |kind| {
+        matches!(
+            kind,
+            SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+        )
+    });
+    assert_eq!(skipped.range, range(id, 11, 38));
+    let good = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::LemmaItem));
+    assert_eq!(good.range, range(id, 39, 57));
+
+    let check = |index: usize, replacement: ParserToken| {
+        let mut invalid = request.clone();
+        invalid.tokens[index] = replacement;
+        assert_eq!(
+            crate::parse_lexed(invalid.clone()),
+            parse(invalid.clone()),
+            "{:?}",
+            invalid.tokens[index]
+        );
+    };
+    check(1, token(id, Identifier, "conditional", 11, 11));
+    let last = request.tokens.len() - 1;
+    for span in [
+        range(id, 58, 61),
+        range(id, 60, 61),
+        range(id, 61, 92),
+        range(id, 62, 61),
+        range(ids.next_source_id(snapshot_id(95)).unwrap(), 61, 62),
+    ] {
+        check(last, ParserToken::new(ReservedSymbol, ";", span));
+    }
+    for (kind, text) in [
+        (Numeral, ";"),
+        (Unknown, ";"),
+        (LexemeRun, ";"),
+        (ErrorRecovery, "end"),
+        (ReservedSymbol, ""),
+        (ReservedSymbol, "?"),
+        (ReservedWord, "conditional"),
+        (Identifier, "end"),
+        (Identifier, "1"),
+        (UserSymbol, ";"),
+        (UserSymbol, "end"),
+        (UserSymbol, "::"),
+        (StringLiteral, "'bad"),
+        (AnnotationMarker, "@["),
+    ] {
+        check(last, token(id, kind, text, 61, 61 + text.len()));
+    }
+}
+
+#[test]
 fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
     use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
 
