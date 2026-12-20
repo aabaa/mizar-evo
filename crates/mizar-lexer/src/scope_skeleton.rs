@@ -105,18 +105,29 @@ pub fn build_scope_skeleton(raw: &RawTokenStream) -> ScopeSkeleton {
 }
 impl ScopeLexView for ScopeSkeleton {
     fn binding_overrides_symbol(&self, spelling: &str, position: SourcePos) -> bool {
+        // Only signature inputs have a let frame starting at the name itself.
+        let named_input = |frame: &LexicalScopeFrame| {
+            matches!(frame.bindings.as_slice(), [b] if b.kind == BindingShapeKind::Let
+                && b.introduced_at.start == frame.range.start)
+        };
         self.frames.iter().any(|frame| {
             frame.range.start <= position
                 && position < frame.range.end
                 && frame.bindings.iter().any(|binding| {
-                    binding.spelling == spelling
-                        && (binding.introduced_at.end <= position
-                            || (binding.introduced_at.start == position
-                                && (frame.range.start == position
-                                    || matches!(
-                                        binding.kind,
-                                        BindingShapeKind::For | BindingShapeKind::Ex
-                                    ))))
+                    if binding.spelling != spelling {
+                        return false;
+                    }
+                    binding.introduced_at.end <= position
+                        || (binding.introduced_at.start == position
+                            && (named_input(frame)
+                                || matches!(
+                                    binding.kind,
+                                    BindingShapeKind::For | BindingShapeKind::Ex
+                                ) && self.frames.iter().any(|input| {
+                                    input.range.start <= frame.range.start
+                                        && position < input.range.end
+                                        && named_input(input)
+                                })))
                 })
         })
     }
@@ -162,6 +173,7 @@ struct ScopeSkeletonBuilder {
     statements: Vec<LexicalStatementRange>,
     diagnostics: Vec<ScopeSkeletonDiagnostic>,
     source_end: SourcePos,
+    signature_end: SourcePos,
 }
 
 impl ScopeSkeletonBuilder {
@@ -184,6 +196,7 @@ impl ScopeSkeletonBuilder {
             statements: Vec::new(),
             diagnostics: Vec::new(),
             source_end,
+            signature_end: 0,
         }
     }
 
@@ -193,14 +206,8 @@ impl ScopeSkeletonBuilder {
             if token.kind == ScopeSkeletonTokenKind::Word {
                 match token.lexeme.as_str() {
                     "algorithm" => {
-                        // Only a named definition can own a body. An anonymous
-                        // signature stays bodyless even after a damaged prefix.
-                        if self
-                            .tokens
-                            .get(self.cursor + 1)
-                            .is_some_and(|t| t.kind == ScopeSkeletonTokenKind::LParen)
-                        {
-                            self.signature_inputs();
+                        // Only the anonymous signature recognized by the let binder is bodyless.
+                        if token.span.start < self.signature_end {
                             self.advance();
                             continue;
                         }
@@ -541,11 +548,14 @@ impl ScopeSkeletonBuilder {
         for (index, token) in self.tokens.iter().enumerate().skip(self.cursor + 1) {
             if token.kind == Semicolon
                 || token_is_block_boundary(token)
-                || (depth == 0
-                    && matches!(
-                        token.lexeme.as_str(),
-                        "such" | "by" | "theorem" | "lemma" | "let"
-                    ))
+                // A missing closer must not extend an input into a sibling item.
+                || matches!(
+                    token.lexeme.as_str(),
+                    "theorem" | "lemma" | "let" | "reserve" | "type" | "attr" | "pred"
+                        | "func" | "mode" | "redefine" | "property" | "cluster" | "reduce"
+                        | "notation" | "synonym" | "antonym" | "private" | "public"
+                )
+                || (depth == 0 && matches!(token.lexeme.as_str(), "such" | "by"))
             {
                 end = token.span.start;
                 break;
@@ -573,6 +583,7 @@ impl ScopeSkeletonBuilder {
                 _ => {}
             }
         }
+        self.signature_end = end;
         for binding in names {
             // Unlike a block let, the input must override a symbol at
             // its own declaration as well as in later dependent fields.
@@ -663,6 +674,7 @@ impl ScopeSkeletonBuilder {
                 .is_some_and(|t| t.kind == ScopeSkeletonTokenKind::LParen)
         {
             self.cursor = keyword;
+            self.signature_inputs();
         }
 
         let has_do_block = kind == BindingShapeKind::For
@@ -680,7 +692,8 @@ impl ScopeSkeletonBuilder {
         {
             // Keep scanning nested quantifiers, but bound each binding to its formula.
             let mut group_depth = 0_usize;
-            let mut in_header = true;
+            let in_signature = keyword_span.start < self.signature_end;
+            let mut in_header = in_signature;
             let mut unbracketed_args = false;
             // Pending universal headers: false before `st`, true in its condition.
             let mut universal_headers = if kind == BindingShapeKind::For {
@@ -770,8 +783,9 @@ impl ScopeSkeletonBuilder {
                         || (token.kind == ScopeSkeletonTokenKind::Word
                             && matches!(
                                 token.lexeme.as_str(),
-                                "requires" | "ensures" | "decreasing" | "such" | "by"
+                                "requires" | "ensures" | "decreasing"
                             ))
+                        || (in_signature && token.span.start >= self.signature_end)
                 })
                 .map_or(self.source_end, |(_, token)| {
                     if token.kind == ScopeSkeletonTokenKind::Semicolon {

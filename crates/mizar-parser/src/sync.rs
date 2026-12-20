@@ -157,19 +157,23 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     }
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
+    // Match the parameter parser even for damaged modifiers. A stray
+    // algorithm( has no let binder and still needs ordinary block recovery.
+    let is_formal = |keyword: usize| {
+        (0..keyword)
+            .rev()
+            .take_while(|&i| !matches!(tokens[i].text.as_ref(), ";" | "end" | "algorithm"))
+            .any(|i| {
+                is_reserved_word_token(&tokens[i], "be")
+                    && algorithm_parameter_keyword_at(tokens, i + 1) == Some(keyword)
+            })
+    };
     match token.text.as_ref() {
-        // A definition requires a name. A forbidden formal body must
-        // still own its end, even though the signature opens no block.
-        "algorithm" => !tokens
-            .get(position + 1)
-            .is_some_and(|t| is_reserved_symbol_token(t, "(")),
+        "algorithm" => !is_formal(position),
         "do" => (0..position)
             .rev()
             .take_while(|&i| !matches!(tokens[i].text.as_ref(), ";" | "do" | "end"))
-            .any(|i| {
-                is_reserved_word_token(&tokens[i], "algorithm")
-                    && is_reserved_symbol_token(&tokens[i + 1], "(")
-            }),
+            .any(|i| is_reserved_word_token(&tokens[i], "algorithm") && is_formal(i)),
         "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
         | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
@@ -381,6 +385,7 @@ mod tests {
                 Some(keyword)
             );
             assert!(!super::opens_recovery_block_at(&tokens, keyword));
+            assert!(super::opens_recovery_block_at(&tokens[keyword..], 0));
             tokens[keyword + 1] = token(Identifier, "F", 31, 32);
             assert!(super::opens_recovery_block_at(&tokens, keyword));
         }

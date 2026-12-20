@@ -2833,6 +2833,103 @@ mod tests {
     }
 
     #[test]
+    fn bare_expr_outside_algorithm_formals_keeps_type_recovery() {
+        for text in [
+            "reserve x for expr;",
+            "type X=expr;",
+            "reserve x for expr of expr;",
+            "theorem H: x is expr;",
+            "theorem H: for x being expr holds x = x;",
+            "definition let F be func(expr) -> set; end;",
+            "definition let A be algorithm(expr) -> expr; theorem H: x is expr; end;",
+        ] {
+            let out = algorithm_formal_frontend(text);
+            let at = text.rfind("expr").unwrap() + 4;
+            let next = at + usize::from(text[at..].starts_with(' '));
+            assert_eq!(out.diagnostics.len(), 1, "{text}");
+            let diagnostic = &out.diagnostics[0];
+            assert_eq!(
+                diagnostic.code,
+                DiagnosticCode::Syntax("malformed_type_expression".into())
+            );
+            assert!(
+                matches!(diagnostic.location, DiagnosticLocation::SourceRange(r) if r.start == next)
+            );
+            assert!(
+                out.ast.unwrap().node_views().any(|n| matches!(
+                    n.kind(),
+                    SurfaceNodeKind::ErrorRecovery(
+                        mizar_syntax::SyntaxRecoveryKind::MissingTypeExpression
+                    )
+                ) && n.range().start == next
+                    && n.range().end == next),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_quantifiers_keep_registered_declaration_spellings() {
+        for formula in [
+            "for u being set holds u = u",
+            "ex u being set st u = u",
+            "for x being set, u being set holds u = x",
+        ] {
+            let text = format!("definition mode Ud: u is set; end; theorem H: {formula};");
+            let out = algorithm_formal_frontend(&text);
+            let at = text.find("u being").unwrap();
+            assert!(
+                out.tokens
+                    .tokens
+                    .iter()
+                    .any(|t| t.span.start == at && t.kind == TokenKind::UserSymbol)
+            );
+            assert!(!out.tokens.scope_view.binding_overrides_symbol("u", at));
+            assert!(!out.diagnostics.is_empty());
+            if !formula.contains(',') {
+                assert_eq!(out.diagnostics.len(), 6);
+                assert!(
+                    out.tokens
+                        .scope_view
+                        .binding_overrides_symbol("u", text.rfind('u').unwrap())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn algorithm_scope_changes_separate_v9_token_keys() {
+        for text in [
+            "definition mode Ud: u is set; end; definition let A be algorithm(u: set) -> set; theorem H: x = x; end;",
+            "definition let T be type; let A be unsafe algorithm() -> T; theorem H[T,A]: x = x; lemma S: z = z; end; theorem Outside: z = z;",
+        ] {
+            let out = algorithm_formal_frontend(text);
+            let key = out.cache_keys.tokens;
+            assert_eq!(
+                key.version.as_ref(),
+                "mizar-frontend/token-stream-cache-key/v9"
+            );
+            let mut old = key.clone();
+            old.parser_lexing_plan.version =
+                "mizar-frontend/parser-lexing-plan/position-sensitive-v1".into();
+            assert_ne!(old, key);
+            assert_ne!(old.stable_hash(), key.stable_hash());
+            assert!(out.tokens.diagnostics.is_empty());
+            if let Some(at) = text.find("u: set") {
+                assert!(out.tokens.scope_view.binding_overrides_symbol("u", at));
+                assert!(
+                    out.tokens
+                        .tokens
+                        .iter()
+                        .any(|t| t.span.start == at && t.kind == TokenKind::Identifier)
+                );
+            } else {
+                assert!(!out.diagnostics.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn z3_algorithm_formal_assertion_bindings() {
         use mizar_syntax::SyntaxKind::*;
         let first = "  theorem First[T,P]: for x being T holds P(x) implies P(x);\n";

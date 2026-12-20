@@ -9811,10 +9811,14 @@ impl Parser {
             if has_of {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
+            } else if !self.in_algorithm_parameter {
+                self.diagnose_malformed_type_expression(cursor, "expected `of` after `expr`");
             }
-            let target = if !has_of {
+            let bare_signature = !has_of && self.in_algorithm_parameter;
+            let target = if bare_signature {
                 None
-            } else if self.is_identifier_at(cursor)
+            } else if has_of
+                && self.is_identifier_at(cursor)
                 && self.request.tokens[cursor].text.as_ref() == "boolean"
                 && !self.is_reserved_symbol_at(cursor + 1, ".")
             {
@@ -9854,11 +9858,13 @@ impl Parser {
                 children.push(target.id);
                 recovery_nodes.extend(target.recovery_nodes);
                 cursor = target.next_position;
-            } else if has_of {
-                self.diagnose_malformed_type_expression(
-                    cursor,
-                    "expected type expression after `expr of`",
-                );
+            } else if !bare_signature {
+                if has_of {
+                    self.diagnose_malformed_type_expression(
+                        cursor,
+                        "expected type expression after `expr of`",
+                    );
+                }
                 let recovery = self.add_missing_type_expression(cursor);
                 children.push(recovery);
                 recovery_nodes.push(recovery);
@@ -18146,7 +18152,7 @@ impl Parser {
                 {
                     return Some(cursor + 1);
                 }
-            } else {
+            } else if self.in_algorithm_parameter {
                 return Some(cursor);
             }
             return self.type_expression_end_at(cursor);
