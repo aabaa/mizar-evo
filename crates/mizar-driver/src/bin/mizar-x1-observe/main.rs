@@ -625,7 +625,8 @@ for mode in ('term-retained','term-deadline','term-cleanup','term-launch'):
     assert not probe['live']
     cause=end['failures'][0]
     if mode=='term-cleanup':
-        assert 'unsuccessful exit 1' in cause and end['cleanup_errors']==1 and end['row_errors']==12
+        # Both sweep slots retain W1 ownership, so both meet the persistent refusal.
+        assert 'unsuccessful exit 1' in cause and end['cleanup_errors']==2 and end['row_errors']==12
         assert all(('order' not in r)==(r['attempt'] in (2,3,4)) for r in rows)
         assert probe['used']==sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
     elif mode=='term-retained':
@@ -791,8 +792,8 @@ import errno, resource
 from unittest.mock import patch
 sweep='try:\n    pass\n'+script[script.index('finally:\n    # The executor'):]
 faults={'efbig':errno.EFBIG,'short':None,'enospc':errno.ENOSPC}
-for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
-                 *((r,'last') for r in runs[1:]),('V','signal')]:
+for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),('W2','interrupted'),
+                 *((r,'last') for r in runs[1:]),('V','signal'),('V','late')]:
     folder=output/f'cleanup-{run}-{left}'
     sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
     probe=dict()
@@ -804,6 +805,11 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
     attempts=[]
     def boundary(name,obj,**options):
         if name=='cleanup.jsonl':
+            if left=='interrupted' and obj['run']==run:
+                assert options['final']
+                attempts.append(encode(obj['children']))
+                if len(attempts)==1:
+                    raise OSError(errno.ENOSPC,'interrupted cleanup')
             if left in faults and obj['run']==run:
                 attempts.append((options['final'],probe['stop'].is_set(),probe['used'],encode(obj)))
                 if not options['final']:
@@ -827,16 +833,34 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
                 assert retained-(2<<20)-probe['used']==len(encode(obj))-1
             if left=='signal':
                 os.kill(os.getpid(),signal.SIGTERM)
+        if left=='late' and name=='exit.json' and not attempts:
+            attempts.append(name)
+            os.kill(os.getpid(),signal.SIGTERM)
         return original_store(name,obj,**options)
     probe['store']=boundary
-    if left=='signal':
+    if left in ('signal','late'):
         signal.signal(signal.SIGTERM,probe['cancel'])
         probe['remaining'](probe['deadline'])
     else:
         workers=[subprocess.Popen([sys.executable,'-c',f'import sys; sys.stdin.read(); sys.exit({code})'],
             stdin=subprocess.PIPE,start_new_session=True) for code in (0,7)]
         probe['live'].update(workers)
-        if left=='last':
+        if left=='interrupted':
+            probe['active_run']=run
+            signal.signal(signal.SIGTERM,probe['cancel'])
+            waited_pids=[]
+            def interrupt(child):
+                wait=child.wait
+                def after_wait(**kwargs):
+                    code=wait(**kwargs)
+                    waited_pids.append(child.pid)
+                    if len(waited_pids)==2:
+                        os.kill(os.getpid(),signal.SIGTERM)
+                    return code
+                child.wait=after_wait
+            for child in workers:
+                interrupt(child)
+        elif left=='last':
             probe['reaped'].append(dict(pid=9999999,exit=-9,group=workers[0].pid))
             sample=dict(run=run,plan=pin,start_utc_ns=started,end_utc_ns=started,reaped=probe['reaped'],
                         children=[dict(pid=w.pid,exit=c) for w,c in zip(workers,(0,7))])
@@ -846,7 +870,7 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
         try:
             probe['cleanup'](run)
         except OSError as exc:
-            assert exc.errno==faults[left] and (left!='short' or str(exc)=='short record write')
+            assert exc.errno==(errno.ENOSPC if left=='interrupted' else faults[left]) and (left!='short' or str(exc)=='short record write')
             probe['fail'](exc)
         except RuntimeError as exc:
             assert left!=4000 and str(exc)=='retained output ceiling'
@@ -862,7 +886,7 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
     end=decode((folder/'exit.json').read_bytes())
     assert code==end['exit'] and end['measured']==done and end['missing']==1132-done
     assert not (end['cleanup_errors'] or end['row_errors'] or end['unwritten'] or probe['live'])
-    if left=='signal':
+    if left in ('signal','late'):
         print('final SIGTERM',end)
         if not (probe['stop'].is_set() and code==1 and not end['artifact_complete']
                 and end['failures']==[repr(RuntimeError('cancelled'))]):
@@ -877,6 +901,8 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
     expected=[(run,w.pid,w.returncode) for w in workers]
     if left=='last':
         expected.append((run,9999999,-9))
+    if left=='interrupted':
+        assert len(attempts)==2 and attempts[0]==attempts[1]
     if left in faults:
         assert end['failures']==["OSError('short record write')" if left=='short' else "OSError('int')"]
         data=attempts[0][3]
@@ -885,6 +911,36 @@ for run,left in [('W2',0),('W2',140),('W2',4000),*(('W2',f) for f in faults),
     print('P2/P3',run,left,expected,actual)
     if sorted(actual)!=sorted(expected):
         lost.append((run,left))
+
+# A rolled-back exclusive exit must still resolve every suffix reference.
+folder=output/'exit-short'
+sys.argv[1:]=[shim,stage,folder,bindings,encode(plan)]
+probe={}
+exec(script[:split],probe)
+probe.update(identity=pin,active_run='W1')
+probe['reaped'].append(dict(pid=9999999,exit=0,role='version'))
+probe['fail'](RuntimeError('backend pin'))
+opened=Path.open
+faulted=[]
+def transient(path,*args,**kwargs):
+    f=opened(path,*args,**kwargs)
+    if path.name in ('cleanup.jsonl','exit.json') and path.name not in faulted:
+        faulted.append(path.name)
+        write=f.write
+        f.write=lambda b: write(b[:15])
+    return f
+with patch.object(Path,'open',transient):
+    try:
+        exec(sweep,probe)
+    except SystemExit as exit:
+        assert exit.code==1
+assert faulted==['cleanup.jsonl','exit.json']
+end=decode((folder/'exit.json').read_bytes())
+check_terminal(folder,end,keys)
+assert end['failures']==["RuntimeError('backend pin')"] and end['cleanup_errors']==1
+assert probe['used']==sum(p.stat().st_size for p in folder.iterdir())
+assert [(r['run'],c['exit']) for r in map(decode,(folder/'cleanup.jsonl').read_bytes().splitlines())
+        for c in r['reaped']]==[('W1',0)]
 
 # A failed rollback must keep the charge even for a non-OS exception.
 folder=output/'rollback'

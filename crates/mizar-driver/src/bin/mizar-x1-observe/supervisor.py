@@ -30,6 +30,8 @@ output.mkdir(exist_ok=False)
 lock = threading.RLock()
 used = 0
 live = set()
+waited = {}
+uncertain = set()
 reaped = []
 pending_backend = {}
 finished = set()
@@ -144,6 +146,8 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
     if budget:
         budget.check()
     with lock:
+        if name in uncertain:
+            raise RuntimeError('uncertain record boundary')
         if not final:
             remaining(deadline)
         retained_left(size, final)
@@ -155,16 +159,22 @@ def store(name, obj, *, append=False, final=False, budget=None, meter='logs'):
         offset = None
         try:
             with path.open('ab' if append else 'xb') as file:
-                offset = file.tell()
+                offset = file.tell() if append else 0
                 if file.write(data) != size:
                     raise OSError('short record write')
+            # A successful decision commits only after close and this stop check.
+            if name == 'exit.json' and not obj['exit'] and stop.is_set():
+                raise cancelled_exit
         except BaseException:
             # A failed flush or close may already have appended bytes. Only
             # release the reservation for retry after restoring the old EOF.
             if offset is not None:
                 try:
                     os.truncate(path, offset)
+                    if name == 'exit.json':
+                        path.unlink()  # Only our rolled-back exclusive creation.
                 except BaseException:
+                    uncertain.add(name)
                     used += size
                     raise
             raise
@@ -203,7 +213,7 @@ def terminate(child):
 
 def cleanup(run):
     begin = time.time_ns()
-    exits = []
+    exits = waited.get(run, [])
     try:
         for child in list(live):
             if run is None or stop.is_set():
@@ -211,8 +221,9 @@ def cleanup(run):
             elif run != 'W1':
                 child.stdin.close()
                 child.wait(timeout=remaining(deadline))
-                live.discard(child)
                 exits.append(dict(pid=child.pid, exit=child.returncode))
+                waited[run] = exits
+                live.discard(child)
             else:
                 exits.append(dict(pid=child.pid, exit='warm pair retained'))
     finally:
@@ -224,18 +235,24 @@ def cleanup(run):
         if json_size(record)+1 > min(65536, limits['retained']-used-terminal_floor):
             raise RuntimeError('terminal cleanup space')
         before = used
-        try:
-            store('cleanup.jsonl', record, append=True, final=final)
-        except BaseException as exc:
-            # An unchanged charge means no append or a restored EOF.
-            # Stop first, then spend the protected allowance on this same run.
-            if final or used != before:
-                raise
-            fail(exc)
-            store('cleanup.jsonl', record, append=True, final=True)
-            reaped.clear()
-            raise
+        refusal = None
+        for protected in (final, True):
+            try:
+                store('cleanup.jsonl', record, append=True, final=protected)
+                break
+            except BaseException as exc:
+                # A charged failure also bars any later sweep of this path.
+                if used != before:
+                    uncertain.add('cleanup.jsonl')
+                    raise
+                if protected:
+                    raise
+                fail(exc)
+                refusal = exc
+        waited.pop(run, None)
         reaped.clear()
+        if refusal is not None:
+            raise refusal
 
 
 def start(role, arg, cwd):
@@ -617,12 +634,16 @@ except BaseException as exc:
 finally:
     # The executor has drained, including any interrupted exchanges.
     cleanup_errors = row_errors = unwritten = 0
-    for pending in ([active_run, None] if active_run is not None and (live or reaped) else [None]):
+    # Keep the active owner on the last sweep if its facts are still pending.
+    pending = active_run if live or reaped or waited or pending_backend else None
+    for _ in range(2 if pending is not None else 1):
         try:
             cleanup(pending)
         except BaseException as exc:
             fail(exc)
             cleanup_errors += 1
+        if not (live or reaped or waited or pending_backend):
+            pending = None
     missing=[(run,i) for run in runs for i in range(len(inventory)) if (run,i) not in finished]
     try:
         # The compact keys resolve through inventory.json and exit.failures[0].
@@ -654,12 +675,26 @@ finally:
         fail(exc)
         unwritten = len(missing)
     finally:
-        if stop.is_set() and not failures:
-            fail(RuntimeError('cancelled'))
-        store('exit.json',dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
-            failures=[f'{kind}({detail!r})' for kind,detail in failures],measured=len(finished),
-            missing=len(missing),retained_before_exit=used,cleanup_errors=cleanup_errors,
-            row_errors=row_errors,unwritten=unwritten,
-            artifact_complete=not failures and not missing,review='independent N1 pending',
-            limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD']), final=True)
+        cancelled_exit = RuntimeError('cancelled')
+        retry = True
+        while True:
+            if stop.is_set() and not failures:
+                fail(RuntimeError('cancelled'))
+            decision = dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
+                failures=[f'{kind}({detail!r})' for kind,detail in failures],measured=len(finished),
+                missing=len(missing),retained_before_exit=used,cleanup_errors=cleanup_errors,
+                row_errors=row_errors,unwritten=unwritten,
+                artifact_complete=not failures and not missing,review='independent N1 pending',
+                limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD'])
+            before = used
+            try:
+                store('exit.json',decision,final=True)
+                break
+            except BaseException as exc:
+                # Cancellation can veto success once. Allow one storage fault,
+                # and only if no decision was committed or left uncertain.
+                if used != before or not retry:
+                    raise
+                fail(exc)
+                retry = exc is cancelled_exit
 sys.exit(int(bool(failures)))
