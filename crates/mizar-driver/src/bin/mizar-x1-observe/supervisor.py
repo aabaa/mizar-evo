@@ -1,0 +1,376 @@
+"""Linux process supervision for mizar-x1-observe. Embedded in the pinned binary."""
+import ctypes
+import hashlib
+import json
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+exe, stage, output, bindings = map(Path, sys.argv[1:5])
+plan = json.loads(sys.argv[5])
+limits = plan['limits']
+inventory = plan['inventory']
+runs = ['W1', 'W2', 'C', 'V']
+graphs = list(dict.fromkeys(t['graph'] for t in inventory))
+config = json.loads(bindings.read_bytes())
+backend = Path(config['backend'])
+env = {k: os.environ[k] for k in ('HOME', 'PATH', 'CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS')}
+env.update(CARGO_NET_OFFLINE='true', LC_ALL='C', MALLOC_ARENA_MAX='1')
+started = time.time_ns()
+deadline = time.monotonic_ns() + limits['experiment_ns']
+output.mkdir(exist_ok=False)
+lock = threading.Lock()
+used = 0
+live = set()
+finished = set()
+
+failures = []
+history = {}
+stop = threading.Event()
+
+
+def encode(obj):
+    return (json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False)+'\n').encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def store(name, obj, *, append=False, final=False):
+    global used
+    data = encode(obj)
+    with lock:
+        # Leave room for explicit terminal records even after genuine exhaustion.
+        if used + len(data) > limits['retained'] - (0 if final else 2 << 20):
+            raise RuntimeError('retained output ceiling')
+        used += len(data)
+        path = output/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('ab' if append else 'xb') as file:
+            file.write(data)
+        return dict(path=name, sha256=digest(data), bytes=len(data))
+
+
+def remaining(end):
+    left = (min(deadline, end)-time.monotonic_ns())/1e9
+    if left <= 0 or stop.is_set():
+        raise TimeoutError('wall/aggregate deadline or cancellation')
+    return left
+
+
+def terminate(child):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait()
+    # The supervisor is a subreaper. Collect even an interrupted backend.
+    while True:
+        try:
+            os.waitpid(-child.pid, 0)
+        except ChildProcessError:
+            break
+    live.discard(child)
+
+
+def start(role, arg, cwd):
+    cwd.mkdir(parents=True, exist_ok=True)
+    cmd = [str(exe), '--x1-'+role, str(stage), str(arg)]
+    if role == 'worker':
+        half = limits['memory']//2
+        cmd = ['/usr/bin/prlimit', f'--as={half}:{half}', '--', *cmd]
+    remaining(deadline)
+    child = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    live.add(child)
+    return child
+
+
+def exchange(child, request=None):
+    try:
+        return capture(child,request)
+    except BaseException:
+        stop.set()
+        terminate(child)
+        raise
+
+
+def capture(child,request):
+    # A single deadline includes pipe writes, backend execution and all capture.
+    start_ns = time.monotonic_ns()
+    end = start_ns + limits['wall_ns']
+    utc = time.time_ns()
+    out, err, logs = bytearray(), bytearray(), bytearray()
+    data = memoryview(encode(request)) if request is not None else None
+    with selectors.DefaultSelector() as sel:
+        for stream in (child.stdout, child.stderr):
+            sel.register(stream, selectors.EVENT_READ)
+        if data:
+            sel.register(child.stdin, selectors.EVENT_WRITE)
+        while sel.get_map():
+            for key, _ in sel.select(min(.1, remaining(end))):
+                stream = key.fileobj
+                if stream is child.stdin:
+                    data = data[os.write(key.fd, data[:4096]):]
+                    if not data:
+                        sel.unregister(stream)
+                    continue
+                packet = os.read(key.fd, 65536)
+                if not packet:
+                    sel.unregister(stream)
+                    continue
+                if stream is child.stderr:
+                    if len(err)+len(logs)+len(packet)>limits['logs']:
+                        raise RuntimeError('log ceiling')
+                    err.extend(packet)
+                    continue
+                if not out.endswith(b'\n'):
+                    body, sep, packet = packet.partition(b'\n')
+                    if len(out)+len(body)>limits['candidate']:
+                        raise RuntimeError('candidate ceiling')
+                    out.extend(body+sep)
+                if len(err)+len(logs)+len(packet)>limits['logs']:
+                    raise RuntimeError('backend capture ceiling')
+                logs.extend(packet)
+            if request is not None and logs.endswith(b'\n'):
+                break
+    status = child.wait(timeout=remaining(end)) if request is None else child.poll()
+    if not out or (request is not None and status is not None):
+        raise RuntimeError(f'child stopped {status}: {err[:1024]!r}')
+    result = json.loads(out)
+    parent = result.get('parent') or {}
+    raw = (json.loads(logs) or {}) if request is not None else {}
+    if raw:
+        parent['backend']=raw
+    log_bytes = len(err)+sum(len(raw.get(k,'').encode()) if isinstance(raw.get(k,''),str) else len(raw[k]['octets'])//2 for k in ('stdout','stderr'))
+    if log_bytes > limits['logs'] or len(encode(parent.get('candidate'))) > limits['candidate']:
+        raise RuntimeError('candidate or log ceiling')
+    remaining(end)
+    memory = 'unobserved: process exited'
+    try:
+        memory=next(line for line in Path(f"/proc/{child.pid}/status").read_text().splitlines() if line.startswith("VmHWM:"))
+    except (OSError, StopIteration):
+        pass
+    return result, dict(worker_peak=memory,start_utc_ns=utc, end_utc_ns=time.time_ns(), elapsed_ns=time.monotonic_ns()-start_ns,
+        pid=child.pid, exit=status if request is None else 'persistent worker', captured_bytes=len(out),
+        log_bytes=log_bytes, stderr=err.decode(errors='backslashreplace'))
+
+
+def inspect(role, run):
+    results = {}
+    for graph in graphs:
+        remaining(deadline)
+        child = start(role, graph, output/run/role/graph)
+        try:
+            value, measurement = exchange(child)
+            if measurement['exit'] != 0:
+                raise RuntimeError(f'{role}/{graph} unsuccessful exit {measurement}')
+            if 'resource-limited' in value.get('blocked',''):
+                raise RuntimeError(value['blocked'])
+            if role == 'project' and graph not in ('Obj','U'):
+                for t in ('H','T','R'):
+                    if t in value:
+                        value[t]['arena'] = run
+                        if value[t]['nodes'] > limits['nodes'] or len(value[t]['premises']) > limits['premises']:
+                            raise RuntimeError('formula or assembly ceiling')
+            ref = store(f'{run}/{role}/{graph}/record.json', dict(result=value, measurement=measurement))
+            results[graph] = value, ref
+        finally:
+            if child in live:
+                terminate(child)
+    return results
+
+
+def semantic(value):
+    if isinstance(value, dict):
+        return {k: semantic(v) for k,v in value.items() if k!='arena'}
+    if isinstance(value, list):
+        return [semantic(v) for v in value]
+    return value
+
+
+def compare(run, index, trial, item, native, position):
+    obs = item['observation']
+    value, ref = native[trial['graph']]
+    graph_verdict = value.get('verdict', 'unobserved')
+    verdict = 'unobserved' if graph_verdict=='refuse' else graph_verdict
+    pair = [verdict, 'present' if item['present'] else 'absent']
+    mismatch = [graph_verdict,pair[1]] in (['accept','absent'], ['refuse','present'])
+    claim = dict(graph_verdict=graph_verdict,production=item['production'], candidate=item['semantic'], comparison=obs,
+                 native=verdict, first_failure=value.get('first_failure',value.get('blocked')))
+    for row in obs.get('observed',{}).get('sequence',[]):
+        row['key'][0] = 'run'
+    control = trial['mutation'] == 'arena' and run in ('C','V')
+    if control and obs.get('observed',{}).get('change',{}).get('path')=='/binding/arena':
+        claim = json.loads(encode(claim))
+        claim['comparison']['observed']['change']['before']='fresh arena'
+    fingerprint = digest(encode(claim))
+    stable = history.setdefault((index,control),fingerprint) == fingerprint
+    disagreement = mismatch or not stable or not obs['pass'] or verdict == 'unobserved'
+    category = ('resource/scheduling' if not stable else
+                'native-result combination' if mismatch else obs['classification'])
+    record = dict(plan=identity, run=run, obligation=trial['order'][:-1], attempt=index, seed=0,
+        method=trial['method'],route=trial['route'],family=trial['family'],mutation=trial['mutation'],
+        arrival=position, expected=obs['oracle'], observed=obs['outcome'], semantic=fingerprint,
+        stable=stable, combination=pair, graph_combination=[graph_verdict,pair[1]],native=ref, candidate=item['record'], parent=item['parent'],
+        authority=item['authority'], origin='retained' if trial['graph']=='U' else 'new',
+        phases=[value.get('phase','unobserved'),item['production'],obs['outcome']],
+        first_failure=[claim['first_failure'],None if obs['pass'] else obs['reason']],
+        blocked_consumers=['authentication','admission'],independent='unmeasured',admission_credit=False,
+        native_support='unobserved: no native support API',complete=obs['complete'],
+        oracle_met=obs['pass'], classification=category, disagreement=disagreement,
+        disposition={'owner':obs['owner'],'reason':obs['reason'],'action':'retain for review'},
+        **item['measurement'])
+    store('comparisons.jsonl',record,append=True)
+    if disagreement:
+        store('disagreements.jsonl',record,append=True)
+    finished.add((run,index))
+
+
+def execute(run, pool, workers, sources, warm):
+    native = pool.submit(inspect,'native',run)
+    parents = {}
+    spool = []
+    for start_index in range(0,len(inventory),2):
+        scheduled = []
+        for slot, t in enumerate(inventory[start_index:start_index+2]):
+            g, target, method = t['graph'],t['target'],t['method']
+            key = (g,target,method)
+            binding = sources[g][0].get(target,sources[g][0])
+            produce = t['family'] in (1,10)
+            parent, ref = parents.get(key, ({},None))
+            message = dict(run=run, trial=t, binding=binding, parent=parent, produce=produce)
+            if t['mutation']=='arena':
+                message['warm']=warm[g][0][target]
+            if t['mutation']=='foreign-witness':
+                message['helper']=parents[g,'H',method][0]
+            if t['family']==10:
+                message['helper']={'binding':sources[t['route']][0][target]}
+            scheduled.append((pool.submit(exchange,workers[slot],message),key,ref,produce,parent))
+        for job,key,ref,produce,parent in scheduled:
+            reply, measurement = job.result(timeout=remaining(deadline))
+            index = len(spool)
+            g,target,method=key
+            if produce:
+                parent = reply.pop('parent')
+                backend_result=parent.get('backend')
+                if backend_result:
+                    raw=store(f'{run}/backend/{index}.json',backend_result)
+                ref=store(f'{run}/candidates/{index}.json', {**parent,'backend':raw if backend_result else 'not invoked'})
+                parents[key]=parent,ref
+            obs = reply['observation']
+            sealed = store(f'{run}/spool/{index}.json',dict(trial=inventory[index],result=obs,
+                measurement=measurement,parent=ref,authority=sources[g][1]))
+            store('attempts.jsonl',dict(run=run,plan=identity,attempt=index,obligation=inventory[index]['order'][:-1],
+                trial=inventory[index],worker=index%2,record=sealed,origin='virtual' if inventory[index]['family']==12 else
+                'retained' if g=='U' else 'new',seed=0,complete=obs['complete'],outcome=obs['outcome'],
+                phase='unreached' if g=='U' else 'observed',**measurement),append=True)
+            if parent.get('outcome')=='resource-limited':
+                raise RuntimeError(f'candidate ceiling at {run}/{index}')
+            candidate=parent.get('candidate')
+            if inventory[index]['family']==12 or inventory[index]['mutation'] in ('no-payload','truncate','unsupported-format','SAT','unknown','consistency'):
+                candidate=None
+            spool.append(dict(observation=obs,record=sealed,parent=ref or sealed,authority=sources[g][1],
+                semantic=digest(encode(semantic(candidate))),production=parent.get('outcome','not applicable'),
+                present=bool(candidate) and obs['outcome']!='absent',measurement=measurement))
+    baseline = native.result(timeout=remaining(deadline))
+    indices = list(range(len(spool)))
+    if run=='V':
+        indices.reverse()
+    for position,index in enumerate(indices):
+        remaining(deadline)
+        compare(run,index,inventory[index],spool[index],baseline,position)
+
+
+def seal_inputs():
+    hashes = {}
+    for path in [exe,backend,bindings,*sorted(stage.rglob('*'))]:
+        if path.is_file():
+            hashes[str(path)]=digest(path.read_bytes())
+    return hashes
+
+
+def cancel(*_):
+    stop.set()
+
+
+signal.signal(signal.SIGTERM,cancel)
+signal.signal(signal.SIGINT,cancel)
+identity=digest(encode([config,plan]))
+workers=[]
+try:
+    store('inventory.json',dict(plan=identity,inventory=inventory,runs=runs,limits=limits))
+    if ctypes.CDLL(None).prctl(36,1,0,0,0)!=0:  # PR_SET_CHILD_SUBREAPER
+        raise RuntimeError('cannot enforce descendant reaping')
+    if len({tuple(t['order'][:-1]) for t in inventory})>limits['obligations']:
+        raise RuntimeError('inventory ceiling')
+    hashes=seal_inputs()
+    if config['sha256']!=hashes[str(exe)] or config['backend_sha256']!=hashes[str(backend)]:
+        raise RuntimeError('executable drift')
+    if {str(p.relative_to(stage)):hashes[str(p)] for p in stage.rglob('*') if p.is_file()}!=config['inputs']:
+        raise RuntimeError('staging drift')
+    probe=subprocess.run([backend,'--version'],env={},capture_output=True,check=True,timeout=5)
+    if not probe.stdout.startswith(b'Vampire 4.9 '):
+        raise RuntimeError('backend pin')
+    warm=inspect('project','W1')
+    manifest=dict(plan,identity=identity,bindings=config,files=hashes,seed=0,start_utc_ns=started,
+        version=probe.stdout.decode(),probe_stderr=probe.stderr.decode(),env=env,backend_env={},
+        arguments=[str(exe),'--experiment',str(stage),str(output),str(bindings)],runs=runs,
+        commands={r:[[str(exe),'--x1-'+r,str(stage),g] for g in graphs] for r in ('project','native')},
+        workers=['/usr/bin/prlimit','--as=268435456:268435456','--',str(exe),'--x1-worker',str(stage),str(backend)],
+        solver=[str(backend),*plan['backend_args']],probe=[str(backend),'--version'],
+        native_order=graphs,worker_memory=limits['memory']//2,backend_memory='inherited hard RLIMIT_AS',
+        snapshots={g:ref for g,(_,ref) in warm.items()})
+    store('manifest.json',manifest)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for run in runs:
+            utc=time.time_ns()
+            sources=warm if run in ('W1','W2') else inspect('project',run)
+            for g in graphs:
+                if semantic(sources[g][0])!=semantic(warm[g][0]):
+                    raise RuntimeError(f'cold scoped correspondence failed: {run}/{g}')
+            if run!='W2':
+                workers=[start('worker',backend,output/run/f'worker{i}') for i in range(2)]
+            try:
+                execute(run,pool,workers,sources,warm)
+            except BaseException:
+                stop.set()
+                raise
+            exits=[]
+            if run!='W1':
+                for child in workers:
+                    child.stdin.close()
+                    exits.append(child.wait(timeout=remaining(deadline)))
+                    live.discard(child)
+                if any(exits):
+                    raise RuntimeError(f'worker shutdown {exits}')
+            store('runs.jsonl',dict(plan=identity,run=run,seed=0,workers=[w.pid for w in workers],
+                start_utc_ns=utc,end_utc_ns=time.time_ns(),exit=exits or 'warm pair retained',
+                attempts=len(inventory),artifacts='recorded'),append=True)
+    if hashes!=seal_inputs():
+        raise RuntimeError('input drift during experiment')
+    remaining(deadline)
+except BaseException as exc:
+    failures.append(repr(exc))
+    stop.set()
+finally:
+    for child in list(live):
+        terminate(child)
+    missing=[(run,i) for run in runs for i in range(len(inventory)) if (run,i) not in finished]
+    if missing:
+        for run,i in missing:
+            store('unreached.jsonl',dict(run=run,attempt=i,order=inventory[i]['order'],plan=identity,
+                  status='incomplete' if (output/run/'spool'/f'{i}.json').exists() else 'unreached',
+                  failure=failures,complete=False),append=True,final=True)
+    store('exit.json',dict(start_utc_ns=started,end_utc_ns=time.time_ns(),started=True,exit=int(bool(failures)),
+        failures=failures,measured=len(finished),missing=len(missing),retained_before_exit=used,
+        artifact_complete=not failures and not missing,review='independent N1 pending',
+        limitations=['no authentication or admission','no exact-CNF witness checker','Formal #133 blocked','C4 HOLD']), final=True)
+sys.exit(int(bool(failures)))
