@@ -34,12 +34,16 @@ The following local paths enter the source generator at different points.
   declarations, CFG placements and initializers. Any checked snapshot or a count other
   than two ghost assignment effects also stops the run. The generator builds its own CFG
   after Core validation (2156).
-- **Failure observation.** For admitted Algorithm cases, `metamorphic_proof_observation`
-  (1103–1127) generates once and calls `failed_source_algorithm_assertion` for
+- **Failure observation.** The runner's `source_algorithm_vc_output` bypasses the
+  postcondition generator for `algorithms.computation` or `algorithms.claim` with a
+  frontend AST (`proof_verification.rs` 962–981). On the Algorithm path it generates
+  once per successful call (1054–1059). For admitted Algorithm cases,
+  `metamorphic_proof_observation` (1103–1127) calls the helper once and invokes
+  `failed_source_algorithm_assertion` for
   `algorithms.assertions` or `algorithms.contracts`. For a returned ID it maps
   a postcondition to `algorithms.ensures.unprovable` and an assertion to
   `algorithms.assert.unprovable`. `run_proof_verification_case` (1334–1382)
-  generates twice, compares CFGs, Core, VC sets and debug text, then checks the text
+  calls the helper twice, compares CFGs, Core, VC sets and debug text, then checks the text
   against the saved snapshot. Only expected failures invoke the observer here and
   require an ID of the expected kind.
   The [observer](../../crates/mizar-vc/src/discharge.rs) (23–167) returns `Ok(None)`
@@ -60,6 +64,8 @@ The following local paths enter the source generator at different points.
   calls that handoff before parsing evidence and consulting policy. Both canonical
   components and [`build_source_algorithm_return_kernel_handoff`](../../crates/mizar-vc/src/kernel_evidence_handoff.rs)
   (1832–1922) regenerate and require an equal VC set before looking up the target ID.
+  Return canonicalization requires one parameter and exactly one statement, a
+  value return (`vc_ir.rs` 717–731).
 - **State transitivity.** Proof's `check_source_algorithm_state_transitivity` and
   `try_check_source_algorithm_state_transitivity` (8144–8275) each recheck, lower,
   generate and call `build_source_algorithm_state_kernel_handoff` (1540–1682). It
@@ -69,6 +75,34 @@ The following local paths enter the source generator at different points.
   VC rules out this handoff. After parsing, the first path uses the supplied middle
   variable. The search variant returns `Ok(None)` before Kernel checking if it selects
   no transitivity names (8257–8262).
+- **State obligation identity.** `source_algorithm_state_obligation_identity`
+  (`status.rs` 942–991) rechecks the typed source, rejects a changed Algorithm,
+  lowers, generates VCs (972), collects parameter guards and checks their payloads.
+  It calls `source_algorithm_state_canonical_components` (`vc_ir.rs` 874–898), which
+  enters the state handoff (883–888). The handoff regenerates at
+  `kernel_evidence_handoff.rs` 1551 and requires equal VC sets before ID lookup
+  (1540–1561). Back in `vc_ir.rs`, lines 890–898 check the ID, sole parameter
+  and guard formula map. Proof checks the dependency slice, syntax and unique
+  public Algorithm symbol (`status.rs` 992–1011) and returns
+  `Ok((identity, slice))` (1070–1079). Fresh generation and state replay make two
+  generator calls without invoking either transitivity check.
+  The state handoff requires exactly one VC (`kernel_evidence_handoff.rs` 1562).
+  Separately, it requires one parameter and at least two statements (1567–1584).
+  That minimum makes state identity incompatible with the one-statement return path.
+- **State witness drafts.** `source_algorithm_state_transitivity_witness_draft`
+  (`status.rs` 529, 573–592) and `try_source_algorithm_state_transitivity_witness_draft`
+  (310, 353–372) each compare the freshly checked Algorithm with the supplied one,
+  lower, generate and require a single VC (`let [vc] = vcs.vcs()`) before requesting
+  its identity. Each then calls the state handoff directly for a second replay.
+  A successful draft thus makes four generator calls (one initial, two for identity,
+  one for direct replay), compared with two for a standalone transitivity check
+  (generation and replay). The explicit draft uses the supplied middle variable
+  (606–609). The search draft selects names or returns `Ok(None)` (386–394).
+  Both return the projection, slice and draft on success (740, 525). The file
+  candidate forwards the search result with the file and reference or propagates
+  `Ok(None)` (184–221, 306). The status wrappers run the identity route before
+  the search check (744, 766–778) or the explicit check (811, 834–845), for
+  four generator calls on each successful path.
 
 ## AC4.1 Complete input sequence
 
