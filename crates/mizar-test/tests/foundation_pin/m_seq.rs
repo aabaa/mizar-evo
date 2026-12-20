@@ -4059,14 +4059,18 @@ fn definition_means_scoped_uniqueness_assumption() {
         ("c,w being set", "c,w,u being set"),
         ("c,w being set", "c,w being object"),
         ("ex c,w being set st", "for c,w being set holds"),
-        (
-            "for s,t being set holds s = s",
-            "for x,y being set holds x = x",
-        ),
         ("y = z", "x = z"),
     ] {
         assert_eq!(admit(&text.replace(from, to)).unwrap_err(), invalid, "{to}");
     }
+    // The Keep claim's quantifiers may reuse the proof's let-bound names:
+    // inside the claim, x and y denote the claim's own binders (shadowing),
+    // so the definition is still admitted.
+    let shadowed = text.replace(
+        "for s,t being set holds s = s",
+        "for x,y being set holds x = x",
+    );
+    assert_eq!(admit(&shadowed).unwrap().len(), 3);
     assert_eq!(
         admit(&text.replace(" by Both", "")).unwrap_err(),
         UNIQUENESS
@@ -4117,9 +4121,11 @@ fn definition_means_reuses_expired_quantifier_names() {
       theorem UseChoice: for z,w being set holds choice(z,w) = z by Choice;";
     assert_eq!(admit(text).unwrap().len(), 2);
     let invalid = "subset.source.unsupported_or_inconsistent";
-    // The live formal z stops lowering before the assumption comparison.
+    // The inner quantifier binds a fresh z that shadows the live formal
+    // inside its body: both occurrences denote the bound variable, so the
+    // antecedents stay alpha-equivalent and the definition is admitted.
     let shadow = text.replace("for b being set holds b = b", "for z being set holds z = z");
-    assert_eq!(admit(&shadow).unwrap_err(), invalid);
+    assert_eq!(admit(&shadow).unwrap().len(), 2);
 
     // The defining p expires before let p. Each sibling can bind its own b.
     let reuse = text
@@ -4781,6 +4787,65 @@ fn definition_existential_instances() {
         ),
     ] {
         assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved", "{bad}");
+    }
+}
+
+#[test]
+fn definition_proof_let_shadowing() {
+    use mizar_checker::source_sequent::{
+        self,
+        DefinitionExpr::{All, Var},
+        DefinitionStep::{Claim, Let, Take, Thus},
+    };
+    use mizar_frontend::{lexing::LexingDiagnosticKind, orchestration::DiagnosticCode};
+    use mizar_lexer::ScopeSkeletonDiagnosticCode;
+
+    for name in ["x", "y"] {
+        let text = format!(
+            "theorem Outer: for a,b being set holds ex t being set st t = a
+            proof let x,b be set;
+              Inner: (for u being set holds ex t being set st t = u)
+              proof let {name} be set; take {name}; thus thesis; end;
+              take x; thus thesis;
+            end;"
+        );
+        let output = local_source_frontend("relations", &text);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let (source, symbols) = resolve_local(&output).unwrap();
+        let sequence = source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+        let [(_, All(outer, _))] = sequence.items()[0].cases.as_slice() else {
+            panic!("outer universal")
+        };
+        let [
+            Let,
+            Let,
+            Claim(All(inner, _), child),
+            Take(after),
+            Thus { .. },
+        ] = sequence.proof(0).unwrap()
+        else {
+            panic!("nested claim")
+        };
+        assert_ne!(outer, inner);
+        assert!(matches!(child.as_slice(), [Let, Take(Var(v)), Thus { .. }] if v == inner));
+        assert_eq!(after, &Var(*outer));
+        admit(&text).unwrap();
+        for bad in [
+            text.replacen(&format!("take {name};"), "take b;", 1),
+            text.replace("take x; thus thesis;\n", "take b; thus thesis;\n"),
+        ] {
+            assert_eq!(admit(&bad).unwrap_err(), "kernel.theorem.unproved");
+        }
+    }
+    for duplicate in ["let x,x be set;", "let x be set; let x be set;"] {
+        let text = format!(
+            "theorem Dup: for a,b being set holds a = a proof {duplicate} thus thesis; end;"
+        );
+        let output = local_source_frontend("relations", &text);
+        assert!(output.diagnostics.iter().any(|d| d.code
+            == DiagnosticCode::Lexing(LexingDiagnosticKind::ScopeSkeleton(
+                ScopeSkeletonDiagnosticCode::DuplicateBindingName
+            ))));
     }
 }
 

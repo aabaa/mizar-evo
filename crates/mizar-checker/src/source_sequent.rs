@@ -3092,6 +3092,7 @@ impl<'a> Definitions<'a> {
     fn bind(
         &mut self,
         segment: Id,
+        scope_start: usize,
         formal: bool,
         domain: &mut impl FnMut(Id) -> Result<Option<Radix>, String>,
     ) -> Result<Vec<(usize, E)>, String> {
@@ -3109,7 +3110,7 @@ impl<'a> Definitions<'a> {
         let mut guards = vec![];
         for id in self.r.separated(names)? {
             let name = self.r.identifier(id)?.to_owned();
-            if self.binding(&name).is_some() {
+            if self.scope[scope_start..].iter().any(|(n, ..)| n == &name) {
                 return Err(invalid());
             }
             let v = if formal {
@@ -3274,7 +3275,7 @@ impl<'a> Definitions<'a> {
             (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
                 let all = *q == SurfaceQuantifierKind::Universal;
                 let start = self.scope.len();
-                let vars = self.bind(*segment, false, domain)?;
+                let vars = self.bind(*segment, start, false, domain)?;
                 let mut body = match tail {
                     [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
                         self.formula_with_domains(*body, domain)?
@@ -3476,7 +3477,7 @@ impl<'a> Definitions<'a> {
                 (K::LetStatement, [kw, segment]) => {
                     r.tokens(&[(*kw, "let")])?;
                     let offset = self.scope.len();
-                    self.bind(*segment, true, &mut |_| Ok(None))?;
+                    self.bind(*segment, start.0, true, &mut |_| Ok(None))?;
                     for (_, slot, ty, guard) in &mut self.scope[offset..] {
                         let E::All(v, body) = goal else {
                             return Err(invalid());
@@ -5086,7 +5087,7 @@ fn read_definitions(
             let mut emitted = Vec::new();
             for &parameter in parameters {
                 let [_, segment, _] = r.parts(parameter, &K::DefinitionParameter)?;
-                d.bind(segment, true, &mut |_| Ok(None))?;
+                d.bind(segment, 0, true, &mut |_| Ok(None))?;
             }
             if d.scope
                 .iter()
@@ -5287,7 +5288,7 @@ fn read_definitions(
                     let [kw, segment, semi] = r.parts(part, r.kind(part)?)?;
                     r.tokens(&[(kw, "let"), (semi, ";")])?;
                     parameters.extend(
-                        d.bind(segment, true, &mut |_| Ok(None))?
+                        d.bind(segment, 0, true, &mut |_| Ok(None))?
                             .into_iter()
                             .map(|(_, g)| g),
                     );
@@ -5510,4 +5511,120 @@ fn assertion_rows_require_exact_sites_and_obligations() {
     assert!(check(&emitted, &[initial(), foreign]).is_err());
     assert!(check(&emitted, &[row(E::True, vec![0]), later()]).is_err());
     assert!(check(&emitted, &[row(claim.clone(), vec![1]), later()]).is_err());
+}
+
+#[test]
+fn bind_let_in_now_block() {
+    use mizar_frontend::{
+        lexical_env::{
+            FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
+            ResolvedImports,
+        },
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, SourceUnitRequest},
+    };
+    use mizar_session::{
+        BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath,
+        PackageId, SourceInput, SourceOriginInput,
+    };
+
+    struct NoImports;
+    impl LexicalSummaryProvider for NoImports {
+        fn resolve_imports(
+            &self,
+            request: &LexicalEnvironmentRequest<'_>,
+        ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+            assert!(request.import_stubs.is_empty());
+            Ok(ResolvedImports {
+                imports: vec![],
+                summaries: vec![],
+                diagnostics: vec![],
+            })
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("checker-now-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.miz");
+    let module = ModuleId::new(PackageId::new("shadow"), ModulePath::new("main"));
+    for inner in ["x", "y"] {
+        std::fs::write(
+            &path,
+            format!(
+                "theorem Shadow: for x being object holds x = x
+            proof let x be object;
+              now let {inner} be set; thus {inner} = {inner}; end;
+              thus x = x;
+            end;"
+            ),
+        )
+        .unwrap();
+        let output = Frontend::new(
+            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+            NoImports,
+            MizarParserSeam,
+        )
+        .run(
+            SourceUnitRequest {
+                snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                    "mizar-session-build-snapshot-v1:{:064x}",
+                    1
+                ))
+                .unwrap(),
+                input: SourceInput {
+                    package_id: module.package().clone(),
+                    module_path: module.path().clone(),
+                    normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            &InMemorySessionIdAllocator::new(),
+        )
+        .unwrap();
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let source = SurfaceResolvedArena::lower(&output.ast.unwrap(), &module).unwrap();
+        // EN 4.6.2. Exercise the parsed declarations and uses at bind level.
+        // Diffuse proof export is outside the definition proof profile.
+        let r = Reader(&source);
+        let block = source
+            .arena()
+            .iter()
+            .find(|(_, n)| n.kind() == &K::ProofBlock)
+            .unwrap()
+            .0;
+        let [_, outer, now, after, _] = r.parts(block, &K::ProofBlock).unwrap();
+        let [_, local, inside, _, _] = r.parts(now, &K::NowStatement).unwrap();
+        let segment = |id| r.parts::<3>(id, &K::LetStatement).unwrap()[1];
+        let formula = |id| {
+            r.only(
+                r.parts::<3>(id, &K::ConclusionStatement).unwrap()[1],
+                &K::Proposition,
+            )
+            .unwrap()
+        };
+        let mut d = Definitions::new(&source);
+        d.bind(segment(outer), 0, true, &mut |_| Ok(None)).unwrap();
+        let start = d.scope.len();
+        d.bind(segment(local), start, true, &mut |_| Ok(None))
+            .unwrap();
+        assert_eq!(
+            d.formula(formula(inside)).unwrap(),
+            E::Eq(E::Var(1).into(), E::Var(1).into())
+        );
+        // The very same name is now local, so another declaration must fail.
+        assert_eq!(
+            d.bind(segment(local), start, true, &mut |_| Ok(None))
+                .unwrap_err(),
+            invalid()
+        );
+        d.scope.truncate(start);
+        assert_eq!(
+            d.formula(formula(after)).unwrap(),
+            E::Eq(E::Var(0).into(), E::Var(0).into())
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

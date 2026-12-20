@@ -179,6 +179,11 @@ every branch with its own guard and use the complement of their union for fallba
 No import, alias, recursive definition or executable justification is admitted here.
 See [Kernel](../../mizar-kernel/en/checker.md#local-definitions) for discharge.
 
+Each quantifier and proof block opens a variable scope. Reject repeated names
+within that scope, including across successive proof `let` statements. Look up
+the nearest binding and restore the enclosing scope on exit. All parameters
+of one declaration block share a scope.
+
 For a theorem block containing an anonymous `take` directly or in a nested claim,
 `DefinitionSequence::proof` retains scoped
 `DefinitionStep`s by item position. Match plain set or object `let` names
