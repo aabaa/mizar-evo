@@ -85,53 +85,80 @@ fn render(
     }
 }
 
-// Only the emitted guarded FOF fragment. Preserve every connective and
-// argument boundary. Vampire removes redundant grouping and prints !=.
-fn structure(s: &str, limit: u8) -> Option<String> {
-    let next = limit.checked_sub(1)?;
-    let mut level = 0usize;
-    let mut split = None;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'(' => level += 1,
-            b')' => level = level.checked_sub(1)?,
-            _ if level == 0 && split.is_none() => {
-                split = ["<=>", "=>", "&", "|", "!=", "="]
-                    .into_iter()
-                    .find(|op| s[i..].starts_with(op))
-                    .map(|op| (i, op));
+// Vampire 4.9 prints a conjunction as a flattened list in reverse order.
+// Keep the source unchanged. At each conjunction boundary record which
+// original occurrence each printed operand denotes, including set guards.
+fn structure(s: &str, limit: u8, printed: bool, sites: &mut Vec<Value>) -> Option<String> {
+    fn operands(s: &str, limit: u8, printed: bool, sites: &mut Vec<Value>) -> Option<Vec<String>> {
+        let next = limit.checked_sub(1)?;
+        let mut level = 0usize;
+        let mut split = None;
+        let mut end = 0;
+        for (i, b) in s.bytes().enumerate() {
+            if i < end {
+                continue;
             }
-            _ => (),
+            match b {
+                b'(' => level += 1,
+                b')' => level = level.checked_sub(1)?,
+                _ if level == 0 => {
+                    // Equality binds more tightly than a conjunction.
+                    if let Some((p, op)) = ["<=>", "=>", "|", "&", "!=", "="]
+                        .into_iter()
+                        .enumerate()
+                        .find(|(_, op)| s[i..].starts_with(op))
+                    {
+                        end = i + op.len();
+                        if split.is_none_or(|(priority, _, _)| p < priority) {
+                            split = Some((p, i, op));
+                        }
+                    }
+                }
+                _ => (),
+            }
         }
-    }
-    if level != 0 || s.is_empty() {
-        return None;
-    }
-    if let Some((i, op)) = split {
-        let left = structure(&s[..i], next)?;
-        let right = structure(&s[i + op.len()..], next)?;
-        return Some(if op == "!=" {
-            format!("~({left}={right})")
+        if level != 0 || s.is_empty() {
+            return None;
+        }
+        let scalar = if let Some((_, i, op)) = split {
+            if op == "&" {
+                let mut xs = operands(&s[..i], next, printed, sites)?;
+                xs.extend(operands(&s[i + 1..], next, printed, sites)?);
+                return Some(xs);
+            }
+            let left = structure(&s[..i], next, printed, sites)?;
+            let right = structure(&s[i + op.len()..], next, printed, sites)?;
+            if op == "!=" {
+                format!("~({left}={right})")
+            } else {
+                format!("({left}{op}{right})")
+            }
+        } else if let Some(body) = s.strip_prefix('(') {
+            return operands(body.strip_suffix(')')?, next, printed, sites);
+        } else if let Some(body) = s.strip_prefix('~') {
+            format!("~{}", structure(body, next, printed, sites)?)
+        } else if s.starts_with(['!', '?']) {
+            let (prefix, body) = s.split_once(':')?;
+            format!("{prefix}:{}", structure(body, next, printed, sites)?)
         } else {
-            format!("({left}{op}{right})")
-        });
+            s.to_owned()
+        };
+        Some(vec![scalar])
     }
-    if let Some(body) = s.strip_prefix('(') {
-        return structure(body.strip_suffix(')')?, next);
+    let mut xs = operands(s, limit, printed, sites)?;
+    if xs.len() == 1 {
+        return xs.pop();
     }
-    if let Some(body) = s.strip_prefix('~') {
-        return Some(format!("~{}", structure(body, next)?));
+    if printed {
+        sites.push(json!({"printed":s,"source_ordinals":(0..xs.len()).rev().collect::<Vec<_>>()}));
+        xs.reverse();
     }
-    if s.starts_with(['!', '?']) {
-        let (prefix, body) = s.split_once(':')?;
-        return Some(format!("{prefix}:{}", structure(body, next)?));
-    }
-    Some(s.to_owned())
+    Some(format!("({})", xs.join("&")))
 }
 
 // Resolve the reported input variables against the ordered operands of
 // the actual encoding. Alpha display changes never identify a free term.
-fn correspondence(encoded: &str, reported: &str) -> Option<Value> {
+fn correspondence(encoded: &str, reported: &str) -> Option<(Value, Vec<Value>)> {
     fn terms(text: &str) -> impl Iterator<Item = &str> {
         text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .filter(|w| !w.is_empty())
@@ -144,8 +171,8 @@ fn correspondence(encoded: &str, reported: &str) -> Option<Value> {
     if !encoded.is_ascii() || !reported.is_ascii() {
         return None;
     }
-    let encoded = structure(&compact(encoded), 64)?;
-    let reported = structure(&compact(reported), 64)?;
+    let encoded = structure(&compact(encoded), 64, false, &mut vec![])?;
+    let reported = compact(reported);
     let shape = |text: &str| {
         let mut out = String::new();
         let mut variable = false;
@@ -158,25 +185,31 @@ fn correspondence(encoded: &str, reported: &str) -> Option<Value> {
         }
         out
     };
-    if shape(&encoded) != shape(&reported) {
-        return None;
-    }
-    let mut mapping = json!({});
-    let mut back = json!({});
-    let mut ys = terms(&reported);
-    for x in terms(&encoded) {
-        let y = ys.next()?;
-        if x.starts_with('X') && y.starts_with('X') {
-            if (!mapping[y].is_null() && mapping[y] != x) || (!back[x].is_null() && back[x] != y) {
-                return None;
-            }
-            mapping[y] = json!(x);
-            back[x] = json!(y);
-        } else if x != y {
+    [false, true].into_iter().find_map(|reverse| {
+        let mut sites = vec![];
+        let reported = structure(&reported, 64, reverse, &mut sites)?;
+        if shape(&encoded) != shape(&reported) {
             return None;
         }
-    }
-    ys.next().is_none().then_some(mapping)
+        let mut mapping = json!({});
+        let mut back = json!({});
+        let mut ys = terms(&reported);
+        for x in terms(&encoded) {
+            let y = ys.next()?;
+            if x.starts_with('X') && y.starts_with('X') {
+                if (!mapping[y].is_null() && mapping[y] != x)
+                    || (!back[x].is_null() && back[x] != y)
+                {
+                    return None;
+                }
+                mapping[y] = json!(x);
+                back[x] = json!(y);
+            } else if x != y {
+                return None;
+            }
+        }
+        ys.next().is_none().then_some((mapping, sites))
+    })
 }
 
 fn extract_sites(proof: &str, input: &str, symbols: &Value) -> Option<Value> {
@@ -194,7 +227,9 @@ fn extract_sites(proof: &str, input: &str, symbols: &Value) -> Option<Value> {
                 return None;
             }
             step["source"] = symbols[&origin].clone();
-            step["simultaneous"] = correspondence(encoded, &formula)?;
+            let (mapping, permutations) = correspondence(encoded, &formula)?;
+            step["simultaneous"] = mapping;
+            step["conjunctions"] = json!(permutations);
         }
         // Record ordered applications at
         // their offsets in this specific transformation, including Skolems.
@@ -234,10 +269,28 @@ fn extract_sites(proof: &str, input: &str, symbols: &Value) -> Option<Value> {
 }
 
 #[test]
+fn x1_printed_occurrences_keep_source_order() {
+    let source = "![X7]:(g(X7) => (?[X8]:(g(X8) & ((p(X7,X8) & q(X7)) & (~(X7 = X8))))))";
+    let printed = "! [X0] : (g(X0) => ? [X1] : (X0 != X1 & q(X0) & p(X0,X1) & g(X1)))";
+    assert!(correspondence(source, source).unwrap().1.is_empty());
+    let (mapping, sites) = correspondence(source, printed).unwrap();
+    assert_eq!(mapping, json!({"X0":"X7","X1":"X8"}));
+    assert_eq!(sites[0]["source_ordinals"], json!([3, 2, 1, 0]));
+    for foreign in [
+        printed.replace("p(X0,X1)", "p(X1,X0)"),
+        printed.replace("!=", "="),
+        printed.replace("q(X0) & ", ""),
+        printed.replace("g(X1)", "g(X0)"),
+    ] {
+        assert!(correspondence(source, &foreign).is_none());
+    }
+}
+
+#[test]
 fn x1_extract_variable_join() {
     assert_eq!(
         correspondence("p(X8,X9,X8)", "p(X0,X1,X0)"),
-        Some(json!({"X0":"X8","X1":"X9"}))
+        Some((json!({"X0":"X8","X1":"X9"}), vec![]))
     );
     assert!(correspondence("p(X8,X9)", "p(X0,X0)").is_none());
     for (source, foreign) in [
