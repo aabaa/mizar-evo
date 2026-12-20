@@ -2406,6 +2406,46 @@ enum Radix {
     Structure(usize, Vec<E>),
 }
 
+// Compare the complete uniqueness antecedent after structural equality failed.
+// The two candidate copies can share IDs, but each binder owns just its body.
+fn uniqueness_alpha(
+    left: &E,
+    right: &E,
+    quantified: &BTreeMap<usize, (Radix, bool)>,
+    pairs: &mut Vec<(usize, usize)>,
+) -> bool {
+    use DefinitionExpr::*;
+    let mut same = |a: &E, b: &E| uniqueness_alpha(a, b, quantified, pairs);
+    match (left, right) {
+        (Var(x), Var(y)) => {
+            let a = pairs.iter().rposition(|(v, _)| v == x);
+            let b = pairs.iter().rposition(|(_, v)| v == y);
+            a == b && (a.is_some() || x == y)
+        }
+        (All(x, a), All(y, b)) | (Exists(x, a), Exists(y, b)) => {
+            if !matches!(quantified.get(x), Some((Radix::Set, true)))
+                || !matches!(quantified.get(y), Some((Radix::Set, true)))
+                || pairs.iter().any(|(u, v)| u == x || v == y)
+            {
+                return false;
+            }
+            pairs.push((*x, *y));
+            let matched = uniqueness_alpha(a, b, quantified, pairs);
+            pairs.pop();
+            matched
+        }
+        (And(a, b), And(c, d))
+        | (Or(a, b), Or(c, d))
+        | (Implies(a, b), Implies(c, d))
+        | (Eq(a, b), Eq(c, d)) => same(a, c) && same(b, d),
+        (Not(a), Not(b)) => same(a, b),
+        (App(i, a), App(j, b)) => {
+            i == j && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct Root {
     infix: bool,
@@ -3417,6 +3457,7 @@ impl<'a> Definitions<'a> {
         &mut self,
         id: Id,
         mut goal: &E,
+        mut uniqueness: bool,
         labels: &mut Vec<String>,
         has_take: &mut bool,
     ) -> Result<Vec<DefinitionStep>, String> {
@@ -3481,13 +3522,19 @@ impl<'a> Definitions<'a> {
                         let E::Implies(p, body) = goal else {
                             return Err(invalid());
                         };
-                        if **p != claim {
+                        // Only the outer uniqueness block starts at ∀x,y. P(x) ∧ P(y) → x = y.
+                        // Its first implication is reachable only after both checked lets.
+                        if **p != claim
+                            && (!uniqueness
+                                || !uniqueness_alpha(p, &claim, &self.quantified, &mut vec![]))
+                        {
                             return Err(invalid());
                         }
+                        uniqueness = false;
                         steps.push(Step::Assume);
                         goal = body;
                     } else {
-                        let proof = self.proof(parts[1], &claim, labels, has_take)?;
+                        let proof = self.proof(parts[1], &claim, false, labels, has_take)?;
                         steps.push(Step::Claim(claim, proof));
                     }
                     labels.push(label);
@@ -3539,7 +3586,7 @@ impl<'a> Definitions<'a> {
                 let implication = E::Implies(pair.into(), equality.into());
                 E::All(x, E::All(y, implication.into()).into())
             };
-            self.proof(id, &goal, &mut vec![], &mut false)?
+            self.proof(id, &goal, order == 1, &mut vec![], &mut false)?
         } else {
             let (citations, facts) = self.citations(id, &[])?;
             vec![DefinitionStep::Thus { citations, facts }]
@@ -3865,7 +3912,7 @@ impl<'a> Definitions<'a> {
                     [block, _] if r.kind(*block)? == &K::ProofBlock => {
                         // This profile covers explicit introduction, including inside a local claim.
                         let mut has_take = false;
-                        let proof = self.proof(*block, &goal, &mut vec![], &mut has_take)?;
+                        let proof = self.proof(*block, &goal, false, &mut vec![], &mut has_take)?;
                         if !has_take {
                             return Err(invalid());
                         }
@@ -5323,6 +5370,54 @@ fn read_definitions(
         return Err("checker.definition.empty".into());
     }
     Ok(headers)
+}
+
+#[test]
+fn uniqueness_alpha_tracks_binder_occurrences_on_both_sides() {
+    use DefinitionExpr::*;
+    let mut types: BTreeMap<_, _> = (1..=4).map(|i| (i, (Radix::Set, true))).collect();
+    types.insert(5, (Radix::Object, true));
+    types.insert(6, (Radix::Set, false));
+    let check = |left: &E, right: &E, expected| {
+        for (a, b) in [(left, right), (right, left)] {
+            let mut pairs = vec![];
+            assert_eq!(
+                uniqueness_alpha(a, b, &types, &mut pairs),
+                expected,
+                "{a:?} {b:?}"
+            );
+            assert!(pairs.is_empty());
+        }
+    };
+    let pair = |i, j, args| All(i, Exists(j, App(7, args).into()).into());
+    let a = pair(1, 2, vec![Var(1), Var(2), Var(0)]);
+    let b = pair(3, 4, vec![Var(3), Var(4), Var(0)]);
+    let left = And(a.clone().into(), a.clone().into());
+    let right = And(
+        b.clone().into(),
+        pair(4, 3, vec![Var(4), Var(3), Var(0)]).into(),
+    );
+    check(&left, &left, true);
+    check(&right, &right, true);
+    check(&left, &right, true);
+    check(&a, &pair(3, 4, vec![Var(4), Var(3), Var(0)]), false);
+    check(&a, &pair(3, 4, vec![Var(3), Var(4)]), false);
+    for id in [3, 5, 6, 7] {
+        // Repeated live ID, object, guarded set, or missing metadata.
+        check(&pair(1, 2, vec![]), &pair(3, id, vec![]), false);
+    }
+    let bind = |v, body: E| Exists(v, body.into());
+    // Even identical subtrees can disagree on whether a leaf is bound.
+    let equal = Eq(Var(1).into(), Var(0).into());
+    check(&bind(1, equal.clone()), &bind(2, equal), false);
+    check(&bind(1, Var(1)), &All(2, Var(2).into()), false);
+    check(
+        &bind(1, App(7, vec![Var(1)])),
+        &bind(2, App(8, vec![Var(2)])),
+        false,
+    );
+    let unsupported = Enumeration([Var(0)].into());
+    check(&bind(1, unsupported.clone()), &bind(2, unsupported), false);
 }
 
 #[test]
