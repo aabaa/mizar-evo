@@ -751,7 +751,7 @@ fn parser_wraps_visible_theorem_targets_and_preserves_status_tokens() {
 fn parser_rejects_conditional_theorem_modifier() {
     use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
 
-    for kind in [Identifier, ReservedWord] {
+    for kind in [Identifier, ParserTokenKind::UserSymbol, ReservedWord] {
         for role in ["theorem", "lemma"] {
             for visibility in [None, Some("public"), Some("private")] {
                 let source_id = source_id(171);
@@ -769,12 +769,24 @@ fn parser_rejects_conditional_theorem_modifier() {
                 ]);
                 let tokens = token_sequence(source_id, &entries);
                 let conditional = tokens[usize::from(visibility.is_some())].span;
-                let output = parse(ParseRequest::new(
-                    source_id,
-                    Edition::new("2026"),
-                    tokens,
-                    Vec::new(),
-                ));
+                let end = tokens.last().unwrap().span.end;
+                let request =
+                    ParseRequest::new(source_id, Edition::new("2026"), tokens, Vec::new());
+                if kind == ReservedWord {
+                    let output = parse(request);
+                    assert!(output.diagnostics.is_empty());
+                    let ast = output.ast.unwrap();
+                    let item = single_node(&ast, |k| {
+                        matches!(k, SurfaceNodeKind::TheoremItem | SurfaceNodeKind::LemmaItem)
+                    });
+                    assert_eq!(item.range, range(source_id, conditional.start, end));
+                    assert_eq!(
+                        direct_token_texts(&ast, item),
+                        ["conditional", role, "C", ":", ";"]
+                    );
+                    continue;
+                }
+                let output = crate::parse_lexed(request);
                 let expected = if visibility.is_some() {
                     SyntaxDiagnosticCode::MalformedVisibility
                 } else {

@@ -149,8 +149,8 @@ pub struct MizarParserSeam;
 ```
 
 `SurfaceAst` and `SyntaxDiagnostic` are owned by `mizar-syntax`. The real
-`MizarParserSeam` delegates to the `mizar-parser` entry point and returns those
-outputs unchanged. `StubParserSeam` remains available for source-to-token
+`MizarParserSeam` passes lexer output to `mizar_parser::parse_lexed` and
+returns its outputs unchanged. `StubParserSeam` remains available for source-to-token
 coordinator paths and returns `ast = None` plus an empty diagnostic list.
 `ParserInputs` is derived by the frontend from the active lexical environment
 and edition after Step 3; callers do not supply it to the top-level frontend

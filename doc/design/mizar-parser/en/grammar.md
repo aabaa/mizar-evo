@@ -73,6 +73,10 @@ Current behavior:
 - the crate-root public API (`parse`, `ParseRequest`, `ParserToken`,
   `ParseOutput`, and related transfer enums/entries) remains reachable at the
   original `mizar_parser::...` paths;
+- `parse(ParseRequest)` accepts independently constructed tokens. The same
+  request can describe different source bytes. The frontend uses
+  `parse_lexed(ParseRequest)` for tokens with their original lexer kinds,
+  text and ranges, enabling [source modifier recovery](./recovery.md).
 - `grammar` owns the current parser orchestration and syntax-event sink handoff,
   while Pratt expression parsing and recovery policy live in sibling
   implementation modules until later tasks grow the full grammar;

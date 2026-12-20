@@ -113,11 +113,90 @@ fn parser_preserves_reserved_conditional_placeholders_without_an_adjacent_role()
 }
 
 #[test]
+fn parser_preserves_constructed_conditional_before_roles() {
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord, UserSymbol};
+
+    let id = source_id(95);
+    for role in ["theorem", "lemma"] {
+        for (kind, backing) in [
+            (ReservedWord, "conditional"),
+            (ReservedWord, "conditioned"),
+            (ReservedWord, ""),
+            (Identifier, "conditioned"),
+            (UserSymbol, "conditioned"),
+            (Identifier, ""),
+            (UserSymbol, ""),
+        ] {
+            // Only the range reaches parse. The payload need not match the backing bytes.
+            let source = format!("{backing} {role} A: 0 = 0; lemma OK: 0 = 0;");
+            let mut tokens = vec![token(id, kind, "conditional", 0, backing.len())];
+            let mut cursor = backing.len();
+            for (word, label) in [(role, "A"), ("lemma", "OK")] {
+                for (text, kind) in [
+                    (word, ReservedWord),
+                    (label, Identifier),
+                    (":", ReservedSymbol),
+                    ("0", Numeral),
+                    ("=", ReservedSymbol),
+                    ("0", Numeral),
+                    (";", ReservedSymbol),
+                ] {
+                    let start = cursor + source[cursor..].find(text).unwrap();
+                    cursor = start + text.len();
+                    tokens.push(token(id, kind, text, start, cursor));
+                }
+            }
+            let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+            let ast = output.ast.unwrap();
+            let list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+            let mut items = list.children.iter().map(|child| ast.node(*child).unwrap());
+            let start = if kind == ReservedWord {
+                assert!(output.diagnostics.is_empty());
+                0
+            } else {
+                let prefix = range(id, 0, backing.len());
+                assert_eq!(
+                    output.diagnostics,
+                    [mizar_syntax::SyntaxDiagnostic::new(
+                        SyntaxDiagnosticCode::UnexpectedTopLevelToken,
+                        "unexpected token while parsing top-level module item",
+                        prefix,
+                    )
+                    .with_recovery_note("skip tokens until the next top-level item boundary")]
+                );
+                let skipped = items.next().unwrap();
+                assert_eq!(
+                    skipped.kind,
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+                );
+                assert_eq!(skipped.range, prefix);
+                backing.len() + 1
+            };
+            let first = items.next().unwrap();
+            let end = source.find(';').unwrap() + 1;
+            assert_eq!(
+                first.kind,
+                if role == "theorem" {
+                    SurfaceNodeKind::TheoremItem
+                } else {
+                    SurfaceNodeKind::LemmaItem
+                }
+            );
+            assert_eq!(first.range, range(id, start, end));
+            let last = items.next().unwrap();
+            assert_eq!(last.kind, SurfaceNodeKind::LemmaItem);
+            assert_eq!(last.range, range(id, end + 1, source.len()));
+            assert!(items.next().is_none());
+        }
+    }
+}
+
+#[test]
 fn parser_recovers_conditional_garbage_before_following_theorem() {
     use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
 
     let source_id = source_id(95);
-    let tokens = token_sequence(
+    let mut tokens = token_sequence(
         source_id,
         &[
             ("theorem", ReservedWord),
@@ -134,6 +213,34 @@ fn parser_recovers_conditional_garbage_before_following_theorem() {
     );
     let conditional = tokens[4].span;
     let successor = tokens[5].span;
+    let reserved = parse(ParseRequest::new(
+        source_id,
+        Edition::new("2026"),
+        tokens.clone(),
+        vec![],
+    ));
+    assert_eq!(reserved.diagnostics.len(), 1);
+    assert_eq!(
+        reserved.diagnostics[0].code,
+        SyntaxDiagnosticCode::MissingSemicolon
+    );
+    assert_eq!(reserved.diagnostics[0].primary, conditional);
+    let ast = reserved.ast.unwrap();
+    let ranges = ast
+        .nodes()
+        .iter()
+        .filter(|n| n.kind == SurfaceNodeKind::TheoremItem)
+        .map(|n| n.range)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ranges,
+        [
+            range(source_id, 0, tokens[3].span.end),
+            range(source_id, conditional.start, tokens[9].span.end)
+        ]
+    );
+
+    tokens[4].kind = Identifier;
     let output = parse(ParseRequest::new(
         source_id,
         Edition::new("2026"),
@@ -227,7 +334,12 @@ fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
         if nested {
             entries.extend([("end", ReservedWord), (";", ReservedSymbol)]);
         }
-        for kind in [None, Some(Identifier), Some(ReservedWord)] {
+        for kind in [
+            None,
+            Some(Identifier),
+            Some(ParserTokenKind::UserSymbol),
+            Some(ReservedWord),
+        ] {
             let mut case = entries.clone();
             if let Some(kind) = kind {
                 case.insert(modifier, ("conditional", kind));
@@ -235,14 +347,16 @@ fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
             let tokens = token_sequence(source_id, &case);
             let prefix = tokens[modifier].span;
             let end = tokens[semicolon + usize::from(kind.is_some())].span.end;
-            let output = parse(ParseRequest::new(
-                source_id,
-                Edition::new("2026"),
-                tokens,
-                Vec::new(),
-            ));
+            let request = ParseRequest::new(source_id, Edition::new("2026"), tokens, Vec::new());
+            let reserved = kind == Some(ReservedWord);
+            let output = if reserved {
+                parse(request)
+            } else {
+                crate::parse_lexed(request)
+            };
             let ast = output.ast.unwrap();
-            if kind.is_some() {
+            let rejected = kind.is_some() && !reserved;
+            if rejected {
                 assert_eq!(
                     output.diagnostics.len(),
                     1,
@@ -268,11 +382,11 @@ fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
                     output.diagnostics
                 );
             }
-            let expected: &[&str] = match (neighbors, kind) {
-                (true, None) => &["Pre", "C", "Post"],
-                (true, Some(_)) => &["Pre", "Post"],
-                (false, None) => &["C"],
-                (false, Some(_)) => &[],
+            let expected: &[&str] = match (neighbors, rejected) {
+                (true, false) => &["Pre", "C", "Post"],
+                (true, true) => &["Pre", "Post"],
+                (false, false) => &["C"],
+                (false, true) => &[],
             };
             let labels = ast
                 .nodes()
@@ -283,7 +397,16 @@ fn parser_recovers_conditional_declarations_without_emitting_ordinary_items() {
                         SurfaceNodeKind::TheoremItem | SurfaceNodeKind::LemmaItem
                     )
                 })
-                .map(|node| direct_token_texts(&ast, node)[1].clone())
+                .map(|node| {
+                    let texts = direct_token_texts(&ast, node);
+                    if reserved && node.range.start == prefix.start {
+                        assert_eq!(node.range.end, end);
+                        assert_eq!(&texts[..2], ["conditional", role]);
+                        texts[2].clone()
+                    } else {
+                        texts[1].clone()
+                    }
+                })
                 .collect::<Vec<_>>();
             assert_eq!(labels, expected, "{case:?}");
         }

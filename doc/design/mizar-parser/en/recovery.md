@@ -46,14 +46,14 @@ Current behavior:
   `prefix_operator`, `postfix_operator`, `synonym`, and `antonym`. Later item
   grammar tasks expand or narrow this set when they add concrete dispatch.
   Reserved `draft` is also a boundary before `theorem` or `lemma`.
-  `conditional` remains a legal identifier and user symbol. For constructed
-  reserved-word tokens, module parsing preserves the placeholder boundary
-  and prefix handling unless a theorem or lemma role immediately follows.
-  Positional recovery takes precedence over status and visibility recognition. At module
-  or definition scope, after optional visibility, `conditional` immediately
-  before `theorem` or `lemma` triggers an unsupported modifier diagnostic on
-  that token (identifier, user symbol or synthetic reserved word). Recovery skips the
-  declaration including its proof and emits no theorem or lemma item.
+  `conditional` remains a legal identifier and user symbol. Direct `parse`
+  preserves ordinary recovery for those kinds and the item boundary and
+  prefix handling of constructed reserved words, even before a role.
+  In `parse_lexed`, at module or definition scope after optional visibility,
+  an identifier or user symbol `conditional` immediately before `theorem`
+  or `lemma` triggers an unsupported modifier diagnostic on that token.
+  Recovery skips the declaration including its proof and emits no theorem
+  or lemma item.
   The only theorem/lemma modifiers are `draft`, `open`, and `assumed`
   ([grammar.md](./grammar.md));
 - missing `end` for block-like keywords is diagnosed at EOF when the parser's

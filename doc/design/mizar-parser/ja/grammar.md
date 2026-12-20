@@ -69,6 +69,10 @@ parser output は後段の `ObligationAnchor` construction に十分な source-s
 - crate root の公開 API（`parse`、`ParseRequest`、`ParserToken`、
   `ParseOutput`、および関連する転送 enum / entry）は、従来の
   `mizar_parser::...` path から到達可能なまま保つ。
+- `parse(ParseRequest)` は個別に構築したトークンを受け付ける。同じリクエストが
+  異なるソースのバイト列に対応し得る。フロントエンドは字句解析時の種別、テキスト、
+  範囲を保持したトークンを `parse_lexed(ParseRequest)` に渡し、
+  [ソース上の修飾子の回復](./recovery.md)を有効にする。
 - `grammar` は現在の parser orchestration と syntax-event sink への受け渡しを
   所有する。Pratt expression parsing と recovery policy は、後続タスクで完全な
   文法を成長させるまで、兄弟の実装 module に置く。

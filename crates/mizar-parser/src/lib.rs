@@ -163,8 +163,18 @@ impl ParseOutput {
     }
 }
 
+/// Parse supplied tokens without assuming their text matches the source ranges.
 pub fn parse(request: ParseRequest) -> ParseOutput {
     grammar::Parser::new(request).parse()
+}
+
+/// Parse frontend lexer output, enabling source-specific modifier recovery.
+/// Callers must supply the original token kinds, spellings and source ranges.
+/// Use [`parse`] for independently constructed tokens.
+pub fn parse_lexed(request: ParseRequest) -> ParseOutput {
+    let mut parser = grammar::Parser::new(request);
+    parser.lexed = true;
+    parser.parse()
 }
 
 #[cfg(test)]

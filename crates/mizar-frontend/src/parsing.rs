@@ -322,7 +322,7 @@ impl ParserSeam for MizarParserSeam {
         .with_string_required_context(parser_string_required_context(
             request.parser_inputs.string_required_positions,
         ));
-        let output = mizar_parser::parse(parser_request);
+        let output = mizar_parser::parse_lexed(parser_request);
         ParseOutput::new(output.ast, output.diagnostics)
     }
 }

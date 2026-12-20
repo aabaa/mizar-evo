@@ -13623,12 +13623,12 @@ impl Parser {
     ) -> Option<ParsedItem> {
         let token = self.request.tokens.get(modifier)?;
         let role = modifier + 1;
-        if !matches!(
-            token.kind,
-            ParserTokenKind::Identifier
-                | ParserTokenKind::ReservedWord
-                | ParserTokenKind::UserSymbol
-        ) || token.text.as_ref() != "conditional"
+        if !self.lexed
+            || !matches!(
+                token.kind,
+                ParserTokenKind::Identifier | ParserTokenKind::UserSymbol
+            )
+            || token.text.as_ref() != "conditional"
             || !(self.is_reserved_word_at(role, "theorem")
                 || self.is_reserved_word_at(role, "lemma"))
         {
@@ -18316,11 +18316,9 @@ impl Parser {
 
     fn is_top_level_keyword_at(&self, position: usize) -> bool {
         self.request.tokens.get(position).is_some_and(|token| {
-            // Constructed reserved words retain their placeholder boundary except
-            // before a role, where the modifier must reach positional recovery.
+            // Only constructed streams can supply this reserved prefix.
             is_top_level_item_keyword(token, self.request.tokens.get(position + 1))
-                || (self.is_reserved_word_at(position, "conditional")
-                    && self.theorem_role_position_at(position).is_none())
+                || self.is_reserved_word_at(position, "conditional")
         })
     }
 
