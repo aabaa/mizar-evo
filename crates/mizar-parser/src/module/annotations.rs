@@ -278,10 +278,37 @@ impl Parser {
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
     ) -> usize {
+        let mut trial = None;
+        let mut target_end = opener;
         if (!recovery_nodes.is_empty() || !self.is_reserved_symbol_at(cursor, ")"))
             && let Some((close, _)) = self.predicate_parentheses_end_at(opener)
+            && opener < cursor
             && cursor < close
-            && !(cursor..close).any(|i| {
+            && !(opener + 1..close).any(|i| {
+                // A list reader can already have consumed `qua`. Trial its
+                // complete type inside the delimiter, including nested type
+                // arguments, without emitting nodes in the recovering parse.
+                if i >= target_end && self.is_reserved_word_at(i, "qua") {
+                    let parser = trial.get_or_insert_with(|| {
+                        let mut parser = Parser::new(crate::ParseRequest::new(
+                            self.request.source_id,
+                            self.request.edition.clone(),
+                            self.request.tokens[opener..close].to_vec(),
+                            Vec::new(),
+                        ));
+                        parser.add_token_nodes();
+                        parser.in_alias_rhs = true;
+                        parser
+                    });
+                    if let Some(ty) = parser.parse_type_expression_at(i + 1 - opener)
+                        && ty.recovery_nodes.is_empty()
+                    {
+                        target_end = opener + ty.next_position;
+                    }
+                }
+                if i < cursor || i < target_end && self.is_reserved_word_at(i, "set") {
+                    return false;
+                }
                 self.is_end_keyword_at(i)
                     || self.is_annotation_recovery_host_boundary_at(
                         i,
@@ -636,14 +663,18 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
-        if self.is_reserved_symbol_at(cursor, "(") {
+        if self.is_reserved_symbol_at(cursor, "(")
+            && self.lvalue_assignment_operator_at(cursor).is_none()
+        {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         } else {
             self.diagnose_malformed_annotation(cursor, "expected `(` after diagnostic annotation");
         }
 
-        if let Some(term) = self.parse_term_expression_at(cursor) {
+        if self.lvalue_assignment_operator_at(cursor).is_none()
+            && let Some(term) = self.parse_term_expression_at(cursor)
+        {
             cursor = term.next_position;
             children.push(term.id);
             recovery_nodes.extend(term.recovery_nodes);

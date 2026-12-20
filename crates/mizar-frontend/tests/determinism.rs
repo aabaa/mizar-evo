@@ -1185,6 +1185,53 @@ mod comment_metadata {
                 check(&format!("{imports}{prefix}type A = {rhs};{close}\n"), host);
             }
         }
+        // A.3. Exercise both the local trial and the consuming reader.
+        for rhs in ["expr", "expr of set", "Box[expr]", "Box[expr of set]"] {
+            let alias = format!("type A = {rhs};");
+            for (site, host) in [
+                ("#", ItemList),
+                ("definition # end;", DefinitionBlockItem),
+                ("theorem P: thesis proof # end;", ProofBlock),
+                (
+                    "definition func Prime: h -> set means it = z; existence proof # end; uniqueness; func Later: g -> set equals z; end; theorem After: z = z;",
+                    ProofBlock,
+                ),
+                (
+                    "definition func Prime: h -> set means it = z; existence; uniqueness proof # end; func Later: g -> set equals z; end; theorem After: z = z;",
+                    ProofBlock,
+                ),
+                (
+                    "definition algorithm f() -> set do # end; end;",
+                    AlgorithmStatementList,
+                ),
+            ] {
+                check(&site.replace('#', &alias), host);
+                let suffix = if host == DefinitionBlockItem {
+                    "lemma Neigh: thesis;"
+                } else {
+                    "@eval(z)"
+                };
+                check(&site.replace('#', &format!("{alias} {suffix}")), host);
+                if host == ProofBlock {
+                    check(
+                        &site.replace(
+                            '#',
+                            &format!("type B = set; @show_type(z) @show_resolution {alias}"),
+                        ),
+                        AnnotatedStatement,
+                    );
+                }
+                if site.contains("uniqueness proof") {
+                    check(
+                        &site.replace(
+                            '#',
+                            &format!("Seen: z = z; let w be set; @eval(z) {alias} thus thesis;"),
+                        ),
+                        host,
+                    );
+                }
+            }
+        }
         for source in [
             "theorem Main: z = z proof type A = Element of z; end;",
             "definition let z be set; func IdDef: ident(z) -> set means it = z; existence proof take z; thus thesis; end; uniqueness proof type A = Element of z; end; func Later: later(z) -> set equals ident(z); end;",
@@ -1195,6 +1242,18 @@ mod comment_metadata {
             );
         }
     }
+
+    const ALGORITHM_LISTS: [&str; 9] = [
+        "#",
+        "if thesis do # else break; end;",
+        "if thesis do break; else # end;",
+        "if thesis do break; else if thesis do # else break; end;",
+        "while thesis do # end;",
+        "for i = 1 to 3 do # end;",
+        "for i in xs do # end;",
+        "match z do case z do # end; end;",
+        "match z do case z do break; end; otherwise # end; end;",
+    ];
 
     #[test]
     fn algorithm_lists_admit_the_same_local_statements() {
@@ -1222,16 +1281,7 @@ mod comment_metadata {
                 );
             }
         };
-        for site in [
-            "#",
-            "if thesis do # else break; end;",
-            "if thesis do break; else # end;",
-            "while thesis do # end;",
-            "for i = 1 to 3 do # end;",
-            "for i in xs do # end;",
-            "match z do case z do # end; end;",
-            "match z do case z do break; end; otherwise # end; end;",
-        ] {
+        for site in ALGORITHM_LISTS {
             for body in [
                 "type A = set;",
                 "@eval(z)",
@@ -1279,6 +1329,222 @@ mod comment_metadata {
         }
     }
 
+    #[test]
+    fn algorithm_storage_keeps_local_alias_types_and_justifications() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for site in ALGORITHM_LISTS {
+            for declaration in ["var", "const", "ghost var", "ghost const"] {
+                for keyword in ["be", "being"] {
+                    for ty in ["A", "set"] {
+                        for justification in [
+                            "",
+                            " by Ref",
+                            " proof thus thesis; end",
+                            " proof type C = set; @eval(z) end",
+                        ] {
+                            let body = format!(
+                                "type A = set; {declaration} y := z {keyword} {ty}{justification};"
+                            );
+                            let text = format!(
+                                "definition algorithm f() -> set do {} end; end;\n",
+                                site.replace('#', &body)
+                            );
+                            fixture.write("src/recovery.miz", &text);
+                            let output = run_frontend(
+                                &fixture,
+                                "src/recovery.miz",
+                                ProviderSchedule::InOrder,
+                            );
+                            assert!(
+                                output.diagnostics.is_empty(),
+                                "{text} {:?}",
+                                output.diagnostics
+                            );
+                            let ast = output.ast.unwrap();
+                            let at = text.find(&body).unwrap();
+                            assert_eq!(
+                                owner(&ast, TypeAliasDeclaration, at),
+                                Some(AlgorithmStatementList)
+                            );
+                            let start = at + body.find(keyword).unwrap() + keyword.len() + 1;
+                            assert_eq!(
+                                owner(&ast, TypeExpression, start),
+                                Some(VariableDeclaration),
+                                "{text}"
+                            );
+                            assert!(ast.node_views().any(|n| n.syntax_kind() == TypeHead
+                                && n.range().start == start
+                                && n.range().end == start + ty.len()));
+                            if let Some(proof) = text.find("proof") {
+                                assert_eq!(
+                                    owner(&ast, ProofBlock, proof),
+                                    Some(VariableDeclaration),
+                                    "{text}"
+                                );
+                            }
+                            if let Some(alias) = text.find("type C") {
+                                assert_eq!(
+                                    owner(&ast, TypeAliasDeclaration, alias),
+                                    Some(ProofBlock)
+                                );
+                                assert_eq!(
+                                    owner(
+                                        &ast,
+                                        StandaloneDiagnosticAnnotation,
+                                        text.find("@eval").unwrap()
+                                    ),
+                                    Some(ProofBlock)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_attachments_keep_the_earlier_proof_close() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::DiagnosticLocation;
+        let fixture = PackageFixture::new();
+        let prime = "definition func Prime: h -> set means it = z; ";
+        let unique = format!("{prime}existence; uniqueness proof ");
+        let existence = format!("{prime}existence proof ");
+        for (prefix, intro, kind) in [
+            (existence.as_str(), "type A = set;", TypeAliasDeclaration),
+            (&unique, "type A = set;", TypeAliasDeclaration),
+            (&unique, "let w be set;", LetStatement),
+            (&unique, "assume R: thesis;", AssumptionStatement),
+            (&unique, "Seen: thesis; let w be set;", LetStatement),
+            (
+                &unique,
+                "Seen: thesis; assume H: thesis;",
+                AssumptionStatement,
+            ),
+            (
+                "theorem P: thesis proof ",
+                "type A = set;",
+                TypeAliasDeclaration,
+            ),
+            (
+                "theorem P: thesis proof now ",
+                "type A = set;",
+                TypeAliasDeclaration,
+            ),
+        ] {
+            let parent = if prefix.ends_with("now ") {
+                NowStatement
+            } else {
+                ProofBlock
+            };
+            let suffix = if prefix == existence {
+                " uniqueness;"
+            } else {
+                ""
+            };
+            let outer = if prefix.starts_with("definition") {
+                " func Later: g -> set equals z; end;"
+            } else if parent == NowStatement {
+                " end;"
+            } else {
+                ""
+            };
+            for (marker, statement) in [
+                ("@eval(x)", StandaloneDiagnosticAnnotation),
+                ("@show_type(y)", StandaloneDiagnosticAnnotation),
+                (
+                    "@eval(f(x,y)) @show_type(z)",
+                    StandaloneDiagnosticAnnotation,
+                ),
+                ("@eval(x qua set)", StandaloneDiagnosticAnnotation),
+                ("x = y by Ref;", CompactStatement),
+                ("K: z = z;", CompactStatement),
+                ("f(z) = z;", CompactStatement),
+            ] {
+                for later in [
+                    "",
+                    " definition",
+                    " registration",
+                    " theorem Open: thesis proof",
+                ] {
+                    for fault in [
+                        "@flag(",
+                        "@[blue(",
+                        "@proof_hint(",
+                        "@suppress(",
+                        "@latex(",
+                        "@show_resolution(",
+                        "@show_thesis(",
+                        "@tag @flag(",
+                        "@[blue(y",
+                    ] {
+                        let ordinary = if statement == CompactStatement {
+                            format!("{:<width$}", "take ;", width = fault.len())
+                        } else {
+                            format!("{:<width$}(", "take", width = fault.len() - 1)
+                        };
+                        for (body, broken) in [
+                            (fault, true),
+                            (&ordinary, true),
+                            ("@flag(x) thus thesis;", false),
+                        ] {
+                            let text = format!(
+                                "{prefix}{intro} {body} {marker} end;{suffix}{outer} theorem After: z = z;{later}\n"
+                            );
+                            fixture.write("src/recovery.miz", &text);
+                            let output = run_frontend(
+                                &fixture,
+                                "src/recovery.miz",
+                                ProviderSchedule::InOrder,
+                            );
+                            let start = prefix.len() + intro.len() + 1;
+                            let resume = start + body.len() + 1;
+                            let close = resume + marker.len() + 1;
+                            let after = text.find("theorem After").unwrap();
+                            let local_error = output.diagnostics.iter().any(|d| {
+                                matches!(d.location, DiagnosticLocation::SourceRange(r)
+                                    if (start..=resume).contains(&r.start))
+                            });
+                            assert_eq!(local_error, broken, "{text} {:?}", output.diagnostics);
+                            let ast = output.ast.unwrap();
+                            let pos = prefix.len() + intro.find("; ").map_or(0, |i| i + 2);
+                            assert_eq!(owner(&ast, kind, pos), Some(parent), "{text}");
+                            assert_eq!(owner(&ast, statement, resume), Some(parent), "{text}");
+                            assert_eq!(owner(&ast, Token, close), Some(parent), "{text}");
+                            assert!(
+                                ast.node_views().any(|n| n.syntax_kind() == ProofBlock
+                                    && n.range().start == text.find("proof").unwrap()
+                                    && n.range().end
+                                        == close + if parent == NowStatement { 8 } else { 3 }),
+                                "{text}"
+                            );
+                            if let Some(pos) = text.find("func Later") {
+                                assert_eq!(
+                                    owner(&ast, Token, close + 3),
+                                    Some(CorrectnessCondition),
+                                    "{text}"
+                                );
+                                assert_eq!(
+                                    owner(&ast, FunctorDefinition, pos),
+                                    Some(DefinitionBlockItem),
+                                    "{text}"
+                                );
+                                assert_eq!(
+                                    owner(&ast, Token, after - 5),
+                                    Some(DefinitionBlockItem),
+                                    "{text}"
+                                );
+                            }
+                            assert_eq!(owner(&ast, TheoremItem, after), Some(ItemList), "{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Compare each fault to its own ordinary error and to its local repair.
     #[test]
     fn annotation_damage_preserves_the_ordinary_close_and_suffix() {
@@ -1293,7 +1559,7 @@ mod comment_metadata {
                 let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
                 let ast = output.ast.unwrap();
                 let end = prefix.len() + body.len() + 1;
-                let bad = text.find("= ;").unwrap() + 2;
+                let bad = text.find("= ;");
                 let at = |r: std::ops::RangeInclusive<usize>| {
                     output.diagnostics.iter().any(|d|
                     matches!(d.location,DiagnosticLocation::SourceRange(loc) if r.contains(&loc.start)))
@@ -1304,7 +1570,16 @@ mod comment_metadata {
                     "{text} {:?}",
                     output.diagnostics
                 );
-                assert!(at(bad..=bad), "{text}");
+                if let Some(bad) = bad {
+                    assert!(at(bad + 2..=bad + 2), "{text}");
+                } else {
+                    assert_eq!(
+                        output.diagnostics.len(),
+                        usize::from(broken) + usize::from(body.starts_with("take")),
+                        "{text} {:?}",
+                        output.diagnostics
+                    );
+                }
                 assert!(
                     !at(text.find("proof").unwrap()..=prefix.len() - 1),
                     "{text}"
@@ -1339,7 +1614,10 @@ mod comment_metadata {
                         assert_eq!(owner(&ast, Token, pos), Some(DefinitionBlockItem), "{text}");
                     }
                 }
-                for item in ["theorem Bad", "theorem After"] {
+                for item in ["theorem Bad", "theorem After"]
+                    .into_iter()
+                    .filter(|item| text.contains(item))
+                {
                     assert_eq!(
                         owner(&ast, TheoremItem, text.find(item).unwrap()),
                         Some(ItemList),
@@ -1360,6 +1638,40 @@ mod comment_metadata {
         let unique = "definition uniqueness proof ";
         let later =
             "end; func Later: g -> set equals z; end; theorem Bad: z = ; theorem After: z = z;";
+        for (prefix, tail) in [
+            ("theorem P: thesis proof ", "end;"),
+            (
+                "definition func Prime: h -> set means it = z; existence; uniqueness proof ",
+                "end; func Later: g -> set equals z; end; theorem After: z = z;",
+            ),
+            (
+                "definition func Prime: h -> set means it = z; existence proof ",
+                "end; uniqueness; func Later: g -> set equals z; end; theorem After: z = z;",
+            ),
+        ] {
+            for marker in ["@eval", "@show_type"] {
+                for extra in [
+                    "x qua set",
+                    "x qua object",
+                    "x qua expr",
+                    "x qua expr of set",
+                    "x qua Box[set]",
+                    "x qua Box of set",
+                    "x qua Box over set",
+                    "x qua Box[Pair[set,object],set]",
+                    "x qua obj",
+                    "(x qua set)",
+                    "f(y qua set)",
+                    "x qua set qua object",
+                ] {
+                    let fault = format!("{marker}(x, {extra})");
+                    let width = (marker.len() - 1).max("take ".len());
+                    let spaces = fault.len() - width - "f(x,)".len();
+                    let ordinary = format!("{:<width$}f(x,{:spaces$})", "take", "");
+                    check(prefix, &fault, &ordinary, &format!("{marker}(x)"), tail);
+                }
+            }
+        }
         let unclosed = format!("{later}definition");
         let closed = format!("{later}definition end;");
         for (prefix, tail) in [
@@ -1449,7 +1761,19 @@ mod comment_metadata {
             ("@suppress", "@suppress(z) thus thesis;"),
         ] {
             for args in [
-                "", ",", ",z", "z,", "z,,w", "z,w", "z,f(w)", "z w", "timeout:",
+                "",
+                ",",
+                ",z",
+                "z,",
+                "z,,w",
+                "z,w",
+                "z,f(w)",
+                "z w",
+                "timeout:",
+                "x, x qua set",
+                "x, x qua expr of set",
+                "x, x qua Box[set]",
+                "x, x qua Box of set",
             ] {
                 if args == "z,w" && matches!(marker, "@note" | "@[mark") {
                     continue;
@@ -1481,8 +1805,9 @@ mod comment_metadata {
                 assert_eq!(fault.len(), ordinary.len());
                 let mut expected = None;
                 for (fragment, broken) in [(repair, false), (ordinary, true), (fault, true)] {
+                    let sep = if tail.starts_with('\n') { "" } else { " " };
                     let text = format!(
-                        "{before}{fragment} {tail} theorem Bad: z = ; theorem After: z = z;\n"
+                        "{before}{fragment}{sep}{tail} theorem Bad: z = ; theorem After: z = z;\n"
                     );
                     fixture.write("src/recovery.miz", &text);
                     let output =
@@ -1505,10 +1830,18 @@ mod comment_metadata {
                         output.diagnostics
                     );
                     assert!(error(bad, bad), "{text}");
+                    let singleton = tail.starts_with("(w) :=");
+                    if singleton {
+                        assert!(
+                            error(start + 2, start + 2),
+                            "{text} {:?}",
+                            output.diagnostics
+                        );
+                    }
                     if !broken {
                         assert_eq!(
                             output.diagnostics.len(),
-                            1,
+                            1 + usize::from(singleton),
                             "{text} {:?}",
                             output.diagnostics
                         );
@@ -1533,6 +1866,17 @@ mod comment_metadata {
                         .flat_map(|n| n.child_views())
                         .find(|n| n.range().start == start && n.range().end > start)
                         .unwrap_or_else(|| panic!("{text} {parent:?} {:?}", output.diagnostics));
+                    if tail.trim_start().starts_with("consider ") {
+                        assert_eq!(head.syntax_kind(), ConsiderStatement, "{text}");
+                    }
+                    if tail.contains(":= f(z);") {
+                        assert_eq!(head.syntax_kind(), AssignmentStatement, "{text}");
+                        assert_eq!(
+                            head.range().end,
+                            start + tail.find(';').unwrap() + 1,
+                            "{text}"
+                        );
+                    }
                     let actual = (head.syntax_kind(), head.range().end - start);
                     assert_eq!(*expected.get_or_insert(actual), actual, "{text}");
                     if matches!(head.syntax_kind(), CaseItem | SupposeItem) {
@@ -1552,6 +1896,52 @@ mod comment_metadata {
                     }
                 }
             };
+        for fault in ["@[blue(", "@[first,blue("] {
+            let ordinary = format!("{:<width$}(", "take", width = fault.len() - 1);
+            for (fragment, broken) in [(fault, true), (&ordinary, true), ("", false)] {
+                let prefix = "theorem P: thesis proof ";
+                let space = if broken { " " } else { "" };
+                let text = format!(
+                    "{prefix}{fragment}{space}consider x being set such that x = x by Ref; end;\n"
+                );
+                fixture.write("src/recovery.miz", &text);
+                let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+                let start = text.find("consider").unwrap();
+                assert_eq!(
+                    output.diagnostics.iter().any(|d| {
+                        matches!(d.location, DiagnosticLocation::SourceRange(r) if r.start==start)
+                    }),
+                    broken,
+                    "{text} {:?}",
+                    output.diagnostics
+                );
+                let ast = output.ast.unwrap();
+                assert_eq!(owner(&ast, ConsiderStatement, start), Some(ProofBlock));
+                let end = text.find("end;").unwrap();
+                assert_eq!(owner(&ast, Token, end), Some(ProofBlock));
+                assert_eq!(owner(&ast, Token, end + 3), Some(TheoremItem));
+            }
+        }
+        for site in ALGORITHM_LISTS {
+            let (before, after) = site.split_once('#').unwrap();
+            for (fault, repair) in [
+                ("@eval(  ", "@eval((z))"),
+                ("@show_type(", "@show_type((z))"),
+            ] {
+                for target in ["(w,q)", "(w,q,r)", "(w)", "w", "w.carrier"] {
+                    check(
+                        &format!("definition algorithm act() -> set do {before}"),
+                        fault,
+                        &format!("{:<width$}", "assert ;", width = fault.len()),
+                        repair,
+                        &format!(
+                            "{target} := f(z);{after} end; func Later: g -> set equals z; end;"
+                        ),
+                        AlgorithmStatementList,
+                    );
+                }
+            }
+        }
         for branch in ["case", "suppose"] {
             let start = format!("theorem P: thesis proof per cases by F; {branch} thesis; ");
             for marker in [
@@ -1614,6 +2004,11 @@ mod comment_metadata {
             "take z;",
             "set q = z;",
             "consider b be set such that b = z by Fact;",
+            "consider x being set such that x = x by Ref;",
+            "reconsider x as set by Ref;",
+            "x = y by Ref;",
+            "f(z) = z;",
+            "x = y proof thus thesis; end;",
             "reconsider v = z as set;",
             "deffunc h(u being set) -> set equals u;",
             "defpred p(u being set) means u = u;",
@@ -1638,6 +2033,20 @@ mod comment_metadata {
                 &format!("{host} end;"),
                 ProofBlock,
             );
+            for sep in ["", "\n"] {
+                check(
+                    "draft theorem Vale: thesis proof ",
+                    "@[blue(",
+                    if host.starts_with("consider ") {
+                        "take  ("
+                    } else {
+                        "take ; "
+                    },
+                    "take z;",
+                    &format!("{sep}{host} end;"),
+                    ProofBlock,
+                );
+            }
         }
         for host in [
             "theorem Q: thesis;",

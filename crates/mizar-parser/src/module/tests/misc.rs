@@ -460,6 +460,13 @@ fn reasoning_accepts_only_complete_local_aliases_before_its_own_close() {
     };
     for body in [
         "type A = T ; type B = A ; let x be B ;",
+        "type A = expr ; let x be expr ;",
+        "type A = expr of expr ;",
+        "type A = B [ expr ] ;",
+        "type A = B of expr ;",
+        "type A = B over expr ;",
+        "type A = B [ x qua expr ] ;",
+        "x qua expr = x ;",
         "now type A = set ; end ;",
         "hereby type A = T ; end ;",
         "per cases ; case thesis ; type A = T ; end ;",
@@ -483,6 +490,9 @@ fn reasoning_accepts_only_complete_local_aliases_before_its_own_close() {
         "type A = ;",
         "type A = T",
         "type A = T [ x ;",
+        "type A = expr of ;",
+        "type A = expr set ;",
+        "type A = T [ expr of ] ;",
         "public type A = T ;",
         "type A [ x ] = T ;",
     ] {

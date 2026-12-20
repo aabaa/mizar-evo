@@ -54,6 +54,7 @@ enum AnnotationArgumentRequirement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnnotationDelimitedListBoundary {
     Argument,
+    Label,
     ProofHintOption,
 }
 
@@ -2795,7 +2796,10 @@ impl Parser {
                     next = end;
                 } else {
                     let Some(mut end) = self.after_annotation(cursor) else {
-                        return false;
+                        // A new marker interrupts delimiter lookahead. Scan
+                        // the group like an ordinary broken term so the next
+                        // diagnostic can still precede this body's own end.
+                        continue;
                     };
                     // A label argument may close without the outer bracket.
                     if self.is_reserved_symbol_at(cursor, "@[")
@@ -2803,7 +2807,11 @@ impl Parser {
                     {
                         end += 1;
                     }
-                    if !self.is_end_keyword_at(end) && !self.is_semicolon_at(end) {
+                    // A marker or identifier can resume the proof. Inspect
+                    // the following tokens for competing heads as in a term.
+                    if self.is_annotation_start_at(end) || self.is_identifier_at(end) {
+                        incomplete_group = true;
+                    } else if !self.is_end_keyword_at(end) && !self.is_semicolon_at(end) {
                         return false;
                     }
                     next = end;
@@ -2835,7 +2843,11 @@ impl Parser {
                                     && (self.is_annotation_start_at(cursor - 1)
                                         || self.is_statement_boundary_keyword_at(cursor - 1))
                             });
-                } else if incomplete_group && self.is_statement_boundary_keyword_at(cursor) {
+                } else if incomplete_group
+                    // A matched diagnostic can contain a type such as `x qua set`.
+                    && cursor >= statement_head
+                    && self.is_statement_boundary_keyword_at(cursor)
+                {
                     return false;
                 }
             }
@@ -6359,7 +6371,16 @@ impl Parser {
         {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-            if let Some(type_expression) = self.parse_type_expression_at(cursor) {
+            let storage_type = if self.is_reserved_word_at(cursor - 1, "as") {
+                self.parse_type_expression_at(cursor)
+            } else {
+                self.parse_required_type_expression_at(
+                    cursor,
+                    RequiredTypePolicy::TemplateLocalBinder,
+                    false,
+                )
+            };
+            if let Some(type_expression) = storage_type {
                 cursor = type_expression.next_position;
                 children.push(type_expression.id);
                 recovery_nodes.extend(type_expression.recovery_nodes);
@@ -9890,18 +9911,10 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
 
-        if self.is_reserved_word_at(cursor, "expr") {
-            children.push(self.token_node_ids[cursor]);
-            cursor += 1;
-            let has_of = self.is_reserved_word_at(cursor, "of");
-            if has_of {
-                children.push(self.token_node_ids[cursor]);
-                cursor += 1;
-            } else {
-                self.diagnose_malformed_type_expression(cursor, "expected `of` after `expr`");
-            }
-            let target = if has_of
-                && self.is_identifier_at(cursor)
+        if self.is_reserved_word_at(cursor, "expr") && self.is_reserved_word_at(cursor + 1, "of") {
+            children.extend_from_slice(&self.token_node_ids[cursor..cursor + 2]);
+            cursor += 2;
+            let target = if self.is_identifier_at(cursor)
                 && self.request.tokens[cursor].text.as_ref() == "boolean"
                 && !self.is_reserved_symbol_at(cursor + 1, ".")
             {
@@ -9940,17 +9953,15 @@ impl Parser {
                 recovery_nodes.extend(target.recovery_nodes);
                 cursor = target.next_position;
             } else {
-                if has_of {
-                    self.diagnose_malformed_type_expression(
-                        cursor,
-                        "expected type expression after `expr of`",
-                    );
-                }
+                self.diagnose_malformed_type_expression(
+                    cursor,
+                    "expected type expression after `expr of`",
+                );
                 let recovery = self.add_missing_type_expression(cursor);
                 children.push(recovery);
                 recovery_nodes.push(recovery);
             }
-        } else if self.is_builtin_type_word_at(cursor) {
+        } else if self.is_builtin_type_word_at(cursor) || self.is_reserved_word_at(cursor, "expr") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         } else {
@@ -15844,6 +15855,11 @@ impl Parser {
             || self.is_registration_content_core_start_at(position)
             || self.is_algorithm_statement_core_start_at(position)
             || self.is_statement_core_start_at(position)
+            // A label cannot borrow a later host's justification. Keep the
+            // explicit statement label and complete host checks in this list.
+            || (boundary == AnnotationDelimitedListBoundary::Label
+                && self.is_identifier_at(position)
+                && self.is_reserved_symbol_at(position + 1, ":"))
             || (boundary == AnnotationDelimitedListBoundary::Argument
                 && self.is_identifier_statement_recovery_boundary_at(position))
     }
@@ -15886,7 +15902,7 @@ impl Parser {
             || self.is_end_keyword_at(position)
             || self.is_annotation_recovery_host_boundary_at(
                 position,
-                AnnotationDelimitedListBoundary::Argument,
+                AnnotationDelimitedListBoundary::Label,
             )
     }
 
@@ -18229,8 +18245,9 @@ impl Parser {
                 {
                     return Some(cursor + 1);
                 }
+                return self.type_expression_end_at(cursor);
             }
-            return self.type_expression_end_at(cursor);
+            return Some(cursor);
         }
         if self.is_builtin_type_word_at(cursor) {
             return Some(cursor + 1);
@@ -18548,12 +18565,12 @@ impl Parser {
                     position,
                     "@[",
                     "]",
-                    AnnotationDelimitedListBoundary::Argument,
+                    AnnotationDelimitedListBoundary::Label,
                 )
                 .or_else(|| {
                     self.after_malformed_annotation_delimiter(
                         position,
-                        AnnotationDelimitedListBoundary::Argument,
+                        AnnotationDelimitedListBoundary::Label,
                     )
                 });
         }
