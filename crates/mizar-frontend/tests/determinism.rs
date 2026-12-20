@@ -1446,6 +1446,51 @@ mod comment_metadata {
             format!("{UNIQUENESS}let x be set; @[mark] assume H: z = z; {LATER}end; end; {AFTER}");
         check(&text, "@[mark]", true, ItemList);
 
+        // EN §§21.2, 21.4.1. Even a later incomplete attachment invalidates
+        // the lookahead at the first introduction, before any tokens move.
+        for (host, complete, broken) in [
+            ("let", "@[mark(a,b)]", "@[mark(a,,b)]"),
+            ("assume", "@[mark(a,b)]", "@[mark(a,,b)]"),
+            ("assume", "@[mark,x]", "@[mark,]"),
+            ("assume", "@tag(a,b)", "@tag(a,)"),
+            ("thus", "@proof_hint(timeout:1)", "@proof_hint(timeout:)"),
+            (
+                "thus",
+                "@proof_hint(timeout:1,solver:cvc5)",
+                "@proof_hint(timeout:1,solver:)",
+            ),
+        ] {
+            let body = intro.replacen(host, &format!("{complete} {host}"), 1);
+            let text = format!("{UNIQUENESS}{body}end; {LATER}end; {AFTER} definition");
+            fixture.write("src/recovery.miz", &text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            let suffix = text.rfind("definition").unwrap();
+            assert!(
+                output.diagnostics.iter().all(|d| matches!(d.location,
+                DiagnosticLocation::SourceRange(r) if r.start >= suffix)),
+                "{text}"
+            );
+            let ast = output.ast.unwrap();
+            assert_eq!(
+                owner(&ast, AnnotatedStatement, text.find(complete).unwrap()),
+                Some(ProofBlock),
+                "{text}"
+            );
+
+            let damaged = text.replace(complete, broken);
+            let (stop, kind) = if host == "let" {
+                (broken, AnnotatedDefinitionContent)
+            } else {
+                ("let x", DefinitionParameter)
+            };
+            let ast = check(&damaged, stop, false, ItemList);
+            assert_eq!(
+                owner(&ast, kind, UNIQUENESS.len()),
+                Some(DefinitionBlockItem),
+                "{damaged}"
+            );
+        }
+
         // A later unmatched definition cannot certify a damaged proof either.
         for body in [
             "@[mark let w be set; thus thesis; end;",

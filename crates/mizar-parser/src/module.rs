@@ -2716,47 +2716,75 @@ impl Parser {
 
     fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
         let recovering = self.first_unclosed.is_some();
-        let mut annotation_closes = Vec::new();
         let mut depth = 0;
         let mut case_head = None;
-        for cursor in start..self.request.tokens.len() {
-            // Check attachment delimiters in this pass. Host recovery can
+        let mut in_labels = false;
+        let mut next = start;
+        while next < self.request.tokens.len() {
+            let cursor = next;
+            next += 1;
+            // Check complete attachments in this pass. Host recovery can
             // otherwise scan the same malformed identifier tail at each token.
-            if recovering {
-                if annotation_closes.is_empty() && self.is_reserved_symbol_at(cursor, "@[") {
-                    annotation_closes.push("]");
-                    continue;
-                }
-                if self.is_reserved_symbol_at(cursor, "(")
-                    && (annotation_closes.last() == Some(&"]")
-                        || self
-                            .annotation_marker_text_at(cursor - 1)
-                            .is_some_and(|m| !is_standalone_diagnostic_annotation_marker(m)))
-                {
-                    annotation_closes.push(")");
-                    continue;
-                }
-                if let Some(&close) = annotation_closes.last() {
-                    if self.is_reserved_symbol_at(cursor, close) {
-                        if self.is_reserved_symbol_at(cursor - 1, "@[")
-                            || self.is_reserved_symbol_at(cursor - 1, "(")
+            if recovering && !in_labels && self.is_reserved_symbol_at(cursor, "@[") {
+                in_labels = true;
+                continue;
+            }
+            if in_labels && !self.is_identifier_at(cursor) {
+                return false;
+            }
+            let marker = self.annotation_marker_text_at(cursor);
+            if in_labels
+                || (recovering
+                    && marker.is_some_and(|m| !is_standalone_diagnostic_annotation_marker(m)))
+            {
+                if self.is_reserved_symbol_at(next, "(") {
+                    loop {
+                        next += 1;
+                        let valid = match marker {
+                            Some("@proof_hint") => {
+                                if !self.is_identifier_at(next)
+                                    || !self.is_reserved_symbol_at(next + 1, ":")
+                                {
+                                    return false;
+                                }
+                                let name = self.request.tokens[next].text.as_ref();
+                                next += 2;
+                                match name {
+                                    "timeout" | "max_axioms" => self.is_numeral_at(next),
+                                    "solver" => self.is_solver_name_at(next),
+                                    _ => false,
+                                }
+                            }
+                            Some("@latex") => self.is_string_literal_at(next),
+                            Some("@suppress") => self.is_identifier_at(next),
+                            Some("@show_thesis" | "@show_resolution") => false,
+                            _ => self.is_annotation_argument_token_at(next),
+                        };
+                        if !valid {
+                            return false;
+                        }
+                        next += 1;
+                        if self.is_reserved_symbol_at(next, ")") {
+                            next += 1;
+                            break;
+                        }
+                        if !self.is_reserved_symbol_at(next, ",")
+                            || matches!(marker, Some("@latex" | "@suppress"))
                         {
                             return false;
                         }
-                        annotation_closes.pop();
-                    } else if self.is_annotation_argument_token_at(cursor)
-                        || self.is_solver_name_at(cursor)
-                    {
-                        if self.is_annotation_argument_token_at(cursor - 1) {
-                            return false;
-                        }
-                    } else if !self.is_reserved_symbol_at(cursor, ",")
-                        && !self.is_reserved_symbol_at(cursor, ":")
-                    {
+                    }
+                } else if matches!(marker, Some("@proof_hint" | "@latex" | "@suppress")) {
+                    return false;
+                }
+                if in_labels {
+                    in_labels = self.is_reserved_symbol_at(next, ",");
+                    if !in_labels && !self.is_reserved_symbol_at(next, "]") {
                         return false;
                     }
-                    continue;
+                    next += 1;
                 }
+                continue;
             }
             if self.is_end_keyword_at(cursor) {
                 if !self.is_semicolon_at(cursor + 1) {
