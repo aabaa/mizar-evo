@@ -219,7 +219,7 @@ fn virtual_sequence(trial: &Value, run: &str, event: &str) -> Value {
         && rows[first + 1..].iter().all(|r| r["status"] == "unreached");
     json!({"oracle":"E","pass":pass,"outcome":rows[first]["status"],"complete":false,
         "owner":"observer","classification":"resource/scheduling","reason":event,
-        "observed":{"origin":"virtual shim","debit":injection,"counters":counters,"sequence":rows}})
+        "observed":{"origin":"virtual shim","phase":"virtual","first_failure":rows[first],"debit":injection,"counters":counters,"sequence":rows}})
 }
 
 fn replace_at(doc: &mut Value, path: &str, new: Value) -> Option<Value> {
@@ -458,6 +458,19 @@ fn edit(
             )
         }
         "policy" => replace_at(proposal, "/binding/config/independent", json!(true)),
+        "atom-map" => {
+            let entries = proposal["atom_map"].as_array_mut()?;
+            if entries.len() < 2 {
+                return None;
+            }
+            let before = entries[..2].to_vec();
+            entries.swap(0, 1);
+            Some(json!({"path":"/atom_map","swapped":[0,1],"before":before,"after":&entries[..2]}))
+        }
+        "polarity" => {
+            let flipped = !proposal["polarity"][0].as_bool()?;
+            replace_at(proposal, "/polarity/0", json!(flipped))
+        }
         "foreign-witness" => replace_at(
             proposal,
             "/witness",
@@ -571,13 +584,16 @@ pub(super) fn observe(
             "consistency" => "consistency-only",
             _ => "extraction-incomplete",
         };
-        let pass = result["candidate"].is_null() && result["outcome"] == expected;
-        return record(
-            result["outcome"].as_str().unwrap_or("unobserved"),
-            pass,
-            event,
-            result.clone(),
-        );
+        let pass = result["injected"] == true
+            && result["candidate"].is_null()
+            && result["outcome"] == expected;
+        let outcome =
+            if result["injected"] == true && matches!(event, "truncate" | "unsupported-format") {
+                "backend injection"
+            } else {
+                result["outcome"].as_str().unwrap_or("unobserved")
+            };
+        return record(outcome, pass, event, result.clone());
     }
     let candidate = &parent["candidate"];
     let joined = binding.is_object()
@@ -594,6 +610,10 @@ pub(super) fn observe(
                 && candidate["sites"]
                     .as_array()
                     .is_some_and(|sites| !sites.is_empty())
+                && candidate["atom_map"].as_array().is_some_and(|atoms| {
+                    !atoms.is_empty()
+                        && candidate["polarity"].as_array().map(Vec::len) == Some(atoms.len())
+                })
                 && candidate["witness"]["trust"] == "untrusted"))
         && candidate["admission_credit"] == false
         && matches!(
@@ -649,14 +669,6 @@ pub(super) fn observe(
             true,
             "structural correspondence",
             json!({"joined":joined,"support":candidate["support"]}),
-        );
-    }
-    if matches!(event, "atom-map" | "polarity") {
-        return record(
-            "unsupported",
-            false,
-            "no atom map or polarity attachment",
-            json!({"map":candidate["atom_map"],"polarity":candidate["polarity"]}),
         );
     }
     // For stale trials the isolated copy is the observer's authority. It is
@@ -749,6 +761,10 @@ mod tests {
                 }
             );
             assert_eq!(rows[2]["status"], "unreached");
+            assert_eq!(
+                record["observed"]["first_failure"],
+                rows[usize::from(!absent)]
+            );
             assert_eq!(record["complete"], false);
             for (i, &(event, limit)) in LIMITS.iter().enumerate() {
                 assert_eq!(

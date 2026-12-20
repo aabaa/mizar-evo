@@ -5,7 +5,6 @@ use mizar_atp::{
     observation::{self, extract},
 };
 use serde_json::{Value, json};
-use std::path::Path;
 
 // Keep a direct occurrence map from every encoded symbol and equality
 // back to its ordered operands, scoped binder and source formula.
@@ -305,7 +304,43 @@ fn x1_extract_variable_join() {
     assert!(correspondence("~(X1=X2)", "(X0 != X1)").is_some());
 }
 
-pub(super) fn attempt(binding: &Value, vampire: &Path) -> Result<Value, String> {
+// Map literal occurrences only in Vampire's own clausification steps.
+// A variable is local to its step. This is not the Kernel's atom numbering.
+fn clause_atoms(steps: &Value) -> Option<(Vec<Value>, Vec<bool>)> {
+    let mut atoms = vec![];
+    let mut positive = vec![];
+    for (id, step) in steps.as_object()? {
+        if step["origin"] != "cnf_transformation" {
+            continue;
+        }
+        fn ungroup(s: &str) -> Option<&str> {
+            s.trim().strip_prefix('(')?.strip_suffix(')').map(str::trim)
+        }
+        let mut clause = ungroup(step["formula"].as_str()?)?;
+        if clause.starts_with('(') {
+            let quantified = ungroup(clause)?.strip_prefix("! [")?;
+            clause = ungroup(quantified.split_once("] :")?.1)?;
+        }
+        for (index, literal) in clause.split('|').map(str::trim).enumerate() {
+            let (atom, sign) = if let Some(body) = literal.strip_prefix('~') {
+                (body.to_owned(), false)
+            } else {
+                (literal.replace(" != ", " = "), !literal.contains(" != "))
+            };
+            if atom.is_empty() || atom.contains(['!', '~', '&', '?', '>', '<', ':']) {
+                return None;
+            }
+            atoms.push(json!({"step":id,"literal":index,"atom":atom}));
+            positive.push(sign);
+        }
+    }
+    (!atoms.is_empty()).then_some((atoms, positive))
+}
+
+pub(super) fn attempt(
+    binding: &Value,
+    search: impl FnOnce(&str) -> std::io::Result<observation::Capture>,
+) -> Result<Value, String> {
     // Reserve a conservative factor for the FOF guards, indexed sites
     // and scoped maps before constructing the encoded problem.
     let source_nodes = binding["nodes"].as_u64().ok_or("missing source count")?;
@@ -367,7 +402,7 @@ pub(super) fn attempt(binding: &Value, vampire: &Path) -> Result<Value, String> 
     )?;
     let input = observation::problem(&premises, &goal)?;
     let problem_hash = blake3::hash(input.as_bytes()).to_hex().to_string();
-    let output = observation::search(vampire, &input).map_err(|e| format!("Vampire: {e}"))?;
+    let output = search(&input).map_err(|e| format!("Vampire: {e}"))?;
     // Count lexical nodes before parsing. Include both encoded operands and
     // the untrusted trace, excluding whitespace and performance comments.
     let mut nodes = source_nodes * 16;
@@ -403,12 +438,14 @@ pub(super) fn attempt(binding: &Value, vampire: &Path) -> Result<Value, String> 
     let candidate = proof.and_then(|span| {
         let transformations=extract_sites(std::str::from_utf8(&output.stdout[span.clone()]).ok()?,&input,&symbols)?;
 
+        let (atoms, positive) = clause_atoms(&transformations)?;
         let digest=blake3::hash(&output.stdout[span.clone()]).to_hex().to_string();
         Some(json!({"transformations":transformations,"binding":binding,"applications":binding["applications"],"dependencies":binding["dependencies"],
             "formula_refs":symbols,"sites":sites,"input_blake3":problem_hash,
             "support":"conservative superset","witness":{"format":"TPTP FOF","stream":"backend.stdout",
             "start":span.start,"end":span.end,"blake3":digest,"trust":"untrusted"},
-            "exact_cnf_witness":"absent","atom_map":"unsupported","polarity":"unsupported",
+            "atom_map":atoms,"polarity":positive,"atom_source":"untrusted Vampire cnf_transformation literals",
+            "exact_cnf_witness":"absent","exact_cnf_atom_map":"unsupported","exact_cnf_polarity":"unsupported",
             "stage2_blocker":"no independent exact-CNF witness consumer","admission_credit":false,
             "independent_evidence":"absent/unmeasured"}))
     });
@@ -432,14 +469,15 @@ pub(super) fn attempt(binding: &Value, vampire: &Path) -> Result<Value, String> 
 pub(super) fn inject(parent: &Value, event: &str) -> Value {
     use mizar_atp::backend::BackendObservedResult::{Sat, Unknown, Unsat};
     let raw = parent["backend"]["stdout"].as_str().unwrap_or_default();
-    let witness = &parent["candidate"]["witness"];
-    let span = witness["start"].as_u64().zip(witness["end"].as_u64());
-    let proof = span.and_then(|(from, to)| raw.get(from as usize..to as usize));
     let (status, format, payload) = match event {
         "no-payload" => (Unsat, "TPTP FOF", ""),
         "truncate" | "unsupported-format" => {
+            let proof = raw
+                .find("% SZS output start Proof")
+                .and_then(|start| raw[start..].split_once("% SZS output end Proof"))
+                .map(|(body, _)| body.trim_end());
             let Some(proof) = proof.filter(|p| p.ends_with('.')) else {
-                return json!({"outcome":"unsupported","candidate":null,"reason":"missing proof attachment"});
+                return json!({"outcome":"unsupported","candidate":null,"reason":"missing delimited backend proof"});
             };
             if event == "truncate" {
                 (Unsat, "TPTP FOF", &proof[..proof.len() - 1])
@@ -453,6 +491,81 @@ pub(super) fn inject(parent: &Value, event: &str) -> Value {
         _ => return json!({"outcome":"unsupported","candidate":null}),
     };
     let outcome = observation::convert(status, format, payload, event == "consistency");
-    json!({"event":event,"outcome":outcome,"candidate":null,"termination":"exited","format":format,
+    json!({"event":event,"injected":true,"outcome":outcome,"candidate":null,"termination":"exited","format":format,
            "payload_octets":payload.len(),"status":format!("{status:?}")})
+}
+
+#[test]
+fn x1_backend_defects_precede_extraction() {
+    let proof = "% SZS output start Proof\nfof(f1,plain,p).";
+    let parent =
+        json!({"candidate":null,"backend":{"stdout":format!("{proof}\n% SZS output end Proof\n")}});
+    for event in ["truncate", "unsupported-format"] {
+        let trial = json!({"family":8,"mutation":event,"oracle":"J"});
+        let record = super::plan::observe(&trial, "W1", &Value::Null, &parent, None, None);
+        assert_eq!(record["outcome"], "backend injection");
+        assert_eq!(record["pass"], true);
+        assert_eq!(record["observed"]["event"], event);
+        assert_eq!(
+            record["observed"]["payload_octets"],
+            proof.len() - usize::from(event == "truncate")
+        );
+        assert_eq!(record["observed"]["outcome"], "extraction-incomplete");
+    }
+}
+
+#[test]
+fn x1_clause_provenance() {
+    let steps = json!({"f2":{"origin":"cnf_transformation","formula":"(( ! [X1] : (~p(X1) | X1 != a | q(X1)) ))"}});
+    let (atoms, signs) = clause_atoms(&steps).unwrap();
+    assert_eq!(atoms[1], json!({"step":"f2","literal":1,"atom":"X1 = a"}));
+    assert_eq!(signs, [false, false, true]);
+    assert!(clause_atoms(&json!({})).is_none());
+
+    // The original proof streams are retained outside the repository.
+    if let Some(root) = std::env::var_os("X1_RETAINED_EXPERIMENT") {
+        let trials = super::plan::inventory();
+        for run in ["W1", "W2", "C", "V"] {
+            let load = |path: &str| -> Value {
+                let path = std::path::Path::new(&root).join(path);
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+            };
+            for index in [1, 3, 5, 7, 9, 11] {
+                let trial = &trials[index];
+                let spool = load(&format!("{run}/spool/{index}.json"));
+                assert_eq!(spool["trial"], *trial);
+                let snapshot = load(spool["authority"]["path"].as_str().unwrap());
+                let binding = &snapshot["result"][trial["target"].as_str().unwrap()];
+                let raw = load(&format!("{run}/backend/{index}.json"));
+                let stdout = raw["stdout"].as_str().unwrap().as_bytes();
+                let proposal = attempt(binding, |input| {
+                    assert_eq!(input, raw["input"]);
+                    Ok(observation::Capture {
+                        stdout: stdout.to_vec(),
+                        stderr: raw["stderr"].as_str().unwrap().as_bytes().to_vec(),
+                        exit: raw["exit"].as_i64().map(|code| code.try_into().unwrap()),
+                        limited: raw["truncated"].as_bool().unwrap(),
+                    })
+                })
+                .unwrap();
+                assert_eq!(proposal["backend"], raw);
+                let obs = super::plan::observe(trial, run, binding, &proposal, None, None);
+                assert_eq!(obs["complete"], true, "{run}/{index}");
+                let c = &proposal["candidate"];
+                assert_eq!(c["exact_cnf_witness"], "absent");
+                assert_eq!(c["formula_refs"], raw["symbols"]);
+                let offset = |field: &str| c["witness"][field].as_u64().unwrap() as usize;
+                let proof = &stdout[offset("start")..offset("end")];
+                assert_eq!(
+                    c["witness"]["blake3"],
+                    blake3::hash(proof).to_hex().to_string()
+                );
+                assert!(c["polarity"].as_array().unwrap().contains(&json!(false)));
+                println!(
+                    "{}",
+                    json!({"run":run,"index":index,"observation":obs,"candidate":c})
+                );
+            }
+        }
+    }
 }
