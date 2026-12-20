@@ -929,6 +929,8 @@ mod comment_metadata {
         existence proof take z; thus thesis; end; uniqueness proof ";
     const LATER: &str = "func Later: later(z) -> set equals ident(z); ";
     const AFTER: &str = "theorem After: for z being set holds ident(z) = z by IdDef;";
+    const FIRST: &str =
+        "definition\nfunc First: f -> T means it = z;\nexistence;\nuniqueness proof\n";
 
     fn owner(ast: &SurfaceAst, kind: SyntaxKind, start: usize) -> Option<SyntaxKind> {
         ast.node_views()
@@ -938,6 +940,197 @@ mod comment_metadata {
                     .any(|n| n.syntax_kind() == kind && n.range().start == start)
             })
             .map(|n| n.syntax_kind())
+    }
+
+    #[test]
+    fn uniqueness_local_alias_preserves_the_proof_and_following_functor() {
+        use SyntaxKind::*;
+        let fixture = PackageFixture::new();
+        for (body, kind) in [
+            ("set y = x;", SetStatement),
+            ("type A = T;", TypeAliasDeclaration),
+        ] {
+            let text = format!("{FIRST}{body}\nend;\nend;\n");
+            let (output, _) = capture(&fixture, &text);
+            assert!(output.diagnostics.is_empty(), "{text}");
+            let ast = output.ast.unwrap();
+            let proof = ast
+                .node_views()
+                .find(|n| n.syntax_kind() == ProofBlock)
+                .unwrap();
+            assert_eq!(proof.range().end, text.find("end;").unwrap() + 3);
+            let children = proof.child_views().collect::<Vec<_>>();
+            assert_eq!(children.len(), 3);
+            assert_eq!(children[1].syntax_kind(), kind);
+            assert_eq!(
+                &text[children[1].range().start..children[1].range().end],
+                body
+            );
+        }
+
+        // The quantified binder inside the type argument needs the import
+        // prelude or a preceding alias in both lookahead and the real parse.
+        let alias = "type A = Family[{x where x is set : for y being E holds x = y}];";
+        for (prelude, start, parent) in [
+            ("import alpha, beta;", "definition", DefinitionBlockItem),
+            (
+                "import alpha, beta;",
+                "theorem Law: thesis proof",
+                ProofBlock,
+            ),
+            ("type E = set;", "theorem Law: thesis proof", ProofBlock),
+        ] {
+            let text = format!("{prelude} {start} {alias} end;");
+            fixture.write("src/recovery.miz", &text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            assert_eq!(
+                owner(&ast, TypeAliasDeclaration, text.find(alias).unwrap()),
+                Some(parent)
+            );
+        }
+        for body in [
+            "type A = T;\nlet x be T;\nassume x = x;",
+            "type A = T;\n@show_type(x)\n@eval(x)\n@show_resolution let x be T;\nassume x = x;",
+            "@show_type(x)\n@eval(x)\n@[mark] type A = T;\n@eval(x)\n@show_type(x)\n\
+             @show_resolution let x be T;\n@[mark] assume x = x;",
+            "@show_resolution let x be T;\n@eval(x)\ntype A = T;\n@show_type(x)\n@[mark] assume x = x;",
+        ] {
+            let text = format!(
+                "import alpha, beta;\ntheorem Before: z = z;\n{FIRST}Seen: z = z;\n\
+                {body}\nthus Done: x = x by Before;\nend;\nfunc Later: g -> T equals z;\nend;\ntheorem After: z = z;\n"
+            );
+            let (output, _) = capture(&fixture, &text);
+            assert!(
+                output.diagnostics.is_empty(),
+                "{text} {:?}",
+                output.diagnostics
+            );
+            let ast = output.ast.unwrap();
+            let alias = text.find("type A").unwrap();
+            let parent = if body.contains("@[mark] type") {
+                AnnotatedStatement
+            } else {
+                ProofBlock
+            };
+            assert_eq!(owner(&ast, TypeAliasDeclaration, alias), Some(parent));
+            for (kind, start, parent) in [
+                (ConclusionStatement, "thus Done", ProofBlock),
+                (FunctorDefinition, "func Later", DefinitionBlockItem),
+                (TheoremItem, "theorem After", ItemList),
+            ] {
+                assert_eq!(owner(&ast, kind, text.find(start).unwrap()), Some(parent));
+            }
+        }
+    }
+
+    #[test]
+    fn uniqueness_recovery_keeps_empty_diagnostic_arguments_in_the_proof() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::DiagnosticCode;
+        use mizar_syntax::{SurfaceNodeKind, SyntaxRecoveryKind};
+        let fixture = PackageFixture::new();
+        for (body, kind, missing) in [
+            ("set u =", SetStatement, Some(80)),
+            ("@eval(x)", StandaloneDiagnosticAnnotation, None),
+            ("@eval()", StandaloneDiagnosticAnnotation, Some(78)),
+            ("@show_type()", StandaloneDiagnosticAnnotation, Some(83)),
+        ] {
+            let text = format!("{FIRST}{body}\nend;\nend;\n");
+            fixture.write("src/recovery.miz", &text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            let ast = output.ast.unwrap();
+            assert_eq!(owner(&ast, kind, 72), Some(ProofBlock), "{text}");
+            for (kind, end) in [
+                (ProofBlock, text.find("end;").unwrap() + 3),
+                (DefinitionBlockItem, text.len() - 1),
+            ] {
+                assert_eq!(
+                    ast.node_views()
+                        .find(|n| n.syntax_kind() == kind)
+                        .unwrap()
+                        .range()
+                        .end,
+                    end
+                );
+            }
+            let errors = ast
+                .node_views()
+                .filter_map(|n| match n.kind() {
+                    SurfaceNodeKind::ErrorRecovery(k) => Some((*k, n.range().start)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                errors,
+                missing
+                    .map(|at| (SyntaxRecoveryKind::MissingTerm, at))
+                    .as_slice()
+            );
+            assert_eq!(output.diagnostics.is_empty(), missing.is_none());
+            if let (StandaloneDiagnosticAnnotation, Some(at)) = (kind, missing) {
+                assert_eq!(output.diagnostics.len(), 1);
+                assert_eq!(
+                    output.diagnostics[0].code,
+                    DiagnosticCode::Syntax("malformed_term_expression".into())
+                );
+                assert_eq!(owner(&ast, ErrorRecovery, at), Some(kind));
+            }
+        }
+
+        let text = format!(
+            "import alpha, beta;\ntheorem Before: z = z;\n{FIRST}Seen: z = z;\n\
+             @show_resolution let x be T;\nassume x = x;\nthus Done: x = x by Before;\n\
+             @eval()\nend;\nfunc Later: g -> T equals z;\nend;\ntheorem After: z = z;\n"
+        );
+        fixture.write("src/recovery.miz", &text);
+        let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+        assert_eq!(output.diagnostics.len(), 1);
+        let ast = output.ast.unwrap();
+        for (kind, start, parent) in [
+            (AnnotatedStatement, "@show_resolution", ProofBlock),
+            (StandaloneDiagnosticAnnotation, "@eval", ProofBlock),
+            (FunctorDefinition, "func Later", DefinitionBlockItem),
+            (TheoremItem, "theorem After", ItemList),
+        ] {
+            assert_eq!(owner(&ast, kind, text.find(start).unwrap()), Some(parent));
+        }
+    }
+
+    #[test]
+    fn uniqueness_recovery_returns_the_fresh_definition_prefix() {
+        use SyntaxKind::*;
+        use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+        use mizar_syntax::{SurfaceNodeKind, SyntaxRecoveryKind};
+        let fixture = PackageFixture::new();
+        for (body, code) in [
+            ("set u =", "malformed_term_expression"),
+            ("@[mark", "malformed_annotation"),
+        ] {
+            let text = format!("{FIRST}{body}\n@[fresh] definition end;\n");
+            let boundary = text.find("@[fresh]").unwrap();
+            fixture.write("src/recovery.miz", &text);
+            let output = run_frontend(&fixture, "src/recovery.miz", ProviderSchedule::InOrder);
+            assert!(output.diagnostics.iter().any(|d| d.code == DiagnosticCode::Syntax(code.into())
+                && matches!(d.location, DiagnosticLocation::SourceRange(r) if r.start == boundary)));
+            let ast = output.ast.unwrap();
+            assert_eq!(owner(&ast, DefinitionBlockItem, boundary), Some(ItemList));
+            assert_eq!(owner(&ast, Annotation, boundary), Some(DefinitionBlockItem));
+            for kind in [ProofBlock, DefinitionBlockItem] {
+                let block = ast.node_views().find(|n| n.syntax_kind() == kind).unwrap();
+                assert!(block.range().end <= boundary);
+                assert!(block.child_views().any(|n| matches!(
+                    n.kind(),
+                    SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingEnd)
+                ) && n.range().start == boundary
+                    && n.range().end == boundary));
+            }
+        }
     }
 
     // EN §§15.12, 16.8. A truncated proof also loses its source witness.
@@ -1445,6 +1638,14 @@ mod comment_metadata {
         let text =
             format!("{UNIQUENESS}let x be set; @[mark] assume H: z = z; {LATER}end; end; {AFTER}");
         check(&text, "@[mark]", true, ItemList);
+        for spare in ["", "end; "] {
+            let text = format!("{UNIQUENESS}type A = T; {LATER}end; {spare}{AFTER}");
+            let ast = check(&text, "type A", true, ItemList);
+            assert_eq!(
+                owner(&ast, TypeAliasDeclaration, UNIQUENESS.len()),
+                Some(DefinitionBlockItem)
+            );
+        }
 
         // EN §§21.2, 21.4.1. Even a later incomplete attachment invalidates
         // the lookahead at the first introduction, before any tokens move.

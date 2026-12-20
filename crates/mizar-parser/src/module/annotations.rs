@@ -5,6 +5,14 @@ impl Parser {
         &mut self,
         position: usize,
     ) -> ParsedAnnotationPrefix {
+        self.parse_annotations_at(position, false)
+    }
+
+    pub(super) fn parse_annotations_at(
+        &mut self,
+        position: usize,
+        stop_at_item: bool,
+    ) -> ParsedAnnotationPrefix {
         let mut children = Vec::new();
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
@@ -14,7 +22,10 @@ impl Parser {
             cursor = annotation.next_position;
             children.push(annotation.id);
             recovery_nodes.extend(annotation.recovery_nodes);
-            if !made_progress {
+            // A broken prefix can stop exactly at the next item's annotations.
+            if !made_progress
+                || (stop_at_item && !recovery_nodes.is_empty() && self.is_item_start_at(cursor))
+            {
                 break;
             }
         }

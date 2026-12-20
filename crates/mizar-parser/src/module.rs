@@ -319,7 +319,7 @@ impl Parser {
     }
 
     fn parse_statement_item_or_placeholder(&mut self, position: usize) -> ParsedItem {
-        let statement = self.parse_statement_at(position);
+        let statement = self.parse_statement_at(position, None);
         let Some(statement) = statement else {
             return self.parse_deferred_statement_placeholder_item(position);
         };
@@ -335,14 +335,22 @@ impl Parser {
         }
     }
 
-    fn parse_statement_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+    fn parse_statement_at(
+        &mut self,
+        position: usize,
+        local_alias: Option<usize>,
+    ) -> Option<ParsedTypeNode> {
         if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
             return Some(annotation);
         }
 
-        let prefix = self.parse_leading_annotations_at(position);
+        let prefix = self.parse_annotations_at(position, true);
+        let statement = if Some(prefix.next_position) == local_alias {
+            self.parse_type_alias_at(prefix.next_position, true)
+        } else {
+            self.parse_statement_core_at(prefix.next_position)
+        };
         if prefix.next_position > position {
-            let statement = self.parse_statement_core_at(prefix.next_position);
             return Some(self.finish_annotated_type_node(
                 position,
                 prefix,
@@ -352,7 +360,7 @@ impl Parser {
             ));
         }
 
-        self.parse_statement_core_at(position)
+        statement
     }
 
     fn parse_statement_core_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
@@ -2652,16 +2660,25 @@ impl Parser {
             && self.block_ends[cursor - 1].is_some_and(|end| end < self.request.tokens.len());
         let leading_let =
             uniqueness && self.first_unclosed.is_none() && self.is_reserved_word_at(cursor, "let");
+        let unclosed_definition = stop_at_definition_content_start
+            && self.first_unclosed.is_some_and(|opener| opener < cursor);
         let mut local_end = false;
         while cursor < self.request.tokens.len() {
-            if self.is_end_keyword_at(cursor)
-                || self.is_item_start_at(cursor)
+            let head = self.skip_annotations(cursor);
+            let alias = self.is_type_alias_start_at(head);
+            if alias {
+                if unclosed_definition || (!local_end && !self.has_local_reasoning_end(cursor)) {
+                    break;
+                }
+                local_end = true;
+            } else if self.is_end_keyword_at(cursor)
+                || self.is_top_level_keyword_at(head)
                 || self.is_case_branch_keyword_at(cursor)
             {
                 break;
-            }
-            if stop_at_definition_content_start && self.is_definition_content_start_at(cursor) {
-                let head = self.skip_annotations(cursor);
+            } else if stop_at_definition_content_start
+                && self.is_definition_content_start_at(cursor)
+            {
                 let introduction = self.is_reserved_word_at(head, "let")
                     || self.is_reserved_word_at(head, "assume");
                 if !uniqueness
@@ -2675,14 +2692,14 @@ impl Parser {
                     } else {
                         head
                     };
-                    if !self.has_local_uniqueness_end(start) {
+                    if !self.has_local_reasoning_end(start) {
                         break;
                     }
                     local_end = true;
                 }
             }
 
-            if let Some(statement) = self.parse_statement_at(cursor) {
+            if let Some(statement) = self.parse_statement_at(cursor, alias.then_some(head)) {
                 cursor = statement.next_position;
                 children.push(statement.id);
                 recovery_nodes.extend(statement.recovery_nodes);
@@ -2714,15 +2731,19 @@ impl Parser {
         cursor
     }
 
-    fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
+    fn has_local_reasoning_end(&mut self, start: usize) -> bool {
         let recovering = self.first_unclosed.is_some();
         let mut depth = 0;
         let mut case_head = None;
         let mut in_labels = false;
+        let mut statement_head = start;
         let mut next = start;
         while next < self.request.tokens.len() {
             let cursor = next;
             next += 1;
+            if cursor == statement_head || self.is_semicolon_at(cursor - 1) {
+                statement_head = self.skip_annotations(cursor);
+            }
             // Check complete attachments in this pass. Host recovery can
             // otherwise scan the same malformed identifier tail at each token.
             if recovering && !in_labels && self.is_reserved_symbol_at(cursor, "@[") {
@@ -2797,15 +2818,18 @@ impl Parser {
                 continue;
             }
 
-            // Check the diagnostic's nonempty delimiters here. The statement
-            // parser owns the term and leaves the following statement untouched.
-            if (depth == 0 || recovering)
-                && self.is_standalone_diagnostic_annotation_start_at(cursor)
-                && self
-                    .predicate_parentheses_end_at(cursor + 1)
-                    .is_none_or(|(close, _)| close == cursor + 2)
-            {
-                return false;
+            // Matched delimiters bound even an empty argument. The statement
+            // reader diagnoses the missing term. Keep the stricter veto when
+            // using a damaged suffix to certify an earlier introduction.
+            if self.is_standalone_diagnostic_annotation_start_at(cursor) {
+                if let Some((close, _)) = self.predicate_parentheses_end_at(cursor + 1) {
+                    if recovering && cursor > start && close == cursor + 2 {
+                        return false;
+                    }
+                    statement_head = close + 1;
+                } else if depth == 0 || recovering {
+                    return false;
+                }
             }
 
             let tokens = &self.request.tokens;
@@ -2829,6 +2853,15 @@ impl Parser {
                 }
             }
 
+            // A local alias can follow a block opener, a semicolon or a
+            // standalone diagnostic. Never cross a partial declaration.
+            if cursor == statement_head && self.is_type_alias_start_at(cursor) {
+                let Some(end) = self.local_type_alias_end(cursor) else {
+                    return false;
+                };
+                next = end;
+                continue;
+            }
             // Inspect the actual keyword once, even after a chain of annotations.
             if tokens[cursor].kind == ParserTokenKind::ReservedWord
                 && !matches!(tokens[cursor].text.as_ref(), "let" | "assume")
@@ -2839,9 +2872,60 @@ impl Parser {
             }
             if self.opens_recovery_block_at(cursor) {
                 depth += 1;
+                statement_head = next;
             }
         }
         false
+    }
+
+    fn is_type_alias_start_at(&self, head: usize) -> bool {
+        self.is_reserved_word_at(head, "type") && self.is_identifier_at(head + 1)
+    }
+
+    fn local_type_alias_end(&mut self, head: usize) -> Option<usize> {
+        if !self.is_reserved_symbol_at(head + 2, "=") {
+            return None;
+        }
+        let mut start = head;
+        let mut end = head + 3;
+        while !self.is_semicolon_at(end) {
+            if end >= self.request.tokens.len()
+                || self.request.tokens[end].kind == ParserTokenKind::ErrorRecovery
+                || self.is_end_keyword_at(end)
+                || self.is_item_start_at(end)
+                || self.is_definition_content_core_start_at(end)
+                || self.is_case_branch_keyword_at(end)
+                || self.opens_recovery_block_at(end)
+            {
+                return None;
+            }
+            // Quantified binders in type arguments consult earlier imports
+            // and alias names in parse_required_type_expression_at.
+            if self.is_reserved_word_at(end, "being") || self.is_reserved_word_at(end, "be") {
+                start = 0;
+            }
+            end += 1;
+        }
+        // Isolate the trial so malformed type arguments cannot recover into
+        // the next statement or leave nodes or diagnostics in the real parse.
+        let mut trial = Parser::new(crate::ParseRequest::new(
+            self.request.source_id,
+            self.request.edition.clone(),
+            self.request.tokens[start..=end].to_vec(),
+            Vec::new(),
+        ));
+        trial.add_token_nodes();
+        let diagnostics = trial.diagnostics.len();
+        trial.template_definition_depth = self.template_definition_depth;
+        trial.fixity = std::mem::take(&mut self.fixity);
+        trial.predicate_templates = std::mem::take(&mut self.predicate_templates);
+        let alias = trial.parse_type_alias_at(head - start, true);
+        self.predicate_templates = trial.predicate_templates;
+        self.fixity = trial.fixity;
+        (alias?.next_position == trial.request.tokens.len()
+            && trial.diagnostics.len() == diagnostics
+            && trial.events.recovery_node_ids().is_empty())
+        .then_some(end + 1)
     }
 
     fn parse_required_statement_semicolon(
@@ -9226,6 +9310,9 @@ impl Parser {
             cursor += 1;
         } else if cursor < self.request.tokens.len()
             && !self.is_definition_content_synchronization_boundary_at(cursor)
+            // A missing proof close can return a definition alias here.
+            && !(kind == SurfaceNodeKind::CorrectnessCondition
+                && self.is_type_alias_start_at(self.skip_annotations(cursor)))
         {
             self.diagnose_malformed_term_expression(cursor, unexpected_message);
             if let Some(recovery) = self.recover_malformed_definition_content_tail(cursor) {
@@ -18253,9 +18340,7 @@ impl Parser {
     }
 
     fn item_head_position(&self, position: usize) -> Option<usize> {
-        if self.is_top_level_keyword_at(position)
-            || self.is_reserved_word_at(position, "type") && self.is_identifier_at(position + 1)
-        {
+        if self.is_top_level_keyword_at(position) || self.is_type_alias_start_at(position) {
             return Some(position);
         }
         let head = self.skip_annotations(position);
