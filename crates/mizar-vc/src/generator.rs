@@ -1820,9 +1820,10 @@ pub fn generate_source_algorithm_postconditions(
             let kind = syntax.kind.as_str();
             let valid = match formula.kind {
                 CoreFormulaKind::Equals { left, right } => {
-                    let [l, _, r] = syntax.children.as_slice() else {
+                    let [l, op, r] = syntax.children.as_slice() else {
                         return Err(invalid());
                     };
+                    let op = tree.node(*op).ok_or_else(invalid)?;
                     for (edge, term) in [(*l, left), (*r, right)] {
                         let expression = tree.node(edge).ok_or_else(invalid)?;
                         let row = core.terms().get(term).ok_or_else(invalid)?;
@@ -1833,11 +1834,21 @@ pub fn generate_source_algorithm_postconditions(
                         }
                     }
                     kind == "BuiltinPredicateApplication"
+                        && op.kind.as_str()
+                            == r#"Token(SurfaceToken { kind: ReservedSymbol, text: "=" })"#
+                        && op.children.is_empty()
                 }
                 CoreFormulaKind::Not(inner) => {
+                    let [op, child] = syntax.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    let op = tree.node(*op).ok_or_else(invalid)?;
                     let row = core.formulas().get(inner).ok_or_else(invalid)?;
                     kind == "PrefixFormula(Not)"
-                        && syntax.children.last() == Some(&checked_source(&row.source, false)?)
+                        && op.kind.as_str()
+                            == r#"Token(SurfaceToken { kind: ReservedWord, text: "not" })"#
+                        && op.children.is_empty()
+                        && *child == checked_source(&row.source, false)?
                 }
                 CoreFormulaKind::TypePred { .. } => {
                     site == result_site
@@ -2028,6 +2039,7 @@ pub fn generate_source_algorithm_postconditions(
     let mut reads = BTreeMap::new();
     let mut names = BTreeMap::new();
     let mut statements = Vec::new();
+    let mut formula_roots = BTreeMap::new();
     if let Some(source) = core.algorithm_source() {
         let lookup = |id| source.node(id).ok_or_else(invalid);
         let definition = lookup(owner)?;
@@ -2083,6 +2095,28 @@ pub fn generate_source_algorithm_postconditions(
                     Some("IfStatement" | "WhileStatement") => node.children.len() == 1,
                     _ => false,
                 },
+                // Every expression is consumed below. The only supported prefix
+                // is a single Not at its root, never an extra or nested edge.
+                "FormulaExpression" => {
+                    let [root] = node.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    formula_roots.insert(site, *root).is_none()
+                }
+                "PrefixFormula(Not)" => parent_kind == Some("FormulaExpression"),
+                kind if kind.starts_with("Prefix") || kind.starts_with("BinaryFormula") => false,
+                "BuiltinPredicateApplication" => {
+                    matches!(
+                        parent_kind,
+                        Some("FormulaExpression" | "PrefixFormula(Not)")
+                    )
+                }
+                r#"Token(SurfaceToken { kind: ReservedSymbol, text: "=" })"# => {
+                    parent_kind == Some("BuiltinPredicateApplication")
+                }
+                r#"Token(SurfaceToken { kind: ReservedWord, text: "not" })"# => {
+                    parent_kind == Some("PrefixFormula(Not)")
+                }
                 _ => true,
             };
             if !valid {
@@ -2150,6 +2184,13 @@ pub fn generate_source_algorithm_postconditions(
         }
         Ok(())
     };
+    let mut check_formula = |expression, id| {
+        let formula = core.formulas().get(id).ok_or_else(invalid)?;
+        if formula_roots.remove(&expression) != Some(checked_source(&formula.source, false)?) {
+            return Err(invalid());
+        }
+        Ok(())
+    };
     let mut available = inputs.clone();
     let mut assertions = BTreeMap::new();
     let mut visible = parameters.iter().collect::<Vec<_>>();
@@ -2169,19 +2210,42 @@ pub fn generate_source_algorithm_postconditions(
             matches!(current.kind, CoreAlgorithmStmtKind::AssignLocal { .. }),
         )?;
         if let Some(source) = core.algorithm_source() {
-            let kind = match current.kind {
-                CoreAlgorithmStmtKind::Return(_) => "ReturnStatement",
-                CoreAlgorithmStmtKind::If { .. } => "IfStatement",
-                CoreAlgorithmStmtKind::While { .. } => "WhileStatement",
-                CoreAlgorithmStmtKind::Assert { .. } => "AssertStatement",
-                CoreAlgorithmStmtKind::Let { .. } => "VariableDeclaration",
-                CoreAlgorithmStmtKind::AssignLocal { .. } => "AssignmentStatement",
-                CoreAlgorithmStmtKind::Snapshot { .. } => "SnapshotStatement",
+            let syntax = source.node(site).ok_or_else(invalid)?;
+            let kind = match (&current.kind, syntax.children.as_slice()) {
+                (CoreAlgorithmStmtKind::Return(_), _) => "ReturnStatement",
+                (CoreAlgorithmStmtKind::If { condition, .. }, [_, guard, _, _, _, _, _, _]) => {
+                    check_formula(*guard, *condition)?;
+                    "IfStatement"
+                }
+                (
+                    CoreAlgorithmStmtKind::While {
+                        condition,
+                        invariants,
+                        ..
+                    },
+                    [_, guard, _, clause, _, _, _],
+                ) => {
+                    let clause = source.node(*clause).ok_or_else(invalid)?;
+                    let [_, invariant, _] = clause.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    if clause.kind.as_str() != "LoopInvariantClause" {
+                        return Err(invalid());
+                    }
+                    check_formula(*guard, *condition)?;
+                    check_formula(*invariant, invariants[0])?;
+                    "WhileStatement"
+                }
+                (CoreAlgorithmStmtKind::Assert { formula }, [_, expression, _]) => {
+                    check_formula(*expression, *formula)?;
+                    "AssertStatement"
+                }
+                (CoreAlgorithmStmtKind::Let { .. }, _) => "VariableDeclaration",
+                (CoreAlgorithmStmtKind::AssignLocal { .. }, _) => "AssignmentStatement",
+                (CoreAlgorithmStmtKind::Snapshot { .. }, _) => "SnapshotStatement",
                 _ => return Err(invalid()),
             };
-            if statements[index] != site
-                || source.node(site).ok_or_else(invalid)?.kind.as_str() != kind
-            {
+            if statements[index] != site || syntax.kind.as_str() != kind {
                 return Err(invalid());
             }
         }
@@ -2434,19 +2498,9 @@ pub fn generate_source_algorithm_postconditions(
             let [_, expression] = clause.children.as_slice() else {
                 return Err(invalid());
             };
-            let expression = source.node(*expression).ok_or_else(invalid)?;
-            let [site] = expression.children.as_slice() else {
-                return Err(invalid());
-            };
-            let id = *ensures.next().ok_or_else(invalid)?;
-            let formula = core.formulas().get(id).ok_or_else(invalid)?;
-            if expression.kind.as_str() != "FormulaExpression"
-                || *site != checked_source(&formula.source, false)?
-            {
-                return Err(invalid());
-            }
+            check_formula(*expression, *ensures.next().ok_or_else(invalid)?)?;
         }
-        if ensures.next().is_some() {
+        if ensures.next().is_some() || !formula_roots.is_empty() {
             return Err(invalid());
         }
         // Bind even zero-clause sets and equal-width edits to the checked tree.

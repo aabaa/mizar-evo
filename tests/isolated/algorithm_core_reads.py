@@ -22,6 +22,20 @@ impl CoreIr {
         self.algorithms.get_mut(CoreAlgorithmId::new(0)).unwrap().contracts.ensures.swap(0, 1);
     }
 
+    pub fn strip_statement_not(&mut self) {
+        let first = self.algorithms.get(CoreAlgorithmId::new(0)).unwrap().statements[0];
+        let root = match &mut self.algorithm_statements.get_mut(first).unwrap().kind {
+            CoreAlgorithmStmtKind::Assert { formula } => formula,
+            CoreAlgorithmStmtKind::If { condition, .. } => condition,
+            _ => panic!(),
+        };
+        let CoreFormulaKind::Not(inner) = self.formulas.get(*root).unwrap().kind else { panic!() };
+        assert_eq!(root.index() + 1, self.formulas.len());
+        Arc::make_mut(&mut self.formulas.entries).pop();
+        self.source_map.formula_sources.remove(root).unwrap();
+        *root = inner;
+    }
+
     pub fn swap_return_keys(&mut self) {
         let returns = self.algorithm_statements.iter()
             .filter(|(_, s)| matches!(s.kind, CoreAlgorithmStmtKind::Return(_)))
@@ -120,6 +134,25 @@ fn native_algorithm_rejects_post_lowering_redirects() {
         assert!(save(&core).is_some());
         assert!(save(&altered).is_none());
         eprintln!("{case} offset={offset} term={index}: intact Open, redirect refused by generation and replay");
+    }
+    for body in ["assert not x = x; return y;", "if not x = y do return x; else return y; end;"] {
+        let text = format!("definition let x,y be object; algorithm ridge(x,y) -> object ensures result = x do {body} end; end;");
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let retained = adapter.publisher().storage().get(&handle).unwrap();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let mut core = genuine_algorithm_core(retained.ast.as_ref().unwrap(), &module);
+        let generate = |c: &mizar_core::core_ir::CoreIr| generate_source_algorithm_postconditions(c, source.snapshot,
+            &GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2), &VcSchemaVersion::new(ALGORITHM_VC_V2));
+        let set = generate(&core).unwrap();
+        assert_eq!(set.vcs().len(), 2);
+        assert!(set.vcs().iter().all(|v| v.status == VcStatus::Open));
+        core.strip_statement_not();
+        assert_eq!(generate(&core).unwrap_err(), "algorithms.postcondition.unsupported_core", "{body}");
     }
     for second in ["y", "x"] {
         let text = format!("definition let x,y be object; algorithm probe(x,y) -> object ensures result = x ensures result = {second} do if x = y do return x; else return y; end; end; end;");
