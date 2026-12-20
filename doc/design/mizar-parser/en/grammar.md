@@ -668,7 +668,9 @@ not have a trailing type head. For task-13 active fixtures, bare lowercase
 attribute-like bodies such as `empty` are also kept as `AttributeTestChain`
 when no trailing type head can form a `TypeExpression`; uppercase or
 type-argument-bearing bodies such as `T` remain `TypeExpression` surfaces.
-This is a syntactic preservation rule, not resolver classification.
+A single `Identifier` before a formula boundary after `is` or `is not` uses
+the template type parser to preserve a `TypeHead` under `TypeExpression`.
+Resolution determines the role and scope of the name (§3.3).
 
 `PredicateApplication` preserves ordinary and mixed chains as source-ordered `PredicateSegment` children. A segment holds left/right term lists, optional negation, and either a `PredicateHead` or direct fixed `=` / `<>` token, never a `BuiltinPredicateApplication` child. Reserved `in` is a direct `PredicateHead` token, with optional `NamespacePath` and dot for `core.in`. An unchained plain binary primitive keeps the compact historical `BuiltinPredicateApplication` shape without semantic selection. Task 13's rejection of mixed chains such as `a < b = c` is historical. Adjacency and overload validity remain resolver-owned, and task 31 now represents `template_args`.
 

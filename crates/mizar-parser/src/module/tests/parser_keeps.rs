@@ -584,14 +584,11 @@ fn parser_keeps_template_required_type_fallback_single_token_and_ambiguity_bound
         assertion_tokens,
         Vec::new(),
     ));
-    assert!(assertion_output.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == SyntaxDiagnosticCode::MalformedTypeExpression
-            && diagnostic.primary == assertion_type_range
-    }));
+    assert!(assertion_output.diagnostics.is_empty());
     let assertion_ast = assertion_output
         .ast
-        .expect("is-assertion near miss should retain a recovered AST");
-    assert!(!assertion_ast.nodes().iter().any(|node| {
+        .expect("a bare formal is a type head in an is assertion");
+    assert!(assertion_ast.nodes().iter().any(|node| {
         node.range == assertion_type_range && matches!(node.kind, SurfaceNodeKind::TypeHead)
     }));
 

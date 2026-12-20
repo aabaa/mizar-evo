@@ -3186,6 +3186,64 @@ fn parser_parses_primary_terms_in_type_and_attribute_arguments() {
 }
 
 #[test]
+fn bare_type_formal_in_inhab_assertion() {
+    use super::super::FormulaOperandContext;
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    // Enter at the formula so theorem-header recovery cannot mask the assertion.
+    for boundary in [
+        "proof",
+        "and",
+        "if",
+        "otherwise",
+        "do",
+        "ensures",
+        "being",
+        "for",
+    ] {
+        let (ast, diagnostics) = run_step5a8_private_path(
+            &[
+                ("theorem", ReservedWord),
+                ("Inhab", Identifier),
+                ("[", ReservedSymbol),
+                ("T", Identifier),
+                ("]", ReservedSymbol),
+                (":", ReservedSymbol),
+                ("ex", ReservedWord),
+                ("y", Identifier),
+                ("being", ReservedWord),
+                ("object", ReservedWord),
+                ("st", ReservedWord),
+                ("y", Identifier),
+                ("is", ReservedWord),
+                ("T", Identifier),
+                (boundary, ReservedWord),
+            ],
+            |parser| {
+                let formula = parser
+                    .parse_formula_expression_at(6, FormulaOperandContext::Ordinary)
+                    .unwrap();
+                assert_eq!(formula.next_position, 14);
+                formula.id
+            },
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let assertion = ast.node_views().find_map(|v| v.as_is_assertion()).unwrap();
+        let body = assertion
+            .child_views()
+            .last()
+            .unwrap()
+            .as_type_expression()
+            .unwrap();
+        let head = body.child_views().next().unwrap().as_type_head().unwrap();
+        assert_eq!(
+            view_token_text(head.child_views().next().unwrap()),
+            Some("T")
+        );
+    }
+}
+
+#[test]
 fn parser_parses_atomic_formula_placeholder_payloads() {
     let source_id = source_id(45);
     let output = parse(ParseRequest::new(

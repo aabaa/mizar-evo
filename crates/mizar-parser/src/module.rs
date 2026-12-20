@@ -10665,13 +10665,29 @@ impl Parser {
             cursor += 1;
         }
 
+        // Keep the template fallback to one identifier. Enclosing productions
+        // can also end the formula before their own keywords.
+        let after = cursor + 1;
+        let parse_type = if self.is_identifier_at(cursor)
+            && (self.is_formula_expression_boundary_at(after)
+                || self.is_formula_quantifier_at(after)
+                || self.is_algorithm_header_clause_start_at(after)
+                || self.is_algorithm_declaration_tail_boundary_at(after)
+                || ["and", "if", "otherwise", "do"]
+                    .iter()
+                    .any(|word| self.is_reserved_word_at(after, word)))
+        {
+            Self::parse_template_type_expression_at
+        } else {
+            Self::parse_type_expression_at
+        };
         if self.should_parse_bare_attribute_test_body_at(cursor)
             && let Some(body) = self.parse_attribute_test_chain_at(cursor)
         {
             children.push(body.id);
             recovery_nodes.extend(body.recovery_nodes);
             cursor = body.next_position;
-        } else if let Some(body) = self.parse_type_expression_at(cursor) {
+        } else if let Some(body) = parse_type(self, cursor) {
             children.push(body.id);
             recovery_nodes.extend(body.recovery_nodes);
             cursor = body.next_position;

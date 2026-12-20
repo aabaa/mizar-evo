@@ -191,8 +191,12 @@ same-source/environment inputs whose algorithm `var` / `const` comma recognition
 changes scope bindings and duplicate-name diagnostics, and may change lexically
 disambiguated tokens. The probe stops at its exact declaration-tail
 discriminator without scanning initializer/type text. Key shape/storage are unchanged;
-the parser seam version remains owned by the AST cache key; its current value
-and invalidation reason are recorded in the [parsing owner](parsing.md#bare-algorithm-failure-cache-namespace).
+the AST cache key owns the parser seam version.
+
+`MIZAR_PARSER_CACHE_KEY_VERSION` is `mizar-parser/surface-ast-v39`. A bare
+identifier after `is` or `is not` can now produce a type head instead of
+recovery for the same tokens. Versions 37 and 38 are assigned to #238 and
+#221 respectively. See [earlier versions](parsing.md#bare-algorithm-failure-cache-namespace).
 
 `SurfaceAstCacheKey` combines the token-stream content hash, parser seam cache
 version, parser-input hash, and edition. Parser seams expose their version
