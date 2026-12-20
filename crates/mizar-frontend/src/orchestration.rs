@@ -2675,6 +2675,338 @@ mod tests {
         );
     }
 
+    fn z3_frontend(
+        text: &str,
+        error: Option<(SyntaxDiagnosticCode, &str)>,
+    ) -> FrontendOutput<mizar_syntax::SurfaceAst> {
+        use mizar_parser::{ParserToken, ParserTokenKind as P};
+        let fixture = PackageFixture::new();
+        fixture.write("src/p1.miz", text);
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let run = || {
+            frontend
+                .run(
+                    fixture.request("src/p1.miz"),
+                    &InMemorySessionIdAllocator::new(),
+                )
+                .unwrap()
+        };
+        let out = run();
+        let replay = run();
+        assert_eq!(out.ast, replay.ast);
+        assert_eq!(out.diagnostics, replay.diagnostics);
+        assert_eq!(out.cache_keys, replay.cache_keys);
+
+        let tokens = out
+            .tokens
+            .tokens
+            .iter()
+            .map(|t| {
+                let spelling = &text[t.span.start..t.span.end];
+                assert_eq!(t.text.as_ref(), spelling);
+                let kind = match spelling {
+                    "definition" | "let" | "be" | "pred" | "theorem" | "implies" | "end" | "do"
+                    | "reserve" | "for" | "set" | "assume" | "that" | "thesis" | "and"
+                    | "contradiction" | "given" | "being" | "such" | "take" => P::ReservedWord,
+                    "(" | ")" | "[" | "]" | "," | ":" | ";" | "=" => P::ReservedSymbol,
+                    "0" => P::Numeral,
+                    _ => P::Identifier,
+                };
+                ParserToken::new(kind, spelling, t.span)
+            })
+            .collect();
+        let direct = mizar_parser::parse(mizar_parser::ParseRequest::new(
+            out.source.source_id,
+            Edition::new("2026"),
+            tokens,
+            vec![],
+        ));
+        assert_eq!(direct.ast, out.ast);
+        match (
+            error,
+            direct.diagnostics.as_slice(),
+            out.diagnostics.as_slice(),
+        ) {
+            (None, [], []) => assert!(
+                out.ast
+                    .as_ref()
+                    .unwrap()
+                    .nodes()
+                    .iter()
+                    .all(|n| !n.recovered && !matches!(n.kind, SurfaceNodeKind::ErrorRecovery(_)))
+            ),
+            (Some((code, key)), [d], [f]) => {
+                assert_eq!(d.code, code);
+                assert_eq!(f.class, DiagnosticClass::Syntax);
+                assert_eq!(f.code, DiagnosticCode::Syntax(key.into()));
+                assert_eq!(f.location, DiagnosticLocation::SourceRange(d.primary));
+                assert_eq!(f.secondary, d.secondary);
+            }
+            other => panic!("unexpected diagnostics {other:?}"),
+        }
+        assert_eq!(out.cache_keys.ast.is_some(), out.ast.is_some());
+        if let Some(current) = &out.cache_keys.ast {
+            assert_eq!(
+                current.parser_version.version.as_ref(),
+                "mizar-parser/surface-ast-v37"
+            );
+            let mut old = current.clone();
+            old.parser_version.version = "mizar-parser/surface-ast-v36".into();
+            assert_ne!(current.stable_hash(), old.stable_hash());
+        }
+        out
+    }
+
+    fn z3_children<'a, const N: usize>(
+        ast: &'a mizar_syntax::SurfaceAst,
+        parent: mizar_syntax::SurfaceNodeView<'a>,
+        expected: [(mizar_syntax::SyntaxKind, usize, usize); N],
+    ) -> [mizar_syntax::SurfaceNodeView<'a>; N] {
+        let children = parent.child_views().collect::<Vec<_>>();
+        assert_eq!(children.len(), N);
+        for (child, (kind, start, end)) in children.iter().zip(expected) {
+            assert_eq!(child.syntax_kind(), kind);
+            assert_eq!(
+                child.range(),
+                SourceRange {
+                    source_id: ast.source_id,
+                    start,
+                    end
+                }
+            );
+            assert_eq!(
+                ast.node_views()
+                    .filter(|n| n.id() != ast.root().unwrap())
+                    .flat_map(|n| n.children())
+                    .filter(|&&id| id == child.id())
+                    .count(),
+                1
+            );
+        }
+        children.try_into().unwrap()
+    }
+
+    fn z3_header(ast: &mizar_syntax::SurfaceAst, name: &str, start: usize) {
+        use mizar_syntax::SyntaxKind::*;
+        assert!(
+            !ast.node_views()
+                .any(|n| n.syntax_kind() == TemplateArguments)
+        );
+        let headers: Vec<_> = ast
+            .node_views()
+            .filter(|n| n.syntax_kind() == TemplateLoci)
+            .collect();
+        assert_eq!(headers.len(), 1);
+        let [_, locus, _] = z3_children(
+            ast,
+            headers[0],
+            [
+                (Token, start, start + 1),
+                (TemplateLocus, start + 1, start + 2),
+                if headers[0].range().end == start + 3 {
+                    (Token, start + 2, start + 3)
+                } else {
+                    (ErrorRecovery, start + 2, start + 2)
+                },
+            ],
+        );
+        let [ident] = z3_children(ast, locus, [(Token, start + 1, start + 2)]);
+        let token = ident.as_token().unwrap();
+        assert_eq!(token.kind, mizar_syntax::SurfaceTokenKind::Identifier);
+        assert_eq!(token.text.as_ref(), name);
+    }
+
+    #[test]
+    fn z3_p1_d1() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend(
+            "definition let P be pred(Nat); theorem S[P]: P(0) implies P(0); end;",
+            None,
+        );
+        let ast = out.ast.unwrap();
+        let block = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == DefinitionBlockItem)
+            .unwrap();
+        let [_, _, item, _, _] = z3_children(
+            &ast,
+            block,
+            [
+                (Token, 0, 10),
+                (TemplateParameter, 11, 30),
+                (TheoremItem, 31, 63),
+                (Token, 64, 67),
+                (Token, 67, 68),
+            ],
+        );
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 31, 38),
+                (Token, 39, 40),
+                (TemplateLoci, 40, 43),
+                (Token, 43, 44),
+                (FormulaExpression, 45, 62),
+                (Token, 62, 63),
+            ],
+        );
+        z3_header(&ast, "P", 40);
+    }
+
+    #[test]
+    fn z3_p1_d4() {
+        use mizar_syntax::{SyntaxKind::*, SyntaxRecoveryKind};
+        let out = z3_frontend(
+            "definition let P be pred(Nat); theorem S[P: P(0) implies P(0); theorem Next: 0 = 0; end;",
+            Some((
+                SyntaxDiagnosticCode::MalformedTypeExpression,
+                "malformed_type_expression",
+            )),
+        );
+        let ast = out.ast.unwrap();
+        let span = |start, end| SourceRange {
+            source_id: ast.source_id,
+            start,
+            end,
+        };
+        assert_eq!(
+            out.diagnostics[0].location,
+            DiagnosticLocation::SourceRange(span(42, 43))
+        );
+        assert_eq!(
+            out.diagnostics[0].secondary,
+            [SourceAnchor::Range(span(40, 41))]
+        );
+        let block = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == DefinitionBlockItem)
+            .unwrap();
+        let [_, _, item, next, _, _] = z3_children(
+            &ast,
+            block,
+            [
+                (Token, 0, 10),
+                (TemplateParameter, 11, 30),
+                (TheoremItem, 31, 62),
+                (TheoremItem, 63, 83),
+                (Token, 84, 87),
+                (Token, 87, 88),
+            ],
+        );
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 31, 38),
+                (Token, 39, 40),
+                (TemplateLoci, 40, 42),
+                (Token, 42, 43),
+                (FormulaExpression, 44, 61),
+                (Token, 61, 62),
+            ],
+        );
+        z3_header(&ast, "P", 40);
+        let errors: Vec<_> = ast
+            .node_views()
+            .filter(|n| n.syntax_kind() == ErrorRecovery)
+            .collect();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].kind(),
+            &SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::UnmatchedOpeningDelimiter)
+        );
+        assert_eq!(errors[0].range(), span(42, 42));
+        z3_children(
+            &ast,
+            next,
+            [
+                (Token, 63, 70),
+                (Token, 71, 75),
+                (Token, 75, 76),
+                (FormulaExpression, 77, 82),
+                (Token, 82, 83),
+            ],
+        );
+    }
+
+    #[test]
+    fn z3_p1_t2() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend("theorem S[Q]: 0 = 0;", None);
+        let ast = out.ast.unwrap();
+        let list = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == ItemList)
+            .unwrap();
+        let [item] = z3_children(&ast, list, [(TheoremItem, 0, 20)]);
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 0, 7),
+                (Token, 8, 9),
+                (TemplateLoci, 9, 12),
+                (Token, 12, 13),
+                (FormulaExpression, 14, 19),
+                (Token, 19, 20),
+            ],
+        );
+        z3_header(&ast, "Q", 9);
+        assert!(
+            !ast.node_views()
+                .any(|n| n.syntax_kind() == TemplateParameter)
+        );
+    }
+
+    #[test]
+    fn z3_p1_c1() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend(
+            include_str!("../../../tests/miz/pass/parser/pass_parser_simple_statements_001.miz"),
+            None,
+        );
+        let ast = out.ast.unwrap();
+        assert!(
+            !ast.node_views()
+                .any(|n| n.kind() == &SurfaceNodeKind::ClaimBlockItem)
+        );
+        let set = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == SetStatement && n.range().start == 161)
+            .unwrap();
+        let [_, equating, _] = z3_children(
+            &ast,
+            set,
+            [(Token, 161, 164), (Equating, 165, 174), (Token, 174, 175)],
+        );
+        let claim = equating.child_views().next().unwrap().as_token().unwrap();
+        assert_eq!(claim.kind, mizar_syntax::SurfaceTokenKind::Identifier);
+        assert_eq!(claim.text.as_ref(), "claim");
+    }
+
+    #[test]
+    fn z3_p1_c2() {
+        let out = z3_frontend(
+            "claim C do theorem S[Q]: 0 = 0; end;",
+            Some((
+                SyntaxDiagnosticCode::UnrecoverableInput,
+                "unrecoverable_input",
+            )),
+        );
+        assert_eq!(out.tokens.tokens[0].kind, TokenKind::Identifier);
+        assert!(out.ast.is_none());
+        assert_eq!(
+            out.diagnostics[0].location,
+            DiagnosticLocation::SourceRange(SourceRange {
+                source_id: out.source.source_id,
+                start: 32,
+                end: 35,
+            })
+        );
+        assert!(out.diagnostics[0].secondary.is_empty());
+    }
+
     #[test]
     fn real_parser_frontend_maps_malformed_formula_diagnostic_key() {
         let fixture = PackageFixture::new();
@@ -2980,7 +3312,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v37");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +3366,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v37",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +3448,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v37"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3164,7 +3496,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v37",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3240,7 +3572,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v37"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +3631,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v37"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

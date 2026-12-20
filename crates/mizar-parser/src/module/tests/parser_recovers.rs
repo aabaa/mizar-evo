@@ -1,4 +1,88 @@
+use super::parser_parses::{z3_children, z3_parse};
 use super::*;
+
+#[test]
+fn z3_p1_d3() {
+    use mizar_syntax::SyntaxKind::*;
+    let ast = z3_parse(
+        "definition let P be pred(Nat); theorem S[]: P(0) implies P(0); theorem Next: 0 = 0; end;",
+        "definition let P be pred ( Nat ) ; theorem S [ ] : P ( 0 ) implies P ( 0 ) ; theorem Next : 0 = 0 ; end ;",
+    );
+    let block = ast
+        .node_views()
+        .find(|n| n.syntax_kind() == DefinitionBlockItem)
+        .unwrap();
+    let [_, _, item, next, _, _] = z3_children(
+        &ast,
+        block,
+        [
+            (Token, 0, 10),
+            (TemplateParameter, 11, 30),
+            (TheoremItem, 31, 62),
+            (TheoremItem, 63, 83),
+            (Token, 84, 87),
+            (Token, 87, 88),
+        ],
+    );
+    z3_children(
+        &ast,
+        next,
+        [
+            (Token, 63, 70),
+            (Token, 71, 75),
+            (Token, 75, 76),
+            (FormulaExpression, 77, 82),
+            (Token, 82, 83),
+        ],
+    );
+    let [_, _, h, _, _, _] = z3_children(
+        &ast,
+        item,
+        [
+            (Token, 31, 38),
+            (Token, 39, 40),
+            (TemplateLoci, 40, 42),
+            (Token, 42, 43),
+            (FormulaExpression, 44, 61),
+            (Token, 61, 62),
+        ],
+    );
+    let [_, locus, _] = z3_children(
+        &ast,
+        h,
+        [(Token, 40, 41), (TemplateLocus, 41, 41), (Token, 41, 42)],
+    );
+    z3_children(&ast, locus, [(ErrorRecovery, 41, 41)]);
+}
+
+#[test]
+fn z3_p1_t3() {
+    use mizar_syntax::SyntaxKind::*;
+    let ast = z3_parse("theorem S[]: 0 = 0;", "theorem S [ ] : 0 = 0 ;");
+    let list = ast
+        .node_views()
+        .find(|n| n.syntax_kind() == ItemList)
+        .unwrap();
+    let [item] = z3_children(&ast, list, [(TheoremItem, 0, 19)]);
+    let [_, _, h, _, _, _] = z3_children(
+        &ast,
+        item,
+        [
+            (Token, 0, 7),
+            (Token, 8, 9),
+            (TemplateLoci, 9, 11),
+            (Token, 11, 12),
+            (FormulaExpression, 13, 18),
+            (Token, 18, 19),
+        ],
+    );
+    let [_, locus, _] = z3_children(
+        &ast,
+        h,
+        [(Token, 9, 10), (TemplateLocus, 10, 10), (Token, 10, 11)],
+    );
+    z3_children(&ast, locus, [(ErrorRecovery, 10, 10)]);
+}
 
 #[test]
 fn parser_recovers_to_draft_theorem_preserving_modifier_span() {

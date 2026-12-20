@@ -3046,6 +3046,12 @@ impl Parser {
         if self.is_identifier_at(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
+            if self.is_reserved_symbol_at(cursor, "[") {
+                let loci = self.parse_template_loci_at(cursor);
+                cursor = loci.next_position;
+                children.push(loci.id);
+                recovery_nodes.extend(loci.recovery_nodes);
+            }
         } else {
             self.diagnose_malformed_term_expression(cursor, "expected theorem label");
             self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
@@ -15380,6 +15386,11 @@ impl Parser {
 
     fn looks_like_theorem_item_after_role(&self, role: usize) -> bool {
         let label_or_colon = role + 1;
+        if self.is_identifier_at(label_or_colon)
+            && self.is_reserved_symbol_at(label_or_colon + 1, "[")
+        {
+            return true;
+        }
         if self.is_reserved_symbol_at(label_or_colon, ":")
             || self.can_start_formula_at(label_or_colon)
         {

@@ -323,6 +323,16 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
+## Z3 Parser P1 Cache Assessment
+
+The real parser key advances from `mizar-parser/surface-ast-v36` to
+`mizar-parser/surface-ast-v37`. Replay under v36 returned keyed recovery
+trees for all six bracketed theorem and lemma inputs (D1–D4, T2–T3).
+For identical tokens and parser inputs, P1 places `TemplateLoci` on the
+item and changes ranges and diagnostics. Reusing v36 could return the old
+recovery tree. Replay under v37 preserves the exact headerless T1 tree.
+The token namespace, key format, storage policy and public API are unchanged.
+
 ## Retained cache-key storage
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` and

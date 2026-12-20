@@ -249,6 +249,15 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
+## Z3 Parser P1 Cache Assessment
+
+実パーサーのキーを `mizar-parser/surface-ast-v36` から
+`mizar-parser/surface-ast-v37` に更新する。v36 で再実行すると、角括弧付きの
+定理・補題 6 件（D1–D4、T2–T3）すべてで回復木にキーが付いた。同じトークンと
+パーサー入力でも、P1 では項の直下に `TemplateLoci` が入り、範囲と診断が変わる。
+v36 を再利用すると古い回復木が返り得る。リストのない T1 は v37 でも構文木が
+完全に一致した。トークンの名前空間、キー形式、保存方針、公開 API は変わらない。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と

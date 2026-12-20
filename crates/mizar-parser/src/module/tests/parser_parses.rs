@@ -1,4 +1,166 @@
 use super::*;
+use mizar_syntax::{SurfaceAst, SurfaceNodeView, SyntaxKind as K};
+
+pub(super) fn z3_parse(text: &str, spellings: &str) -> SurfaceAst {
+    let id = source_id(1);
+    let mut cursor = 0;
+    let tokens = spellings
+        .split_whitespace()
+        .map(|word| {
+            let kind = match word {
+                "definition" | "let" | "be" | "type" | "pred" | "lemma" | "theorem" | "for"
+                | "being" | "holds" | "implies" | "end" => ParserTokenKind::ReservedWord,
+                "0" => ParserTokenKind::Numeral,
+                "[" | "]" | "," | ":" | ";" | "(" | ")" | "=" => ParserTokenKind::ReservedSymbol,
+                _ => ParserTokenKind::Identifier,
+            };
+            let start = text.len() - text[cursor..].trim_start().len();
+            cursor = start + word.len();
+            assert_eq!(&text[start..cursor], word);
+            token(id, kind, word, start, cursor)
+        })
+        .collect();
+    assert_eq!(cursor, text.len());
+    let parser =
+        crate::grammar::Parser::new(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+    for (role, t) in parser.request.tokens.iter().enumerate() {
+        if matches!(t.text.as_ref(), "theorem" | "lemma") {
+            assert!(parser.looks_like_theorem_item_after_role(role));
+        }
+    }
+    assert!(parser.diagnostics.is_empty());
+    let output = parser.parse();
+    let ast = output.ast.unwrap();
+    let recoveries: Vec<_> = ast
+        .node_views()
+        .filter_map(|n| match n.kind() {
+            SurfaceNodeKind::ErrorRecovery(kind) => Some((*kind, n.range())),
+            _ => None,
+        })
+        .collect();
+    if let Some(close) = text.find("[]").map(|i| i + 1) {
+        let [d] = output.diagnostics.as_slice() else {
+            panic!("{:?}", output.diagnostics)
+        };
+        assert_eq!(d.code, SyntaxDiagnosticCode::MalformedTermExpression);
+        assert_eq!(d.primary, range(id, close, close + 1));
+        assert!(d.secondary.is_empty());
+        assert_eq!(
+            recoveries,
+            [(SyntaxRecoveryKind::MissingTerm, range(id, close, close))]
+        );
+    } else {
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        assert!(recoveries.is_empty() && ast.nodes().iter().all(|n| !n.recovered));
+    }
+    assert_eq!(
+        ast.node_views()
+            .filter(|n| n.syntax_kind() == K::TemplateLoci)
+            .count(),
+        usize::from(text.contains('['))
+    );
+    assert!(
+        !ast.node_views()
+            .any(|n| n.syntax_kind() == K::TemplateArguments)
+    );
+    ast
+}
+
+pub(super) fn z3_children<'a, const N: usize>(
+    ast: &'a SurfaceAst,
+    parent: SurfaceNodeView<'a>,
+    expected: [(K, usize, usize); N],
+) -> [SurfaceNodeView<'a>; N] {
+    let children = parent.child_views().collect::<Vec<_>>();
+    assert_eq!(children.len(), N);
+    for (child, (kind, start, end)) in children.iter().zip(expected) {
+        assert_eq!(child.syntax_kind(), kind);
+        assert_eq!(child.range(), range(ast.source_id, start, end));
+        assert_eq!(
+            ast.node_views()
+                .filter(|n| n.syntax_kind() != K::Root)
+                .flat_map(|n| n.children())
+                .filter(|&&id| id == child.id())
+                .count(),
+            1
+        );
+    }
+    children.try_into().unwrap()
+}
+
+#[test]
+fn z3_p1_d2() {
+    use K::*;
+    let ast = z3_parse(
+        "definition let A be type; let P be pred(A); lemma L[A,P]: for x being A holds (P(x) implies P(x)); end;",
+        "definition let A be type ; let P be pred ( A ) ; lemma L [ A , P ] : for x being A holds ( P ( x ) implies P ( x ) ) ; end ;",
+    );
+    let block = ast
+        .node_views()
+        .find(|n| n.syntax_kind() == DefinitionBlockItem)
+        .unwrap();
+    let [_, _, _, lemma, _, _] = z3_children(
+        &ast,
+        block,
+        [
+            (Token, 0, 10),
+            (TemplateParameter, 11, 25),
+            (TemplateParameter, 26, 43),
+            (LemmaItem, 44, 98),
+            (Token, 99, 102),
+            (Token, 102, 103),
+        ],
+    );
+    let [_, _, header, _, _, _] = z3_children(
+        &ast,
+        lemma,
+        [
+            (Token, 44, 49),
+            (Token, 50, 51),
+            (TemplateLoci, 51, 56),
+            (Token, 56, 57),
+            (FormulaExpression, 58, 97),
+            (Token, 97, 98),
+        ],
+    );
+    let [_, a, _, p, _] = z3_children(
+        &ast,
+        header,
+        [
+            (Token, 51, 52),
+            (TemplateLocus, 52, 53),
+            (Token, 53, 54),
+            (TemplateLocus, 54, 55),
+            (Token, 55, 56),
+        ],
+    );
+    for (locus, start, name) in [(a, 52, "A"), (p, 54, "P")] {
+        let [ident] = z3_children(&ast, locus, [(Token, start, start + 1)]);
+        assert_eq!(view_token_text(ident), Some(name));
+    }
+}
+
+#[test]
+fn z3_p1_t1() {
+    use K::*;
+    let ast = z3_parse("theorem S: 0 = 0;", "theorem S : 0 = 0 ;");
+    let list = ast
+        .node_views()
+        .find(|n| n.syntax_kind() == ItemList)
+        .unwrap();
+    let [item] = z3_children(&ast, list, [(TheoremItem, 0, 17)]);
+    z3_children(
+        &ast,
+        item,
+        [
+            (Token, 0, 7),
+            (Token, 8, 9),
+            (Token, 9, 10),
+            (FormulaExpression, 11, 16),
+            (Token, 16, 17),
+        ],
+    );
+}
 
 #[test]
 fn parser_parses_export_prelude_and_visibility_items() {
