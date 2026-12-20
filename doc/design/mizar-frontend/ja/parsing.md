@@ -266,4 +266,4 @@ bare failはnamespacev8、expr型はv9、Binderのset右辺/括弧内/再帰本�
 
 反復節、unsafe 節、タプル代入、文字列付き fail のため parser cache は `mizar-parser/surface-ast-v36` を使った。v35 は連続する混在 predicate head を扱った。v34 は通常の `in`、混在 chain、snapshot と claim 構文の廃止を扱った。v33 は Boolean オプション名の `replay` から `evidence` への変更を区別した。予約語表は字句環境の fingerprint にも含まれる。
 
-現在のパーサーキャッシュは [`mizar-parser/surface-ast-v46`](./cache_key.md#z3-parser-p1-cache-assessment) を使う。
+現在のパーサーキャッシュは [`mizar-parser/surface-ast-v49`](./cache_key.md#z3-parser-p1-cache-assessment) を使う。

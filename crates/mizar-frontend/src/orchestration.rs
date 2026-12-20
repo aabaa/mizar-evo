@@ -2748,7 +2748,7 @@ mod tests {
         if let Some(current) = &out.cache_keys.ast {
             assert_eq!(
                 current.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v46"
+                "mizar-parser/surface-ast-v49"
             );
             let mut old = current.clone();
             for version in [
@@ -3972,7 +3972,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v46");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v49");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -4026,7 +4026,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v46",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v49",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -4108,7 +4108,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v46"
+                "mizar-parser/surface-ast-v49"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -4156,7 +4156,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v46",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v49",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -4232,7 +4232,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v46"
+            "mizar-parser/surface-ast-v49"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -4291,7 +4291,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v46"
+            "mizar-parser/surface-ast-v49"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

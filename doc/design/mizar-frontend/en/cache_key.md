@@ -348,9 +348,17 @@ named inputs, and recovery for forbidden `do`/`end` pairs and invalid prefixes.
 All 2,069 previously diagnostic-free outputs were byte-identical.
 The separate lexical-frame capture changed on 1,930 inputs.
 
+Round 4 advances the parser to `mizar-parser/surface-ast-v49`. Replaying
+`reserve x for expr;` and `type X=expr;` with the retained tokens and
+parser inputs reproduced each v46 key, but round 4 changed the AST bytes
+and added one diagnostic per input. The new lexing plan version separates
+fresh token keys. The parser version also invalidates the old trees when
+the token hash is held fixed.
+
 Allocations are v36 base, v37 #238, v38 #221, v39 #242, v40 #208,
 v41 #242-fix1, v42 #221-fix6, v43 #208-fix5, v44 #238-fix2,
-v45 #208-fix6 and v46 #238-fix3.
+v45 #208-fix6, v46 #238-fix3, v47 #208, v48 reserved for #208-fix8
+and v49 #238-fix4.
 
 ## Retained cache-key storage
 

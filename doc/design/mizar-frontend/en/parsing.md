@@ -389,4 +389,4 @@ Bare fail required namespacev8, expr types v9 and Binder set/grouped/body roots 
 
 The parser cache used `mizar-parser/surface-ast-v36` for repeated and unsafe clauses, tuple writes and literal failure. Version 35 covered contiguous mixed predicate heads; v34 covered ordinary `in`, mixed chains and removal of the snapshot and claim productions. Version 33 separated inputs because the Boolean option key changed from `replay` to `evidence` even for identical parser inputs. Reserved-word membership also enters the lexical environment fingerprint.
 
-The current parser cache uses [`mizar-parser/surface-ast-v46`](./cache_key.md#z3-parser-p1-cache-assessment).
+The current parser cache uses [`mizar-parser/surface-ast-v49`](./cache_key.md#z3-parser-p1-cache-assessment).
