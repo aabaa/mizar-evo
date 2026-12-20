@@ -139,7 +139,8 @@ pub struct MizarParserSeam;
 `SurfaceAst` と `SyntaxDiagnostic` は `mizar-syntax` が所有する。公開の `MizarParserSeam::parse` は、復号・合成したものを含め、渡されたトークン列を常に `mizar_parser::parse` に渡す。
 `ParserSeam::parse_from_lexer` の引数はクレート内部に限定し、オーケストレーションだけが自身の字句解析結果を渡す。
 実 seam はトークンの種別・綴り・範囲を保持して `mizar_parser::parse_lexed` に渡し、ソース上の修飾子の回復処理を有効にする。
-[パーサーの字句検査](../../mizar-parser/ja/grammar.md#責務)に違反するトークンが一つでもあれば、リクエスト全体を `mizar_parser::parse` で処理する。
+[パーサーの字句検査](../../mizar-parser/ja/grammar.md#責務)では、範囲が接する箇所で最長一致が成立するか、またその文脈で字句解析器が指定の回復トークンを生成し得るかも確認する。
+範囲間の隙間にあるソースのバイト列は推定しない。違反が一つでもあれば、元のリクエスト全体を `mizar_parser::parse` で処理する。
 どちらの経路もパーサーの出力をそのまま返す。既定の実装は custom seam と stub seam の `parse` を呼ぶ。
 `StubParserSeam` は source-to-token coordinator 経路のために残り、`ast = None` と空の診断リストを返す。`ParserInputs` は、Step 3 の後にフロントエンドがアクティブ字句環境とエディションから導出する。トップレベルのコーディネータの呼び出し側は、これを渡さない。`ParserSeam::cache_key_version` は `SurfaceAstCacheKey` の parser component を供給する。`MizarParserSeam` と `StubParserSeam` は明示的な version を使い、custom seam は override しない限り保守的な custom-seam version を継承する。
 

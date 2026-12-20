@@ -169,74 +169,181 @@ pub fn parse(request: ParseRequest) -> ParseOutput {
 }
 
 /// Parse frontend lexer output, enabling source-specific modifier recovery.
-/// Checks source identity, ordered non-overlapping byte ranges, and lexer
-/// kinds and spellings. Any violation sends the entire request to [`parse`].
-/// The request has no source text or lexicon to verify provenance. Supply
-/// original lexer tokens and use [`parse`] for independent constructions.
+/// Checks source identity, ordered non-overlapping byte ranges, token kinds
+/// and spellings, maximal matches at touching boundaries, and whether the
+/// frontend can emit each recovery token in context. Any violation sends
+/// the entire original request to [`parse`]. Gaps and the active lexicon
+/// cannot be authenticated here. Use [`parse`] for independent constructions.
 pub fn parse_lexed(request: ParseRequest) -> ParseOutput {
-    use ParserTokenKind::*;
-    use mizar_lexer as lexer;
-
-    for (i, token) in request.tokens.iter().enumerate() {
-        let previous = request.tokens[..i].last();
-        let span = token.span;
-        let text = token.text.as_ref();
-        if span.source_id != request.source_id
-            || span.end.checked_sub(span.start) != Some(text.len())
-            || previous.is_some_and(|prev| prev.span.end > span.start)
-            || text.is_empty()
-        {
-            return parse(request);
-        }
-        let valid = match token.kind {
-            Identifier => lexer::is_identifier(text),
-            ReservedWord => lexer::is_reserved_word(text),
-            // The parameter prefix in an attribute such as X-adj is contextual.
-            ReservedSymbol if text == "-" => {
-                previous.is_some_and(|prev| {
-                    prev.span.end == span.start
-                        && (matches!(prev.kind, Identifier | Numeral)
-                            || (prev.kind == ReservedSymbol && prev.text.as_ref() == ")"))
-                }) && request
-                    .tokens
-                    .get(i + 1)
-                    .is_some_and(|next| next.span.start == span.end)
-            }
-            ReservedSymbol => lexer::is_reserved_symbol(text),
-            Numeral => lexer::is_numeral(text),
-            UserSymbol => {
-                lexer::is_user_symbol_spelling(text)
-                    && !lexer::is_reserved_word(text)
-                    && (text == "." || !lexer::is_reserved_symbol(text))
-            }
-            StringLiteral => {
-                lexer::is_string_literal_spelling(text) && !text.contains(['\r', '\n'])
-            }
-            // A rejected annotation name keeps the same spelling as a marker.
-            ErrorRecovery
-                if request.tokens.len() == 1
-                    || text.chars().count() == 1
-                    || lexer::is_numeral(text)
-                    || text == "@["
-                    || (text.starts_with(['\'', '"'])
-                        && !lexer::is_string_literal_spelling(text)) =>
-            {
-                true
-            }
-            AnnotationMarker | ErrorRecovery => text.strip_prefix('@').is_some_and(|name| {
-                let mut chars = name.chars();
-                chars.next().is_some_and(lexer::is_identifier_start)
-                    && chars.all(lexer::is_identifier_continue)
-            }),
-            LexemeRun | Unknown => false,
-        };
-        if !valid {
-            return parse(request);
-        }
+    if !lexer_stream(&request) {
+        return parse(request);
     }
     let mut parser = grammar::Parser::new(request);
     parser.lexed = true;
     parser.parse()
+}
+
+fn lexer_stream(request: &ParseRequest) -> bool {
+    use ParserTokenKind::*;
+    use mizar_lexer as lexer;
+
+    let mut end = 0;
+    for token in &request.tokens {
+        let span = token.span;
+        if span.source_id != request.source_id
+            || span.start < end
+            || span.end.checked_sub(span.start) != Some(token.text.len())
+            || token.text.is_empty()
+        {
+            return false;
+        }
+        end = span.end;
+    }
+
+    // A reserved prefix can span three tokens (|, -, >). Never fill gaps.
+    let mut buffer = String::new();
+    for run in request.tokens.chunk_by(|a, b| a.span.end == b.span.start) {
+        buffer.clear();
+        buffer.extend(run.iter().map(|t| t.text.as_ref()));
+        if request.string_required_context == StringRequiredContext::UniformForTest {
+            // This mode rejects even ordinary words and punctuation. It
+            // admits no user symbols, so the lexer can replay it exactly.
+            let raw = lexer::RawTokenStream::new(lexer::scan_raw_recoverable(&buffer).tokens);
+            let replay = lexer::disambiguate(
+                &raw,
+                &lexer::build_lexical_environment(&[], &[]).unwrap(),
+                &lexer::ParserLexContext::string_required(),
+                &lexer::build_scope_skeleton(&raw),
+            );
+            if replay.tokens.len() != run.len()
+                || replay.tokens.iter().zip(run).any(|(actual, supplied)| {
+                    actual.lexeme != supplied.text.as_ref()
+                        || !matches!(
+                            (actual.kind, supplied.kind),
+                            (lexer::TokenKind::StringLiteral, StringLiteral)
+                                | (lexer::TokenKind::ErrorRecovery, ErrorRecovery)
+                        )
+                })
+            {
+                return false;
+            }
+            continue;
+        }
+        for (i, token) in run.iter().enumerate() {
+            let previous = run[..i].last();
+            let next = run.get(i + 1);
+            let text = token.text.as_ref();
+            let rest = &buffer[token.span.start - run[0].span.start..];
+            let after = &rest[text.len()..];
+            let first = text.chars().next().unwrap();
+            if (text.ends_with(':') && after.starts_with(':'))
+                || lexer::longest_reserved_symbol_prefix(rest).is_some_and(|s| s.len() > text.len())
+                || ((lexer::is_identifier(text)
+                    || lexer::is_reserved_word(text)
+                    || token.kind == AnnotationMarker)
+                    && after.starts_with(lexer::is_identifier_continue))
+                || (lexer::is_numeral(text) && after.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                return false;
+            }
+
+            // A quoted argument after '(' or ',' is cut out before raw
+            // scanning. The planner skips escaped characters even when
+            // the disambiguator later rejects the escape.
+            let quoted = token.kind == StringLiteral
+                || (token.kind == ErrorRecovery && text.len() > first.len_utf8());
+            if quoted || text.contains(['\'', '"']) {
+                let mut prior = previous.and_then(|p| p.text.chars().next_back());
+                let mut planned = false;
+                for (start, ch) in text.char_indices() {
+                    if matches!(ch, '\'' | '"')
+                        && (matches!(prior, Some('(' | ','))
+                            || (prior.is_none() && quoted && token.span.start > 0))
+                    {
+                        let mut escaped = false;
+                        for (offset, c) in rest[start + 1..].char_indices() {
+                            if matches!(c, '\r' | '\n') {
+                                break;
+                            }
+                            if escaped {
+                                escaped = false;
+                            } else if c == '\\' {
+                                escaped = true;
+                            } else if c == ch {
+                                if start != 0 || offset + 2 != text.len() {
+                                    return false;
+                                }
+                                planned = true;
+                                break;
+                            }
+                        }
+                        if planned {
+                            break;
+                        }
+                    }
+                    prior = Some(ch);
+                }
+                if planned != quoted {
+                    return false;
+                }
+            }
+
+            let valid = match token.kind {
+                Identifier => lexer::is_identifier(text),
+                ReservedWord => lexer::is_reserved_word(text),
+                // A parameter prefix must touch both the hyphen and the
+                // start of an attribute candidate in the same raw run.
+                ReservedSymbol if text == "-" => {
+                    previous.is_some_and(|prev| {
+                        matches!(prev.kind, Identifier | Numeral)
+                            || (prev.kind == ReservedSymbol && prev.text.as_ref() == ")")
+                    }) && next.is_some_and(|t| {
+                        // A longer word can beat an attribute prefix (e in
+                        // x-end). A winning symbol shares its full spelling.
+                        matches!(t.kind, Identifier | ReservedWord)
+                            || (t.kind == UserSymbol
+                                && lexer::is_constructor_name_spelling(&t.text))
+                    })
+                }
+                ReservedSymbol => lexer::is_reserved_symbol(text),
+                Numeral => lexer::is_numeral(text),
+                UserSymbol => {
+                    lexer::is_user_symbol_spelling(text)
+                        && !lexer::is_reserved_word(text)
+                        && (text == "." || !lexer::is_reserved_symbol(text))
+                        // A digits-only raw run bypasses symbol lookup.
+                        && (!lexer::is_numeral(text)
+                            || previous.is_some_and(|p| !matches!(p.kind, AnnotationMarker | StringLiteral)
+                                && p.text.as_ref() != "@["
+                                && !(p.kind == ErrorRecovery && p.text.len() > 1)
+                                && p.text.ends_with(lexer::is_lexeme_run_char))
+                            || after.starts_with(lexer::is_lexeme_run_char))
+                }
+                AnnotationMarker => text.strip_prefix('@').is_some_and(|name| {
+                    let mut chars = name.chars();
+                    chars.next().is_some_and(lexer::is_identifier_start)
+                        && chars.all(lexer::is_identifier_continue)
+                }),
+                StringLiteral | ErrorRecovery if quoted => {
+                    lexer::is_string_literal_spelling(text) == (token.kind == StringLiteral)
+                }
+                ErrorRecovery => {
+                    // Raw unsupported input or no candidate in general mode.
+                    text.len() == first.len_utf8()
+                        && !lexer::is_layout(first)
+                        && !lexer::is_identifier_start(first)
+                        && !first.is_ascii_digit()
+                        && !lexer::is_reserved_symbol(text)
+                        && !(first == '@' && after.starts_with(lexer::is_identifier_start))
+                }
+                StringLiteral | LexemeRun | Unknown => false,
+            };
+            if !valid {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -252,6 +359,314 @@ mod tests {
     use mizar_syntax::{
         SurfaceNodeKind, SurfaceOperatorAssociativity, SyntaxDiagnosticCode, SyntaxRecoveryKind,
     };
+
+    // PR #221 re-audit 6, probe.rs. C1/touch and C1/errsemi are the two
+    // recorded witness requests. Cgap and Cword are the two controls.
+    #[test]
+    fn parse_lexed_audit_mutations() {
+        use ParserTokenKind::*;
+        use mizar_lexer as lexer;
+
+        let ids = InMemorySessionIdAllocator::new();
+        let id = ids.next_source_id(snapshot_id(1)).unwrap();
+        let foreign = ids.next_source_id(snapshot_id(1)).unwrap();
+        let env = lexer::build_lexical_environment(&[], &[]).unwrap();
+        let mut failures = Vec::new();
+        for seed in 0..27 {
+            let name = match seed {
+                24 => "Cutf".into(),
+                25 => "Cgap".into(),
+                26 => "Cword".into(),
+                _ => format!("C{seed}"),
+            };
+            let import = if seed == 1 || seed >= 24 {
+                ""
+            } else {
+                "import names; "
+            };
+            let visibility = ["", "public ", "private "][if seed < 24 { seed % 6 / 2 } else { 0 }];
+            let role = if seed < 24 && seed % 2 == 0 {
+                "theorem"
+            } else {
+                "lemma"
+            };
+            let prefix = match seed {
+                25 => "conditional x",
+                26 => "alternative",
+                _ => "conditional",
+            };
+            let source = format!(
+                "{import}definition {visibility}{prefix} {role} A: 0 = 0; lemma Good: 1 = 1; end;"
+            );
+            let offset = if seed == 24 { ":: π\n".len() } else { 0 };
+            let raw = lexer::scan_raw(&source).unwrap();
+            let stream = lexer::disambiguate(
+                &raw,
+                &env,
+                &lexer::ParserLexContext::general(),
+                &lexer::build_scope_skeleton(&raw),
+            );
+            let tokens = stream
+                .tokens
+                .iter()
+                .map(|t| {
+                    let kind = match t.kind {
+                        lexer::TokenKind::Identifier
+                            if t.lexeme == "conditional" && (6..24).contains(&seed) =>
+                        {
+                            UserSymbol
+                        }
+                        lexer::TokenKind::Identifier => Identifier,
+                        lexer::TokenKind::ReservedWord => ReservedWord,
+                        lexer::TokenKind::ReservedSymbol => ReservedSymbol,
+                        lexer::TokenKind::Numeral => Numeral,
+                        _ => panic!("{t:?}"),
+                    };
+                    token(
+                        id,
+                        kind,
+                        &t.lexeme,
+                        offset + t.span.start,
+                        offset + t.span.end,
+                    )
+                })
+                .collect();
+            let fixity = if (12..18).contains(&seed) {
+                vec![OperatorFixityEntry::prefix("conditional", 90)]
+            } else {
+                vec![]
+            };
+            let original = ParseRequest::new(id, Edition::new("2026"), tokens, fixity);
+            let p = original
+                .tokens
+                .iter()
+                .position(|a| matches!(a.text.as_ref(), "conditional" | "alternative"))
+                .unwrap();
+            let r = p + 1;
+            let n = original.tokens.len() - 1;
+            let labels = "unaligned exactOverlap zero short overlap far empty unknown uniform
+                wrongsource wrongrequest reversed wrongrole reserved numeral run bogussym
+                errletter errsemi merged split omit extra dup touch tailtouch later hide
+                compete utf fake swap opposite wrongenv badmarker badstring hyphen emptyvec
+                suffix junk otherword shortname duprole gap pre post";
+            for label in labels.split_whitespace() {
+                let mut request = original.clone();
+                let v = &mut request.tokens;
+                match label {
+                    "unaligned" => {
+                        v[0].span.start = 4;
+                        v[0].span.end = 4 + v[0].text.len();
+                    }
+                    "unknown" => v[n].kind = Unknown,
+                    "zero" => v[p].span.end = v[p].span.start,
+                    "short" => v[r].span.end -= 1,
+                    "exactOverlap" | "overlap" => v[n].span.start -= 2,
+                    "far" => v[n].span.end += 100,
+                    "empty" => v[n].text = "".into(),
+                    "uniform" => {
+                        request.string_required_context = StringRequiredContext::UniformForTest
+                    }
+                    "wrongsource" => v[n].span.source_id = foreign,
+                    "wrongrequest" => request.source_id = foreign,
+                    "reversed" => v[p].span.end = v[p].span.start - 1,
+                    "wrongrole" => v[r].kind = Identifier,
+                    "reserved" => v[p].kind = ReservedWord,
+                    "numeral" => v[p].kind = Numeral,
+                    "run" => v[0].kind = LexemeRun,
+                    "bogussym" => v[r].kind = UserSymbol,
+                    "errletter" => v[r + 1].kind = ErrorRecovery,
+                    "errsemi" => v[n].kind = ErrorRecovery,
+                    "merged" => {
+                        v[p].text = format!("conditional{}", v[r].text).into();
+                        v[p].span.end = v[r].span.end;
+                        v.remove(r);
+                    }
+                    "split" => {
+                        v[p].text = "cond".into();
+                        v[p].span.end -= 7;
+                        let mut a = v[p].clone();
+                        a.text = "itional".into();
+                        a.span.start += 4;
+                        a.span.end += 7;
+                        v.insert(r, a);
+                    }
+                    "omit" => {
+                        v.remove(r + 1);
+                    }
+                    "extra" => {
+                        let mut a = v[r + 1].clone();
+                        a.span.start = v[r].span.end;
+                        a.span.end = a.span.start + 1;
+                        v.insert(r + 1, a);
+                    }
+                    "dup" => v.push(v[n].clone()),
+                    "touch" => {
+                        let d = v[r].span.start - v[p].span.end;
+                        for a in &mut v[r..] {
+                            a.span.start -= d;
+                            a.span.end -= d;
+                        }
+                    }
+                    "tailtouch" => {
+                        v[r + 1].span.start -= 1;
+                        v[r + 1].span.end -= 1;
+                    }
+                    "later" => {
+                        v[n].span.start -= 1;
+                        v[n].span.end -= 1;
+                    }
+                    "hide" => {
+                        v.remove(r);
+                    }
+                    "compete" => {
+                        v.remove(r);
+                        v.last_mut().unwrap().span.source_id = foreign;
+                    }
+                    "utf" => {
+                        v[0].span.start += 1;
+                        v[0].span.end += 1;
+                    }
+                    "fake" => v[p].kind = UserSymbol,
+                    "swap" => v.swap(0, 1),
+                    "opposite" => v[p].kind = Identifier,
+                    "wrongenv" => request.operator_fixity.clear(),
+                    "badmarker" => v[n].kind = AnnotationMarker,
+                    "badstring" => v[r + 1].kind = StringLiteral,
+                    "hyphen" => {
+                        v[n].text = "-".into();
+                        v[n].kind = ReservedSymbol;
+                    }
+                    "emptyvec" => v.clear(),
+                    "suffix" => {
+                        v.pop();
+                    }
+                    "junk" => {
+                        let mut a = v[n].clone();
+                        a.span.start += 1;
+                        a.span.end += 1;
+                        v.push(a);
+                    }
+                    "otherword" => v[p].text = "conditional".into(),
+                    "shortname" => v[p].text = "else".into(),
+                    "duprole" => v.insert(r, v[r].clone()),
+                    "gap" => {
+                        let d = v[r].span.start - v[p].span.end;
+                        v[p].span.start += d;
+                        v[p].span.end += d;
+                    }
+                    "pre" => v[0].span.source_id = foreign,
+                    "post" => v[n].kind = Identifier,
+                    _ => unreachable!(),
+                }
+                let accepted = match label {
+                    "unaligned" => seed == 24,
+                    "wrongrole" | "bogussym" => seed == 25,
+                    "omit" | "hide" | "fake" | "opposite" | "wrongenv" | "emptyvec" | "suffix"
+                    | "junk" | "otherword" => true,
+                    _ => false,
+                };
+                assert_eq!(super::lexer_stream(&request), accepted, "{name}/{label}");
+                let lexed = super::parse_lexed(request.clone());
+                let direct = parse(request);
+                let differs = match label {
+                    "unaligned" => seed == 24,
+                    "hide" => seed == 25,
+                    "otherword" => seed != 25,
+                    "omit" | "fake" | "opposite" | "wrongenv" | "suffix" | "junk" => seed < 25,
+                    _ => false,
+                };
+                if (lexed != direct) != differs {
+                    failures.push(format!("{name}/{label}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[test]
+    fn parse_lexed_checks_touching_runs_and_error_origins() {
+        use ParserTokenKind::{
+            AnnotationMarker as A, ErrorRecovery as E, Identifier as I, Numeral as N,
+            ReservedSymbol as S, ReservedWord as W, StringLiteral as L, UserSymbol as U,
+        };
+        let id = source_id(1);
+        let check = |parts: &[(ParserTokenKind, &str)], valid: bool, uniform: bool| {
+            let mut end = 0;
+            let tokens = parts
+                .iter()
+                .map(|&(kind, text)| {
+                    let start = end;
+                    end += text.len();
+                    token(id, kind, text, start, end)
+                })
+                .collect();
+            let mut request = ParseRequest::new(id, Edition::new("2026"), tokens, vec![]);
+            if uniform {
+                request.string_required_context = StringRequiredContext::UniformForTest;
+            }
+            assert_eq!(super::lexer_stream(&request), valid, "{parts:?}");
+        };
+        for left in [(I, "x"), (W, "lemma"), (U, "word"), (A, "@name")] {
+            for right in [(I, "x"), (W, "end"), (U, "word"), (N, "2"), (E, "'")] {
+                check(&[left, right], false, false);
+            }
+            check(&[left, (S, ";")], true, false);
+        }
+        for right in [(I, "x"), (W, "lemma"), (U, "word"), (A, "@name")] {
+            check(&[(N, "1"), right], true, false);
+        }
+        for parts in [
+            &[(N, "1"), (N, "2")][..],
+            &[(N, "1"), (U, "2-x")],
+            &[(U, "1")],
+            &[(S, ":"), (S, "=")],
+            &[(S, "."), (S, "..")],
+            &[(U, "."), (S, "=")],
+            &[(S, ":"), (S, ":")],
+            &[(S, ";;")],
+            &[(E, "|"), (E, "-"), (E, ">")],
+            &[(E, "<"), (E, ">")],
+            &[(E, "@"), (S, "[")],
+            &[(E, "@"), (I, "a")],
+            &[(I, "x"), (S, "-"), (S, ";")],
+            &[(I, "x"), (S, "-"), (U, "adj+")],
+            &[(I, "x"), (L, "\"a\"")],
+            &[(S, "("), (L, "'a''b'")],
+            &[(S, "("), (E, "\""), (I, "x"), (E, "\"")],
+            &[(S, ","), (E, "'x'")],
+            &[(S, "("), (E, "'bad")],
+        ] {
+            check(parts, false, false);
+        }
+        for text in [
+            ";", "lemma", "x", "abc", "0", "12", "@[", "@name", " ", "\n", "??",
+        ] {
+            check(&[(E, text)], false, false);
+        }
+        for parts in [
+            &[(I, "x"), (S, "-"), (U, "adj")][..],
+            &[(I, "x"), (S, "-"), (W, "end")],
+            &[(U, "+x"), (W, "end")],
+            &[(S, ";"), (U, "1")],
+            &[(S, ":="), (S, "=")],
+            &[(U, "."), (S, ";")],
+            &[(S, "@["), (I, "x"), (S, "]")],
+            &[(E, "@"), (N, "1")],
+            &[(I, "a"), (E, "π"), (I, "b")],
+            &[(N, "1"), (E, "?"), (N, "2")],
+            &[(S, "("), (L, "'a\\':: π'"), (S, ")")],
+            &[(S, ","), (E, "\"a\\q\""), (I, "b")],
+        ] {
+            check(parts, true, false);
+        }
+        check(&[(E, ";"), (E, "a"), (L, "'x'")], true, true);
+        check(
+            &[(E, "12"), (E, "@name"), (E, "@["), (E, "'bad")],
+            true,
+            true,
+        );
+        check(&[(E, "'bad"), (E, ";")], false, true);
+    }
 
     #[test]
     fn well_formed_token_stream_parses_to_surface_ast_preserving_order_and_ranges() {

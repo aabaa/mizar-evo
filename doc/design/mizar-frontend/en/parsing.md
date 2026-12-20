@@ -154,8 +154,10 @@ including decoded and synthetic tokens. Only orchestration passes its own
 tokenization result through `ParserSeam::parse_from_lexer`. Its argument is
 internal to the crate. The real seam forwards the original token kinds,
 spellings and ranges to `mizar_parser::parse_lexed` for source modifier
-recovery. If any token fails the [parser's lexer checks](../../mizar-parser/en/grammar.md#responsibilities),
-the entire request falls back to `mizar_parser::parse`.
+recovery. The [parser's lexer checks](../../mizar-parser/en/grammar.md#responsibilities)
+include maximal matches across touching ranges and whether the lexer can
+emit the supplied recovery tokens in context. Gaps reveal no source bytes.
+Any violation sends the original request in full to `mizar_parser::parse`.
 Both routes return parser outputs unchanged. The default dispatch
 calls `parse` for custom and stub seams. `StubParserSeam` remains available for source-to-token
 coordinator paths and returns `ast = None` plus an empty diagnostic list.
