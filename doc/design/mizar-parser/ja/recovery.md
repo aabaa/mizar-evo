@@ -51,7 +51,7 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   として保持するが、recovery node 自体に必須の context child は持たせない。これにより
   後続の module skeleton node が source token を所有しても non-root parent が重複しない。
   現在の stack は top-level block と、それ自身の `end` を持つ algorithm control block を
-  含む。`let G be algorithm(` で始まるシグネチャは stack を変更しない。
+  含む。`let G be [terminating] algorithm(` で始まるシグネチャは stack を変更しない。
   parser task 33 は `if`、`while`、`for`、`match` の concrete statement-list
   recovery を所有し、recovery prepass は block-end matching 用の浅い構文 mirror を保つ。
   `for` は `for <identifier> = ...` / `for <identifier> in ...` の loop 風 token shape と、

@@ -189,7 +189,11 @@ impl ScopeSkeletonBuilder {
                 match token.lexeme.as_str() {
                     "algorithm" => {
                         // A template signature has no body or matching end.
-                        if let [.., binding, name, be] = &self.tokens[..self.cursor]
+                        let prefix = match &self.tokens[..self.cursor] {
+                            [prefix @ .., modifier] if modifier.lexeme == "terminating" => prefix,
+                            prefix => prefix,
+                        };
+                        if let [.., binding, name, be] = prefix
                             && binding.lexeme == "let"
                             && name.kind == ScopeSkeletonTokenKind::Word
                             && be.lexeme == "be"

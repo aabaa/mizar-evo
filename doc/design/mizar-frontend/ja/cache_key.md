@@ -258,6 +258,15 @@ omitted-justification source で v7 parser namespace を確認し、deterministi
 v36 を再利用すると古い回復木が返り得る。リストのない T1 は v37 でも構文木が
 完全に一致した。トークンの名前空間、キー形式、保存方針、公開 API は変わらない。
 
+修正第 2 回でパーサーを `mizar-parser/surface-ast-v44` に更新する。v37 では
+`open let A be terminating algorithm() -> T; end;` が診断なしのプレースホルダーに
+なり、再利用可能なネイティブ Frontend レコードが保存された。仮引数を認識すると、
+同じトークン列で `end` の対応先がなくなり、AST は生成されない。通常の不具合例では
+診断が出ていたが、このレコードを無効化する必要がある。
+
+割り当ては v36 base、v37 #238、v38 #221、v39 #242、v40 #208、
+v41 #242-fix、v42 #221-fix6、v43 #208-fix5、v44 #238-fix2。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と

@@ -333,6 +333,15 @@ item and changes ranges and diagnostics. Reusing v36 could return the old
 recovery tree. Replay under v37 preserves the exact headerless T1 tree.
 The token namespace, key format, storage policy and public API are unchanged.
 
+Round 2 advances the parser to `mizar-parser/surface-ast-v44`. Under v37,
+`open let A be terminating algorithm() -> T; end;` produced a diagnostic-free
+placeholder and a reusable native Frontend record. Recognizing the formal
+leaves an unmatched `end` and no AST for the same tokens. The old record
+must be invalidated even though ordinary failing signatures had diagnostics.
+
+Allocations are v36 base, v37 #238, v38 #221, v39 #242, v40 #208,
+v41 #242-fix, v42 #221-fix6, v43 #208-fix5 and v44 #238-fix2.
+
 ## Retained cache-key storage
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` and

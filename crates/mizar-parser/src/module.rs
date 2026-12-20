@@ -4566,7 +4566,7 @@ impl Parser {
             );
         }
 
-        let algorithm = sync::is_algorithm_parameter_at(&self.request.tokens, cursor);
+        let algorithm = sync::algorithm_parameter_keyword_at(&self.request.tokens, cursor);
         if self.is_reserved_word_at(cursor, "type") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4595,9 +4595,12 @@ impl Parser {
                 &mut children,
                 &mut recovery_nodes,
             );
-        } else if self.is_reserved_word_at(cursor, "func") || algorithm {
-            children.push(self.token_node_ids[cursor]);
-            cursor += 1;
+        } else if self.is_reserved_word_at(cursor, "func") || algorithm.is_some() {
+            let keyword = algorithm.unwrap_or(cursor);
+            children.extend_from_slice(&self.token_node_ids[cursor..=keyword]);
+            cursor = keyword + 1;
+            // Nested contract quantifiers share the signature's template type grammar.
+            self.in_algorithm_parameter = algorithm.is_some();
             cursor = self.parse_template_parameter_type_list_at(
                 cursor,
                 &mut children,
@@ -4613,7 +4616,7 @@ impl Parser {
                 } else {
                     self.diagnose_malformed_type_expression(
                         cursor,
-                        if algorithm {
+                        if self.in_algorithm_parameter {
                             "expected algorithm-parameter return type"
                         } else {
                             "expected functor-parameter return type"
@@ -4626,12 +4629,20 @@ impl Parser {
             } else {
                 self.diagnose_malformed_type_expression(
                     cursor,
-                    if algorithm {
+                    if self.in_algorithm_parameter {
                         "expected `->` in algorithm template parameter"
                     } else {
                         "expected `->` in functor template parameter"
                     },
                 );
+            }
+            if self.in_algorithm_parameter {
+                cursor = self.parse_algorithm_header_clauses_at(
+                    cursor,
+                    &mut children,
+                    &mut recovery_nodes,
+                );
+                self.in_algorithm_parameter = false;
             }
         } else if let Some(type_expression) = self.parse_template_type_expression_at(cursor) {
             cursor = type_expression.next_position;
@@ -4754,6 +4765,7 @@ impl Parser {
         cursor += 1;
         let mut expecting_type = true;
         let mut saw_type = false;
+        let named = self.in_algorithm_parameter && self.is_field_argument_start_at(cursor);
 
         while cursor < self.request.tokens.len() && !self.is_reserved_symbol_at(cursor, ")") {
             if self.is_reserved_symbol_at(cursor, ",") {
@@ -4769,6 +4781,17 @@ impl Parser {
                 continue;
             }
 
+            if named {
+                if self.is_field_argument_start_at(cursor) {
+                    children.extend_from_slice(&self.token_node_ids[cursor..cursor + 2]);
+                    cursor += 2;
+                } else {
+                    self.diagnose_malformed_type_expression(
+                        cursor,
+                        "expected named algorithm input",
+                    );
+                }
+            }
             if let Some(type_expression) = self.parse_template_type_expression_at(cursor) {
                 cursor = type_expression.next_position;
                 children.push(type_expression.id);
@@ -4828,8 +4851,14 @@ impl Parser {
         }
         let mut children = self.token_node_ids[position..cursor].to_vec();
         let mut recovery_nodes = Vec::new();
-        if self.is_reserved_symbol_at(cursor, "[") {
-            let args = self.parse_bracket_type_arguments_at(cursor, true);
+        let arguments = if self.is_reserved_symbol_at(cursor, "[") {
+            Some(self.parse_bracket_type_arguments_at(cursor, true))
+        } else if self.in_algorithm_parameter && self.is_type_arguments_start_at(cursor) {
+            Some(self.parse_of_over_type_arguments_at(cursor, None, false))
+        } else {
+            None
+        };
+        if let Some(args) = arguments {
             cursor = args.next_position;
             children.push(args.id);
             recovery_nodes = args.recovery_nodes;
@@ -5709,7 +5738,8 @@ impl Parser {
         }
 
         while self.is_reserved_word_at(cursor, "ensures")
-            || (self.is_reserved_word_at(cursor, "unsafe")
+            || (!self.in_algorithm_parameter
+                && self.is_reserved_word_at(cursor, "unsafe")
                 && self.is_reserved_word_at(cursor + 1, "ensures"))
         {
             let clause = self.parse_algorithm_formula_clause_at(
@@ -5722,6 +5752,9 @@ impl Parser {
             recovery_nodes.extend(clause.recovery_nodes);
         }
 
+        if self.in_algorithm_parameter {
+            return cursor;
+        }
         if self.is_reserved_word_at(cursor, "decreasing") {
             let clause = self.parse_algorithm_decreasing_clause_at(cursor);
             cursor = clause.next_position;
@@ -5763,7 +5796,8 @@ impl Parser {
             &mut recovery_nodes,
             missing_message,
         );
-        if kind == SurfaceNodeKind::AlgorithmEnsuresClause
+        if !self.in_algorithm_parameter
+            && kind == SurfaceNodeKind::AlgorithmEnsuresClause
             && self.is_reserved_word_at(cursor, "by")
             && self.is_reserved_word_at(cursor + 1, "computation")
         {
@@ -11213,6 +11247,18 @@ impl Parser {
                 cursor = term.next_position;
                 expecting_argument = false;
                 saw_argument = true;
+                if self.in_algorithm_parameter
+                    && ((self.is_reserved_symbol_at(cursor, ",")
+                        && (self.is_field_argument_start_at(cursor + 1)
+                            || self.is_builtin_type_word_at(cursor + 1)
+                            || self.is_reserved_word_at(cursor + 2, "being")
+                            || self.is_reserved_word_at(cursor + 2, "be")))
+                        || self.is_reserved_word_at(cursor, "requires")
+                        || self.is_reserved_word_at(cursor, "ensures")
+                        || self.is_reserved_word_at(cursor, "such"))
+                {
+                    break;
+                }
                 let comprehension_generator_separator = stop_before_comprehension_generator
                     && self.is_comprehension_generator_separator_at(cursor);
                 if self.is_reserved_symbol_at(cursor, ",") && !comprehension_generator_separator {
@@ -16061,11 +16107,13 @@ impl Parser {
                     if self.is_reserved_word_at(template_keyword, "type")
                         || self.is_reserved_word_at(template_keyword, "pred")
                         || self.is_reserved_word_at(template_keyword, "func")
-                        || sync::is_algorithm_parameter_at(&self.request.tokens, template_keyword)
                     {
                         return Some(template_keyword);
                     }
-                    return None;
+                    return sync::algorithm_parameter_keyword_at(
+                        &self.request.tokens,
+                        template_keyword,
+                    );
                 }
             }
 

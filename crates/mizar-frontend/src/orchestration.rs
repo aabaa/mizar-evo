@@ -2748,11 +2748,16 @@ mod tests {
         if let Some(current) = &out.cache_keys.ast {
             assert_eq!(
                 current.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v37"
+                "mizar-parser/surface-ast-v44"
             );
             let mut old = current.clone();
-            old.parser_version.version = "mizar-parser/surface-ast-v36".into();
-            assert_ne!(current.stable_hash(), old.stable_hash());
+            for version in [
+                "mizar-parser/surface-ast-v36",
+                "mizar-parser/surface-ast-v37",
+            ] {
+                old.parser_version.version = version.into();
+                assert_ne!(current.stable_hash(), old.stable_hash());
+            }
         }
         out
     }
@@ -2814,6 +2819,213 @@ mod tests {
         let token = ident.as_token().unwrap();
         assert_eq!(token.kind, mizar_syntax::SurfaceTokenKind::Identifier);
         assert_eq!(token.text.as_ref(), name);
+    }
+
+    fn algorithm_formal_frontend(text: &str) -> FrontendOutput<mizar_syntax::SurfaceAst> {
+        let fixture = PackageFixture::new();
+        fixture.write("src/p1.miz", text);
+        frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(
+                fixture.request("src/p1.miz"),
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn z3_algorithm_formals_keep_definition_and_successor_boundaries() {
+        use crate::lexing::{BindingShapeKind, LexicalBlockKind};
+        use mizar_syntax::{SyntaxKind::*, SyntaxRecoveryKind};
+
+        let mut signatures = Vec::new();
+        for inputs in [
+            "",
+            "T",
+            "T, set",
+            "M[T]",
+            "Element of X, set",
+            "x: T",
+            "x: M[T]",
+            "x: T, y: U",
+            "X: set, x: Element of X",
+        ] {
+            for requires in ["", " requires x = x", " requires x = x requires y = y"] {
+                for ensures in [
+                    "",
+                    " ensures result = x",
+                    " ensures result = x ensures y = y",
+                ] {
+                    signatures.push(format!("({inputs}) -> M[T]{requires}{ensures}"));
+                }
+            }
+            signatures.push(format!("({inputs}) -> T requires for q being T holds q = q ensures ex r being T st r = result"));
+            signatures.push(format!("({inputs}) -> "));
+        }
+        signatures.push("(X: set) -> T requires for q being Element of X holds q = q ensures ex r being Element of X st r = result".into());
+        for tail in [
+            "",
+            " such that x = x",
+            " such that x = x by Ref",
+            " such that x = x proof thus x = x; end",
+            " by Ref",
+        ] {
+            signatures.push(format!("(X: set, x: Element of X, y: Y over X) -> Element of X requires x = x ensures result = x{tail}"));
+        }
+
+        for modifier in ["", "terminating "] {
+            for signature in &signatures {
+                let parameter = format!("let A be {modifier}algorithm{signature};");
+                let missing = signature.ends_with("-> ");
+                for (role, kind) in [("theorem", TheoremItem), ("lemma", LemmaItem)] {
+                    for list in ["", "[T]", "[T,U]"] {
+                        let header = format!("{role} H{list}: x = x;");
+                        let text = format!(
+                            "definition {parameter} {header} lemma S: x = x; end; theorem Outside: x = x;"
+                        );
+                        let out = algorithm_formal_frontend(&text);
+                        let start = text.find(&header).unwrap();
+                        let end = text.find(" theorem Outside").unwrap();
+                        let scope = &out.tokens.scope_view;
+                        assert!(
+                            !scope
+                                .blocks
+                                .iter()
+                                .any(|b| b.kind == LexicalBlockKind::Algorithm)
+                        );
+                        let definition = scope
+                            .blocks
+                            .iter()
+                            .find(|b| b.kind == LexicalBlockKind::Definition)
+                            .unwrap();
+                        assert_eq!((definition.range.start, definition.range.end), (0, end - 1));
+                        if signature.contains("requires for") {
+                            for (kind, boundary) in [
+                                (BindingShapeKind::For, text.find("ensures").unwrap()),
+                                (BindingShapeKind::Ex, start - 1),
+                            ] {
+                                assert!(scope.frames.iter().any(|f| f.range.end == boundary
+                                    && f.bindings.iter().any(|b| b.kind == kind)));
+                            }
+                        }
+                        assert_eq!(
+                            out.diagnostics.len(),
+                            usize::from(missing),
+                            "{text}: {:?}",
+                            out.diagnostics
+                        );
+                        let ast = out.ast.unwrap();
+                        let items = ast
+                            .node_views()
+                            .find(|n| n.syntax_kind() == ItemList)
+                            .unwrap();
+                        let [block, _] = z3_children(
+                            &ast,
+                            items,
+                            [
+                                (DefinitionBlockItem, 0, end),
+                                (TheoremItem, end + 1, text.len()),
+                            ],
+                        );
+                        let [_, param, item, _, _, _] = z3_children(
+                            &ast,
+                            block,
+                            [
+                                (Token, 0, 10),
+                                (TemplateParameter, 11, start - 1),
+                                (kind, start, start + header.len()),
+                                (LemmaItem, start + header.len() + 1, end - 5),
+                                (Token, end - 4, end - 1),
+                                (Token, end - 1, end),
+                            ],
+                        );
+                        if missing {
+                            assert_eq!(
+                                out.diagnostics[0].location,
+                                DiagnosticLocation::SourceRange(SourceRange {
+                                    source_id: ast.source_id,
+                                    start: start - 2,
+                                    end: start - 1,
+                                })
+                            );
+                            assert!(param.child_views().any(|n| matches!(
+                                n.kind(),
+                                SurfaceNodeKind::ErrorRecovery(
+                                    SyntaxRecoveryKind::MissingTypeExpression
+                                )
+                            )));
+                        } else {
+                            assert!(!ast.node_views().any(|n| matches!(
+                                n.syntax_kind(),
+                                ErrorRecovery | PlaceholderItem
+                            )));
+                        }
+                        for (word, clause) in [
+                            ("requires", AlgorithmRequiresClause),
+                            ("ensures", AlgorithmEnsuresClause),
+                        ] {
+                            assert_eq!(
+                                param
+                                    .child_views()
+                                    .filter(|n| n.syntax_kind() == clause)
+                                    .count(),
+                                signature.matches(word).count()
+                            );
+                        }
+                        let lists = item
+                            .child_views()
+                            .filter(|n| n.syntax_kind() == TemplateLoci)
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>();
+                        assert_eq!(lists, if list.is_empty() { vec![] } else { vec![list] });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formals_reject_mixed_inputs_and_definition_clauses() {
+        for signature in [
+            "(x: T, U) -> T",
+            "(T, x: U) -> T",
+            "() -> T requires",
+            "() -> T ensures",
+            "() -> T ensures x = x requires y = y",
+            "() -> T unsafe ensures x = x",
+            "() -> T ensures x = x by computation F(x)",
+            "() -> T decreasing x",
+            "() -> T do end",
+        ] {
+            let text = format!("definition let A be algorithm{signature}; end;");
+            let out = algorithm_formal_frontend(&text);
+            assert!(!out.diagnostics.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_does_not_mask_a_real_body_or_balance_an_extra_end() {
+        use mizar_syntax::SyntaxKind;
+        let out = algorithm_formal_frontend(
+            "definition let A be terminating algorithm() -> T; terminating algorithm F(x) -> set ensures x = x decreasing x do return x; end; end;",
+        );
+        assert!(out.diagnostics.is_empty());
+        assert_eq!(
+            out.ast
+                .unwrap()
+                .node_views()
+                .filter(|n| n.syntax_kind() == SyntaxKind::AlgorithmBody)
+                .count(),
+            1
+        );
+
+        // v37 stored this placeholder without diagnostics and reused it on a native hit.
+        let out = algorithm_formal_frontend("open let A be terminating algorithm() -> T; end;");
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.class == DiagnosticClass::Syntax)
+        );
+        assert!(out.ast.is_none() && out.cache_keys.ast.is_none());
     }
 
     #[test]
@@ -3312,7 +3524,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v37");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v44");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3366,7 +3578,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v37",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v44",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3448,7 +3660,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v37"
+                "mizar-parser/surface-ast-v44"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3496,7 +3708,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v37",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v44",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3572,7 +3784,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v37"
+            "mizar-parser/surface-ast-v44"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3631,7 +3843,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v37"
+            "mizar-parser/surface-ast-v44"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

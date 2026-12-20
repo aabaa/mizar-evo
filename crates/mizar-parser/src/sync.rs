@@ -116,17 +116,29 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
-pub(super) fn is_algorithm_parameter_at(tokens: &[ParserToken], position: usize) -> bool {
-    let Some([binding, name, be, algorithm, open]) =
-        tokens.get(position.saturating_sub(3)..=position + 1)
-    else {
-        return false;
+// Template parsing starts after `be`; block recovery visits `algorithm` itself.
+pub(super) fn algorithm_parameter_keyword_at(
+    tokens: &[ParserToken],
+    position: usize,
+) -> Option<usize> {
+    let keyword =
+        position + usize::from(is_reserved_word_token(tokens.get(position)?, "terminating"));
+    if !is_reserved_word_token(tokens.get(keyword)?, "algorithm")
+        || !is_reserved_symbol_token(tokens.get(keyword + 1)?, "(")
+    {
+        return None;
+    }
+    let prefix = match &tokens[..keyword] {
+        [prefix @ .., modifier] if is_reserved_word_token(modifier, "terminating") => prefix,
+        prefix => prefix,
     };
-    is_reserved_word_token(binding, "let")
+    let [.., binding, name, be] = prefix else {
+        return None;
+    };
+    (is_reserved_word_token(binding, "let")
         && name.kind == ParserTokenKind::Identifier
-        && is_reserved_word_token(be, "be")
-        && is_reserved_word_token(algorithm, "algorithm")
-        && is_reserved_symbol_token(open, "(")
+        && is_reserved_word_token(be, "be"))
+    .then_some(keyword)
 }
 
 pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
@@ -139,7 +151,7 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
     match token.text.as_ref() {
-        "algorithm" => !is_algorithm_parameter_at(tokens, position),
+        "algorithm" => algorithm_parameter_keyword_at(tokens, position).is_none(),
         "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
         | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
@@ -328,6 +340,31 @@ mod tests {
                 SynchronizationBoundary::Eof,
                 Some((0, word.len())),
             );
+        }
+    }
+
+    #[test]
+    fn algorithm_formals_leave_the_recovery_stack_unchanged() {
+        use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+        for modifier in [false, true] {
+            let mut tokens = vec![
+                token(ReservedWord, "let", 0, 3),
+                token(Identifier, "A", 4, 5),
+                token(ReservedWord, "be", 6, 8),
+            ];
+            if modifier {
+                tokens.push(token(ReservedWord, "terminating", 9, 20));
+            }
+            let keyword = tokens.len();
+            tokens.push(token(ReservedWord, "algorithm", 21, 30));
+            tokens.push(token(ReservedSymbol, "(", 30, 31));
+            assert_eq!(
+                super::algorithm_parameter_keyword_at(&tokens, 3),
+                Some(keyword)
+            );
+            assert!(!super::opens_recovery_block_at(&tokens, keyword));
+            tokens[keyword + 1] = token(Identifier, "F", 31, 32);
+            assert!(super::opens_recovery_block_at(&tokens, keyword));
         }
     }
 
