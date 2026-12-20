@@ -4059,14 +4059,18 @@ fn definition_means_scoped_uniqueness_assumption() {
         ("c,w being set", "c,w,u being set"),
         ("c,w being set", "c,w being object"),
         ("ex c,w being set st", "for c,w being set holds"),
-        (
-            "for s,t being set holds s = s",
-            "for x,y being set holds x = x",
-        ),
         ("y = z", "x = z"),
     ] {
         assert_eq!(admit(&text.replace(from, to)).unwrap_err(), invalid, "{to}");
     }
+    // The Keep claim's quantifiers may reuse the proof's let-bound names:
+    // inside the claim, x and y denote the claim's own binders (shadowing),
+    // so the definition is still admitted.
+    let shadowed = text.replace(
+        "for s,t being set holds s = s",
+        "for x,y being set holds x = x",
+    );
+    assert_eq!(admit(&shadowed).unwrap().len(), 3);
     assert_eq!(
         admit(&text.replace(" by Both", "")).unwrap_err(),
         UNIQUENESS
@@ -4117,9 +4121,11 @@ fn definition_means_reuses_expired_quantifier_names() {
       theorem UseChoice: for z,w being set holds choice(z,w) = z by Choice;";
     assert_eq!(admit(text).unwrap().len(), 2);
     let invalid = "subset.source.unsupported_or_inconsistent";
-    // The live formal z stops lowering before the assumption comparison.
+    // The inner quantifier binds a fresh z that shadows the live formal
+    // inside its body: both occurrences denote the bound variable, so the
+    // antecedents stay alpha-equivalent and the definition is admitted.
     let shadow = text.replace("for b being set holds b = b", "for z being set holds z = z");
-    assert_eq!(admit(&shadow).unwrap_err(), invalid);
+    assert_eq!(admit(&shadow).unwrap().len(), 2);
 
     // The defining p expires before let p. Each sibling can bind its own b.
     let reuse = text
