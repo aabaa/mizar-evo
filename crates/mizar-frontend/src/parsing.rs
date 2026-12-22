@@ -17,7 +17,7 @@ pub const DEFAULT_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/parser-seam/c
 /// Cache-key version used by the stub parser seam.
 pub const STUB_PARSER_CACHE_KEY_VERSION: &str = "mizar-frontend/stub-parser/no-ast-v1";
 /// Cache-key version used by the real Mizar parser seam.
-pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v36";
+pub const MIZAR_PARSER_CACHE_KEY_VERSION: &str = "mizar-parser/surface-ast-v48";
 
 /// Parser request containing a token stream and parser inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +793,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
     }
 
@@ -845,7 +845,7 @@ mod tests {
         );
         assert_eq!(
             seam.cache_key_version().version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_ne!(
             seam.cache_key_version().version.as_ref(),
@@ -874,7 +874,11 @@ mod tests {
 
         let output = seam.parse(ParseRequest::new(&tokens, inputs));
 
-        assert!(output.diagnostics.is_empty());
+        assert_eq!(output.diagnostics.len(), 1);
+        assert_eq!(
+            output.diagnostics[0].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
         let ast = output
             .ast
             .expect("real parser seam should return SurfaceAst");
@@ -1018,7 +1022,11 @@ mod tests {
 
         let output = seam.parse(ParseRequest::new(&tokens, inputs));
 
-        assert_eq!(output.diagnostics.len(), 2);
+        assert_eq!(output.diagnostics.len(), 3);
+        assert_eq!(
+            output.diagnostics[1].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
         let diagnostic = &output.diagnostics[0];
         assert_eq!(diagnostic.code, SyntaxDiagnosticCode::MissingEnd);
         assert_eq!(
@@ -1045,7 +1053,7 @@ mod tests {
             diagnostic.recovery_note.as_deref(),
             Some("insert `end` before this synchronization point")
         );
-        let semicolon = &output.diagnostics[1];
+        let semicolon = &output.diagnostics[2];
         assert_eq!(semicolon.code, SyntaxDiagnosticCode::MissingSemicolon);
         assert_eq!(
             semicolon.primary,
@@ -1110,7 +1118,11 @@ mod tests {
 
         let output = seam.parse(ParseRequest::new(&tokens, inputs));
 
-        assert_eq!(output.diagnostics.len(), 2);
+        assert_eq!(output.diagnostics.len(), 3);
+        assert_eq!(
+            output.diagnostics[1].code,
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken
+        );
         let diagnostic = &output.diagnostics[0];
         assert_eq!(diagnostic.code, SyntaxDiagnosticCode::MissingEnd);
         assert_eq!(
@@ -1132,7 +1144,7 @@ mod tests {
         let ast = output
             .ast
             .expect("nested missing end recovery should preserve an AST");
-        let semicolon = &output.diagnostics[1];
+        let semicolon = &output.diagnostics[2];
         assert_eq!(semicolon.code, SyntaxDiagnosticCode::MissingSemicolon);
         assert_eq!(
             semicolon.primary,
@@ -1694,7 +1706,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1743,7 +1755,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1796,7 +1808,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(
             retained.parser_version.version.as_ref(),
@@ -1861,7 +1873,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);
@@ -1932,7 +1944,7 @@ mod tests {
         );
         assert_eq!(
             current.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v48"
         );
         assert_eq!(current.token_stream_hash, retained.token_stream_hash);
         assert_eq!(current.parser_inputs_hash, retained.parser_inputs_hash);

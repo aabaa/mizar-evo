@@ -19,10 +19,10 @@ fn parser_builds_compilation_unit_and_placeholder_items() {
         Vec::new(),
     ));
 
-    assert!(
-        output.diagnostics.is_empty(),
-        "unexpected diagnostics: {:?}",
-        output.diagnostics
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
     let ast = output.ast.expect("module skeleton should parse");
     let compilation_unit = single_node(&ast, |kind| {
@@ -231,7 +231,18 @@ fn parser_dispatches_every_documented_top_level_start() {
             Vec::new(),
         ));
 
-        assert!(output.diagnostics.is_empty(), "{name} should dispatch");
+        if matches!(
+            *name,
+            "theorem" | "lemma" | "open" | "assumed" | "conditional" | "public" | "private"
+        ) {
+            assert_eq!(output.diagnostics.len(), 1, "{name}");
+            assert_eq!(
+                output.diagnostics[0].code,
+                SyntaxDiagnosticCode::UnexpectedTopLevelToken
+            );
+        } else {
+            assert!(output.diagnostics.is_empty(), "{name} should dispatch");
+        }
         let ast = output.ast.expect("top-level start should recover an AST");
         let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
         assert_eq!(item_list.children.len(), 1, "{name} should make one item");
@@ -278,7 +289,11 @@ fn parser_wraps_annotated_visible_item_in_source_order() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output.ast.expect("annotated visible item should parse");
     let visible = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::VisibleItem));
     assert_eq!(visible.range, expected_range);
@@ -363,12 +378,20 @@ fn block_placeholder_requires_semicolon_after_matching_end() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 3);
     assert_eq!(
         output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[2].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[1].code,
         SyntaxDiagnosticCode::MissingSemicolon
     );
-    assert_eq!(output.diagnostics[0].primary, range(source_id, 29, 36));
+    assert_eq!(output.diagnostics[1].primary, range(source_id, 29, 36));
     let ast = output.ast.expect("missing block semicolon should recover");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 2);
@@ -430,6 +453,88 @@ fn proof_block_semicolons_stay_inside_the_theorem_item() {
             SurfaceNodeKind::ConclusionStatement
         )),
         1
+    );
+}
+
+#[test]
+fn reasoning_accepts_only_complete_local_aliases_before_its_own_close() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+    use SurfaceNodeKind::{ItemList, ProofBlock, TheoremItem, TypeAliasDeclaration};
+    let source_id = source_id(229);
+    let parse_body = |body: &str| {
+        let text = format!("theorem Law : thesis proof {body}");
+        let entries = text
+            .split_whitespace()
+            .map(|word| {
+                let kind = match word {
+                    "Law" | "A" | "B" | "T" | "x" => Identifier,
+                    ":" | ";" | "=" | "[" | "]" => ReservedSymbol,
+                    _ => ReservedWord,
+                };
+                (word, kind)
+            })
+            .collect::<Vec<_>>();
+        parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            token_sequence(source_id, &entries),
+            Vec::new(),
+        ))
+    };
+    for body in [
+        "type A = T ; type B = A ; let x be B ;",
+        "type A = expr ; let x be expr ;",
+        "type A = expr of expr ;",
+        "type A = B [ expr ] ;",
+        "type A = B of expr ;",
+        "type A = B over expr ;",
+        "type A = B [ x qua expr ] ;",
+        "x qua expr = x ;",
+        "now type A = set ; end ;",
+        "hereby type A = T ; end ;",
+        "per cases ; case thesis ; type A = T ; end ;",
+        "x : thesis proof type A = T ; end ;",
+    ] {
+        let output = parse_body(&format!("{body} end ;"));
+        assert!(
+            output.diagnostics.is_empty(),
+            "{body} {:?}",
+            output.diagnostics
+        );
+        let ast = output.ast.unwrap();
+        assert_eq!(
+            count_nodes(&ast, |k| *k == TypeAliasDeclaration),
+            body.matches("type").count()
+        );
+    }
+    for body in [
+        "type = T ;",
+        "type A T ;",
+        "type A = ;",
+        "type A = T",
+        "type A = T [ x ;",
+        "type A = expr of ;",
+        "type A = expr set ;",
+        "type A = T [ expr of ] ;",
+        "public type A = T ;",
+        "type A [ x ] = T ;",
+    ] {
+        let output = parse_body(&format!("{body} end ;"));
+        assert!(!output.diagnostics.is_empty(), "{body}");
+        let ast = output.ast.unwrap();
+        let proof = single_node(&ast, |k| *k == ProofBlock);
+        assert!(!node_subtree_contains_kind(&ast, proof, |k| *k == TypeAliasDeclaration));
+    }
+    let output = parse_body("type A = T ; theorem B : thesis ;");
+    assert!(!output.diagnostics.is_empty());
+    let ast = output.ast.unwrap();
+    let items = single_node(&ast, |k| *k == ItemList);
+    assert_eq!(
+        structural_children(&ast, items)
+            .iter()
+            .map(|n| &n.kind)
+            .collect::<Vec<_>>(),
+        [&TheoremItem, &TypeAliasDeclaration, &TheoremItem]
     );
 }
 
@@ -935,7 +1040,11 @@ fn annotation_prefix_stays_with_the_following_placeholder_item() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output.ast.expect("annotated placeholder item should parse");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 1);
@@ -963,7 +1072,11 @@ fn reserved_word_garbage_before_first_item_is_recovered() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
@@ -1065,7 +1178,11 @@ fn statement_if_after_separator_stays_inside_block_placeholder() {
         Vec::new(),
     ));
 
-    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     let ast = output
         .ast
         .expect("statement if should not close its container early");

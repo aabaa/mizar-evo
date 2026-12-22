@@ -137,12 +137,20 @@ fn parser_recovers_export_after_ordinary_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 3);
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
-    assert_eq!(output.diagnostics[0].primary, export_range);
+    assert_eq!(
+        output.diagnostics[2].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(output.diagnostics[1].primary, export_range);
     let ast = output.ast.expect("late export should recover");
     let item_list = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
     assert_eq!(item_list.children.len(), 3);
@@ -202,17 +210,25 @@ fn parser_recovers_annotation_prefixed_import_and_export_as_unexpected_items() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(output.diagnostics.len(), 4);
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
-    assert_eq!(output.diagnostics[0].primary, export_annotation_range);
+    assert_eq!(
+        output.diagnostics[3].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[1].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
-    assert_eq!(output.diagnostics[1].primary, import_annotation_range);
+    assert_eq!(output.diagnostics[1].primary, export_annotation_range);
+    assert_eq!(
+        output.diagnostics[2].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(output.diagnostics[2].primary, import_annotation_range);
     let ast = output
         .ast
         .expect("annotated import/export should recover as unexpected top-level input");
@@ -270,7 +286,11 @@ fn parser_recovers_annotation_prefixed_import_while_import_prelude_open() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
@@ -322,7 +342,11 @@ fn parser_recovers_annotation_prefixed_export_while_export_prelude_open() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
@@ -371,7 +395,11 @@ fn parser_recovers_bad_export_path_tail_inside_export_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedExport
@@ -425,7 +453,11 @@ fn parser_recovers_bad_export_tail_after_path_inside_export_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedExport
@@ -570,7 +602,11 @@ fn parser_recovers_block_like_invalid_visibility_target_as_one_visible_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedVisibility
@@ -630,7 +666,11 @@ fn parser_recovers_prefixed_block_like_invalid_visibility_target_as_one_visible_
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedVisibility
@@ -680,7 +720,11 @@ fn parser_recovers_unexpected_top_level_tokens_before_next_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
@@ -750,12 +794,20 @@ fn parser_recovers_import_after_non_import_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 3);
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::UnexpectedTopLevelToken
     );
-    assert_eq!(output.diagnostics[0].primary, import_token_range);
+    assert_eq!(
+        output.diagnostics[2].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
+    assert_eq!(output.diagnostics[1].primary, import_token_range);
     let ast = output
         .ast
         .expect("late import should recover as skipped tokens");
@@ -799,7 +851,11 @@ fn parser_recovers_bad_import_path_tail_inside_import_item() {
         Vec::new(),
     ));
 
-    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    );
     assert_eq!(
         output.diagnostics[0].code,
         SyntaxDiagnosticCode::MalformedImport

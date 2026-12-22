@@ -5,7 +5,7 @@ use crate::{
     event::SyntaxEvent,
     grammar::Parser,
     path::ParsedPathNode,
-    sync::{self, is_top_level_item_keyword},
+    sync::is_top_level_item_keyword,
 };
 use mizar_session::{SourceAnchor, SourceRange};
 use mizar_syntax::{
@@ -54,6 +54,7 @@ enum AnnotationArgumentRequirement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnnotationDelimitedListBoundary {
     Argument,
+    Label,
     ProofHintOption,
 }
 
@@ -61,6 +62,13 @@ enum AnnotationDelimitedListBoundary {
 enum ProofHintOptionValueKind {
     NatLiteral,
     SolverName,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProofContext {
+    Ordinary,
+    Definition,
+    Algorithm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +184,28 @@ impl Parser {
             let mut export_prelude_open = true;
             while position < self.request.tokens.len() {
                 if let Some(item_head) = self.item_head_position(position) {
+                    if item_head > position {
+                        let mut cursor = position;
+                        while cursor < item_head {
+                            let Some(next) = self.complete_attachment_end(cursor) else {
+                                break;
+                            };
+                            cursor = next;
+                        }
+                        // Preserve the existing single missing ']' repair on
+                        // an otherwise complete label immediately before its host.
+                        if cursor < item_head
+                            && !(self.is_reserved_symbol_at(cursor, "@[")
+                                && cursor + 2 == item_head
+                                && self.is_identifier_at(cursor + 1))
+                        {
+                            let prefix = self.parse_leading_annotations_at(position);
+                            item_children.extend(prefix.children);
+                            recovery_nodes.extend(prefix.recovery_nodes);
+                            position = prefix.next_position;
+                            continue;
+                        }
+                    }
                     // Old reserved claim tokens still delimit recovery, never an item.
                     if self.is_reserved_word_at(item_head, "claim")
                         || (item_head > position
@@ -225,12 +255,6 @@ impl Parser {
                     export_prelude_open = false;
                     if self.is_reserved_word_at(item_head, "reserve") {
                         let item = self.parse_reserve_item(position);
-                        item_children.push(item.id);
-                        recovery_nodes.extend(item.recovery_nodes);
-                        position = item.next_position;
-                        continue;
-                    }
-                    if let Some(item) = self.parse_property_implementation_item(position) {
                         item_children.push(item.id);
                         recovery_nodes.extend(item.recovery_nodes);
                         position = item.next_position;
@@ -319,7 +343,7 @@ impl Parser {
     }
 
     fn parse_statement_item_or_placeholder(&mut self, position: usize) -> ParsedItem {
-        let statement = self.parse_statement_at(position);
+        let statement = self.parse_statement_at(position, None);
         let Some(statement) = statement else {
             return self.parse_deferred_statement_placeholder_item(position);
         };
@@ -335,14 +359,22 @@ impl Parser {
         }
     }
 
-    fn parse_statement_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
-        if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
-            return Some(annotation);
-        }
-
+    fn parse_statement_at(
+        &mut self,
+        position: usize,
+        local_alias: Option<usize>,
+    ) -> Option<ParsedTypeNode> {
         let prefix = self.parse_leading_annotations_at(position);
+        let statement = if !prefix.recovery_nodes.is_empty() {
+            None
+        } else if Some(prefix.next_position) == local_alias {
+            self.parse_type_alias_at(prefix.next_position, true)
+        } else if self.is_standalone_diagnostic_annotation_start_at(prefix.next_position) {
+            self.parse_standalone_diagnostic_annotation_at(prefix.next_position)
+        } else {
+            self.parse_statement_core_at(prefix.next_position)
+        };
         if prefix.next_position > position {
-            let statement = self.parse_statement_core_at(prefix.next_position);
             return Some(self.finish_annotated_type_node(
                 position,
                 prefix,
@@ -352,7 +384,7 @@ impl Parser {
             ));
         }
 
-        self.parse_statement_core_at(position)
+        statement
     }
 
     fn parse_statement_core_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
@@ -387,6 +419,21 @@ impl Parser {
             return None;
         }
         match token.text.as_ref() {
+            "sorry" if self.draft_or_open_proof => {
+                let mut children = vec![self.token_node_ids[position]];
+                let next_position =
+                    self.parse_required_statement_semicolon(position + 1, &mut children);
+                let id = self.events.emit(SyntaxEvent::Node {
+                    kind: SurfaceNodeKind::StatementItem,
+                    range: self.covering_token_range(position, next_position),
+                    children,
+                });
+                Some(ParsedTypeNode {
+                    id,
+                    next_position,
+                    recovery_nodes: Vec::new(),
+                })
+            }
             "let" => self.parse_let_statement_at(position),
             "assume" => Some(self.parse_assumption_statement_at(position)),
             "given" => Some(self.parse_given_statement_at(position)),
@@ -1357,7 +1404,7 @@ impl Parser {
     }
 
     fn parse_compact_statement_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
-        if !self.is_compact_statement_start_at(position) {
+        if !self.is_compact_statement_start_at(position, false) {
             return None;
         }
         let mut children = Vec::new();
@@ -1407,12 +1454,12 @@ impl Parser {
     fn parse_definition_content_general_justification_at(
         &mut self,
         position: usize,
-        allow_computation: bool,
+        context: ProofContext,
     ) -> Option<ParsedTypeNode> {
         if self.is_reserved_word_at(position, "by") {
-            Some(self.parse_definition_content_justification_clause_at(position, allow_computation))
+            Some(self.parse_definition_content_justification_clause_at(position, true))
         } else if self.is_reserved_word_at(position, "proof") {
-            Some(self.parse_definition_content_proof_block_at(position))
+            Some(self.parse_proof_block_with_definition_boundary_at(position, context))
         } else {
             None
         }
@@ -2125,17 +2172,13 @@ impl Parser {
     }
 
     fn parse_proof_block_at(&mut self, position: usize) -> ParsedTypeNode {
-        self.parse_proof_block_with_definition_boundary_at(position, false)
-    }
-
-    fn parse_definition_content_proof_block_at(&mut self, position: usize) -> ParsedTypeNode {
-        self.parse_proof_block_with_definition_boundary_at(position, true)
+        self.parse_proof_block_with_definition_boundary_at(position, ProofContext::Ordinary)
     }
 
     fn parse_proof_block_with_definition_boundary_at(
         &mut self,
         position: usize,
-        stop_at_definition_content_start: bool,
+        context: ProofContext,
     ) -> ParsedTypeNode {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
@@ -2145,7 +2188,7 @@ impl Parser {
             cursor,
             &mut children,
             &mut recovery_nodes,
-            stop_at_definition_content_start,
+            context,
         );
         if self.is_end_keyword_at(cursor) {
             children.push(self.token_node_ids[cursor]);
@@ -2632,7 +2675,7 @@ impl Parser {
             cursor,
             children,
             recovery_nodes,
-            false,
+            ProofContext::Ordinary,
         )
     }
 
@@ -2641,45 +2684,61 @@ impl Parser {
         mut cursor: usize,
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
-        stop_at_definition_content_start: bool,
+        context: ProofContext,
     ) -> usize {
+        let stop_at_definition_content_start = context != ProofContext::Ordinary;
         let uniqueness = stop_at_definition_content_start
             && cursor
                 .checked_sub(2)
                 .is_some_and(|kw| self.is_reserved_word_at(kw, "uniqueness"))
-            && !self
-                .diagnostics
-                .iter()
-                .any(|d| d.code == SyntaxDiagnosticCode::MissingEnd);
-        // Keep the leading-let path for bare introductions. Resolve any
-        // newly ambiguous head once, including an annotated introduction.
-        let leading_let = uniqueness && self.is_reserved_word_at(cursor, "let");
+            // An unclosed enclosing definition does not invalidate this proof's
+            // tentative close. The local scan still rejects competing heads.
+            && self.block_ends[cursor - 1].is_some_and(|end| end < self.request.tokens.len());
+        let leading_let =
+            uniqueness && self.first_unclosed.is_none() && self.is_reserved_word_at(cursor, "let");
+        let unclosed_definition = stop_at_definition_content_start
+            && self.first_unclosed.is_some_and(|opener| opener < cursor);
         let mut local_end = false;
         while cursor < self.request.tokens.len() {
-            if self.is_end_keyword_at(cursor)
-                || self.is_item_start_at(cursor)
+            let head = self.skip_annotations(cursor);
+            let alias = self.is_type_alias_start_at(head);
+            if alias {
+                if unclosed_definition || (!local_end && !self.has_local_reasoning_end(cursor)) {
+                    break;
+                }
+                local_end = true;
+            } else if self.is_end_keyword_at(cursor)
+                || self.is_top_level_keyword_at(head)
                 || self.is_case_branch_keyword_at(cursor)
             {
                 break;
-            }
-            if stop_at_definition_content_start && self.is_definition_content_start_at(cursor) {
-                let head = self.skip_annotations(cursor);
+            } else if stop_at_definition_content_start
+                // A diagnostic is itself a statement, even when its argument
+                // needs recovery. Leave the next boundary to the body loop.
+                && !self.is_standalone_diagnostic_annotation_start_at(cursor)
+                && self.is_definition_content_start_at(cursor)
+            {
                 let introduction = self.is_reserved_word_at(head, "let")
                     || self.is_reserved_word_at(head, "assume");
-                if !uniqueness
-                    || !(introduction || self.is_standalone_diagnostic_annotation_start_at(cursor))
-                {
+                // Algorithm justifications use ordinary reasoning, while the
+                // local-end check still protects following definition content.
+                if !(uniqueness || context == ProofContext::Algorithm) || !introduction {
                     break;
                 }
-                if !(local_end || leading_let && introduction && head == cursor) {
-                    if !self.has_local_uniqueness_end(head) {
+                if !(local_end || leading_let && head == cursor) {
+                    let start = if self.first_unclosed.is_some() {
+                        cursor
+                    } else {
+                        head
+                    };
+                    if !self.has_local_reasoning_end(start) {
                         break;
                     }
                     local_end = true;
                 }
             }
 
-            if let Some(statement) = self.parse_statement_at(cursor) {
+            if let Some(statement) = self.parse_statement_at(cursor, alias.then_some(head)) {
                 cursor = statement.next_position;
                 children.push(statement.id);
                 recovery_nodes.extend(statement.recovery_nodes);
@@ -2711,10 +2770,54 @@ impl Parser {
         cursor
     }
 
-    fn has_local_uniqueness_end(&mut self, start: usize) -> bool {
+    fn has_local_reasoning_end(&mut self, start: usize) -> bool {
+        let recovering = self.first_unclosed.is_some();
         let mut depth = 0;
         let mut case_head = None;
-        for cursor in start..self.request.tokens.len() {
+        let mut incomplete_group = false;
+        let mut statement_head = start;
+        let mut next = start;
+        while next < self.request.tokens.len() {
+            let cursor = next;
+            next += 1;
+            if cursor == statement_head
+                || self.is_semicolon_at(cursor - 1)
+                || (!recovering && cursor > statement_head && self.is_annotation_start_at(cursor))
+            {
+                statement_head = self.skip_annotations(cursor);
+            }
+            if recovering
+                && self.is_annotation_start_at(cursor)
+                && !self.is_standalone_diagnostic_annotation_start_at(cursor)
+            {
+                // Even a broken attachment can be the final fragment. Do not
+                // look through an intervening host to certify an introduction.
+                if let Some(end) = self.complete_attachment_end(cursor) {
+                    next = end;
+                } else {
+                    let Some(mut end) = self.after_annotation(cursor) else {
+                        // A new marker interrupts delimiter lookahead. Scan
+                        // the group like an ordinary broken term so the next
+                        // diagnostic can still precede this body's own end.
+                        continue;
+                    };
+                    // A label argument may close without the outer bracket.
+                    if self.is_reserved_symbol_at(cursor, "@[")
+                        && self.is_reserved_symbol_at(end, ")")
+                    {
+                        end += 1;
+                    }
+                    // A marker or identifier can resume the proof. Inspect
+                    // the following tokens for competing heads as in a term.
+                    if self.is_annotation_start_at(end) || self.is_identifier_at(end) {
+                        incomplete_group = true;
+                    } else if !self.is_end_keyword_at(end) && !self.is_semicolon_at(end) {
+                        return false;
+                    }
+                    next = end;
+                }
+                continue;
+            }
             if self.is_end_keyword_at(cursor) {
                 if !self.is_semicolon_at(cursor + 1) {
                     return false;
@@ -2726,15 +2829,32 @@ impl Parser {
                 continue;
             }
 
-            // Check the diagnostic's nonempty delimiters here. The statement
-            // parser owns the term and leaves the following statement untouched.
-            if depth == 0
-                && self.is_standalone_diagnostic_annotation_start_at(cursor)
-                && self
-                    .predicate_parentheses_end_at(cursor + 1)
-                    .is_none_or(|(close, _)| close == cursor + 2)
-            {
-                return false;
+            // The same incomplete group before a new statement is
+            // ambiguous in a diagnostic and in an ordinary term. A real
+            // end resolves it in either case.
+            if recovering {
+                if self.is_semicolon_at(cursor) {
+                    incomplete_group = false;
+                } else if self.is_reserved_symbol_at(cursor, "(") {
+                    incomplete_group |=
+                        self.predicate_parentheses_end_at(cursor)
+                            .is_none_or(|(end, _)| {
+                                end == cursor + 1
+                                    && (self.is_annotation_start_at(cursor - 1)
+                                        || self.is_statement_boundary_keyword_at(cursor - 1))
+                            });
+                } else if incomplete_group
+                    // A matched diagnostic can contain a type such as `x qua set`.
+                    && cursor >= statement_head
+                    && self.is_statement_boundary_keyword_at(cursor)
+                {
+                    return false;
+                }
+            }
+            if self.is_standalone_diagnostic_annotation_start_at(cursor) {
+                statement_head = self
+                    .predicate_parentheses_end_at(next)
+                    .map_or(next, |(close, _)| close + 1);
             }
 
             let tokens = &self.request.tokens;
@@ -2758,6 +2878,15 @@ impl Parser {
                 }
             }
 
+            // A local alias can follow a block opener, a semicolon or a
+            // standalone diagnostic. Never cross a partial declaration.
+            if cursor == statement_head && self.is_type_alias_start_at(cursor) {
+                let Some(end) = self.local_type_alias_end(cursor) else {
+                    return false;
+                };
+                next = end;
+                continue;
+            }
             // Inspect the actual keyword once, even after a chain of annotations.
             if tokens[cursor].kind == ParserTokenKind::ReservedWord
                 && !matches!(tokens[cursor].text.as_ref(), "let" | "assume")
@@ -2766,11 +2895,62 @@ impl Parser {
             {
                 return false;
             }
-            if sync::opens_recovery_block_at(tokens, cursor) {
+            if self.opens_recovery_block_at(cursor) {
                 depth += 1;
+                statement_head = next;
             }
         }
         false
+    }
+
+    fn is_type_alias_start_at(&self, head: usize) -> bool {
+        self.is_reserved_word_at(head, "type") && self.is_identifier_at(head + 1)
+    }
+
+    fn local_type_alias_end(&mut self, head: usize) -> Option<usize> {
+        if !self.is_reserved_symbol_at(head + 2, "=") {
+            return None;
+        }
+        let mut start = head;
+        let mut end = head + 3;
+        while !self.is_semicolon_at(end) {
+            if end >= self.request.tokens.len()
+                || self.request.tokens[end].kind == ParserTokenKind::ErrorRecovery
+                || self.is_end_keyword_at(end)
+                || self.is_item_start_at(end)
+                || self.is_definition_content_core_start_at(end)
+                || self.is_case_branch_keyword_at(end)
+                || self.opens_recovery_block_at(end)
+            {
+                return None;
+            }
+            // Quantified binders in type arguments consult earlier imports
+            // and alias names in parse_required_type_expression_at.
+            if self.is_reserved_word_at(end, "being") || self.is_reserved_word_at(end, "be") {
+                start = 0;
+            }
+            end += 1;
+        }
+        // Isolate the trial so malformed type arguments cannot recover into
+        // the next statement or leave nodes or diagnostics in the real parse.
+        let mut trial = Parser::new(crate::ParseRequest::new(
+            self.request.source_id,
+            self.request.edition.clone(),
+            self.request.tokens[start..=end].to_vec(),
+            Vec::new(),
+        ));
+        trial.add_token_nodes();
+        let diagnostics = trial.diagnostics.len();
+        trial.template_definition_depth = self.template_definition_depth;
+        trial.fixity = std::mem::take(&mut self.fixity);
+        trial.predicate_templates = std::mem::take(&mut self.predicate_templates);
+        let alias = trial.parse_type_alias_at(head - start, true);
+        self.predicate_templates = trial.predicate_templates;
+        self.fixity = trial.fixity;
+        (alias?.next_position == trial.request.tokens.len()
+            && trial.diagnostics.len() == diagnostics
+            && trial.events.recovery_node_ids().is_empty())
+        .then_some(end + 1)
     }
 
     fn parse_required_statement_semicolon(
@@ -2806,7 +2986,11 @@ impl Parser {
     }
 
     fn parse_deferred_statement_placeholder_item(&mut self, position: usize) -> ParsedItem {
+        let before = self.diagnostics.len();
         let end_exclusive = self.deferred_statement_placeholder_end(position);
+        if self.diagnostics.len() == before {
+            self.diagnose_placeholder(position);
+        }
         self.emit_placeholder_item(position, end_exclusive)
     }
 
@@ -3051,6 +3235,13 @@ impl Parser {
             self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
         }
 
+        if self.is_reserved_symbol_at(cursor, "[") {
+            let formals = self.parse_template_loci_at(cursor);
+            children.push(formals.id);
+            recovery_nodes.extend(formals.recovery_nodes);
+            cursor = formals.next_position;
+        }
+
         if self.is_reserved_symbol_at(cursor, ":") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -3082,7 +3273,12 @@ impl Parser {
             }
         }
 
-        if let Some(justification) = self.parse_general_justification_at(cursor, true, false) {
+        // Nested reasoning inherits the theorem owner (EN 16.2).
+        self.draft_or_open_proof =
+            self.is_reserved_word_at(head, "draft") || self.is_reserved_word_at(head, "open");
+        let justification = self.parse_general_justification_at(cursor, true, false);
+        self.draft_or_open_proof = false;
+        if let Some(justification) = justification {
             cursor = justification.next_position;
             children.push(justification.id);
             recovery_nodes.extend(justification.recovery_nodes);
@@ -3144,7 +3340,47 @@ impl Parser {
             self.template_definition_depth += 1;
         }
 
-        while cursor < self.request.tokens.len() && !self.is_end_keyword_at(cursor) {
+        let mut singleton_property = false;
+        if self.property_implementation_shaped_at(cursor) {
+            let parameter = self.parse_property_implementation_parameter_at(cursor);
+            cursor = parameter.next_position;
+            children.push(parameter.id);
+            recovery_nodes.extend(parameter.recovery_nodes);
+            let body_start = cursor;
+            let first_child = children.len();
+            cursor = self.parse_property_implementation_body_at(
+                cursor,
+                &mut children,
+                &mut recovery_nodes,
+            );
+            singleton_property = !self.block_ends[head]
+                .is_some_and(|end| end < self.request.tokens.len())
+                || !(self.is_definition_content_start_at(cursor)
+                    || self.is_algorithm_definition_start_at(self.skip_annotations(cursor))
+                    || self.is_type_alias_start_at(self.skip_annotations(cursor)))
+                || self
+                    .item_head_position(cursor)
+                    .is_some_and(|head| self.is_reserved_word_at(head, "definition"));
+            if !singleton_property {
+                let body_children = children.split_off(first_child);
+                children.push(self.events.emit(SyntaxEvent::Node {
+                    kind: SurfaceNodeKind::PropertyImplementation,
+                    range: self.covering_token_range(body_start, cursor),
+                    children: body_children,
+                }));
+            }
+        }
+
+        while !singleton_property
+            && cursor < self.request.tokens.len()
+            && !self.is_end_keyword_at(cursor)
+        {
+            if self
+                .item_head_position(cursor)
+                .is_some_and(|head| self.is_reserved_word_at(head, "definition"))
+            {
+                break;
+            }
             let content =
                 if parsing_leading_template_parameters && self.is_reserved_word_at(cursor, "let") {
                     self.parse_template_parameter_at(cursor)
@@ -3166,18 +3402,24 @@ impl Parser {
             self.template_definition_depth -= 1;
         }
 
-        if self.is_end_keyword_at(cursor) {
-            children.push(self.token_node_ids[cursor]);
-            cursor += 1;
+        if singleton_property {
+            cursor = self.finish_property_implementation_at(
+                head,
+                cursor,
+                &mut children,
+                &mut recovery_nodes,
+            );
         } else {
-            let missing = self.add_missing_end(head, cursor);
-            children.push(missing);
-            recovery_nodes.push(missing);
+            cursor =
+                self.parse_required_end_semicolon(head, cursor, &mut children, &mut recovery_nodes);
         }
-        cursor = self.parse_required_statement_semicolon(cursor, &mut children);
 
         let id = self.events.emit(SyntaxEvent::Node {
-            kind: SurfaceNodeKind::DefinitionBlockItem,
+            kind: if singleton_property {
+                SurfaceNodeKind::PropertyImplementation
+            } else {
+                SurfaceNodeKind::DefinitionBlockItem
+            },
             range: self.covering_token_range(position, cursor),
             children,
         });
@@ -3188,29 +3430,12 @@ impl Parser {
         })
     }
 
-    fn parse_property_implementation_item(&mut self, position: usize) -> Option<ParsedItem> {
-        let head = self.item_head_position(position)?;
-        if !self.is_reserved_word_at(head, "definition")
-            || !self.property_implementation_shaped_at(head + 1)
-        {
-            return None;
-        }
-
-        let prefix = self.parse_leading_annotations_at(position);
-        let mut children = prefix.children;
-        let mut recovery_nodes = prefix.recovery_nodes;
-        children.extend(
-            self.token_node_ids[prefix.next_position..=head]
-                .iter()
-                .copied(),
-        );
-        let mut cursor = head + 1;
-
-        let parameter = self.parse_property_implementation_parameter_at(cursor);
-        cursor = parameter.next_position;
-        children.push(parameter.id);
-        recovery_nodes.extend(parameter.recovery_nodes);
-
+    fn parse_property_implementation_body_at(
+        &mut self,
+        mut cursor: usize,
+        children: &mut Vec<SurfaceBuilderNodeId>,
+        recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
+    ) -> usize {
         if self.is_reserved_word_at(cursor, "property") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -3226,7 +3451,7 @@ impl Parser {
             cursor += 1;
         } else {
             self.diagnose_malformed_term_expression(cursor, "expected property owner identifier");
-            self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
+            self.push_missing_term(cursor, children, recovery_nodes);
         }
 
         if self.is_reserved_symbol_at(cursor, ".") {
@@ -3244,70 +3469,62 @@ impl Parser {
             cursor += 1;
         } else {
             self.diagnose_malformed_term_expression(cursor, "expected property name identifier");
-            self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
+            self.push_missing_term(cursor, children, recovery_nodes);
         }
 
         if self.is_reserved_word_at(cursor, "means") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
             let definiens = self.parse_formula_definiens_at(cursor);
+            let conditional =
+                self.payload_contains_top_level_word(cursor, definiens.next_position, "if");
             cursor = definiens.next_position;
             children.push(definiens.id);
             recovery_nodes.extend(definiens.recovery_nodes);
-            cursor = self.parse_required_statement_semicolon(cursor, &mut children);
+            cursor = self.parse_required_statement_semicolon(cursor, children);
             cursor = self.parse_property_means_correctness_at(
                 cursor,
-                &mut children,
-                &mut recovery_nodes,
+                conditional,
+                children,
+                recovery_nodes,
             );
         } else if self.is_reserved_word_at(cursor, "equals") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
             let definiens = self.parse_term_definiens_at(cursor);
+            let conditional =
+                self.payload_contains_top_level_word(cursor, definiens.next_position, "if");
             cursor = definiens.next_position;
             children.push(definiens.id);
             recovery_nodes.extend(definiens.recovery_nodes);
-            cursor = self.parse_required_statement_semicolon(cursor, &mut children);
+            cursor = self.parse_required_statement_semicolon(cursor, children);
             cursor = self.parse_property_equals_correctness_at(
                 cursor,
-                &mut children,
-                &mut recovery_nodes,
+                conditional,
+                children,
+                recovery_nodes,
             );
         } else {
             self.diagnose_malformed_formula_expression(
                 cursor,
                 "expected `means` or `equals` in property implementation",
             );
-            self.push_missing_formula(cursor, &mut children, &mut recovery_nodes);
+            self.push_missing_formula(cursor, children, recovery_nodes);
             if let Some(recovery) = self.recover_property_implementation_tail(cursor) {
                 cursor = recovery.next_position;
                 children.push(recovery.id);
                 recovery_nodes.extend(recovery.recovery_nodes);
             }
-            cursor = self.parse_required_statement_semicolon(cursor, &mut children);
+            cursor = self.parse_required_statement_semicolon(cursor, children);
             cursor = self.parse_remaining_property_correctness_at(
                 cursor,
-                &mut children,
-                &mut recovery_nodes,
+                false,
+                children,
+                recovery_nodes,
             );
         }
 
-        cursor = self.finish_property_implementation_at(
-            head,
-            cursor,
-            &mut children,
-            &mut recovery_nodes,
-        );
-        let id = self.events.emit(SyntaxEvent::Node {
-            kind: SurfaceNodeKind::PropertyImplementation,
-            range: self.covering_token_range(position, cursor),
-            children,
-        });
-        Some(ParsedItem {
-            id,
-            next_position: cursor.max(position + 1),
-            recovery_nodes,
-        })
+        cursor
     }
 
     fn parse_property_implementation_parameter_at(&mut self, position: usize) -> ParsedTypeNode {
@@ -3448,6 +3665,7 @@ impl Parser {
     fn parse_property_means_correctness_at(
         &mut self,
         mut cursor: usize,
+        conditional: bool,
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
     ) -> usize {
@@ -3471,32 +3689,41 @@ impl Parser {
                 recovery_nodes,
             );
         }
-        self.parse_remaining_property_correctness_at(cursor, children, recovery_nodes)
+        self.parse_remaining_property_correctness_at(cursor, conditional, children, recovery_nodes)
     }
 
     fn parse_property_equals_correctness_at(
         &mut self,
         cursor: usize,
+        conditional: bool,
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
     ) -> usize {
-        self.parse_remaining_property_correctness_at(cursor, children, recovery_nodes)
+        self.parse_remaining_property_correctness_at(cursor, conditional, children, recovery_nodes)
     }
 
     fn parse_remaining_property_correctness_at(
         &mut self,
         mut cursor: usize,
+        conditional: bool,
         children: &mut Vec<SurfaceBuilderNodeId>,
         recovery_nodes: &mut Vec<SurfaceBuilderNodeId>,
     ) -> usize {
+        let mut saw_consistency = false;
         let mut saw_coherence = false;
         while self.is_correctness_condition_keyword_at(cursor) {
-            if self.is_reserved_word_at(cursor, "coherence") && !saw_coherence {
+            if self.is_reserved_word_at(cursor, "consistency")
+                && conditional
+                && !saw_consistency
+                && !saw_coherence
+            {
+                saw_consistency = true;
+            } else if self.is_reserved_word_at(cursor, "coherence") && !saw_coherence {
                 saw_coherence = true;
             } else {
                 self.diagnose_malformed_formula_expression(
                     cursor,
-                    "property implementation permits only one optional trailing `coherence` condition",
+                    "property implementation permits conditional `consistency` before one optional `coherence` condition",
                 );
             }
             cursor = self.push_property_correctness_condition(cursor, children, recovery_nodes);
@@ -3621,12 +3848,20 @@ impl Parser {
 
     fn parse_registration_content_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
         if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
+            self.diagnose_malformed_annotation(
+                position,
+                "standalone diagnostic is not registration content",
+            );
             return Some(annotation);
         }
 
         let prefix = self.parse_leading_annotations_at(position);
         if prefix.next_position > position {
-            let content = self.parse_registration_content_core_at(prefix.next_position);
+            let content = if prefix.recovery_nodes.is_empty() {
+                self.parse_registration_content_core_at(prefix.next_position)
+            } else {
+                None
+            };
             return Some(self.finish_annotated_type_node(
                 position,
                 prefix,
@@ -4063,7 +4298,7 @@ impl Parser {
         }
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Definition)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -4256,6 +4491,7 @@ impl Parser {
 
     fn parse_registration_content_placeholder(&mut self, position: usize) -> ParsedTypeNode {
         let end = self.registration_content_placeholder_end(position);
+        self.diagnose_placeholder(position);
         let item = self.emit_placeholder_item(position, end);
         ParsedTypeNode {
             id: item.id,
@@ -4266,12 +4502,20 @@ impl Parser {
 
     fn parse_definition_content_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
         if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
+            self.diagnose_malformed_annotation(
+                position,
+                "standalone diagnostic is not definition content",
+            );
             return Some(annotation);
         }
 
         let prefix = self.parse_leading_annotations_at(position);
         if prefix.next_position > position {
-            let content = self.parse_definition_content_core_at(prefix.next_position);
+            let content = if prefix.recovery_nodes.is_empty() {
+                self.parse_definition_content_core_at(prefix.next_position)
+            } else {
+                None
+            };
             return Some(self.finish_annotated_type_node(
                 position,
                 prefix,
@@ -4285,15 +4529,22 @@ impl Parser {
     }
 
     fn parse_type_alias_at(&mut self, position: usize, local: bool) -> Option<ParsedTypeNode> {
-        let head = position + usize::from(self.is_visibility_marker_at(position));
+        let start = if local {
+            position
+        } else {
+            self.skip_annotations(position)
+        };
+        let head = start + usize::from(self.is_visibility_marker_at(start));
         if !self.is_reserved_word_at(head, "type")
             || (local && self.is_reserved_word_at(position, "private"))
         {
             return None;
         }
         let mut cursor = head + 1;
-        let mut recovery_nodes = Vec::new();
-        let mut children = self.token_node_ids[position..cursor].to_vec();
+        let prefix = self.parse_leading_annotations_at(position);
+        let mut recovery_nodes = prefix.recovery_nodes;
+        let mut children = prefix.children;
+        children.extend_from_slice(&self.token_node_ids[start..cursor]);
         if self.is_identifier_at(cursor) {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -4312,7 +4563,12 @@ impl Parser {
         } else {
             self.diagnose_malformed_type_expression(cursor, "expected `=` after type alias");
         }
-        if let Some(rhs) = self.parse_template_type_expression_at(cursor) {
+        // Nested type arguments and qua targets admit identifier heads.
+        // Required binder types still apply their own visibility policy.
+        self.in_alias_rhs = true;
+        let rhs = self.parse_type_expression_at(cursor);
+        self.in_alias_rhs = false;
+        if let Some(rhs) = rhs {
             children.push(rhs.id);
             recovery_nodes.extend(rhs.recovery_nodes);
             cursor = rhs.next_position;
@@ -4333,6 +4589,32 @@ impl Parser {
     }
 
     fn parse_definition_content_core_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+        if self.is_visibility_marker_at(position)
+            && (self.is_reserved_word_at(position + 1, "property")
+                || self.is_reserved_word_at(position + 1, "attr"))
+        {
+            let content = self.parse_definition_content_core_at(position + 1)?;
+            return Some(self.wrap_visible_definition_content(position, content));
+        }
+        if self.is_reserved_word_at(position, "property") && self.is_identifier_at(position + 1) {
+            let mut children = Vec::new();
+            let mut recovery_nodes = Vec::new();
+            let cursor = self.parse_property_implementation_body_at(
+                position,
+                &mut children,
+                &mut recovery_nodes,
+            );
+            let id = self.events.emit(SyntaxEvent::Node {
+                kind: SurfaceNodeKind::PropertyImplementation,
+                range: self.covering_token_range(position, cursor),
+                children,
+            });
+            return Some(ParsedTypeNode {
+                id,
+                next_position: cursor,
+                recovery_nodes,
+            });
+        }
         if let Some(alias) = self.parse_type_alias_at(position, true) {
             return Some(alias);
         }
@@ -4346,6 +4628,12 @@ impl Parser {
             return Some(self.parse_assumption_statement_at(position));
         }
         if self.is_correctness_condition_keyword_at(position) {
+            if self.is_reserved_word_at(position, "compatibility") {
+                self.diagnose_malformed_formula_expression(
+                    position,
+                    "compatibility requires an applicable owning declaration",
+                );
+            }
             return Some(self.parse_correctness_condition_at(position));
         }
         if self.is_reserved_word_at(position, "attr") {
@@ -4814,7 +5102,7 @@ impl Parser {
         let mut children = self.token_node_ids[position..cursor].to_vec();
         let mut recovery_nodes = Vec::new();
         if self.is_reserved_symbol_at(cursor, "[") {
-            let args = self.parse_bracket_type_arguments_at(cursor, true);
+            let args = self.parse_bracket_type_arguments_at(cursor, true, None);
             cursor = args.next_position;
             children.push(args.id);
             recovery_nodes = args.recovery_nodes;
@@ -4843,7 +5131,7 @@ impl Parser {
         let mut cursor = position + 1;
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Definition)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -5487,7 +5775,7 @@ impl Parser {
         let mut cursor = position + 1;
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Definition)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -5529,7 +5817,7 @@ impl Parser {
         let mut cursor = position + 1;
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Definition)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -5964,7 +6252,10 @@ impl Parser {
             && !self.is_end_keyword_at(cursor)
             && !self.is_algorithm_statement_list_context_boundary_at(cursor, boundary)
         {
-            if self.is_item_start_at(cursor) {
+            if self
+                .item_head_position(cursor)
+                .is_some_and(|head| !self.is_type_alias_start_at(head))
+            {
                 self.diagnose_malformed_formula_expression(
                     cursor,
                     "top-level items are not algorithm statements",
@@ -6036,13 +6327,13 @@ impl Parser {
         position: usize,
         boundary: AlgorithmStatementListBoundary,
     ) -> Option<ParsedTypeNode> {
-        if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
-            return Some(annotation);
-        }
-
         let prefix = self.parse_leading_annotations_at(position);
         if prefix.next_position > position {
-            let statement = self.parse_algorithm_statement_core_at(prefix.next_position, boundary);
+            let statement = if prefix.recovery_nodes.is_empty() {
+                self.parse_algorithm_statement_core_at(prefix.next_position, boundary)
+            } else {
+                None
+            };
             return Some(self.finish_annotated_type_node(
                 position,
                 prefix,
@@ -6060,6 +6351,13 @@ impl Parser {
         position: usize,
         boundary: AlgorithmStatementListBoundary,
     ) -> Option<ParsedTypeNode> {
+        if let Some(annotation) = self.parse_standalone_diagnostic_annotation_at(position) {
+            return Some(annotation);
+        }
+
+        if self.is_type_alias_start_at(position) && self.is_reserved_symbol_at(position + 2, "=") {
+            return self.parse_type_alias_at(position, true);
+        }
         if self.is_reserved_word_at(position, "if") {
             return Some(self.parse_if_statement_at(position));
         }
@@ -6153,7 +6451,16 @@ impl Parser {
         {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-            if let Some(type_expression) = self.parse_type_expression_at(cursor) {
+            let storage_type = if self.is_reserved_word_at(cursor - 1, "as") {
+                self.parse_type_expression_at(cursor)
+            } else {
+                self.parse_required_type_expression_at(
+                    cursor,
+                    RequiredTypePolicy::TemplateLocalBinder,
+                    false,
+                )
+            };
+            if let Some(type_expression) = storage_type {
                 cursor = type_expression.next_position;
                 children.push(type_expression.id);
                 recovery_nodes.extend(type_expression.recovery_nodes);
@@ -6166,8 +6473,8 @@ impl Parser {
                 children.push(missing);
                 recovery_nodes.push(missing);
             }
-            if let Some(justification) =
-                self.parse_definition_content_general_justification_at(cursor, true)
+            if let Some(justification) = self
+                .parse_definition_content_general_justification_at(cursor, ProofContext::Algorithm)
             {
                 cursor = justification.next_position;
                 children.push(justification.id);
@@ -6578,8 +6885,8 @@ impl Parser {
             cursor = term.next_position;
             children.push(term.id);
             recovery_nodes.extend(term.recovery_nodes);
-            if let Some(justification) =
-                self.parse_definition_content_general_justification_at(cursor, true)
+            if let Some(justification) = self
+                .parse_definition_content_general_justification_at(cursor, ProofContext::Algorithm)
             {
                 cursor = justification.next_position;
                 children.push(justification.id);
@@ -7075,7 +7382,7 @@ impl Parser {
         );
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Algorithm)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -7426,7 +7733,7 @@ impl Parser {
             "expected invariant formula",
         );
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Algorithm)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -7457,7 +7764,7 @@ impl Parser {
         children.push(term_list.id);
         recovery_nodes.extend(term_list.recovery_nodes);
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Algorithm)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -8104,7 +8411,7 @@ impl Parser {
         let mut cursor = position + 1;
 
         if let Some(justification) =
-            self.parse_definition_content_general_justification_at(cursor, true)
+            self.parse_definition_content_general_justification_at(cursor, ProofContext::Definition)
         {
             cursor = justification.next_position;
             children.push(justification.id);
@@ -9149,6 +9456,9 @@ impl Parser {
             cursor += 1;
         } else if cursor < self.request.tokens.len()
             && !self.is_definition_content_synchronization_boundary_at(cursor)
+            // A missing proof close can return a definition alias here.
+            && !(kind == SurfaceNodeKind::CorrectnessCondition
+                && self.is_type_alias_start_at(self.skip_annotations(cursor)))
         {
             self.diagnose_malformed_term_expression(cursor, unexpected_message);
             if let Some(recovery) = self.recover_malformed_definition_content_tail(cursor) {
@@ -9180,6 +9490,7 @@ impl Parser {
 
     fn parse_definition_content_placeholder(&mut self, position: usize) -> ParsedTypeNode {
         let end = self.definition_content_placeholder_end(position);
+        self.diagnose_placeholder(position);
         let item = self.emit_placeholder_item(position, end);
         ParsedTypeNode {
             id: item.id,
@@ -9513,15 +9824,21 @@ impl Parser {
             return None;
         }
 
+        let follows_attribute = |parser: &Self, next| {
+            parser.can_start_type_head_at(next)
+                || parser.type_identifier_allowed_at(next, policy)
+                || parser.plan_attribute_ref_at(next).is_some()
+        };
         let mut cursor = position;
         while let Some(plan) = self.plan_attribute_ref_at(cursor) {
-            if !self.can_form_type_expression_at(plan.next_position) {
+            if !follows_attribute(self, plan.next_position) {
                 break;
             }
             cursor = plan.next_position;
         }
 
-        if !self.can_start_type_head_at(cursor) {
+        if !(self.can_start_type_head_at(cursor) || self.type_identifier_allowed_at(cursor, policy))
+        {
             return None;
         }
 
@@ -9530,7 +9847,7 @@ impl Parser {
         let mut attribute_children = Vec::new();
         cursor = position;
         while let Some(plan) = self.plan_attribute_ref_at(cursor) {
-            if !self.can_form_type_expression_at(plan.next_position) {
+            if !follows_attribute(self, plan.next_position) {
                 break;
             }
             let attribute = self.parse_attribute_ref_from_plan(plan);
@@ -9577,29 +9894,28 @@ impl Parser {
         policy: RequiredTypePolicy,
         stop_before_field_list: bool,
     ) -> Option<ParsedTypeNode> {
-        if let Some(type_expression) = self.parse_type_expression_at_with_policy(
-            position,
-            Some(policy),
-            stop_before_field_list,
-        ) {
-            return Some(type_expression);
-        }
+        self.parse_type_expression_at_with_policy(position, Some(policy), stop_before_field_list)
+    }
 
-        // Outside a template only a prior declaration or the import prelude
-        // can introduce an identifier-shaped alias. Resolution owns visibility.
-        if self.is_identifier_at(position)
-            && (self.template_definition_depth > 0
-                || (policy == RequiredTypePolicy::TemplateLocalBinder
-                    && (0..position).any(|i| {
-                        self.is_reserved_word_at(i, "import")
-                            || self.is_reserved_word_at(i, "type")
-                                && self.request.tokens[i + 1].text
-                                    == self.request.tokens[position].text
-                    })))
-        {
-            return self.parse_template_type_expression_at(position);
-        }
-        None
+    fn type_identifier_allowed_at(
+        &self,
+        position: usize,
+        policy: Option<RequiredTypePolicy>,
+    ) -> bool {
+        // Resolution owns visibility. Check the actual head, including after
+        // an attribute chain, before accepting an identifier as a local type.
+        self.is_identifier_at(position)
+            && match policy {
+                None => self.in_alias_rhs,
+                Some(_) if self.template_definition_depth > 0 => true,
+                Some(RequiredTypePolicy::TemplateLocalBinder) => (0..position).any(|i| {
+                    self.is_reserved_word_at(i, "import")
+                        && self.infix_operator_at(position + 1).is_none()
+                        || self.is_reserved_word_at(i, "type")
+                            && self.request.tokens[i + 1].text == self.request.tokens[position].text
+                }),
+                _ => false,
+            }
     }
 
     fn parse_attribute_ref_from_plan(&mut self, plan: AttributeRefPlan) -> ParsedTypeNode {
@@ -9677,18 +9993,10 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
 
-        if self.is_reserved_word_at(cursor, "expr") {
-            children.push(self.token_node_ids[cursor]);
-            cursor += 1;
-            let has_of = self.is_reserved_word_at(cursor, "of");
-            if has_of {
-                children.push(self.token_node_ids[cursor]);
-                cursor += 1;
-            } else {
-                self.diagnose_malformed_type_expression(cursor, "expected `of` after `expr`");
-            }
-            let target = if has_of
-                && self.is_identifier_at(cursor)
+        if self.is_reserved_word_at(cursor, "expr") && self.is_reserved_word_at(cursor + 1, "of") {
+            children.extend_from_slice(&self.token_node_ids[cursor..cursor + 2]);
+            cursor += 2;
+            let target = if self.is_identifier_at(cursor)
                 && self.request.tokens[cursor].text.as_ref() == "boolean"
                 && !self.is_reserved_symbol_at(cursor + 1, ".")
             {
@@ -9709,41 +10017,37 @@ impl Parser {
                     recovery_nodes: Vec::new(),
                 })
             } else {
-                match policy {
-                    Some(policy) => self.parse_required_type_expression_at(
-                        cursor,
-                        policy,
-                        stop_before_field_list,
-                    ),
-                    None => self.parse_type_expression_at_with_policy(
-                        cursor,
-                        None,
-                        stop_before_field_list,
-                    ),
-                }
+                self.parse_type_expression_at_with_policy(cursor, policy, stop_before_field_list)
             };
             if let Some(target) = target {
                 children.push(target.id);
                 recovery_nodes.extend(target.recovery_nodes);
                 cursor = target.next_position;
             } else {
-                if has_of {
-                    self.diagnose_malformed_type_expression(
-                        cursor,
-                        "expected type expression after `expr of`",
-                    );
-                }
+                self.diagnose_malformed_type_expression(
+                    cursor,
+                    "expected type expression after `expr of`",
+                );
                 let recovery = self.add_missing_type_expression(cursor);
                 children.push(recovery);
                 recovery_nodes.push(recovery);
             }
-        } else if self.is_builtin_type_word_at(cursor) {
+        } else if self.is_builtin_type_word_at(cursor) || self.is_reserved_word_at(cursor, "expr") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         } else {
-            let symbol = self.parse_qualified_symbol_at(cursor)?;
-            children.push(symbol.id);
-            cursor = symbol.next_position;
+            if let Some(symbol) = self.parse_qualified_symbol_at(cursor) {
+                children.push(symbol.id);
+                cursor = symbol.next_position;
+            } else if self.type_identifier_allowed_at(cursor, policy) {
+                cursor += 1;
+                while self.is_reserved_symbol_at(cursor, ".") && self.is_identifier_at(cursor + 1) {
+                    cursor += 2;
+                }
+                children.extend_from_slice(&self.token_node_ids[position..cursor]);
+            } else {
+                return None;
+            }
             if self.is_type_arguments_start_at(cursor) {
                 let arguments =
                     self.parse_type_arguments_at(cursor, policy, stop_before_field_list);
@@ -10406,6 +10710,7 @@ impl Parser {
             .len();
         let diagnostic_count = self.diagnostics.len();
         let recovery_count = self.events.recovery_node_ids().len();
+        let first_unclosed = self.first_unclosed;
         let trivia = self.trivia.clone();
         let accepted = parse(self)
             && self.diagnostics.len() == diagnostic_count
@@ -10413,6 +10718,7 @@ impl Parser {
         if !accepted {
             self.events.builder.truncate_after(last_node);
             self.diagnostics.truncate(diagnostic_count);
+            self.first_unclosed = first_unclosed;
             self.trivia = trivia;
             for child in self
                 .events
@@ -11107,7 +11413,11 @@ impl Parser {
         if self.is_reserved_word_at(position, "of") || self.is_reserved_word_at(position, "over") {
             return self.parse_of_over_type_arguments_at(position, policy, stop_before_field_list);
         }
-        self.parse_bracket_type_arguments_at(position, false)
+        self.parse_bracket_type_arguments_at(
+            position,
+            self.in_alias_rhs && policy.is_none(),
+            policy,
+        )
     }
 
     fn parse_type_arguments_for_structure_constructor_at(
@@ -11117,7 +11427,7 @@ impl Parser {
         if self.is_reserved_word_at(position, "of") || self.is_reserved_word_at(position, "over") {
             return self.parse_of_over_type_arguments_before_structure_fields_at(position);
         }
-        self.parse_bracket_type_arguments_at(position, false)
+        self.parse_bracket_type_arguments_at(position, false, None)
     }
 
     fn parse_of_over_type_arguments_at(
@@ -11176,19 +11486,13 @@ impl Parser {
                 expecting_argument = true;
                 continue;
             }
-            let term = if self.is_reserved_word_at(cursor, "expr") {
-                match policy {
-                    Some(policy) => self.parse_required_type_expression_at(
-                        cursor,
-                        policy,
-                        stop_before_field_list,
-                    ),
-                    None => self.parse_type_expression_at_with_policy(
-                        cursor,
-                        None,
-                        stop_before_field_list,
-                    ),
-                }
+            let term = if self.is_builtin_type_word_at(cursor)
+                || self.is_reserved_word_at(cursor, "expr")
+                || (self.in_alias_rhs && policy.is_none()
+                    || policy == Some(RequiredTypePolicy::TemplateLocalBinder))
+                    && self.is_compound_alias_argument_at(cursor)
+            {
+                self.parse_type_expression_at_with_policy(cursor, policy, stop_before_field_list)
             } else {
                 self.parse_binder_term_expression_at(cursor, stop_before_field_list)
             };
@@ -11258,7 +11562,42 @@ impl Parser {
         }
     }
 
-    fn parse_bracket_type_arguments_at(&mut self, position: usize, alias: bool) -> ParsedTypeNode {
+    fn is_compound_alias_argument_at(&self, position: usize) -> bool {
+        if self.plan_attribute_ref_at(position).is_some_and(|plan| {
+            self.can_form_type_expression_at(plan.next_position)
+                || self.is_identifier_at(plan.next_position)
+                || self.plan_attribute_ref_at(plan.next_position).is_some()
+        }) {
+            return true;
+        }
+        if !self.is_identifier_at(position) && !self.is_user_symbol_at(position) {
+            return false;
+        }
+        let mut end = position + 1;
+        while self.is_reserved_symbol_at(end, ".")
+            && (self.is_identifier_at(end + 1) || self.is_user_symbol_at(end + 1))
+        {
+            end += 2;
+        }
+        if self.is_reserved_symbol_at(end, "[") {
+            // Outside an alias RHS keep existing unqualified template terms
+            // as terms. Their arguments can themselves carry local types.
+            if !self.in_alias_rhs && end == position + 1 {
+                return false;
+            }
+            return self.template_arguments_end_at(end).is_none_or(|next| {
+                !self.is_reserved_symbol_at(next, "(") && !self.is_reserved_word_at(next, "qua")
+            });
+        }
+        self.is_reserved_word_at(end, "of") || self.is_reserved_word_at(end, "over")
+    }
+
+    fn parse_bracket_type_arguments_at(
+        &mut self,
+        position: usize,
+        alias: bool,
+        policy: Option<RequiredTypePolicy>,
+    ) -> ParsedTypeNode {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
@@ -11310,16 +11649,29 @@ impl Parser {
                 });
             let application =
                 self.template_argument_starts_term_application_at(cursor) && !attributed_type;
-            let payload = if alias
+            let payload = if (self.in_alias_rhs && alias
+                || policy == Some(RequiredTypePolicy::TemplateLocalBinder))
+                && (self.is_compound_alias_argument_at(cursor)
+                    || self.is_reserved_word_at(cursor, "expr"))
+            {
+                self.parse_type_expression_at_with_policy(cursor, policy, false)
+            } else if alias
+                && !self.in_alias_rhs
                 && self.is_identifier_at(cursor)
                 && (self.is_reserved_symbol_at(cursor + 1, "[")
                     || self.is_reserved_symbol_at(cursor + 1, "."))
             {
                 self.parse_template_type_expression_at(cursor)
-            } else if term_tail || constructor || prefix || application {
+            } else if term_tail
+                || constructor
+                || prefix
+                || application
+                || (alias && self.is_identifier_at(cursor))
+            {
                 self.parse_binder_term_expression_at(cursor, false)
             } else {
-                self.parse_type_expression_at(cursor)
+                let nested = policy.filter(|_| !self.is_identifier_at(cursor));
+                self.parse_type_expression_at_with_policy(cursor, nested, false)
                     .or_else(|| self.parse_binder_term_expression_at(cursor, false))
             };
             if let Some(argument) = payload {
@@ -11542,7 +11894,9 @@ impl Parser {
         let payload = if term_tail || constructor || prefix || application {
             self.parse_binder_term_expression_at(position, false)
         } else {
-            self.parse_type_expression_at(position)
+            let policy = (!self.in_alias_rhs && !self.is_identifier_at(position))
+                .then_some(RequiredTypePolicy::TemplateLocalBinder);
+            self.parse_type_expression_at_with_policy(position, policy, false)
                 .or_else(|| self.parse_binder_term_expression_at(position, false))
         };
         let Some(payload) = payload else {
@@ -12230,7 +12584,8 @@ impl Parser {
         let mut recovery_nodes = base.recovery_nodes;
         let mut cursor = qua_position + 1;
 
-        match self.parse_type_expression_at_with_policy(cursor, None, stop_before_field_list) {
+        let policy = (!self.in_alias_rhs).then_some(RequiredTypePolicy::TemplateLocalBinder);
+        match self.parse_type_expression_at_with_policy(cursor, policy, stop_before_field_list) {
             Some(target) => {
                 children.push(target.id);
                 recovery_nodes.extend(target.recovery_nodes);
@@ -12322,6 +12677,16 @@ impl Parser {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
+        if self.in_alias_rhs
+            && self.is_reserved_symbol_at(cursor, ".")
+            && let Some(path) = self.qualified_reference_plan_at(position)
+            && self
+                .template_arguments_end_at(path.next_position)
+                .is_some_and(|end| self.is_reserved_symbol_at(end, "("))
+        {
+            children.extend_from_slice(&self.token_node_ids[cursor..path.next_position]);
+            cursor = path.next_position;
+        }
         if self.is_reserved_symbol_at(cursor, "[") {
             let arguments = self.parse_template_arguments_at(cursor);
             cursor = arguments.next_position;
@@ -12406,7 +12771,8 @@ impl Parser {
         let mut children = vec![self.token_node_ids[position]];
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
-        match self.parse_type_expression_at(cursor) {
+        let policy = (!self.in_alias_rhs).then_some(RequiredTypePolicy::TemplateLocalBinder);
+        match self.parse_type_expression_at_with_policy(cursor, policy, false) {
             Some(type_expression) => {
                 children.push(type_expression.id);
                 recovery_nodes.extend(type_expression.recovery_nodes);
@@ -13195,6 +13561,7 @@ impl Parser {
                 || (expecting_argument && saw_argument))
             && !self.is_reserved_symbol_at(cursor, close_symbol)
             && !self.is_term_argument_list_boundary_at(cursor)
+            && self.lvalue_assignment_operator_at(cursor).is_none()
         {
             if self.is_reserved_symbol_at(cursor, ",") {
                 if expecting_argument {
@@ -13257,6 +13624,7 @@ impl Parser {
                 expecting_argument = true;
             } else if self.is_reserved_symbol_at(cursor, close_symbol)
                 || self.is_term_argument_list_boundary_at(cursor)
+                || self.lvalue_assignment_operator_at(cursor).is_some()
             {
                 break;
             } else {
@@ -13471,6 +13839,7 @@ impl Parser {
         while cursor < self.request.tokens.len() {
             if nested_depth == 0 {
                 if self.is_semicolon_at(cursor) {
+                    self.diagnose_placeholder(position);
                     return self.emit_placeholder_item(position, cursor + 1);
                 }
                 if (self.is_item_start_at(cursor) && !self.is_prefix_continuation_at(head, cursor))
@@ -13483,7 +13852,7 @@ impl Parser {
 
             if self.is_end_keyword_at(cursor) && nested_depth > 0 {
                 nested_depth -= 1;
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 nested_depth += 1;
             }
             cursor += 1;
@@ -13574,12 +13943,13 @@ impl Parser {
                 if block_depth == 0 {
                     let semicolon = cursor + 1;
                     if semicolon < self.request.tokens.len() && self.is_semicolon_at(semicolon) {
+                        self.diagnose_placeholder(position);
                         return self.emit_placeholder_item(position, semicolon + 1);
                     }
                     self.diagnose_missing_semicolon(semicolon);
                     return self.emit_placeholder_item(position, semicolon);
                 }
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -13587,6 +13957,14 @@ impl Parser {
 
         self.diagnose_missing_semicolon(self.request.tokens.len());
         self.emit_placeholder_item(position, self.request.tokens.len())
+    }
+
+    fn diagnose_placeholder(&mut self, start: usize) {
+        self.diagnostics.push(SyntaxDiagnostic::new(
+            SyntaxDiagnosticCode::UnexpectedTopLevelToken,
+            "expected a supported declaration or statement in this context",
+            self.request.tokens[start].span,
+        ));
     }
 
     fn emit_placeholder_item(&mut self, start: usize, end_exclusive: usize) -> ParsedItem {
@@ -13984,6 +14362,10 @@ impl Parser {
     }
 
     fn add_missing_end(&mut self, opener: usize, position: usize) -> SurfaceBuilderNodeId {
+        self.first_unclosed = Some(
+            self.first_unclosed
+                .map_or(opener, |first| first.min(opener)),
+        );
         if !self.has_missing_end_diagnostic(opener, position) {
             self.diagnose_missing_end(opener, position);
         }
@@ -13995,6 +14377,9 @@ impl Parser {
     }
 
     fn has_missing_end_diagnostic(&self, opener: usize, position: usize) -> bool {
+        if position == self.request.tokens.len() && self.block_ends[opener] == Some(position) {
+            return true;
+        }
         let primary = self.zero_range_at(position);
         let opener_span = self.request.tokens[opener].span;
         self.diagnostics.iter().any(|diagnostic| {
@@ -14110,13 +14495,10 @@ impl Parser {
     ) -> Option<ParsedItem> {
         let mut cursor = position;
         while cursor < self.request.tokens.len()
-            && !self.is_semicolon_at(cursor)
+            && !self.is_term_argument_list_boundary_at(cursor)
+            && self.lvalue_assignment_operator_at(cursor).is_none()
             && !self.is_reserved_symbol_at(cursor, ",")
-            && !self.is_reserved_symbol_at(cursor, ")")
-            && !self.is_reserved_symbol_at(cursor, "]")
-            && !self.is_reserved_symbol_at(cursor, "}")
             && (close_symbol.is_empty() || !self.is_reserved_symbol_at(cursor, close_symbol))
-            && !self.is_item_start_at(cursor)
         {
             cursor += 1;
         }
@@ -14882,7 +15264,7 @@ impl Parser {
                         semicolon.min(self.request.tokens.len())
                     };
                 }
-            } else if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            } else if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -14934,21 +15316,16 @@ impl Parser {
     fn should_parse_module_skeleton(&self) -> bool {
         self.first_item_start_position().is_some_and(|first_start| {
             first_start == 0
-                || !(0..first_start)
-                    .any(|position| sync::opens_recovery_block_at(&self.request.tokens, position))
+                || !(0..first_start).any(|position| self.opens_recovery_block_at(position))
         })
     }
 
     fn first_item_start_position(&self) -> Option<usize> {
-        let mut position = 0;
-        while position < self.request.tokens.len() {
-            if self.is_compilation_item_or_statement_start_at(position) {
-                return Some(position);
-            }
-            let next = self.skip_annotations(position);
-            position = if next > position { next } else { position + 1 };
-        }
-        None
+        (0..self.request.tokens.len()).find(|&position| {
+            self.is_annotation_start_at(position)
+                || self.is_reserved_word_at(position, "impl")
+                || self.is_compilation_item_or_statement_start_at(position)
+        })
     }
 
     fn is_item_start_at(&self, position: usize) -> bool {
@@ -14970,22 +15347,19 @@ impl Parser {
         if self.is_standalone_diagnostic_annotation_start_at(position) {
             return true;
         }
-        let head = self.skip_annotations(position);
-        if head > position {
-            return self.is_statement_core_start_at(head);
-        }
-        self.is_statement_core_start_at(position)
+        self.is_statement_core_start_at(self.skip_annotations(position), false)
     }
 
-    fn is_statement_core_start_at(&self, position: usize) -> bool {
+    fn is_statement_core_start_at(&self, position: usize, require_clean_compact: bool) -> bool {
         self.is_reserved_word_at(position, "then")
             || self.is_conclusion_keyword_at(position)
             || self.is_now_statement_start_at(position)
             || self.is_reserved_word_at(position, "hereby")
             || self.is_case_reasoning_start_at(position)
             || self.is_iterative_equality_statement_start_at(position)
+            || (self.draft_or_open_proof && self.is_reserved_word_at(position, "sorry"))
             || self.is_simple_statement_keyword_at(position)
-            || self.is_compact_statement_start_at(position)
+            || self.is_compact_statement_start_at(position, require_clean_compact)
     }
 
     fn is_statement_boundary_keyword_at(&self, position: usize) -> bool {
@@ -15008,6 +15382,7 @@ impl Parser {
                         | "reconsider"
                         | "deffunc"
                         | "defpred"
+                        | "sorry"
                 )
         })
     }
@@ -15091,7 +15466,7 @@ impl Parser {
         }
     }
 
-    fn is_compact_statement_start_at(&self, position: usize) -> bool {
+    fn is_compact_statement_start_at(&self, position: usize, require_clean: bool) -> bool {
         let body_start = self.statement_label_body_start_at(position);
         if !self.can_start_formula_at(body_start) {
             return false;
@@ -15100,7 +15475,11 @@ impl Parser {
         else {
             return false;
         };
-        self.proposition_consumes_compact_body(position, boundary, !has_justification)
+        self.proposition_consumes_compact_body(
+            position,
+            boundary,
+            require_clean || !has_justification,
+        )
     }
 
     fn compact_statement_boundary_at(&self, position: usize) -> Option<(usize, bool)> {
@@ -15522,6 +15901,11 @@ impl Parser {
         })
     }
 
+    fn is_annotation_start_at(&self, position: usize) -> bool {
+        self.annotation_marker_text_at(position).is_some()
+            || self.is_reserved_symbol_at(position, "@[")
+    }
+
     fn is_standalone_diagnostic_annotation_start_at(&self, position: usize) -> bool {
         self.annotation_marker_text_at(position)
             .is_some_and(is_standalone_diagnostic_annotation_marker)
@@ -15551,11 +15935,21 @@ impl Parser {
         position: usize,
         boundary: AnnotationDelimitedListBoundary,
     ) -> bool {
-        self.is_top_level_keyword_at(position)
+        self.is_annotation_start_at(position)
+            || self.is_case_branch_keyword_at(position)
+            || self.is_algorithm_nested_control_boundary_at(position)
+            || self.is_top_level_keyword_at(position)
             || self.is_definition_content_core_start_at(position)
             || self.is_registration_content_core_start_at(position)
             || self.is_algorithm_statement_core_start_at(position)
-            || self.is_statement_core_start_at(position)
+            // A damaged compact proposition can borrow a later justification
+            // and swallow the preceding annotation arguments.
+            || self.is_statement_core_start_at(position, true)
+            // A label cannot borrow a later host's justification. Keep the
+            // explicit statement label and complete host checks in this list.
+            || (boundary == AnnotationDelimitedListBoundary::Label
+                && self.is_identifier_at(position)
+                && self.is_reserved_symbol_at(position + 1, ":"))
             || (boundary == AnnotationDelimitedListBoundary::Argument
                 && self.is_identifier_statement_recovery_boundary_at(position))
     }
@@ -15598,7 +15992,7 @@ impl Parser {
             || self.is_end_keyword_at(position)
             || self.is_annotation_recovery_host_boundary_at(
                 position,
-                AnnotationDelimitedListBoundary::Argument,
+                AnnotationDelimitedListBoundary::Label,
             )
     }
 
@@ -15763,6 +16157,10 @@ impl Parser {
                 return true;
             }
 
+            if delimiters_clear && block_depth == 1 && self.is_semicolon_at(cursor) {
+                return self.is_reserved_word_at(cursor + 1, "property");
+            }
+
             if delimiters_clear && block_depth == 1 && self.is_item_start_at(cursor) {
                 return false;
             }
@@ -15775,7 +16173,7 @@ impl Parser {
                 cursor += 1;
                 continue;
             }
-            if delimiters_clear && sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            if delimiters_clear && self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
                 cursor += 1;
                 continue;
@@ -15836,7 +16234,7 @@ impl Parser {
                     cursor += 1;
                     continue;
                 }
-                if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+                if self.opens_recovery_block_at(cursor) {
                     block_depth += 1;
                     cursor += 1;
                     continue;
@@ -15893,7 +16291,7 @@ impl Parser {
                     cursor += 1;
                     continue;
                 }
-                if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+                if self.opens_recovery_block_at(cursor) {
                     block_depth += 1;
                     cursor += 1;
                     continue;
@@ -16220,7 +16618,8 @@ impl Parser {
     }
 
     fn is_algorithm_statement_core_start_at(&self, position: usize) -> bool {
-        self.is_reserved_word_at(position, "if")
+        self.is_type_alias_start_at(position)
+            || self.is_reserved_word_at(position, "if")
             || self.is_reserved_word_at(position, "while")
             || self.is_reserved_word_at(position, "for")
             || self.is_reserved_word_at(position, "match")
@@ -16249,7 +16648,9 @@ impl Parser {
     ) -> bool {
         position >= self.request.tokens.len()
             || self.is_end_keyword_at(position)
-            || self.is_item_start_at(position)
+            || self
+                .item_head_position(position)
+                .is_some_and(|head| !self.is_type_alias_start_at(head))
             || self.is_algorithm_statement_list_context_boundary_at(position, boundary)
     }
 
@@ -16422,6 +16823,7 @@ impl Parser {
                         | "cluster"
                         | "reduce"
                         | "notation"
+                        | "impl"
                         | "synonym"
                         | "antonym"
                         | "definition"
@@ -16538,7 +16940,7 @@ impl Parser {
                 continue;
             }
 
-            if sync::opens_recovery_block_at(&self.request.tokens, cursor) {
+            if self.opens_recovery_block_at(cursor) {
                 block_depth += 1;
             }
             cursor += 1;
@@ -16548,8 +16950,7 @@ impl Parser {
     }
 
     fn opens_definition_content_placeholder_block_at(&self, position: usize) -> bool {
-        sync::opens_recovery_block_at(&self.request.tokens, position)
-            || self.is_reserved_word_at(position, "struct")
+        self.opens_recovery_block_at(position) || self.is_reserved_word_at(position, "struct")
     }
 
     fn structure_pattern_boundary_at(&self, position: usize) -> usize {
@@ -17941,8 +18342,9 @@ impl Parser {
                 {
                     return Some(cursor + 1);
                 }
+                return self.type_expression_end_at(cursor);
             }
-            return self.type_expression_end_at(cursor);
+            return Some(cursor);
         }
         if self.is_builtin_type_word_at(cursor) {
             return Some(cursor + 1);
@@ -18111,6 +18513,7 @@ impl Parser {
 
     fn is_term_expression_boundary_at(&self, position: usize) -> bool {
         position >= self.request.tokens.len()
+            || self.lvalue_assignment_operator_at(position).is_some()
             || self.is_semicolon_at(position)
             || self.is_reserved_word_at(position, "by")
             || self.is_reserved_word_at(position, "proof")
@@ -18136,6 +18539,10 @@ impl Parser {
 
     fn is_term_argument_list_boundary_at(&self, position: usize) -> bool {
         position >= self.request.tokens.len()
+            || (self.is_reserved_symbol_at(position, "(")
+                && self.lvalue_assignment_operator_at(position).is_some())
+            || self.is_end_keyword_at(position)
+            || self.is_annotation_start_at(position)
             || self.is_semicolon_at(position)
             || self.is_reserved_symbol_at(position, ")")
             || self.is_reserved_symbol_at(position, "]")
@@ -18169,13 +18576,13 @@ impl Parser {
     }
 
     fn item_head_position(&self, position: usize) -> Option<usize> {
-        if self.is_top_level_keyword_at(position)
-            || self.is_reserved_word_at(position, "type") && self.is_identifier_at(position + 1)
-        {
+        if self.is_top_level_keyword_at(position) || self.is_type_alias_start_at(position) {
             return Some(position);
         }
         let head = self.skip_annotations(position);
-        if head > position && self.is_top_level_keyword_at(head) {
+        if head > position
+            && (self.is_top_level_keyword_at(head) || self.is_type_alias_start_at(head))
+        {
             Some(head)
         } else {
             None
@@ -18189,6 +18596,70 @@ impl Parser {
         position
     }
 
+    fn complete_attachment_end(&self, position: usize) -> Option<usize> {
+        let marker = self.annotation_marker_text_at(position);
+        let mut next = position + 1;
+        loop {
+            if marker.is_none() {
+                if !self.is_identifier_at(next) {
+                    return None;
+                }
+                next += 1;
+            }
+            if self.is_reserved_symbol_at(next, "(") {
+                loop {
+                    next += 1;
+                    let valid = match marker {
+                        Some("@proof_hint") => {
+                            if !self.is_identifier_at(next)
+                                || !self.is_reserved_symbol_at(next + 1, ":")
+                            {
+                                return None;
+                            }
+                            let name = self.request.tokens[next].text.as_ref();
+                            next += 2;
+                            match name {
+                                "timeout" | "max_axioms" => self.is_numeral_at(next),
+                                "solver" => self.is_solver_name_at(next),
+                                _ => false,
+                            }
+                        }
+                        Some("@latex") => self.is_string_literal_at(next),
+                        Some("@suppress") => self.is_identifier_at(next),
+                        Some("@show_thesis" | "@show_resolution") => false,
+                        _ => self.is_annotation_argument_token_at(next),
+                    };
+                    if !valid {
+                        return None;
+                    }
+                    next += 1;
+                    if self.is_reserved_symbol_at(next, ")") {
+                        next += 1;
+                        break;
+                    }
+                    if !self.is_reserved_symbol_at(next, ",")
+                        || matches!(marker, Some("@latex" | "@suppress"))
+                    {
+                        return None;
+                    }
+                }
+            } else if matches!(marker, Some("@proof_hint" | "@latex" | "@suppress")) {
+                return None;
+            }
+
+            if marker.is_some() {
+                return Some(next);
+            }
+            if self.is_reserved_symbol_at(next, "]") {
+                return Some(next + 1);
+            }
+            if !self.is_reserved_symbol_at(next, ",") {
+                return None;
+            }
+            next += 1;
+        }
+    }
+
     fn after_annotation(&self, position: usize) -> Option<usize> {
         if self.is_reserved_symbol_at(position, "@[") {
             return self
@@ -18196,12 +18667,12 @@ impl Parser {
                     position,
                     "@[",
                     "]",
-                    AnnotationDelimitedListBoundary::Argument,
+                    AnnotationDelimitedListBoundary::Label,
                 )
                 .or_else(|| {
                     self.after_malformed_annotation_delimiter(
                         position,
-                        AnnotationDelimitedListBoundary::Argument,
+                        AnnotationDelimitedListBoundary::Label,
                     )
                 });
         }
@@ -18232,6 +18703,10 @@ impl Parser {
     ) -> Option<usize> {
         let mut cursor = position + 1;
         while cursor < self.request.tokens.len() {
+            // Do not look through a broken prefix into the next host's annotations.
+            if self.is_annotation_start_at(cursor) {
+                return None;
+            }
             if self.is_annotation_argument_list_boundary_at(cursor, boundary) {
                 return Some(cursor);
             }

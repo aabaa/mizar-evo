@@ -205,6 +205,60 @@ fn predicate_argument_groups_preserve_inline_and_nullary_controls() {
 }
 
 #[test]
+fn broken_prefix_returns_control_and_legacy_boundaries_to_the_caller() {
+    use ParserTokenKind::{AnnotationMarker, Identifier, ReservedSymbol, ReservedWord};
+    let source = source_id(71);
+    for head in [
+        "import",
+        "export",
+        "claim",
+        "conditional",
+        "notation",
+        "else",
+        "case",
+        "otherwise",
+        "suppose",
+    ] {
+        let mut offset = None;
+        for (fragment, broken) in [
+            ("@tag (", true),
+            ("take ;", true),
+            ("@tag ( x ) thus thesis ;", false),
+        ] {
+            let mut parts = fragment
+                .split_whitespace()
+                .map(|word| {
+                    let kind = match word {
+                        "@tag" => AnnotationMarker,
+                        "x" => Identifier,
+                        "(" | ")" | ";" => ReservedSymbol,
+                        _ => ReservedWord,
+                    };
+                    (word, kind)
+                })
+                .collect::<Vec<_>>();
+            let boundary = parts.len();
+            parts.push((head, ReservedWord));
+            let tokens = token_sequence(source, &parts);
+            if broken {
+                let at = tokens[boundary].span.start;
+                assert_eq!(*offset.get_or_insert(at), at);
+            }
+            let mut parser = crate::grammar::Parser::new(ParseRequest::new(
+                source,
+                Edition::new("2026"),
+                tokens,
+                Vec::new(),
+            ));
+            parser.add_token_nodes();
+            let statement = parser.parse_statement_at(0, None).unwrap();
+            assert_eq!(statement.next_position, boundary, "{fragment} {head}");
+            assert_eq!(parser.diagnostics.is_empty(), !broken, "{fragment} {head}");
+        }
+    }
+}
+
+#[test]
 fn malformed_top_level_annotation_prefix_still_finds_the_host_item() {
     let source_id = source_id(70);
     let tokens = token_sequence(
@@ -614,4 +668,52 @@ fn malformed_annotation_stops_at_host_before_later_stray_closer() {
         count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::LemmaItem)),
         2
     );
+}
+
+#[test]
+fn malformed_diagnostic_after_an_introduction_keeps_the_local_proof_close() {
+    use ParserTokenKind::*;
+    use SurfaceNodeKind::{AssumptionStatement, ProofBlock, StandaloneDiagnosticAnnotation};
+    let source = source_id(71);
+    for marker in ["@eval", "@show_type"] {
+        let tokens = token_sequence(
+            source,
+            &[
+                ("definition", ReservedWord),
+                ("uniqueness", ReservedWord),
+                ("proof", ReservedWord),
+                ("assume", ReservedWord),
+                ("thesis", ReservedWord),
+                (";", ReservedSymbol),
+                (marker, AnnotationMarker),
+                ("(", ReservedSymbol),
+                ("z", Identifier),
+                ("end", ReservedWord),
+                (";", ReservedSymbol),
+                ("end", ReservedWord),
+                (";", ReservedSymbol),
+            ],
+        );
+        let output = parse(ParseRequest::new(
+            source,
+            Edition::new("2026"),
+            tokens,
+            Vec::new(),
+        ));
+        assert_eq!(
+            output
+                .diagnostics
+                .iter()
+                .map(|d| &d.code)
+                .collect::<Vec<_>>(),
+            [&SyntaxDiagnosticCode::MalformedAnnotation]
+        );
+        let ast = output.ast.unwrap();
+        let proof = single_node(&ast, |kind| matches!(kind, ProofBlock));
+        assert_eq!(direct_token_texts(&ast, proof), ["proof", "end"]);
+        assert!(
+            matches!(structural_children(&ast, proof).as_slice(), [intro, diagnostic]
+            if intro.kind == AssumptionStatement && diagnostic.kind == StandaloneDiagnosticAnnotation)
+        );
+    }
 }

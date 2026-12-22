@@ -249,6 +249,38 @@ shape、storage policy、frontend public API は不変。real frontend seam regr
 omitted-justification source で v7 parser namespace を確認し、deterministic replay を比較
 する。
 
+## Parser Cache Generation Allocation (v36-v48)
+
+parser cache の世代番号は中央で割り当てる。各番号は一つの変更だけに対応し、再利用しない。
+
+- `mizar-parser/surface-ast-v36` - 基準世代。
+- `mizar-parser/surface-ast-v37` - PR #238。
+- `mizar-parser/surface-ast-v38` - PR #221。
+- `mizar-parser/surface-ast-v39` - PR #242。
+- `mizar-parser/surface-ast-v40` - PR #208。証明内の型別名の認識とアノテーションの
+  エラー回復の帰属が変わり、AST と診断が変化した。
+- `mizar-parser/surface-ast-v41` - PR #242 の修正。
+- `mizar-parser/surface-ast-v42` - PR #221 の第6回修正。
+- PR #208 の第5回修正（v42 と v44 の間の世代。第6回修正で更新）。存在性を含む
+  正当性条件の証明内に単独の診断文を保持する。壊れたアノテーションの
+  エラー回復も証明内で行い、証明を閉じるトークンの帰属を保つ。
+- `mizar-parser/surface-ast-v44` - PR #238 の第2回修正。
+- PR #208 の第6回修正（v44 と v46 の間の世代。v47 で更新）。存在証明内の単独の診断文、
+  型別名の右辺の複合型、Algorithm 本体のローカルな型別名について、第5回修正時と
+  同じソースでも AST や診断が変わり得る。壊れた診断文の後で閉じトークンを探す
+  処理と、壊れたアノテーションのエラー回復も変わった。
+- `mizar-parser/surface-ast-v46` - PR #238 の第3回修正。
+- `mizar-parser/surface-ast-v47` - PR #208 の第7回修正（v48 で更新）。型別名の右辺の
+  `of` を伴わない `expr` と Algorithm の記憶域宣言内のローカルな型別名について、
+  第6回修正時と同じソースでも AST や診断が変わり得る。後続のブロックが閉じて
+  いない場合の不完全な付加アノテーション、文頭と誤認した `qua` の型、壊れた
+  ライブラリラベル、タプル代入直前の単独の診断文についてもエラー回復が変わった。
+- `mizar-parser/surface-ast-v48` - PR #208 の第8回修正。注釈付きモジュール型別名、
+  型付き Algorithm 記憶域宣言とその正当化、診断引数内の完全な項、隣接する property
+  節について、第7回修正時と同じソースでも AST や診断が変わり得る。壊れた入れ子の
+  アノテーション、配置不正のアノテーションと placeholder、適格なホストを持たない
+  アノテーションについてもエラー回復と診断が変わった。
+
 ## 保持済みキャッシュキーの保存
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` と

@@ -1454,7 +1454,12 @@ look ahead once without consuming tokens. Skip attachment annotations and comple
 nested blocks. Require a same-depth `end;` before a declaration, correctness clause,
 item, unrelated case branch or EOF. Check for nonempty, matched parentheses on
 `@eval` and `@show_type`. Read each diagnostic as a separate proof statement.
-Keep definition synchronization on uncertainty or a prepass missing `end`.
+When a block is unclosed, apply the same local check even to a bare leading
+`let` with a tentative proof close, including inside an unclosed definition.
+Keep definition synchronization on an uncertain close or incomplete annotation.
+Token balance alone cannot certify a proof. A fresh `definition`, including its
+annotation prefix, ends recovery of the enclosing definition without consuming
+the new item. A theorem remains legal definition content.
 
 Task 23 recovery reuses existing diagnostics. Missing attribute labels,
 subjects, and patterns use `MalformedTermExpression` plus `MissingTerm`.
@@ -2461,3 +2466,23 @@ on alias right-hand sides and in nested arguments. Preserve them at quantified
 and definition binder sites after an import or local alias declaration.
 Outside a template a bare identifier without an alias source still fails at the
 required binder type. Resolver owns visibility, roles and source order.
+The same head check applies after attributes, in storage, and in `qua` and
+choice targets. Algorithm justifications accept introductions when the
+local proof end is available.
+
+## Declaration and diagnostic boundaries
+
+Module aliases own their prefixes, including before visibility. A prefix
+without a host and an unsupported item preserved as a `PlaceholderItem` both
+require diagnostics. Standalone diagnostics read a complete term, including
+binders, in module, proof and Algorithm lists. Direct definition and
+registration content exclude them. Interrupted arguments leave subsequent
+statement and assignment heads in the enclosing list.
+
+A property implementation is definition content (Appendix A.7 and A.12).
+In a composed block, `DefinitionBlockItem` owns the parameters and siblings.
+Each `PropertyImplementation` ends with its own correctness clauses. Conditional
+bodies allow `consistency` before optional `coherence`. A property cannot own
+`compatibility`, and an independent `compatibility` clause is diagnosed.
+The original single-property block retains its flat `PropertyImplementation`
+shape including the parameter and outer delimiters.
