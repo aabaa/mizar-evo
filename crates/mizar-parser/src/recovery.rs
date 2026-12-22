@@ -72,6 +72,15 @@ impl Parser {
         let sync_set = SynchronizationSet::item_boundary();
 
         while let Some(token) = cursor.current() {
+            if token.text.as_ref() == "be"
+                && let Some(keyword) =
+                    sync::algorithm_parameter_keyword_at(&tokens, cursor.position() + 1)
+            {
+                while cursor.position() < keyword {
+                    cursor.advance();
+                }
+                continue;
+            }
             let boundary = sync::boundary_at(&cursor, sync_set);
             if sync::opens_recovery_block_at(&tokens, cursor.position()) {
                 stack.push(BlockStart {

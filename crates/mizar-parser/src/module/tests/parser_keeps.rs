@@ -557,7 +557,7 @@ fn parser_keeps_template_required_type_fallback_single_token_and_ambiguity_bound
     );
 
     let assertion_source_id = source_id(249);
-    let assertion_tokens = token_sequence(
+    let mut assertion_tokens = token_sequence(
         assertion_source_id,
         &[
             ("definition", ParserTokenKind::ReservedWord),
@@ -581,19 +581,52 @@ fn parser_keeps_template_required_type_fallback_single_token_and_ambiguity_bound
     let assertion_output = parse(ParseRequest::new(
         assertion_source_id,
         Edition::new("2026"),
+        assertion_tokens.clone(),
+        Vec::new(),
+    ));
+    assert!(assertion_output.diagnostics.is_empty());
+    assert!(assertion_output.ast.unwrap().nodes().iter().any(|node| {
+        node.range == assertion_type_range && matches!(node.kind, SurfaceNodeKind::TypeHead)
+    }));
+
+    // An in-scope type formal can head an assertion. An omitted body cannot.
+    assertion_tokens.retain(|token| token.span != assertion_type_range);
+    let semicolon = nth_token_range(&assertion_tokens, ";", 1);
+    let missing = parse(ParseRequest::new(
+        assertion_source_id,
+        Edition::new("2026"),
         assertion_tokens,
         Vec::new(),
     ));
-    assert!(assertion_output.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == SyntaxDiagnosticCode::MalformedTypeExpression
-            && diagnostic.primary == assertion_type_range
-    }));
-    let assertion_ast = assertion_output
-        .ast
-        .expect("is-assertion near miss should retain a recovered AST");
-    assert!(!assertion_ast.nodes().iter().any(|node| {
-        node.range == assertion_type_range && matches!(node.kind, SurfaceNodeKind::TypeHead)
-    }));
+    assert_eq!(missing.diagnostics.len(), 1);
+    assert_eq!(
+        missing.diagnostics[0].code,
+        SyntaxDiagnosticCode::MalformedTypeExpression
+    );
+    assert_eq!(missing.diagnostics[0].primary, semicolon);
+    let ast = missing.ast.unwrap();
+    assert_eq!(
+        count_nodes(&ast, |kind| matches!(kind, SurfaceNodeKind::IsAssertion)),
+        1
+    );
+    assert_eq!(
+        ast.nodes()
+            .iter()
+            .filter(|node| {
+                node.range == range(assertion_source_id, semicolon.start, semicolon.start)
+                    && matches!(
+                        node.kind,
+                        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTypeExpression)
+                    )
+            })
+            .count(),
+        1
+    );
+    assert!(
+        !ast.nodes().iter().any(|node| {
+            node.range == semicolon && matches!(node.kind, SurfaceNodeKind::TypeHead)
+        })
+    );
 
     let bracket_source_id = source_id(248);
     let bracket_tokens = token_sequence(

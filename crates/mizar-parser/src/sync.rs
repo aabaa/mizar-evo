@@ -116,6 +116,38 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
+// Locate the anonymous signature even with a damaged modifier. The
+// parameter parser diagnoses the prefix, and recovery skips it as a unit.
+pub(super) fn algorithm_parameter_keyword_at(
+    tokens: &[ParserToken],
+    position: usize,
+) -> Option<usize> {
+    let [.., binding, name, be] = tokens.get(..position)? else {
+        return None;
+    };
+    if !is_reserved_word_token(binding, "let")
+        || !is_reserved_word_token(be, "be")
+        || !(name.kind == ParserTokenKind::Identifier
+            || name.kind == ParserTokenKind::UserSymbol
+                && name
+                    .text
+                    .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && name
+                    .text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '\'')))
+    {
+        return None;
+    }
+    let keyword = position
+        + tokens[position..]
+            .iter()
+            .position(|token| matches!(token.text.as_ref(), "algorithm" | ";" | "end"))?;
+    (is_reserved_word_token(&tokens[keyword], "algorithm")
+        && is_reserved_symbol_token(tokens.get(keyword + 1)?, "("))
+    .then_some(keyword)
+}
+
 pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
     let Some(token) = tokens.get(position) else {
         return false;
@@ -125,9 +157,25 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     }
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
+    // Match the parameter parser even for damaged modifiers. A stray
+    // algorithm( has no let binder and still needs ordinary block recovery.
+    let is_formal = |keyword: usize| {
+        (0..keyword)
+            .rev()
+            .take_while(|&i| !matches!(tokens[i].text.as_ref(), ";" | "end" | "algorithm"))
+            .any(|i| {
+                is_reserved_word_token(&tokens[i], "be")
+                    && algorithm_parameter_keyword_at(tokens, i + 1) == Some(keyword)
+            })
+    };
     match token.text.as_ref() {
-        "algorithm" | "definition" | "registration" | "proof" | "now" | "hereby" | "case"
-        | "suppose" | "while" | "match" | "claim" | "struct" => true,
+        "algorithm" => !is_formal(position),
+        "do" => (0..position)
+            .rev()
+            .take_while(|&i| !matches!(tokens[i].text.as_ref(), ";" | "do" | "end"))
+            .any(|i| is_reserved_word_token(&tokens[i], "algorithm") && is_formal(i)),
+        "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
+        | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
         "if" => looks_like_algorithm_if_block(&cursor),
         "for" => looks_like_algorithm_for_loop(&cursor),
@@ -314,6 +362,32 @@ mod tests {
                 SynchronizationBoundary::Eof,
                 Some((0, word.len())),
             );
+        }
+    }
+
+    #[test]
+    fn algorithm_formals_leave_the_recovery_stack_unchanged() {
+        use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+        for modifier in [false, true] {
+            let mut tokens = vec![
+                token(ReservedWord, "let", 0, 3),
+                token(Identifier, "A", 4, 5),
+                token(ReservedWord, "be", 6, 8),
+            ];
+            if modifier {
+                tokens.push(token(ReservedWord, "terminating", 9, 20));
+            }
+            let keyword = tokens.len();
+            tokens.push(token(ReservedWord, "algorithm", 21, 30));
+            tokens.push(token(ReservedSymbol, "(", 30, 31));
+            assert_eq!(
+                super::algorithm_parameter_keyword_at(&tokens, 3),
+                Some(keyword)
+            );
+            assert!(!super::opens_recovery_block_at(&tokens, keyword));
+            assert!(super::opens_recovery_block_at(&tokens[keyword..], 0));
+            tokens[keyword + 1] = token(Identifier, "F", 31, 32);
+            assert!(super::opens_recovery_block_at(&tokens, keyword));
         }
     }
 

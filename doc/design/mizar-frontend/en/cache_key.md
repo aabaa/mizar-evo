@@ -323,6 +323,43 @@ namespace, cache-key shape, storage policy, and frontend public API remain
 unchanged. The real frontend seam regression checks a legal omitted-justification
 source, confirms the v7 parser namespace, and compares deterministic replay.
 
+## Z3 Parser P1 Cache Assessment
+
+The real parser key advances from `mizar-parser/surface-ast-v36` to
+`mizar-parser/surface-ast-v37`. Replay under v36 returned keyed recovery
+trees for all six bracketed theorem and lemma inputs (D1–D4, T2–T3).
+For identical tokens and parser inputs, P1 places `TemplateLoci` on the
+item and changes ranges and diagnostics. Reusing v36 could return the old
+recovery tree. Replay under v37 preserves the exact headerless T1 tree.
+The token namespace, key format, storage policy and public API are unchanged.
+
+Round 2 advanced the parser to `mizar-parser/surface-ast-v44`. Under v37,
+`open let A be terminating algorithm() -> T; end;` produced a diagnostic-free
+placeholder and a reusable native Frontend record. Recognizing the formal
+leaves an unmatched `end` and no AST for the same tokens. The old record
+must be invalidated even though ordinary failing signatures had diagnostics.
+
+Round 3 advances the parser to `mizar-parser/surface-ast-v46` to invalidate
+stale trees. For identical source, parser output changed from round 2 on
+604 of 3,154 inputs. The changes cover bare type formals and aliases in
+ordinary `is` and `is not` assertions, Algorithm openers with registered
+spellings, recursive type expressions in signatures, lexical frames for
+named inputs, and recovery for forbidden `do`/`end` pairs and invalid prefixes.
+All 2,069 previously diagnostic-free outputs were byte-identical.
+The separate lexical-frame capture changed on 1,930 inputs.
+
+Round 4 advances the parser to `mizar-parser/surface-ast-v49`. Replaying
+`reserve x for expr;` and `type X=expr;` with the retained tokens and
+parser inputs reproduced each v46 key, but round 4 changed the AST bytes
+and added one diagnostic per input. The new lexing plan version separates
+fresh token keys. The parser version also invalidates the old trees when
+the token hash is held fixed.
+
+Allocations are v36 base, v37 #238, v38 #221, v39 #242, v40 #208,
+v41 #242-fix1, v42 #221-fix6, v43 #208-fix5, v44 #238-fix2,
+v45 #208-fix6, v46 #238-fix3, v47 #208, v48 reserved for #208-fix8
+and v49 #238-fix4.
+
 ## Retained cache-key storage
 
 `FrontendCacheKeys::canonical_bytes() -> Option<Vec<u8>>` and
@@ -354,3 +391,18 @@ type is involved. Existing stable hashes and key version constants do not change
 Inline tests pin fixed wire fields and all context tags independently of the encoder, preserve
 all keys and stable hashes (including absent AST, opaque versions and nonuniform plans), and
 reject malformed, noncanonical, oversized, path-mismatched and out-of-range inputs.
+
+## Parse-free restart (accepted inherited property)
+
+Fresh-process restart is not parse-free in this design. Before a retained
+record is accepted as a hit, its actual AST presence, clean diagnostics and
+exact expected storage are checked against an independently expected output,
+and a second analysis validates publication even on a hit. Both validation
+calls are inherited from v37. The cache key itself is predictable from token
+identity, parser version, inputs and edition, but the SourceLoad and store
+paths supply no independent output commitment, and retained ReadOnly reuse
+needs a live oracle. This is recorded as an accepted inherited property of
+the current replay design (owner decision 2026-12-21, registry
+`G-MIZAR-238-PARSEFREE-20261220`). A parse-free restart would require a
+separately approved persistent validation design; no code, key version,
+golden or storage change follows from this record.

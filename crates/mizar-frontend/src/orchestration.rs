@@ -2675,6 +2675,998 @@ mod tests {
         );
     }
 
+    fn z3_frontend(
+        text: &str,
+        error: Option<(SyntaxDiagnosticCode, &str)>,
+    ) -> FrontendOutput<mizar_syntax::SurfaceAst> {
+        use mizar_parser::{ParserToken, ParserTokenKind as P};
+        let fixture = PackageFixture::new();
+        fixture.write("src/p1.miz", text);
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let run = || {
+            frontend
+                .run(
+                    fixture.request("src/p1.miz"),
+                    &InMemorySessionIdAllocator::new(),
+                )
+                .unwrap()
+        };
+        let out = run();
+        let replay = run();
+        assert_eq!(out.ast, replay.ast);
+        assert_eq!(out.diagnostics, replay.diagnostics);
+        assert_eq!(out.cache_keys, replay.cache_keys);
+
+        let tokens = out
+            .tokens
+            .tokens
+            .iter()
+            .map(|t| {
+                let spelling = &text[t.span.start..t.span.end];
+                assert_eq!(t.text.as_ref(), spelling);
+                let kind = match spelling {
+                    "definition" | "let" | "be" | "pred" | "theorem" | "implies" | "end" | "do"
+                    | "reserve" | "for" | "set" | "assume" | "that" | "thesis" | "and"
+                    | "contradiction" | "given" | "being" | "such" | "take" => P::ReservedWord,
+                    "(" | ")" | "[" | "]" | "," | ":" | ";" | "=" => P::ReservedSymbol,
+                    "0" => P::Numeral,
+                    _ => P::Identifier,
+                };
+                ParserToken::new(kind, spelling, t.span)
+            })
+            .collect();
+        let direct = mizar_parser::parse(mizar_parser::ParseRequest::new(
+            out.source.source_id,
+            Edition::new("2026"),
+            tokens,
+            vec![],
+        ));
+        assert_eq!(direct.ast, out.ast);
+        match (
+            error,
+            direct.diagnostics.as_slice(),
+            out.diagnostics.as_slice(),
+        ) {
+            (None, [], []) => assert!(
+                out.ast
+                    .as_ref()
+                    .unwrap()
+                    .nodes()
+                    .iter()
+                    .all(|n| !n.recovered && !matches!(n.kind, SurfaceNodeKind::ErrorRecovery(_)))
+            ),
+            (Some((code, key)), [d], [f]) => {
+                assert_eq!(d.code, code);
+                assert_eq!(f.class, DiagnosticClass::Syntax);
+                assert_eq!(f.code, DiagnosticCode::Syntax(key.into()));
+                assert_eq!(f.location, DiagnosticLocation::SourceRange(d.primary));
+                assert_eq!(f.secondary, d.secondary);
+            }
+            other => panic!("unexpected diagnostics {other:?}"),
+        }
+        assert_eq!(out.cache_keys.ast.is_some(), out.ast.is_some());
+        if let Some(current) = &out.cache_keys.ast {
+            assert_eq!(
+                current.parser_version.version.as_ref(),
+                "mizar-parser/surface-ast-v49"
+            );
+            let mut old = current.clone();
+            for version in [
+                "mizar-parser/surface-ast-v36",
+                "mizar-parser/surface-ast-v37",
+            ] {
+                old.parser_version.version = version.into();
+                assert_ne!(current.stable_hash(), old.stable_hash());
+            }
+        }
+        out
+    }
+
+    fn z3_children<'a, const N: usize>(
+        ast: &'a mizar_syntax::SurfaceAst,
+        parent: mizar_syntax::SurfaceNodeView<'a>,
+        expected: [(mizar_syntax::SyntaxKind, usize, usize); N],
+    ) -> [mizar_syntax::SurfaceNodeView<'a>; N] {
+        let children = parent.child_views().collect::<Vec<_>>();
+        assert_eq!(children.len(), N);
+        for (child, (kind, start, end)) in children.iter().zip(expected) {
+            assert_eq!(child.syntax_kind(), kind);
+            assert_eq!(
+                child.range(),
+                SourceRange {
+                    source_id: ast.source_id,
+                    start,
+                    end
+                }
+            );
+            assert_eq!(
+                ast.node_views()
+                    .filter(|n| n.id() != ast.root().unwrap())
+                    .flat_map(|n| n.children())
+                    .filter(|&&id| id == child.id())
+                    .count(),
+                1
+            );
+        }
+        children.try_into().unwrap()
+    }
+
+    fn z3_header(ast: &mizar_syntax::SurfaceAst, name: &str, start: usize) {
+        use mizar_syntax::SyntaxKind::*;
+        assert!(
+            !ast.node_views()
+                .any(|n| n.syntax_kind() == TemplateArguments)
+        );
+        let headers: Vec<_> = ast
+            .node_views()
+            .filter(|n| n.syntax_kind() == TemplateLoci)
+            .collect();
+        assert_eq!(headers.len(), 1);
+        let [_, locus, _] = z3_children(
+            ast,
+            headers[0],
+            [
+                (Token, start, start + 1),
+                (TemplateLocus, start + 1, start + 2),
+                if headers[0].range().end == start + 3 {
+                    (Token, start + 2, start + 3)
+                } else {
+                    (ErrorRecovery, start + 2, start + 2)
+                },
+            ],
+        );
+        let [ident] = z3_children(ast, locus, [(Token, start + 1, start + 2)]);
+        let token = ident.as_token().unwrap();
+        assert_eq!(token.kind, mizar_syntax::SurfaceTokenKind::Identifier);
+        assert_eq!(token.text.as_ref(), name);
+    }
+
+    fn algorithm_formal_frontend(text: &str) -> FrontendOutput<mizar_syntax::SurfaceAst> {
+        let fixture = PackageFixture::new();
+        fixture.write("src/p1.miz", text);
+        frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(
+                fixture.request("src/p1.miz"),
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn bare_expr_outside_algorithm_formals_keeps_type_recovery() {
+        for text in [
+            "reserve x for expr;",
+            "type X=expr;",
+            "reserve x for expr of expr;",
+            "theorem H: x is expr;",
+            "theorem H: for x being expr holds x = x;",
+            "definition let F be func(expr) -> set; end;",
+            "definition let A be algorithm(expr) -> expr; theorem H: x is expr; end;",
+        ] {
+            let out = algorithm_formal_frontend(text);
+            let at = text.rfind("expr").unwrap() + 4;
+            let next = at + usize::from(text[at..].starts_with(' '));
+            assert_eq!(out.diagnostics.len(), 1, "{text}");
+            let diagnostic = &out.diagnostics[0];
+            assert_eq!(
+                diagnostic.code,
+                DiagnosticCode::Syntax("malformed_type_expression".into())
+            );
+            assert!(
+                matches!(diagnostic.location, DiagnosticLocation::SourceRange(r) if r.start == next)
+            );
+            assert!(
+                out.ast.unwrap().node_views().any(|n| matches!(
+                    n.kind(),
+                    SurfaceNodeKind::ErrorRecovery(
+                        mizar_syntax::SyntaxRecoveryKind::MissingTypeExpression
+                    )
+                ) && n.range().start == next
+                    && n.range().end == next),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_quantifiers_keep_registered_declaration_spellings() {
+        for formula in [
+            "for u being set holds u = u",
+            "ex u being set st u = u",
+            "for x being set, u being set holds u = x",
+        ] {
+            let text = format!("definition mode Ud: u is set; end; theorem H: {formula};");
+            let out = algorithm_formal_frontend(&text);
+            let at = text.find("u being").unwrap();
+            assert!(
+                out.tokens
+                    .tokens
+                    .iter()
+                    .any(|t| t.span.start == at && t.kind == TokenKind::UserSymbol)
+            );
+            assert!(!out.tokens.scope_view.binding_overrides_symbol("u", at));
+            assert!(!out.diagnostics.is_empty());
+            if !formula.contains(',') {
+                assert_eq!(out.diagnostics.len(), 6);
+                assert!(
+                    out.tokens
+                        .scope_view
+                        .binding_overrides_symbol("u", text.rfind('u').unwrap())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn algorithm_scope_changes_separate_v9_token_keys() {
+        for text in [
+            "definition mode Ud: u is set; end; definition let A be algorithm(u: set) -> set; theorem H: x = x; end;",
+            "definition let T be type; let A be unsafe algorithm() -> T; theorem H[T,A]: x = x; lemma S: z = z; end; theorem Outside: z = z;",
+        ] {
+            let out = algorithm_formal_frontend(text);
+            let key = out.cache_keys.tokens;
+            assert_eq!(
+                key.version.as_ref(),
+                "mizar-frontend/token-stream-cache-key/v9"
+            );
+            let mut old = key.clone();
+            old.parser_lexing_plan.version =
+                "mizar-frontend/parser-lexing-plan/position-sensitive-v1".into();
+            assert_ne!(old, key);
+            assert_ne!(old.stable_hash(), key.stable_hash());
+            assert!(out.tokens.diagnostics.is_empty());
+            if let Some(at) = text.find("u: set") {
+                assert!(out.tokens.scope_view.binding_overrides_symbol("u", at));
+                assert!(
+                    out.tokens
+                        .tokens
+                        .iter()
+                        .any(|t| t.span.start == at && t.kind == TokenKind::Identifier)
+                );
+            } else {
+                assert!(!out.diagnostics.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_assertion_bindings() {
+        use mizar_syntax::SyntaxKind::*;
+        let first = "  theorem First[T,P]: for x being T holds P(x) implies P(x);\n";
+        let second = "  lemma Second[T]: for y being T holds y is T;\n";
+        let algorithm = "  let A be algorithm() -> set;\n";
+        for (decl, left, right, span) in [
+            (algorithm, first, second, 159..185),
+            ("", first, second, 128..154),
+            (algorithm, second, first, 98..124),
+        ] {
+            let text = format!(
+                "definition\n  let T be type;\n  let P be pred(T);\n{decl}{left}{right}end;\ntheorem Outside: for z being set holds z is set;\n"
+            );
+            let out = algorithm_formal_frontend(&text);
+            assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+            assert!(
+                out.ast
+                    .unwrap()
+                    .node_views()
+                    .any(|n| n.syntax_kind() == FormulaExpression
+                        && (n.range().start..n.range().end) == span)
+            );
+        }
+
+        let attrs = "definition let x be set; attr Ad: x is A means thesis; attr Bd: x is B means thesis; end; ";
+        for role in ["theorem", "lemma"] {
+            for neg in ["", "not "] {
+                let item = format!("{role} H: x is {neg}T;");
+                for text in [
+                    format!("definition let T be type; {item} end;"),
+                    format!("definition let T being type; {item} end;"),
+                    format!("definition let T be type extends set; {item} end;"),
+                    format!("definition let U, T be type; {item} end;"),
+                    format!("type T = set; {item}"),
+                    format!("definition type T = set; {item} end;"),
+                    format!("type T = set; definition let T be set; lemma X: x = x; end; {item}"),
+                    format!(
+                        "definition let T be type; {role} Trial[T]: for x being object holds x is {neg}T; end;"
+                    ),
+                ] {
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    assert!(
+                        out.ast
+                            .unwrap()
+                            .node_views()
+                            .any(|n| n.syntax_kind() == TypeHead
+                                && n.range().start == text.rfind("T;").unwrap())
+                    );
+                }
+                for chain in ["A", "non A", "non A B"] {
+                    let body = format!("{chain} T");
+                    let text = format!(
+                        "{attrs}definition let T be type; {role} H: x is {neg}{body}; end;"
+                    );
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    let ast = out.ast.unwrap();
+                    let ty = ast
+                        .node_views()
+                        .find(|n| {
+                            n.syntax_kind() == TypeExpression
+                                && text[n.range().start..n.range().end] == body
+                        })
+                        .unwrap();
+                    let attrs = ty.child_views().next().unwrap();
+                    assert_eq!(attrs.syntax_kind(), AttributeChain);
+                    assert_eq!(
+                        attrs
+                            .child_views()
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>(),
+                        if chain.ends_with('B') {
+                            vec!["non A", "B"]
+                        } else {
+                            vec![chain]
+                        }
+                    );
+                }
+                let mut refused = vec![
+                    item.clone(),
+                    format!("definition {item} let T be type; end;"),
+                    format!("definition let T be type; end; {item}"),
+                    format!(
+                        "definition let T be type; {role} H: for T being set holds x is {neg}T; end;"
+                    ),
+                ];
+                for decl in [
+                    "let T be set;",
+                    "let G be type; let T be G;",
+                    "let T be pred(set);",
+                    "let T be func(set) -> set;",
+                    "let T be algorithm() -> set;",
+                    "let T be type; let T be set;",
+                ] {
+                    refused.push(format!("definition {decl} {item} end;"));
+                }
+                for head in ["T[U]", "T of G", "T over G", "ns.T", "T.U", "", "non"] {
+                    refused.push(format!(
+                        "definition let T be type; {role} H[T]: x is {neg}{head}; end;"
+                    ));
+                }
+                for text in refused {
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(
+                        out.ast.is_some()
+                            && out
+                                .diagnostics
+                                .iter()
+                                .any(|d| d.class == DiagnosticClass::Syntax),
+                        "{text}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_signatures_and_recovery() {
+        use mizar_syntax::SyntaxKind::*;
+        let types = "definition let x be set; attr R: x is 2-ranked means thesis; mode E: Element of x is set; mode Yd: Y over x is set; mode Pd: Pair is set; end; ";
+        for (role, kind) in [("theorem", TheoremItem), ("lemma", LemmaItem)] {
+            for modifier in ["", "terminating "] {
+                let mut cases = Vec::new();
+                for decl in [
+                    "mode Ad: A is set;",
+                    "let x be set; attr D: x is A means thesis;",
+                    "let x be set; pred D: A(x) means thesis;",
+                    "let x be set; func D: A(x) -> set equals x;",
+                    "struct A where field v -> set; end;",
+                ] {
+                    cases.push((
+                        format!("definition {decl} end; "),
+                        format!("{modifier}algorithm() -> T"),
+                        false,
+                    ));
+                }
+                for ty in [
+                    "expr",
+                    "expr of T",
+                    "expr of set",
+                    "expr of expr of T",
+                    "ranked(x,y) T",
+                    "Y over non ranked(x,y) T",
+                    "Pair[expr of T,T]",
+                    "Element of Y over T",
+                    "Pair of object, set",
+                    "Pair[Element of Y over T,T]",
+                ] {
+                    let prefix = if ty.starts_with("expr") { "" } else { types };
+                    for signature in [
+                        format!("(a: {ty}, w: T) -> T"),
+                        format!("(u: set, a: {ty}, w: T) -> T"),
+                        format!("(u: set) -> {ty}"),
+                    ] {
+                        cases.push((
+                            prefix.to_owned(),
+                            format!("{modifier}algorithm{signature}"),
+                            false,
+                        ));
+                    }
+                }
+                for signature in [
+                    "(expr of T) -> T",
+                    "(set, expr of T) -> T",
+                    "() -> expr of T",
+                    "(expr) -> T",
+                ] {
+                    cases.push((
+                        String::new(),
+                        format!("{modifier}algorithm{signature}"),
+                        false,
+                    ));
+                }
+                for prefix in [
+                    "unsafe ",
+                    "private ",
+                    "terminating terminating ",
+                    ":",
+                    "proof ",
+                    "foo ",
+                ] {
+                    cases.push((
+                        String::new(),
+                        format!("{prefix}{modifier}algorithm() -> T"),
+                        true,
+                    ));
+                }
+                for body in ["return x;", "if x = x do return x; end; return x;"] {
+                    cases.push((
+                        String::new(),
+                        format!("{modifier}algorithm() -> T do {body} end"),
+                        true,
+                    ));
+                }
+                for (prefix, signature, bad) in cases {
+                    let parameter = format!("let A be {signature};");
+                    let formula = if signature.contains("expr") || bad {
+                        "for x being T holds x = x"
+                    } else {
+                        "x = x"
+                    };
+                    let header = format!("{role} H[T]: {formula} by Ref;");
+                    for err in ["", "lemma Err[]: z = z; "] {
+                        if !bad && !err.is_empty() {
+                            continue;
+                        }
+                        let text = format!(
+                            "{prefix}definition let T be type; {parameter} {header} {err}lemma S: z = z; end; theorem Outside: z = z;"
+                        );
+                        let out = algorithm_formal_frontend(&text);
+                        let start = text.find(&parameter).unwrap();
+                        assert_eq!(out.diagnostics.iter().any(|d| matches!(d.location, DiagnosticLocation::SourceRange(r) if (start..start+parameter.len()).contains(&r.start))),bad,"{text}");
+                        if !bad {
+                            assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                        }
+                        let ast = out.ast.unwrap();
+                        let block = ast
+                            .node_views()
+                            .find(|n| {
+                                n.syntax_kind() == DefinitionBlockItem
+                                    && n.range().start == prefix.len()
+                            })
+                            .unwrap();
+                        assert_eq!(block.range().end, text.find(" theorem Outside").unwrap());
+                        for (k, part) in [
+                            (TemplateParameter, parameter.as_str()),
+                            (kind, &header),
+                            (LemmaItem, "lemma S: z = z;"),
+                        ] {
+                            assert!(
+                                block.child_views().any(|n| n.syntax_kind() == k
+                                    && &text[n.range().start..n.range().end] == part),
+                                "{text}"
+                            );
+                        }
+                        assert!(
+                            ast.node_views()
+                                .find(|n| n.syntax_kind() == ItemList)
+                                .unwrap()
+                                .child_views()
+                                .any(|n| n.syntax_kind() == TheoremItem
+                                    && n.range().end == text.len())
+                        );
+                        if bad {
+                            continue;
+                        }
+                        let param = block
+                            .child_views()
+                            .find(|n| n.range().start == start)
+                            .unwrap();
+                        let slices = param
+                            .child_views()
+                            .filter(|n| n.syntax_kind() == TypeExpression)
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>();
+                        let (args, result) = signature.split_once(") -> ").unwrap();
+                        assert_eq!(slices.last(), Some(&result), "{text}");
+                        if let Some((_, arg)) = args.split_once("a: ") {
+                            assert!(
+                                slices.contains(&arg.strip_suffix(", w: T").unwrap()),
+                                "{text}"
+                            );
+                        }
+                        if args.ends_with("expr of T") {
+                            assert!(slices.contains(&"expr of T"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_lexical_frames() {
+        for role in ["theorem", "lemma"] {
+            for modifier in ["", "terminating "] {
+                for (prefix, signature, inputs, locals) in [
+                    (
+                        "definition mode Ud: u is set; end; ",
+                        "(u: set) -> T",
+                        "u",
+                        "",
+                    ),
+                    (
+                        "",
+                        "(u: set, v: Element of u, w: T) -> T requires for b being T holds b = b ensures ex d being T st d = result such that z = z by Ref",
+                        "uvw",
+                        "bd",
+                    ),
+                    (
+                        "",
+                        "(u: set) -> T requires for b being T holds b = b such that z = z",
+                        "u",
+                        "b",
+                    ),
+                    (
+                        "",
+                        "(u: T) -> T requires for b being T, c being T holds b = c ensures ex d being T st d = result",
+                        "u",
+                        "bcd",
+                    ),
+                    (
+                        "definition mode Ud: u is set; mode Qd: q is set; end; ",
+                        "(u: set, v: Element of u, w: T) -> T requires for q being T holds q = q ensures ex b being T st b = result",
+                        "uvw",
+                        "qb",
+                    ),
+                ] {
+                    let text = format!(
+                        "{prefix}definition let T be type; let A be {modifier}algorithm{signature}; {role} H[T]: u = u by Ref; lemma S: u = u; end; theorem Outside: z = z;"
+                    );
+                    let out = algorithm_formal_frontend(&text);
+                    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.diagnostics);
+                    let scope = &out.tokens.scope_view;
+                    let end = text
+                        .find("such")
+                        .unwrap_or_else(|| text.find(&format!("; {role} H")).unwrap());
+                    for name in inputs.chars().chain(locals.chars()) {
+                        let name = name.to_string();
+                        let at = text
+                            .find(&format!("{name}: "))
+                            .or_else(|| text.find(&format!("{name} being")))
+                            .unwrap();
+                        let stop = if inputs.contains(&name) {
+                            end
+                        } else if let Some(offset) = text[at..].find("ensures") {
+                            at + offset
+                        } else if text.contains("such") {
+                            end
+                        } else {
+                            end + 1
+                        };
+                        assert!(
+                            scope.frames.iter().any(|f| f.range.end == stop
+                                && f.bindings
+                                    .iter()
+                                    .any(|b| b.spelling.as_ref() == name
+                                        && b.introduced_at.start == at)),
+                            "{text}: {name}"
+                        );
+                        assert!(!scope.binding_overrides_symbol(&name, stop));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formals_keep_definition_and_successor_boundaries() {
+        use crate::lexing::{BindingShapeKind, LexicalBlockKind};
+        use mizar_syntax::{SyntaxKind::*, SyntaxRecoveryKind};
+
+        let mut signatures = Vec::new();
+        for inputs in [
+            "",
+            "T",
+            "T, set",
+            "M[T]",
+            "Element of X, set",
+            "x: T",
+            "x: M[T]",
+            "x: T, y: U",
+            "X: set, x: Element of X",
+        ] {
+            for requires in ["", " requires x = x", " requires x = x requires y = y"] {
+                for ensures in [
+                    "",
+                    " ensures result = x",
+                    " ensures result = x ensures y = y",
+                ] {
+                    signatures.push(format!("({inputs}) -> M[T]{requires}{ensures}"));
+                }
+            }
+            signatures.push(format!("({inputs}) -> T requires for q being T holds q = q ensures ex r being T st r = result"));
+            signatures.push(format!("({inputs}) -> "));
+        }
+        signatures.push("(X: set) -> T requires for q being Element of X holds q = q ensures ex r being Element of X st r = result".into());
+        for tail in [
+            "",
+            " such that x = x",
+            " such that x = x by Ref",
+            " such that x = x proof thus x = x; end",
+            " by Ref",
+        ] {
+            signatures.push(format!("(X: set, x: Element of X, y: Y over X) -> Element of X requires x = x ensures result = x{tail}"));
+        }
+
+        for modifier in ["", "terminating "] {
+            for signature in &signatures {
+                let parameter = format!("let A be {modifier}algorithm{signature};");
+                let missing = signature.ends_with("-> ");
+                for (role, kind) in [("theorem", TheoremItem), ("lemma", LemmaItem)] {
+                    for list in ["", "[T]", "[T,U]"] {
+                        let header = format!("{role} H{list}: x = x;");
+                        let text = format!(
+                            "definition {parameter} {header} lemma S: x = x; end; theorem Outside: x = x;"
+                        );
+                        let out = algorithm_formal_frontend(&text);
+                        let start = text.find(&header).unwrap();
+                        let end = text.find(" theorem Outside").unwrap();
+                        let scope = &out.tokens.scope_view;
+                        assert!(
+                            !scope
+                                .blocks
+                                .iter()
+                                .any(|b| b.kind == LexicalBlockKind::Algorithm)
+                        );
+                        let definition = scope
+                            .blocks
+                            .iter()
+                            .find(|b| b.kind == LexicalBlockKind::Definition)
+                            .unwrap();
+                        assert_eq!((definition.range.start, definition.range.end), (0, end - 1));
+                        if signature.contains("requires for") {
+                            for (kind, boundary) in [
+                                (BindingShapeKind::For, text.find("ensures").unwrap()),
+                                (BindingShapeKind::Ex, start - 1),
+                            ] {
+                                assert!(scope.frames.iter().any(|f| f.range.end == boundary
+                                    && f.bindings.iter().any(|b| b.kind == kind)));
+                            }
+                        }
+                        assert_eq!(
+                            out.diagnostics.len(),
+                            usize::from(missing),
+                            "{text}: {:?}",
+                            out.diagnostics
+                        );
+                        let ast = out.ast.unwrap();
+                        let items = ast
+                            .node_views()
+                            .find(|n| n.syntax_kind() == ItemList)
+                            .unwrap();
+                        let [block, _] = z3_children(
+                            &ast,
+                            items,
+                            [
+                                (DefinitionBlockItem, 0, end),
+                                (TheoremItem, end + 1, text.len()),
+                            ],
+                        );
+                        let [_, param, item, _, _, _] = z3_children(
+                            &ast,
+                            block,
+                            [
+                                (Token, 0, 10),
+                                (TemplateParameter, 11, start - 1),
+                                (kind, start, start + header.len()),
+                                (LemmaItem, start + header.len() + 1, end - 5),
+                                (Token, end - 4, end - 1),
+                                (Token, end - 1, end),
+                            ],
+                        );
+                        if missing {
+                            assert_eq!(
+                                out.diagnostics[0].location,
+                                DiagnosticLocation::SourceRange(SourceRange {
+                                    source_id: ast.source_id,
+                                    start: start - 2,
+                                    end: start - 1,
+                                })
+                            );
+                            assert!(param.child_views().any(|n| matches!(
+                                n.kind(),
+                                SurfaceNodeKind::ErrorRecovery(
+                                    SyntaxRecoveryKind::MissingTypeExpression
+                                )
+                            )));
+                        } else {
+                            assert!(!ast.node_views().any(|n| matches!(
+                                n.syntax_kind(),
+                                ErrorRecovery | PlaceholderItem
+                            )));
+                        }
+                        for (word, clause) in [
+                            ("requires", AlgorithmRequiresClause),
+                            ("ensures", AlgorithmEnsuresClause),
+                        ] {
+                            assert_eq!(
+                                param
+                                    .child_views()
+                                    .filter(|n| n.syntax_kind() == clause)
+                                    .count(),
+                                signature.matches(word).count()
+                            );
+                        }
+                        let lists = item
+                            .child_views()
+                            .filter(|n| n.syntax_kind() == TemplateLoci)
+                            .map(|n| &text[n.range().start..n.range().end])
+                            .collect::<Vec<_>>();
+                        assert_eq!(lists, if list.is_empty() { vec![] } else { vec![list] });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formals_reject_mixed_inputs_and_definition_clauses() {
+        for signature in [
+            "(x: T, U) -> T",
+            "(T, x: U) -> T",
+            "() -> T requires",
+            "() -> T ensures",
+            "() -> T ensures x = x requires y = y",
+            "() -> T unsafe ensures x = x",
+            "() -> T ensures x = x by computation F(x)",
+            "() -> T decreasing x",
+            "() -> T do end",
+        ] {
+            let text = format!("definition let A be algorithm{signature}; end;");
+            let out = algorithm_formal_frontend(&text);
+            assert!(!out.diagnostics.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn z3_algorithm_formal_does_not_mask_a_real_body_or_balance_an_extra_end() {
+        use mizar_syntax::SyntaxKind;
+        let out = algorithm_formal_frontend(
+            "definition let A be terminating algorithm() -> T; terminating algorithm F(x) -> set ensures x = x decreasing x do return x; end; end;",
+        );
+        assert!(out.diagnostics.is_empty());
+        assert_eq!(
+            out.ast
+                .unwrap()
+                .node_views()
+                .filter(|n| n.syntax_kind() == SyntaxKind::AlgorithmBody)
+                .count(),
+            1
+        );
+
+        // v37 stored this placeholder without diagnostics and reused it on a native hit.
+        let out = algorithm_formal_frontend("open let A be terminating algorithm() -> T; end;");
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.class == DiagnosticClass::Syntax)
+        );
+        assert!(out.ast.is_none() && out.cache_keys.ast.is_none());
+    }
+
+    #[test]
+    fn z3_p1_d1() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend(
+            "definition let P be pred(Nat); theorem S[P]: P(0) implies P(0); end;",
+            None,
+        );
+        let ast = out.ast.unwrap();
+        let block = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == DefinitionBlockItem)
+            .unwrap();
+        let [_, _, item, _, _] = z3_children(
+            &ast,
+            block,
+            [
+                (Token, 0, 10),
+                (TemplateParameter, 11, 30),
+                (TheoremItem, 31, 63),
+                (Token, 64, 67),
+                (Token, 67, 68),
+            ],
+        );
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 31, 38),
+                (Token, 39, 40),
+                (TemplateLoci, 40, 43),
+                (Token, 43, 44),
+                (FormulaExpression, 45, 62),
+                (Token, 62, 63),
+            ],
+        );
+        z3_header(&ast, "P", 40);
+    }
+
+    #[test]
+    fn z3_p1_d4() {
+        use mizar_syntax::{SyntaxKind::*, SyntaxRecoveryKind};
+        let out = z3_frontend(
+            "definition let P be pred(Nat); theorem S[P: P(0) implies P(0); theorem Next: 0 = 0; end;",
+            Some((
+                SyntaxDiagnosticCode::MalformedTypeExpression,
+                "malformed_type_expression",
+            )),
+        );
+        let ast = out.ast.unwrap();
+        let span = |start, end| SourceRange {
+            source_id: ast.source_id,
+            start,
+            end,
+        };
+        assert_eq!(
+            out.diagnostics[0].location,
+            DiagnosticLocation::SourceRange(span(42, 43))
+        );
+        assert_eq!(
+            out.diagnostics[0].secondary,
+            [SourceAnchor::Range(span(40, 41))]
+        );
+        let block = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == DefinitionBlockItem)
+            .unwrap();
+        let [_, _, item, next, _, _] = z3_children(
+            &ast,
+            block,
+            [
+                (Token, 0, 10),
+                (TemplateParameter, 11, 30),
+                (TheoremItem, 31, 62),
+                (TheoremItem, 63, 83),
+                (Token, 84, 87),
+                (Token, 87, 88),
+            ],
+        );
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 31, 38),
+                (Token, 39, 40),
+                (TemplateLoci, 40, 42),
+                (Token, 42, 43),
+                (FormulaExpression, 44, 61),
+                (Token, 61, 62),
+            ],
+        );
+        z3_header(&ast, "P", 40);
+        let errors: Vec<_> = ast
+            .node_views()
+            .filter(|n| n.syntax_kind() == ErrorRecovery)
+            .collect();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].kind(),
+            &SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::UnmatchedOpeningDelimiter)
+        );
+        assert_eq!(errors[0].range(), span(42, 42));
+        z3_children(
+            &ast,
+            next,
+            [
+                (Token, 63, 70),
+                (Token, 71, 75),
+                (Token, 75, 76),
+                (FormulaExpression, 77, 82),
+                (Token, 82, 83),
+            ],
+        );
+    }
+
+    #[test]
+    fn z3_p1_t2() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend("theorem S[Q]: 0 = 0;", None);
+        let ast = out.ast.unwrap();
+        let list = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == ItemList)
+            .unwrap();
+        let [item] = z3_children(&ast, list, [(TheoremItem, 0, 20)]);
+        z3_children(
+            &ast,
+            item,
+            [
+                (Token, 0, 7),
+                (Token, 8, 9),
+                (TemplateLoci, 9, 12),
+                (Token, 12, 13),
+                (FormulaExpression, 14, 19),
+                (Token, 19, 20),
+            ],
+        );
+        z3_header(&ast, "Q", 9);
+        assert!(
+            !ast.node_views()
+                .any(|n| n.syntax_kind() == TemplateParameter)
+        );
+    }
+
+    #[test]
+    fn z3_p1_c1() {
+        use mizar_syntax::SyntaxKind::*;
+        let out = z3_frontend(
+            include_str!("../../../tests/miz/pass/parser/pass_parser_simple_statements_001.miz"),
+            None,
+        );
+        let ast = out.ast.unwrap();
+        assert!(
+            !ast.node_views()
+                .any(|n| n.kind() == &SurfaceNodeKind::ClaimBlockItem)
+        );
+        let set = ast
+            .node_views()
+            .find(|n| n.syntax_kind() == SetStatement && n.range().start == 161)
+            .unwrap();
+        let [_, equating, _] = z3_children(
+            &ast,
+            set,
+            [(Token, 161, 164), (Equating, 165, 174), (Token, 174, 175)],
+        );
+        let claim = equating.child_views().next().unwrap().as_token().unwrap();
+        assert_eq!(claim.kind, mizar_syntax::SurfaceTokenKind::Identifier);
+        assert_eq!(claim.text.as_ref(), "claim");
+    }
+
+    #[test]
+    fn z3_p1_c2() {
+        let text = "claim C do theorem S[Q]: 0 = 0; end;";
+        let start = text.rfind("end").unwrap();
+        let out = z3_frontend(
+            text,
+            Some((
+                SyntaxDiagnosticCode::UnrecoverableInput,
+                "unrecoverable_input",
+            )),
+        );
+        assert_eq!(out.tokens.tokens[0].kind, TokenKind::Identifier);
+        assert!(out.ast.is_none());
+        assert_eq!(
+            out.diagnostics[0].location,
+            DiagnosticLocation::SourceRange(SourceRange {
+                source_id: out.source.source_id,
+                start,
+                end: start + "end".len(),
+            })
+        );
+        assert!(out.diagnostics[0].secondary.is_empty());
+    }
+
     #[test]
     fn real_parser_frontend_maps_malformed_formula_diagnostic_key() {
         let fixture = PackageFixture::new();
@@ -2980,7 +3972,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v49");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +4026,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v49",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +4108,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v49"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3164,7 +4156,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v49",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3240,7 +4232,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v49"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +4291,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v49"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

@@ -30,9 +30,10 @@ pub const PREPROCESSED_SOURCE_CACHE_KEY_VERSION: &str =
 /// Version tag for active lexical-environment cache keys.
 pub const ACTIVE_LEXICAL_ENVIRONMENT_CACHE_KEY_VERSION: &str =
     "mizar-frontend/active-lexical-environment-cache-key/v1";
-/// Version tag for parser lexing-plan cache keys.
+/// The position-sensitive plan includes scope-based symbol disambiguation.
+/// V2 separates Algorithm signature bindings and block diagnostics from V1.
 pub const PARSER_LEXING_PLAN_CACHE_KEY_VERSION: &str =
-    "mizar-frontend/parser-lexing-plan/position-sensitive-v1";
+    "mizar-frontend/parser-lexing-plan/position-sensitive-v2";
 /// Version tag for token-stream cache keys.
 pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v9";
 /// Version tag for surface-AST cache keys.

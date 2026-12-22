@@ -70,6 +70,11 @@ Parser output must preserve source-shaped syntax sufficient for later `Obligatio
 
 Current behavior:
 
+- A leading `let G be [terminating] algorithm(...) -> T` forms one
+  `TemplateParameter` through its semicolon. Inputs may be empty, unnamed
+  or named and dependent. Ordered `requires` and `ensures` groups precede
+  the optional constraint (§18.11). A following theorem or lemma owns its
+  optional `TemplateLoci` even when a later role check must reject `G`.
 - the crate-root public API (`parse`, `ParseRequest`, `ParserToken`,
   `ParseOutput`, and related transfer enums/entries) remains reachable at the
   original `mizar_parser::...` paths;

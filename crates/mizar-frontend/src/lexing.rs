@@ -833,13 +833,29 @@ impl ScopeView {
 
     /// Returns whether a local binding overrides a user symbol at the position.
     pub fn binding_overrides_symbol(&self, spelling: &str, position: usize) -> bool {
+        // Only signature inputs have a let frame starting at the name itself.
+        let named_input = |frame: &ScopeFrame| {
+            matches!(frame.bindings.as_slice(), [b] if b.kind == BindingShapeKind::Let
+                && b.introduced_at.start == frame.range.start)
+        };
         self.frames.iter().any(|frame| {
             frame.range.start <= position
                 && position < frame.range.end
                 && frame.bindings.iter().any(|binding| {
-                    binding.spelling.as_ref() == spelling
-                        && binding.introduced_at.end <= position
-                        && position < frame.range.end
+                    if binding.spelling.as_ref() != spelling {
+                        return false;
+                    }
+                    binding.introduced_at.end <= position
+                        || (binding.introduced_at.start == position
+                            && (named_input(frame)
+                                || matches!(
+                                    binding.kind,
+                                    BindingShapeKind::For | BindingShapeKind::Ex
+                                ) && self.frames.iter().any(|input| {
+                                    input.range.start <= frame.range.start
+                                        && position < input.range.end
+                                        && named_input(input)
+                                })))
                 })
         })
     }
