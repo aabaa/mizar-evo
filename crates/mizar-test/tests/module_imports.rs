@@ -7624,3 +7624,146 @@ fn assertion_collection_distinguishes_skipped_prefix_from_required_state() {
     assert_eq!(w.check(&clean).unwrap_err(), "name.private: AllSame");
     println!("T3 private source={clean:?} references=name.private: AllSame");
 }
+
+fn algorithm_id<'a>(graph: &'a ModuleResolver, name: &str) -> &'a SymbolId {
+    let (_, env) = graph.source(graph.entry()).unwrap();
+    env.symbols()
+        .iter()
+        .find(|s| {
+            s.kind() == mizar_resolve::env::SymbolKind::Algorithm && s.primary_spelling() == name
+        })
+        .unwrap()
+        .symbol()
+}
+
+// #245, EN §11.1.6. Original nullary definition from Formal 05252518,
+// formal/fol/syntax.miz L8-10. Reduced client, no execution claim.
+#[test]
+fn nullary_set_use_keeps_each_source_and_provider() {
+    use mizar_checker::source_sequent::inspect_nullary_set_use;
+    let w = Workspace::new();
+    let provider = "definition
+  func FolZeroDef: fol_zero -> set equals {};
+end;";
+    let client = "import .syntax;
+definition let V, C0, records, limit be set;
+  algorithm ec_rup(V, C0, records, limit) -> set do
+    var M := fol_zero;
+    var i := fol_zero;
+    return M;
+  end;
+end;";
+    w.write("app/src/syntax.miz", provider);
+    let graph = predicate_client(&w, client);
+    let owner = algorithm_id(&graph, "ec_rup");
+    let refs = check_module_references(&graph).unwrap();
+    let uses = refs
+        .iter()
+        .map(|(_, r)| inspect_nullary_set_use(&graph, snapshot(), owner, r.site().node()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(uses.len(), 2);
+    let visible = graph.imports().visible_symbols().unwrap();
+    let [(_, _, row, _)] = visible.as_slice() else {
+        panic!("expected one visible functor")
+    };
+    assert_eq!(uses[0].target.symbol().local().as_str(), row.origin_id);
+    for (item, (offset, text)) in uses.iter().zip(client.match_indices("fol_zero")) {
+        assert_eq!(item.algorithm, owner);
+        assert_eq!(item.source_hash, hash_text(client));
+        assert_eq!(item.definition_hash, hash_text(provider));
+        assert_eq!(item.result, BuiltinId::language_core("set").unwrap());
+        assert_eq!(item.target.symbol().module().path().as_str(), "syntax");
+        assert_eq!(item.target.kind(), mizar_resolve::env::SymbolKind::Functor);
+        assert_eq!(item.site.range().start, offset);
+        assert_eq!(item.site.range().end, offset + text.len());
+        let def = item.definition_range;
+        assert!(provider[def.start..def.end].contains("FolZeroDef"));
+    }
+    assert_eq!(uses[0].target.symbol(), uses[1].target.symbol());
+    assert_ne!(uses[0].site.node(), uses[1].site.node());
+}
+
+#[test]
+fn nullary_set_use_binds_the_owner_and_rechecks_the_source() {
+    use mizar_checker::source_sequent::inspect_nullary_set_use;
+    let w = Workspace::new();
+    let provider = "definition func Elem: elem -> set equals {}; end;";
+    w.write("app/src/provider.miz", provider);
+    w.write("app/src/facade.miz", "import .provider as P; export P;");
+    let graph = predicate_client(
+        &w,
+        "import .facade as F;
+        definition let x be set; algorithm first(x) -> set do return F.elem; end; end;
+        definition let x be set; algorithm second(x) -> set do return F.elem; end; end;",
+    );
+    let owner = algorithm_id(&graph, "first");
+    let refs = check_module_references(&graph).unwrap();
+    let sites = refs
+        .iter()
+        .map(|(_, r)| r.site().node())
+        .collect::<Vec<_>>();
+    assert_eq!(sites.len(), 2);
+    let inspect = |i: usize| inspect_nullary_set_use(&graph, snapshot(), owner, sites[i]);
+    assert_eq!(
+        inspect(0).unwrap().target.symbol().module().path().as_str(),
+        "provider"
+    );
+    assert!(inspect(1).is_err());
+    w.write("app/src/provider.miz", &provider.replace("{}", "{{}}"));
+    assert!(inspect(0).is_err());
+}
+
+#[test]
+fn nullary_set_use_keeps_lexical_reads_and_execution_separate() {
+    use mizar_checker::source_sequent::inspect_nullary_set_use;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    w.write(
+        "app/src/ops.miz",
+        "definition func Elem: elem -> set equals {}; end;",
+    );
+    let client = "import .ops as Ops;
+        definition let x be set; algorithm run(x) -> set do
+        var y := Ops.elem; return x; end; end;";
+    let graph = predicate_client(&w, client);
+    let (source, _) = graph.source(graph.entry()).unwrap();
+    let owner = algorithm_id(&graph, "run");
+    let refs = check_module_references(&graph).unwrap();
+    let external = refs.iter().next().unwrap().1.site().node();
+    let start = client.rfind('x').unwrap();
+    let (local, _) = source.arena().iter().find(|(_, n)| {
+        n.kind() == &K::TermReference
+            && matches!(n.origin().anchor(), mizar_session::SourceAnchor::Range(range) if range.start == start)
+    }).unwrap();
+    assert!(inspect_nullary_set_use(&graph, snapshot(), owner, local).is_err());
+    assert!(inspect_nullary_set_use(&graph, snapshot(), owner, external).is_ok());
+    assert_eq!(
+        mizar_core::elaborator::lower_set_module(&graph, &[]).unwrap_err(),
+        "algorithms.unsupported_source_types"
+    );
+}
+
+#[test]
+fn nullary_set_use_rejects_object_results_and_applications() {
+    use mizar_checker::source_sequent::inspect_nullary_set_use;
+    let w = Workspace::new();
+    w.write(
+        "app/src/ops.miz",
+        "definition func Obj: obj -> object equals {}; end;
+        definition let x be set; func Keep: keep(x) -> set equals x; end;",
+    );
+    let graph = predicate_client(
+        &w,
+        "import .ops;
+        definition let x be set; algorithm read_both(x) -> object do
+        var y := keep(x); return obj; end; end;",
+    );
+    let owner = algorithm_id(&graph, "read_both");
+    let refs = check_module_references(&graph).unwrap();
+    assert_eq!(refs.iter().count(), 2);
+    for (_, reference) in refs.iter() {
+        assert!(
+            inspect_nullary_set_use(&graph, snapshot(), owner, reference.site().node()).is_err()
+        );
+    }
+}

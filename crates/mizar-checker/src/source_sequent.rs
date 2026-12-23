@@ -924,6 +924,91 @@ fn check_references(
     })
 }
 
+/// A single mathematical term in a loaded Algorithm body. The site is scoped
+/// to the entry source. The declaration is scoped to the original provider.
+/// This view supplies no domain proof, executable binding or Core input.
+#[derive(Debug)]
+pub struct NullarySetUse<'a> {
+    pub algorithm: &'a SymbolId,
+    pub source_hash: mizar_session::Hash,
+    pub site: ReferenceSite,
+    pub target: &'a SymbolEntry,
+    pub definition_hash: mizar_session::Hash,
+    pub definition_range: SourceRange,
+    pub result: BuiltinId,
+}
+
+/// Inspect a resolved, argument-free functor with an explicit set result.
+/// Select by declaration and node in this snapshot, never by text or range.
+/// Other terms, including lexical reads, are outside this query.
+pub fn inspect_nullary_set_use<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    snapshot: mizar_session::BuildSnapshotId,
+    algorithm: &SymbolId,
+    occurrence: Id,
+) -> Result<NullarySetUse<'a>, String> {
+    resolver.current_interface(snapshot).ok_or_else(invalid)?;
+    let (source, env) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    let owner = env.symbols().get(algorithm).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let block = resolver.declaration(owner.symbol())?;
+    let [.., body, _] = r.nodes(block)? else {
+        return Err(invalid());
+    };
+    if owner.kind() != SymbolKind::Algorithm
+        || r.kind(block)? != &K::AlgorithmDefinition
+        || r.kind(*body)? != &K::AlgorithmBody
+        || !matches!(
+            (r.kind(occurrence)?, r.nodes(occurrence)?),
+            (K::TermReference, [_]) | (K::SelectorAccess, [_, _, _])
+        )
+    {
+        return Err(invalid());
+    }
+    let mut pending = vec![*body];
+    loop {
+        let id = pending.pop().ok_or_else(invalid)?;
+        if id == occurrence {
+            break;
+        }
+        pending.extend_from_slice(r.nodes(id)?);
+    }
+    let refs = check_module_references(resolver)?;
+    let (_, reference) = refs
+        .iter()
+        .find(|(_, entry)| entry.site().node() == occurrence)
+        .ok_or_else(invalid)?;
+    let NameResolution::Resolved(resolved) = reference.resolution() else {
+        return Err(invalid());
+    };
+    let symbol = resolved.symbol();
+    let (original, symbols) = resolver.source(symbol.module()).ok_or_else(invalid)?;
+    let target = symbols.symbols().get(symbol).ok_or_else(invalid)?;
+    let p = Reader(original);
+    let declaration = resolver.declaration(symbol)?;
+    let [_, _, _, pattern, _, result, ..] = p.nodes(declaration)? else {
+        return Err(invalid());
+    };
+    if target.kind() != SymbolKind::Functor || p.kind(declaration)? != &K::FunctorDefinition {
+        return Err(invalid());
+    }
+    p.only(*pattern, &K::FunctorPattern)?;
+    let head = p.only(*result, &K::TypeExpression)?;
+    let ty = p.text(p.only(head, &K::TypeHead)?)?;
+    if ty != "set" {
+        return Err(invalid());
+    }
+    Ok(NullarySetUse {
+        algorithm: owner.symbol(),
+        source_hash: source.source_context().ok_or_else(invalid)?.source_hash,
+        site: reference.site().clone(),
+        target,
+        definition_hash: original.source_context().ok_or_else(invalid)?.source_hash,
+        definition_range: p.range(declaration)?,
+        result: BuiltinId::language_core(ty)?,
+    })
+}
+
 /// Check the entry's set Algorithm independently of later theorem obligations.
 /// The typed children identify lexical binders and ordered operands. No
 /// mathematical application here selects an executable implementation.
