@@ -5729,6 +5729,15 @@ impl Parser {
         cursor
     }
 
+    // Only a contract or a guard can end here. Restore the enclosing
+    // context on both successful and unsuccessful predicate parses.
+    fn before_algorithm_do<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = std::mem::replace(&mut self.algorithm_do_boundary, true);
+        let result = parse(self);
+        self.algorithm_do_boundary = previous;
+        result
+    }
+
     fn parse_algorithm_formula_clause_at(
         &mut self,
         position: usize,
@@ -5742,12 +5751,14 @@ impl Parser {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         }
-        cursor = self.parse_required_algorithm_formula(
-            cursor,
-            &mut children,
-            &mut recovery_nodes,
-            missing_message,
-        );
+        cursor = self.before_algorithm_do(|parser| {
+            parser.parse_required_algorithm_formula(
+                cursor,
+                &mut children,
+                &mut recovery_nodes,
+                missing_message,
+            )
+        });
         if kind == SurfaceNodeKind::AlgorithmEnsuresClause
             && self.is_reserved_word_at(cursor, "by")
             && self.is_reserved_word_at(cursor + 1, "computation")
@@ -6612,9 +6623,9 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
-        if let Some(condition) =
-            self.parse_formula_expression_at(cursor, FormulaOperandContext::Ordinary)
-        {
+        if let Some(condition) = self.before_algorithm_do(|parser| {
+            parser.parse_formula_expression_at(cursor, FormulaOperandContext::Ordinary)
+        }) {
             cursor = condition.next_position;
             children.push(condition.id);
             recovery_nodes.extend(condition.recovery_nodes);
@@ -6686,9 +6697,9 @@ impl Parser {
         let mut recovery_nodes = Vec::new();
         let mut cursor = position + 1;
 
-        if let Some(condition) =
-            self.parse_formula_expression_at(cursor, FormulaOperandContext::Ordinary)
-        {
+        if let Some(condition) = self.before_algorithm_do(|parser| {
+            parser.parse_formula_expression_at(cursor, FormulaOperandContext::Ordinary)
+        }) {
             cursor = condition.next_position;
             children.push(condition.id);
             recovery_nodes.extend(condition.recovery_nodes);
@@ -10431,6 +10442,9 @@ impl Parser {
     }
 
     fn is_complete_predicate_at(&self, position: usize) -> bool {
+        if self.algorithm_do_boundary && self.is_reserved_word_at(position, "do") {
+            return self.predicate_negation_end_at(position).is_none();
+        }
         self.is_formula_expression_boundary_at(position)
             && !self.is_reserved_symbol_at(position, ",")
     }
