@@ -491,6 +491,47 @@ fn edit(
     }
 }
 
+// The linked input can have imports while Exclude still cites a local H.
+// source::inspect replaces binding.module with the resolver entry. Compare
+// the two declarations in this binding, never display names or root paths.
+fn guarantee_blocker(binding: &Value) -> Option<&'static str> {
+    let site = &binding["applications"]["Exclude"];
+    let [cite] = site["citations"].as_array()?.as_slice() else {
+        return None;
+    };
+    let h = cite["slot"].as_u64()?;
+    let t = binding["slot"].as_u64()?;
+    let source = binding["declarations"].get(h.to_string())?;
+    let target = binding["declarations"].get(t.to_string())?;
+    if binding["target"] != "T"
+        || site["owner"] != "T"
+        || cite["original"] != "H"
+        || binding["targets"]["H"].as_u64()? != h
+        || binding["targets"]["T"].as_u64()? != t
+        || h >= t
+        || source["name"] != "PilotFunctionNoConflict"
+        || target["name"] != "PilotSequenceNoConflict"
+        || !binding["premises"].as_array()?.contains(&cite["slot"])
+    {
+        return None;
+    }
+    let from = target["module"].as_str()?;
+    let to = source["module"].as_str()?;
+    if from.trim().is_empty() || to.trim().is_empty() {
+        return None;
+    }
+    if from == to {
+        return Some("Exclude cites H in the same module as T");
+    }
+    let imports = binding["imports"].as_array()?;
+    let edge = json!([from, to]);
+    if imports.iter().filter(|e| **e == edge).take(2).count() != 1 {
+        return Some("no unique direct T-to-H module edge recorded");
+    }
+    // An edge alone establishes neither the guarantee nor its required level.
+    Some("exact imported and required guarantees")
+}
+
 pub(super) fn observe(
     trial: &Value,
     run: &str,
@@ -552,7 +593,11 @@ pub(super) fn observe(
         }
         "view" => return unresolved("no unique view origin"),
         "private" => return unresolved("private inaccessible original"),
-        "guarantee" => return unresolved("exact imported and required guarantees"),
+        "guarantee" => {
+            return unresolved(
+                guarantee_blocker(binding).unwrap_or("unresolved Exclude-to-H binding"),
+            );
+        }
         "state" => return unresolved("reaching state version fixture"),
         "policy" if binding["config"]["independent"] != false => {
             return unresolved(
@@ -712,6 +757,53 @@ pub(super) fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x1_guarantee_only_distinguishes_prerequisite_failures() {
+        let binding = json!({
+            "target":"T", "slot":3, "targets":{"T":3,"H":1}, "premises":[1],
+            "module":"entry", "imports":[["tables","rows"]],
+            "applications":{"Exclude":{"owner":"T","citations":[
+                {"original":"H","slot":1,"display":"untrusted alias"}]}},
+            "declarations":{"1":{"name":"PilotFunctionNoConflict","module":"q"},
+                            "3":{"name":"PilotSequenceNoConflict","module":"q"}}
+        });
+        let trials = inventory();
+        let cases: Vec<_> = trials
+            .iter()
+            .filter(|t| t["mutation"] == "guarantee")
+            .collect();
+        assert_eq!(cases.len(), 2);
+        let check = |b: &Value, reason: &str| {
+            for trial in &cases {
+                for run in ["W1", "W2", "C", "V"] {
+                    let result = observe(trial, run, b, &Value::Null, None, None);
+                    assert_eq!(result["outcome"], "UNDETERMINED");
+                    assert_eq!(result["pass"], false);
+                    assert_eq!(result["complete"], false);
+                    assert_eq!(result["observed"], json!({"selected":"unreached"}));
+                    assert_eq!(result["reason"], reason);
+                }
+            }
+        };
+        check(&binding, "Exclude cites H in the same module as T");
+        let mut b = binding.clone();
+        b["declarations"]["1"]["module"] = json!("imported");
+        check(&b, "no unique direct T-to-H module edge recorded");
+        b["imports"] = json!([["q","imported"]]);
+        check(&b, "exact imported and required guarantees");
+        b["imports"] = json!([["q","imported"],["q","imported"]]);
+        check(&b, "no unique direct T-to-H module edge recorded");
+        for path in [
+            "/targets/H",
+            "/declarations/1/module",
+            "/applications/Exclude/citations/0/slot",
+        ] {
+            let mut invalid = binding.clone();
+            *invalid.pointer_mut(path).unwrap() = Value::Null;
+            check(&invalid, "unresolved Exclude-to-H binding");
+        }
+    }
 
     #[test]
     fn x1_injection_phases() {
