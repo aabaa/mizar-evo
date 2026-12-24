@@ -6922,3 +6922,68 @@ fn predicate_parentheses_index_preserves_nested_formula_and_term_groups() {
         assert_predicate_argument_parse(&formula, &[&expected]);
     }
 }
+
+#[test]
+fn algorithm_do_boundary_preserves_predicate_sites() {
+    let id = source_id(245);
+    let source = "definition algorithm scan ( x ) -> set ensures P ( x , x ) do if not P ( x ) do return x ; end ; while P ( x , x ) do break ; end ; return x ; end ; end ;";
+    let entries = source
+        .split_whitespace()
+        .map(|word| {
+            let kind = match word {
+                "(" | ")" | "," | "->" | ";" => ParserTokenKind::ReservedSymbol,
+                "P" => ParserTokenKind::UserSymbol,
+                "scan" | "x" => ParserTokenKind::Identifier,
+                _ => ParserTokenKind::ReservedWord,
+            };
+            (word, kind)
+        })
+        .collect::<Vec<_>>();
+    let output = parse(ParseRequest::new(
+        id,
+        Edition::new("2026"),
+        token_sequence(id, &entries),
+        vec![],
+    ));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    assert!(ast.nodes().iter().all(|n| !n.recovered));
+    let sites = surface_views(&ast, |k| matches!(k, SurfaceNodeKind::PredicateSegment));
+    let expected = source
+        .match_indices("P (")
+        .map(|(start, _)| (start, start + source[start..].find(" do").unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sites
+            .iter()
+            .map(|s| (s.range().start, s.range().end))
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn algorithm_do_boundary_excludes_negation_and_restores_context() {
+    let id = source_id(246);
+    let tokens = token_sequence(
+        id,
+        &[
+            ("do", ParserTokenKind::ReservedWord),
+            ("not", ParserTokenKind::ReservedWord),
+            ("in", ParserTokenKind::ReservedWord),
+            ("x", ParserTokenKind::Identifier),
+            ("do", ParserTokenKind::ReservedWord),
+            ("return", ParserTokenKind::ReservedWord),
+        ],
+    );
+    let mut parser =
+        crate::grammar::Parser::new(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+    assert!(!parser.is_complete_predicate_at(4));
+    parser.before_algorithm_do(|p| {
+        assert!(!p.is_complete_predicate_at(0));
+        assert!(p.can_start_predicate_tail_at(0));
+        assert!(p.is_complete_predicate_at(4));
+        assert!(!p.is_formula_expression_boundary_at(4));
+    });
+    assert!(!parser.is_complete_predicate_at(4));
+}
