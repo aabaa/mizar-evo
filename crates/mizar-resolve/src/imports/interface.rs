@@ -1413,47 +1413,86 @@ impl ModuleResolver {
         let mut cursor = site;
         while let Some(edge) = input.parents.edge(cursor) {
             let parent = node(edge.parent)?;
-            // Never cross an unmodelled binder to claim an enclosing loop.
-            if matches!(
-                parent.kind(),
-                K::SetComprehension | K::QuantifiedFormula(_) | K::MatchCase
-            ) {
-                return Err(invalid());
-            }
-            if matches!(
-                parent.kind(),
-                K::ForCollectionStatement | K::ForRangeStatement
-            ) && crate::symbols::is_loop_binding_scope(node(cursor)?.kind())
-            {
-                if node(cursor)?.kind() != &K::AlgorithmStatementList {
-                    return Err(invalid());
-                }
-                let [_, binder, _, _, do_token, ..] = parent.children() else {
-                    return Err(invalid());
-                };
-                if parent.kind() == &K::ForRangeStatement {
-                    if identifier(*binder)? == name {
-                        return Ok(None);
-                    }
-                } else {
-                    // The optional processed binding needs its own scope rules.
-                    if !matches!(node(*do_token)?.kind(), K::Token(t) if t.text.as_ref()=="do") {
-                        return Err(invalid());
-                    }
-                    if identifier(*binder)? == name {
-                        // An ordinary binding inside this body shadows the loop
-                        // variable. An outer binding does not.
-                        if let Some(mut local) = self.binding(module, site, name)? {
-                            while let Some(enclosing) = input.parents.edge(local) {
-                                if enclosing.parent == cursor {
+            // Only cross source forms with known lexical effects. Check the
+            // path AND preceding siblings: wrappers can hide a declaration.
+            match parent.kind() {
+                K::AlgorithmBody => return Ok(None),
+                K::AlgorithmStatementList => {
+                    for &prior in parent.children().iter().take_while(|&&id| id != cursor) {
+                        let mut id = prior;
+                        while crate::symbols::is_statement_wrapper(node(id)?.kind()) {
+                            id = *node(id)?.children().last().ok_or_else(invalid)?;
+                        }
+                        let statement = node(id)?;
+                        match statement.kind() {
+                            K::VariableDeclaration => {
+                                let [_, binding, _] = binding_segments(&id, statement) else {
+                                    return Err(invalid());
+                                };
+                                let local = node(*binding)?;
+                                let (K::VariableBinding, [token, _, _]) =
+                                    (local.kind(), local.children())
+                                else {
+                                    return Err(invalid());
+                                };
+                                if identifier(*token)? == name {
                                     return Ok(None);
                                 }
-                                local = enclosing.parent;
                             }
+                            K::AssignmentStatement
+                            | K::IfStatement
+                            | K::WhileStatement
+                            | K::ForCollectionStatement
+                            | K::ForRangeStatement
+                            | K::AssertStatement => {}
+                            _ => return Err(invalid()),
                         }
-                        return Ok(Some(*binder));
                     }
                 }
+                kind if crate::symbols::is_statement_wrapper(kind)
+                    && parent.children().last() == Some(&cursor) => {}
+                K::VariableDeclaration if matches!(parent.children(), [_, binding, _] if *binding == cursor) =>
+                    {}
+                K::VariableBinding if matches!(parent.children(), [_, _, init] if *init == cursor) =>
+                    {}
+                K::TermExpression
+                | K::ParenthesizedTerm
+                | K::ApplicationTerm
+                | K::SetEnumeration
+                | K::FormulaExpression
+                | K::BuiltinPredicateApplication
+                | K::PredicateApplication
+                | K::PredicateSegment
+                | K::ParenthesizedFormula
+                | K::PrefixFormula(_)
+                | K::BinaryFormula(_)
+                | K::AssignmentStatement
+                | K::IfStatement
+                | K::WhileStatement
+                | K::ReturnStatement => {}
+                K::ForCollectionStatement | K::ForRangeStatement
+                    if crate::symbols::is_loop_binding_scope(node(cursor)?.kind())
+                        && node(cursor)?.kind() == &K::AlgorithmStatementList =>
+                {
+                    let [_, binder, _, _, do_token, ..] = parent.children() else {
+                        return Err(invalid());
+                    };
+                    if parent.kind() == &K::ForRangeStatement {
+                        if identifier(*binder)? == name {
+                            return Ok(None);
+                        }
+                    } else {
+                        // The optional processed binding needs its own scope rules.
+                        if !matches!(node(*do_token)?.kind(), K::Token(t) if t.text.as_ref()=="do")
+                        {
+                            return Err(invalid());
+                        }
+                        if identifier(*binder)? == name {
+                            return Ok(Some(*binder));
+                        }
+                    }
+                }
+                _ => return Err(invalid()),
             }
             cursor = edge.parent;
         }

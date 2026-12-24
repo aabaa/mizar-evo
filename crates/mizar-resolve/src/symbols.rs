@@ -1751,6 +1751,13 @@ pub fn source_algorithm_recursive_groups<'a>(
     Ok(Some(groups))
 }
 
+pub(crate) fn is_statement_wrapper(kind: &SurfaceNodeKind) -> bool {
+    matches!(
+        kind,
+        SurfaceNodeKind::AnnotatedStatement | SurfaceNodeKind::AnnotatedAlgorithmStatement
+    )
+}
+
 pub(crate) fn is_loop_binding_scope(kind: &SurfaceNodeKind) -> bool {
     matches!(
         kind,
@@ -2189,11 +2196,7 @@ pub fn source_algorithm_call_candidates<'a>(
             }
             if matches!(node.kind(), SurfaceNodeKind::AlgorithmStatementList) {
                 for mut declaration in node.child_views() {
-                    while matches!(
-                        declaration.kind(),
-                        SurfaceNodeKind::AnnotatedStatement
-                            | SurfaceNodeKind::AnnotatedAlgorithmStatement
-                    ) {
+                    while is_statement_wrapper(declaration.kind()) {
                         declaration = declaration.child_views().last().ok_or_else(invalid)?;
                     }
                     if !matches!(declaration.kind(), SurfaceNodeKind::VariableDeclaration) {
