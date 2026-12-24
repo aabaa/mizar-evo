@@ -1391,6 +1391,114 @@ impl ModuleResolver {
         Ok(binding)
     }
 
+    /// Source inspection only. Return the collection variable's declaration
+    /// token for a simple body use. This supplies no type or execution evidence.
+    pub fn source_collection_binder(
+        &self,
+        module: &ModuleId,
+        site: Id,
+    ) -> Result<Option<Id>, String> {
+        let invalid = || "name.unsupported-scope".to_owned();
+        let input = self.sources.get(module).ok_or_else(invalid)?;
+        let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
+        let identifier = |id| match node(id)?.kind() {
+            K::Token(t) if t.kind == SurfaceTokenKind::Identifier => Ok(t.text.as_ref()),
+            _ => Err(invalid()),
+        };
+        let use_node = node(site)?;
+        let (K::TermReference, [token]) = (use_node.kind(), use_node.children()) else {
+            return Err(invalid());
+        };
+        let name = identifier(*token)?;
+        let mut cursor = site;
+        while let Some(edge) = input.parents.edge(cursor) {
+            let parent = node(edge.parent)?;
+            // Only cross source forms with known lexical effects. Check the
+            // path AND preceding siblings: wrappers can hide a declaration.
+            match parent.kind() {
+                K::AlgorithmBody => return Ok(None),
+                K::AlgorithmStatementList => {
+                    for &prior in parent.children().iter().take_while(|&&id| id != cursor) {
+                        let mut id = prior;
+                        while crate::symbols::is_statement_wrapper(node(id)?.kind()) {
+                            id = *node(id)?.children().last().ok_or_else(invalid)?;
+                        }
+                        let statement = node(id)?;
+                        match statement.kind() {
+                            K::VariableDeclaration => {
+                                let [_, binding, _] = binding_segments(&id, statement) else {
+                                    return Err(invalid());
+                                };
+                                let local = node(*binding)?;
+                                let (K::VariableBinding, [token, _, _]) =
+                                    (local.kind(), local.children())
+                                else {
+                                    return Err(invalid());
+                                };
+                                if identifier(*token)? == name {
+                                    return Ok(None);
+                                }
+                            }
+                            K::AssignmentStatement
+                            | K::IfStatement
+                            | K::WhileStatement
+                            | K::ForCollectionStatement
+                            | K::ForRangeStatement
+                            | K::AssertStatement => {}
+                            _ => return Err(invalid()),
+                        }
+                    }
+                }
+                kind if crate::symbols::is_statement_wrapper(kind)
+                    && parent.children().last() == Some(&cursor) => {}
+                K::VariableDeclaration if matches!(parent.children(), [_, binding, _] if *binding == cursor) =>
+                    {}
+                K::VariableBinding if matches!(parent.children(), [_, _, init] if *init == cursor) =>
+                    {}
+                K::TermExpression
+                | K::ParenthesizedTerm
+                | K::ApplicationTerm
+                | K::SetEnumeration
+                | K::FormulaExpression
+                | K::BuiltinPredicateApplication
+                | K::PredicateApplication
+                | K::PredicateSegment
+                | K::ParenthesizedFormula
+                | K::PrefixFormula(_)
+                | K::BinaryFormula(_)
+                | K::AssignmentStatement
+                | K::IfStatement
+                | K::WhileStatement
+                | K::ReturnStatement => {}
+                K::ForCollectionStatement | K::ForRangeStatement
+                    if crate::symbols::is_loop_binding_scope(node(cursor)?.kind())
+                        && node(cursor)?.kind() == &K::AlgorithmStatementList =>
+                {
+                    let [_, binder, _, _, do_token, ..] = parent.children() else {
+                        return Err(invalid());
+                    };
+                    if parent.kind() == &K::ForRangeStatement {
+                        if identifier(*binder)? == name {
+                            return Ok(None);
+                        }
+                    } else {
+                        // The optional processed binding needs its own scope rules.
+                        if !matches!(node(*do_token)?.kind(), K::Token(t) if t.text.as_ref()=="do")
+                        {
+                            return Err(invalid());
+                        }
+                        if identifier(*binder)? == name {
+                            return Ok(Some(*binder));
+                        }
+                    }
+                }
+                _ => return Err(invalid()),
+            }
+            cursor = edge.parent;
+        }
+        Ok(None)
+    }
+
     /// Nearest lexical type, or the VariableBinding for an inferred local.
     /// Only the owning Algorithm supplies the result inside its postcondition.
     pub fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {

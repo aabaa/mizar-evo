@@ -447,6 +447,12 @@ import. Resolution grants no proof credit.
 [Functor property clauses](symbols.md#source-lexical-contribution-producer) stay
 with the original definition. They supply no exported symbol or admitted law.
 
+For a simple reference in a supported loop body, `ModuleResolver::source_collection_binder`
+returns the nearest visible collection variable's declaration token in `Ok(Some(id))`.
+It returns `Ok(None)` if no such binding applies, including when a local or range
+variable shadows it. Unsupported scopes yield `name.unsupported-scope`.
+This source query establishes no type, proof acceptance or execution eligibility.
+
 The query `ModuleResolver::public_inventory` returns public rows for the
 alias, theorem, predicate, functor, attribute and mode profile. Include alias
 template parameters and respect explicit visibility. Definition assumptions

@@ -7905,3 +7905,154 @@ fn prefix_inspection_rejects_bad_bindings_and_wrong_types() {
         );
     }
 }
+
+fn collection_sites(text: &str) -> Vec<(usize, Option<usize>)> {
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let g = predicate_client(&w, text);
+    let arena = g.source(g.entry()).unwrap().0.arena();
+    let range = |id| {
+        let SourceAnchor::Range(r) = arena.node(id).unwrap().origin().anchor() else {
+            panic!()
+        };
+        r.start..r.end
+    };
+    let mut sites = Vec::new();
+    for (id, n) in arena.iter() {
+        if n.kind() == &K::TermReference && &text[range(id)] == "l" {
+            let binder = g.source_collection_binder(g.entry(), id).unwrap();
+            sites.push((
+                range(id).start,
+                binder.map(|b| {
+                    assert_eq!(&text[range(b)], "l");
+                    range(b).start
+                }),
+            ));
+        }
+    }
+    sites.sort();
+    sites
+}
+
+#[test]
+fn source_collection_scope_body_only() {
+    let text = "definition let C be set; algorithm scan(C) -> set do for l in C do const x := l; end; return l; end; end;";
+    assert_eq!(
+        collection_sites(text),
+        vec![
+            (text.find("l;").unwrap(), Some(text.find("l in C").unwrap())),
+            (text.rfind("l;").unwrap(), None)
+        ]
+    );
+}
+
+#[test]
+fn source_collection_scope_shadows_outer_only_inside_body() {
+    let text = "definition let C be set; algorithm scan(C) -> set do var l := C; const a := l; for l in C do const b := l; end; return l; end; end;";
+    let sites = collection_sites(text);
+    let offsets = text.match_indices("l;").map(|(i, _)| i).collect::<Vec<_>>();
+    assert_eq!(
+        sites,
+        vec![
+            (offsets[0], None),
+            (offsets[1], Some(text.find("l in C").unwrap())),
+            (offsets[2], None)
+        ]
+    );
+}
+
+fn reject_outer_collection_capture(fragment: &str, offset: usize) {
+    let text = format!(
+        "definition let C be set; algorithm scan(C) -> set do for l in C do {fragment} const keep := l; end; return C; end; end;"
+    );
+    check_collection_pair(
+        &text,
+        text.find(fragment).unwrap() + offset,
+        text.rfind("l;").unwrap(),
+    );
+}
+
+fn check_collection_pair(text: &str, rejected: usize, outer: usize) {
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let g = predicate_client(&w, text);
+    let arena = g.source(g.entry()).unwrap().0.arena();
+    let start = |id| {
+        let SourceAnchor::Range(r) = arena.node(id).unwrap().origin().anchor() else {
+            panic!()
+        };
+        r.start
+    };
+    let lookup = |offset| {
+        let (id, _) = arena
+            .iter()
+            .find(|(id, n)| n.kind() == &K::TermReference && start(*id) == offset)
+            .unwrap();
+        g.source_collection_binder(g.entry(), id)
+    };
+    assert_eq!(lookup(rejected), Err("name.unsupported-scope".to_owned()));
+    assert_eq!(lookup(outer).unwrap().map(start), text.find("l in C"));
+}
+
+#[test]
+fn source_collection_boundary_inner_invariant() {
+    reject_outer_collection_capture(
+        "for l in C do invariant l in C; break; end;",
+        "for l in C do invariant ".len(),
+    );
+}
+
+#[test]
+fn source_collection_boundary_comprehension() {
+    reject_outer_collection_capture("const x := {l where l is set};", "const x := {".len());
+}
+
+#[test]
+fn source_collection_boundary_binder_body() {
+    reject_outer_collection_capture("const f := l |-> l;", "const f := l |-> ".len());
+}
+
+#[test]
+fn source_collection_boundary_proof_local() {
+    reject_outer_collection_capture(
+        "assert C = C proof set l = C; thus l = C; end;",
+        "assert C = C proof set l = C; thus ".len(),
+    );
+}
+
+#[test]
+fn source_collection_boundary_annotated_prior() {
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let text = "definition let C be set; algorithm scan(C) -> set do for l in C do if C = C do @show_thesis const l := l; const x := l; else const y := l; end; const keep := l; end; return C; end; end;";
+    let w = Workspace::new();
+    let g = predicate_client(&w, text);
+    let arena = g.source(g.entry()).unwrap().0.arena();
+    assert!(
+        arena
+            .iter()
+            .any(|(_, n)| n.kind() == &K::AnnotatedAlgorithmStatement)
+    );
+    let start = |id| {
+        let SourceAnchor::Range(r) = arena.node(id).unwrap().origin().anchor() else {
+            panic!()
+        };
+        r.start
+    };
+    let sites = text
+        .match_indices("l;")
+        .map(|(offset, _)| {
+            let (id, _) = arena
+                .iter()
+                .find(|(id, n)| n.kind() == &K::TermReference && start(*id) == offset)
+                .unwrap();
+            g.source_collection_binder(g.entry(), id)
+                .unwrap()
+                .map(start)
+        })
+        .collect::<Vec<_>>();
+    let outer = Some(text.find("l in C").unwrap());
+    assert_eq!(sites, [outer, None, outer, outer]);
+}
