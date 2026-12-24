@@ -1008,7 +1008,7 @@ mod tests {
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v50"
+            "mizar-parser/surface-ast-v51"
         );
         assert_eq!(
             ast.version.as_ref(),

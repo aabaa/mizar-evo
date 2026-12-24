@@ -16396,6 +16396,7 @@ impl Parser {
         match boundary {
             AlgorithmTermListBoundary::HeaderClause => {
                 self.is_reserved_word_at(position, "do")
+                    || self.is_algorithm_definition_start_at(position)
                     || self.is_algorithm_header_verification_keyword_at(position)
             }
             AlgorithmTermListBoundary::ClauseStatement => {

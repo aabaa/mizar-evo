@@ -170,11 +170,16 @@ key shape/storageは不変で、parser seam versionは引き続きAST cache key�
 
 lexer 所有の non-exhaustive context enum の安定 encoding は、既知 variant の明示 key と、将来 variant 用の debug fallback text を含む。これにより、将来の lexer 変更は、このモジュールが意図的な新 key version を追加するまで cache key に反映される。
 
-#252 R2 の v10 と parser v50 は orchestrator が未使用を確認した識別子です
+過去の #252 R2 の v10 と parser v50 は orchestrator が未使用を確認した識別子でした
 （[承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048139633)、
 [#244 判断](https://github.com/aabaa/mizar-evo/issues/244#issuecomment-8048118656)）。
 orchestrator は 266 refs と公開済み token v1–9/parser v1–49 を調査しました。
 Owner は限定された修正範囲を承認しました。
+#252 R3 の Parser v51 はヘッダ decreasing 後の兄弟宣言への回復変更を v50 から分離し、
+Token v10 は維持します。orchestrator は 266 個の remote branch/tag/PR refs、
+#244 の 5 commits、全到達可能履歴、Releases と issue 記録による v51 未使用調査を提供しました
+（[R3 承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048904145)）。
+local editor は network 監査を再実行していません。full 検証は引き続き延期されています。
 Token hash は AST key に伝播し、parser 世代も独立に AST を無効化します。
 AST key の形式 v1 を維持し、lexing-plan と保存形式は変更しません。復号は再利用許可ではありません。
 Driver は現行 source・親・全キー（plan/version を含む）・依存を照合し、

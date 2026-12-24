@@ -216,11 +216,16 @@ keys for known variants plus debug fallback text for future variants. This keeps
 future lexer changes visible in cache keys until this module can add a new
 intentional key version.
 
-For #252 R2, v10 and parser v50 use identifiers confirmed unused by the orchestrator
+For historical #252 R2, v10 and parser v50 used identifiers confirmed unused by the orchestrator
 ([authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048139633),
 [#244 decision](https://github.com/aabaa/mizar-evo/issues/244#issuecomment-8048118656));
 the orchestrator surveyed 266 refs and published token v1–9/parser v1–49.
 The Owner authorized the bounded scope.
+For #252 R3, Parser v51 separates the changed header-decreasing sibling recovery
+from v50; Token v10 is unchanged. The orchestrator supplied the unused-v51
+survey of 266 remote branch/tag/PR refs, five #244 commits, all reachable history,
+Releases and issue records ([R3 authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048904145));
+the local editor did not repeat that network audit. Full verification remains deferred.
 Token hashes propagate to AST keys; parser generation also invalidates ASTs
 independently. AST key format remains v1; lexing-plan and storage formats are unchanged.
 Decode is not reuse authorization. Driver compares current source/parents,

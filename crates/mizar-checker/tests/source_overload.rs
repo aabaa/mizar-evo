@@ -1829,3 +1829,311 @@ fn ac2_r2_external_decreasing_with_sibling_has_exact_clause_reason() {
         eprintln!("dedicated refusal with intact sibling: args={arguments:?}, clause={clause:?}");
     }
 }
+
+#[test]
+fn ac2_r3_unterminated_decreasing_preserves_sibling() {
+    use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
+    use mizar_frontend::{lexical_env::*, orchestration::*, parsing::MizarParserSeam, source::*};
+    use mizar_lexer::{
+        BindingShapeKind, LexicalBlockKind, ScopeLexView, build_scope_skeleton, scan_raw,
+    };
+    use mizar_resolve::{
+        declarations::DeclarationShellCollector,
+        env::NamespacePath,
+        resolved_ast::{ModuleId, SurfaceResolvedArena},
+        symbols::SignatureProjectionExtractor,
+    };
+    use mizar_session::{
+        BuildSnapshotId, DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath,
+        PackageId, SourceInput, SourceOriginInput,
+    };
+    use mizar_syntax::SyntaxRecoveryKind;
+
+    // Exact preserved R2 input: 71 bytes, no final newline; never read run artifacts.
+    const ORIGINAL: &str =
+        "definition algorithm f() -> set decreasing 0 algorithm g() -> set; end;";
+    assert_eq!(ORIGINAL.len(), 71);
+    assert_eq!(ORIGINAL.find("algorithm g"), Some(45));
+    struct NoImports;
+    impl LexicalSummaryProvider for NoImports {
+        fn resolve_imports(
+            &self,
+            request: &LexicalEnvironmentRequest<'_>,
+        ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+            assert!(request.import_stubs.is_empty());
+            Ok(ResolvedImports {
+                imports: vec![],
+                summaries: vec![],
+                diagnostics: vec![],
+            })
+        }
+    }
+    let root = std::env::temp_dir().join(format!("ac2-r3-sibling-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let module = ModuleId::new(PackageId::new("ac2_r3"), ModulePath::new("broken"));
+    for broken in [
+        ORIGINAL,
+        "definition let a be set; algorithm f(a) -> set requires for z being set holds z = z decreasing 0 algorithm g(a) -> set; end;",
+    ] {
+        // A legal external precursor, with the sibling at identical byte offsets.
+        let normal = broken.replace("decreasing 0", "           ;");
+        assert_eq!(normal.len(), broken.len());
+        let start = broken.find("algorithm g").unwrap();
+        let end = start + broken[start..].find(';').unwrap() + 1;
+        let mut normal_shape = None;
+        let mut normal_scope = None;
+        for (text, damaged) in [(normal.as_str(), false), (broken, true)] {
+            let path = root.join("src/broken.miz");
+            std::fs::write(&path, text).unwrap();
+            let output = Frontend::new(
+                FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+                NoImports,
+                MizarParserSeam,
+            )
+            .run(
+                SourceUnitRequest {
+                    snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                        "mizar-session-build-snapshot-v1:{:064x}",
+                        252
+                    ))
+                    .unwrap(),
+                    input: SourceInput {
+                        package_id: module.package().clone(),
+                        module_path: module.path().clone(),
+                        normalized_path: mizar_session::normalize_path(&root, &path).unwrap(),
+                        edition: Edition::new("2026"),
+                        origin: SourceOriginInput::Disk { path },
+                    },
+                },
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap();
+            assert_eq!(
+                output.cache_keys.tokens.version.as_ref(),
+                "mizar-frontend/token-stream-cache-key/v10"
+            );
+            let key = output.cache_keys.ast.as_ref().unwrap();
+            assert_eq!(
+                key.parser_version.version.as_ref(),
+                "mizar-parser/surface-ast-v51"
+            );
+            let mut historical = key.clone();
+            historical.parser_version.version = "mizar-parser/surface-ast-v50".into();
+            assert_ne!(
+                key.stable_hash(),
+                historical.stable_hash(),
+                "key-only v50 control, not an old producer run"
+            );
+            if damaged {
+                assert!(output.diagnostics.iter().any(|d| matches!(&d.code, DiagnosticCode::Syntax(code) if code.as_ref() == "missing_semicolon")
+                    && matches!(&d.location, DiagnosticLocation::SourceRange(r) if r.start == start && r.end == start + "algorithm".len())), "{:?}", output.diagnostics);
+            } else {
+                assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+            }
+            let ast = output.ast.unwrap();
+            let algorithms: Vec<_> = ast
+                .node_views()
+                .filter(|v| v.kind() == &SurfaceNodeKind::AlgorithmDefinition)
+                .map(|v| (v.id(), ast.node(v.id()).unwrap()))
+                .collect();
+            assert_eq!(algorithms.len(), 2, "exactly f and g");
+            let (sibling_id, sibling) = algorithms
+                .iter()
+                .copied()
+                .find(|(_, n)| n.range.start == start)
+                .unwrap();
+            assert_eq!((sibling.range.start, sibling.range.end), (start, end));
+            assert!(!sibling.recovered);
+            let parents: Vec<_> = ast
+                .nodes()
+                .iter()
+                .filter(|n| n.children.contains(&sibling_id))
+                .collect();
+            assert_eq!(parents.len(), 1);
+            let block = parents[0];
+            assert_eq!(block.kind, SurfaceNodeKind::DefinitionBlockItem);
+            assert_eq!((block.range.start, block.range.end), (0, text.len()));
+            let outer_end = ast.node(block.children[block.children.len() - 2]).unwrap();
+            let outer_semi = ast.node(*block.children.last().unwrap()).unwrap();
+            assert_eq!(outer_end.token_text(), Some("end"));
+            assert_eq!(
+                (outer_end.range.start, outer_end.range.end),
+                (text.len() - 4, text.len() - 1)
+            );
+            assert_eq!(outer_semi.token_text(), Some(";"));
+            assert_eq!(
+                (outer_semi.range.start, outer_semi.range.end),
+                (text.len() - 1, text.len())
+            );
+            let terminator = ast.node(*sibling.children.last().unwrap()).unwrap();
+            assert_eq!(terminator.token_text(), Some(";"));
+            assert_eq!(
+                (terminator.range.start, terminator.range.end),
+                (end - 1, end)
+            );
+            assert_eq!(&text[end - 1..end], ";");
+            let mut pending = vec![sibling_id];
+            let mut shape = Vec::new();
+            while let Some(id) = pending.pop() {
+                let node = ast.node(id).unwrap();
+                assert!(!node.recovered);
+                assert!(!matches!(
+                    node.kind,
+                    SurfaceNodeKind::ErrorRecovery(_)
+                        | SurfaceNodeKind::AlgorithmBody
+                        | SurfaceNodeKind::AlgorithmDecreasingClause
+                ));
+                shape.push((
+                    node.kind.clone(),
+                    node.range.start,
+                    node.range.end,
+                    node.children.len(),
+                ));
+                pending.extend(node.children.iter().rev().copied());
+            }
+            if damaged {
+                assert_eq!(normal_shape.as_ref(), Some(&shape));
+            } else {
+                normal_shape = Some(shape);
+            }
+            let precursor = algorithms
+                .iter()
+                .find(|(_, n)| n.range.start == text.find("algorithm f").unwrap())
+                .unwrap()
+                .1;
+            if damaged {
+                assert_eq!(precursor.range.end, start - 1);
+                let children: Vec<_> = precursor
+                    .children
+                    .iter()
+                    .map(|id| ast.node(*id).unwrap())
+                    .collect();
+                assert!(children.iter().any(|n| n.kind
+                    == SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingStatement)
+                    && n.range.start == start
+                    && n.range.end == start));
+                assert!(children.iter().all(|n| n.token_text() != Some(";")
+                    && n.token_text() != Some("end")
+                    && n.kind != SurfaceNodeKind::AlgorithmBody));
+            }
+            let shells = DeclarationShellCollector::new(&ast, &module).collect();
+            let precursor_shell = shells
+                .declarations()
+                .iter()
+                .find(|s| s.range() == precursor.range)
+                .unwrap();
+            assert_eq!(precursor_shell.recovered(), damaged);
+            let shell = shells
+                .declarations()
+                .iter()
+                .find(|s| s.node_id() == sibling_id)
+                .unwrap();
+            assert!(!shell.recovered());
+            assert_eq!(shell.range(), sibling.range);
+            assert_eq!(
+                shells.declaration(shell.parent().unwrap()).unwrap().range(),
+                block.range
+            );
+            let symbols =
+                SignatureProjectionExtractor::new(&ast, &shells, NamespacePath::new("broken"))
+                    .collect(&module)
+                    .into_env();
+            let sibling_symbols: Vec<_> = symbols
+                .symbols()
+                .iter()
+                .filter(|s| s.origin().anchor() == &SourceAnchor::Range(sibling.range))
+                .collect();
+            assert_eq!(sibling_symbols.len(), 1, "one extracted sibling identity");
+
+            let scope = build_scope_skeleton(&scan_raw(text).unwrap());
+            let sibling_frames: Vec<_> = scope
+                .frames
+                .iter()
+                .filter(|f| f.range.start == start)
+                .collect();
+            assert_eq!(sibling_frames.len(), 1);
+            assert_eq!(sibling_frames[0].range.end, end);
+            assert!(scope.blocks.iter().any(
+                |b| b.kind == LexicalBlockKind::Algorithm && b.range == sibling_frames[0].range
+            ));
+            let visible: Vec<_> = scope
+                .frames
+                .iter()
+                .filter(|f| f.range.start <= start && end <= f.range.end)
+                .cloned()
+                .collect();
+            if text.contains("let a") {
+                let bindings: Vec<_> = visible.iter().flat_map(|f| &f.bindings).collect();
+                assert_eq!(bindings.len(), 1);
+                assert_eq!(bindings[0].spelling, "a");
+                assert_eq!(bindings[0].kind, BindingShapeKind::Let);
+                assert_eq!(
+                    (
+                        bindings[0].introduced_at.start,
+                        bindings[0].introduced_at.end
+                    ),
+                    (15, 16)
+                );
+                assert!(scope.binding_overrides_symbol("a", start + "algorithm g(".len()));
+                let local: Vec<_> = scope
+                    .frames
+                    .iter()
+                    .flat_map(|f| &f.bindings)
+                    .filter(|b| b.spelling == "z")
+                    .collect();
+                assert_eq!(local.len(), 1);
+                assert_eq!(local[0].kind, BindingShapeKind::For);
+                assert_eq!(
+                    local[0].introduced_at.start,
+                    text.find("for z").unwrap() + 4
+                );
+                assert!(scope.binding_overrides_symbol("z", text.find("z = z").unwrap()));
+                assert!(!scope.binding_overrides_symbol("z", start));
+                assert!(!scope.binding_overrides_symbol("z", start + "algorithm g(".len()));
+            } else {
+                assert!(visible.iter().all(|f| f.bindings.is_empty()));
+            }
+            if damaged {
+                assert_eq!(normal_scope.as_ref(), Some(&visible));
+            } else {
+                normal_scope = Some(visible);
+            }
+            if damaged {
+                let native = SurfaceResolvedArena::lower(&ast, &module).unwrap();
+                let typed = TypedArena::try_new(
+                    Some(TypedNodeId::new(native.arena().root().index())),
+                    native
+                        .arena()
+                        .iter()
+                        .map(|(id, n)| {
+                            TypedNode::new(format!("{:?}", n.kind()), n.origin().anchor().clone())
+                                .with_resolved_node(id)
+                                .with_children(
+                                    n.children()
+                                        .iter()
+                                        .map(|id| TypedNodeId::new(id.index()))
+                                        .collect(),
+                                )
+                        })
+                        .collect(),
+                )
+                .unwrap();
+                let error = mizar_checker::type_checker::check_source_algorithm_types(
+                    &native, &typed, &symbols,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    error,
+                    "source symbol environment does not match its declaration collection"
+                );
+                assert!(!error.starts_with("algorithms.external_decreasing"));
+                eprintln!(
+                    "R3 bytes={} sibling={start}..{end} diagnostics={:?} formation={error}",
+                    text.len(),
+                    output.diagnostics
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
