@@ -20,6 +20,7 @@ pub(crate) struct Parser {
     pub(super) predicate_templates: BTreeMap<Arc<str>, bool>,
     pub(super) formula_closing_parens: Option<Vec<Option<usize>>>,
     pub(super) algorithm_do_boundary: bool,
+    pub(super) in_algorithm_requires: bool,
     pub(super) predicate_parentheses: Option<Vec<Option<(usize, bool)>>>,
 }
 
@@ -47,6 +48,7 @@ impl Parser {
             predicate_templates: BTreeMap::new(),
             formula_closing_parens: None,
             algorithm_do_boundary: false,
+            in_algorithm_requires: false,
             predicate_parentheses: None,
         }
     }

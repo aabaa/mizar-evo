@@ -6987,3 +6987,63 @@ fn algorithm_do_boundary_excludes_negation_and_restores_context() {
     });
     assert!(!parser.is_complete_predicate_at(4));
 }
+
+fn check_requires_ensures_sites(source: &str, last: &str) {
+    let id = source_id(247);
+    let entries = source
+        .split_whitespace()
+        .map(|word| {
+            let kind = match word {
+                "(" | ")" | "," | "->" | ";" | "&" => ParserTokenKind::ReservedSymbol,
+                "fol_finite" | "env_edges" | "fol_subset" => ParserTokenKind::UserSymbol,
+                "scan" | "A" | "B" | "M" | "D" | "roots" => ParserTokenKind::Identifier,
+                _ => ParserTokenKind::ReservedWord,
+            };
+            (word, kind)
+        })
+        .collect::<Vec<_>>();
+    let output = parse(ParseRequest::new(
+        id,
+        Edition::new("2026"),
+        token_sequence(id, &entries),
+        vec![],
+    ));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    assert!(ast.nodes().iter().all(|n| !n.recovered));
+    let sites = surface_views(&ast, |k| {
+        matches!(
+            k,
+            SurfaceNodeKind::PredicateSegment
+                | SurfaceNodeKind::AlgorithmRequiresClause
+                | SurfaceNodeKind::AlgorithmEnsuresClause
+        )
+    });
+    let fragments = sites
+        .iter()
+        .map(|site| &source[site.range().start..site.range().end])
+        .collect::<Vec<_>>();
+    assert!(fragments.contains(&last), "{fragments:?}");
+    assert!(
+        fragments
+            .contains(&&source[source.find("requires").unwrap()..source.find(" ensures").unwrap()]),
+        "{fragments:?}"
+    );
+    assert!(fragments.contains(&"ensures thesis"), "{fragments:?}");
+}
+
+#[test]
+fn requires_ensures_boundary_unary() {
+    check_requires_ensures_sites(
+        "definition algorithm scan ( A , B ) -> set requires fol_finite ( A ) & fol_finite ( B ) ensures thesis do return A ; end ; end ;",
+        "fol_finite ( B )",
+    );
+}
+
+#[test]
+fn requires_ensures_boundary_binary() {
+    check_requires_ensures_sites(
+        "definition algorithm scan ( M , D , roots ) -> set requires fol_finite ( M ) & env_edges ( M , D ) & fol_finite ( roots ) & fol_subset ( roots , M ) ensures thesis do return M ; end ; end ;",
+        "fol_subset ( roots , M )",
+    );
+}
