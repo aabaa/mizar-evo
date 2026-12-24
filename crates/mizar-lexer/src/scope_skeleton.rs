@@ -205,15 +205,8 @@ impl ScopeSkeletonBuilder {
             }
             if token.kind == ScopeSkeletonTokenKind::Word {
                 match token.lexeme.as_str() {
-                    "algorithm" => {
-                        header_boundary = algorithm_header_boundary(&self.tokens, self.cursor);
-                        self.advance();
-                        self.open_frame(LexicalBlockKind::Algorithm, token.span.start);
-                        continue;
-                    }
-                    "definition" => {
-                        // End broken scopes before their next peer. A lone
-                        // end may already have closed just the algorithm.
+                    "algorithm" | "definition" => {
+                        // End a broken algorithm before its next peer or definition.
                         let boundary = SourceSpan {
                             start: token.span.start,
                             end: token.span.start,
@@ -230,6 +223,13 @@ impl ScopeSkeletonBuilder {
                             );
                             self.close_frame(boundary);
                         }
+                        if token.lexeme == "algorithm" {
+                            header_boundary = algorithm_header_boundary(&self.tokens, self.cursor);
+                            self.advance();
+                            self.open_frame(LexicalBlockKind::Algorithm, token.span.start);
+                            continue;
+                        }
+                        // A lone end may already have closed just the algorithm.
                         if self.stack.last().is_some_and(|frame| {
                             frame.kind == LexicalBlockKind::Definition
                                 && self.blocks.last().is_some_and(|b| {
