@@ -180,7 +180,7 @@ that reuses source-spanned tokens must compose it with source-version or
 source-map identity when exact source ranges matter.
 
 `TOKEN_STREAM_CACHE_KEY_VERSION` is
-`mizar-frontend/token-stream-cache-key/v9`. Version 9 distinguishes the X-BASE
+`mizar-frontend/token-stream-cache-key/v10`. Version 10 separates clean typed bodyless Algorithm boundaries and sibling recovery scopes/diagnostics (AC2/R1). Version 9 distinguishes the X-BASE
 `c=` predicate declaration tokenization for the same source and lexical
 environment. Version 8 distinguishes single-colon symbols, comment boundaries and reserved `in` alias collection. Version 7 separates quantified Algorithm clause scopes and diagnostics from v6. Version 6 separates readable
 Mode/Attribute/Structure declaration-head tokenization from v5 and retains the earlier reasons: local
@@ -215,6 +215,18 @@ Stable encodings for lexer-owned non-exhaustive context enums include explicit
 keys for known variants plus debug fallback text for future variants. This keeps
 future lexer changes visible in cache keys until this module can add a new
 intentional key version.
+
+For #252 R2, v10 and parser v50 use identifiers confirmed unused by the orchestrator
+([authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048139633),
+[#244 decision](https://github.com/aabaa/mizar-evo/issues/244#issuecomment-8048118656));
+the orchestrator surveyed 266 refs and published token v1–9/parser v1–49.
+The Owner authorized the bounded scope.
+Token hashes propagate to AST keys; parser generation also invalidates ASTs
+independently. AST key format remains v1; lexing-plan and storage formats are unchanged.
+Decode is not reuse authorization. Driver compares current source/parents,
+complete keys (including plan/version) and dependencies; its native hit path
+independently derives expected payload bytes and retains corruption refusal.
+No restored value is relabeled. #252 remains HOLD/NO-RETEST.
 
 ## Algorithm / Logic
 

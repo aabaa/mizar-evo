@@ -1589,6 +1589,56 @@ mod tests {
     }
 
     #[test]
+    fn ac2_r2_public_key_bundle_distinguishes_missing_empty_unknown_generations() {
+        let fixture = PackageFixture::new();
+        let name = "src/bridge_keys.miz";
+        fixture.write(
+            name,
+            "definition let a be set; algorithm bridge_keys(a) -> set do return a; end; end;",
+        );
+        let output = frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(fixture.request(name), &InMemorySessionIdAllocator::new())
+            .unwrap();
+        assert!(output.diagnostics.is_empty());
+        let expected = output.cache_keys;
+        let wire: serde_json::Value =
+            serde_json::from_slice(&expected.canonical_bytes().unwrap()).unwrap();
+        for (layer, field, label) in [(4, 0, "token"), (5, 2, "parser")] {
+            for value in [None, Some(""), Some("ac2-bridge/unknown-generation")] {
+                let mut candidate = wire.clone();
+                if let Some(value) = value {
+                    candidate[layer][field] = serde_json::json!(value);
+                } else {
+                    candidate[layer].as_array_mut().unwrap().remove(field);
+                }
+                let bytes = serde_json::to_vec(&candidate).unwrap();
+                let decoded = crate::cache_key::FrontendCacheKeys::from_canonical_bytes(
+                    &bytes,
+                    &expected.source.normalized_path,
+                );
+                if value.is_none() {
+                    assert!(
+                        decoded.is_none(),
+                        "missing {label} field must fail public decoding"
+                    );
+                } else {
+                    let decoded = decoded.expect("opaque version strings are structurally valid");
+                    assert_ne!(decoded, expected, "{label}: {value:?}");
+                    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+                    assert_eq!(decoded.source, expected.source);
+                    assert_eq!(
+                        decoded.tokens.parser_lexing_plan,
+                        expected.tokens.parser_lexing_plan
+                    );
+                }
+                eprintln!(
+                    "public key decode: {label} {value:?}; missing rejects, empty/unknown decode but differ from current expected bundle"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn membership_roles_follow_complete_predicate_patterns() {
         let fixture = PackageFixture::new();
         let name = "src/roles.miz";
@@ -3190,7 +3240,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v50");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3244,7 +3294,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v50",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3326,7 +3376,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v50"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3374,7 +3424,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v50",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3450,7 +3500,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v50"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3509,7 +3559,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v50"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);
