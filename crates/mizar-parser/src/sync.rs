@@ -116,6 +116,42 @@ pub(super) fn is_top_level_item_keyword(token: &ParserToken, next: Option<&Parse
                 })))
 }
 
+// Keep the lexer and parser block scans in step. A damaged header can
+// also synchronize here. Only the grammar can accept a typed signature.
+// A statement commits to body recovery even without its leading do.
+pub(super) fn algorithm_header_boundary(tokens: &[ParserToken], position: usize) -> Option<usize> {
+    let mut closers = Vec::new();
+    for (i, token) in tokens.iter().enumerate().skip(position + 1) {
+        if token.kind == ParserTokenKind::ErrorRecovery {
+            return None;
+        }
+        let text = match token.kind {
+            ParserTokenKind::ReservedWord | ParserTokenKind::ReservedSymbol => token.text.as_ref(),
+            _ => "",
+        };
+        match text {
+            "algorithm" | "definition" | "end" => return Some(i),
+            "(" => closers.push(")"),
+            "[" => closers.push("]"),
+            "{" => closers.push("}"),
+            ")" | "]" | "}" => {
+                if closers.pop() != Some(text) {
+                    return None;
+                }
+            }
+            _ if !closers.is_empty() => continue,
+            "do" if tokens
+                .get(i + 1)
+                .is_some_and(|next| next.text.as_ref() == "not") => {}
+            "do" | "return" | "fail" | "while" | "break" | "continue" | "assert" | "var"
+            | "const" | "ghost" | "type" | "match" | ":=" => return None,
+            ";" => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -> bool {
     let Some(token) = tokens.get(position) else {
         return false;
@@ -126,8 +162,9 @@ pub(super) fn opens_recovery_block_at(tokens: &[ParserToken], position: usize) -
     let cursor = TokenCursor::at(token.span.source_id, tokens, position);
 
     match token.text.as_ref() {
-        "algorithm" | "definition" | "registration" | "proof" | "now" | "hereby" | "case"
-        | "suppose" | "while" | "match" | "claim" | "struct" => true,
+        "algorithm" => algorithm_header_boundary(tokens, position).is_none(),
+        "definition" | "registration" | "proof" | "now" | "hereby" | "case" | "suppose"
+        | "while" | "match" | "claim" | "struct" => true,
         "inherit" => looks_like_inherit_where_block(&cursor),
         "if" => looks_like_algorithm_if_block(&cursor),
         "for" => looks_like_algorithm_for_loop(&cursor),

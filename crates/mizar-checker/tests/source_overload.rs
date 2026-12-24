@@ -1462,3 +1462,48 @@ fn repeated_native_templates_keep_distinct_occurrences() {
         projections[0].1.source_overload().unwrap()
     );
 }
+
+#[test]
+fn ac2_external_decreasing_survives_parsing_but_does_not_pass_formation() {
+    for declaration in [
+        "algorithm f(a) -> set decreasing 0;",
+        "algorithm f(a) -> set;",
+        "terminating algorithm f(a) -> object ensures result = a;",
+    ] {
+        for suffix in [
+            "",
+            " definition let b be set; algorithm g(b) -> set do return b; end; end;",
+        ] {
+            let text = format!("definition let a be set; {declaration} end;{suffix}");
+            let fixture = SourceFixture::parse(&text, "ac2_external");
+            let count = |kind| {
+                fixture
+                    .native
+                    .arena()
+                    .iter()
+                    .filter(|(_, n)| n.kind() == &kind)
+                    .count()
+            };
+            assert_eq!(
+                count(SurfaceNodeKind::AlgorithmDecreasingClause),
+                usize::from(declaration.contains("decreasing"))
+            );
+            assert_eq!(
+                count(SurfaceNodeKind::AlgorithmBody),
+                usize::from(!suffix.is_empty())
+            );
+            if !suffix.is_empty() {
+                checked_symbol(&fixture, &text, "algorithm g");
+            }
+            let error = mizar_checker::type_checker::check_source_algorithm_types(
+                &fixture.native,
+                fixture.typed.nodes(),
+                &fixture.symbols,
+            )
+            .err()
+            .expect("a bodyless signature must not pass source formation");
+            eprintln!("{text} => {error}");
+            assert_eq!(error, "algorithms.unsupported_source_types");
+        }
+    }
+}

@@ -184,15 +184,66 @@ impl ScopeSkeletonBuilder {
 
     fn build(mut self) -> ScopeSkeleton {
         let mut pending_if_do = false;
+        let mut header_boundary = None;
         while let Some(token) = self.peek().cloned() {
+            if header_boundary == Some(self.cursor)
+                && self.stack.last().is_some_and(|f| {
+                    f.kind == LexicalBlockKind::Algorithm && !f.algorithm_header_do_attached
+                })
+            {
+                pending_if_do = false;
+                if token.kind == ScopeSkeletonTokenKind::Semicolon {
+                    self.close_frame(token.span);
+                    self.advance();
+                    continue;
+                }
+                // Synchronization before a missing terminator.
+                self.close_frame(SourceSpan {
+                    start: token.span.start,
+                    end: token.span.start,
+                });
+            }
             if token.kind == ScopeSkeletonTokenKind::Word {
                 match token.lexeme.as_str() {
                     "algorithm" => {
+                        header_boundary = algorithm_header_boundary(&self.tokens, self.cursor);
                         self.advance();
                         self.open_frame(LexicalBlockKind::Algorithm, token.span.start);
                         continue;
                     }
                     "definition" => {
+                        // End broken scopes before their next peer. A lone
+                        // end may already have closed just the algorithm.
+                        let boundary = SourceSpan {
+                            start: token.span.start,
+                            end: token.span.start,
+                        };
+                        if self
+                            .stack
+                            .last()
+                            .is_some_and(|f| f.kind == LexicalBlockKind::Algorithm)
+                        {
+                            self.diagnostic(
+                                ScopeSkeletonDiagnosticCode::MissingEnd,
+                                "missing `end` for algorithm",
+                                boundary,
+                            );
+                            self.close_frame(boundary);
+                        }
+                        if self.stack.last().is_some_and(|frame| {
+                            frame.kind == LexicalBlockKind::Definition
+                                && self.blocks.last().is_some_and(|b| {
+                                    b.kind == LexicalBlockKind::Algorithm
+                                        && b.range.start > frame.start
+                                })
+                        }) {
+                            self.diagnostic(
+                                ScopeSkeletonDiagnosticCode::MissingEnd,
+                                "missing `end` before next definition",
+                                boundary,
+                            );
+                            self.close_frame(boundary);
+                        }
                         self.advance();
                         self.open_frame(LexicalBlockKind::Definition, token.span.start);
                         continue;
@@ -1287,6 +1338,36 @@ fn binder_list_stop_word(value: &str) -> bool {
             | "now"
             | "end"
     )
+}
+
+// Keep the lexer and parser block scans in step. A damaged header can
+// also synchronize here. Only the grammar can accept a typed signature.
+// A statement commits to body recovery even without its leading do.
+fn algorithm_header_boundary(tokens: &[ScopeSkeletonToken], position: usize) -> Option<usize> {
+    let mut closers = Vec::new();
+    for (i, token) in tokens.iter().enumerate().skip(position + 1) {
+        let text = token.lexeme.as_str();
+        match text {
+            "algorithm" | "definition" | "end" => return Some(i),
+            "(" => closers.push(")"),
+            "[" => closers.push("]"),
+            "{" => closers.push("}"),
+            ")" | "]" | "}" => {
+                if closers.pop() != Some(text) {
+                    return None;
+                }
+            }
+            _ if !closers.is_empty() => continue,
+            "do" if tokens
+                .get(i + 1)
+                .is_some_and(|next| next.lexeme.as_str() == "not") => {}
+            "do" | "return" | "fail" | "while" | "break" | "continue" | "assert" | "var"
+            | "const" | "ghost" | "type" | "match" | ":=" => return None,
+            ";" => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn token_is_block_boundary(token: &ScopeSkeletonToken) -> bool {

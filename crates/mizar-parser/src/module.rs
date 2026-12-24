@@ -3145,6 +3145,7 @@ impl Parser {
         }
 
         while cursor < self.request.tokens.len() && !self.is_end_keyword_at(cursor) {
+            let start = cursor;
             let content =
                 if parsing_leading_template_parameters && self.is_reserved_word_at(cursor, "let") {
                     self.parse_template_parameter_at(cursor)
@@ -3157,7 +3158,14 @@ impl Parser {
             cursor = content.next_position;
             children.push(content.id);
             recovery_nodes.extend(content.recovery_nodes);
-            if !made_progress {
+            // An unfinished algorithm may have consumed the sole end. Do
+            // not absorb a following definition as placeholder content.
+            if !made_progress
+                || (self.is_reserved_word_at(cursor, "definition")
+                    && self.is_algorithm_definition_start_at(
+                        start + usize::from(self.is_visibility_marker_at(start)),
+                    ))
+            {
                 break;
             }
         }
@@ -5567,6 +5575,8 @@ impl Parser {
     }
 
     fn parse_algorithm_definition_at(&mut self, position: usize) -> ParsedTypeNode {
+        let diagnostics = self.diagnostics.len();
+        let recoveries = self.events.recovery_node_ids().len();
         let mut children = Vec::new();
         let mut recovery_nodes = Vec::new();
         let mut cursor = position;
@@ -5581,6 +5591,7 @@ impl Parser {
             recovery_nodes.extend(termination.recovery_nodes);
         }
 
+        let algorithm = cursor;
         if self.is_reserved_word_at(cursor, "algorithm") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
@@ -5616,7 +5627,8 @@ impl Parser {
         children.push(parameters.id);
         recovery_nodes.extend(parameters.recovery_nodes);
 
-        if self.is_reserved_symbol_at(cursor, "->") {
+        let has_arrow = self.is_reserved_symbol_at(cursor, "->");
+        if has_arrow {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
             if let Some(return_type) = self.parse_type_expression_at(cursor) {
@@ -5633,10 +5645,66 @@ impl Parser {
 
         cursor = self.parse_algorithm_header_clauses_at(cursor, &mut children, &mut recovery_nodes);
 
-        let body = self.parse_algorithm_body_at(cursor);
-        cursor = body.next_position;
-        children.push(body.id);
-        recovery_nodes.extend(body.recovery_nodes);
+        // Only a clean parse ending at the very same physical delimiter
+        // seen by block recovery can omit the body (§20.1.1).
+        let at_terminator = self.is_semicolon_at(cursor);
+        let boundary = at_terminator
+            .then(|| sync::algorithm_header_boundary(&self.request.tokens, algorithm))
+            .flatten();
+        let external = has_arrow
+            && at_terminator
+            && self.request.tokens[cursor].span.start < self.request.tokens[cursor].span.end
+            && self.diagnostics.len() == diagnostics
+            && self.events.recovery_node_ids().len() == recoveries
+            && recovery_nodes.is_empty()
+            && boundary == Some(cursor);
+        if !external
+            && (at_terminator
+                || self.is_end_keyword_at(cursor)
+                || self.is_algorithm_definition_start_at(cursor)
+                || self.is_reserved_word_at(cursor, "definition")
+                || cursor == self.request.tokens.len())
+        {
+            // Keep broken signatures visibly recovered. Never manufacture
+            // a body or spend the enclosing end on an incomplete header.
+            // A separator inside a broken clause belongs to recovery, not
+            // to the declaration's final token.
+            if let Some(end) = boundary
+                && end > cursor
+                && let Some(tail) = self.emit_malformed_tail_recovery(cursor, end)
+            {
+                if self.diagnostics.len() == diagnostics {
+                    self.diagnose_malformed_formula_expression(
+                        cursor,
+                        "unexpected nested semicolon",
+                    );
+                }
+                children.push(tail.id);
+                recovery_nodes.extend(tail.recovery_nodes);
+                cursor = tail.next_position;
+            }
+            if !has_arrow {
+                self.diagnose_malformed_type_expression(cursor, "expected algorithm return type");
+                let missing = self.add_missing_type_expression(cursor);
+                children.push(missing);
+                recovery_nodes.push(missing);
+            } else if recovery_nodes.is_empty() {
+                if at_terminator && self.diagnostics.len() == diagnostics {
+                    self.diagnose_malformed_formula_expression(
+                        cursor,
+                        "incomplete algorithm header",
+                    );
+                }
+                let missing = self.add_missing_statement(cursor);
+                children.push(missing);
+                recovery_nodes.push(missing);
+            }
+        } else if !external {
+            let body = self.parse_algorithm_body_at(cursor);
+            cursor = body.next_position;
+            children.push(body.id);
+            recovery_nodes.extend(body.recovery_nodes);
+        }
 
         if self.is_semicolon_at(cursor) {
             children.push(self.token_node_ids[cursor]);
@@ -5980,6 +6048,12 @@ impl Parser {
             && !self.is_end_keyword_at(cursor)
             && !self.is_algorithm_statement_list_context_boundary_at(cursor, boundary)
         {
+            if boundary == AlgorithmStatementListBoundary::Body
+                && (self.is_reserved_word_at(cursor, "definition")
+                    || self.is_algorithm_definition_start_at(cursor))
+            {
+                break;
+            }
             if self.is_item_start_at(cursor) {
                 self.diagnose_malformed_formula_expression(
                     cursor,
