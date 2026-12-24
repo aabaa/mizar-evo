@@ -3218,6 +3218,14 @@ The appended output is `Some((ExistentialGateOutput, CoercionCheckingOutput))` f
 
 ## Static source algorithm checking
 
+Before bounded block/arity checks, `check_source_algorithm_types` rejects a
+clean typed, physically semicolon-terminated bodyless declaration's direct
+`AlgorithmDecreasingClause` with internal reason
+`algorithms.external_decreasing:<start>..<end>` at that clause's byte range
+(§20.1.1; #252 R2 / #245 D3). Source/typed authentication and recovery refusals
+keep priority. Body-local/sibling clauses do not attach to another declaration.
+No type/arity acceptance, public diagnostic, Native Binding or proof authority changes.
+
 A structural range/collection profile admits one top-level loop then return, variable operands and equality invariants/assertions. Bounds/domain/step use the outer context; the immutable implicit binder and its uses have a distinct loop context/scope and no written type guard. Object is only the universal top type: no Nat/positive-step, finite/set/sequence or termination fact follows. Binder escape/mutation, processed, nesting and declarations refuse; Core transports the shell without computational authority.
 
 ### Selected direct-call dependencies
