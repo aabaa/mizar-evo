@@ -1703,8 +1703,7 @@ fn ac2_r2_broken_body_and_missing_terminator_keep_recovery_and_sibling() {
         .unwrap();
         let error =
             mizar_checker::type_checker::check_source_algorithm_types(&native, &typed, &symbols)
-                .err()
-                .expect("malformed source remains refused");
+                .expect_err("malformed source remains refused");
         assert_eq!(
             error,
             "source symbol environment does not match its declaration collection"
@@ -1757,8 +1756,7 @@ fn ac2_external_ensures_and_suffix_controls_remain() {
                 fixture.typed.nodes(),
                 &fixture.symbols,
             )
-            .err()
-            .expect("a bodyless signature must not pass source formation");
+            .expect_err("a bodyless signature must not pass source formation");
             eprintln!("{text} => {error}");
             assert_eq!(error, "algorithms.unsupported_source_types");
         }
