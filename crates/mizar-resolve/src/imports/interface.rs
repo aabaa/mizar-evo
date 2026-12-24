@@ -1391,6 +1391,75 @@ impl ModuleResolver {
         Ok(binding)
     }
 
+    /// Source inspection only. Return the collection variable's declaration
+    /// token for a simple body use. This supplies no type or execution evidence.
+    pub fn source_collection_binder(
+        &self,
+        module: &ModuleId,
+        site: Id,
+    ) -> Result<Option<Id>, String> {
+        let invalid = || "name.unsupported-scope".to_owned();
+        let input = self.sources.get(module).ok_or_else(invalid)?;
+        let node = |id| input.arena.arena().node(id).ok_or_else(invalid);
+        let identifier = |id| match node(id)?.kind() {
+            K::Token(t) if t.kind == SurfaceTokenKind::Identifier => Ok(t.text.as_ref()),
+            _ => Err(invalid()),
+        };
+        let use_node = node(site)?;
+        let (K::TermReference, [token]) = (use_node.kind(), use_node.children()) else {
+            return Err(invalid());
+        };
+        let name = identifier(*token)?;
+        let mut cursor = site;
+        while let Some(edge) = input.parents.edge(cursor) {
+            let parent = node(edge.parent)?;
+            // Never cross an unmodelled binder to claim an enclosing loop.
+            if matches!(
+                parent.kind(),
+                K::SetComprehension | K::QuantifiedFormula(_) | K::MatchCase
+            ) {
+                return Err(invalid());
+            }
+            if matches!(
+                parent.kind(),
+                K::ForCollectionStatement | K::ForRangeStatement
+            ) && crate::symbols::is_loop_binding_scope(node(cursor)?.kind())
+            {
+                if node(cursor)?.kind() != &K::AlgorithmStatementList {
+                    return Err(invalid());
+                }
+                let [_, binder, _, _, do_token, ..] = parent.children() else {
+                    return Err(invalid());
+                };
+                if parent.kind() == &K::ForRangeStatement {
+                    if identifier(*binder)? == name {
+                        return Ok(None);
+                    }
+                } else {
+                    // The optional processed binding needs its own scope rules.
+                    if !matches!(node(*do_token)?.kind(), K::Token(t) if t.text.as_ref()=="do") {
+                        return Err(invalid());
+                    }
+                    if identifier(*binder)? == name {
+                        // An ordinary binding inside this body shadows the loop
+                        // variable. An outer binding does not.
+                        if let Some(mut local) = self.binding(module, site, name)? {
+                            while let Some(enclosing) = input.parents.edge(local) {
+                                if enclosing.parent == cursor {
+                                    return Ok(None);
+                                }
+                                local = enclosing.parent;
+                            }
+                        }
+                        return Ok(Some(*binder));
+                    }
+                }
+            }
+            cursor = edge.parent;
+        }
+        Ok(None)
+    }
+
     /// Nearest lexical type, or the VariableBinding for an inferred local.
     /// Only the owning Algorithm supplies the result inside its postcondition.
     pub fn binding(&self, module: &ModuleId, site: Id, name: &str) -> Result<Option<Id>, String> {

@@ -7905,3 +7905,107 @@ fn prefix_inspection_rejects_bad_bindings_and_wrong_types() {
         );
     }
 }
+
+fn collection_sites(text: &str) -> Vec<(usize, Option<usize>)> {
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    let g = predicate_client(&w, text);
+    let arena = g.source(g.entry()).unwrap().0.arena();
+    let range = |id| {
+        let SourceAnchor::Range(r) = arena.node(id).unwrap().origin().anchor() else {
+            panic!()
+        };
+        r.start..r.end
+    };
+    let mut sites = Vec::new();
+    for (id, n) in arena.iter() {
+        if n.kind() == &K::TermReference && &text[range(id)] == "l" {
+            let binder = g.source_collection_binder(g.entry(), id).unwrap();
+            sites.push((
+                range(id).start,
+                binder.map(|b| {
+                    assert_eq!(&text[range(b)], "l");
+                    range(b).start
+                }),
+            ));
+        }
+    }
+    sites.sort();
+    sites
+}
+
+#[test]
+fn source_collection_scope_body_only() {
+    let text = "definition let C be set; algorithm scan(C) -> set do for l in C do const x := l; end; return l; end; end;";
+    assert_eq!(
+        collection_sites(text),
+        vec![
+            (text.find("l;").unwrap(), Some(text.find("l in C").unwrap())),
+            (text.rfind("l;").unwrap(), None)
+        ]
+    );
+}
+
+#[test]
+fn source_collection_scope_shadows_outer_only_inside_body() {
+    let text = "definition let C be set; algorithm scan(C) -> set do var l := C; const a := l; for l in C do const b := l; end; return l; end; end;";
+    let sites = collection_sites(text);
+    let offsets = text.match_indices("l;").map(|(i, _)| i).collect::<Vec<_>>();
+    assert_eq!(
+        sites,
+        vec![
+            (offsets[0], None),
+            (offsets[1], Some(text.find("l in C").unwrap())),
+            (offsets[2], None)
+        ]
+    );
+}
+
+fn reject_outer_collection_capture(fragment: &str) {
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let text = format!(
+        "definition let C be set; algorithm scan(C) -> set do for l in C do {fragment} const keep := l; end; return C; end; end;"
+    );
+    let w = Workspace::new();
+    let g = predicate_client(&w, &text);
+    let arena = g.source(g.entry()).unwrap().0.arena();
+    let start = |id| {
+        let SourceAnchor::Range(r) = arena.node(id).unwrap().origin().anchor() else {
+            panic!()
+        };
+        r.start
+    };
+    let lookup = |offset| {
+        let (id, _) = arena
+            .iter()
+            .find(|(id, n)| n.kind() == &K::TermReference && start(*id) == offset)
+            .unwrap();
+        g.source_collection_binder(g.entry(), id)
+    };
+    assert_eq!(
+        lookup(
+            text.find(fragment).unwrap()
+                + fragment
+                    .find("l where")
+                    .or_else(|| fragment.rfind("l in C"))
+                    .unwrap()
+        ),
+        Err("name.unsupported-scope".to_owned())
+    );
+    assert_eq!(
+        lookup(text.find("l;").unwrap()).unwrap().map(start),
+        text.find("l in C")
+    );
+}
+
+#[test]
+fn source_collection_boundary_inner_invariant() {
+    reject_outer_collection_capture("for l in C do invariant l in C; break; end;");
+}
+
+#[test]
+fn source_collection_boundary_comprehension() {
+    reject_outer_collection_capture("const x := {l where l is set};");
+}

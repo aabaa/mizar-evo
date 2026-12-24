@@ -1751,6 +1751,15 @@ pub fn source_algorithm_recursive_groups<'a>(
     Ok(Some(groups))
 }
 
+pub(crate) fn is_loop_binding_scope(kind: &SurfaceNodeKind) -> bool {
+    matches!(
+        kind,
+        SurfaceNodeKind::LoopInvariantClause
+            | SurfaceNodeKind::LoopDecreasingClause
+            | SurfaceNodeKind::AlgorithmStatementList
+    )
+}
+
 /// Returns authenticated inventory and conservative header/body scope candidates.
 /// Empty rows include unsupported syntax and never establish a selected target.
 // Rationale: preserve the existing inventory and borrowed entries without a wrapper.
@@ -2019,14 +2028,10 @@ pub fn source_algorithm_call_candidates<'a>(
                 }
                 SurfaceNodeKind::ForRangeStatement | SurfaceNodeKind::ForCollectionStatement => {
                     let names = binding_names(node.id())?;
-                    for child in node.child_views().filter(|child| {
-                        matches!(
-                            child.kind(),
-                            SurfaceNodeKind::LoopInvariantClause
-                                | SurfaceNodeKind::LoopDecreasingClause
-                                | SurfaceNodeKind::AlgorithmStatementList
-                        )
-                    }) {
+                    for child in node
+                        .child_views()
+                        .filter(|child| is_loop_binding_scope(child.kind()))
+                    {
                         locals.push((child.range(), names.clone()));
                     }
                 }
