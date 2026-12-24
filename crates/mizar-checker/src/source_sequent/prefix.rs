@@ -30,6 +30,7 @@ pub struct Block {
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Exit {
     Branch {
         statement: Id,

@@ -57,6 +57,11 @@ assert に至るループなど他の処理は拒否する。式中の数学関�
 初期化した var/const、代入、条件付き return、末尾の return を扱う。通常の契約では等号、所属、前置述語、連言、同値を保持する。
 型付き表には束縛先、引数順と宣言元を記録する。後続の定理は独立に扱い、定義や契約に証明済みの資格や実行権限を与えない。
 
+本仕様は `src/source_sequent/prefix.rs` も対象とする。
+`source_sequent::prefix::inspect` は現在のスナップショットで選択した Algorithm を指定の継続文の直前まで読み取る。
+返される `Prefix` は仮引数の順序、局所束縛、解決済みの出現（`Use`）を記録する。
+各 `Block` は文の順序を保持し、`Exit` は原文の制御フローを示す。この情報は実行や証明の資格を与えない。
+
 ## ヘッダーの透過的な型
 
 object/set の適用ではロック済みソースの別名の束縛を再検査する。可視な元宣言を選択し、
@@ -235,5 +240,6 @@ resolver ID を保持し、データベースをまたいで一時的なトレ�
 | --- | --- |
 | `DefinitionRole` | `#[non_exhaustive]` 未対応の役割を拒否する。 |
 | `DefinitionExpr` | `#[non_exhaustive]` 未対応式を拒否する。 |
+| `Exit` | `#[non_exhaustive]` 未対応の制御フローの出口を拒否する。 |
 
 この module が所有する exhaustive public enum exception はない。

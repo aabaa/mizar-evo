@@ -87,6 +87,13 @@ The typed arena records binding edges and ordered operands with their original
 symbols. Later theorem items stay separate. Neither definitions nor clauses
 gain proof or executable status.
 
+This specification also covers `src/source_sequent/prefix.rs`.
+`source_sequent::prefix::inspect` reads the selected Algorithm up to but
+excluding the continuation statement in the current snapshot. The returned
+`Prefix` records parameter order, local bindings and resolved occurrences
+(`Use`). Each `Block` preserves statement order and its `Exit` describes
+the source control flow. This view grants no execution or proof authority.
+
 ## Transparent header types
 
 For object/set applications, replay the [alias bindings](../../mizar-resolve/en/symbols.md#transparent-type-aliases)
@@ -321,5 +328,6 @@ Never copy producer facts into the client or use a later item to repair a use.
 | --- | --- |
 | `DefinitionRole` | `#[non_exhaustive]` consumers reject unsupported roles. |
 | `DefinitionExpr` | `#[non_exhaustive]` consumers reject unsupported expressions. |
+| `Exit` | `#[non_exhaustive]` consumers reject unsupported control-flow exits. |
 
 No exhaustive public enum exceptions are owned by this module.

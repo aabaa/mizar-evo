@@ -952,6 +952,7 @@ fn public_checker_api_is_documented(root: &Path, path: &Path, line: &str) -> boo
             || path == Path::new("src/source_mode_definition.rs")
             || path == Path::new("src/source_set_term.rs")
             || path == Path::new("src/source_sequent.rs")
+            || path == Path::new("src/source_sequent/prefix.rs")
             || path == Path::new("src/source_statement.rs")
             || path == Path::new("src/source_proof_local_declaration.rs")
             || path == Path::new("src/source_redefinition.rs")
