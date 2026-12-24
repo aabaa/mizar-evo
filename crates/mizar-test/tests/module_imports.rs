@@ -7962,6 +7962,24 @@ fn source_collection_scope_shadows_outer_only_inside_body() {
     );
 }
 
+#[test]
+fn source_collection_scope_nested_same_name_restores_outer() {
+    let text = "definition let C be set; algorithm scan(C) -> set do for l in C do const a := l; for l in C do const b := l; end; const c := l; end; return l; end; end;";
+    let outer = text.find("l in C").unwrap();
+    let inner = text.rfind("l in C").unwrap();
+    let uses = text.match_indices("l;").map(|(i, _)| i).collect::<Vec<_>>();
+    assert_ne!(outer, inner);
+    assert_eq!(
+        collection_sites(text),
+        vec![
+            (uses[0], Some(outer)),
+            (uses[1], Some(inner)),
+            (uses[2], Some(outer)),
+            (uses[3], None),
+        ]
+    );
+}
+
 fn reject_outer_collection_capture(fragment: &str, offset: usize) {
     let text = format!(
         "definition let C be set; algorithm scan(C) -> set do for l in C do {fragment} const keep := l; end; return C; end; end;"
