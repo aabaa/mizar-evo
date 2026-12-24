@@ -924,6 +924,8 @@ fn check_references(
     })
 }
 
+pub mod prefix;
+
 /// A single mathematical term in a loaded Algorithm body. The site is scoped
 /// to the entry source. The declaration is scoped to the original provider.
 /// This view supplies no domain proof, executable binding or Core input.

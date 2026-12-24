@@ -5751,6 +5751,10 @@ impl Parser {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
         }
+        let previous = std::mem::replace(
+            &mut self.in_algorithm_requires,
+            kind == SurfaceNodeKind::AlgorithmRequiresClause,
+        );
         cursor = self.before_algorithm_do(|parser| {
             parser.parse_required_algorithm_formula(
                 cursor,
@@ -5759,6 +5763,7 @@ impl Parser {
                 missing_message,
             )
         });
+        self.in_algorithm_requires = previous;
         if kind == SurfaceNodeKind::AlgorithmEnsuresClause
             && self.is_reserved_word_at(cursor, "by")
             && self.is_reserved_word_at(cursor + 1, "computation")
@@ -10442,6 +10447,9 @@ impl Parser {
     }
 
     fn is_complete_predicate_at(&self, position: usize) -> bool {
+        if self.in_algorithm_requires && self.is_reserved_word_at(position, "ensures") {
+            return true;
+        }
         if self.algorithm_do_boundary && self.is_reserved_word_at(position, "do") {
             return self.predicate_negation_end_at(position).is_none();
         }

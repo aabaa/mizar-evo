@@ -7767,3 +7767,141 @@ fn nullary_set_use_rejects_object_results_and_applications() {
         );
     }
 }
+
+const PREFIX: &str = "import .ops;
+definition
+  let V, C0, records, limit be set;
+  algorithm scan(V, C0, records, limit) -> set do
+    if C0 = records do return limit; end;
+    var M := zero;
+    var i := zero;
+    while i in limit do
+      const C := fetch(C0, i);
+      if C = V do return i; end;
+      if C = records do return limit; end;
+      M := store(M, next_i(i), C);
+      i := next_i(i);
+    end;
+    var high := limit;
+    var Z := {fetch(high, M)};
+    return Z;
+  end;
+end;";
+
+// Synthetic signatures. No implementation, proof or runtime is selected.
+fn prefix_client(w: &Workspace, text: &str) -> ModuleResolver {
+    w.write(
+        "app/src/ops.miz",
+        "definition func Zero: zero -> set equals {}; end;
+    definition let x be set; func Step: next_i(x) -> set equals {x}; end;
+    definition let x, y be set; func Fetch: fetch(x,y) -> set equals x; end;
+    definition let x, y, z be set; func Store: store(x,y,z) -> set equals z; end;",
+    );
+    predicate_client(w, text)
+}
+
+#[test]
+fn prefix_inspection_tracks_order_scopes_and_back_edge() {
+    use mizar_checker::source_sequent::prefix::{Exit, inspect};
+    use mizar_session::SourceAnchor;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    for reversed in [false, true] {
+        let text = if reversed {
+            PREFIX.replace(
+                "M := store(M, next_i(i), C);\n      i := next_i(i);",
+                "i := next_i(i);\n      M := store(M, next_i(i), C);",
+            )
+        } else {
+            PREFIX.to_owned()
+        };
+        let g = prefix_client(&w, &text);
+        let src = g.source(g.entry()).unwrap().0;
+        let fragment = |id| {
+            let SourceAnchor::Range(r) = src.arena().node(id).unwrap().origin().anchor() else {
+                panic!()
+            };
+            &text[r.start..r.end]
+        };
+        let next = src
+            .arena()
+            .iter()
+            .find(|(id, n)| {
+                n.kind() == &K::ReturnStatement && fragment(*id).starts_with("return Z")
+            })
+            .unwrap()
+            .0;
+        let owner = algorithm_id(&g, "scan");
+        let flow = inspect(&g, snapshot(), owner, next).unwrap();
+        assert_eq!(flow.source_hash, hash_text(&text));
+        assert_eq!(
+            flow.parameters
+                .iter()
+                .copied()
+                .map(fragment)
+                .collect::<Vec<_>>(),
+            ["V", "C0", "records", "limit"]
+        );
+        let blocks = &flow.blocks;
+        assert_eq!(blocks.len(), 10);
+        for (guard, yes, no) in [(0, 1, 2), (3, 4, 9), (4, 5, 6), (6, 7, 8)] {
+            assert!(matches!(blocks[guard].exit,Exit::Branch{yes:y,no:n,..} if y==yes && n==no));
+        }
+        for ret in [1, 5, 7] {
+            assert!(matches!(blocks[ret].exit, Exit::Return(_)));
+        }
+        assert!(matches!(blocks[2].exit, Exit::Goto(3)));
+        assert!(matches!(blocks[8].exit, Exit::Goto(3)));
+        assert!(matches!(blocks[9].exit,Exit::ContinueAt(id) if id==next));
+        assert_eq!(blocks[8].statements.len(), 2);
+        assert_eq!(
+            fragment(blocks[8].statements[0]).starts_with("i :="),
+            reversed
+        );
+        let put = flow
+            .uses
+            .values()
+            .find(|u| u.site.spelling() == "store")
+            .unwrap();
+        assert_eq!(
+            put.operands
+                .iter()
+                .copied()
+                .map(fragment)
+                .collect::<Vec<_>>(),
+            ["M", "next_i(i)", "C"]
+        );
+        assert_eq!(
+            flow.bindings
+                .iter()
+                .filter(|(id, b)| fragment(**id) == "C" && fragment(**b).starts_with("C :="))
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn prefix_inspection_rejects_bad_bindings_and_wrong_types() {
+    use mizar_checker::source_sequent::prefix::inspect;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let w = Workspace::new();
+    for (from, to) in [
+        ("var high := limit", "var high := C"),
+        ("i := next_i(i)", "C := next_i(i)"),
+        ("var i := zero", "var i := i"),
+        ("next_i(i)", "next_i(i,M)"),
+        ("scan(V, C0", "scan(C0, V"),
+        ("limit be set", "limit be object"),
+    ] {
+        let text = PREFIX.replace(from, to);
+        assert_ne!(text, PREFIX);
+        let g = prefix_client(&w, &text);
+        let src = g.source(g.entry()).unwrap().0;
+        let next=src.arena().iter().find(|(_,n)|n.kind()==&K::ReturnStatement && matches!(n.origin().anchor(),mizar_session::SourceAnchor::Range(r) if text[r.start..].starts_with("return Z"))).unwrap().0;
+        assert!(
+            inspect(&g, snapshot(), algorithm_id(&g, "scan"), next).is_err(),
+            "{to}"
+        );
+    }
+}
