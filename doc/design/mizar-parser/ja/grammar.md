@@ -2290,6 +2290,8 @@ terminating header だけで algorithm 名の前の label/colon を元の direct
 
 ## Algorithm Formula RHS Boundary
 
+Algorithm header はゼロ引数も含め `->` と結果型を必須とする（§20.1.1）。注釈の欠落時は節・本体・終端を消費せず、その手前にゼロ幅の missing type を 1 個挿入する。到達不能な文も含め各 `return` は文脈依存 RHS を必須とし（§20.2.6）、欠落時は missing term と値専用診断を追加して既存のセミコロン回復に進む。型付き外部宣言は #252 の所有境界を維持する。これらの構文検査は Checker・実行・証明の資格を付与しない。
+
 initializer・assignment・return は、明示的な prefix、builtin/is/connective または透明な grouping の根拠が FormulaExpression を選ぶ場合以外は既存の term 解析を使う。その選択済みformula branchに限り、AlgorithmRhsはpredicate priority後の境界付きbare Boolean referenceを既存の`TermExpression(TermReference)`として保持できる。capture kindやstandalone term rootの変更はない。atomic/parenthesized operandではRHS専用の`as`、または候補bare referenceまたは対応するgroupの直後の未消費suffixが厳密に`, Identifier (, Identifier)* (:= | as | ;)`の場合だけcomma stopを認め、initializer/typeはprobeしない。これは一般的なformula tail probeではない。曖昧なbare/applicationとBinder term、opaqueな入れ子term、late/qualified/template predicate head、complex/Binder/container right-term list、`do not` tailの所有権、binding/justification境界、unmatched groupの既存consuming recoveryを保つ。予約語thesisは選択formulaの実消費範囲だけで既存`MalformedFormulaExpression`を使って検査し、後続proof/citationは含めない。expected-type reflection、Boolean評価、一般predicate解釈はdeferredとし、実際のbounded scope/type consumerは対応までformula RHSを拒否する。
 
 ## Explicit Computation Term Call Boundary

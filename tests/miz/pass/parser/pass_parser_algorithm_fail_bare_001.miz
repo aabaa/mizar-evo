@@ -1,5 +1,5 @@
 definition
-  algorithm stop()
+  algorithm stop() -> object
   do
     fail("stop");
     if thesis do
@@ -9,9 +9,9 @@ definition
     else
       fail("stop");
     end;
-    return;
+    return 0;
   end;
-  terminating algorithm syntactic_only()
+  terminating algorithm syntactic_only() -> object
   do
     fail("stop");
   end;

@@ -1,5 +1,5 @@
 definition
-  algorithm broken_rhs(x,y) do
+  algorithm broken_rhs(x,y) -> object do
     var eq := x = ;
     var after_equality := x;
     x := not ;

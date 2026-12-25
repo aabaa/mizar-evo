@@ -359,7 +359,7 @@ fn source_algorithm_state_transitivity_preserves_upstream_and_policy_errors() {
     let (source, nodes, symbols) = super::super::super::source_registration_inputs(
         &config.workspace_root,
         return_case,
-        super::super::super::formula_statement::step5c8_test_frontend(&bare_return),
+        crate::runner::tests::pre_cutover_frontend(&bare_return),
     )
     .unwrap();
     let expected = check_source_algorithm_types(&source, &nodes, &symbols).unwrap_err();
@@ -2627,7 +2627,12 @@ fn source_algorithm_state_transitivity_search_preserves_errors_and_misses() {
         (return_case, two_returns, VcId::new(99), 1),
         (return_case, bare_return, VcId::new(99), 0),
     ] {
-        let (s, n, e) = inputs(&config.workspace_root, fixture, frontend(&text)).unwrap();
+        let output = if stage == 0 {
+            crate::runner::tests::pre_cutover_frontend(&text)
+        } else {
+            frontend(&text)
+        };
+        let (s, n, e) = inputs(&config.workspace_root, fixture, output).unwrap();
         let before = (s.clone(), n.clone(), e.clone(), disabled.clone());
         let expected = match check_source(&s, &n, &e) {
             Err(error) => {

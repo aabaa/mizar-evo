@@ -5,7 +5,7 @@ definition
   @proof_hint(max_axioms:, solver)
   theorem BadHint: thesis;
 
-  algorithm bad()
+  algorithm bad() -> object
   do
     @trace(, "late")
     assert thesis;

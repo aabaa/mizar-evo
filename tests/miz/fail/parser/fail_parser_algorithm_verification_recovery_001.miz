@@ -1,5 +1,5 @@
 definition
-  algorithm Duplicate()
+  algorithm Duplicate() -> object
   decreasing measure
   decreasing measure
   do
@@ -8,7 +8,7 @@ definition
     invariant thesis;
   end;
 
-  algorithm OutOfOrder()
+  algorithm OutOfOrder() -> object
   ensures thesis
   requires thesis
   do
@@ -18,7 +18,7 @@ definition
     end;
   end;
 
-  algorithm MissingFormulas()
+  algorithm MissingFormulas() -> object
   requires
   ensures
   do
@@ -28,7 +28,7 @@ definition
     end;
   end;
 
-  algorithm LoopGaps()
+  algorithm LoopGaps() -> object
   decreasing , measure,
   do
     for item in Items do

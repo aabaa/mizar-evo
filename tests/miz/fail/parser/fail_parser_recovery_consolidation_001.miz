@@ -5,7 +5,7 @@ definition
   @proof_hint(max_axioms:)
   theorem RecoveredProofHintHost: thesis;
 
-  algorithm guarded()
+  algorithm guarded() -> object
   do
     @trace(, "late")
     assert thesis;

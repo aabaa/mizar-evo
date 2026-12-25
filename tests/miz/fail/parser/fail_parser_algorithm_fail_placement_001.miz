@@ -1,7 +1,7 @@
 fail;
 definition
-  algorithm sentinel()
+  algorithm sentinel() -> object
   do
-    return;
+    return 0;
   end;
 end;

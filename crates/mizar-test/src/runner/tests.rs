@@ -1454,9 +1454,6 @@ impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
                 _ => {}
             }
         }
-        if claim.is_none() && snapshots.is_empty() {
-            return MizarParserSeam.parse(request);
-        }
         stream.tokens = stream
             .tokens
             .into_iter()
@@ -1464,6 +1461,15 @@ impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
             .filter_map(|(token, removed)| (!removed).then_some(token))
             .collect();
         let mut output = MizarParserSeam.parse(ParseRequest::new(&stream, request.parser_inputs));
+        // Explicit lower-layer fixtures only: reconstruct the former no-result/bare-return
+        // shapes, without admitting them through the production parser or source witness.
+        let synthetic_algorithm = output.diagnostics.iter().any(|d| matches!(d.message.as_ref(),
+            "expected `->` and algorithm return type" | "expected algorithm return value"));
+        if claim.is_none() && snapshots.is_empty() && !synthetic_algorithm {
+            return output;
+        }
+        output.diagnostics.retain(|d| !matches!(d.message.as_ref(),
+            "expected `->` and algorithm return type" | "expected algorithm return value"));
         if !output.diagnostics.is_empty() {
             return output;
         }
@@ -1542,6 +1548,11 @@ impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
                 range.end = original[end + 1].span.end;
                 claim_node = Some(builder.add_node(N::ClaimBlockItem, range, children));
             }
+            if synthetic_algorithm && matches!(node.kind, N::ErrorRecovery(
+                mizar_syntax::SyntaxRecoveryKind::MissingTypeExpression | mizar_syntax::SyntaxRecoveryKind::MissingTerm
+            )) {
+                continue;
+            }
             if matches!(node.kind, N::Token(_)) {
                 let position = original
                     .iter()
@@ -1597,6 +1608,8 @@ impl mizar_frontend::parsing::ParserSeam for PreCutoverParser {
                     range,
                     node.children
                         .iter()
+                        .filter(|id| !(synthetic_algorithm && matches!(ast.node(**id).unwrap().kind,
+                            N::ErrorRecovery(mizar_syntax::SyntaxRecoveryKind::MissingTypeExpression | mizar_syntax::SyntaxRecoveryKind::MissingTerm))))
                         .map(|id| mapped[id.index()].unwrap())
                         .collect(),
                 )

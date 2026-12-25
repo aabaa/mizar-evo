@@ -20,12 +20,12 @@ definition
     end;
   end;
 
-  private terminating algorithm hidden()
+  private terminating algorithm hidden() -> object
   do
     assert thesis;
   end;
 
-  terminating algorithm bare()
+  terminating algorithm bare() -> object
   do
     assert thesis;
   end;

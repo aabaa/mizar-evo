@@ -5641,6 +5641,14 @@ impl Parser {
                 children.push(missing);
                 recovery_nodes.push(missing);
             }
+        } else {
+            self.diagnose_malformed_type_expression(
+                cursor,
+                "expected `->` and algorithm return type",
+            );
+            let missing = self.add_missing_type_expression(cursor);
+            children.push(missing);
+            recovery_nodes.push(missing);
         }
 
         cursor = self.parse_algorithm_header_clauses_at(cursor, &mut children, &mut recovery_nodes);
@@ -5683,12 +5691,7 @@ impl Parser {
                 recovery_nodes.extend(tail.recovery_nodes);
                 cursor = tail.next_position;
             }
-            if !has_arrow {
-                self.diagnose_malformed_type_expression(cursor, "expected algorithm return type");
-                let missing = self.add_missing_type_expression(cursor);
-                children.push(missing);
-                recovery_nodes.push(missing);
-            } else if recovery_nodes.is_empty() {
+            if recovery_nodes.is_empty() {
                 if at_terminator && self.diagnostics.len() == diagnostics {
                     self.diagnose_malformed_formula_expression(
                         cursor,
@@ -6675,6 +6678,9 @@ impl Parser {
                 children.push(justification.id);
                 recovery_nodes.extend(justification.recovery_nodes);
             }
+        } else {
+            self.diagnose_malformed_term_expression(cursor, "expected algorithm return value");
+            self.push_missing_term(cursor, &mut children, &mut recovery_nodes);
         }
 
         cursor = self.finish_algorithm_statement_semicolon(

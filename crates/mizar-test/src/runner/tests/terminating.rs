@@ -24,11 +24,11 @@ fn terminating_algorithm_labels_preserve_headers_wrappers_and_template_adjacency
     assert_eq!(ast.snapshot_text().matches("AlgorithmDefinition").count(), 6);
     for (label, name, visibility, expected) in [
         ("PublicDef", "public_alg", "public", ["terminating", "algorithm", "PublicDef", ":", "public_alg", "(x)", "->", "object", "do return x; end", ";"].as_slice()),
-        ("PrivateDef", "hidden", "private", &["terminating", "algorithm", "PrivateDef", ":", "hidden", "()", "do end", ";"]),
-        ("DefaultDef", "default_alg", "", &["terminating", "algorithm", "DefaultDef", ":", "default_alg", "()", "do end", ";"]),
-        ("", "unlabelled", "", &["terminating", "algorithm", "unlabelled", "()", "do end", ";"]),
-        ("", "ordinary", "", &["algorithm", "ordinary", "()", "do end", ";"]),
-        ("TemplateDef", "templated", "", &["terminating", "algorithm", "TemplateDef", ":", "templated", "[T]", "()", "do end", ";"]),
+        ("PrivateDef", "hidden", "private", &["terminating", "algorithm", "PrivateDef", ":", "hidden", "()", "->", "object", "do end", ";"]),
+        ("DefaultDef", "default_alg", "", &["terminating", "algorithm", "DefaultDef", ":", "default_alg", "()", "->", "object", "do end", ";"]),
+        ("", "unlabelled", "", &["terminating", "algorithm", "unlabelled", "()", "->", "object", "do end", ";"]),
+        ("", "ordinary", "", &["algorithm", "ordinary", "()", "->", "object", "do end", ";"]),
+        ("TemplateDef", "templated", "", &["terminating", "algorithm", "TemplateDef", ":", "templated", "[T]", "()", "->", "object", "do end", ";"]),
     ] {
         let marker = if label.is_empty() { format!("algorithm {name}") } else { format!("algorithm {label}:") };
         let keyword = text.find(&marker).unwrap();
@@ -132,7 +132,7 @@ fn terminating_algorithm_labels_preserve_headers_wrappers_and_template_adjacency
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v54");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v23");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -156,20 +156,20 @@ fn terminating_algorithm_label_recovery_keeps_partial_headers_and_successor_algo
     assert_eq!(first.status, super::super::ParseOnlyCaseStatus::Passed, "{first:?}");
     assert_eq!(first, repeated);
     let output = super::super::formula_statement::step5c8_test_frontend(&text);
-    assert_eq!(output.diagnostics.len(), 11, "{:?}", output.diagnostics);
+    assert_eq!(output.diagnostics.len(), 14, "{:?}", output.diagnostics);
     let ast = output.ast.unwrap();
     assert_eq!(ast.node_views().filter_map(|v| v.as_algorithm_definition()).count(), 8);
     assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::MissingTerm)).count(), 2);
     assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::UnmatchedOpeningDelimiter)).count(), 3);
     assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::SkippedToken)).count(), 3);
-    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 8);
+    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 11);
     assert_eq!(ast.trivia().skipped_token_ranges().len(), 3);
     let mut diagnostics = output.diagnostics.iter();
     for (header, anchor_word, expected, codes, skipped, successor) in [
-        ("algorithm BadNonterm: partial()", ":", ["algorithm", "BadNonterm", "", ": partial() do end", ";"].as_slice(), ["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression"].as_slice(), ": partial() do", "after_nonterminating_label"),
-        ("terminating algorithm MissingName: ()", "(", &["terminating", "algorithm", "MissingName", ":", "", "()", "do end", ";"], &["malformed_term_expression"], "", "after_missing_name"),
-        ("terminating algorithm : missing_label()", ":", &["terminating", "algorithm", "", "", ": missing_label() do end", ";"], &["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression", "malformed_term_expression"], ": missing_label() do", "after_missing_label"),
-        ("terminating algorithm MissingColon adjacent()", "adjacent", &["terminating", "algorithm", "MissingColon", "", "adjacent() do end", ";"], &["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression"], "adjacent() do", "after_missing_colon"),
+        ("algorithm BadNonterm: partial()", ":", ["algorithm", "BadNonterm", "", "", ": partial() -> object do end", ";"].as_slice(), ["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression", "malformed_type_expression"].as_slice(), ": partial() -> object do", "after_nonterminating_label"),
+        ("terminating algorithm MissingName: ()", "(", &["terminating", "algorithm", "MissingName", ":", "", "()", "->", "object", "do end", ";"], &["malformed_term_expression"], "", "after_missing_name"),
+        ("terminating algorithm : missing_label()", ":", &["terminating", "algorithm", "", "", "", ": missing_label() -> object do end", ";"], &["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression", "malformed_term_expression", "malformed_type_expression"], ": missing_label() -> object do", "after_missing_label"),
+        ("terminating algorithm MissingColon adjacent()", "adjacent", &["terminating", "algorithm", "MissingColon", "", "", "adjacent() -> object do end", ";"], &["malformed_formula_expression", "malformed_formula_expression", "malformed_term_expression", "malformed_type_expression"], "adjacent() -> object do", "after_missing_colon"),
     ] {
         let start = text.find(header).unwrap();
         let anchor = start + header.find(anchor_word).unwrap();
@@ -190,7 +190,7 @@ fn terminating_algorithm_label_recovery_keeps_partial_headers_and_successor_algo
             cursor = offset + spelling.len();
         }
         let missing = children.iter().filter(|v| v.as_recovery() == Some(SyntaxRecoveryKind::MissingTerm)).collect::<Vec<_>>();
-        assert_eq!(missing.len(), usize::from(codes.len() == 1 || codes.len() == 4));
+        assert_eq!(missing.len(), usize::from(skipped.is_empty() || header.starts_with("terminating algorithm :")));
         for node in missing { assert_eq!(node.range(), range(ast.source_id, anchor, anchor)); }
         let parameters = children.iter().find(|v| v.kind() == &K::AlgorithmParameters).unwrap();
         let body = children.iter().find(|v| v.kind() == &K::AlgorithmBody).unwrap();
@@ -220,17 +220,19 @@ fn terminating_algorithm_label_recovery_keeps_partial_headers_and_successor_algo
         let closing = ast.node_view(*body.children().last().unwrap()).unwrap();
         assert_eq!(closing.as_token().unwrap().text.as_ref(), "end");
         assert_eq!(closing.range(), range(ast.source_id, end - 4, end - 1));
-        let next = format!("algorithm {successor}() do end;");
+        let next = format!("algorithm {successor}() -> object do end;");
         let next_start = text.find(&next).unwrap();
         let successor = ast.node_views().filter_map(|v| v.as_algorithm_definition()).find(|v| v.range().start == next_start).unwrap();
         assert_eq!(successor.range(), range(ast.source_id, next_start, next_start + next.len()));
         assert!(!successor.is_recovered());
         let parts = successor.children().iter().map(|id| ast.node_view(*id).unwrap()).collect::<Vec<_>>();
-        assert_eq!(parts.iter().map(|v| &text[v.range().start..v.range().end]).collect::<Vec<_>>(), ["algorithm", &next["algorithm ".len()..next.find('(').unwrap()], "()", "do end", ";"]);
+        assert_eq!(parts.iter().map(|v| &text[v.range().start..v.range().end]).collect::<Vec<_>>(), ["algorithm", &next["algorithm ".len()..next.find('(').unwrap()], "()", "->", "object", "do end", ";"]);
         assert_eq!(parts[1].as_token().unwrap().kind, SurfaceTokenKind::Identifier);
         assert_eq!(parts[2].kind(), &K::AlgorithmParameters);
-        assert_eq!(parts[3].kind(), &K::AlgorithmBody);
-        assert_eq!(parts[4].as_token().unwrap().text.as_ref(), ";");
+        assert_eq!(parts[3].as_token().unwrap().text.as_ref(), "->");
+        assert_eq!(parts[4].kind(), &K::TypeExpression);
+        assert_eq!(parts[5].kind(), &K::AlgorithmBody);
+        assert_eq!(parts[6].as_token().unwrap().text.as_ref(), ";");
     }
     assert!(diagnostics.next().is_none());
     let bytes = ast.canonical_bytes().unwrap();

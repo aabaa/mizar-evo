@@ -1754,7 +1754,7 @@ fn source_algorithm_return_reflexivity_preserves_upstream_and_policy_errors() {
     let (source, nodes, symbols) = super::super::super::source_registration_inputs(
         &config.workspace_root,
         case,
-        super::super::super::formula_statement::step5c8_test_frontend(&bare_return),
+        crate::runner::tests::pre_cutover_frontend(&bare_return),
     )
     .unwrap();
     let expected = check_source_algorithm_types(&source, &nodes, &symbols).unwrap_err();
@@ -11859,7 +11859,7 @@ fn source_algorithm_e2_result_refuses_changed_source_check_and_symbols() {
                 super::super::super::source_registration_inputs(
                     &config.workspace_root,
                     case,
-                    super::super::super::formula_statement::step5c8_test_frontend(&text),
+                    crate::runner::tests::pre_cutover_frontend(&text),
                 )
                 .unwrap();
             let expected =

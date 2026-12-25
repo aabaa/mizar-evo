@@ -246,6 +246,8 @@ complete keys (including plan/version) and dependencies; its native hit path
 independently derives expected payload bytes and retains corruption refusal.
 No restored value is relabeled. #252 remains HOLD/NO-RETEST.
 
+AC1 advances Parser to v54 under the Owner's #232/#245 dispatch, leaving Token v11 unchanged. The local run performs no external generation survey; coordinator audit remains pending. Both Driver dependency vectors are reconstructed from their fixed inputs and publication algorithms, first reproducing v53 before deriving v54. This does not reopen #252 full runs or grant cache admission.
+
 ## Algorithm / Logic
 
 `Frontend::run` computes cache keys after each phase has produced the needed

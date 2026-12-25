@@ -17,6 +17,7 @@ diagnostic_codes = [
   "malformed_formula_expression",
   "malformed_formula_expression",
   "malformed_term_expression",
+  "malformed_term_expression",
 ]
 tags = ["active_parse_only", "allow_frontend_recovery_diagnostics"]
 spec_refs = ["spec.en.20.algorithm_formula_rhs.parser"]

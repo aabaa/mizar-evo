@@ -451,7 +451,7 @@ Rules:
 - `Error` statements preserve the phase-9 diagnostic, create an error
   terminator or error statement site, and do not fabricate executable flow.
 
-`Fail` closes its block and records a failure exit with no successor context or postcondition. Only reachable returns receive ensures sites. Branch contexts retain the original condition IDs in `path_conditions` or `negated_path_conditions`; joins intersect each polarity over normal exits, preserving a sole survivor. Reachable value-result fallthrough emits internal `MissingReturnOrFail` and an error terminal; void fallthrough remains an implicit return. No public E0501/E0503 is emitted.
+`Fail` closes its block and records a failure exit with no successor context or postcondition. Only reachable returns receive ensures sites. Branch contexts retain the original condition IDs in `path_conditions` or `negated_path_conditions`; joins intersect each polarity over normal exits, preserving a sole survivor. Reachable value-result fallthrough emits internal `MissingReturnOrFail` and an error terminal; void fallthrough remains an implicit return. Core retains its internal diagnostic; the static source harness maps established `MissingReturnOrFail` to registered E0501 `algorithm.missing_return`. Earlier unsupported Checker paths keep their own refusal. E0503 remains deferred.
 
 Unreachable statements after a terminating `Return`, `Fail`, `Break`, `Continue`, or
 `Error` are represented with unreachable blocks and diagnostics rather than

@@ -12743,7 +12743,7 @@ fn algorithm_formula_rhs_preserves_direct_payloads_terms_and_statement_boundarie
     assert_eq!(frontend.cache_keys, repeated.cache_keys);
     assert_eq!(frontend.ast, repeated.ast);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v54");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v24");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);
@@ -12766,22 +12766,23 @@ fn algorithm_formula_rhs_recovery_and_thesis_restrictions_preserve_owned_payload
     assert_eq!(first.status, super::super::ParseOnlyCaseStatus::Passed, "{first:?}");
     assert_eq!(first, super::super::run_parse_only_case(&config.workspace_root, &config.workspace_root.join("tests"), case, 138));
     let output = super::super::formula_statement::step5c8_test_frontend(&text);
-    assert_eq!(output.diagnostics.len(), 7, "{:?}", output.diagnostics);
+    assert_eq!(output.diagnostics.len(), 8, "{:?}", output.diagnostics);
     let ast = output.ast.unwrap();
     for (diagnostic, (code, offset, word, message)) in output.diagnostics.iter().zip([
-        ("malformed_term_expression", 60, ";", "expected term after built-in predicate"),
-        ("malformed_formula_expression", 104, ";", "expected formula after `not`"),
-        ("malformed_formula_expression", 150, ";", "expected `)` to close formula delimiter"),
-        ("malformed_formula_expression", 198, ",", "expected formula after `not`"),
-        ("malformed_formula_expression", 254, "thesis", "`thesis` is restricted to explicit computation inputs"),
-        ("malformed_formula_expression", 334, "thesis", "`thesis` is restricted to explicit computation inputs"),
-        ("malformed_term_expression", 391, "thesis", "unexpected token in return statement"),
+        ("malformed_term_expression", 70, ";", "expected term after built-in predicate"),
+        ("malformed_formula_expression", 114, ";", "expected formula after `not`"),
+        ("malformed_formula_expression", 160, ";", "expected `)` to close formula delimiter"),
+        ("malformed_formula_expression", 208, ",", "expected formula after `not`"),
+        ("malformed_formula_expression", 264, "thesis", "`thesis` is restricted to explicit computation inputs"),
+        ("malformed_formula_expression", 344, "thesis", "`thesis` is restricted to explicit computation inputs"),
+        ("malformed_term_expression", 401, "thesis", "expected algorithm return value"),
+        ("malformed_term_expression", 401, "thesis", "unexpected token in return statement"),
     ]) {
         assert_eq!(&text[offset..offset + word.len()], word);
         assert_eq!(diagnostic.code, DiagnosticCode::Syntax(code.into()));
         assert_eq!(diagnostic.message.as_ref(), message);
         assert_eq!(diagnostic.location, DiagnosticLocation::SourceRange(range(ast.source_id, offset, offset + word.len())));
-        if offset == 150 {
+        if offset == 160 {
             let opener = text.find("return (x = y").unwrap() + "return ".len();
             assert_eq!(diagnostic.secondary, [mizar_session::SourceAnchor::Range(range(ast.source_id, opener, opener + 1))]);
             assert_eq!(diagnostic.recovery_note.as_deref(), Some("insert `)` before continuing"));
@@ -12790,17 +12791,17 @@ fn algorithm_formula_rhs_recovery_and_thesis_restrictions_preserve_owned_payload
             assert_eq!(diagnostic.recovery_note.as_deref(), Some(if code == "malformed_term_expression" { "repair the term expression before continuing" } else { "repair the formula expression before continuing" }));
         }
     }
-    for (kind, count) in [(SyntaxRecoveryKind::MissingTerm, 1), (SyntaxRecoveryKind::MissingFormula, 2), (SyntaxRecoveryKind::UnmatchedOpeningDelimiter, 1), (SyntaxRecoveryKind::SkippedToken, 1)] {
+    for (kind, count) in [(SyntaxRecoveryKind::MissingTerm, 2), (SyntaxRecoveryKind::MissingFormula, 2), (SyntaxRecoveryKind::UnmatchedOpeningDelimiter, 1), (SyntaxRecoveryKind::SkippedToken, 1)] {
         assert_eq!(ast.node_views().filter(|v| v.as_recovery() == Some(kind)).count(), count);
     }
-    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 5);
+    assert_eq!(ast.node_views().filter_map(|v| v.as_recovery()).count(), 6);
     for (marker, owner_kind, rhs, root_kind, anchor, recovery_kind) in [
-        ("eq := x =", K::VariableBinding, "x =", K::BuiltinPredicateApplication, 60, Some(SyntaxRecoveryKind::MissingTerm)),
-        ("x := not ;", K::AssignmentStatement, "not", K::PrefixFormula(P::Not), 104, Some(SyntaxRecoveryKind::MissingFormula)),
-        ("return (x = y", K::ReturnStatement, "(x = y", K::ParenthesizedFormula, 150, Some(SyntaxRecoveryKind::UnmatchedOpeningDelimiter)),
-        ("gaps := not", K::VariableBinding, "not", K::PrefixFormula(P::Not), 198, Some(SyntaxRecoveryKind::MissingFormula)),
-        ("x := not thesis", K::AssignmentStatement, "not thesis", K::PrefixFormula(P::Not), 254, None),
-        ("return for a,b", K::ReturnStatement, "for a,b being object holds thesis", K::QuantifiedFormula(Q::Universal), 334, None),
+        ("eq := x =", K::VariableBinding, "x =", K::BuiltinPredicateApplication, 70, Some(SyntaxRecoveryKind::MissingTerm)),
+        ("x := not ;", K::AssignmentStatement, "not", K::PrefixFormula(P::Not), 114, Some(SyntaxRecoveryKind::MissingFormula)),
+        ("return (x = y", K::ReturnStatement, "(x = y", K::ParenthesizedFormula, 160, Some(SyntaxRecoveryKind::UnmatchedOpeningDelimiter)),
+        ("gaps := not", K::VariableBinding, "not", K::PrefixFormula(P::Not), 208, Some(SyntaxRecoveryKind::MissingFormula)),
+        ("x := not thesis", K::AssignmentStatement, "not thesis", K::PrefixFormula(P::Not), 264, None),
+        ("return for a,b", K::ReturnStatement, "for a,b being object holds thesis", K::QuantifiedFormula(Q::Universal), 344, None),
     ] {
         let start = text.find(marker).unwrap();
         let owner = ast.node_views().find(|v| v.kind() == &owner_kind && v.range().start == start).unwrap();
@@ -12826,10 +12827,13 @@ fn algorithm_formula_rhs_recovery_and_thesis_restrictions_preserve_owned_payload
     }
     let direct_start = text.find("return thesis;").unwrap();
     let direct = ast.node_views().filter_map(|v| v.as_return_statement()).find(|v| v.range().start == direct_start).unwrap();
-    assert_eq!(direct.children().len(), 3);
-    let skipped = ast.node_view(direct.children()[1]).unwrap();
+    assert_eq!(direct.children().len(), 4);
+    let missing = ast.node_view(direct.children()[1]).unwrap();
+    assert_eq!(missing.as_recovery(), Some(SyntaxRecoveryKind::MissingTerm));
+    assert_eq!(missing.range(), range(ast.source_id, 401, 401));
+    let skipped = ast.node_view(direct.children()[2]).unwrap();
     assert_eq!(skipped.as_recovery(), Some(SyntaxRecoveryKind::SkippedToken));
-    assert_eq!(skipped.range(), range(ast.source_id, 391, 397));
+    assert_eq!(skipped.range(), range(ast.source_id, 401, 407));
     assert_eq!(skipped.children().len(), 1);
     assert_eq!(ast.node_view(skipped.children()[0]).unwrap().as_token().unwrap().text.as_ref(), "thesis");
     assert_eq!(ast.trivia().skipped_token_ranges().len(), 1);
@@ -13106,7 +13110,7 @@ fn algorithm_boolean_operands_preserve_references_predicates_and_declaration_tai
     assert_eq!(token_key.parser_lexing_plan, retained_token.parser_lexing_plan);
     assert_ne!(token_key.stable_hash(), retained_token.stable_hash());
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v54");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v28");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

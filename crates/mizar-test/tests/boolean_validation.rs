@@ -295,13 +295,67 @@ fn boolean_source_matrix() {
         "branch-gap",
         "unsupported-numeral",
     ] {
-        let (source, typed, symbols) = inputs(
+        let input = inputs(
             &format!("tests/fixtures/a-bool/{name}.miz"),
             "bool-client",
             name,
             None,
-        )
-        .unwrap();
+        );
+        let (source, typed, symbols) = if matches!(name, "bare" | "void") {
+            let diagnostics = input.unwrap_err();
+            assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
+            assert_eq!(
+                diagnostics[0].message.as_ref(),
+                if name == "bare" {
+                    "expected algorithm return value"
+                } else {
+                    "expected `->` and algorithm return type"
+                }
+            );
+            eprintln!("AC1 {name}: first stop=frontend; {diagnostics:?}");
+            // Preserve the independent Checker rejection on explicit synthetic input.
+            // Start with a valid source shape; remove only the forbidden components.
+            let (valid, _, symbols) = inputs(
+                "tests/fixtures/a-bool/identity.miz",
+                "bool-client",
+                "identity",
+                None,
+            )
+            .unwrap();
+            use mizar_syntax::{SurfaceAstBuilder, SurfaceNodeKind as K};
+            let mut builder = SurfaceAstBuilder::new(valid.source_id());
+            let mut mapped = Vec::new();
+            for (_, node) in valid.arena().iter() {
+                let mizar_session::SourceAnchor::Range(range) = node.origin().anchor() else {
+                    panic!("source range")
+                };
+                let children = node
+                    .children()
+                    .iter()
+                    .filter(|id| {
+                        let kind = valid.arena().node(**id).unwrap().kind();
+                        !(name == "bare"
+                            && node.kind() == &K::ReturnStatement
+                            && !matches!(kind, K::Token(_))
+                            || name == "void"
+                                && node.kind() == &K::AlgorithmDefinition
+                                && (matches!(kind, K::TypeExpression | K::AlgorithmEnsuresClause)
+                                    || matches!(kind, K::Token(t) if t.text.as_ref() == "->")))
+                    })
+                    .map(|id| mapped[id.index()])
+                    .collect();
+                mapped.push(match node.kind() {
+                    K::Token(token) => builder.add_token(token.kind, token.text.clone(), *range),
+                    kind => builder.add_node(kind.clone(), *range, children),
+                });
+            }
+            let ast = builder.finish(Some(mapped[valid.arena().root().index()]), None);
+            let source = SurfaceResolvedArena::lower(&ast, valid.module()).unwrap();
+            let typed = project(&source);
+            (source, typed, symbols)
+        } else {
+            input.unwrap()
+        };
         let checked = mizar_checker::type_checker::check_source_boolean_algorithm_types(
             &source, &typed, &symbols, &library, mode,
         );

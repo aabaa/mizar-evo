@@ -336,6 +336,8 @@ fn assert_task34_verification_accessors_and_child_order(ast: &mizar_syntax::Surf
             "algorithm",
             "bare",
             "AlgorithmParameters",
+            "->",
+            "TypeExpression",
             "AlgorithmBody",
             ";",
         ],

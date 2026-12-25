@@ -20,6 +20,7 @@ diagnostic_codes = [
   "malformed_formula_expression",
   "malformed_term_expression",
   "malformed_term_expression",
+  "malformed_term_expression",
   "missing_semicolon",
 ]
 tags = ["active_parse_only", "allow_frontend_recovery_diagnostics"]

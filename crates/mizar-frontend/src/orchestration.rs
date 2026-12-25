@@ -2767,6 +2767,129 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ac1_required_result_and_value_recover_without_consuming_boundaries() {
+        use mizar_syntax::SyntaxRecoveryKind;
+        let fixture = PackageFixture::new();
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let ids = InMemorySessionIdAllocator::new();
+        for (tail, message, missing, marker) in [
+            (
+                "do return a; end;",
+                "expected `->` and algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "do",
+            ),
+            (
+                "requires a = a do return a; end;",
+                "expected `->` and algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "requires",
+            ),
+            (
+                "ensures result = a do return a; end;",
+                "expected `->` and algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "ensures",
+            ),
+            (
+                "decreasing a do return a; end;",
+                "expected `->` and algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "decreasing",
+            ),
+            (
+                ";",
+                "expected `->` and algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                ";",
+            ),
+            (
+                "-> do return a; end;",
+                "expected algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "do",
+            ),
+            (
+                "-> requires a = a do return a; end;",
+                "expected algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                "requires",
+            ),
+            (
+                "-> ;",
+                "expected algorithm return type",
+                SyntaxRecoveryKind::MissingTypeExpression,
+                ";",
+            ),
+            (
+                "-> object do return; end;",
+                "expected algorithm return value",
+                SyntaxRecoveryKind::MissingTerm,
+                ";",
+            ),
+            (
+                "-> object do return a; return; end;",
+                "expected algorithm return value",
+                SyntaxRecoveryKind::MissingTerm,
+                ";",
+            ),
+            (
+                "-> object do return end;",
+                "expected algorithm return value",
+                SyntaxRecoveryKind::MissingTerm,
+                "end",
+            ),
+        ] {
+            let declaration = format!("algorithm f(a) {tail}");
+            let text = format!("definition let a be object; {declaration} end; {AC2_NEXT}");
+            fixture.write("src/ac1.miz", &text);
+            let output = frontend.run(fixture.request("src/ac1.miz"), &ids).unwrap();
+            let diagnostic = output
+                .diagnostics
+                .iter()
+                .find(|d| d.message.as_ref() == message)
+                .unwrap_or_else(|| panic!("{text}: {:?}", output.diagnostics));
+            assert!(matches!(diagnostic.code, DiagnosticCode::Syntax(_)));
+            let ast = output.ast.as_ref().unwrap();
+            let node = ast
+                .nodes()
+                .iter()
+                .find(|n| n.kind == SurfaceNodeKind::ErrorRecovery(missing))
+                .unwrap();
+            assert_eq!(node.range.start, node.range.end, "{text}");
+            assert!(text[node.range.start..].starts_with(marker), "{text}");
+            assert_eq!(
+                output.diagnostics.len(),
+                if tail == "-> object do return end;" {
+                    2
+                } else {
+                    1
+                },
+                "{text}: {:?}",
+                output.diagnostics
+            );
+            let algorithms = ast
+                .nodes()
+                .iter()
+                .filter(|n| n.kind == SurfaceNodeKind::AlgorithmDefinition)
+                .map(|n| &text[n.range.start..n.range.end])
+                .collect::<Vec<_>>();
+            assert_eq!(
+                algorithms,
+                [
+                    declaration.as_str(),
+                    "algorithm g(b) -> set do return b; end;"
+                ],
+                "{text}"
+            );
+            eprintln!(
+                "AC1 first stop=frontend; input={text:?}; diagnostics={:?}; recovery={:?}",
+                output.diagnostics, node.range
+            );
+        }
+    }
+
     const AC2_NEXT: &str = "definition let b be set; algorithm g(b) -> set do return b; end; end;";
 
     #[test]
@@ -3240,7 +3363,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v53");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v54");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3294,7 +3417,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v53",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v54",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3376,7 +3499,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v53"
+                "mizar-parser/surface-ast-v54"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3424,7 +3547,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v53",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v54",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3500,7 +3623,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v53"
+            "mizar-parser/surface-ast-v54"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3559,7 +3682,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v53"
+            "mizar-parser/surface-ast-v54"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

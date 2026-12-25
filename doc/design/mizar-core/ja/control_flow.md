@@ -414,7 +414,7 @@ composition は `Normal` からだけ継続する。
 - `Error` statement は phase 9 diagnostic を保持し、error terminator または error statement site を作り、
   executable flow を仮造しない。
 
-`Fail` は block を閉じ、後続文脈も事後条件も持たない failure exit を記録する。ensures site は到達可能な return だけに付く。分岐文脈は元の条件 ID を `path_conditions` または `negated_path_conditions` に保持し、join は normal exit 間で各極性の共通部分を取り、唯一の生存経路を保持する。値を返す algorithm の到達可能な末尾通過は内部 `MissingReturnOrFail` と error terminal を作り、void の末尾通過は暗黙 return を維持する。公開 E0501/E0503 は発行しない。
+`Fail` は block を閉じ、後続文脈も事後条件も持たない failure exit を記録する。ensures site は到達可能な return だけに付く。分岐文脈は元の条件 ID を `path_conditions` または `negated_path_conditions` に保持し、join は normal exit 間で各極性の共通部分を取り、唯一の生存経路を保持する。値を返す algorithm の到達可能な末尾通過は内部 `MissingReturnOrFail` と error terminal を作り、void の末尾通過は暗黙 return を維持する。Core は内部診断を維持し、静的 source harness は確立済みの `MissingReturnOrFail` を登録済み E0501 `algorithm.missing_return` に対応付ける。それ以前の未対応 Checker 経路は固有の拒否を保つ。E0503 は deferred のままとする。
 
 terminating `Return`、`Fail`、`Break`、`Continue`、`Error` の後にある unreachable statement は silently drop
 せず、unreachable block と diagnostic として表現する。
