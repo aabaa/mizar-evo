@@ -1008,7 +1008,7 @@ mod tests {
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v52"
+            "mizar-parser/surface-ast-v53"
         );
         assert_eq!(
             ast.version.as_ref(),
@@ -1067,6 +1067,13 @@ mod tests {
                 "mizar-frontend/token-stream-cache-key/v10",
                 "mizar-parser/surface-ast-v51",
                 false,
+                false,
+            ),
+            (
+                "only-parser-r7",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "mizar-parser/surface-ast-v52",
+                true,
                 false,
             ),
             (

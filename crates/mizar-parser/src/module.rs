@@ -16222,76 +16222,7 @@ impl Parser {
     }
 
     fn is_algorithm_definition_start_at(&self, position: usize) -> bool {
-        let algorithm = if self.is_reserved_word_at(position, "unsafe")
-            && self.is_reserved_word_at(position + 1, "terminating")
-        {
-            position + 2
-        } else if self.is_reserved_word_at(position, "terminating") {
-            position + 1
-        } else {
-            position
-        };
-
-        if !self.is_reserved_word_at(algorithm, "algorithm") {
-            return false;
-        }
-
-        let name = algorithm + 1;
-        if algorithm != position && self.is_reserved_symbol_at(name, ":") {
-            return true;
-        }
-        if !self.is_identifier_at(name) {
-            return false;
-        }
-
-        let mut cursor = name + 1;
-        if self.is_reserved_symbol_at(cursor, ":")
-            || (algorithm != position && self.is_identifier_at(cursor))
-        {
-            return true;
-        }
-        if self.is_reserved_symbol_at(cursor, "(")
-            || self.is_reserved_word_at(cursor, "do")
-            || self.is_reserved_symbol_at(cursor, "->")
-            || self.is_algorithm_header_clause_start_at(cursor)
-        {
-            return true;
-        }
-
-        if !self.is_reserved_symbol_at(cursor, "[") {
-            return false;
-        }
-
-        let mut depth = 0_usize;
-        while cursor < self.request.tokens.len() {
-            if self.is_reserved_symbol_at(cursor, "[") {
-                depth += 1;
-            } else if self.is_reserved_symbol_at(cursor, "]") {
-                depth -= 1;
-                if depth == 0 {
-                    cursor += 1;
-                    return self.is_reserved_symbol_at(cursor, "(")
-                        || self.is_reserved_word_at(cursor, "do")
-                        || self.is_reserved_symbol_at(cursor, "->")
-                        || self.is_algorithm_header_clause_start_at(cursor);
-                }
-            } else if self.is_semicolon_at(cursor) || self.is_end_keyword_at(cursor) {
-                return false;
-            }
-            cursor += 1;
-        }
-
-        true
-    }
-
-    fn is_algorithm_header_clause_start_at(&self, position: usize) -> bool {
-        self.request.tokens.get(position).is_some_and(|token| {
-            token.kind == ParserTokenKind::ReservedWord
-                && matches!(
-                    token.text.as_ref(),
-                    "requires" | "ensures" | "decreasing" | "unsafe"
-                )
-        })
+        sync::is_algorithm_definition_start_at(&self.request.tokens, position)
     }
 
     fn is_algorithm_header_verification_keyword_at(&self, position: usize) -> bool {

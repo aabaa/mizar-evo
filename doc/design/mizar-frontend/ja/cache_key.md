@@ -180,12 +180,19 @@ Token v10 は維持しました。orchestrator は 266 個の remote branch/tag/
 #244 の 5 commits、全到達可能履歴、Releases と issue 記録による v51 未使用調査を提供しました
 （[R3 承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048904145)）。
 local editor は network 監査を再実行していません。full 検証は引き続き延期されています。
-#252 R7 の Token v11 と Parser v52 は、裸の `algorithm` の直後に予約語 `end` が続く
+過去の #252 R7 の Token v11 と Parser v52 は、裸の `algorithm` の直後に予約語 `end` が続く
 場合の字句スコープと構文回復の変更をそれぞれ分離します
 （[R7 承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8052649079)）。
 orchestrator は remote refs 266 個（branch 28、tag 7、PR head 231）、#244 の 5 commits を
 含む到達可能な 5,276 commits、Releases と issue 記録で v11/v52 の未使用を確認しました。
 local editor はその監査を再実行していません。
+#252 R8 の Parser v53 は旧 placeholder の回復を v52 から分離し、Token v11 は維持します。
+orchestrator は main `5ae9e7a3` を基準に、remote refs 266 個、到達可能な 5,277 commits、
+Releases と issue 記録を対象とした #244 の v53 未使用 preflight を提供しました。
+local editor は network 監査を再実行していません。回復境界は
+[parsing 所有文書](parsing.md#bare-algorithm-failure-cache-namespace) に記録します。
+Driver の固定依存 digest 2 個は、非世代入力を維持し、独立導出した v53 key と
+Frontend 親 hash を反映します。
 Token hash は AST key に伝播し、parser 世代も独立に AST を無効化します。
 AST key の形式 v1 を維持し、lexing-plan と保存形式は変更しません。復号は再利用許可ではありません。
 Driver は現行 source・親・全キー（plan/version を含む）・依存を照合し、
