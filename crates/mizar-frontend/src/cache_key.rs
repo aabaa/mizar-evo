@@ -34,7 +34,7 @@ pub const ACTIVE_LEXICAL_ENVIRONMENT_CACHE_KEY_VERSION: &str =
 pub const PARSER_LEXING_PLAN_CACHE_KEY_VERSION: &str =
     "mizar-frontend/parser-lexing-plan/position-sensitive-v1";
 /// Version tag for token-stream cache keys.
-pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v10";
+pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v11";
 /// Version tag for surface-AST cache keys.
 pub const SURFACE_AST_CACHE_KEY_VERSION: &str = "mizar-frontend/surface-ast-cache-key/v1";
 
@@ -971,7 +971,7 @@ mod tests {
     fn token_stream_cache_key_version_is_bumped_for_local_notation_aliases() {
         assert_eq!(
             TOKEN_STREAM_CACHE_KEY_VERSION,
-            "mizar-frontend/token-stream-cache-key/v10"
+            "mizar-frontend/token-stream-cache-key/v11"
         );
 
         let mut current = TokenStreamCacheKey::new(
@@ -1004,11 +1004,11 @@ mod tests {
         );
         assert_eq!(
             current.version.as_ref(),
-            "mizar-frontend/token-stream-cache-key/v10"
+            "mizar-frontend/token-stream-cache-key/v11"
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v51"
+            "mizar-parser/surface-ast-v52"
         );
         assert_eq!(
             ast.version.as_ref(),
@@ -1045,6 +1045,27 @@ mod tests {
                 "both-old",
                 "mizar-frontend/token-stream-cache-key/v9",
                 "mizar-parser/surface-ast-v36",
+                false,
+                false,
+            ),
+            (
+                "only-token-preceding",
+                "mizar-frontend/token-stream-cache-key/v10",
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                false,
+                false,
+            ),
+            (
+                "only-parser-preceding",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "mizar-parser/surface-ast-v51",
+                true,
+                false,
+            ),
+            (
+                "both-preceding",
+                "mizar-frontend/token-stream-cache-key/v10",
+                "mizar-parser/surface-ast-v51",
                 false,
                 false,
             ),

@@ -129,6 +129,9 @@ pub(super) fn algorithm_header_boundary(tokens: &[ParserToken], position: usize)
             ParserTokenKind::ReservedWord | ParserTokenKind::ReservedSymbol => token.text.as_ref(),
             _ => "",
         };
+        if i == position + 1 && token.kind == ParserTokenKind::ReservedWord && text == "end" {
+            return None;
+        }
         match text {
             "algorithm" | "definition" | "end" => return Some(i),
             "(" => closers.push(")"),

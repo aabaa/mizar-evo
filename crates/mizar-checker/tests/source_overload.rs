@@ -1908,12 +1908,12 @@ fn ac2_r3_unterminated_decreasing_preserves_sibling() {
             .unwrap();
             assert_eq!(
                 output.cache_keys.tokens.version.as_ref(),
-                "mizar-frontend/token-stream-cache-key/v10"
+                "mizar-frontend/token-stream-cache-key/v11"
             );
             let key = output.cache_keys.ast.as_ref().unwrap();
             assert_eq!(
                 key.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v51"
+                "mizar-parser/surface-ast-v52"
             );
             let mut historical = key.clone();
             historical.parser_version.version = "mizar-parser/surface-ast-v50".into();

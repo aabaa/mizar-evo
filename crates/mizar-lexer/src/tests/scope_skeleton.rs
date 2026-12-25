@@ -442,6 +442,53 @@ end;";
 }
 
 #[test]
+fn scope_skeleton_bare_algorithm_end_closes_inner_scope() {
+    for source in [
+        "definition algorithm end",
+        "definition algorithm end;",
+        "definition\nalgorithm\nend",
+        "definition\nalgorithm\nend;",
+    ] {
+        let raw = scan_raw(source).expect("source should raw scan");
+        let skeleton = build_scope_skeleton(&raw);
+
+        assert_eq!(
+            skeleton.blocks,
+            vec![
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Definition,
+                    range: SourceSpan {
+                        start: 0,
+                        end: source.len(),
+                    },
+                },
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Algorithm,
+                    range: SourceSpan {
+                        start: nth_index(source, "algorithm", 0),
+                        end: nth_index(source, "end", 0) + 3,
+                    },
+                },
+            ],
+            "{source}"
+        );
+        assert_eq!(skeleton.frames.len(), 2);
+        for (frame, block) in skeleton.frames.iter().zip(&skeleton.blocks) {
+            assert_eq!(frame.range, block.range);
+        }
+        assert_eq!(skeleton.diagnostics.len(), 1, "{source}");
+        assert_eq!(
+            skeleton.diagnostics[0].code,
+            ScopeSkeletonDiagnosticCode::MissingEnd
+        );
+        assert_eq!(
+            skeleton.diagnostics[0].span,
+            SourceSpan { start: 0, end: 0 }
+        );
+    }
+}
+
+#[test]
 fn ac2_r1_algorithm_sibling_scope() {
     for (source, broken) in [
         (

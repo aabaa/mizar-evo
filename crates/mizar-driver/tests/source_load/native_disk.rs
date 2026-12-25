@@ -7741,7 +7741,7 @@ fn ac2_r2_driver_current_generation_hits_shared_storage() {
         assert!(output.diagnostics.is_empty());
         assert_eq!(
             output.cache_keys.tokens.version.as_ref(),
-            "mizar-frontend/token-stream-cache-key/v10"
+            "mizar-frontend/token-stream-cache-key/v11"
         );
         assert_eq!(
             output
@@ -7752,7 +7752,7 @@ fn ac2_r2_driver_current_generation_hits_shared_storage() {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v51"
+            "mizar-parser/surface-ast-v52"
         );
         let bytes = output.canonical_disk_bytes().unwrap();
         if let Some(previous) = previous {

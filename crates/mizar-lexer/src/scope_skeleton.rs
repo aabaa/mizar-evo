@@ -1347,6 +1347,9 @@ fn algorithm_header_boundary(tokens: &[ScopeSkeletonToken], position: usize) -> 
     let mut closers = Vec::new();
     for (i, token) in tokens.iter().enumerate().skip(position + 1) {
         let text = token.lexeme.as_str();
+        if i == position + 1 && token.kind == ScopeSkeletonTokenKind::Word && text == "end" {
+            return None;
+        }
         match text {
             "algorithm" | "definition" | "end" => return Some(i),
             "(" => closers.push(")"),
