@@ -1205,6 +1205,7 @@ impl PhaseService for FrontendService {
         let decode_input = source_input;
         let source_id = version.source_id;
         let expected_source = output.source.clone();
+        let expected_keys = output.cache_keys.clone();
         let phase = IrPipelinePhase::from(PipelinePhase::Frontend);
         let output_kind = OutputKind::new("FrontendOutput");
         if !parents_current() {
@@ -1233,6 +1234,7 @@ impl PhaseService for FrontendService {
                         output
                             .source
                             .matches_canonical_storage(&expected_source, &decode_input)
+                            && output.cache_keys == expected_keys
                     })
                     .ok_or_else(|| BlobDecodeError::new("invalid frontend disk payload"))
             }),

@@ -7574,3 +7574,320 @@ fn imported_native_disk_edits_match_independent_clean_runs_across_profiles() {
         previous_records = current_records;
     }
 }
+
+#[test]
+fn ac2_r2_driver_current_generation_hits_shared_storage() {
+    use mizar_build::{
+        planner::{lockfile_content_hash, workspace_config_content_hash},
+        scheduler::SchedulerEventKind,
+    };
+    use mizar_cache::cache_store::CacheStoreRoot;
+
+    let fixture =
+        Fixture::new(b"definition let a be set; algorithm f(a) -> set do return a; end; end;");
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let store = CacheStoreRoot::new(fixture.root.join("alpha/.mizar-cache"));
+    let unit = WorkUnit::Module {
+        module: mizar_build::module_index::ModuleId::new(
+            PackageId::new("alpha"),
+            ModulePath::new("main"),
+        ),
+    };
+    let submit = || {
+        let (mut draft, mut input) = fixture.submit_request(vec![], vec![]);
+        let plan = produce_build_plan(
+            input.plan_request.clone(),
+            input.workspace_packages.clone(),
+            input.lockfile.clone(),
+        )
+        .unwrap();
+        draft.source_inputs.versions.clear();
+        draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
+        draft.verifier_config = VerifierConfigInput::new(workspace_config_content_hash(
+            &plan.verifier_config,
+            &plan.build_config,
+        ));
+        let session = draft
+            .capture_sources(
+                &ids,
+                &snapshots,
+                vec![(
+                    DiskSourceLoader::new(fixture.root.join("alpha")),
+                    SourceInput {
+                        package_id: fixture.version.package_id.clone(),
+                        module_path: fixture.version.module_path.clone(),
+                        normalized_path: fixture.version.normalized_path.clone(),
+                        edition: fixture.version.edition.clone(),
+                        origin: SourceOriginInput::Disk {
+                            path: "src/main.miz".into(),
+                        },
+                    },
+                )],
+            )
+            .unwrap();
+        input.cache_policy = CacheSchedulingPolicy::Enabled;
+        let owner = publisher(session.captured().snapshot().id, 0, &unit);
+        allow_frontend(&owner, &unit);
+        let mut driver = CompilerDriver::new(genuine_source_frontend_registry(&policy))
+            .with_output_publisher(owner.clone());
+        let submission = driver
+            .submit_captured(
+                session,
+                &ids,
+                &snapshots,
+                input,
+                SubmitOptions {
+                    native_cache: Some(NativeCacheOptions {
+                        policy: &policy,
+                        store: &store,
+                        mode: NativeCacheMode::PersistentPrefix,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (submission, owner)
+    };
+    let mut previous = None;
+    for hit in [false, true] {
+        let (submission, owner) = submit();
+        let task = submission
+            .task_graph
+            .as_ref()
+            .unwrap()
+            .tasks()
+            .iter()
+            .find(|task| task.kind == TaskKind::Frontend && task.unit == unit)
+            .unwrap();
+        let run = submission.scheduler_run.as_ref().unwrap();
+        assert_eq!(
+            run.task_states
+                .iter()
+                .find(|state| state.task_id == task.id)
+                .unwrap()
+                .state,
+            if hit {
+                TaskState::CacheHit
+            } else {
+                TaskState::Completed
+            }
+        );
+        assert_eq!(
+            run.events
+                .iter()
+                .any(|event| event.task_id.as_ref() == Some(&task.id)
+                    && event.kind == SchedulerEventKind::TaskStarted),
+            !hit
+        );
+        let result = &run.phase_results[&task.id][0];
+        assert_eq!(result.status, PhaseStatus::Complete);
+        assert!(result.diagnostics.is_empty());
+        let handle = owner
+            .storage()
+            .typed_handle::<FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>>(
+                &result.output_refs[0],
+                &OutputKind::new("FrontendOutput"),
+            )
+            .unwrap();
+        if !hit {
+            let (inputs, source_input) = native_disk_lookup_context(&submission, &ids);
+            let source_task = submission
+                .task_graph
+                .as_ref()
+                .unwrap()
+                .tasks()
+                .iter()
+                .find(|task| task.kind == TaskKind::SourceLoad && task.unit == unit)
+                .unwrap();
+            let parent = SealedParentOutputHandle::from_published_output(
+                &owner,
+                source_input.snapshot,
+                run.phase_results[&source_task.id][0].output_refs[0].clone(),
+            )
+            .unwrap();
+            let phase_input = PhaseInput::new(
+                unit.clone(),
+                PhaseDispatchInputBundle::new(
+                    source_input.snapshot,
+                    source_input.identities().input_hash(),
+                    vec![],
+                    vec![parent],
+                )
+                .unwrap(),
+            );
+            let adapter = mizar_ir::cache_adapter::IrCacheAdapter::new(owner.clone());
+            let record = inputs
+                .encode_native_disk_frontend_cache_record(
+                    &phase_input,
+                    &policy,
+                    &adapter,
+                    handle.clone(),
+                )
+                .unwrap();
+            let mizar_ir::cache_adapter::EncodeCacheRecordOutcome::Encoded(record) = record else {
+                panic!("cacheable normal fixture")
+            };
+            assert!(
+                matches!(
+                    store.lookup(&record.header.key),
+                    mizar_cache::cache_store::CacheLookupOutcome::Hit(_)
+                ),
+                "cold Driver must really publish the normal record"
+            );
+        }
+        let output = owner.storage().get(&handle).unwrap();
+        assert!(output.diagnostics.is_empty());
+        assert_eq!(
+            output.cache_keys.tokens.version.as_ref(),
+            "mizar-frontend/token-stream-cache-key/v11"
+        );
+        assert_eq!(
+            output
+                .cache_keys
+                .ast
+                .as_ref()
+                .unwrap()
+                .parser_version
+                .version
+                .as_ref(),
+            "mizar-parser/surface-ast-v53"
+        );
+        let bytes = output.canonical_disk_bytes().unwrap();
+        if let Some(previous) = previous {
+            assert_eq!(bytes, previous);
+        }
+        previous = Some(bytes);
+        eprintln!(
+            "AC2 R2 Driver: hit={hit}, state={:?}, complete, diagnostics=0",
+            run.task_states
+                .iter()
+                .find(|state| state.task_id == task.id)
+                .unwrap()
+                .state
+        );
+    }
+}
+
+#[test]
+fn ac2_r2_driver_broken_declaration_refuses_normal_save() {
+    use mizar_build::{
+        planner::{lockfile_content_hash, workspace_config_content_hash},
+        scheduler::SchedulerEventKind,
+    };
+    use mizar_cache::cache_store::CacheStoreRoot;
+
+    let fixture =
+        Fixture::new(b"definition let a be set; algorithm bridge_broken(a) -> set do return a;");
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let policy = mizar_proof::policy::VerifierPolicy::release();
+    let store = CacheStoreRoot::new(fixture.root.join("alpha/.mizar-cache"));
+    let unit = WorkUnit::Module {
+        module: mizar_build::module_index::ModuleId::new(
+            PackageId::new("alpha"),
+            ModulePath::new("main"),
+        ),
+    };
+    let submit = || {
+        let (mut draft, mut input) = fixture.submit_request(vec![], vec![]);
+        let plan = produce_build_plan(
+            input.plan_request.clone(),
+            input.workspace_packages.clone(),
+            input.lockfile.clone(),
+        )
+        .unwrap();
+        draft.source_inputs.versions.clear();
+        draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
+        draft.verifier_config = VerifierConfigInput::new(workspace_config_content_hash(
+            &plan.verifier_config,
+            &plan.build_config,
+        ));
+        let session = draft
+            .capture_sources(
+                &ids,
+                &snapshots,
+                vec![(
+                    DiskSourceLoader::new(fixture.root.join("alpha")),
+                    SourceInput {
+                        package_id: fixture.version.package_id.clone(),
+                        module_path: fixture.version.module_path.clone(),
+                        normalized_path: fixture.version.normalized_path.clone(),
+                        edition: fixture.version.edition.clone(),
+                        origin: SourceOriginInput::Disk {
+                            path: "src/main.miz".into(),
+                        },
+                    },
+                )],
+            )
+            .unwrap();
+        input.cache_policy = CacheSchedulingPolicy::Enabled;
+        let owner = publisher(session.captured().snapshot().id, 0, &unit);
+        allow_frontend(&owner, &unit);
+        let mut driver = CompilerDriver::new(genuine_source_frontend_registry(&policy))
+            .with_output_publisher(owner.clone());
+        let submission = driver
+            .submit_captured(
+                session,
+                &ids,
+                &snapshots,
+                input,
+                SubmitOptions {
+                    native_cache: Some(NativeCacheOptions {
+                        policy: &policy,
+                        store: &store,
+                        mode: NativeCacheMode::PersistentPrefix,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (submission, owner)
+    };
+    let (submission, owner) = submit();
+    let task = submission
+        .task_graph
+        .as_ref()
+        .unwrap()
+        .tasks()
+        .iter()
+        .find(|task| task.kind == TaskKind::Frontend && task.unit == unit)
+        .unwrap();
+    let run = submission.scheduler_run.as_ref().unwrap();
+    let result = &run.phase_results[&task.id][0];
+    assert_eq!(result.status, PhaseStatus::Recoverable);
+    assert!(result.output_refs.is_empty());
+    let diagnostics: Vec<_> = result
+        .diagnostics
+        .iter()
+        .flat_map(|batch| batch.drafts())
+        .collect();
+    assert!(!diagnostics.is_empty());
+    assert!(
+        run.events
+            .iter()
+            .any(|event| event.task_id.as_ref() == Some(&task.id)
+                && event.kind == SchedulerEventKind::TaskStarted)
+    );
+    assert!(
+        !run.task_states
+            .iter()
+            .any(|state| state.task_id == task.id && state.state == TaskState::CacheHit)
+    );
+    let records = store.root().join("records/Frontend");
+    assert!(!records.exists() || fs::read_dir(&records).unwrap().next().is_none());
+    assert_eq!(
+        owner
+            .storage()
+            .collect(mizar_ir::storage::CollectInput {
+                snapshot: submission.session.captured().snapshot().id,
+                protected_outputs: vec![],
+            })
+            .retained_outputs,
+        0
+    );
+    eprintln!(
+        "normal PersistentPrefix save refusal: Recoverable, diagnostics={diagnostics:?}, Frontend outputs=0, Frontend records=0"
+    );
+}

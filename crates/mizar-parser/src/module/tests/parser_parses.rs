@@ -7047,3 +7047,42 @@ fn requires_ensures_boundary_binary() {
         "fol_subset ( roots , M )",
     );
 }
+
+#[test]
+fn ac2_inserted_terminator_cannot_complete_an_external_signature() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+    let id = source_id(248);
+    let mut tokens = token_sequence(
+        id,
+        &[
+            ("definition", ReservedWord),
+            ("algorithm", ReservedWord),
+            ("f", Identifier),
+            ("(", ReservedSymbol),
+            (")", ReservedSymbol),
+            ("->", ReservedSymbol),
+            ("set", ReservedWord),
+            (";", ReservedSymbol),
+            ("end", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    tokens[7].span.end = tokens[7].span.start;
+    let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+    assert!(!output.diagnostics.is_empty());
+    let ast = output.ast.unwrap();
+    let declaration = ast
+        .nodes()
+        .iter()
+        .find(|n| n.kind == SurfaceNodeKind::AlgorithmDefinition)
+        .unwrap();
+    assert!(declaration.children.iter().any(|id| matches!(
+        ast.node(*id).unwrap().kind,
+        SurfaceNodeKind::ErrorRecovery(_)
+    )));
+    assert!(
+        !ast.nodes()
+            .iter()
+            .any(|n| n.kind == SurfaceNodeKind::AlgorithmBody)
+    );
+}

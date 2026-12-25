@@ -34,7 +34,7 @@ pub const ACTIVE_LEXICAL_ENVIRONMENT_CACHE_KEY_VERSION: &str =
 pub const PARSER_LEXING_PLAN_CACHE_KEY_VERSION: &str =
     "mizar-frontend/parser-lexing-plan/position-sensitive-v1";
 /// Version tag for token-stream cache keys.
-pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v9";
+pub const TOKEN_STREAM_CACHE_KEY_VERSION: &str = "mizar-frontend/token-stream-cache-key/v11";
 /// Version tag for surface-AST cache keys.
 pub const SURFACE_AST_CACHE_KEY_VERSION: &str = "mizar-frontend/surface-ast-cache-key/v1";
 
@@ -971,7 +971,7 @@ mod tests {
     fn token_stream_cache_key_version_is_bumped_for_local_notation_aliases() {
         assert_eq!(
             TOKEN_STREAM_CACHE_KEY_VERSION,
-            "mizar-frontend/token-stream-cache-key/v9"
+            "mizar-frontend/token-stream-cache-key/v11"
         );
 
         let mut current = TokenStreamCacheKey::new(
@@ -985,6 +985,155 @@ mod tests {
         let current_hash = current.stable_hash();
         current.version = Arc::from("mizar-frontend/token-stream-cache-key/v2");
         assert_ne!(current_hash, current.stable_hash());
+    }
+
+    #[test]
+    fn ac2_r2_token_and_parser_generations_separate_independently() {
+        use crate::parsing::MIZAR_PARSER_CACHE_KEY_VERSION;
+        let current = TokenStreamCacheKey::new(
+            &preprocessed("definition let a be set; algorithm f(a) -> set; end;"),
+            LexicalEnvironmentFingerprint::new(7),
+            ParserLexContext::general(),
+            ParserLexingPlanCacheKey::current(),
+        );
+        let inputs = parser_inputs(Edition::new("2026"));
+        let ast = SurfaceAstCacheKey::new(
+            current.stable_hash(),
+            ParserCacheKeyVersion::new(MIZAR_PARSER_CACHE_KEY_VERSION),
+            &inputs,
+        );
+        assert_eq!(
+            current.version.as_ref(),
+            "mizar-frontend/token-stream-cache-key/v11"
+        );
+        assert_eq!(
+            ast.parser_version.version.as_ref(),
+            "mizar-parser/surface-ast-v53"
+        );
+        assert_eq!(
+            ast.version.as_ref(),
+            "mizar-frontend/surface-ast-cache-key/v1"
+        );
+        assert_eq!(
+            current.parser_lexing_plan.version.as_ref(),
+            "mizar-frontend/parser-lexing-plan/position-sensitive-v1"
+        );
+        // Key-only negative controls: these are not historical producer outputs.
+        for (label, token_version, parser_version, token_equal, ast_equal) in [
+            (
+                "same",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                true,
+                true,
+            ),
+            (
+                "only-token-old",
+                "mizar-frontend/token-stream-cache-key/v9",
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                false,
+                false,
+            ),
+            (
+                "only-parser-old",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "mizar-parser/surface-ast-v36",
+                true,
+                false,
+            ),
+            (
+                "both-old",
+                "mizar-frontend/token-stream-cache-key/v9",
+                "mizar-parser/surface-ast-v36",
+                false,
+                false,
+            ),
+            (
+                "only-token-preceding",
+                "mizar-frontend/token-stream-cache-key/v10",
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                false,
+                false,
+            ),
+            (
+                "only-parser-preceding",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "mizar-parser/surface-ast-v51",
+                true,
+                false,
+            ),
+            (
+                "both-preceding",
+                "mizar-frontend/token-stream-cache-key/v10",
+                "mizar-parser/surface-ast-v51",
+                false,
+                false,
+            ),
+            (
+                "only-parser-r7",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "mizar-parser/surface-ast-v52",
+                true,
+                false,
+            ),
+            (
+                "unknown-token",
+                "unknown-token",
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                false,
+                false,
+            ),
+            (
+                "unknown-parser",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "unknown-parser",
+                true,
+                false,
+            ),
+            (
+                "empty-token",
+                "",
+                MIZAR_PARSER_CACHE_KEY_VERSION,
+                false,
+                false,
+            ),
+            (
+                "empty-parser",
+                TOKEN_STREAM_CACHE_KEY_VERSION,
+                "",
+                true,
+                false,
+            ),
+        ] {
+            let mut candidate = current.clone();
+            candidate.version = Arc::from(token_version);
+            let candidate_ast = SurfaceAstCacheKey::new(
+                candidate.stable_hash(),
+                ParserCacheKeyVersion::new(parser_version),
+                &inputs,
+            );
+            assert_eq!(candidate.lexical_hash, current.lexical_hash);
+            assert_eq!(
+                candidate.active_lexical_environment,
+                current.active_lexical_environment
+            );
+            assert_eq!(candidate.parser_lexing_plan, current.parser_lexing_plan);
+            assert_eq!(
+                candidate.stable_hash() == current.stable_hash(),
+                token_equal,
+                "{label}"
+            );
+            assert_eq!(candidate_ast.token_stream_hash, candidate.stable_hash());
+            assert_eq!(candidate_ast.parser_inputs_hash, ast.parser_inputs_hash);
+            assert_eq!(
+                candidate_ast.stable_hash() == ast.stable_hash(),
+                ast_equal,
+                "{label}"
+            );
+            eprintln!(
+                "AC2 R2 static keys: {label}, token_equal={token_equal}, ast_equal={ast_equal}"
+            );
+        }
     }
 
     #[test]

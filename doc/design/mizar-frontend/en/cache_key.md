@@ -180,7 +180,7 @@ that reuses source-spanned tokens must compose it with source-version or
 source-map identity when exact source ranges matter.
 
 `TOKEN_STREAM_CACHE_KEY_VERSION` is
-`mizar-frontend/token-stream-cache-key/v9`. Version 9 distinguishes the X-BASE
+`mizar-frontend/token-stream-cache-key/v11`. Version 11 keeps the reserved `end` immediately after a bare `algorithm` in the inner block, leaving the outer definition missing its `end` (#252 R7). Version 10 separates clean typed bodyless Algorithm boundaries and sibling recovery scopes/diagnostics (AC2/R1). Version 9 distinguishes the X-BASE
 `c=` predicate declaration tokenization for the same source and lexical
 environment. Version 8 distinguishes single-colon symbols, comment boundaries and reserved `in` alias collection. Version 7 separates quantified Algorithm clause scopes and diagnostics from v6. Version 6 separates readable
 Mode/Attribute/Structure declaration-head tokenization from v5 and retains the earlier reasons: local
@@ -215,6 +215,36 @@ Stable encodings for lexer-owned non-exhaustive context enums include explicit
 keys for known variants plus debug fallback text for future variants. This keeps
 future lexer changes visible in cache keys until this module can add a new
 intentional key version.
+
+For historical #252 R2, v10 and parser v50 used identifiers confirmed unused by the orchestrator
+([authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048139633),
+[#244 decision](https://github.com/aabaa/mizar-evo/issues/244#issuecomment-8048118656));
+the orchestrator surveyed 266 refs and published token v1–9/parser v1–49.
+The Owner authorized the bounded scope.
+For historical #252 R3, Parser v51 separated the changed header-decreasing sibling recovery
+from v50; Token v10 was unchanged. The orchestrator supplied the unused-v51
+survey of 266 remote branch/tag/PR refs, five #244 commits, all reachable history,
+Releases and issue records ([R3 authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048904145));
+the local editor did not repeat that network audit. Full verification remains deferred.
+For historical #252 R7, Token v11 and Parser v52 separately invalidated the changed lexical
+scope and parser recovery for a bare `algorithm` immediately followed by reserved
+`end` ([R7 authority](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8052649079)).
+The orchestrator confirmed no prior v11/v52 use across 266 remote refs (28 branches,
+7 tags, 231 PR heads), 5,276 reachable commits including five #244 commits,
+Releases and issue records. The local editor did not repeat that audit.
+For #252 R8, Parser v53 separates legacy-placeholder recovery from v52;
+Token v11 is unchanged. The orchestrator supplied the #244 unused-v53 preflight
+against main `5ae9e7a3`: 266 remote refs, 5,277 reachable commits, Releases and
+issue records. The local editor did not repeat the network audit. The
+[parsing owner](parsing.md#bare-algorithm-failure-cache-namespace) defines the
+recovery boundary. Driver's two fixed dependency digests use the independently
+derived v53 keys and Frontend parent hashes with unchanged non-generation inputs.
+Token hashes propagate to AST keys; parser generation also invalidates ASTs
+independently. AST key format remains v1; lexing-plan and storage formats are unchanged.
+Decode is not reuse authorization. Driver compares current source/parents,
+complete keys (including plan/version) and dependencies; its native hit path
+independently derives expected payload bytes and retains corruption refusal.
+No restored value is relabeled. #252 remains HOLD/NO-RETEST.
 
 ## Algorithm / Logic
 

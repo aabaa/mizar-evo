@@ -1486,6 +1486,40 @@ fn check_source_algorithm_types_with_mode<'a>(
         }
         Ok(())
     };
+    // §20.1.1: reject a header measure on a clean typed external declaration
+    // before the bounded source profile's block/arity checks. Recovery and
+    // neutral typed/source authentication above retain their original priority.
+    for (_, declaration) in source.arena().iter() {
+        if declaration.kind() != &K::AlgorithmDefinition {
+            continue;
+        }
+        let children = declaration.children();
+        let Some(&semi) = children.last() else {
+            continue;
+        };
+        if children
+            .iter()
+            .any(|id| node(*id).is_ok_and(|n| n.kind() == &K::AlgorithmBody))
+            || tokens(&[(semi, ";")]).is_err()
+            || range(semi)?.start == range(semi)?.end
+            || !children.windows(2).any(|pair| {
+                tokens(&[(pair[0], "->")]).is_ok()
+                    && node(pair[1]).is_ok_and(|n| n.kind() == &K::TypeExpression)
+            })
+        {
+            continue;
+        }
+        if let Some(&clause) = children
+            .iter()
+            .find(|id| node(**id).is_ok_and(|n| n.kind() == &K::AlgorithmDecreasingClause))
+        {
+            let span = range(clause)?;
+            return Err(format!(
+                "algorithms.external_decreasing:{}..{}",
+                span.start, span.end
+            ));
+        }
+    }
     let structural = node(root)?
         .children()
         .iter()

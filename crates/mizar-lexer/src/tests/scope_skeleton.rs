@@ -442,6 +442,131 @@ end;";
 }
 
 #[test]
+fn scope_skeleton_bare_algorithm_end_closes_inner_scope() {
+    for source in [
+        "definition algorithm end",
+        "definition algorithm end;",
+        "definition\nalgorithm\nend",
+        "definition\nalgorithm\nend;",
+    ] {
+        let raw = scan_raw(source).expect("source should raw scan");
+        let skeleton = build_scope_skeleton(&raw);
+
+        assert_eq!(
+            skeleton.blocks,
+            vec![
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Definition,
+                    range: SourceSpan {
+                        start: 0,
+                        end: source.len(),
+                    },
+                },
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Algorithm,
+                    range: SourceSpan {
+                        start: nth_index(source, "algorithm", 0),
+                        end: nth_index(source, "end", 0) + 3,
+                    },
+                },
+            ],
+            "{source}"
+        );
+        assert_eq!(skeleton.frames.len(), 2);
+        for (frame, block) in skeleton.frames.iter().zip(&skeleton.blocks) {
+            assert_eq!(frame.range, block.range);
+        }
+        assert_eq!(skeleton.diagnostics.len(), 1, "{source}");
+        assert_eq!(
+            skeleton.diagnostics[0].code,
+            ScopeSkeletonDiagnosticCode::MissingEnd
+        );
+        assert_eq!(
+            skeleton.diagnostics[0].span,
+            SourceSpan { start: 0, end: 0 }
+        );
+    }
+}
+
+#[test]
+fn ac2_r1_algorithm_sibling_scope() {
+    for (source, broken) in [
+        (
+            "definition let a be set; algorithm f(a) -> set do var z := a; return a; algorithm h(a) -> set; end;",
+            true,
+        ),
+        (
+            "definition let a be set; algorithm f(a) -> set do var z := a; return a; end; algorithm h(a) -> set; end;",
+            false,
+        ),
+    ] {
+        let skeleton = build_scope_skeleton(&scan_raw(source).unwrap());
+        let sibling = nth_index(source, "algorithm h", 0);
+        let first_end = if broken {
+            sibling
+        } else {
+            nth_index(source, "end;", 0) + 3
+        };
+        let sibling_end = sibling + source[sibling..].find(';').unwrap() + 1;
+
+        assert!(skeleton.binding_overrides_symbol("z", nth_index(source, "return a", 0)));
+        assert!(!skeleton.binding_overrides_symbol("z", sibling));
+        assert!(!skeleton.binding_overrides_symbol("z", nth_index(source, "h(a)", 0) + 2));
+        assert!(skeleton.binding_overrides_symbol("a", nth_index(source, "h(a)", 0) + 2));
+        assert_eq!(
+            skeleton.blocks,
+            vec![
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Definition,
+                    range: SourceSpan {
+                        start: 0,
+                        end: source.len() - 1
+                    },
+                },
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Algorithm,
+                    range: SourceSpan {
+                        start: nth_index(source, "algorithm f", 0),
+                        end: first_end,
+                    },
+                },
+                LexicalBlockRange {
+                    kind: LexicalBlockKind::Algorithm,
+                    range: SourceSpan {
+                        start: sibling,
+                        end: sibling_end
+                    },
+                },
+            ]
+        );
+        assert_eq!(skeleton.frames.len(), 3);
+        for (frame, block) in skeleton.frames.iter().zip(&skeleton.blocks) {
+            assert_eq!(frame.range, block.range);
+        }
+        if broken {
+            assert_eq!(skeleton.diagnostics.len(), 1);
+            assert_eq!(
+                skeleton.diagnostics[0].code,
+                ScopeSkeletonDiagnosticCode::MissingEnd
+            );
+            assert_eq!(
+                skeleton.diagnostics[0].span,
+                SourceSpan {
+                    start: sibling,
+                    end: sibling
+                }
+            );
+        } else {
+            assert!(
+                skeleton.diagnostics.is_empty(),
+                "{:?}",
+                skeleton.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
 fn scope_skeleton_pairs_shared_end_else_if_chain_without_binding_leaks() {
     let source = "\
 algorithm choose(n: set) -> set

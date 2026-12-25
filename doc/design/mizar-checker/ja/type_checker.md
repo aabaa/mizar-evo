@@ -3039,6 +3039,14 @@ Known builtin set actual と実際に認証された structure parameter の via
 
 ## Static source algorithm checking
 
+`check_source_algorithm_types` は限定的な block/引数数の検査より先に、
+型付き・回復なし・実セミコロン終端の本体なし宣言直下の
+`AlgorithmDecreasingClause` を、その節の byte range を含む内部理由
+`algorithms.external_decreasing:<start>..<end>` で拒否する
+（§20.1.1、#252 R2 / #245 D3）。source/typed 対応と回復による拒否が先行する。
+本体内や別宣言の節を他の宣言に帰属させない。型・引数数の受理、公開診断、
+Native Binding、証明権限は変更しない。
+
 構造的 range/collection profile は最上位 loop 一つと後続 return、変数オペランド、等式 invariant/assert を認める。bound/domain/step は外側 context、暗黙 immutable binder とその参照は独立 loop context/scope を使い、記述された型 guard はない。object は普遍的最上位型のみで、Nat/正 step・有限/set/sequence・停止の事実を与えない。binder escape/mutation、processed、入れ子、宣言は拒否し、Core は計算上の権限なしに shell を保持する。
 
 ### Selected direct-call dependencies

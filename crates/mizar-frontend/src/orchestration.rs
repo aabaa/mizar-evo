@@ -1589,6 +1589,56 @@ mod tests {
     }
 
     #[test]
+    fn ac2_r2_public_key_bundle_distinguishes_missing_empty_unknown_generations() {
+        let fixture = PackageFixture::new();
+        let name = "src/bridge_keys.miz";
+        fixture.write(
+            name,
+            "definition let a be set; algorithm bridge_keys(a) -> set do return a; end; end;",
+        );
+        let output = frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(fixture.request(name), &InMemorySessionIdAllocator::new())
+            .unwrap();
+        assert!(output.diagnostics.is_empty());
+        let expected = output.cache_keys;
+        let wire: serde_json::Value =
+            serde_json::from_slice(&expected.canonical_bytes().unwrap()).unwrap();
+        for (layer, field, label) in [(4, 0, "token"), (5, 2, "parser")] {
+            for value in [None, Some(""), Some("ac2-bridge/unknown-generation")] {
+                let mut candidate = wire.clone();
+                if let Some(value) = value {
+                    candidate[layer][field] = serde_json::json!(value);
+                } else {
+                    candidate[layer].as_array_mut().unwrap().remove(field);
+                }
+                let bytes = serde_json::to_vec(&candidate).unwrap();
+                let decoded = crate::cache_key::FrontendCacheKeys::from_canonical_bytes(
+                    &bytes,
+                    &expected.source.normalized_path,
+                );
+                if value.is_none() {
+                    assert!(
+                        decoded.is_none(),
+                        "missing {label} field must fail public decoding"
+                    );
+                } else {
+                    let decoded = decoded.expect("opaque version strings are structurally valid");
+                    assert_ne!(decoded, expected, "{label}: {value:?}");
+                    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+                    assert_eq!(decoded.source, expected.source);
+                    assert_eq!(
+                        decoded.tokens.parser_lexing_plan,
+                        expected.tokens.parser_lexing_plan
+                    );
+                }
+                eprintln!(
+                    "public key decode: {label} {value:?}; missing rejects, empty/unknown decode but differ from current expected bundle"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn membership_roles_follow_complete_predicate_patterns() {
         let fixture = PackageFixture::new();
         let name = "src/roles.miz";
@@ -2717,6 +2767,216 @@ mod tests {
         );
     }
 
+    const AC2_NEXT: &str = "definition let b be set; algorithm g(b) -> set do return b; end; end;";
+
+    #[test]
+    fn ac2_external_owns_its_terminator_and_preserves_scope() {
+        use mizar_lexer::{LexicalBlockKind, ScopeLexView, build_scope_skeleton, scan_raw};
+        let fixture = PackageFixture::new();
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let ids = InMemorySessionIdAllocator::new();
+        for declarations in [
+            &["algorithm f(a) -> set;"][..],
+            &["algorithm f() -> set;"],
+            &["terminating algorithm f(a) -> object ensures result = a;"],
+            &["algorithm f(a) -> set requires a = a ensures result = a;"],
+            &["algorithm f(a) -> set ensures for x being set holds not x in result;"],
+            &["algorithm f(a) -> set;", "algorithm h(a) -> set;"],
+            &[
+                "algorithm f(a) -> set;",
+                "algorithm h(a) -> set do return a; end;",
+            ],
+            &["algorithm f(a) -> set requires a = a ensures result = a do return a; end;"],
+        ] {
+            for next in [false, true] {
+                let first = format!("definition let a be set; {} end;", declarations.join(" "));
+                let text = if next {
+                    format!("{first} {AC2_NEXT}")
+                } else {
+                    first.clone()
+                };
+                fixture.write("src/ac2.miz", &text);
+                let request = fixture.request("src/ac2.miz");
+                let output = frontend.run(request.clone(), &ids).unwrap();
+                assert!(
+                    output.diagnostics.is_empty(),
+                    "{text}: {:?}",
+                    output.diagnostics
+                );
+                let ast = output.ast.as_ref().unwrap();
+                assert!(!ast.nodes().iter().any(|n| n.recovered || matches!(n.kind, SurfaceNodeKind::ErrorRecovery(_))));
+                let scope = build_scope_skeleton(&scan_raw(&text).unwrap());
+                assert!(scope.diagnostics.is_empty());
+                let mut algorithms = ast
+                    .nodes()
+                    .iter()
+                    .filter(|n| n.kind == SurfaceNodeKind::AlgorithmDefinition);
+                let mut blocks = scope
+                    .blocks
+                    .iter()
+                    .filter(|b| b.kind == LexicalBlockKind::Algorithm);
+                for expected in declarations
+                    .iter()
+                    .copied()
+                    .chain(next.then_some("algorithm g(b) -> set do return b; end;"))
+                {
+                    let node = algorithms.next().unwrap();
+                    let block = blocks.next().unwrap();
+                    let body = expected.contains(" do ");
+                    assert_eq!(&text[node.range.start..node.range.end], expected);
+                    assert_eq!(
+                        block.range.start,
+                        node.range.start + expected.find("algorithm").unwrap()
+                    );
+                    assert_eq!(block.range.end, node.range.end - usize::from(body));
+                    let semi = ast.node(*node.children.last().unwrap()).unwrap();
+                    assert_eq!(
+                        (semi.range.start, semi.range.end),
+                        (node.range.end - 1, node.range.end)
+                    );
+                    assert_eq!(
+                        node.children
+                            .iter()
+                            .filter(
+                                |id| ast.node(**id).unwrap().kind == SurfaceNodeKind::AlgorithmBody
+                            )
+                            .count(),
+                        usize::from(body)
+                    );
+                    eprintln!(
+                        "{expected} [{},{}) body={body}",
+                        node.range.start, node.range.end
+                    );
+                }
+                assert!(algorithms.next().is_none() && blocks.next().is_none());
+                let definitions: Vec<_> = ast
+                    .nodes()
+                    .iter()
+                    .filter(|n| n.kind == SurfaceNodeKind::DefinitionBlockItem)
+                    .map(|n| &text[n.range.start..n.range.end])
+                    .collect();
+                assert_eq!(
+                    definitions,
+                    if next {
+                        vec![first.as_str(), AC2_NEXT]
+                    } else {
+                        vec![first.as_str()]
+                    }
+                );
+                if next {
+                    let at = text.find("return b").unwrap();
+                    assert!(scope.binding_overrides_symbol("b", at));
+                    assert!(!scope.binding_overrides_symbol("a", at));
+                    assert!(!scope.binding_overrides_symbol("x", at));
+                }
+                // Fresh output only. Never load an earlier parser generation here.
+                let bytes = output.canonical_disk_bytes().unwrap();
+                assert_eq!(
+                    FrontendOutput::from_canonical_disk_bytes(
+                        &bytes,
+                        output.source.source_id,
+                        &request.input
+                    )
+                    .unwrap(),
+                    output
+                );
+                assert_eq!(
+                    output
+                        .cache_keys
+                        .ast
+                        .as_ref()
+                        .unwrap()
+                        .parser_version
+                        .version
+                        .as_ref(),
+                    MIZAR_PARSER_CACHE_KEY_VERSION
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ac2_external_rejects_broken_headers_and_bodies_without_losing_next_definition() {
+        let fixture = PackageFixture::new();
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let ids = InMemorySessionIdAllocator::new();
+        use mizar_lexer::{ScopeLexView, build_scope_skeleton, scan_raw};
+        for tail in [
+            "; end;",
+            " -> ; end;",
+            " -> set end;",
+            " -> set ensures ; end;",
+            " -> set requires (a = a;) end;",
+            " -> set requires (a = a;); end;",
+            " -> set ensures a = ; end;",
+            " -> set return a; end; end;",
+            " -> set do return a; end;",
+            " -> set do return a;",
+        ] {
+            for next in [false, true] {
+                let mut text = format!("definition let a be set; algorithm f(a){tail}");
+                if next {
+                    text.push(' ');
+                    text.push_str(AC2_NEXT);
+                }
+                fixture.write("src/bad_ac2.miz", &text);
+                let output = frontend
+                    .run(fixture.request("src/bad_ac2.miz"), &ids)
+                    .unwrap();
+                assert!(!output.diagnostics.is_empty(), "{text}");
+                let ast = output.ast.as_ref().expect("recovered definition");
+                let items: Vec<_> = ast
+                    .nodes()
+                    .iter()
+                    .filter(|n| n.kind == SurfaceNodeKind::AlgorithmDefinition)
+                    .map(|n| &text[n.range.start..n.range.end])
+                    .collect();
+                eprintln!(
+                    "{text} => {items:?}, {} diagnostics",
+                    output.diagnostics.len()
+                );
+                assert_eq!(items.len(), 1 + usize::from(next), "{text}");
+                if tail.contains(";)") {
+                    assert_eq!(
+                        items[0],
+                        format!("algorithm f(a){}", tail.strip_suffix(" end;").unwrap())
+                    );
+                }
+                let bodies = ast
+                    .nodes()
+                    .iter()
+                    .filter(|n| n.kind == SurfaceNodeKind::AlgorithmBody)
+                    .count();
+                assert_eq!(
+                    bodies,
+                    usize::from(next) + usize::from(tail.contains("return")),
+                    "{text}"
+                );
+                if !tail.contains("return") {
+                    assert!(
+                        ast.nodes()
+                            .iter()
+                            .any(|n| matches!(n.kind, SurfaceNodeKind::ErrorRecovery(_))),
+                        "{text}"
+                    );
+                }
+                if next {
+                    let scope = build_scope_skeleton(&scan_raw(&text).unwrap());
+                    let at = text.find("return b").unwrap();
+                    assert!(scope.binding_overrides_symbol("b", at), "{text}");
+                    assert!(!scope.binding_overrides_symbol("a", at), "{text}");
+                    assert_eq!(items[1], "algorithm g(b) -> set do return b; end;");
+                    assert!(
+                        ast.nodes()
+                            .iter()
+                            .any(|n| n.kind == SurfaceNodeKind::DefinitionBlockItem
+                                && &text[n.range.start..n.range.end] == AC2_NEXT)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn real_parser_frontend_returns_ast_without_diagnostics_for_well_formed_source() {
         let fixture = PackageFixture::new();
@@ -2980,7 +3240,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v36");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v53");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3034,7 +3294,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v53",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3116,7 +3376,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v36"
+                "mizar-parser/surface-ast-v53"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3164,7 +3424,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v36",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v53",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3240,7 +3500,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v53"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3299,7 +3559,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v53"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

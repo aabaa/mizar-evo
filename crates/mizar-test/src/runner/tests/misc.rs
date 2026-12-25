@@ -38,7 +38,7 @@ fn readable_constructor_heads_reach_genuine_frontend_patterns_and_later_uses() {
             let text = if ordinary { text.replace(name, "Ordinary") } else { text.to_owned() };
             let name = if ordinary { "Ordinary" } else { name };
             let frontend = task257c4c1_frontend_output(&text, 170 + ordinal);
-            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v9");
+            assert_eq!(frontend.cache_keys.tokens.version.as_ref(), "mizar-frontend/token-stream-cache-key/v11");
             let mut prior_tokens = frontend.cache_keys.tokens.clone();
             prior_tokens.version = std::sync::Arc::from("mizar-frontend/token-stream-cache-key/v5");
             assert_ne!(frontend.cache_keys.tokens.stable_hash(), prior_tokens.stable_hash());
@@ -2319,7 +2319,7 @@ fn expr_type_recovery_cache_storage_and_source_provenance() {
         let key = output.cache_keys.ast.as_ref().unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v36"
+            "mizar-parser/surface-ast-v53"
         );
     }
 }
@@ -2517,7 +2517,7 @@ fn qua_constructor_fields_retain_outer_ownership_through_targets_and_recovery() 
             assert_eq!(ast.node_views().filter(|v| v.kind() == &K::TermReference && &text[v.range().start..v.range().end] == "atom").count(), 5);
             let frontend = task257c4c1_frontend_output(&text, 123);
             let current = frontend.cache_keys.ast.as_ref().unwrap();
-            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v36");
+            assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
             let mut retained = current.clone();
             retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v14");
             assert_ne!(current.stable_hash(), retained.stable_hash());
@@ -2623,7 +2623,7 @@ fn bracket_actuals_preserve_complete_payloads_and_type_preference() {
         assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range().start == after && !v.is_recovered()));
         let frontend = task257c4c1_frontend_output(&text, 126);
         let current = frontend.cache_keys.ast.as_ref().unwrap();
-        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v36");
+        assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
         let mut retained = current.clone();
         retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v17");
         assert_ne!(current.stable_hash(), retained.stable_hash());

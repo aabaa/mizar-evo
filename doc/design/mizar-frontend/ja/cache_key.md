@@ -154,7 +154,7 @@ FrontendDependencyFootprint
 `TokenStreamCacheKey` は lexical hash、アクティブ字句環境 fingerprint、現在の default `ParserLexContext`、parser-assisted lexing plan key を組み合わせる。task 20 の plan key は、plan version、default context、位置別の各 lexical byte range とその `ParserLexContext` を記録する。string-required range や user-symbol kind filter が変わると、version string が同じでも tokenization は無効化される。これは token sequence と diagnostics の content key であり、range-faithful artifact key 全体ではない。source-spanned token を再利用する driver は、正確な source range が重要な場合、source-version または source-map identity と合成する必要がある。
 
 `TOKEN_STREAM_CACHE_KEY_VERSION` は
-`mizar-frontend/token-stream-cache-key/v9` です。v9 は同じ source と字句環境における X-BASE の `c=` predicate declaration の字句解析を区別します。v8 は単一のコロンを含む記号、コメント境界、予約語 `in` の別名収集の変更を区別します。v7 は Algorithm 契約の量化子スコープと診断を v6 から区別します。v6は読みやすいMode/Attribute/Structureの
+`mizar-frontend/token-stream-cache-key/v11` です。v11 は裸の `algorithm` の直後の予約語 `end` を内側のブロックに所属させ、外側 definition の `end` 欠落を残します（#252 R7）。v10 は型付き本体なし Algorithm の境界と兄弟宣言への回復時のスコープ・診断（AC2/R1）を分離します。v9 は同じ source と字句環境における X-BASE の `c=` predicate declaration の字句解析を区別します。v8 は単一のコロンを含む記号、コメント境界、予約語 `in` の別名収集の変更を区別します。v7 は Algorithm 契約の量化子スコープと診断を v6 から区別します。v6は読みやすいMode/Attribute/Structureの
 宣言名の字句解析をv5から区別し、従来の理由も維持します。local notation
 aliasはalias item完了後にalternative spellingを登録でき、隣接するWord token `do not`は
 conservativeな`Do` blockを開かず同一inputのscope-skeleton diagnosticsを変えます。さらに
@@ -169,6 +169,35 @@ key shape/storageは不変で、parser seam versionは引き続きAST cache key�
 `TokenStream` reuse には lexical hash、active lexical environment fingerprint、imported lexical-summary fingerprint、parser lexing plan / filter hash、関連する lexer/schema version の一致が必要である。bundle/source-level reuse では、token と AST entry を検討する前に互換な language edition が必要である。`SurfaceAst` reuse には token stream hash、parser version、parser input hash、range-aware operator view hash、edition の一致が必要である。
 
 lexer 所有の non-exhaustive context enum の安定 encoding は、既知 variant の明示 key と、将来 variant 用の debug fallback text を含む。これにより、将来の lexer 変更は、このモジュールが意図的な新 key version を追加するまで cache key に反映される。
+
+過去の #252 R2 の v10 と parser v50 は orchestrator が未使用を確認した識別子でした
+（[承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048139633)、
+[#244 判断](https://github.com/aabaa/mizar-evo/issues/244#issuecomment-8048118656)）。
+orchestrator は 266 refs と公開済み token v1–9/parser v1–49 を調査しました。
+Owner は限定された修正範囲を承認しました。
+過去の #252 R3 の Parser v51 はヘッダ decreasing 後の兄弟宣言への回復変更を v50 から分離し、
+Token v10 は維持しました。orchestrator は 266 個の remote branch/tag/PR refs、
+#244 の 5 commits、全到達可能履歴、Releases と issue 記録による v51 未使用調査を提供しました
+（[R3 承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8048904145)）。
+local editor は network 監査を再実行していません。full 検証は引き続き延期されています。
+過去の #252 R7 の Token v11 と Parser v52 は、裸の `algorithm` の直後に予約語 `end` が続く
+場合の字句スコープと構文回復の変更をそれぞれ分離します
+（[R7 承認](https://github.com/aabaa/mizar-evo/pull/252#issuecomment-8052649079)）。
+orchestrator は remote refs 266 個（branch 28、tag 7、PR head 231）、#244 の 5 commits を
+含む到達可能な 5,276 commits、Releases と issue 記録で v11/v52 の未使用を確認しました。
+local editor はその監査を再実行していません。
+#252 R8 の Parser v53 は旧 placeholder の回復を v52 から分離し、Token v11 は維持します。
+orchestrator は main `5ae9e7a3` を基準に、remote refs 266 個、到達可能な 5,277 commits、
+Releases と issue 記録を対象とした #244 の v53 未使用 preflight を提供しました。
+local editor は network 監査を再実行していません。回復境界は
+[parsing 所有文書](parsing.md#bare-algorithm-failure-cache-namespace) に記録します。
+Driver の固定依存 digest 2 個は、非世代入力を維持し、独立導出した v53 key と
+Frontend 親 hash を反映します。
+Token hash は AST key に伝播し、parser 世代も独立に AST を無効化します。
+AST key の形式 v1 を維持し、lexing-plan と保存形式は変更しません。復号は再利用許可ではありません。
+Driver は現行 source・親・全キー（plan/version を含む）・依存を照合し、
+native hit 経路では期待保存バイトを独立に生成して照合します。破損拒否を維持し、
+復元値の版を付け替えません。#252 の HOLD/NO-RETEST は継続します。
 
 ## アルゴリズム / ロジック
 
