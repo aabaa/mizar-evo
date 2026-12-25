@@ -62,7 +62,7 @@ fn parser_keeps_grouped_binder_arenas_owned_once() {
             vec![],
         ),
         (
-            "definition algorithm f ( ) do var a := ( x ) , b := ( x = x ) ; var c := ( ( x , y ) |-> x ) = x ; end ; end ;",
+            "definition algorithm f ( ) -> object do var a := ( x ) , b := ( x = x ) ; var c := ( ( x , y ) |-> x ) = x ; end ; end ;",
             1,
             vec![],
         ),
@@ -73,8 +73,10 @@ fn parser_keeps_grouped_binder_arenas_owned_once() {
             .map(|text| {
                 let kind = match text {
                     "theorem" | "not" | "thesis" | "by" | "computation" | "thus" | "definition"
-                    | "algorithm" | "do" | "var" | "end" => ParserTokenKind::ReservedWord,
-                    "(" | ")" | "," | ";" | ":" | ":=" | "=" | "&" | "|->" => {
+                    | "algorithm" | "do" | "var" | "end" | "object" => {
+                        ParserTokenKind::ReservedWord
+                    }
+                    "(" | ")" | "," | ";" | ":" | ":=" | "=" | "&" | "|->" | "->" => {
                         ParserTokenKind::ReservedSymbol
                     }
                     "C" => ParserTokenKind::UserSymbol,

@@ -1,14 +1,14 @@
 definition
-  algorithm missing_semicolons()
+  algorithm missing_semicolons() -> object
   do
     if thesis do
       fail("stop")
     else
-      return;
+      return 0;
     end;
     while thesis do
       fail("stop")
     end;
-    return;
+    return 0;
   end;
 end;

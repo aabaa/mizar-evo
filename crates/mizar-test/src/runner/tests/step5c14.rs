@@ -3452,7 +3452,7 @@ fn step5c14_claim_rejects_unsupported_source_without_partial_output() {
     let term = "malformed_term_expression";
     assert_eq!(codes, [
         term, term, "malformed_type_expression", term, term, term, term,
-        "malformed_formula_expression", term, term, "missing_semicolon",
+        "malformed_formula_expression", term, term, term, "missing_semicolon",
     ]);
 
     let source = HISTORICAL_CLAIM.to_owned();
@@ -5135,5 +5135,45 @@ fn p8_if_fail_source_profile_and_authentication_refusals() {
                 "{kind}, mutation {mutation}"
             );
         }
+    }
+}
+
+#[test]
+fn ac1_normal_tail_diagnostic_preserves_checker_and_nonreturn_exits() {
+    use mizar_core::control_flow::{build_control_flow_ir, ControlFlowDiagnosticKind as D, ControlFlowExitKind as E};
+    use mizar_diagnostics::registry::{DiagnosticRegistry, PhaseFamily};
+    let descriptor = DiagnosticRegistry::builtin().lookup_semantic_name(PhaseFamily::Algorithm, "algorithm.missing_return").unwrap();
+    assert_eq!(descriptor.code.to_string(), "E0501");
+    let case = step5c14_static_case("break_outside_loop");
+    for (body, missing) in [
+        ("", true),
+        ("if a = a do return a; end;", true),
+        ("if a = a do return a; else return a; end;", false),
+        ("fail(\"stop\");", false),
+        ("return a;", false),
+    ] {
+        let text = format!("definition let a be object; algorithm f(a) -> object do {body} end; end;");
+        let core = step5c14_static_core(&case, &text).unwrap();
+        let flow = build_control_flow_ir(&core);
+        let (_, algorithm) = flow.flows.iter().next().unwrap();
+        assert_eq!(algorithm.diagnostics.iter().filter(|(_, d)| d.kind == D::MissingReturnOrFail).count(), usize::from(missing), "{text}");
+        assert!(algorithm.exits.iter().all(|(_, e)| e.kind != E::Return || e.statement.is_some()));
+        let keys = super::super::type_elaboration_detail_keys(
+            &step5c11_config().workspace_root, &case,
+            super::super::formula_statement::step5c8_test_frontend(&text), &mut None,
+        );
+        assert_eq!(keys, if missing { vec![descriptor.semantic_name.to_owned()] } else { vec![] }, "{text}");
+        eprintln!("AC1 input={text:?}; first stop={}; code={:?}; keys={keys:?}", if missing { "CFG" } else { "none through CFG (no execution/proof claim)" }, missing.then(|| descriptor.code.to_string()));
+    }
+    for text in [
+        "definition let a be set; algorithm f(a) -> set do end; end;",
+        "definition algorithm f() -> object do return 0; end; end;",
+    ] {
+        let frontend = super::super::formula_statement::step5c8_test_frontend(text);
+        assert!(frontend.diagnostics.is_empty());
+        let (source, typed, symbols) = super::super::source_registration_inputs(&step5c11_config().workspace_root, &case, frontend).unwrap();
+        let error = mizar_checker::type_checker::check_source_algorithm_types(&source, &typed, &symbols).unwrap_err();
+        assert!(!error.contains("missing_return") && !error.contains("E0501"));
+        eprintln!("AC1 input={text:?}; first stop=Checker; error={error}");
     }
 }

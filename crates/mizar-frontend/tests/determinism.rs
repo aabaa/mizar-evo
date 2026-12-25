@@ -1209,9 +1209,9 @@ mod comment_metadata {
             "export Demo;\n",
             "@[label(\"attached\")] public theorem Named: thesis;\n",
             "@show_type(x);\n",
-            "definition\n  algorithm choose() do return; end;\nend;\n",
+            "definition\n  algorithm choose() -> object do return 0; end;\nend;\n",
             "registration\n  cluster Exists: non empty set; existence by Ref;\nend;\n",
-            "definition algorithm broken() do return; end;\n",
+            "definition algorithm broken() -> object do return 0; end;\n",
         );
         let (output, metadata) = capture(&fixture, text);
         let boundaries = metadata.boundaries();
@@ -1292,7 +1292,7 @@ mod comment_metadata {
             .unwrap();
         assert_eq!(
             &text[algorithm.range().start..algorithm.range().end],
-            "algorithm choose() do return; end;"
+            "algorithm choose() -> object do return 0; end;"
         );
         assert_eq!(
             boundaries[algorithm.parent().unwrap()].kind(),

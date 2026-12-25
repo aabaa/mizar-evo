@@ -122,8 +122,8 @@ fn bare_algorithm_fail_frontend_storage_cache_and_source_rebinding() {
                 .filter_map(|v| v.as_return_statement())
                 .collect::<Vec<_>>();
             assert_eq!(returns.len(), if semicolon { 2 } else { 1 });
-            for (view, (start, _)) in returns.iter().zip(text.match_indices("return;")) {
-                assert_eq!(view.range(), range(ast.source_id, start, start + 7));
+            for (view, (start, _)) in returns.iter().zip(text.match_indices("return 0;")) {
+                assert_eq!(view.range(), range(ast.source_id, start, start + 9));
             }
             assert_eq!(
                 ast.node_views()
@@ -205,7 +205,7 @@ fn bare_algorithm_fail_frontend_storage_cache_and_source_rebinding() {
         let key = output.cache_keys.ast.as_ref().unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v53"
+            "mizar-parser/surface-ast-v54"
         );
         let mut old = key.clone();
         old.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v35");
@@ -368,7 +368,7 @@ fn bare_attribute_chains_preserve_explicit_endings_terms_boundaries_and_heads() 
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range() == range(ast.source_id, after, text.trim_end().len()) && !v.is_recovered()));
     let frontend = task257c4c1_frontend_output(&text, 131);
     let current = frontend.cache_keys.ast.as_ref().unwrap();
-    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v53");
+    assert_eq!(current.parser_version.version.as_ref(), "mizar-parser/surface-ast-v54");
     let mut retained = current.clone();
     retained.parser_version = mizar_frontend::parsing::ParserCacheKeyVersion::new("mizar-parser/surface-ast-v21");
     assert_eq!(current.token_stream_hash, retained.token_stream_hash);

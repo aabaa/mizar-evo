@@ -1,5 +1,5 @@
 definition
-  algorithm Broken()
+  algorithm Broken() -> object
   do
     while thesis do
       break;

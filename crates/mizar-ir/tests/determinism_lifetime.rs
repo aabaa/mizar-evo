@@ -803,7 +803,7 @@ mod q1_comments {
             "theorem::= β =::T: thesis;\r\n",
             "@[label(\"attached\")] public theorem Named: thesis;\r\n",
             "@show_type(x);\r\n",
-            "definition algorithm broken() do return; end;\r\n"
+            "definition algorithm broken() -> object do return 0; end;\r\n"
         );
         let f = Fixture::new(text, Some(7));
         let frontend = f.frontend();

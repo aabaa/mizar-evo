@@ -4411,6 +4411,8 @@ fn type_elaboration_detail_keys(
                 }).min();
                 for (_, diagnostic) in algorithm.diagnostics.iter() {
                     match diagnostic.kind {
+                        // E0501 (§22.5.5): only an established reachable normal tail.
+                        D::MissingReturnOrFail => { keys.insert("algorithm.missing_return".to_owned()); }
                         D::IllegalBreak => { keys.insert("algorithms.control_flow.break_outside_loop".to_owned()); }
                         D::GhostIsolationViolation { .. } => { keys.insert("algorithms.ghost.isolation_violation".to_owned()); }
                         D::UnreachableStatement { .. } if matches!(diagnostic.source.anchor, CoreSourceAnchor::SourceRange(range) if break_end.is_some_and(|end| end <= range.start)) => (),

@@ -199,6 +199,8 @@ Driver は現行 source・親・全キー（plan/version を含む）・依存�
 native hit 経路では期待保存バイトを独立に生成して照合します。破損拒否を維持し、
 復元値の版を付け替えません。#252 の HOLD/NO-RETEST は継続します。
 
+AC1 は Owner の #232/#245 dispatch に従って Parser を v54 に進め、Token v11 は維持する。ローカル実行では外部世代調査を行わず、coordinator の監査を残す。Driver の依存 digest 2 個は固定入力と公開アルゴリズムから v53 を再現した後に v54 を導出する。#252 の full 実行を再開せず、cache admission も付与しない。
+
 ## アルゴリズム / ロジック
 
 `Frontend::run` は、各 phase が必要な入力を生成した後で cache key を計算し、束を `FrontendOutput` に保存する。この crate は cache record を永続化しない。source-spanned artifact を cache する driver は、frontend key が scheduler-local id を意図的に除外しているため、record を公開する前にこれらの内容 key を自前の source-version または snapshot task identity と合成する必要がある。lexical text を保つコメントのみの編集では、表示 source range がずれても token と AST の content key は安定し得る。そのため、正確な range reuse が必要な cache では source-version composition が必須である。

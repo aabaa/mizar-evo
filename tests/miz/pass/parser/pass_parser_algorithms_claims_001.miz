@@ -11,9 +11,9 @@ definition
     return y by ReturnOk;
   end;
 
-  private algorithm log()
+  private algorithm log() -> object
   do
-    return;
+    return 0;
   end;
 end;
 

@@ -24,7 +24,7 @@ definition
   @proof_hint(max_axioms: 32, timeout: 10, solver: vampire)
   theorem DefinitionHint: thesis;
 
-  algorithm annotated()
+  algorithm annotated() -> object
   do
     @trace("entry", 1)
     assert thesis;

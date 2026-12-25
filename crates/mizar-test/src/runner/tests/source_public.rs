@@ -364,7 +364,24 @@ fn source_public_algorithm_export_candidates_preserve_refusals() {
     ] {
         let (frontend, source, collected) =
             source_registration_owner_inputs(&text, "export-test", "owners", 0);
-        assert!(frontend.diagnostics.is_empty(), "{text}");
+        let (source, collected) = if text == original.replace(" -> object", "") {
+            assert_eq!(frontend.diagnostics.len(), 1);
+            assert_eq!(frontend.diagnostics[0].message.as_ref(), "expected `->` and algorithm return type");
+            eprintln!("AC1 export negative: first stop=frontend; input={text:?}; diagnostics={:?}", frontend.diagnostics);
+            // Retain the export-layer refusal on an explicitly synthetic no-result tree.
+            let synthetic = pre_cutover_frontend(&text);
+            assert!(synthetic.diagnostics.is_empty());
+            let ast = synthetic.ast.as_ref().unwrap();
+            let module = source.module();
+            let shells = mizar_resolve::declarations::DeclarationShellCollector::new(ast, module).collect();
+            let collected = mizar_resolve::symbols::SignatureProjectionExtractor::new(
+                ast, &shells, NamespacePath::new(module.path().as_str()),
+            ).collect(module);
+            (SurfaceResolvedArena::lower(ast, module).unwrap(), collected)
+        } else {
+            assert!(frontend.diagnostics.is_empty(), "{text}");
+            (source, collected)
+        };
         assert!(collected.diagnostics().is_empty(), "{text}");
         validate_source_symbol_env(&source, collected.env()).unwrap();
         source_declaration_shells(&source, collected.env()).unwrap();

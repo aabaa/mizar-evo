@@ -336,6 +336,8 @@ fn assert_task34_verification_accessors_and_child_order(ast: &mizar_syntax::Surf
             "algorithm",
             "bare",
             "AlgorithmParameters",
+            "->",
+            "TypeExpression",
             "AlgorithmBody",
             ";",
         ],
@@ -1074,6 +1076,8 @@ fn task33_algorithm_body_tokens(
         ("diagnostic_flow", ParserTokenKind::Identifier),
         ("(", ParserTokenKind::ReservedSymbol),
         (")", ParserTokenKind::ReservedSymbol),
+        ("->", ParserTokenKind::ReservedSymbol),
+        ("object", ParserTokenKind::ReservedWord),
         ("do", ParserTokenKind::ReservedWord),
     ];
     entries.extend_from_slice(body);

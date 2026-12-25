@@ -184,6 +184,8 @@ fn identical_malformed_streams_preserve_multiple_diagnostics_order() {
             ("diagnostic_flow", ParserTokenKind::Identifier),
             ("(", ParserTokenKind::ReservedSymbol),
             (")", ParserTokenKind::ReservedSymbol),
+            ("->", ParserTokenKind::ReservedSymbol),
+            ("object", ParserTokenKind::ReservedWord),
             ("do", ParserTokenKind::ReservedWord),
             ("if", ParserTokenKind::ReservedWord),
             ("then", ParserTokenKind::ReservedWord),

@@ -732,6 +732,13 @@ pub const BUILTIN_DESCRIPTORS: &[DiagnosticDescriptor] = &[
     ),
     builtin_descriptor!(
         Error,
+        501,
+        "algorithm.missing_return",
+        Algorithm,
+        "Algorithm body can end without returning"
+    ),
+    builtin_descriptor!(
+        Error,
         600,
         "source.load_failed",
         SourceLoad,

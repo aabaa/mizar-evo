@@ -13269,7 +13269,7 @@ fn algorithm_definition_labels_skip_empty_nonalgorithm_and_unlabelled_sources() 
         "",
         "theorem Unrelated: 0 = 0;",
         "definition let n be object; func OtherDef: other(n) -> object equals n; pred GuardDef: guard n means n = n; end;",
-        "definition terminating algorithm total() do end; algorithm partial() do end; end;",
+        "definition terminating algorithm total() -> object do end; algorithm partial() -> object do end; end;",
     ] {
         let (ast, _, _, env, arena) = parsed_private_theorem_fixture(text);
         let before = (ast.clone(), env.clone(), arena.clone());
@@ -13285,7 +13285,7 @@ fn algorithm_definition_labels_skip_empty_nonalgorithm_and_unlabelled_sources() 
 
 #[test]
 fn algorithm_definition_labels_join_repeated_spellings_by_declaration_identity() {
-    let text = "definition let n be object; terminating algorithm Repeated: same(n) -> object do return n; end; terminating algorithm Other: other() do end; end; definition terminating algorithm Repeated: later() do end; terminating algorithm Other: last() do end; end;";
+    let text = "definition let n be object; terminating algorithm Repeated: same(n) -> object do return n; end; terminating algorithm Other: other() -> object do end; end; definition terminating algorithm Repeated: later() -> object do end; terminating algorithm Other: last() -> object do end; end;";
     let (ast, _, _, env, arena) = parsed_private_theorem_fixture(text);
     let rows = crate::symbols::source_algorithm_definition_labels(&arena, &env).unwrap();
     let prefixes = [
@@ -13371,7 +13371,7 @@ fn algorithm_definition_labels_refuse_foreign_recovered_and_malformed_inputs_ato
     use mizar_session::{
         DiskSourceLoader, Edition, SourceInput, SourceOriginInput, normalize_path,
     };
-    let text = "definition terminating algorithm First: first() do end; terminating algorithm Last: last() do end; end;";
+    let text = "definition terminating algorithm First: first() -> object do end; terminating algorithm Last: last() -> object do end; end;";
     let (ast, module, namespace, env, arena) = parsed_private_theorem_fixture(text);
     assert_eq!(
         crate::symbols::source_algorithm_definition_labels(&arena, &env)
