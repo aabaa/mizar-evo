@@ -504,6 +504,8 @@ fn parser_emits_task35_annotation_nodes_and_wrappers() {
                 ("annotated", ParserTokenKind::Identifier),
                 ("(", ParserTokenKind::ReservedSymbol),
                 (")", ParserTokenKind::ReservedSymbol),
+                ("->", ParserTokenKind::ReservedSymbol),
+                ("object", ParserTokenKind::ReservedWord),
                 ("do", ParserTokenKind::ReservedWord),
                 ("@trace", ParserTokenKind::AnnotationMarker),
                 ("(", ParserTokenKind::ReservedSymbol),
@@ -2540,7 +2542,7 @@ fn perf_e02_silent_nested_fallback_restores_only_speculative_state() {
 
 #[test]
 fn perf_e02_diagnostic_failure_keeps_recovery_trivia_and_following_statement() {
-    let mut parser = perf_e02_parser("( ( [ x ? ] ) ) ; return ;");
+    let mut parser = perf_e02_parser("( ( [ x ? ] ) ) ; return x ;");
     let checkpoint = parser.events.builder.last_node_id();
     assert!(
         parser
@@ -2562,7 +2564,7 @@ fn perf_e02_diagnostic_failure_keeps_recovery_trivia_and_following_statement() {
     );
     let trivia = parser.trivia.clone();
     let following = parser.parse_return_statement_at(9, AlgorithmStatementListBoundary::Body);
-    assert_eq!(following.next_position, 11);
+    assert_eq!(following.next_position, 12);
     assert!(following.recovery_nodes.is_empty());
     assert_eq!(parser.trivia, trivia);
     assert!(matches!(
